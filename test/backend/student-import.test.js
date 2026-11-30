@@ -182,7 +182,7 @@ test('[UC-IMPORT-001] cada linha com o motivo: repetidos no arquivo e no cadastr
         ['', 'fabio@import.local', 'N-6', '', ''], // 10: sem nome
         ['Gil', 'gil@import.local', 'M-600', '', ''], // 11: matrícula de outro aluno cadastrado (Caio)
         ['Hugo', '', 'N-7', '', ''], // 12: sem e-mail e sem a opção
-        ['Dora', '', 'M-700', '', ''], // 13: achada pela matrícula, já na turma
+        ['Dora Já na Turma', '', 'M-700', '', ''], // 13: achada pela matrícula (nome inteiro), já na turma
         ['Maria Exemplo da Silva', importRules.TEMPLATE_EXAMPLE_EMAIL, '2026001', '', '15/03/2010'], // 14: exemplo do modelo
     ];
     const sim = await simulate('admin', csv(rows));
@@ -284,7 +284,7 @@ test('[UC-IMPORT-002] já cadastrados: sem "Matricular quem já está cadastrado
     const rows = [
         ['Nome', 'E-mail', 'Matrícula'],
         ['Bruna Nova Grafia', 'bruna@import.local', ''],
-        ['Enzo', 'enzo.novo@import.local', 'M-800'],
+        ['Enzo Email', 'enzo.novo@import.local', 'M-800'],
         ['Fabi', 'fabi@import.local', 'M-500'],
     ];
     const off = await simulate('admin', csv(rows), { matricularExistentes: 'nao' });
@@ -462,7 +462,7 @@ test('[UC-IMPORT-002] achado só pela matrícula: nome diferente é erro (não m
     assert.equal(blocked.body.code, 'nothing_to_import');
     assert.deepEqual(findStudent('bruna@import.local').classes.map(entry => entry.name), ['1B'], 'a Bruna não entrou na 1A');
 
-    const good = await simulate('admin', csv([rows[0], ['Bruna', '', 'm-500']]), { semEmailPermitido: 'sim' });
+    const good = await simulate('admin', csv([rows[0], ['Bruna da Silva Antiga', '', 'm-500']]), { semEmailPermitido: 'sim' });
     assert.equal(good.body.linhas[0].acao, 'matricular');
     assert.deepEqual(good.body.linhas[0].cadastro, { nome: 'Bruna Antiga' });
     assert.match(good.body.linhas[0].mensagens[0], /Já cadastrado como Bruna Antiga: só matricular/);
@@ -471,7 +471,7 @@ test('[UC-IMPORT-002] achado só pela matrícula: nome diferente é erro (não m
     assert.equal(byEmail.body.linhas[0].acao, 'matricular');
     assert.deepEqual(byEmail.body.linhas[0].cadastro, { nome: 'Bruna Antiga' });
     assert.match(byEmail.body.linhas[0].mensagens.join(' '), /nome na planilha \(Bruna Nova Grafia\) é diferente do cadastro/);
-    const done = await confirm('admin', csv([rows[0], ['Bruna', '', 'm-500']]), { semEmailPermitido: 'sim' });
+    const done = await confirm('admin', csv([rows[0], ['Bruna da Silva Antiga', '', 'm-500']]), { semEmailPermitido: 'sim' });
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assert.deepEqual(findStudent('bruna@import.local').classes.map(entry => entry.name).sort(), ['1A', '1B']);
     assert.equal(findStudent('bruna@import.local').name, 'Bruna Antiga');
@@ -489,7 +489,7 @@ test('[UC-IMPORT-002] confirmar com outro mapeamento, outra opção ou outra tur
     const otherMapping = await postImport('admin', buffer, { ...base, mapeamento: { 0: 'email', 1: 'nomeSocial', 2: 'name' } });
     assert.equal(otherMapping.status, 409);
     assert.equal(otherMapping.body.code, 'import_changed');
-    assert.match(otherMapping.body.error, /colunas, as opções ou a turma mudaram/);
+    assert.match(otherMapping.body.error, /colunas, as opções, a turma ou o cadastro mudaram/);
     const otherOption = await postImport('admin', buffer, { ...base, mapeamento: shown, matricularExistentes: 'nao' });
     assert.equal(otherOption.status, 409);
     const otherClass = await postImport('admin', buffer, { ...base, mapeamento: shown, studentClass: '1B' });
@@ -553,8 +553,103 @@ test('[UC-IMPORT-001] sinônimos e datas: regras puras', () => {
     assert.equal(importRules.sameStudentName('Pessoa Diferente', { name: 'Bruna Antiga' }), false);
     assert.equal(importRules.sameStudentName('BRUNA antiga', { name: 'Bruna Antiga' }), true);
     assert.equal(importRules.sameStudentName('Ana Souza', { name: 'Ana Paula de Souza' }), true);
-    assert.equal(importRules.sameStudentName('João', { name: 'Joao Pedro' }), true);
+    // Uma palavra só não confirma (D10, rodada 2): sobrenome comum ou nome curto.
+    assert.equal(importRules.sameStudentName('João', { name: 'Joao Pedro' }), false);
+    assert.equal(importRules.sameStudentName('Silva', { name: 'João Pedro Silva' }), false);
+    assert.equal(importRules.sameStudentName('Lima', { name: 'Carlos Lima' }), false);
+    assert.equal(importRules.sameStudentName('Ana Beatriz Costa', { name: 'Ana' }), false);
+    assert.equal(importRules.sameStudentName('Ana', { name: 'Ana' }), true, 'o mesmo nome, inteiro');
+    assert.equal(importRules.sameStudentName('Pedro Silva', { name: 'João Pedro Silva' }), false, 'primeiro nome diferente');
+    assert.equal(importRules.sameStudentName('Joao Pedro', { name: 'João Pedro Silva' }), true);
+    assert.equal(importRules.sameStudentName('Silva Antiga', { name: 'Bruna Antiga' }), false);
+    assert.equal(importRules.suggestField('Correio'), 'email');
     assert.equal(importRules.sameStudentName('Alê', { name: 'Alessandra Lima', nomeSocial: 'Alê' }), true);
     assert.equal(importRules.sameStudentName('Bruna Lima', { name: 'Bruna Antiga' }), false);
     assert.equal(importRules.sameStudentName('', { name: 'Bruna Antiga' }), false);
+});
+
+test('[UC-IMPORT-002] D9: linha que era erro na conferência e virou criar (turma reaberta) ou que passou a matricular (cadastro novo) pede conferência nova e não grava', async () => {
+    const academicCalendar = require('../../backend/utils/academicCalendar.js');
+    const original = academicCalendar.isClassClosed;
+    const buffer = csv([['Nome', 'E-mail', 'Turma'], ['Abel Bento', 'ab@import.local', ''], ['Fábio Esteves', 'fe@import.local', '1B']]);
+    try {
+        academicCalendar.isClassClosed = cls => !!cls && cls.name === '1B' && cls.courseId === COURSE;
+        const sim = await simulate('admin', buffer);
+        assert.deepEqual(sim.body.linhas.map(row => row.acao), ['criar', 'erro']);
+        assert.equal(sim.body.resumo.criar, 1, 'a tela mostra "Importar 1 aluno"');
+        // A 1B é reaberta entre os dois passos: a linha do Fábio passaria a criar.
+        academicCalendar.isClassClosed = original;
+        const res = await postImport('admin', buffer, { modo: 'confirmar', courseId: COURSE, studentClass: '1A', sha256: sim.body.sha256, conferencia: sim.body.conferencia });
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'import_changed');
+        assert.match(res.body.error, /cadastro mudaram desde a conferência/);
+        assert.equal(findStudent('ab@import.local'), undefined);
+        assert.equal(findStudent('fe@import.local'), undefined);
+        assert.equal(audits('student_imported').length, 0);
+    } finally {
+        academicCalendar.isClassClosed = original;
+    }
+
+    // Alguém cadastra o Abel na secretaria entre os dois passos: 'criar' viraria 'matricular'.
+    const sim2 = await simulate('admin', buffer);
+    assert.deepEqual(sim2.body.linhas.map(row => row.acao), ['criar', 'criar']);
+    db.memory.students.push({ id: 'alu_00000000000000b1', name: 'Abel Bento', email: 'ab@import.local', matricula: '', status: 'Ativo', password: db.hashPassword('senha-antiga-123'), classes: [{ name: '1B', courseId: COURSE, period: 'Tarde' }], studentClass: '1B' });
+    const res2 = await postImport('admin', buffer, { modo: 'confirmar', courseId: COURSE, studentClass: '1A', sha256: sim2.body.sha256, conferencia: sim2.body.conferencia });
+    assert.equal(res2.status, 409);
+    assert.equal(res2.body.code, 'import_changed');
+    assert.deepEqual(findStudent('ab@import.local').classes.map(entry => entry.name), ['1B'], 'o Abel não foi matriculado sem a tela mostrar');
+    assert.equal(findStudent('fe@import.local'), undefined);
+    // Conferindo de novo, a tela mostra o plano novo e a confirmação grava.
+    const done = await confirm('admin', buffer);
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(done.body.criados.length, 1);
+    assert.equal(done.body.matriculados, 1);
+});
+
+test('[UC-IMPORT-002] D9: cadastro que muda durante as senhas (depois da conferência) também pede conferência nova, sem gravar nada', async () => {
+    const buffer = csv([['Nome', 'E-mail'], ['Gil Horta', 'gh@import.local'], ['Iris Jota', 'ij@import.local']]);
+    const sim = await simulate('admin', buffer);
+    assert.deepEqual(sim.body.linhas.map(row => row.acao), ['criar', 'criar']);
+    const originalHash = db.hashPasswordAsync;
+    let injected = false;
+    db.hashPasswordAsync = async (plain) => {
+        if (!injected) {
+            injected = true;
+            db.memory.students.push({ id: 'alu_00000000000000b2', name: 'Iris Jota', email: 'ij@import.local', matricula: '', status: 'Ativo', password: db.hashPassword('senha-antiga-123'), classes: [{ name: '1B', courseId: COURSE, period: 'Tarde' }], studentClass: '1B' });
+        }
+        return originalHash.call(db, plain);
+    };
+    try {
+        const res = await postImport('admin', buffer, { modo: 'confirmar', courseId: COURSE, studentClass: '1A', sha256: sim.body.sha256, conferencia: sim.body.conferencia });
+        assert.equal(res.status, 409, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'import_changed');
+        assert.equal(findStudent('gh@import.local'), undefined, 'nada pela metade');
+        assert.deepEqual(findStudent('ij@import.local').classes.map(entry => entry.name), ['1B']);
+        assert.equal(audits('student_imported').length, 0);
+    } finally {
+        db.hashPasswordAsync = originalHash;
+    }
+});
+
+test('[UC-IMPORT-002] D10: matrícula com nome de uma palavra só não matricula outra pessoa; e-mail com outra matrícula avisa', async () => {
+    db.memory.students.push(
+        { id: 'alu_00000000000000c1', name: 'João Pedro Silva', email: 'jps@import.local', matricula: 'X-1', status: 'Ativo', password: db.hashPassword('senha-antiga-123'), classes: [{ name: '1B', courseId: COURSE, period: 'Tarde' }], studentClass: '1B' },
+        { id: 'alu_00000000000000c2', name: 'Ana', email: 'ana@import.local', matricula: 'X-2', status: 'Ativo', password: db.hashPassword('senha-antiga-123'), classes: [{ name: '1B', courseId: COURSE, period: 'Tarde' }], studentClass: '1B' },
+    );
+    const sim = await simulate('admin', csv([
+        ['Nome', 'E-mail', 'Matrícula'],
+        ['Silva', '', 'X-1'],
+        ['Ana Beatriz Costa', '', 'X-2'],
+    ]), { semEmailPermitido: 'sim' });
+    assert.equal(sim.status, 200, JSON.stringify(sim.body));
+    assert.deepEqual(sim.body.linhas.map(row => row.acao), ['erro', 'erro']);
+    assert.match(sim.body.linhas[0].mensagens.join(' '), /X-1 é de João Pedro Silva no cadastro, e a planilha diz Silva/);
+    assert.match(sim.body.linhas[1].mensagens.join(' '), /X-2 é de Ana no cadastro, e a planilha diz Ana Beatriz Costa/);
+
+    const byEmail = await simulate('admin', csv([['Nome', 'E-mail', 'Matrícula'], ['Bruna Antiga', 'bruna@import.local', 'M-999']]));
+    assert.equal(byEmail.body.linhas[0].acao, 'matricular');
+    assert.match(byEmail.body.linhas[0].mensagens.join(' '), /matrícula na planilha \(M-999\) é diferente da do cadastro \(M-500\), que fica como está/);
+    const done = await confirm('admin', csv([['Nome', 'E-mail', 'Matrícula'], ['Bruna Antiga', 'bruna@import.local', 'M-999']]));
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(findStudent('bruna@import.local').matricula, 'M-500', 'a matrícula do cadastro não muda');
 });

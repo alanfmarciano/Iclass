@@ -19,8 +19,9 @@
 //   mesmo curso (precisa existir e estar no escopo da conta).
 // - Duplicados no arquivo (mesmo e-mail ou mesma matrícula em duas linhas, ou o mesmo
 //   aluno do cadastro achado por duas linhas) são erro na segunda linha.
-// - Cadastro achado SÓ pela matrícula precisa do nome da planilha parecido com o do
-//   cadastro (sameStudentName): matrícula digitada errado não matricula outra pessoa. A
+// - Cadastro achado SÓ pela matrícula precisa do nome da planilha igual ao do cadastro, ou
+//   com o mesmo primeiro nome e pelo menos duas palavras em comum (sameStudentName):
+//   matrícula digitada errado não matricula outra pessoa. A
 //   linha 'matricular' mostra o nome do cadastro achado ('Já cadastrado como ...'), para
 //   quem confere ver quem vai entrar na turma.
 // - Turma encerrada (B10, P2-S9) não recebe matrícula nova: a linha vira erro, com a mesma
@@ -28,6 +29,7 @@
 // - Aluno sem e-mail (D23 do P4): só com 'Esta planilha tem alunos sem e-mail' ligado e
 //   sempre com matrícula; o cadastro ganha o endereço interno na rota.
 // Nada do arquivo é guardado: a rota simula e depois confirma com o sha256 (D9).
+const crypto = require('node:crypto');
 const { normalizeEmail, isValidEmail, isValidPhone, isAnonymizedStudent, studentInClass } = require('./students.js');
 const { checkBirthDate, todayIso } = require('./birthDate.js');
 
@@ -43,7 +45,7 @@ const LIMITS = Object.freeze({
 const FIELDS = Object.freeze([
     { id: 'name', rotulo: 'Nome', obrigatorio: true, sinonimos: ['nome', 'nome completo', 'nome do aluno', 'nome da aluna', 'aluno', 'aluna', 'estudante', 'nome civil', 'nome do estudante'] },
     { id: 'nomeSocial', rotulo: 'Nome social', sinonimos: ['nome social', 'social'] },
-    { id: 'email', rotulo: 'E-mail', sinonimos: ['email', 'e mail', 'correio eletrônico', 'email do aluno', 'email do estudante', 'endereço de e-mail', 'login'] },
+    { id: 'email', rotulo: 'E-mail', sinonimos: ['email', 'e mail', 'correio', 'correio eletrônico', 'email do aluno', 'email do estudante', 'endereço de e-mail', 'login'] },
     { id: 'matricula', rotulo: 'Matrícula', sinonimos: ['matrícula', 'nº matrícula', 'número de matrícula', 'no matrícula', 'num matrícula', 'matrícula do aluno', 'ra', 'r a', 'registro acadêmico', 'registro do aluno', 'código', 'cod', 'código do aluno', 'código interno'] },
     { id: 'phone', rotulo: 'Telefone', sinonimos: ['telefone', 'telefone do aluno', 'celular', 'celular do aluno', 'fone', 'tel', 'whatsapp', 'contato'] },
     { id: 'guardianPhone', rotulo: 'Telefone do responsável', sinonimos: ['telefone do responsável', 'telefone responsável', 'celular do responsável', 'celular responsável', 'fone do responsável', 'fone responsável', 'contato do responsável', 'telefone dos pais', 'telefone do pai', 'telefone da mãe'] },
@@ -181,19 +183,27 @@ function nameTokens(text) {
         .filter(word => word && !NAME_PARTICLES.has(word));
 }
 
-// O nome da planilha é do mesmo aluno do cadastro? Igual sem acento e sem caixa, ou um
-// contido no outro palavra por palavra ('Enzo' e 'Enzo Sem Email', 'Ana Souza' e 'Ana
-// Paula de Souza'), contra o nome civil ou o nome social do cadastro. Nome vazio não
-// confirma nada.
+// O nome da planilha é do mesmo aluno do cadastro? Contra o nome civil ou o nome social
+// do cadastro, sem acento, sem caixa e sem as partículas:
+// - as mesmas palavras ('BRUNA antiga' e 'Bruna Antiga'; 'Alê' e o nome social 'Alê');
+// - ou o mesmo primeiro nome e o nome mais curto, com pelo menos DUAS palavras, inteiro
+//   dentro do outro ('Ana Souza' e 'Ana Paula de Souza').
+// Uma palavra só não basta ('Silva' não confirma João Pedro Silva; 'Ana Beatriz Costa' não
+// confirma o cadastro 'Ana'): com matrícula digitada errado, um sobrenome comum ou um nome
+// curto poria outra pessoa na turma. Nome vazio não confirma nada.
 function sameStudentName(sheetName, student) {
     const sheet = nameTokens(sheetName);
     if (!sheet.length || !student) return false;
     return [student.name, student.nomeSocial].some(candidate => {
         const record = nameTokens(candidate);
         if (!record.length) return false;
-        const recordSet = new Set(record);
         const sheetSet = new Set(sheet);
-        return sheet.every(word => recordSet.has(word)) || record.every(word => sheetSet.has(word));
+        const recordSet = new Set(record);
+        if (sheetSet.size === recordSet.size && sheet.every(word => recordSet.has(word))) return true;
+        if (sheet[0] !== record[0]) return false;
+        const [shorter, longerSet] = sheetSet.size <= recordSet.size ? [sheetSet, recordSet] : [recordSet, sheetSet];
+        if (shorter.size < 2) return false;
+        return [...shorter].every(word => longerSet.has(word));
     });
 }
 
@@ -382,6 +392,13 @@ function analyzeImport(options) {
             row.aluno = existing;
             row.mensagens.push(`Já cadastrado como ${recordName}: só matricular na turma (o cadastro não muda).`);
             if (fromEmail && name && !sameStudentName(name, existing)) row.mensagens.push(`O nome na planilha (${name.slice(0, 80)}) é diferente do cadastro, que fica como está.`);
+            // Achado pelo e-mail com outra matrícula na planilha: o cadastro fica com a dele,
+            // e quem confere vê a diferença (pode ser a planilha de outra escola ou um erro).
+            if (fromEmail && matKey && matriculaKey(existing.matricula) !== matKey) {
+                row.mensagens.push(existing.matricula
+                    ? `A matrícula na planilha (${matricula.slice(0, 40)}) é diferente da do cadastro (${String(existing.matricula).slice(0, 40)}), que fica como está.`
+                    : `O cadastro não tem matrícula e continua sem (a da planilha, ${matricula.slice(0, 40)}, não entra).`);
+            }
             if (placeholder && email) row.mensagens.push('O cadastro é de aluno sem e-mail e continua assim (o e-mail da planilha não entra).');
             if (existing.status && existing.status !== 'Ativo') row.mensagens.push(`Situação no cadastro: ${existing.status}.`);
             continue;
@@ -401,6 +418,22 @@ function analyzeImport(options) {
     const resumo = { total: result.length, criar: 0, matricular: 0, ignorar: 0, erro: 0 };
     result.forEach(row => { resumo[row.acao] += 1; });
     return { linhas: result, resumo };
+}
+
+// O que a importação gravaria, linha a linha: 'n:criar' ou 'n:matricular:<ref>' (ref: um
+// resumo do id do cadastro achado, para a troca de aluno também contar). Entra na
+// conferência (D9): a confirmação só grava quando o plano de agora é o mesmo que a tela
+// mostrou. Linha que era erro ou ignorada e passou a criar ou matricular (turma reaberta,
+// cadastro alterado entre os dois passos) faz a confirmação pedir uma conferência nova.
+function writePlan(linhas) {
+    return (Array.isArray(linhas) ? linhas : [])
+        .filter(row => row && (row.acao === 'criar' || row.acao === 'matricular'))
+        .map(row => {
+            if (row.acao === 'criar') return `${row.n}:criar`;
+            const key = String((row.aluno && (row.aluno.id || normalizeEmail(row.aluno.email))) || '');
+            const ref = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 16);
+            return `${row.n}:matricular:${ref}`;
+        });
 }
 
 // Linha da resposta (sem o cadastro achado nem os campos internos; do cadastro, só o nome
@@ -425,5 +458,6 @@ module.exports = {
     parseBirthDateCell,
     sameStudentName,
     analyzeImport,
+    writePlan,
     publicRow,
 };

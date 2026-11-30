@@ -81,6 +81,26 @@ describe('[UC-IMPORT-001] assistente de importação de alunos', () => {
     expect(onImported).toHaveBeenCalledWith(RESULT)
   })
 
+  it('voltar ao passo 1 e conferir de novo mantém a coluna escolhida no passo 2; outro arquivo volta às sugeridas', async () => {
+    const sim = { ...SIM, campos: [...SIM.campos, { id: 'nomeSocial', rotulo: 'Nome social' }] }
+    const chosen = { 0: 'name', 1: 'matricula', 2: 'nomeSocial' }
+    mocks.post.mockResolvedValueOnce(sim).mockResolvedValueOnce({ ...sim, mapeamento: chosen }).mockResolvedValueOnce(sim)
+    render(<StudentImportWizard open onClose={vi.fn()} courseId="C1" studentClass="1DES" courseName="Desenvolvimento" />)
+    const dialog = () => within(screen.getByRole('dialog', { name: 'Importar alunos por planilha' }))
+    await userEvent.upload(dialog().getByLabelText('Planilha dos alunos'), new File(['Aluno;RA;Obs\nAna;1;x\n'], 'alunos.csv', { type: 'text/csv' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Conferir' }))
+    await userEvent.selectOptions(dialog().getByLabelText('Campo da coluna Obs'), 'nomeSocial')
+    await userEvent.click(dialog().getByRole('button', { name: 'Voltar' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Conferir' }))
+    expect(formFields(mocks.post.mock.calls[1])).toMatchObject({ modo: 'simular', mapeamento: JSON.stringify(chosen) })
+    expect(dialog().getByLabelText('Campo da coluna Obs')).toHaveValue('nomeSocial')
+    // Outro arquivo: as colunas voltam às sugeridas pelo cabeçalho do novo.
+    await userEvent.click(dialog().getByRole('button', { name: 'Voltar' }))
+    await userEvent.upload(dialog().getByLabelText('Planilha dos alunos'), new File(['Nome\nBia\n'], 'outra.csv', { type: 'text/csv' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Conferir' }))
+    expect(formFields(mocks.post.mock.calls[2]).mapeamento).toBeUndefined()
+  })
+
   it('fechar o passo 4 sem imprimir pede confirmação ("As senhas não aparecem de novo")', async () => {
     const { dialog, onClose } = await walkToStep4()
     await userEvent.click(dialog().getByRole('button', { name: 'Concluir' }))

@@ -21,11 +21,12 @@
 // - O arquivo (campo "arquivo", CSV ou XLSX, até 2 MB e 500 linhas) fica só na memória do
 //   pedido: nada dele é gravado. Simular e confirmar recebem o mesmo arquivo; o servidor
 //   confere tudo de novo na confirmação e recusa com 409 import_changed se o sha256 não
-//   bate (D9). A 'conferencia' (sha256 do arquivo + curso, turma de destino, mapeamento e
-//   opções) prende também as escolhas: confirmar com outro mapeamento ou outra opção do
-//   que foi mostrado é o mesmo 409, para nunca gravar o que não foi conferido. Entre os
-//   dois passos alguém pode ter cadastrado o mesmo aluno: a confirmação vale pelo cadastro
-//   de agora.
+//   bate (D9). A 'conferencia' (sha256 do arquivo + curso, turma de destino, mapeamento,
+//   opções e o plano: que linha cria e que linha matricula qual cadastro) prende também as
+//   escolhas e o que foi mostrado: confirmar com outro mapeamento ou outra opção, ou com o
+//   cadastro ou as turmas mudados a ponto de uma linha passar a criar, a matricular ou a
+//   matricular outra pessoa (ou a deixar de gravar), é o mesmo 409, para nunca gravar o
+//   que não foi conferido. A conferência é refeita depois das senhas, antes de gravar.
 // - Turma encerrada (B10, academicCalendar.isClassClosed) não recebe matrícula nova, como
 //   no bulk-enroll: linha para ela vira erro na conferência, e a confirmação com a turma
 //   de destino encerrada responde 409 class_closed.
@@ -92,6 +93,8 @@ const SCHEMA = body({
     conferencia: str({ pattern: /^[a-f0-9]{64}$/i, label: 'conferência da planilha' }),
 });
 const FILE_MISSING = 'Envie a planilha dos alunos (CSV ou XLSX).';
+// Confirmação diferente do que a tela mostrou (escolhas ou o que cada linha faria): D9.
+const PLAN_CHANGED_ERROR = 'As colunas, as opções, a turma ou o cadastro mudaram desde a conferência. Confira a planilha de novo antes de importar.';
 // Mesma frase do bulk-enroll da trilha B (CLOSED_CLASS_ENROLL_REFUSAL em admin.js).
 const CLOSED_CLASS_ENROLL_REFUSAL = 'Esta turma foi encerrada e não recebe matrícula nova. Para matricular, reabra a turma em Turmas.';
 
@@ -101,11 +104,15 @@ function classIsClosed(cls) {
 }
 
 // O que a simulação mostrou, num hash: o arquivo, o destino, o mapeamento (com todas as
-// colunas, na ordem) e as opções. A confirmação só grava com o mesmo valor (D9).
-function conferenceToken(fileSha256, destination, mapping, options) {
+// colunas, na ordem), as opções e o plano de gravação (que linha cria e que linha
+// matricula qual cadastro). A confirmação só grava com o mesmo valor (D9).
+function conferenceToken(fileSha256, destination, mapping, options, analysis) {
     const columns = Object.keys(mapping || {}).map(Number).sort((a, b) => a - b).map(index => [index, mapping[String(index)] || '']);
     const payload = JSON.stringify({
-        v: 1,
+        v: 2,
+        // O que cada linha faria (criar ou matricular quem): erro que virou criar entre os
+        // dois passos não passa sem ser mostrado.
+        gravar: importRules.writePlan(analysis && analysis.linhas),
         arquivo: String(fileSha256 || '').toLowerCase(),
         curso: String(destination.course.id),
         turma: destination.defaultClass ? destination.defaultClass.name : '',
@@ -330,7 +337,7 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
                     success: true,
                     arquivo: upload.nome,
                     sha256: table.sha256,
-                    conferencia: conferenceToken(table.sha256, destination, mapping, options),
+                    conferencia: conferenceToken(table.sha256, destination, mapping, options, analysis),
                     formato: table.formato,
                     separador: table.separador,
                     planilha: table.planilha,
@@ -357,8 +364,8 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
             if (table.sha256 !== String(req.body.sha256).toLowerCase()) {
                 return res.status(409).json({ success: false, code: 'import_changed', error: 'O arquivo mudou desde a conferência. Confira a planilha de novo antes de importar.' });
             }
-            if (conferenceToken(table.sha256, destination, mapping, options) !== String(req.body.conferencia).toLowerCase()) {
-                return res.status(409).json({ success: false, code: 'import_changed', error: 'As colunas, as opções ou a turma mudaram desde a conferência. Confira a planilha de novo antes de importar.' });
+            if (conferenceToken(table.sha256, destination, mapping, options, analysis) !== String(req.body.conferencia).toLowerCase()) {
+                return res.status(409).json({ success: false, code: 'import_changed', error: PLAN_CHANGED_ERROR });
             }
             if (problems.length) {
                 return res.status(400).json({ success: false, code: 'mapping_invalid', error: problems.join(' ') });
@@ -401,6 +408,11 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
                 final = readAndAnalyze(upload, req, matchedAdmin, destination).analysis;
             } catch (error) {
                 return sendImportError(error, req, res);
+            }
+            // O plano tem de continuar o conferido: linha que passou a criar ou a matricular
+            // (ou a matricular outro cadastro) durante a espera não é gravada sem ser mostrada.
+            if (JSON.stringify(importRules.writePlan(final.linhas)) !== JSON.stringify(importRules.writePlan(analysis.linhas))) {
+                return res.status(409).json({ success: false, code: 'import_changed', error: PLAN_CHANGED_ERROR });
             }
 
             const students = db.memory.students;

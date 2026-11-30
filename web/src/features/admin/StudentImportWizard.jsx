@@ -23,8 +23,9 @@ import { printStudentPasswords } from './studentPasswordsPrint'
 // 3) Conferir: quantos serão criados, matriculados, ignorados e com erro, com a linha e o
 //    motivo ("Linha 14: E-mail inválido"); quem já tem cadastro aparece com o nome do
 //    cadastro achado ("Cadastro: Bruna Antiga"); filtro por situação. "Importar" confirma
-//    com o sha256 e a conferencia da simulação (o servidor recusa se o arquivo, as colunas
-//    ou as opções mudaram). Enquanto grava, uma barra mostra o andamento estimado (500
+//    com o sha256 e a conferencia da simulação (o servidor recusa se o arquivo, as colunas,
+//    as opções ou o que cada linha faria mudaram). Voltar ao passo 1 e conferir de novo
+//    com o mesmo arquivo mantém as colunas escolhidas; outro arquivo volta às sugeridas. Enquanto grava, uma barra mostra o andamento estimado (500
 //    alunos levam uns 15 s por causa das senhas).
 // 4) Pronto: as senhas temporárias (só agora, nunca de novo), "Imprimir senhas" em tiras e
 //    "Baixar lista" (sem as senhas). Fechar sem imprimir pede confirmação.
@@ -143,7 +144,11 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
       setMapping(data.mapeamento)
       setStep(nextStep)
     } catch (e) {
-      if (ticket === requestRef.current) setError(e.message)
+      if (ticket !== requestRef.current) return
+      // Colunas escolhidas que não servem mais (o arquivo mudou): a próxima conferência
+      // volta às sugeridas pelo cabeçalho.
+      if (e.data?.code === 'mapping_invalid') setMapping(null)
+      setError(e.message)
     } finally {
       if (ticket === requestRef.current) setBusy('')
     }
@@ -211,7 +216,7 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
   if (step === 0) {
     footer = <>
       <Button variant="ghost" onClick={requestClose}>Cancelar</Button>
-      <Button icon={Upload} loading={busy === 'simular'} disabled={!file || !courseId} onClick={() => simulate(1, null)}>Conferir</Button>
+      <Button icon={Upload} loading={busy === 'simular'} disabled={!file || !courseId} onClick={() => simulate(1, mapping)}>Conferir</Button>
     </>
   } else if (step === 1) {
     footer = <>
