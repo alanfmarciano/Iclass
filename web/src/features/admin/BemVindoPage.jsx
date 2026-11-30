@@ -23,8 +23,11 @@ import { CHECKLIST_PATH } from './dashboard/PrimeirosPassosCard'
 //      já sem autocadastro); "Carregar curso de exemplo" só quando o pacote existe;
 //   3. Alunos e professores: atalhos para Alunos e Contas;
 //   4. Sala e segurança: o endereço da sala com o QR, o destino do backup e os Termos.
-// Voltar, Pular este passo e Continuar em cada passo; "Pular o assistente" em todos. O fim
-// (ou o pulo) grava POST /api/admin/setup/wizard. O passo e o que já foi criado ficam no
+// Voltar, Pular este passo e Continuar em cada passo (no último, Pular este passo e
+// Concluir terminam o assistente); "Pular o assistente" em todos. Só o fim (Concluir) e o
+// pulo do assistente gravam POST /api/admin/setup/wizard, com os passos em que algo foi
+// feito (passosFeitos): instituição e curso gravados, um atalho de pessoas ou da sala
+// aberto. O passo e o que já foi criado ficam no
 // sessionStorage desta aba: os atalhos levam a outras telas, e a volta continua de onde
 // parou, sem criar o curso duas vezes.
 
@@ -128,8 +131,13 @@ export default function BemVindoPage() {
     setInstLoaded(true)
   }, [instLoaded, schools.loading, branding.loading, branding.data, defaultSchool])
 
+  // Marca o passo como feito. Vai para a aba na hora: os atalhos dos passos 3 e 4 levam a
+  // outra tela no mesmo clique, e a tela sai antes do efeito que grava a aba rodar.
   function markDone(id) {
-    setFeitos((current) => (current.includes(id) ? current : [...current, id]))
+    if (feitos.includes(id)) return
+    const next = [...feitos, id]
+    writeSaved({ step, feitos: next, criado: { ...criado, exemplo } })
+    setFeitos(next)
   }
 
   function go(next) {
@@ -141,7 +149,9 @@ export default function BemVindoPage() {
     setBusy(true)
     setErrors({})
     try {
-      const passosFeitos = acao === 'concluir' ? Array.from(new Set([...feitos, WIZARD_STEPS[step].id])) : feitos
+      // Só os passos em que algo foi feito: a instituição e o curso gravados, um atalho de
+      // pessoas ou de segurança aberto. Passar por um passo com Continuar não conta.
+      const passosFeitos = WIZARD_STEPS.map((s) => s.id).filter((id) => feitos.includes(id))
       await api.post('/api/admin/setup/wizard', { acao, passosFeitos })
       clearSaved()
       nav('/', { replace: true })
@@ -247,6 +257,7 @@ export default function BemVindoPage() {
     try {
       const data = await api.post('/api/admin/setup/example-course', {})
       setExemplo({ courseId: data.courseId, nome: data.nome })
+      markDone('curso')
       checklist.refetch()
     } catch (error) {
       setErrors({ exemplo: error?.message || 'Não foi possível carregar o curso de exemplo.' })
@@ -269,7 +280,12 @@ export default function BemVindoPage() {
   function onContinue() {
     if (step === 0) return saveInstitution()
     if (step === 1) return saveCourse()
-    markDone(current.id)
+    if (last) return finish('concluir')
+    return go(step + 1)
+  }
+
+  // Pular este passo: segue sem gravar nada; no último passo, conclui o assistente.
+  function onSkipStep() {
     if (last) return finish('concluir')
     return go(step + 1)
   }
@@ -304,7 +320,7 @@ export default function BemVindoPage() {
                   </label>
                   {inst.logo && <Button variant="ghost" size="sm" onClick={() => setInst((c) => ({ ...c, logo: '' }))}>Tirar a logo</Button>}
                 </div>
-                <p className="text-xs text-subtle">PNG, JPG, GIF ou WebP.</p>
+                <p className="text-xs text-muted">PNG, JPG, GIF ou WebP.</p>
                 {errors.logo && <p role="alert" className="text-xs text-danger">{errors.logo}</p>}
               </div>
             </section>
@@ -383,7 +399,7 @@ export default function BemVindoPage() {
             <Button variant="ghost" onClick={() => finish('pular')} disabled={busy} className="w-full sm:w-auto">Pular o assistente</Button>
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
               {step > 0 && <Button variant="secondary" icon={ArrowLeft} onClick={() => go(step - 1)} disabled={busy} className="w-full sm:w-auto">Voltar</Button>}
-              {!last && <Button variant="secondary" onClick={() => go(step + 1)} disabled={busy} className="w-full sm:w-auto">Pular este passo</Button>}
+              <Button variant="secondary" onClick={onSkipStep} disabled={busy} className="w-full sm:w-auto">Pular este passo</Button>
               <Button icon={last ? Check : ArrowRight} loading={busy} onClick={onContinue} className="w-full sm:w-auto">{last ? 'Concluir' : 'Continuar'}</Button>
             </div>
           </footer>

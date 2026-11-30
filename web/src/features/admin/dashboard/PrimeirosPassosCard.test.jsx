@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Cartão "Primeiros passos" (fase 3, A21 / P6-S7: UXI-04): itens do servidor, só para o
-// administrador pleno, "Ocultar" com "Mostrar de novo" e o caminho para o assistente.
+// Cartão "Primeiros passos" (fase 3, A21 / P6-S7: UXI-04): itens do servidor (completos
+// para o administrador pleno; os outros papéis recebem os que não são de sistema, sem
+// "Ocultar"), "Ocultar" com "Mostrar de novo" e o caminho para o assistente.
 
 const mocks = vi.hoisted(() => ({ auth: {}, checklist: null, get: vi.fn(), post: vi.fn() }))
 
@@ -25,7 +26,7 @@ const ITEMS = [
 ].map(([id, feito, titulo, link, acao]) => ({ id, feito, titulo, texto: `Texto de ${id}.`, link, acao }))
 
 function checklist(overrides = {}) {
-  return { success: true, itens: ITEMS, feitos: 3, total: 8, oculto: false, concluido: false, mostrar: true, assistentePendente: false, cursoExemplo: { disponivel: false }, ...overrides }
+  return { success: true, itens: ITEMS, feitos: 3, total: 8, oculto: false, concluido: false, mostrar: true, podeOcultar: true, assistentePendente: false, cursoExemplo: { disponivel: false }, ...overrides }
 }
 
 function renderCard(props = {}) {
@@ -105,8 +106,21 @@ describe('[UC-PRIMEIROUSO-004] cartão Primeiros passos', () => {
     await waitFor(() => expect(container).toBeEmptyDOMElement())
   })
 
-  it('quem não é administrador pleno não vê o cartão nem pede os itens', async () => {
-    mocks.auth = { accountRole: 'professor' }
+  it('o professor vê os itens que o servidor manda, sem Ocultar e sem ir ao assistente', async () => {
+    mocks.auth = { accountRole: 'professor', effectivePermissions: ['page.dashboard', 'page.classes', 'page.students'] }
+    const itens = ITEMS.filter((item) => ['curso', 'turma', 'alunos', 'endereco'].includes(item.id))
+    mocks.checklist = checklist({ itens, feitos: 2, total: 4, podeOcultar: false, assistentePendente: true })
+    renderCard({ redirectWhenPending: true })
+    const card = await screen.findByTestId('primeiros-passos')
+    expect(mocks.get.mock.calls[0][0]).toBe('/api/admin/setup/checklist')
+    expect(within(card).getAllByRole('listitem')).toHaveLength(4)
+    expect(within(card).getByText('2 de 4 feitos')).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Ocultar' })).toBeNull()
+    expect(screen.queryByText('Assistente aberto')).toBeNull()
+  })
+
+  it('conta sem o Dashboard não pede os itens', async () => {
+    mocks.auth = { accountRole: 'monitor', effectivePermissions: ['page.monitor'] }
     const { container } = renderCard({ redirectWhenPending: true })
     expect(container).toBeEmptyDOMElement()
     expect(mocks.get).not.toHaveBeenCalled()

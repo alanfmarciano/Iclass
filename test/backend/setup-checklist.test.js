@@ -145,16 +145,33 @@ test('[UC-PRIMEIROUSO-004] checklist puro: banco que já estava em uso, oculto e
     const antesDoPrimeiroAcesso = setupChecklist.setupChecklist({ config: { settings: { setup: { origem: 'instalacao-nova' } } } }, { fullAdmin: true });
     assert.equal(antesDoPrimeiroAcesso.assistentePendente, false, 'o assistente vem depois do primeiro acesso');
 
-    const professor = setupChecklist.setupChecklist({ config: { settings: { setup: { origem: 'instalacao-nova', administradorEm: 1, primeirosPassosOcultosEm: 3 } } } }, { fullAdmin: false, exampleAvailable: true });
-    assert.deepEqual(professor.itens, []);
-    assert.equal(professor.oculto, false, 'nada da configuração inicial vai para quem não é administrador');
-    assert.equal(professor.origem, null);
-    assert.equal(professor.mostrar, false);
+    // Quem não é administrador pleno (A21 ajuste 1, contrato da rota no desenho): só os
+    // itens que não são de sistema e das telas que a conta abre; sem ocultar, sem
+    // assistente e sem curso de exemplo; o "Ocultar" do administrador vale para todos.
+    const professorPermissions = new Set(['page.dashboard', 'page.classes', 'page.students', 'page.materials']);
+    const nova = { config: { settings: { setup: { origem: 'instalacao-nova', administradorEm: 1 } } } };
+    const professor = setupChecklist.setupChecklist(nova, { fullAdmin: false, canAccess: permission => professorPermissions.has(permission), exampleAvailable: true });
+    assert.deepEqual(professor.itens.map(item => item.id), ['curso', 'turma', 'alunos', 'material', 'endereco']);
+    assert.ok(professor.itens.every(item => !('permissao' in item) && !('sistema' in item)), 'a regra de permissão não vai na resposta');
+    assert.equal(professor.mostrar, true);
+    assert.equal(professor.podeOcultar, false);
     assert.equal(professor.assistentePendente, false);
     assert.equal(professor.cursoExemplo.disponivel, false);
+    const secretaria = setupChecklist.setupChecklist(nova, { fullAdmin: false, canAccess: permission => ['page.dashboard', 'page.students', 'schools.scope'].includes(permission) });
+    assert.deepEqual(secretaria.itens.map(item => item.id), ['escola', 'alunos', 'endereco']);
+    const semPermissao = setupChecklist.setupChecklist(nova, { fullAdmin: false });
+    assert.deepEqual(semPermissao.itens, []);
+    assert.equal(semPermissao.mostrar, false, 'sem item, sem cartão');
+    const ocultoPeloAdmin = setupChecklist.setupChecklist({ config: { settings: { setup: { ...nova.config.settings.setup, primeirosPassosOcultosEm: 3 } } } }, { fullAdmin: false, canAccess: permission => professorPermissions.has(permission) });
+    assert.equal(ocultoPeloAdmin.mostrar, false);
+    const migradaProfessor = setupChecklist.setupChecklist(base, { fullAdmin: false, canAccess: permission => professorPermissions.has(permission) });
+    assert.equal(migradaProfessor.mostrar, false, 'o banco em uso não mostra o cartão a ninguém');
+    const admin = setupChecklist.setupChecklist(nova, { fullAdmin: true });
+    assert.equal(admin.podeOcultar, true);
+    assert.equal(admin.itens.length, 8);
 });
 
-test('[UC-PRIMEIROUSO-004] GET /api/admin/setup/checklist: o administrador recebe os itens; o professor, nada', async () => {
+test('[UC-PRIMEIROUSO-004] GET /api/admin/setup/checklist: o administrador recebe os oito itens; o professor, os que não são de sistema', async () => {
     const admin = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
     assert.equal(admin.headers['cache-control'], 'no-store');
     assert.equal(admin.body.success, true);
@@ -164,10 +181,17 @@ test('[UC-PRIMEIROUSO-004] GET /api/admin/setup/checklist: o administrador receb
     assert.deepEqual(admin.body.cursoExemplo, { disponivel: false });
     assert.equal(admin.body.itens.find(item => item.id === 'curso').feito, false);
 
+    assert.equal(admin.body.podeOcultar, true);
+
     const prof = await asProf(request(app).get('/api/admin/setup/checklist')).expect(200);
-    assert.deepEqual(prof.body.itens, []);
-    assert.equal(prof.body.mostrar, false);
+    const profIds = prof.body.itens.map(item => item.id);
+    assert.equal(profIds.includes('backup'), false, 'backup é item de sistema');
+    assert.equal(profIds.includes('termos'), false, 'Termos é item de sistema');
+    assert.ok(['escola', 'curso', 'turma', 'alunos', 'endereco'].every(id => profIds.includes(id)), profIds.join(','));
+    assert.equal(prof.body.mostrar, true);
+    assert.equal(prof.body.podeOcultar, false);
     assert.equal(prof.body.assistentePendente, false);
+    assert.deepEqual(prof.body.cursoExemplo, { disponivel: false });
 
     await request(app).get('/api/admin/setup/checklist').expect(401);
 });
@@ -255,6 +279,86 @@ test('[UC-PRIMEIROUSO-004] a turma criada pelo assistente nasce sem autocadastro
     const checklist = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
     assert.equal(checklist.body.itens.find(item => item.id === 'curso').feito, true);
     assert.equal(checklist.body.itens.find(item => item.id === 'turma').feito, true);
+});
+
+// Restaurar (A21 ajuste 1): o backup traz o andamento da configuração inicial junto com os
+// dados; a marca do primeiro acesso desta instalação fica.
+const legacyBackup = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'backup-versao-anterior.json'), 'utf8')).backup;
+async function restoreJson(snapshot) {
+    const res = await asAdmin(request(app).post('/api/admin/backup/restore'))
+        .field('confirm', 'RESTAURAR')
+        .field('acceptLegacy', '1')
+        .attach('file', Buffer.from(JSON.stringify(snapshot)), 'backup.json');
+    // Restaurar encerra as sessões: entra de novo com as contas de agora.
+    adminToken = createAdminSession(db.memory, ADMIN);
+    profToken = createAdminSession(db.memory, PROF);
+    return res;
+}
+function ownBackup(setup, extra = {}) {
+    return {
+        type: 'iclass-backup-data',
+        version: '3.0',
+        exportedAt: new Date().toISOString(),
+        data: {
+            courses: [], classes: [], students: [], schools: structuredClone(db.memory.schools), branding: structuredClone(db.memory.branding),
+            config: { releasedItems: {}, settings: { setup } },
+            schemaMeta: structuredClone(db.memory.schemaMeta),
+            ...extra,
+        },
+    };
+}
+
+test('[UC-PRIMEIROUSO-004] backup de um IClass em uso restaurado numa instalação nova depois do primeiro acesso: sem assistente e sem cartão', async () => {
+    const before = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(before.body.assistentePendente, true);
+    const restored = await restoreJson(legacyBackup);
+    assert.equal(restored.status, 200, restored.body && restored.body.error);
+    const setup = db.memory.config.settings.setup;
+    assert.equal(setup.administradorEm, 1000, 'a marca do primeiro acesso é a desta instalação');
+    assert.equal(setup.origem, 'migrada', 'os dados vieram de um IClass em uso');
+    assert.ok(setup.assistenteConcluidoEm > 0);
+    const after = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(after.body.assistentePendente, false, 'o administrador não é levado ao /bem-vindo');
+    assert.equal(after.body.mostrar, false, 'nem vê o cartão');
+    const prof = await asProf(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(prof.body.mostrar, false);
+    // Gravado: reiniciar não traz o assistente de volta.
+    await db.flush();
+    const saved = (await db.readStoredData()).memory;
+    assert.equal(saved.config.settings.setup.origem, 'migrada');
+    assert.ok(saved.config.settings.setup.assistenteConcluidoEm > 0);
+});
+
+test('[UC-PRIMEIROUSO-004] backup da instalação nova: no meio do assistente nada muda; concluído e oculto vêm junto', async () => {
+    const meio = await restoreJson(ownBackup({ origem: 'instalacao-nova', administradorEm: 500 }));
+    assert.equal(meio.status, 200, meio.body && meio.body.error);
+    assert.deepEqual(db.memory.config.settings.setup, { origem: 'instalacao-nova', administradorEm: 1000 });
+    const pendente = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(pendente.body.assistentePendente, true, 'o assistente continua de onde estava');
+
+    const pronto = await restoreJson(ownBackup({ origem: 'instalacao-nova', administradorEm: 500, assistenteConcluidoEm: 600, assistentePulado: true, primeirosPassosOcultosEm: 700 }));
+    assert.equal(pronto.status, 200, pronto.body && pronto.body.error);
+    assert.deepEqual(db.memory.config.settings.setup, { origem: 'instalacao-nova', administradorEm: 1000, assistenteConcluidoEm: 600, assistentePulado: true, primeirosPassosOcultosEm: 700 });
+    const check = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(check.body.assistentePendente, false);
+    assert.equal(check.body.mostrar, false);
+
+    // Só avança: voltar o backup do meio do assistente não reabre nada.
+    assert.equal((await restoreJson(ownBackup({ origem: 'instalacao-nova', administradorEm: 500 }))).status, 200);
+    assert.equal(db.memory.config.settings.setup.assistenteConcluidoEm, 600);
+    assert.equal(db.memory.config.settings.setup.primeirosPassosOcultosEm, 700);
+});
+
+test('[UC-PRIMEIROUSO-004] mergeRestoredSetup: só avança e a marca do primeiro acesso fica a desta instalação', () => {
+    const { mergeRestoredSetup } = require('../../backend/utils/setupState.js');
+    const aqui = { origem: 'instalacao-nova', administradorEm: 10 };
+    assert.deepEqual(mergeRestoredSetup(aqui, null, 99), aqui);
+    assert.deepEqual(mergeRestoredSetup(aqui, { origem: 'migrada', administradorEm: 1 }, 99), { origem: 'migrada', administradorEm: 10, assistenteConcluidoEm: 99 });
+    assert.deepEqual(mergeRestoredSetup(aqui, { origem: 'migrada', administradorEm: 1, assistenteConcluidoEm: 2 }, 99), { origem: 'migrada', administradorEm: 10, assistenteConcluidoEm: 2 });
+    assert.deepEqual(mergeRestoredSetup({ ...aqui, assistenteConcluidoEm: 20 }, { origem: 'instalacao-nova', administradorEm: 1 }, 99), { ...aqui, assistenteConcluidoEm: 20 });
+    assert.deepEqual(mergeRestoredSetup({ origem: 'migrada', administradorEm: 10, assistenteConcluidoEm: 20 }, { origem: 'instalacao-nova' }, 99), { origem: 'migrada', administradorEm: 10, assistenteConcluidoEm: 20 });
+    assert.deepEqual(mergeRestoredSetup(aqui, 'estranho', 99), aqui);
+    assert.notEqual(mergeRestoredSetup(aqui, null, 99), aqui, 'não altera o objeto de agora');
 });
 
 test('[UC-PRIMEIROUSO-006] montar-exemplo: só as 30 apostilas e avaliações canônicas, as imagens citadas e nada de pessoa', async () => {

@@ -561,8 +561,14 @@ function keepProtectedConfig(memory, context = {}) {
     // de agora. Depois, a mesma conferência da migração '2026-11-p6-setup-migrado': um
     // backup em uso restaurado numa instalação nova antes do primeiro acesso deixa de pedir
     // o primeiro acesso e o assistente (o banco agora tem cursos e contas). Sem uma de antes,
-    // fica a que a normalização deu à memória restaurada.
-    if (previous.setup !== undefined) settings.setup = structuredClone(previous.setup);
+    // fica a que a normalização deu à memória restaurada. O andamento do assistente e dos
+    // Primeiros passos vem com os dados (A21 ajuste 1): um backup de um IClass em uso
+    // restaurado numa instalação nova, depois do primeiro acesso, não leva o administrador
+    // do backup ao /bem-vindo nem mostra o cartão (setupState.mergeRestoredSetup).
+    if (previous.setup !== undefined) {
+        const restoredSetup = settings.setup && typeof settings.setup === 'object' && !Array.isArray(settings.setup) ? settings.setup : null;
+        settings.setup = setupState.mergeRestoredSetup(structuredClone(previous.setup), restoredSetup);
+    }
     setupState.markSetupOfExistingData(memory, { now: Date.now() });
     if ((typeof config.examAnswerSecret !== 'string' || config.examAnswerSecret.length < 32)
         && typeof previous.examAnswerSecret === 'string' && previous.examAnswerSecret.length >= 32) {

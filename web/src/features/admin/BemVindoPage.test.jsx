@@ -118,11 +118,34 @@ describe('[UC-PRIMEIROUSO-004] assistente de primeiro uso', () => {
     expect(await screen.findByTestId('endereco-sala')).toHaveTextContent('http://192.168.0.10:3000')
     expect(screen.getByRole('link', { name: /Escolher destino do backup/ })).toHaveAttribute('href', '/sistema')
     expect(screen.getByRole('link', { name: /Publicar Termos/ })).toHaveAttribute('href', '/lgpd')
-    expect(screen.queryByRole('button', { name: 'Pular este passo' })).toBeNull()
+    // O último passo também tem Pular este passo (A21 ajuste 1).
+    expect(screen.getByRole('button', { name: 'Pular este passo' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Concluir' }))
     expect(await screen.findByText('Painel aberto')).toBeInTheDocument()
-    expect(mocks.post).toHaveBeenLastCalledWith('/api/admin/setup/wizard', { acao: 'concluir', passosFeitos: ['instituicao', 'curso', 'pessoas', 'sala'] })
+    // Passar pelos passos 3 e 4 com Continuar e Concluir não conta como feito.
+    expect(mocks.post).toHaveBeenLastCalledWith('/api/admin/setup/wizard', { acao: 'concluir', passosFeitos: ['instituicao', 'curso'] })
     expect(sessionStorage.getItem('iclass-bem-vindo')).toBeNull()
+  })
+
+  it('o atalho aberto conta o passo como feito, mesmo saindo da tela; Pular este passo no último conclui', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('iclass-bem-vindo', JSON.stringify({ step: 2, feitos: [], criado: {} }))
+    const first = renderPage()
+    await screen.findByTestId('bem-vindo-passo')
+    await user.click(screen.getByRole('link', { name: /Cadastrar alunos/ }))
+    expect(await screen.findByText('Tela Alunos')).toBeInTheDocument()
+    expect(JSON.parse(sessionStorage.getItem('iclass-bem-vindo'))).toMatchObject({ step: 2, feitos: ['pessoas'] })
+    first.unmount()
+
+    // A volta continua no passo 3 com o passo marcado; o 4 sai por Pular este passo.
+    renderPage()
+    expect(await screen.findByTestId('bem-vindo-passo')).toHaveTextContent('Passo 3 de 4')
+    await user.click(screen.getByRole('button', { name: 'Continuar' }))
+    expect(screen.getByTestId('bem-vindo-passo')).toHaveTextContent('Passo 4 de 4')
+    expect(mocks.post).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Pular este passo' }))
+    expect(await screen.findByText('Painel aberto')).toBeInTheDocument()
+    expect(mocks.post).toHaveBeenCalledWith('/api/admin/setup/wizard', { acao: 'concluir', passosFeitos: ['pessoas'] })
   })
 
   it('Pular este passo e Voltar não gravam nada; Pular o assistente grava o pulo', async () => {
@@ -176,6 +199,7 @@ describe('[UC-PRIMEIROUSO-004] assistente de primeiro uso', () => {
     expect(mocks.post).toHaveBeenCalledWith('/api/admin/setup/example-course', {})
     await waitFor(() => expect(box).toHaveTextContent('Curso Técnico em TI (exemplo)'))
     expect(box).toHaveTextContent('carregado')
+    expect(JSON.parse(sessionStorage.getItem('iclass-bem-vindo')).feitos).toEqual(['curso'])
   })
 
   it('no IClass que já estava em uso, o endereço /bem-vindo leva ao painel', async () => {

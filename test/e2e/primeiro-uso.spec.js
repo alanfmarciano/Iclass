@@ -2,13 +2,15 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test, expect } = require('@playwright/test');
+const axeSource = require('axe-core').source;
 const proc = require('../backend/fixtures/server-process.js');
 
 // [UC-PRIMEIROUSO-005] Instalação nova de ponta a ponta (fase 3, A21 / P6-S7: UXI-04,
 // OPS-09): um servidor de verdade (TEST_MODE=0, pasta de dados vazia, processo próprio
 // e não o servidor de demonstração da e2e), o primeiro acesso, o assistente /bem-vindo
 // nos quatro passos e o cartão Primeiros passos no Dashboard, no celular (375 px) e no
-// computador (1280 px).
+// computador (1280 px), com o axe em cada passo e no cartão (nenhuma violação crítica nem
+// séria das regras WCAG A/AA).
 
 test.describe.configure({ mode: 'serial' });
 
@@ -41,6 +43,17 @@ async function noHorizontalScroll(page) {
     expect(widths.scroll, 'a página não rola para o lado').toBeLessThanOrEqual(widths.client + 1);
 }
 
+async function expectAccessible(page, context) {
+    if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
+    const results = await page.evaluate(async () => window.axe.run(document, {
+        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+    }));
+    const violations = results.violations
+        .filter(violation => violation.impact === 'critical' || violation.impact === 'serious')
+        .map(violation => ({ id: violation.id, impact: violation.impact, targets: violation.nodes.map(node => node.target.join(' ')) }));
+    expect(violations, `${context}: ${JSON.stringify(violations, null, 2)}`).toEqual([]);
+}
+
 test('[UC-PRIMEIROUSO-005] instalação nova: primeiro acesso, assistente e Primeiros passos no celular e no computador', async ({ page }) => {
     test.setTimeout(90000);
     await page.setViewportSize({ width: 375, height: 812 });
@@ -57,6 +70,7 @@ test('[UC-PRIMEIROUSO-005] instalação nova: primeiro acesso, assistente e Prim
     await expect(page.getByTestId('bem-vindo-passo')).toHaveText('Passo 1 de 4');
     await expect(page.getByLabel('Nome da instituição')).toHaveValue('');
     await noHorizontalScroll(page);
+    await expectAccessible(page, 'passo 1');
     await page.getByLabel('Nome da instituição').fill('Escola Técnica Centro');
     await page.getByLabel('Sigla (opcional)').fill('ETC');
     await page.getByRole('button', { name: 'Continuar' }).click();
@@ -68,16 +82,21 @@ test('[UC-PRIMEIROUSO-005] instalação nova: primeiro acesso, assistente e Prim
     await page.getByLabel('Nome do curso').fill('Técnico em Informática');
     await page.getByLabel('Nome da turma').fill('1A');
     await noHorizontalScroll(page);
+    await expectAccessible(page, 'passo 2');
     await page.getByRole('button', { name: 'Continuar' }).click();
 
     // Passo 3: atalhos; passo 4: endereço da sala e segurança.
     await expect(page.getByTestId('bem-vindo-passo')).toHaveText('Passo 3 de 4');
     await expect(page.getByRole('link', { name: /Cadastrar alunos/ })).toHaveAttribute('href', '/alunos');
     await noHorizontalScroll(page);
+    await expectAccessible(page, 'passo 3');
     await page.getByRole('button', { name: 'Continuar' }).click();
     await expect(page.getByTestId('bem-vindo-passo')).toHaveText('Passo 4 de 4');
     await expect(page.getByRole('link', { name: /Escolher destino do backup/ })).toBeVisible();
+    // O último passo também tem Pular este passo (A21 ajuste 1).
+    await expect(page.getByRole('button', { name: 'Pular este passo' })).toBeVisible();
     await noHorizontalScroll(page);
+    await expectAccessible(page, 'passo 4');
     await page.getByRole('button', { name: 'Concluir' }).click();
 
     // Dashboard com o cartão: instituição, curso e turma feitos; alunos pendentes.
@@ -90,10 +109,12 @@ test('[UC-PRIMEIROUSO-005] instalação nova: primeiro acesso, assistente e Prim
     await expect(page.getByTestId('passo-alunos')).toHaveAttribute('data-feito', 'nao');
     await expect(page.getByTestId('passo-alunos').getByRole('link', { name: 'Abrir Alunos' })).toBeVisible();
     await noHorizontalScroll(page);
+    await expectAccessible(page, 'Dashboard com Primeiros passos (375 px)');
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(card).toBeVisible();
     await noHorizontalScroll(page);
+    await expectAccessible(page, 'Dashboard com Primeiros passos (1280 px)');
 
     // Ocultar e mostrar de novo; depois de recarregar, o assistente não volta.
     await card.getByRole('button', { name: 'Ocultar' }).click();

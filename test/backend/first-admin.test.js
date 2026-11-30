@@ -332,8 +332,14 @@ test('[UC-PRIMEIROUSO-003] a configuração inicial é protegida: o POST genéri
     const protectedBefore = db.currentProtectedConfig();
     assert.deepEqual(protectedBefore.setup, before);
 
-    // Restauração de um backup de outro computador (setup 'migrada' de lá).
+    // Restauração de um backup de outro computador (setup 'migrada' de lá): a marca do
+    // primeiro acesso fica a desta instalação; o andamento do assistente vem com os dados
+    // (A21 ajuste 1: o administrador do backup não cai no /bem-vindo).
     db.memory.config.settings.setup = { origem: 'migrada', administradorEm: 5, assistenteConcluidoEm: 5 };
+    await db.runAfterRestore(db.memory, { keepProtectedConfig: true, previousProtectedConfig: protectedBefore, exact: true });
+    assert.deepEqual(db.memory.config.settings.setup, { ...before, origem: 'migrada', assistenteConcluidoEm: 5 });
+    // Backup de uma instalação nova ainda sem nada: fica exatamente a de agora.
+    db.memory.config.settings.setup = { origem: 'instalacao-nova', administradorEm: 5 };
     await db.runAfterRestore(db.memory, { keepProtectedConfig: true, previousProtectedConfig: protectedBefore, exact: true });
     assert.deepEqual(db.memory.config.settings.setup, before);
 

@@ -32,6 +32,7 @@ const WIZARD_SCHEMA = body({
 });
 const EXAMPLE_COURSE_SCHEMA = body({ schoolId: str({ max: 100, nullable: true, label: 'escola' }) });
 const { isFullAdmin } = require('../utils/adminRoles.js');
+const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const serverLifecycle = require('../utils/serverLifecycle.js');
 const { connectionInfo, httpsAvailable, networkHttpsStatus, studentsHttpsEnabled } = require('../utils/networkPolicy.js');
 const secureConnection = require('../utils/secureConnection.js');
@@ -397,8 +398,9 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     // --- Primeiros passos, assistente e curso de exemplo (A21 / P6-S7: UXI-04, OPS-09) ----
 
     // GET /api/admin/setup/checklist (page.dashboard no guarda): o cartão "Primeiros passos"
-    // e se o assistente /bem-vindo ainda está pendente. Só o administrador pleno recebe os
-    // itens (utils/setupChecklist.js).
+    // e se o assistente /bem-vindo ainda está pendente. O administrador pleno recebe os oito
+    // itens; os outros papéis, os que não são de sistema (backup e Termos ficam de fora) e
+    // das telas que a conta abre (utils/setupChecklist.js).
     router.get('/api/admin/setup/checklist', (req, res) => {
         validateAdmin(req, res, (config, matchedAdmin) => {
             const fullAdmin = isFullAdmin(matchedAdmin);
@@ -407,7 +409,8 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                 success: true,
                 ...setupChecklist.setupChecklist(db.memory, {
                     fullAdmin,
-                    network: fullAdmin ? studentAddresses(req) : null,
+                    canAccess: permission => canAccessAdminPermission(matchedAdmin, permission),
+                    network: studentAddresses(req),
                     exampleAvailable: fullAdmin && setupChecklist.exampleCourseAvailable(),
                 }),
             });

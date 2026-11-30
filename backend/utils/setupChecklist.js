@@ -5,10 +5,12 @@
 // desatualizado): oito itens, cada um com feito/pendente, o texto curto e o lugar do painel
 // onde se resolve. O cartão some quando tudo está feito ou quando o administrador clica em
 // "Ocultar" (settings.setup.primeirosPassosOcultosEm). Só aparece:
-// - para o administrador pleno (é a configuração da instalação; o professor e os outros
-//   papéis não resolvem a maioria dos itens nem podem ocultar o cartão);
+// - completo para o administrador pleno (é a configuração da instalação: só ele vê os itens
+//   de sistema, backup e Termos, e só ele oculta o cartão); os outros papéis do painel
+//   recebem os itens das telas que abrem (A21 ajuste 1, contrato da rota no desenho);
 // - numa instalação que nasceu vazia nesta versão (setup.origem 'instalacao-nova'). O banco
-//   que já estava em uso ('migrada', como o do Alan) nunca vê o cartão nem o assistente.
+//   que já estava em uso ('migrada', como o do Alan) nunca vê o cartão nem o assistente,
+//   nem depois de restaurar o backup dele numa instalação nova (setupState.mergeRestoredSetup).
 //
 // O assistente /bem-vindo aparece depois do primeiro acesso (setup.administradorEm) e
 // enquanto setup.assistenteConcluidoEm não existir; "Pular o assistente" também grava
@@ -124,6 +126,7 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'O nome e a logo aparecem na tela de entrada, nos documentos impressos e nos certificados.',
             link: '/identidade',
             acao: 'Abrir Identidade',
+            permissao: 'schools.scope',
         },
         {
             id: 'curso',
@@ -132,6 +135,7 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'O curso reúne os módulos, as apostilas e as avaliações.',
             link: '/turmas',
             acao: 'Abrir Turmas',
+            permissao: 'page.classes',
         },
         {
             id: 'turma',
@@ -140,6 +144,7 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'Cada turma tem os seus alunos, a chamada e as provas.',
             link: '/turmas',
             acao: 'Abrir Turmas',
+            permissao: 'page.classes',
         },
         {
             id: 'alunos',
@@ -148,6 +153,7 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'Cadastre um por um ou deixe a turma aberta para os alunos se cadastrarem pelo celular.',
             link: '/alunos',
             acao: 'Abrir Alunos',
+            permissao: 'page.students',
         },
         {
             id: 'material',
@@ -156,6 +162,7 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'Apostilas e arquivos liberados aparecem para os alunos da turma.',
             link: '/materiais',
             acao: 'Abrir Materiais',
+            permissao: 'page.materials',
         },
         {
             id: 'backup',
@@ -164,6 +171,7 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'Hoje o backup fica só neste computador. Um pendrive ou HD externo protege os dados se o computador quebrar.',
             link: '/sistema',
             acao: 'Abrir Sistema',
+            sistema: true,
         },
         {
             id: 'termos',
@@ -172,6 +180,7 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'Os alunos leem e aceitam os dois no primeiro acesso.',
             link: '/lgpd',
             acao: 'Abrir Privacidade',
+            sistema: true,
         },
         {
             id: 'endereco',
@@ -180,22 +189,33 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'Os alunos entram pelo endereço da sala (ou pelo QR code), no mesmo Wi-Fi deste computador.',
             link: '/endereco',
             acao: 'Ver endereço da sala',
+            permissao: 'page.dashboard',
         },
     ];
 }
 
-// GET /api/admin/setup/checklist. Para quem não é administrador pleno, nada (o cartão não
-// aparece). Devolve { itens, feitos, total, oculto, concluido, mostrar,
-// assistentePendente, origem, cursoExemplo: { disponivel } }.
-function setupChecklist(memory, { fullAdmin = false, network = null, exampleAvailable = false } = {}) {
+// GET /api/admin/setup/checklist. Devolve { itens, feitos, total, oculto, concluido,
+// mostrar, podeOcultar, assistentePendente, origem, cursoExemplo: { disponivel } }.
+// - O administrador pleno recebe os oito itens, pode ocultar o cartão e é quem passa pelo
+//   assistente e carrega o curso de exemplo.
+// - Os outros papéis do painel (professor, Coordenação, Secretaria...) recebem os itens
+//   que não são de sistema (backup e Termos ficam só com o administrador, contrato da rota
+//   no desenho do P6) e, desses, só os da tela que a conta abre (canAccess(permissão)):
+//   o professor não recebe "Dê o nome da sua instituição", que ele não resolve. Eles não
+//   ocultam o cartão (o "Ocultar" do administrador vale para todos), não passam pelo
+//   assistente e não carregam o curso de exemplo.
+// Em todos os casos o cartão só aparece na instalação nova (setup.origem
+// 'instalacao-nova'), enquanto houver item pendente e o administrador não o ocultou.
+function setupChecklist(memory, { fullAdmin = false, canAccess = null, network = null, exampleAvailable = false } = {}) {
     const setup = setupSettings(memory);
     const novaInstalacao = setup.origem === 'instalacao-nova';
     const oculto = !!setup.primeirosPassosOcultosEm;
-    if (!fullAdmin) {
-        // Quem não é administrador pleno não recebe nada da configuração inicial.
-        return { itens: [], feitos: 0, total: 0, oculto: false, concluido: false, mostrar: false, assistentePendente: false, origem: null, cursoExemplo: { disponivel: false } };
-    }
-    const itens = checklistItems(memory, { network });
+    const allowed = item => {
+        if (fullAdmin) return true;
+        if (item.sistema) return false;
+        return typeof canAccess === 'function' && !!item.permissao && canAccess(item.permissao) === true;
+    };
+    const itens = checklistItems(memory, { network }).filter(allowed).map(({ permissao, sistema, ...item }) => item);
     const feitos = itens.filter(item => item.feito).length;
     const concluido = feitos === itens.length;
     return {
@@ -204,10 +224,11 @@ function setupChecklist(memory, { fullAdmin = false, network = null, exampleAvai
         total: itens.length,
         oculto,
         concluido,
-        mostrar: novaInstalacao && !oculto && !concluido,
-        assistentePendente: novaInstalacao && !!setup.administradorEm && !setup.assistenteConcluidoEm,
+        mostrar: novaInstalacao && !oculto && !concluido && itens.length > 0,
+        podeOcultar: !!fullAdmin,
+        assistentePendente: !!fullAdmin && novaInstalacao && !!setup.administradorEm && !setup.assistenteConcluidoEm,
         origem: setup.origem,
-        cursoExemplo: { disponivel: !!exampleAvailable },
+        cursoExemplo: { disponivel: !!fullAdmin && !!exampleAvailable },
     };
 }
 

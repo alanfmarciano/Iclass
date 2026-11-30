@@ -6,30 +6,33 @@ import { HelpLink } from '../../../components/ui/HelpLink'
 import { useApi } from '../../../hooks/useApi'
 import { api } from '../../../lib/api'
 import { useAuth } from '../../../context/AuthProvider'
-import { isFullAdmin } from '../../../lib/adminPermissions'
+import { canAccessAdminPermission, isFullAdmin } from '../../../lib/adminPermissions'
 
 // Cartão "Primeiros passos" (fase 3, A21 / P6-S7: UXI-04; D17 do P6). Os itens vêm do
 // servidor (GET /api/admin/setup/checklist, calculados do próprio dado: nunca ficam
-// desatualizados). Aparece só para o administrador pleno, só numa instalação nova e
-// enquanto houver item pendente; "Ocultar" tira o cartão (POST /api/admin/setup/wizard),
-// com "Mostrar de novo" logo em seguida para desfazer. Com redirectWhenPending, leva ao
-// assistente /bem-vindo enquanto ele não foi concluído nem pulado (o painel abre nele
-// depois do primeiro acesso).
+// desatualizados). Aparece só numa instalação nova e enquanto houver item pendente. O
+// administrador pleno vê os oito itens e pode ocultar o cartão (POST
+// /api/admin/setup/wizard), com "Mostrar de novo" logo em seguida para desfazer; os outros
+// papéis do painel veem os itens das telas que abrem, sem backup e Termos e sem
+// "Ocultar" (o servidor decide: podeOcultar). Com redirectWhenPending, leva o
+// administrador ao assistente /bem-vindo enquanto ele não foi concluído nem pulado (o
+// painel abre nele depois do primeiro acesso).
 
 export const CHECKLIST_PATH = '/api/admin/setup/checklist'
 
 export function PrimeirosPassosCard({ redirectWhenPending = false }) {
   const { auth } = useAuth()
   const fullAdmin = isFullAdmin(auth)
-  const checklist = useApi(fullAdmin ? CHECKLIST_PATH : null)
+  const canSee = fullAdmin || canAccessAdminPermission(auth, 'page.dashboard')
+  const checklist = useApi(canSee ? CHECKLIST_PATH : null)
   const [hiddenNow, setHiddenNow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  if (!fullAdmin) return null
+  if (!canSee) return null
   const data = checklist.data
   if (!data) return null
-  if (redirectWhenPending && data.assistentePendente) return <Navigate to="/bem-vindo" replace />
+  if (redirectWhenPending && fullAdmin && data.assistentePendente) return <Navigate to="/bem-vindo" replace />
 
   async function act(acao) {
     setBusy(true)
@@ -70,7 +73,7 @@ export function PrimeirosPassosCard({ redirectWhenPending = false }) {
           </h2>
           <p className="mt-0.5 text-sm text-muted">O que falta para o IClass ficar pronto para as aulas.</p>
         </div>
-        <Button variant="ghost" size="sm" icon={EyeOff} loading={busy} onClick={() => act('ocultar-primeiros-passos')}>Ocultar</Button>
+        {data.podeOcultar && <Button variant="ghost" size="sm" icon={EyeOff} loading={busy} onClick={() => act('ocultar-primeiros-passos')}>Ocultar</Button>}
       </header>
 
       <div>

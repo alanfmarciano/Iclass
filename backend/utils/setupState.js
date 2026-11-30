@@ -160,6 +160,34 @@ function markAdministratorCreated(memory, now = Date.now()) {
     return true;
 }
 
+// Restaurar um backup (gancho 'protectedConfig' de database.js, A21 ajuste 1): a marca do
+// primeiro acesso (administradorEm) continua a desta instalação, mas o andamento da
+// configuração inicial vem junto com os dados. current: settings.setup desta instalação,
+// lida antes da restauração; restored: a do backup, já conferida pela normalização de todo
+// boot (o gancho 'schemaMigrations' roda antes), ou null. Só avança, nunca volta:
+// - os dados do backup vinham de um IClass em uso (origem 'migrada', como todo backup da
+//   versão 281029f com curso ou conta): a instalação passa a 'migrada', com o assistente
+//   concluído (o administrador do backup não é levado ao /bem-vindo nem vê o cartão);
+// - o backup já tinha o assistente concluído ou pulado, ou os Primeiros passos ocultados:
+//   a marca vem para cá quando aqui ainda não há.
+// Um backup da própria instalação nova ainda no meio do assistente não muda nada.
+function mergeRestoredSetup(current, restored, now = Date.now()) {
+    const next = isPlainObject(current) ? { ...current } : {};
+    const backup = isPlainObject(restored) ? restored : {};
+    if (backup.origem === 'migrada') {
+        next.origem = 'migrada';
+        if (!validTime(next.assistenteConcluidoEm)) next.assistenteConcluidoEm = validTime(backup.assistenteConcluidoEm) ? backup.assistenteConcluidoEm : now;
+    }
+    if (validTime(backup.assistenteConcluidoEm) && !validTime(next.assistenteConcluidoEm)) {
+        next.assistenteConcluidoEm = backup.assistenteConcluidoEm;
+        next.assistentePulado = backup.assistentePulado === true;
+    }
+    if (validTime(backup.primeirosPassosOcultosEm) && !validTime(next.primeirosPassosOcultosEm)) {
+        next.primeirosPassosOcultosEm = backup.primeirosPassosOcultosEm;
+    }
+    return next;
+}
+
 // O código que a migração '2026-11-p6-setup-migrado' roda (entra no hash dela): mudar uma
 // destas funções depois de publicada exige uma linha nova no registro.
 const MARK_SETUP_DEPENDENCIES = Object.freeze([
@@ -187,5 +215,6 @@ module.exports = {
     isFirstAccessPending,
     markAdministratorCreated,
     markSetupOfExistingData,
+    mergeRestoredSetup,
     setupSettings,
 };

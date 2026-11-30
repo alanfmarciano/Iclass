@@ -23,9 +23,9 @@ No IClass instalado do zero, depois de criar a conta de administrador, abre o as
 3. **Alunos e professores**: atalhos para cadastrar os alunos e criar as contas dos professores.
 4. **Sala e segurança**: o endereço da sala com o QR code, e os atalhos para escolher onde guardar a cópia do backup e publicar os Termos.
 
-Em cada passo há **Voltar**, **Pular este passo** e **Continuar**; **Pular o assistente** encerra de vez. Se você sair por um atalho, abra o endereço `/bem-vindo` de novo para continuar de onde parou.
+Em cada passo há **Voltar**, **Pular este passo** e **Continuar** (no último, **Concluir**); **Pular o assistente** encerra de vez. Se você sair por um atalho, abra o endereço `/bem-vindo` de novo para continuar de onde parou.
 
-No Dashboard, o cartão **Primeiros passos** mostra o que ainda falta (o nome da instituição, o curso, a turma, os alunos, o primeiro material, o destino do backup, os Termos e a rede da sala), com um botão que abre a tela certa. Cada item fica marcado sozinho quando a coisa é feita. **Ocultar** tira o cartão (logo depois aparece **Mostrar de novo**, se foi sem querer); quando tudo estiver feito, ele some. O assistente e o cartão só aparecem para o administrador e só numa instalação nova: quem já usava o IClass não vê nenhum dos dois.
+No Dashboard, o cartão **Primeiros passos** mostra o que ainda falta (o nome da instituição, o curso, a turma, os alunos, o primeiro material, o destino do backup, os Termos e a rede da sala), com um botão que abre a tela certa. Cada item fica marcado sozinho quando a coisa é feita. **Ocultar** tira o cartão (logo depois aparece **Mostrar de novo**, se foi sem querer); quando tudo estiver feito, ele some. O cartão e o assistente só aparecem numa instalação nova. O administrador vê os oito itens e é quem oculta o cartão; os professores e as outras contas do painel veem os itens das telas que abrem, sem o backup e os Termos. Quem já usava o IClass não vê nenhum dos dois, nem depois de restaurar o próprio backup num computador novo.
 
 ## Dashboard {#dashboard}
 
