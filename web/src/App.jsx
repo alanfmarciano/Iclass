@@ -62,6 +62,9 @@ const CadastrosEncerradosPage = lazyPage(() => import('./features/admin/Cadastro
 const LegalDocumentPage = lazyPage(() => import('./features/LegalDocumentPage'))
 // Pública (sem login): guia de instalação do certificado da conexão segura (H6c, OPS-08).
 const CertificadoPage = lazyPage(() => import('./features/CertificadoPage'))
+// Pública (sem login): validar o certificado de conclusão pelo código ou pelo QR
+// (fase 3, B17 / P4-S12, FUN-07). /certificado é o guia da conexão segura (H6c).
+const ValidarPage = lazyPage(() => import('./features/ValidarPage'))
 // Ajuda (fase 3, A1 / P6-S9, OPS-13): /ajuda no painel e /ajuda/aluno pública (abre sem
 // login: quem não consegue entrar é quem mais precisa dela).
 const AjudaPage = lazyPage(() => import('./features/help/AjudaPage'))
@@ -197,6 +200,9 @@ export default function App() {
       <Route path="/privacidade" element={<LegalDocumentPage kind="privacidade" />} />
       {/* Guia do certificado: aberto a qualquer um, em http e em https (H6c). */}
       <Route path="/certificado" element={<CertificadoPage />} />
+      {/* Validar certificado de conclusão: aberto a qualquer um, com ou sem login (o QR do papel). */}
+      <Route path="/validar" element={<ValidarPage />} />
+      <Route path="/validar/:codigo" element={<ValidarPage />} />
       {/* Ajuda do aluno: aberta a qualquer um, com ou sem login (link "Problemas para entrar?"). */}
       <Route path="/ajuda/aluno" element={<AjudaAlunoPage />} />
 

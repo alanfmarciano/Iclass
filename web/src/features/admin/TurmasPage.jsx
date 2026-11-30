@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Archive, BookCopy, BookOpen, Building2, ClipboardList, Lock, LockOpen, Pencil, Plus, RotateCcw, Search, School, Trash2, UserPlus, Users, UsersRound, Wand2 } from 'lucide-react'
+import { Archive, Award, BookCopy, BookOpen, Building2, ClipboardList, Lock, LockOpen, Pencil, Plus, RotateCcw, Search, School, Trash2, UserPlus, Users, UsersRound, Wand2 } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody } from '../../components/ui/Card'
@@ -23,8 +23,56 @@ import { AcademicTermsSection, brDate, termOptionLabel, termOptionsForCourse } f
 import { groupsPath } from './grupos/groupsPath'
 import { PreviewButton, canPreviewAsStudent } from './PreviewLauncher'
 import { ClassClosureDialog } from './ClassClosureDialog'
+import { CertificadosTurmaPanel } from './CertificadosTurmaPanel'
+import { useBranding } from '../../context/BrandingProvider'
 
 const CLASS_PERIODS = ['Manhã', 'Tarde', 'Noite']
+
+// Configuração do certificado do curso (B16 / P4-S11 no servidor; tela no B17 / P4-S12):
+// { habilitado, cargaHoraria, exigirAprovacao, exigirFrequencia }; ausente vale o padrão
+// (emite, carga horária da soma das disciplinas, exige aprovação e frequência).
+export function courseCertificateForm(course) {
+  const raw = course && course.certificado && typeof course.certificado === 'object' ? course.certificado : {}
+  return {
+    habilitado: raw.habilitado !== false,
+    cargaHoraria: Number.isInteger(raw.cargaHoraria) ? String(raw.cargaHoraria) : '',
+    exigirAprovacao: raw.exigirAprovacao !== false,
+    exigirFrequencia: raw.exigirFrequencia !== false,
+  }
+}
+
+export function courseCertificatePayload(form) {
+  const hours = String(form?.cargaHoraria ?? '').trim()
+  return {
+    habilitado: form?.habilitado !== false,
+    cargaHoraria: hours === '' ? null : Number(hours),
+    exigirAprovacao: form?.exigirAprovacao !== false,
+    exigirFrequencia: form?.exigirFrequencia !== false,
+  }
+}
+
+// Só vai no pedido quando mudou: curso de antes fica sem a configuração (vale o padrão) e
+// a auditoria não registra mudança que não houve.
+export function courseCertificateChange(form) {
+  if (!form || !form.certificado) return {}
+  return JSON.stringify(form.certificado) === JSON.stringify(form.certificadoInicial) ? {} : { certificado: courseCertificatePayload(form.certificado) }
+}
+
+function CourseCertificateFields({ value, onChange }) {
+  const set = patch => onChange({ ...value, ...patch })
+  return (
+    <fieldset className="space-y-2 rounded-lg border border-border p-3">
+      <legend className="px-1 text-sm font-medium text-text">Certificado</legend>
+      <Switch id="curso-cert-habilitado" checked={value.habilitado} onChange={habilitado => set({ habilitado })} label="Este curso emite certificado" />
+      {value.habilitado && <>
+        <Input type="number" inputMode="numeric" min={0} max={10000} label="Carga horária do certificado (horas)" value={value.cargaHoraria} onChange={event => set({ cargaHoraria: event.target.value })} helper="Em branco: a soma das cargas das disciplinas (quando houver)." />
+        <Switch id="curso-cert-aprovacao" checked={value.exigirAprovacao} onChange={exigirAprovacao => set({ exigirAprovacao })} label="Exigir aprovação (ou curso concluído)" />
+        <Switch id="curso-cert-frequencia" checked={value.exigirFrequencia} onChange={exigirFrequencia => set({ exigirFrequencia })} label="Exigir a frequência mínima" />
+      </>}
+      <p className="text-xs text-muted">Quem não cumpre os requisitos só recebe com "Emitir mesmo assim" e justificativa. O modelo (texto, logo e orientação) fica na Identidade visual.</p>
+    </fieldset>
+  )
+}
 
 function isDeleted(course) {
   return course?.deleted === true || course?.status === 'deleted' || course?.status === 'inactive' || !!course?.deletedAt
@@ -100,6 +148,9 @@ export default function TurmasPage() {
   // Encerrar e reabrir turma (B10 / P2-S9): quem tem "Gerenciar turmas" (classes.manage),
   // como POST /api/admin/class/close no servidor (o escopo da turma o servidor confere).
   const canCloseClasses = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.CLASSES_MANAGE)
+  // Certificados da turma (B17 / P4-S12): students.certificates (administrador e Secretaria).
+  const canCertificates = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_CERTIFICATES)
+  const branding = useBranding()?.branding
   const coursesApi = useApi('/api/admin/course-summaries?includeDeleted=1')
   const classesApi = useApi('/api/admin/classes')
   const schoolsApi = useApi('/api/admin/schools')
@@ -121,6 +172,7 @@ export default function TurmasPage() {
   const [assignmentForm, setAssignmentForm] = useState(null)
   const [confirm, setConfirm] = useState(null)
   const [closure, setClosure] = useState(null)
+  const [certificatesFor, setCertificatesFor] = useState(null)
   const [saving, setSaving] = useState(false)
 
   const courses = coursesApi.data || []
@@ -174,8 +226,8 @@ export default function TurmasPage() {
 
   // permitirImpressao (fase 3, C17 / P5-S3; D25 do P5): o aluno imprime ou salva em PDF a
   // apostila no leitor. Ausente no curso (de antes desta versão) vale ligado.
-  const openNewCourse = () => setCourseForm({ mode: 'create', id: '', name: '', description: '', schoolId: schools[0]?.id || '', permitirImpressao: true })
-  const openEditCourse = () => setCourseForm({ mode: 'edit', id: selectedCourse.id, name: selectedCourse.name || '', description: selectedCourse.description || '', schoolId: selectedCourse.schoolId || '', permitirImpressao: selectedCourse.permitirImpressao !== false })
+  const openNewCourse = () => setCourseForm({ mode: 'create', id: '', name: '', description: '', schoolId: schools[0]?.id || '', permitirImpressao: true, certificado: courseCertificateForm(null), certificadoInicial: courseCertificateForm(null) })
+  const openEditCourse = () => setCourseForm({ mode: 'edit', id: selectedCourse.id, name: selectedCourse.name || '', description: selectedCourse.description || '', schoolId: selectedCourse.schoolId || '', permitirImpressao: selectedCourse.permitirImpressao !== false, certificado: courseCertificateForm(selectedCourse), certificadoInicial: courseCertificateForm(selectedCourse) })
   const openCloneCourse = () => setCourseForm({ mode: 'clone', sourceId: selectedCourse.id, id: `${selectedCourse.id}_COPIA`, name: `${selectedCourse.name} (cópia)`, description: selectedCourse.description || '', schoolId: selectedCourse.schoolId || '' })
 
   async function saveCourse() {
@@ -183,10 +235,10 @@ export default function TurmasPage() {
     if (!form.name?.trim() || !form.schoolId || (form.mode !== 'edit' && !form.id?.trim())) return toast.error('Informe os dados obrigatórios do curso.')
     const ok = await run(async () => {
       if (form.mode === 'create') {
-        const result = await api.post('/api/admin/courses', { id: form.id.trim().toUpperCase(), name: form.name.trim(), description: form.description?.trim(), schoolId: form.schoolId, permitirImpressao: form.permitirImpressao !== false })
+        const result = await api.post('/api/admin/courses', { id: form.id.trim().toUpperCase(), name: form.name.trim(), description: form.description?.trim(), schoolId: form.schoolId, permitirImpressao: form.permitirImpressao !== false, ...courseCertificateChange(form) })
         setSelectedCourseId(result.course.id)
       } else if (form.mode === 'edit') {
-        await api.put(`/api/admin/courses/${encodeURIComponent(form.id)}`, { name: form.name.trim(), description: form.description?.trim(), schoolId: form.schoolId, permitirImpressao: form.permitirImpressao !== false })
+        await api.put(`/api/admin/courses/${encodeURIComponent(form.id)}`, { name: form.name.trim(), description: form.description?.trim(), schoolId: form.schoolId, permitirImpressao: form.permitirImpressao !== false, ...courseCertificateChange(form) })
       } else {
         const result = await api.post(`/api/admin/courses/${encodeURIComponent(form.sourceId)}/clone`, { newId: form.id.trim().toUpperCase(), newName: form.name.trim(), schoolId: form.schoolId }, { timeoutMs: 0 })
         setSelectedCourseId(result.course.id)
@@ -343,7 +395,7 @@ export default function TurmasPage() {
                     <div className="flex flex-wrap items-start justify-between gap-3"><div><h4 className="font-semibold text-text">{cls.name}</h4><p className="text-sm text-muted">{cls.period ? canonicalClassPeriod(cls.period) : 'Sem turno'}</p></div><div className="flex flex-wrap items-center gap-2">{term ? <Badge tone={term.situacao === 'encerrado' ? 'neutral' : 'info'}>{term.situacao === 'encerrado' ? `${term.nome} · encerrado` : term.nome}</Badge> : <Badge tone={canLink ? 'warning' : 'neutral'}>Sem período letivo</Badge>}{cls.encerrada && <Badge tone="warning">Encerrada</Badge>}<Badge tone={cls.registrationEnabled ? 'success' : 'neutral'}>{cls.registrationEnabled ? 'Matrícula aberta' : 'Matrícula fechada'}</Badge><Badge tone="neutral">{cls.studentCount || 0} aluno(s)</Badge><Badge tone={professorTotal ? 'info' : 'warning'}>{professorTotal} professor(es)</Badge></div></div>
                     <div className="mt-3 flex flex-wrap gap-2">{professorTotal === 0 ? <span className="text-xs text-warning">Sem professor</span> : classProfessors.map(professor => <span key={professor.email} className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-xs text-text">{professor.name}<span className="text-subtle">· {teacherSources(professor, selectedCourse, cls.name)[0]}</span></span>)}</div>
                     {cls.encerrada && cls.encerramento?.em && <p className="mt-2 text-xs text-subtle">Encerrada em {new Date(cls.encerramento.em).toLocaleDateString('pt-BR')}{cls.encerramento.por ? ` por ${cls.encerramento.por}` : ''}: notas, chamada, provas e matrícula nova ficam travadas até reabrir.</p>}
-                    {(isAdmin || canGroups || canPreview || canCloseClasses) && !isDeleted(selectedCourse) && <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">{canGroups && <Button size="sm" variant="secondary" icon={UsersRound} aria-label={`Grupos da turma ${cls.name}`} onClick={() => navigate(groupsPath(selectedCourse.id, cls.name), { state: { voltar: '/turmas' } })}>Grupos</Button>}<PreviewButton courseId={selectedCourse.id} studentClass={cls.name} courseName={selectedCourse.name} />{isAdmin && <><Button size="sm" variant="secondary" className="border-primary/60 bg-primary/10 text-primary hover:bg-primary/20 hover:border-primary" icon={Wand2} aria-label={`Abrir assistente de horários da turma ${cls.name}`} onClick={() => navigate(`/turmas/${encodeURIComponent(selectedCourse.id)}/${encodeURIComponent(cls.name)}/assistente`)}>Assistente de horários</Button><Button size="sm" variant="secondary" icon={Users} aria-label={`Atribuir professor à turma ${cls.name}`} onClick={() => openAssignments()}>Atribuir</Button><Button size="sm" variant="ghost" icon={Pencil} aria-label={`Editar turma ${cls.name}`} onClick={() => setClassForm({ mode: 'edit', name: cls.name, period: canonicalClassPeriod(cls.period), registrationEnabled: cls.registrationEnabled !== false, periodoLetivoId: cls.periodoLetivoId || '', periodoLetivoInicial: cls.periodoLetivoId || '', attendanceConfig: cls.attendanceConfig || { toleranciaMin: 10, limiarRiscoPct: 75, grade: {} } })}>Editar</Button>{!cls.encerrada && <Button size="sm" variant="ghost" icon={Trash2} aria-label={`Excluir turma ${cls.name}`} onClick={() => setConfirm({ type: 'class', target: cls })}>Excluir</Button>}</>}{canCloseClasses && (cls.encerrada
+                    {(isAdmin || canGroups || canPreview || canCloseClasses || canCertificates) && !isDeleted(selectedCourse) && <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">{canCertificates && <Button size="sm" variant="secondary" icon={Award} aria-label={`Certificados da turma ${cls.name}`} onClick={() => setCertificatesFor({ courseId: selectedCourse.id, courseName: selectedCourse.name, name: cls.name })}>Certificados</Button>}{canGroups && <Button size="sm" variant="secondary" icon={UsersRound} aria-label={`Grupos da turma ${cls.name}`} onClick={() => navigate(groupsPath(selectedCourse.id, cls.name), { state: { voltar: '/turmas' } })}>Grupos</Button>}<PreviewButton courseId={selectedCourse.id} studentClass={cls.name} courseName={selectedCourse.name} />{isAdmin && <><Button size="sm" variant="secondary" className="border-primary/60 bg-primary/10 text-primary hover:bg-primary/20 hover:border-primary" icon={Wand2} aria-label={`Abrir assistente de horários da turma ${cls.name}`} onClick={() => navigate(`/turmas/${encodeURIComponent(selectedCourse.id)}/${encodeURIComponent(cls.name)}/assistente`)}>Assistente de horários</Button><Button size="sm" variant="secondary" icon={Users} aria-label={`Atribuir professor à turma ${cls.name}`} onClick={() => openAssignments()}>Atribuir</Button><Button size="sm" variant="ghost" icon={Pencil} aria-label={`Editar turma ${cls.name}`} onClick={() => setClassForm({ mode: 'edit', name: cls.name, period: canonicalClassPeriod(cls.period), registrationEnabled: cls.registrationEnabled !== false, periodoLetivoId: cls.periodoLetivoId || '', periodoLetivoInicial: cls.periodoLetivoId || '', attendanceConfig: cls.attendanceConfig || { toleranciaMin: 10, limiarRiscoPct: 75, grade: {} } })}>Editar</Button>{!cls.encerrada && <Button size="sm" variant="ghost" icon={Trash2} aria-label={`Excluir turma ${cls.name}`} onClick={() => setConfirm({ type: 'class', target: cls })}>Excluir</Button>}</>}{canCloseClasses && (cls.encerrada
                       ? <Button size="sm" variant="secondary" icon={LockOpen} aria-label={`Reabrir turma ${cls.name}`} onClick={() => setClosure({ mode: 'reopen', targets: [{ courseId: selectedCourse.id, courseName: selectedCourse.name, name: cls.name }] })}>Reabrir turma</Button>
                       : <Button size="sm" variant="ghost" icon={Lock} aria-label={`Encerrar turma ${cls.name}`} onClick={() => setClosure({ mode: 'close', targets: [{ courseId: selectedCourse.id, courseName: selectedCourse.name, name: cls.name }] })}>Encerrar turma</Button>)}</div>}
                   </div>
@@ -360,7 +412,7 @@ export default function TurmasPage() {
       </PageState>
 
       <Modal open={!!courseForm} onClose={() => setCourseForm(null)} title={courseForm?.mode === 'edit' ? 'Editar curso' : courseForm?.mode === 'clone' ? 'Duplicar curso' : 'Novo curso'} description="Defina a escola responsável e os dados do curso." footer={<><Button variant="ghost" onClick={() => setCourseForm(null)}>Cancelar</Button><Button loading={saving} onClick={saveCourse}>Salvar</Button></>}>
-        {courseForm && <div className="space-y-4">{courseForm.mode !== 'edit' && <Input label="Código do curso" value={courseForm.id} onChange={event => setCourseForm({ ...courseForm, id: event.target.value })} placeholder="EX.: DES" />}<Input label="Nome" value={courseForm.name} onChange={event => setCourseForm({ ...courseForm, name: event.target.value })} /><Input label="Descrição" value={courseForm.description} onChange={event => setCourseForm({ ...courseForm, description: event.target.value })} /><Select label="Escola" value={courseForm.schoolId} onChange={event => setCourseForm({ ...courseForm, schoolId: event.target.value })}><option value="">Selecione</option>{schools.map(school => <option key={school.id} value={school.id}>{school.name}</option>)}</Select>{courseForm.mode !== 'clone' && <div className="space-y-1"><Switch id="curso-permitir-impressao" checked={courseForm.permitirImpressao !== false} onChange={value => setCourseForm({ ...courseForm, permitirImpressao: value })} label="Alunos podem imprimir ou salvar a apostila em PDF" /><p className="text-xs text-muted">Desligado, o botão "Imprimir ou salvar em PDF" some do leitor e a impressão da apostila sai só com "Impressão desativada pela escola.". A folha impressa leva o nome da escola e do curso.</p></div>}</div>}
+        {courseForm && <div className="space-y-4">{courseForm.mode !== 'edit' && <Input label="Código do curso" value={courseForm.id} onChange={event => setCourseForm({ ...courseForm, id: event.target.value })} placeholder="EX.: DES" />}<Input label="Nome" value={courseForm.name} onChange={event => setCourseForm({ ...courseForm, name: event.target.value })} /><Input label="Descrição" value={courseForm.description} onChange={event => setCourseForm({ ...courseForm, description: event.target.value })} /><Select label="Escola" value={courseForm.schoolId} onChange={event => setCourseForm({ ...courseForm, schoolId: event.target.value })}><option value="">Selecione</option>{schools.map(school => <option key={school.id} value={school.id}>{school.name}</option>)}</Select>{courseForm.mode !== 'clone' && <div className="space-y-1"><Switch id="curso-permitir-impressao" checked={courseForm.permitirImpressao !== false} onChange={value => setCourseForm({ ...courseForm, permitirImpressao: value })} label="Alunos podem imprimir ou salvar a apostila em PDF" /><p className="text-xs text-muted">Desligado, o botão "Imprimir ou salvar em PDF" some do leitor e a impressão da apostila sai só com "Impressão desativada pela escola.". A folha impressa leva o nome da escola e do curso.</p></div>}{courseForm.mode !== 'clone' && courseForm.certificado && <CourseCertificateFields value={courseForm.certificado} onChange={certificado => setCourseForm({ ...courseForm, certificado })} />}</div>}
       </Modal>
 
       <Modal open={!!classForm} onClose={() => setClassForm(null)} size="lg" title={classForm?.mode === 'edit' ? 'Editar turma' : 'Nova turma'} description={selectedCourse?.name} footer={<><Button variant="ghost" onClick={() => setClassForm(null)}>Cancelar</Button><Button loading={saving} onClick={saveClass}>Salvar</Button></>}>
@@ -376,6 +428,10 @@ export default function TurmasPage() {
             <GradeEditor config={classForm.attendanceConfig} disciplinas={selectedCourse?.disciplinas || []} onChange={cfg => setClassForm(current => ({ ...current, attendanceConfig: cfg }))} />
           </div>
         </div>}
+      </Modal>
+
+      <Modal open={!!certificatesFor} onClose={() => setCertificatesFor(null)} size="xl" fullScreenOnPhone title={certificatesFor ? `Certificados da turma ${certificatesFor.name}` : 'Certificados da turma'} description={certificatesFor?.courseName}>
+        {certificatesFor && <CertificadosTurmaPanel courseId={certificatesFor.courseId} studentClass={certificatesFor.name} displayName={branding?.displayName || ''} />}
       </Modal>
 
       <ClassClosureDialog open={!!closure} mode={closure?.mode} targets={closure?.targets || []} onClose={() => setClosure(null)}

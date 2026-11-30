@@ -365,6 +365,24 @@ Na ficha do aluno, a "Evolução das notas" passa a filtrar pelo período letivo
 
 <!-- P4 (B16 e B17) escreve aqui: emitir, modelo e validar certificado. -->
 
+O IClass emite o certificado de conclusão do curso, imprime (ou salva em PDF) e deixa qualquer pessoa conferir se ele vale, pelo código ou pelo QR code do papel. Emitir, imprimir e cancelar é para quem tem a permissão de certificados (Administrador e Secretaria); o professor vê a lista na ficha do aluno.
+
+**Antes de emitir: o curso e o modelo.**
+
+- Em **Cursos e turmas > Editar** (o curso), a parte **Certificado** diz se o curso emite certificado, a carga horária (em branco, vale a soma das cargas das disciplinas) e se exige aprovação e a frequência mínima.
+- Em **Identidade visual**, a parte **Certificado** tem o título, o texto, a orientação da folha (paisagem ou retrato), o logo e o rodapé. Os botões embaixo do texto inserem as variáveis: `{nome}`, `{curso}`, `{cargaHoraria}`, `{dataInicio}`, `{dataConclusao}`, `{turma}`, `{escola}` e `{cidade}`. Em branco, vale o texto do nível acima (no Sistema, o texto padrão). A prévia mostra a folha com um aluno de exemplo, e **Imprimir exemplo** abre a folha de verdade.
+- A assinatura, o nome e o cargo do responsável e a cidade vêm do cadastro da escola (**Escolas > editar**). Se o texto usa `{cidade}` e a escola não tem a cidade, a prévia avisa que o trecho sai em branco.
+
+**Emitir para um aluno.** Na ficha do aluno, aba **Certificados**, clique em **Emitir certificado** e escolha a turma (a atual ou uma de onde ele saiu). O diálogo mostra os requisitos de hoje, cada um com a marca de cumprido ou não: matrícula na turma, situação final "Aprovado" (sem critérios de avaliação, curso concluído: turma encerrada ou cadastro "Concluído") e a frequência contra a mínima do curso. As datas e a carga horária já vêm preenchidas pela matrícula e pelo curso; confira e clique em **Emitir certificado**. Quem não cumpre os requisitos só recebe com **Emitir mesmo assim** e uma justificativa, que fica na Auditoria (não sai no papel).
+
+**Emitir para a turma.** Em **Cursos e turmas**, na turma, clique em **Certificados**. A lista mostra cada aluno como **Pode receber**, **Não cumpre** (com o porquê) ou **Emitido**. Em **Emitir para os elegíveis**, deixe as datas em branco para usar as da turma (a conclusão é a data do encerramento, ou hoje; quem saiu antes conclui na data da saída) e clique em **Ver quem recebe**: nada é emitido ainda. Confira a lista e clique em **Confirmar e emitir**. Depois, **Imprimir os emitidos** abre todos de uma vez, uma folha por certificado.
+
+**Imprimir.** **Imprimir** abre a caixa de impressão do navegador: escolha a impressora ou **Salvar como PDF**. Se o navegador bloquear a janela, libere os pop-ups do endereço do IClass. A folha traz o código por extenso e o QR code. A 2ª via sai igual à 1ª, mesmo que a Identidade visual ou o cadastro tenham mudado (a tela avisa quando o modelo mudou). O certificado antigo (código `CERT-...`) não tem documento guardado: **Gerar documento** cria um com os dados de hoje e o mesmo código; confira antes de entregar.
+
+**Cancelar.** **Cancelar certificado** pede o motivo (fica na Auditoria). O certificado continua registrado, mas a conferência passa a responder "Certificado cancelado". Não dá para desfazer: para valer de novo, emita outro.
+
+**Conferir (validar).** O QR code do papel abre a página **/validar** no celular, já com o resultado, sem login. Quem tem só o papel abre **/validar** no endereço da sala e digita o código (os hífens entram sozinhos). A página mostra o nome, o curso, a carga horária, as datas e a escola, como estão no papel, ou diz que o certificado foi cancelado ou não existe. Ela não mostra e-mail nem o motivo do cancelamento. A conferência funciona na rede da escola; fora dela, quem recebe o certificado confirma com a secretaria.
+
 ## Importar alunos {#importar-alunos}
 
 <!-- P4 (C20 e C21) escreve aqui: importar alunos e notas por planilha. -->

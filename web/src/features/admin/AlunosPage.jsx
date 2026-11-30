@@ -12,6 +12,8 @@ import { StudentCloseDialog } from './StudentCloseDialog'
 import { isAnonymizedStatus, isClosedStatus } from './studentDeletion'
 import { StudentPasswordResetDialog, TemporaryPasswordNotice } from './StudentPasswordDialogs'
 import { StudentAuditPanel } from './StudentAuditPanel'
+import { StudentCertificates } from './StudentCertificates'
+import { useBranding } from '../../context/BrandingProvider'
 import { AcademicGradeBadge, historyGrade } from './AcademicGradeBadge'
 import { LoginProtectionBadge, UNLOCK_LOGIN_HINT } from './loginProtection'
 import { passwordHint } from '../../lib/passwordPolicy'
@@ -66,6 +68,7 @@ function emptyForm() {
 export default function AlunosPage() {
   const { auth } = useAuth()
   const { courseId: activeCourseId, courseName, className: activeClassName } = useAdminWorkspace()
+  const branding = useBranding()?.branding
   const nav = useNavigate()
   // Conta com escopo (não é administrador pleno): dados de acessibilidade só leitura e sem
   // desligar aluno, como o professor de antes. Auditoria, segurança e certificados seguem
@@ -217,17 +220,6 @@ export default function AlunosPage() {
 
   async function markPresence() {
     try { await api.post('/api/admin/student/attendance/mark', { email: profile.email, studentClass: studentClassNames(profile)[0] || '' }); toast.success('Presença registrada'); refreshAcademic(profile.email) }
-    catch (e) { toast.error(e.message) }
-  }
-
-  async function issueCert() {
-    if (!profileCourseName) return toast.error('Aluno sem curso definido para o certificado')
-    try { await api.post('/api/admin/student/certificates/issue', { email: profile.email, courseName: profileCourseName }); toast.success('Certificado emitido'); refreshAcademic(profile.email) }
-    catch (e) { toast.error(e.message) }
-  }
-
-  async function revokeCert(id) {
-    try { await api.post('/api/admin/student/certificates/revoke', { id }); toast.success('Certificado cancelado'); refreshAcademic(profile.email) }
     catch (e) { toast.error(e.message) }
   }
 
@@ -481,24 +473,13 @@ export default function AlunosPage() {
               )}
             </Section>
 
+            {/* Certificados (B17 / P4-S12): emitir com os requisitos, imprimir, cancelar com
+                motivo e gerar o documento do antigo; sem students.certificates, só a lista. */}
             <Section title="Certificados">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-subtle">{academic?.certificates?.length || 0} emitido(s)</span>
-                {canCertificates && <Button size="sm" variant="secondary" onClick={issueCert}>Emitir certificado</Button>}
-              </div>
-              {academic?.certificates?.length ? (
-                <div className="space-y-1">
-                  {academic.certificates.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between gap-2 text-xs rounded-md border border-border p-2">
-                      <div className="min-w-0"><p className="text-text truncate">{c.courseName}</p><p className="text-subtle">{c.code}</p></div>
-                      <div className="flex items-center gap-2">
-                        <Badge tone={c.status === 'Emitido' ? 'success' : 'danger'}>{c.status}</Badge>
-                        {canCertificates && c.status === 'Emitido' && <button onClick={() => revokeCert(c.id)} className="text-danger" title="Cancelar"><Trash2 size={14} /></button>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : <p className="text-xs text-muted">Nenhum certificado.</p>}
+              {!academic ? <p className="text-sm text-muted">Carregando…</p> : (
+                <StudentCertificates student={profile} certificates={academic.certificates} canManage={canCertificates}
+                  displayName={branding?.displayName || ''} onChanged={() => refreshAcademic(profile.email)} compact />
+              )}
             </Section>
 
             <Section title="Módulos acessados">
