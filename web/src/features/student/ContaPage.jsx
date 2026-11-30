@@ -6,6 +6,7 @@ import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { HelpLink } from '../../components/ui/HelpLink'
 import { PasswordChangeForm } from '../../components/PasswordChangeForm'
 import { useAuth } from '../../context/AuthProvider'
 import { useBranding } from '../../context/BrandingProvider'
@@ -229,7 +230,9 @@ export default function ContaPage() {
   const identidade = { escola: schoolFromBranding(branding), displayName: branding?.displayName || '' }
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      <PageHeader title="Minha conta" subtitle="Para corrigir nome, e-mail ou turma, fale com o professor ou a secretaria. O telefone você mesmo atualiza." />
+      <PageHeader title="Minha conta" subtitle="Para corrigir nome, e-mail ou turma, fale com o professor ou a secretaria. O telefone você mesmo atualiza.">
+        <HelpLink topic="minha-conta" doc="aluno" className="h-11 w-11" />
+      </PageHeader>
       <Card>
         <CardHeader title="Seus dados" />
         <CardBody>

@@ -28,6 +28,8 @@ describe('[UC-AUTH-003] Minha conta', () => {
     expect(mocks.get).toHaveBeenCalledWith('/api/student/account', undefined)
     expect(screen.getByText('Ana Souza')).toBeInTheDocument()
     expect(screen.getByText('1DES (Desenvolvimento)')).toBeInTheDocument()
+    // O "?" leva à ajuda do aluno (junção J3, leve do B18).
+    expect(screen.getByRole('link', { name: 'Ajuda sobre esta tela' })).toHaveAttribute('href', '/ajuda/aluno#minha-conta')
   })
 
   it('sem matrícula (ou com o servidor fora), a linha não aparece e a página abre assim mesmo', async () => {

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Badge } from '../../components/ui/Badge'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { HelpLink } from '../../components/ui/HelpLink'
 import { PageState } from '../../components/ui/PageState'
 import { useApi } from '../../hooks/useApi'
 import { useStudent } from './useStudent'
@@ -96,7 +97,9 @@ export default function FrequenciaPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <Link to="/aluno" className="inline-flex min-h-[44px] items-center gap-1.5 text-sm text-muted hover:text-text"><ArrowLeft size={15} aria-hidden="true" /> Início</Link>
-      <PageHeader title="Frequência" subtitle={studentClass ? `Turma ${studentClass}: suas presenças e faltas, por disciplina.` : 'Suas presenças e faltas, por disciplina.'} />
+      <PageHeader title="Frequência" subtitle={studentClass ? `Turma ${studentClass}: suas presenças e faltas, por disciplina.` : 'Suas presenças e faltas, por disciplina.'}>
+        <HelpLink topic="frequencia" doc="aluno" className="h-11 w-11" />
+      </PageHeader>
       {!ready ? <p className="text-sm text-muted">Escolha uma turma para ver a frequência.</p> : (
         <PageState loading={api.loading} error={api.error} onRetry={api.refetch}>
           <Card>

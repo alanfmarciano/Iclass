@@ -66,6 +66,8 @@ describe('[UC-CONTA-004] Frequência do aluno', () => {
     expect(screen.getByText('1ª aula · Redes: justificada (conta como falta)')).toBeInTheDocument()
     expect(screen.getByText('Atestado · abonada')).toBeInTheDocument()
     expect(screen.getByText('Justificativa do responsável')).toBeInTheDocument()
+    // O "?" leva à ajuda do aluno (junção J3, leve do B18).
+    expect(screen.getByRole('link', { name: 'Ajuda sobre esta tela' })).toHaveAttribute('href', '/ajuda/aluno#frequencia')
   })
 
   // Ajuste 1 do B18: a falta criada pela hora do acesso aparecia igual à da chamada.
