@@ -7,6 +7,11 @@
 // POST /api/admin/attendance/diary  { courseId, studentClass, date, versao, mesmoAssim?,
 //      aulas: [{ ordem, disciplinaId?, conteudo?, atividade?, observacao? }] }  grava
 //      (junta) as aulas do dia.
+// GET  /api/admin/attendance/diary/month?courseId&studentClass&month=AAAA-MM[&disciplinaId]
+//      o diário do mês (B12 / P4-S8): por disciplina, as aulas dadas (chamada ou conteúdo),
+//      as previstas (calendário letivo), a presença de cada aluno por aula (P, F, J), as
+//      faltas e a frequência no mês e o conteúdo de cada aula; com a identidade da escola
+//      do curso e o fuso, para o documento impresso (web/src/features/admin/diarioPrint.js).
 //
 // Grade do dia (contrato C8 do P4): academicCalendar.lessonsForDate, vazia em dia não
 // letivo e fora do período letivo; nesses dias, a grade da semana só com mesmoAssim (a
@@ -31,19 +36,32 @@
 //   details { date, versao, aulas }). O autosave do mesmo autor não gera entrada.
 // - Falha ao gravar no banco desfaz a mudança na memória (a próxima tentativa da tela
 //   manda a mesma versão e passa).
+// - Mês (só leitura, B12): os alunos são os matriculados na turma, no escopo da conta, e
+//   quem tem registro de presença da turma no mês (saiu da turma depois, ou o cadastro foi
+//   encerrado: a folha do mês é dele também). Cadastro encerrado sem registro no mês só
+//   entra se a mudança de situação foi depois do começo do mês (como a Chamada, H7b), e a
+//   matrícula que começou depois do mês (classes[].desde) também fica de fora. A conta
+//   precisa só da turma (page.students e escopo, como a Chamada); a Coordenação lê.
 // ---------------------------------------------------------------------------
 const express = require('express');
 const db = require('../database.js');
-const { adminCanAccessClass, findClassByNameAndCourse, validateAdmin } = require('../middlewares.js');
+const { adminCanAccessClass, filterStudentsForAdmin, findClassByNameAndCourse, isProfessorAccount, validateAdmin } = require('../middlewares.js');
 const { outOfScopeMessage } = require('../utils/adminRoles.js');
 const { recordAudit } = require('../utils/audit.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
 const { assertClassOpen, isValidDate } = require('../utils/academicCalendar.js');
 const diary = require('../utils/classDiary.js');
+const attendanceUtil = require('../utils/attendance.js');
+const settingsUtil = require('../utils/settings.js');
+const { reportIdentity } = require('../utils/studentReport.js');
+const {
+    classEntryCourseId, classEntryName, isClosedStudentStatus, lastStatusChangeIndex, studentInClass, studentStatusSince,
+} = require('../utils/students.js');
 const { body, bool, int, list, oneOf, query, shape, str } = require('../utils/inputSchema.js');
 
 const { DIARY_LIMITS } = diary;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_PATTERN = /^\d{4}-\d{2}$/;
 
 const CLASS_FIELDS = {
     courseId: str({ max: 100, required: true, label: 'curso' }),
@@ -53,6 +71,12 @@ const CLASS_FIELDS = {
 
 const SCHEMAS = Object.freeze({
     day: query({ ...CLASS_FIELDS, mesmoAssim: oneOf(['', '0', '1', 'true', 'false', 'sim'], { label: 'mesmo assim' }) }),
+    month: query({
+        courseId: CLASS_FIELDS.courseId,
+        studentClass: CLASS_FIELDS.studentClass,
+        month: str({ max: 7, required: true, pattern: MONTH_PATTERN, label: 'mês' }),
+        disciplinaId: str({ max: DIARY_LIMITS.disciplinaMax, label: 'disciplina' }),
+    }),
     save: body({
         ...CLASS_FIELDS,
         mesmoAssim: bool({ nullable: true, label: 'mesmo assim' }),
@@ -100,6 +124,53 @@ function view(found, date, mesmoAssim = false) {
     return diary.diaryDayView(db.memory, { cls: found.cls, course: found.course, date, mesmoAssim });
 }
 
+// Data em que a matrícula do aluno nesta turma começou (classes[].desde, B10), ou null
+// (matrícula antiga, "desde sempre").
+function enrolledSince(student, cls) {
+    const entries = Array.isArray(student && student.classes) ? student.classes : [];
+    const entry = entries.find(item => item && typeof item === 'object'
+        && classEntryName(item) === cls.name
+        && (!classEntryCourseId(item) || String(classEntryCourseId(item)) === String(cls.courseId)));
+    return entry && DATE_PATTERN.test(String(entry.desde || '')) ? entry.desde : null;
+}
+
+// Os alunos da folha do mês (ver o começo do arquivo).
+function monthStudents(account, cls, { de, ate }) {
+    const withRecord = new Set();
+    (db.memory.attendance || []).forEach(record => {
+        if (!record || typeof record !== 'object') return;
+        const date = String(record.date || '');
+        if (date < de || date > ate || record.studentClass !== cls.name) return;
+        if (record.courseId && String(record.courseId) !== String(cls.courseId)) return;
+        if (attendanceUtil.isIgnoredNonSchoolRecord(record)) return;
+        withRecord.add(String(record.studentEmail || '').trim().toLowerCase());
+    });
+    const all = db.memory.students || [];
+    const emailOf = student => String((student && student.email) || '').trim().toLowerCase();
+    const inScope = new Set(filterStudentsForAdmin(all.filter(student => student && studentInClass(student, cls.name, cls.courseId)), account));
+    const timezone = settingsUtil.getSettings().timezone;
+    let index = null;
+    const sinceOf = student => studentStatusSince(student, student && student.statusChangedAt ? null : (index || (index = lastStatusChangeIndex(db.memory.auditLogs))));
+    return all.filter(student => {
+        if (!student || !emailOf(student)) return false;
+        if (withRecord.has(emailOf(student))) return true;
+        if (!inScope.has(student)) return false;
+        const since = enrolledSince(student, cls);
+        if (since && since > ate) return false;
+        if (!isClosedStudentStatus(student.status)) return true;
+        return attendanceUtil.closedStudentListedOn({ hasRecord: false, date: de, statusChangedAt: sinceOf(student), timezone });
+    });
+}
+
+// Nomes dos professores da turma (papel professor, com a turma no escopo).
+function classProfessors(cls) {
+    return (db.memory.admins || [])
+        .filter(account => account && isProfessorAccount(account) && adminCanAccessClass(account, cls.name, cls.courseId))
+        .map(account => String(account.name || account.email || '').trim())
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
 function createAdminDiaryRouter() {
     const router = express.Router();
 
@@ -113,6 +184,34 @@ function createAdminDiaryRouter() {
         // Os mesmos valores que o roster da Chamada aceita para o "mesmo assim".
         const mesmoAssim = ['1', 'true', 'sim'].includes(params.mesmoAssim);
         return res.json({ success: true, diario: view(found, params.date, mesmoAssim), limites: DIARY_LIMITS });
+    }));
+
+    router.get('/api/admin/attendance/diary/month', (req, res) => validateAdmin(req, res, (config, account) => {
+        const params = SCHEMAS.month.check(req, res);
+        if (!params) return undefined;
+        const found = scopedClass(res, account, params.courseId, params.studentClass);
+        if (!found) return undefined;
+        const range = diary.monthRange(params.month);
+        if (!range) return sendFailure(res, { status: 400, error: 'Mês inválido. Informe o mês no formato AAAA-MM.', field: 'month' });
+        const result = diary.diaryMonthView(db.memory, {
+            cls: found.cls,
+            course: found.course,
+            month: params.month,
+            disciplinaId: params.disciplinaId || '',
+            students: monthStudents(account, found.cls, range),
+            hoje: settingsUtil.today(),
+            professores: classProfessors(found.cls),
+        });
+        if (!result.ok) return sendFailure(res, result);
+        res.set('Cache-Control', 'no-store');
+        return res.json({
+            success: true,
+            diario: result.view,
+            // Cabeçalho e rodapé do documento impresso: a escola do curso desta turma e o
+            // fuso da escola (como o boletim).
+            identidade: reportIdentity(db.memory, found.cls.courseId),
+            fuso: settingsUtil.getSettings().timezone,
+        });
     }));
 
     router.post('/api/admin/attendance/diary', SCHEMAS.save, (req, res) => validateAdmin(req, res, async (config, account) => {

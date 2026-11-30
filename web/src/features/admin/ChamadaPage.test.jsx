@@ -405,3 +405,106 @@ describe('Exportar a presença e o conteúdo das aulas (B11, FUN-09)', () => {
   })
 })
 
+
+describe('Diário de classe do mês (B12, FUN-09)', () => {
+  const mes = {
+    success: true,
+    diario: {
+      courseId: 'curso1', studentClass: '1DES', curso: { id: 'curso1', nome: 'Curso' }, turma: { nome: '1DES', periodo: '' },
+      mes: '2026-11', de: '2026-11-01', ate: '2026-11-30', hoje: null, periodoLetivo: null, professores: ['Marta'],
+      totais: { previstas: 4, previstasAteHoje: null, dadas: 1, alunos: 1 },
+      disciplinas: [{
+        id: 'PROG', nome: 'Programação', professor: '', cargaHoraria: null, noCurso: true, previstas: 4, previstasAteHoje: null, dadas: 1,
+        aulas: [{ date: '2026-11-03', ordem: 2, inicio: '08:20', chamada: true, reposicao: false }],
+        alunos: [{ nome: 'Ana', matricula: '', situacao: 'Ativo', marcas: { '2026-11-03#2': 'P' }, presencas: 1, faltas: 0, justificadas: 0, frequencia: 100 }],
+        conteudos: [{ date: '2026-11-03', ordem: 2, conteudo: 'Laços de repetição', atividade: '', chamada: true, reposicao: false }],
+      }],
+      avisos: [],
+    },
+    identidade: { displayName: 'Rede Técnica', institution: { tradeName: 'Escola Modelo' } },
+    fuso: 'America/Sao_Paulo',
+  }
+  const disciplinas = [{ id: 'RED', nome: 'Redes' }, { id: 'PROG', nome: 'Programação' }]
+  function routes(url, monthResult = () => mes) {
+    if (url.startsWith('/api/settings/public')) return { today: '2026-11-10' }
+    if (url.startsWith('/api/admin/attendance/roster')) return { ...rosterWith([aluno('ana@x.local')]), disciplinas }
+    if (url.startsWith('/api/admin/attendance/diary/month')) return monthResult()
+    if (url.startsWith('/api/admin/attendance/diary')) return { success: true, diario: { courseId: 'curso1', studentClass: '1DES', date: '2026-11-10', versao: null, aulas: [] }, limites: {} }
+    return {}
+  }
+  function fakeWindow() {
+    const written = []
+    return {
+      written,
+      closed: false,
+      document: { readyState: 'complete', open: vi.fn(), write: vi.fn((markup) => written.push(markup)), close: vi.fn() },
+      addEventListener: vi.fn(),
+      focus: vi.fn(),
+      print: vi.fn(),
+      close: vi.fn(function close() { this.closed = true }),
+    }
+  }
+
+  it('[UC-DIARIO-002] "Diário do mês" pede o mês (padrão: o da data) e a disciplina, busca o mês e abre o documento para imprimir', async () => {
+    const user = userEvent.setup()
+    const win = fakeWindow()
+    const open = vi.spyOn(window, 'open').mockReturnValue(win)
+    try {
+      mocks.get.mockImplementation(async (url) => routes(url))
+      render(<ChamadaPage />)
+      await screen.findByText('ana')
+      await waitFor(() => expect(screen.getByLabelText('Data')).toHaveValue('2026-11-10'))
+      await user.click(screen.getByRole('button', { name: 'Diário do mês' }))
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Diário de classe do mês')
+      expect(screen.getByLabelText('Mês')).toHaveValue('2026-11')
+      const select = screen.getByLabelText('Disciplina')
+      expect([...select.options].map((option) => option.textContent)).toEqual(['Todas (uma folha por disciplina)', 'Redes', 'Programação'])
+      await user.selectOptions(select, 'PROG')
+      await user.click(screen.getByRole('button', { name: 'Abrir para imprimir' }))
+      await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary/month?')))
+      const url = mocks.get.mock.calls.map(([u]) => u).find((u) => u.startsWith('/api/admin/attendance/diary/month'))
+      expect(Object.fromEntries(new URL(url, 'http://x').searchParams)).toEqual({ courseId: 'curso1', studentClass: '1DES', month: '2026-11', disciplinaId: 'PROG' })
+      // A janela abre no clique (antes da resposta) e recebe o documento pronto.
+      expect(open).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(win.written.some((markup) => markup.includes('Diário de classe') && markup.includes('Laços de repetição'))).toBe(true))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it('[UC-DIARIO-002] erro do servidor: o diálogo mostra a mensagem e a janela de impressão fecha', async () => {
+    const user = userEvent.setup()
+    const win = fakeWindow()
+    const open = vi.spyOn(window, 'open').mockReturnValue(win)
+    try {
+      mocks.get.mockImplementation(async (url) => routes(url, () => { throw new Error('Mês inválido. Informe o mês no formato AAAA-MM.') }))
+      render(<ChamadaPage />)
+      await screen.findByText('ana')
+      await user.click(screen.getByRole('button', { name: 'Diário do mês' }))
+      await user.click(await screen.findByRole('button', { name: 'Abrir para imprimir' }))
+      expect(await screen.findByText('Mês inválido. Informe o mês no formato AAAA-MM.')).toBeInTheDocument()
+      expect(win.close).toHaveBeenCalled()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it('[UC-DIARIO-002] pop-up bloqueado: avisa para liberar pop-ups; sem mês, o botão fica travado', async () => {
+    const user = userEvent.setup()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    try {
+      mocks.get.mockImplementation(async (url) => routes(url))
+      render(<ChamadaPage />)
+      await screen.findByText('ana')
+      await user.click(screen.getByRole('button', { name: 'Diário do mês' }))
+      await user.click(await screen.findByRole('button', { name: 'Abrir para imprimir' }))
+      expect(await screen.findByText(/O navegador bloqueou a janela de impressão/)).toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Mês'), { target: { value: '' } })
+      expect(screen.getByRole('button', { name: 'Abrir para imprimir' })).toBeDisabled()
+    } finally {
+      open.mockRestore()
+    }
+  })
+})

@@ -1,5 +1,5 @@
 // Diário de classe: o conteúdo de cada aula da turma (fase 3, B11 / P4-S7, FUN-09; D3, D4
-// e D5 do P4).
+// e D5 do P4) e o documento do mês com aulas previstas x dadas (B12 / P4-S8, no fim).
 //
 // Uma coleção só, memory.classDiary (tabela class_diary, missing 'keep' no registro), com
 // um documento por curso + turma + data:
@@ -42,6 +42,7 @@
 // de quem chama (a rota em backend/routes/adminDiary.js).
 const crypto = require('crypto');
 const academicCalendar = require('./academicCalendar.js');
+const attendanceUtil = require('./attendance.js');
 
 const DIARY_SCHEMA_VERSION = 1;
 const DIARY_LIMITS = Object.freeze({
@@ -372,6 +373,296 @@ function saveDiaryDay(memory, { cls, course, date, versao, aulas, mesmoAssim = f
     return { ok: true, changed: true, created: false, record, audit: audited ? { action: 'diary_changed', ...diff } : null };
 }
 
+// --- documento do mês: presença por aula e aulas previstas x dadas (B12 / P4-S8) --------
+//
+// diaryMonthView monta o diário de classe de um mês, uma parte por disciplina:
+// - Aulas dadas (D5 do P4): a aula (data + ordem) com chamada gravada (algum registro de
+//   origem 'chamada' da turma na data, na ordem da aula) ou com conteúdo no diário. A
+//   presença automática do acesso e a marcação individual de um aluno não fazem a aula
+//   dada sozinhas (a chamada é o registro da turma); o dia que só tem elas vira aviso.
+//   A disciplina da aula é a das aulas da chamada (a mais frequente), depois a do diário e
+//   só então a da grade da semana.
+// - Aulas previstas: academicCalendar.plannedLessons no mês (dentro do período letivo da
+//   turma, sem os dias não letivos); previstasAteHoje, só no mês de hoje. Turma sem período
+//   letivo: a grade da semana no mês, sem os dias não letivos, com aviso.
+// - Presença: para cada aluno e aula dada, a marca do registro que vale no dia (o mesmo da
+//   frequência e da Chamada: attendanceUtil.effectiveDayRecord, sem a presença do acesso
+//   em dia não letivo): 'P' presente, 'F' falta, 'J' justificada, '' sem registro naquela
+//   aula. Faltas e frequência do mês contam como computeAttendanceStats: a justificada
+//   abonada não conta como falta nem entra no total.
+// Quem entra na lista de alunos é decisão de quem chama (a rota: matriculados no escopo da
+// conta e quem tem registro no mês); aqui só se calcula.
+
+const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+const SEM_DISCIPLINA = 'Sem disciplina';
+const MARK_BY_STATUS = Object.freeze({ presente: 'P', falta: 'F', justificada: 'J' });
+
+// Primeiro e último dia do mês 'AAAA-MM', ou null.
+function monthRange(month) {
+    const match = MONTH_RE.exec(text(month));
+    if (!match) return null;
+    const last = new Date(Date.UTC(Number(match[1]), Number(match[2]), 0)).getUTCDate();
+    return { de: `${match[1]}-${match[2]}-01`, ate: `${match[1]}-${match[2]}-${String(last).padStart(2, '0')}` };
+}
+
+const lessonId = (date, ordem) => `${date}#${ordem}`;
+const upper = value => text(value).toUpperCase();
+
+// Registro de presença desta turma no intervalo (curso igual, ou registro antigo sem
+// curso), como o filtro da Chamada e da exportação.
+function isClassRecordInRange(record, cls, de, ate) {
+    if (!record || typeof record !== 'object') return false;
+    const date = text(record.date);
+    if (!date || date < de || date > ate) return false;
+    if (text(record.studentClass) !== text(cls.name)) return false;
+    return !text(record.courseId) || text(record.courseId) === text(cls.courseId);
+}
+
+function displayName(student) {
+    return text(student && student.nomeSocial) || text(student && student.name) || text(student && student.email);
+}
+
+// options: { cls, course, month: 'AAAA-MM', disciplinaId ('' = todas), students: [cadastro],
+// hoje: 'AAAA-MM-DD' | null, professores: [nome] }. Devolve { ok: false, status, error,
+// field } ou { ok: true, view }.
+function diaryMonthView(memory, { cls, course, month, disciplinaId = '', students = [], hoje = null, professores = [] } = {}) {
+    if (!cls) return fail(404, 'Turma não encontrada.', { field: 'studentClass' });
+    const range = monthRange(month);
+    if (!range) return fail(400, 'Mês inválido. Informe o mês no formato AAAA-MM.', { field: 'month' });
+    const { de, ate } = range;
+    const disciplinas = (course && Array.isArray(course.disciplinas) ? course.disciplinas : [])
+        .filter(item => item && text(item.id));
+    const courseIdByUpper = new Map(disciplinas.map(item => [upper(item.id), text(item.id)]));
+    const canonical = id => (text(id) ? (courseIdByUpper.get(upper(id)) || text(id)) : '');
+    const wanted = text(disciplinaId);
+    if (wanted && !courseIdByUpper.has(upper(wanted))) {
+        return fail(404, 'Disciplina não encontrada neste curso.', { field: 'disciplinaId' });
+    }
+    const wantedId = wanted ? canonical(wanted) : '';
+
+    // Registros de presença da turma no mês, por aluno e data.
+    const records = (memory && Array.isArray(memory.attendance) ? memory.attendance : [])
+        .filter(record => isClassRecordInRange(record, cls, de, ate));
+    const byStudentDay = new Map();
+    records.forEach(record => {
+        if (attendanceUtil.isIgnoredNonSchoolRecord(record)) return;
+        const key = `${lower(record.studentEmail)}|${text(record.date)}`;
+        if (!byStudentDay.has(key)) byStudentDay.set(key, []);
+        byStudentDay.get(key).push(record);
+    });
+
+    // Aulas dadas: pela chamada (votos de disciplina) e pelo conteúdo do diário.
+    const given = new Map(); // id -> { date, ordem, inicio, votos: Map, diarioDisciplina, chamada, conteudo, atividade, temConteudo }
+    const lessonOf = (date, ordem) => {
+        const id = lessonId(date, ordem);
+        if (!given.has(id)) given.set(id, { date, ordem, inicio: '', votos: new Map(), diarioDisciplina: null, chamada: false, conteudo: '', atividade: '', temConteudo: false });
+        return given.get(id);
+    };
+    const callDates = new Set();
+    records.forEach(record => {
+        if (record.origin !== 'chamada') return;
+        const date = text(record.date);
+        callDates.add(date);
+        attendanceUtil.recordAulas(record).forEach(aula => {
+            const ordem = validOrdem(aula && aula.ordem);
+            if (!ordem) return;
+            const lesson = lessonOf(date, ordem);
+            lesson.chamada = true;
+            if (!lesson.inicio && text(aula.inicio)) lesson.inicio = text(aula.inicio);
+            const id = canonical(aula.disciplinaId);
+            lesson.votos.set(id, (lesson.votos.get(id) || 0) + 1);
+        });
+    });
+    const diaryDates = new Set((memory && Array.isArray(memory.classDiary) ? memory.classDiary : [])
+        .filter(record => sameClass(record, cls.courseId, cls.name) && text(record.date) >= de && text(record.date) <= ate)
+        .map(record => text(record.date)));
+    diaryDates.forEach(date => {
+        storedLessons(findDiary(memory, { courseId: cls.courseId, studentClass: cls.name, date })).forEach(saved => {
+            const lesson = lessonOf(date, saved.ordem);
+            lesson.diarioDisciplina = canonical(saved.disciplinaId);
+            lesson.conteudo = saved.conteudo;
+            lesson.atividade = saved.atividade;
+            lesson.temConteudo = !!(saved.conteudo || saved.atividade);
+        });
+    });
+
+    // Disciplina, horário e reposição de cada aula dada (a grade da semana e a do
+    // calendário da data, lidas uma vez por data).
+    const dayCache = new Map();
+    const dayOf = date => {
+        if (!dayCache.has(date)) dayCache.set(date, academicCalendar.dayStatus(memory, cls, date));
+        return dayCache.get(date);
+    };
+    const lessons = [...given.values()].map(lesson => {
+        const day = dayOf(lesson.date);
+        const weekly = (day.aulasGrade || []).find(aula => validOrdem(aula && aula.ordem) === lesson.ordem) || null;
+        const planned = (day.aulas || []).some(aula => validOrdem(aula && aula.ordem) === lesson.ordem);
+        // A disciplina mais frequente nas aulas da chamada (o registro antigo, sem
+        // disciplina, não vota), depois a do diário e por fim a da grade da semana.
+        const votos = [...lesson.votos.entries()].filter(([id]) => id);
+        let disciplina = votos.length ? votos.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0] : '';
+        if (!disciplina && lesson.diarioDisciplina) disciplina = lesson.diarioDisciplina;
+        if (!disciplina && weekly) disciplina = canonical(weekly.disciplinaId);
+        return {
+            date: lesson.date,
+            ordem: lesson.ordem,
+            inicio: lesson.inicio || (weekly ? text(weekly.inicio) : ''),
+            disciplinaId: disciplina || '',
+            chamada: lesson.chamada,
+            reposicao: !planned,
+            conteudo: lesson.conteudo,
+            atividade: lesson.atividade,
+            temConteudo: lesson.temConteudo,
+        };
+    }).sort((a, b) => a.date.localeCompare(b.date) || a.ordem - b.ordem);
+
+    // Previstas (no mês e até hoje, no mês de hoje), por disciplina.
+    const term = academicCalendar.termForClass(memory, cls);
+    const planned = academicCalendar.plannedLessons(memory, cls, { from: de, to: ate });
+    const plannedToday = hoje && hoje >= de && hoje <= ate ? academicCalendar.plannedLessons(memory, cls, { from: de, to: hoje }) : null;
+    const plannedBy = source => {
+        const out = new Map();
+        Object.entries((source && source.porDisciplina) || {}).forEach(([id, count]) => {
+            const key = canonical(id);
+            out.set(key, (out.get(key) || 0) + Number(count || 0));
+        });
+        return out;
+    };
+    const previstas = plannedBy(planned);
+    const previstasHoje = plannedBy(plannedToday);
+    const mesDeHoje = !!(hoje && hoje >= de && hoje <= ate);
+
+    // Disciplinas do documento: as do curso com aula prevista ou dada no mês (na ordem do
+    // curso), as que não existem mais no curso e, por último, as aulas sem disciplina.
+    const ids = [];
+    disciplinas.forEach(item => {
+        const id = text(item.id);
+        if ((previstas.get(id) || 0) > 0 || lessons.some(lesson => lesson.disciplinaId === id)) ids.push(id);
+    });
+    [...new Set([...lessons.map(lesson => lesson.disciplinaId), ...previstas.keys()])]
+        .filter(id => id && !courseIdByUpper.has(upper(id)) && ((previstas.get(id) || 0) > 0 || lessons.some(lesson => lesson.disciplinaId === id)))
+        .sort((a, b) => a.localeCompare(b))
+        .forEach(id => ids.push(id));
+    if (lessons.some(lesson => !lesson.disciplinaId) || (previstas.get('') || 0) > 0) ids.push('');
+    const chosen = wantedId ? [wantedId] : ids;
+    const nameOf = id => {
+        if (!id) return SEM_DISCIPLINA;
+        const found = disciplinas.find(item => text(item.id) === id);
+        return found ? (text(found.nome) || id) : id;
+    };
+
+    // Alunos (em ordem de nome) e a marca de cada um numa aula.
+    const roster = (Array.isArray(students) ? students : [])
+        .filter(student => student && text(student.email))
+        .map(student => ({ student, email: lower(student.email), nome: displayName(student) }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }) || a.email.localeCompare(b.email));
+    const markOf = (email, lesson) => {
+        const rec = attendanceUtil.effectiveDayRecord(byStudentDay.get(`${email}|${lesson.date}`) || []);
+        if (!rec) return { mark: '', conta: null };
+        const aula = attendanceUtil.recordAulas(rec).find(item => validOrdem(item && item.ordem) === lesson.ordem);
+        if (!aula) return { mark: '', conta: null };
+        const status = text(aula.status).toLowerCase();
+        const mark = MARK_BY_STATUS[status] || '';
+        if (mark === 'P') return { mark, conta: 'presente' };
+        if (mark && attendanceUtil.aulaCountsAsFalta(aula, rec.justificativa || null)) return { mark, conta: 'falta' };
+        return { mark, conta: null };
+    };
+
+    const out = chosen.map(id => {
+        const own = lessons.filter(lesson => lesson.disciplinaId === id);
+        const found = disciplinas.find(item => text(item.id) === id) || null;
+        const alunos = roster.map(({ student, email, nome }) => {
+            const marcas = {};
+            let presencas = 0;
+            let faltas = 0;
+            let justificadas = 0;
+            own.forEach(lesson => {
+                const { mark, conta } = markOf(email, lesson);
+                marcas[lessonId(lesson.date, lesson.ordem)] = mark;
+                if (mark === 'J') justificadas += 1;
+                if (conta === 'presente') presencas += 1;
+                else if (conta === 'falta') faltas += 1;
+            });
+            return {
+                nome,
+                matricula: text(student.matricula),
+                situacao: text(student.status) || 'Ativo',
+                marcas,
+                presencas,
+                faltas,
+                justificadas,
+                frequencia: presencas + faltas ? Math.round((presencas / (presencas + faltas)) * 100) : null,
+            };
+        });
+        return {
+            id,
+            nome: nameOf(id),
+            professor: found ? text(found.professor) : '',
+            cargaHoraria: found && Number.isInteger(found.cargaHoraria) ? found.cargaHoraria : null,
+            noCurso: !id || !!found,
+            previstas: planned ? (previstas.get(id) || 0) : 0,
+            previstasAteHoje: mesDeHoje ? (plannedToday ? (previstasHoje.get(id) || 0) : 0) : null,
+            dadas: own.length,
+            aulas: own.map(lesson => ({ date: lesson.date, ordem: lesson.ordem, inicio: lesson.inicio, chamada: lesson.chamada, reposicao: lesson.reposicao })),
+            alunos,
+            conteudos: own.map(lesson => ({ date: lesson.date, ordem: lesson.ordem, conteudo: lesson.conteudo, atividade: lesson.atividade, chamada: lesson.chamada, reposicao: lesson.reposicao })),
+        };
+    });
+
+    // Avisos do documento.
+    const avisos = [];
+    const brDate = date => date.split('-').reverse().join('/');
+    if (!term) {
+        avisos.push('A turma não tem período letivo: as aulas previstas são as da grade da semana no mês, sem os dias não letivos cadastrados.');
+    } else if (!planned) {
+        avisos.push(`O mês está fora do período letivo ${text(term.nome) || 'da turma'} (${brDate(term.inicio)} a ${brDate(term.fim)}): nenhuma aula prevista.`);
+    } else if (term.inicio > de || term.fim < ate) {
+        avisos.push(`O período letivo ${text(term.nome) || 'da turma'} vai de ${brDate(term.inicio)} a ${brDate(term.fim)}: as aulas previstas contam só os dias dentro dele.`);
+    }
+    const onlyPresenceDays = new Set(records
+        .filter(record => record.origin !== 'chamada' && !attendanceUtil.isIgnoredNonSchoolRecord(record))
+        .map(record => text(record.date))
+        .filter(date => !callDates.has(date) && !lessons.some(lesson => lesson.date === date)));
+    if (onlyPresenceDays.size) {
+        avisos.push(`${onlyPresenceDays.size === 1 ? 'Em 1 dia' : `Em ${onlyPresenceDays.size} dias`} do mês há presença sem a chamada da turma (acesso do aluno ou marcação individual): ${onlyPresenceDays.size === 1 ? 'esse dia não entra' : 'esses dias não entram'} no diário. Faça a chamada para que conte como aula dada.`);
+    }
+    const shown = out.flatMap(item => item.aulas);
+    const semConteudo = out.reduce((sum, item) => sum + item.conteudos.filter(entry => !entry.conteudo && !entry.atividade).length, 0);
+    if (semConteudo) avisos.push(`${semConteudo === 1 ? '1 aula dada está' : `${semConteudo} aulas dadas estão`} sem o conteúdo ministrado no diário.`);
+    const semChamada = shown.filter(lesson => !lesson.chamada).length;
+    if (semChamada) avisos.push(semChamada === 1 ? '1 aula tem conteúdo no diário e não tem chamada: faça a chamada dela.' : `${semChamada} aulas têm conteúdo no diário e não têm chamada: faça a chamada delas.`);
+    out.filter(item => item.id && !item.noCurso).forEach(item => {
+        avisos.push(`A disciplina ${item.id} não existe mais no curso: as aulas dela aparecem com o código.`);
+    });
+    if (!out.length) avisos.push('Nenhuma aula prevista nem dada neste mês.');
+
+    const termView = academicCalendar.termSummary(term);
+    return {
+        ok: true,
+        view: {
+            courseId: text(cls.courseId),
+            studentClass: text(cls.name),
+            curso: { id: text(course && course.id) || text(cls.courseId), nome: text(course && course.name) },
+            turma: { nome: text(cls.name), periodo: text(cls.period) },
+            mes: `${de.slice(0, 7)}`,
+            de,
+            ate,
+            hoje: mesDeHoje ? hoje : null,
+            periodoLetivo: termView,
+            professores: (Array.isArray(professores) ? professores : []).map(text).filter(Boolean),
+            encerrada: academicCalendar.isClassClosed(cls),
+            totais: {
+                previstas: out.reduce((sum, item) => sum + item.previstas, 0),
+                previstasAteHoje: mesDeHoje ? out.reduce((sum, item) => sum + (item.previstasAteHoje || 0), 0) : null,
+                dadas: out.reduce((sum, item) => sum + item.dadas, 0),
+                alunos: roster.length,
+            },
+            disciplinas: out,
+            avisos,
+        },
+    };
+}
+
 module.exports = {
     DIARY_SCHEMA_VERSION,
     DIARY_LIMITS,
@@ -390,4 +681,6 @@ module.exports = {
     changedLessons,
     shouldAuditDiaryChange,
     saveDiaryDay,
+    monthRange,
+    diaryMonthView,
 };

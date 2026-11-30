@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import {
   ClipboardCheck, Download, Check, X, Clock, LogOut, FileText, Paperclip, Users,
-  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, CalendarOff,
+  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, CalendarOff, BookOpen,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
@@ -15,6 +15,8 @@ import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canWriteAdminPermission } from '../../lib/adminPermissions'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ChamadaDiario } from './ChamadaDiario'
+import { openPrintWindow } from '../../lib/printDocument'
+import { printDiario } from './diarioPrint'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -119,6 +121,7 @@ function monthRange(value) {
   const last = new Date(Date.UTC(+m[1], +m[2], 0)).getUTCDate()
   return { from: `${m[1]}-${m[2]}-01`, to: `${m[1]}-${m[2]}-${String(last).padStart(2, '0')}` }
 }
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 const freqTone = (f) => (f == null ? 'text-subtle bg-surface-2' : f < 75 ? 'text-danger bg-danger-soft' : f < 85 ? 'text-warning bg-warning-soft' : 'text-success bg-success-soft')
 
 export default function ChamadaPage() {
@@ -156,6 +159,10 @@ export default function ChamadaPage() {
   const viewKey = `${activeCourseId || ''}::${className || ''}::${date || ''}`
   // Exportar a presença (FUN-09): o período (padrão: o mês da data escolhida) e o curso.
   const [exportRange, setExportRange] = useState(null)
+  // Diário de classe do mês (B12, FUN-09): o mês (padrão: o da data escolhida) e a
+  // disciplina ('' = todas, uma folha por disciplina).
+  const [diarioMes, setDiarioMes] = useState(null)
+  const [disciplinas, setDisciplinas] = useState([])
   const toast = useToast()
   const listRef = useRef(null)
   const autosaveRef = useRef(null)
@@ -171,6 +178,7 @@ export default function ChamadaPage() {
       setMesmoAssim(!!r.mesmoAssim)
       setSemAula(r.naoLetivo || r.foraDoPeriodo ? { naoLetivo: r.naoLetivo || null, foraDoPeriodo: !!r.foraDoPeriodo, periodo: r.periodoLetivo || null, temGrade: (r.aulasGrade || []).length > 0 } : null)
       setRoster(r.roster || [])
+      setDisciplinas(Array.isArray(r.disciplinas) ? r.disciplinas : [])
       setTolerancia(r.toleranciaMin ?? 10)
       const next = {}
       ;(r.roster || []).forEach((s) => {
@@ -286,6 +294,23 @@ export default function ChamadaPage() {
     setExportRange(null)
   }
 
+  // Diário do mês: a janela de impressão abre no clique (antes de esperar o servidor, senão
+  // o navegador bloqueia o pop-up); o documento vem pronto do servidor (diarioPrint.js).
+  async function imprimirDiario({ month, disciplinaId }) {
+    if (!MONTH_RE.test(month || '')) throw new Error('Escolha o mês (AAAA-MM).')
+    const win = openPrintWindow('Preparando o diário de classe…')
+    try {
+      const params = new URLSearchParams({ courseId: activeCourseId || '', studentClass: className, month })
+      if (disciplinaId) params.set('disciplinaId', disciplinaId)
+      const data = await api.get(`/api/admin/attendance/diary/month?${params.toString()}`)
+      if (!printDiario(data, {}, win)) throw new Error('O navegador bloqueou a janela de impressão. Libere pop-ups para este site e tente de novo.')
+      setDiarioMes(null)
+    } catch (e) {
+      try { win?.close() } catch { /* janela já fechada */ }
+      throw e
+    }
+  }
+
   // ---- derivados ----
   const counts = useMemo(() => {
     const c = { p: 0, a: 0, f: 0, j: 0, early: 0, risco: 0, invalid: 0 }
@@ -316,7 +341,7 @@ export default function ChamadaPage() {
     function onKey(e) {
       if (e.target.matches('input, textarea, select')) return
       if (modal) { if (e.key === 'Escape') setModal(null); return }
-      if (exportRange) return
+      if (exportRange || diarioMes) return
       const k = e.key.toLowerCase()
       if (k === 'arrowdown') { e.preventDefault(); setFocusIdx((i) => Math.min(visible.length - 1, i + 1)) }
       else if (k === 'arrowup') { e.preventDefault(); setFocusIdx((i) => Math.max(0, i - 1)) }
@@ -335,7 +360,7 @@ export default function ChamadaPage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [visible, focusIdx, ui, modal, exportRange, setStatus, patch])
+  }, [visible, focusIdx, ui, modal, exportRange, diarioMes, setStatus, patch])
 
   useEffect(() => {
     if (focusIdx < 0 || !listRef.current) return
@@ -363,11 +388,13 @@ export default function ChamadaPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       <PageHeader title="Chamada" subtitle={`Presença por aula · ${courseName || activeCourseId} · ${className}`}>
-        {/* Exportar é por período: aparece também em dia sem aula (sábado, feriado). */}
-        {className && roster.length > 0 && (
-          <div className="flex gap-2">
-            <Button size="sm" variant="secondary" icon={Download} onClick={() => setExportRange(monthRange(date))}>Exportar CSV</Button>
-            {!readOnly && grade.length > 0 && <Button size="sm" icon={ClipboardCheck} loading={saving} onClick={abrirConclusao}>Concluir chamada</Button>}
+        {/* Exportar e o diário do mês são por período: aparecem também em dia sem aula
+            (sábado, feriado). O diário aparece também na turma sem alunos (o conteúdo). */}
+        {className && (
+          <div className="flex flex-wrap gap-2">
+            {roster.length > 0 && <Button size="sm" variant="secondary" icon={Download} onClick={() => setExportRange(monthRange(date))}>Exportar CSV</Button>}
+            <Button size="sm" variant="secondary" icon={BookOpen} onClick={() => setDiarioMes({ month: (date || '').slice(0, 7), disciplinaId: '' })}>Diário do mês</Button>
+            {!readOnly && roster.length > 0 && grade.length > 0 && <Button size="sm" icon={ClipboardCheck} loading={saving} onClick={abrirConclusao}>Concluir chamada</Button>}
           </div>
         )}
       </PageHeader>
@@ -683,6 +710,31 @@ export default function ChamadaPage() {
           <label className="flex flex-col gap-1.5 text-sm font-medium text-text">Até
             <input type="date" value={exportRange?.to || ''} onChange={(e) => setExportRange((cur) => ({ ...(cur || {}), to: e.target.value }))}
               className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm w-full" />
+          </label>
+        </div>
+      </ConfirmDialog>
+
+      {/* Diário de classe do mês: documento para imprimir ou salvar em PDF */}
+      <ConfirmDialog
+        open={!!diarioMes}
+        onClose={() => setDiarioMes(null)}
+        onConfirm={() => imprimirDiario(diarioMes || {})}
+        title="Diário de classe do mês"
+        message={`Documento da turma ${className}${courseName ? ` (${courseName})` : ''}: presença por aula, aulas previstas e dadas e o conteúdo de cada aula, uma folha por disciplina. Abre a caixa de impressão; para PDF, escolha "Salvar como PDF".`}
+        confirmLabel="Abrir para imprimir"
+        confirmDisabled={!MONTH_RE.test(diarioMes?.month || '')}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-text">Mês
+            <input type="month" autoFocus value={diarioMes?.month || ''} placeholder="AAAA-MM" onChange={(e) => setDiarioMes((cur) => ({ ...(cur || {}), month: e.target.value }))}
+              className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm w-full" />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-text">Disciplina
+            <select value={diarioMes?.disciplinaId || ''} onChange={(e) => setDiarioMes((cur) => ({ ...(cur || {}), disciplinaId: e.target.value }))}
+              className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm w-full">
+              <option value="">Todas (uma folha por disciplina)</option>
+              {disciplinas.filter((d) => d && d.id).map((d) => <option key={d.id} value={d.id}>{d.nome || d.id}</option>)}
+            </select>
           </label>
         </div>
       </ConfirmDialog>

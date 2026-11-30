@@ -295,5 +295,6 @@ function buildStudentGradesSummary(memory, { email, course = null, cls = null, h
 module.exports = {
     buildStudentGradesSummary,
     buildStudentReport,
+    reportIdentity,
     resolveReportContext,
 };

@@ -252,7 +252,14 @@ O diário de classe guarda o que foi dado em cada aula da turma, dia a dia. Ele 
 - **Aula que saiu da grade.** Se a grade da turma mudar depois, a aula já escrita continua no diário, marcada "fora da grade deste dia".
 - **Backup.** O diário vai no backup. Restaurar um backup de antes desta versão não apaga o diário de agora.
 
-<!-- P4 (B12) escreve aqui: documento impresso do mês e aulas previstas x dadas. -->
+**Diário do mês (para imprimir ou salvar em PDF).** Na Chamada, toque em **Diário do mês**, escolha o mês (vem o da data aberta) e a disciplina (todas, uma folha para cada, ou uma só) e toque em **Abrir para imprimir**. Abre a caixa de impressão do navegador; para guardar o arquivo, escolha "Salvar como PDF". Cada folha (A4 deitada) traz:
+
+- a turma, a disciplina, o professor, o mês e o período letivo;
+- **aulas previstas x dadas**: previstas são as aulas da grade no mês, sem os feriados e os dias não letivos e só dentro do período letivo (no mês de hoje aparecem também as previstas até hoje); dadas são as aulas com chamada feita ou com conteúdo escrito;
+- a grade dos alunos com **P** (presente), **F** (falta) e **J** (falta justificada; a abonada não conta como falta) em cada aula, as faltas e a frequência do mês. A aula de reposição (num feriado, com a chamada feita mesmo assim) aparece com `*`;
+- o conteúdo de cada aula e as linhas de assinatura do professor e da coordenação.
+
+O dia que só tem a presença automática (o aluno entrou no IClass) sem a chamada não conta como aula dada: o diário avisa, e basta fazer a chamada daquele dia. Turma sem período letivo cadastrado conta as previstas pela grade da semana; o diário avisa. Aluno que saiu da turma no meio do mês continua na folha daquele mês, com as presenças que teve.
 
 ## Avisos {#avisos}
 

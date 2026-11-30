@@ -49,6 +49,18 @@
 
 **Resultado esperado:** o diário do dia volta igual ao reabrir a data; a primeira gravação fica na Auditoria como "Diário da aula registrado" e a mudança feita por outra pessoa, ou mais de 24 h depois, como "Diário da aula alterado", com o antes e o depois. O diário nunca é apagado pela tela.
 
+## UC-DIARIO-002 — Imprimir o diário de classe do mês
+
+**Ator:** quem faz ou consulta a chamada da turma (professor, Professor auxiliar, Secretaria, Coordenação ou administrador).
+
+**Fluxo principal:**
+
+1. Na **Chamada**, o instrutor toca em **Diário do mês**.
+2. Escolhe o mês (o padrão é o da data da chamada) e a disciplina (todas, uma folha por disciplina, ou uma só) e toca em **Abrir para imprimir**.
+3. O sistema abre a caixa de impressão do navegador com o diário; para guardar, o instrutor escolhe "Salvar como PDF".
+
+**Resultado esperado:** uma folha A4 deitada por disciplina com o cabeçalho da escola, a turma, o professor e o mês; as aulas previstas no mês (pelo calendário letivo, sem os feriados) e as aulas dadas (com chamada ou com conteúdo no diário); a grade dos alunos com P, F ou J em cada aula, as faltas e a frequência do mês; o conteúdo de cada aula; e as linhas de assinatura do professor e da coordenação. O dia que só tem a presença automática do acesso não conta como aula dada e aparece num aviso, para o professor fazer a chamada. Se o navegador bloquear a janela, o diálogo avisa para liberar os pop-ups.
+
 ## UC-DIARIO-003 — Exportar a presença por período e curso
 
 **Ator:** quem faz ou consulta a chamada da turma.
