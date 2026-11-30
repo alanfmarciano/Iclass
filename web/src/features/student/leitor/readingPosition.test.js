@@ -6,6 +6,7 @@ import {
   clearReadingPosition,
   currentReadingPosition,
   findParagraph,
+  followTargetWhileImagesLoad,
   loadReadingPosition,
   locateAnnotations,
   readerParagraphs,
@@ -195,6 +196,19 @@ describe('[UC-LEITOR-004] onde o aluno está e onde retomar', () => {
     expect(currentReadingPosition(null, 0)).toBeNull()
   })
 
+  it('passou do fim do texto (Anterior/Próxima, Caderno ou Fórum abaixo): guarda o último parágrafo, não apaga', () => {
+    // Revisão do AG3: com todos os parágrafos acima do topo a função devolvia null, e o
+    // saveReadingPosition(null) apagava a posição de quem desceu até o fórum.
+    placeAt([-900, -800, -700, -600, -500, -400, -300])
+    expect(currentReadingPosition(root, 72)).toEqual({ paragrafo: 'p4', trecho: 'Quatro', secao: 'sec-c' })
+    const target = { email: 'ana@x.local', courseId: 'DES', unitKey: 'U' }
+    saveReadingPosition(target, { paragrafo: 'p3', trecho: 'Três' })
+    saveReadingPosition(target, currentReadingPosition(root, 72))
+    expect(loadReadingPosition(target)).toMatchObject({ paragrafo: 'p4', trecho: 'Quatro' })
+    // Texto sem parágrafo nenhum: nada a guardar.
+    expect(currentReadingPosition(article('<h1 id="sec-x">X</h1>'), 0)).toBeNull()
+  })
+
   it('retoma pelo parágrafo (conferido pelo trecho) ou, sem ele, pelo título da seção', () => {
     const paragraphs = readerParagraphs(root)
     expect(readingPositionTarget(root, { paragrafo: 'p3', trecho: 'Três', secao: 'sec-b' })).toBe(paragraphs[2])
@@ -203,5 +217,57 @@ describe('[UC-LEITOR-004] onde o aluno está e onde retomar', () => {
     expect(readingPositionTarget(root, { paragrafo: 'p3', trecho: 'Sumiu', secao: 'sec-c' }).id).toBe('sec-c')
     expect(readingPositionTarget(root, { paragrafo: '', trecho: '', secao: 'sec-x' })).toBeNull()
     expect(readingPositionTarget(root, null)).toBeNull()
+  })
+})
+
+describe('[UC-LEITOR-004] retomada segue o alvo enquanto as imagens acima carregam', () => {
+  // Revisão do AG3: as figuras (loading=lazy, sem altura) que chegavam depois da rolagem
+  // empurravam o parágrafo retomado para fora da tela.
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  function imageLoads(img, type = 'load') {
+    img.dispatchEvent(new Event(type))
+    vi.advanceTimersByTime(20)
+  }
+
+  it('cada imagem que carrega (ou falha) rola de novo até o alvo', () => {
+    const root = article('<p><img src="a.png" alt=""></p><p>Alvo</p><p><img src="b.png" alt=""></p>')
+    const [a, b] = root.querySelectorAll('img')
+    const scroll = vi.fn()
+    const stop = followTargetWhileImagesLoad(root, scroll)
+    imageLoads(a)
+    expect(scroll).toHaveBeenCalledTimes(1)
+    imageLoads(b, 'error')
+    expect(scroll).toHaveBeenCalledTimes(2)
+    // Um <p> que dispara 'load' (não é imagem) não conta.
+    root.querySelector('p').dispatchEvent(new Event('load'))
+    vi.advanceTimersByTime(20)
+    expect(scroll).toHaveBeenCalledTimes(2)
+    stop()
+    imageLoads(a)
+    expect(scroll).toHaveBeenCalledTimes(2)
+  })
+
+  it('para quando o aluno rola por conta própria (roda, toque, tecla) ou o tempo acaba', () => {
+    const root = article('<p><img src="a.png" alt=""></p><p>Alvo</p>')
+    const img = root.querySelector('img')
+    for (const event of [new Event('wheel'), new Event('touchstart'), new KeyboardEvent('keydown', { key: 'PageDown' })]) {
+      const scroll = vi.fn()
+      followTargetWhileImagesLoad(root, scroll)
+      window.dispatchEvent(event)
+      imageLoads(img)
+      expect(scroll).not.toHaveBeenCalled()
+    }
+    const scroll = vi.fn()
+    followTargetWhileImagesLoad(root, scroll, { timeoutMs: 1000 })
+    vi.advanceTimersByTime(1001)
+    imageLoads(img)
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
+  it('sem raiz ou sem função não quebra', () => {
+    expect(() => followTargetWhileImagesLoad(null, () => {})()).not.toThrow()
+    expect(() => followTargetWhileImagesLoad(article('<p>x</p>'), null)()).not.toThrow()
   })
 })

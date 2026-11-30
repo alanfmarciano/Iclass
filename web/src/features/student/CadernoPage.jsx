@@ -147,7 +147,7 @@ export default function CadernoPage() {
                             </p>
                           )}
                           {item.nota && <p className="whitespace-pre-wrap break-words text-text">{item.nota}</p>}
-                          {href && !item.trecho && <Link to={href} className="text-xs text-primary underline">Abrir o parágrafo na apostila</Link>}
+                          {href && !item.trecho && <Link to={href} className="text-xs text-muted underline underline-offset-2 hover:text-text">Abrir o parágrafo na apostila</Link>}
                         </li>
                       )
                     })}

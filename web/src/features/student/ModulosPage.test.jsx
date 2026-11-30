@@ -40,6 +40,15 @@ function renderAt(path) {
   )
 }
 
+// O texto da unidade aparece no mesmo commit em que o leitor abre, mas os efeitos desse
+// commit (o modo de impressão em <html data-impressao>, os ouvintes de beforeprint) rodam
+// depois, numa tarefa do React. O findByText pode voltar antes dela: com a máquina
+// ocupada, o teste da impressão via o data-impressao ainda vazio (instável na revisão do
+// AG3). Esperar os efeitos é o que o navegador faz antes de o aluno conseguir apertar Ctrl+P.
+async function readerEffectsDone() {
+  await act(async () => {})
+}
+
 beforeEach(() => {
   clearCourseContentCache()
   mocks.released = { Apostila_DES_1: true, Apostila_DES_2: true, Apostila_DES_3: false }
@@ -157,6 +166,7 @@ describe('[UC-CONTEUDO-002] Módulos do aluno · imprimir ou salvar a apostila e
     try {
       renderAt('/aluno/modulos?unidade=Apostila_DES_2&busca=rede')
       expect(await screen.findByText(/Destacando “rede” nesta unidade/)).toBeInTheDocument()
+      await readerEffectsDone()
       const sheet = screen.getByTestId('folha-impressao')
       // Fora da impressão a folha fica vazia (nada repetido na tela nem no leitor de tela).
       expect(sheet).toBeEmptyDOMElement()
@@ -188,6 +198,7 @@ describe('[UC-CONTEUDO-002] Módulos do aluno · imprimir ou salvar a apostila e
   it('Ctrl+P do navegador (beforeprint) também sai só com a apostila; voltar aos módulos tira a folha', async () => {
     renderAt('/aluno/modulos?unidade=Apostila_DES_1')
     expect(await screen.findByText('Texto da apostila.')).toBeInTheDocument()
+    await readerEffectsDone()
     act(() => { window.dispatchEvent(new Event('beforeprint')) })
     const sheet = screen.getByTestId('folha-impressao')
     expect(document.documentElement.dataset.impressao).toBe('apostila')
@@ -208,6 +219,7 @@ describe('[UC-CONTEUDO-002] Módulos do aluno · imprimir ou salvar a apostila e
     try {
       renderAt('/aluno/modulos?unidade=Apostila_DES_1')
       expect(await screen.findByText('Texto da apostila.')).toBeInTheDocument()
+      await readerEffectsDone()
       expect(screen.queryByRole('button', { name: 'Imprimir ou salvar em PDF' })).not.toBeInTheDocument()
       const sheet = screen.getByTestId('folha-impressao')
       expect(document.documentElement.dataset.impressao).toBe('bloqueada')
@@ -381,6 +393,8 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     vi.restoreAllMocks()
   })
 
+  const normalize = (text) => String(text).replace(/\s+/g, ' ').trim()
+
   function annotationsAre(map) {
     const base = mocks.get.getMockImplementation()
     mocks.get.mockImplementation(async (url, options) => (url.startsWith('/api/student/annotations') ? { annotations: map } : base(url, options)))
@@ -445,6 +459,8 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     expect(await screen.findByText(/Trecho anotado não está mais nesta versão da apostila/)).toBeInTheDocument()
     expect(screen.getByText(/1 anotação sua não aparece nesta versão da apostila/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Caderno' })).toHaveAttribute('href', '/aluno/caderno')
+    // Contraste no tema claro (revisão do AG3): sem text-primary no texto pequeno.
+    expect(screen.getByRole('link', { name: 'Caderno' })).not.toHaveClass('text-primary')
     expect(document.querySelectorAll('article .ring-2')).toHaveLength(0)
   })
 
@@ -459,6 +475,38 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
     expect(loadReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' })).toBeNull()
     expect(document.activeElement).toBe(screen.getByTestId('posicao-unidade'))
+  })
+
+  it('rolar até depois do texto (Próxima, Caderno, Fórum) guarda o último parágrafo, não apaga a posição', async () => {
+    const target = { email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    const last = await screen.findByText(/Cada máquina da/)
+    saveReadingPosition(target, { paragrafo: 'p1', trecho: 'A rede local' })
+    // Todos os parágrafos já passaram do topo da tela.
+    document.querySelectorAll('article p, article li, article blockquote').forEach((node) => {
+      node.getBoundingClientRect = () => ({ top: -900, bottom: -800, left: 0, right: 0, width: 0, height: 100 })
+    })
+    fireEvent.scroll(window)
+    await waitFor(() => expect(loadReadingPosition(target)).toMatchObject({ paragrafo: 'p2', trecho: normalize(last.textContent).slice(0, 120) }))
+  })
+
+  it('a posição retomada segue o parágrafo enquanto as figuras acima dele carregam, até o aluno rolar', async () => {
+    courseData.Apostila_DES_2 = '# Começo\n\n![Figura 1](imagens/f1.png)\n\nA rede local liga os computadores.\n\n![Figura 2](imagens/f2.png)\n\n## Endereços\n\nCada máquina da Rede tem um endereço IP.'
+    saveReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }, { paragrafo: 'p4', trecho: 'Cada máquina' })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    expect(await screen.findByText('Continuando de onde você parou.')).toBeInTheDocument()
+    const paragraph = screen.getByText(/Cada máquina da/)
+    const calls = () => Element.prototype.scrollIntoView.mock.contexts.filter((el) => el === paragraph).length
+    const before = calls()
+    expect(before).toBeGreaterThan(0)
+    const [f1, f2] = document.querySelectorAll('article img')
+    act(() => { f1.dispatchEvent(new Event('load')) })
+    await waitFor(() => expect(calls()).toBe(before + 1))
+    // O aluno rolou: a figura que chega depois não puxa mais a página.
+    act(() => { window.dispatchEvent(new Event('wheel')) })
+    act(() => { f2.dispatchEvent(new Event('load')) })
+    await new Promise((resolve) => { setTimeout(resolve, 50) })
+    expect(calls()).toBe(before + 1)
   })
 
   it('sem posição guardada o leitor começa do topo; ?busca= e ?paragrafo= não retomam a posição', async () => {

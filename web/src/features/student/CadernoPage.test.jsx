@@ -214,6 +214,9 @@ describe('[UC-CADERNO-004] Caderno do aluno: destaque leva ao parágrafo da apos
     })
     render(<CadernoPage />)
     expect(await screen.findByRole('link', { name: 'Abrir o parágrafo na apostila' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1&paragrafo=p5')
+    // Texto pequeno em text-primary ficava abaixo de 4,5:1 no tema claro (axe color-contrast,
+    // revisão do AG3): o link usa a cor do texto secundário, sublinhado.
+    expect(screen.getByRole('link', { name: 'Abrir o parágrafo na apostila' })).not.toHaveClass('text-primary')
     expect(screen.getByText('“Trecho antigo”').closest('a')).toBeNull()
     expect(screen.getByText('“De antes”').closest('a')).toBeNull()
   })

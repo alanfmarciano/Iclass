@@ -29,6 +29,7 @@ import {
   annotationIdForNew,
   clearReadingPosition,
   currentReadingPosition,
+  followTargetWhileImagesLoad,
   loadReadingPosition,
   locateAnnotations,
   paragraphIndex,
@@ -115,6 +116,8 @@ export default function ModulosPage() {
   const restoredRef = useRef('')
   const focusTopRef = useRef(false)
   const flashTimerRef = useRef(null)
+  // Para de seguir o alvo (retomada ou ?paragrafo=) enquanto as imagens carregam.
+  const followStopRef = useRef(null)
   const readerTopRef = useRef(null)
   const positionRef = useRef(null)
   const [deleteTarget, setDeleteTarget] = useState(null)
@@ -289,8 +292,20 @@ export default function ModulosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html, openUnit, annotationState, paragraphParam, highlightTerm])
 
+  // Rola até o alvo e continua nele enquanto as imagens acima carregam (loading=lazy, sem
+  // altura): sem isso a figura que chega depois empurra o parágrafo para fora da tela.
+  function scrollAndFollow(scroll) {
+    stopFollowing()
+    scroll()
+    followStopRef.current = followTargetWhileImagesLoad(articleRef.current, scroll)
+  }
+  function stopFollowing() {
+    if (followStopRef.current) followStopRef.current()
+    followStopRef.current = null
+  }
+
   function flashParagraph(node) {
-    scrollToElement(node)
+    scrollAndFollow(() => scrollToElement(node))
     if (!node.hasAttribute('tabindex')) node.setAttribute('tabindex', '-1')
     try { node.focus({ preventScroll: true }) } catch { node.focus() }
     PARAGRAPH_FLASH_CLASSES.forEach((name) => node.classList.add(name))
@@ -299,7 +314,7 @@ export default function ModulosPage() {
       PARAGRAPH_FLASH_CLASSES.forEach((name) => node.classList.remove(name))
     }, PARAGRAPH_FLASH_MS)
   }
-  useEffect(() => () => clearTimeout(flashTimerRef.current), [])
+  useEffect(() => () => { clearTimeout(flashTimerRef.current); stopFollowing() }, [])
 
   // Posição de leitura (fase 4, AG3; D5 do G3): ao abrir a unidade sem ?busca= e sem
   // ?paragrafo=, volta ao parágrafo (ou título) onde o aluno parou neste aparelho e avisa
@@ -309,6 +324,7 @@ export default function ModulosPage() {
     const root = articleRef.current
     if (!root || !html || !openUnit || restoredRef.current === openUnit.key) return
     restoredRef.current = openUnit.key
+    stopFollowing()
     setResumed(false)
     const focusTop = focusTopRef.current
     focusTopRef.current = false
@@ -319,7 +335,7 @@ export default function ModulosPage() {
     const saved = preview ? null : loadReadingPosition({ email, courseId, unitKey: openUnit.key })
     const target = readingPositionTarget(root, saved)
     if (target) {
-      if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' })
+      if (typeof target.scrollIntoView === 'function') scrollAndFollow(() => target.scrollIntoView({ block: 'start' }))
       setResumed(true)
     } else if (readerTopRef.current && typeof readerTopRef.current.scrollIntoView === 'function') {
       readerTopRef.current.scrollIntoView({ block: 'start' })
@@ -329,6 +345,7 @@ export default function ModulosPage() {
 
   useEffect(() => {
     if (openUnit) return
+    stopFollowing()
     restoredRef.current = ''
     paragraphDoneRef.current = ''
     setResumed(false)
@@ -359,6 +376,7 @@ export default function ModulosPage() {
   }, [openUnit, html, preview, email, courseId])
 
   function backToStart() {
+    stopFollowing()
     if (readingTarget) clearReadingPosition(readingTarget)
     setResumed(false)
     if (readerTopRef.current && typeof readerTopRef.current.scrollIntoView === 'function') readerTopRef.current.scrollIntoView({ block: 'start' })
@@ -506,7 +524,7 @@ export default function ModulosPage() {
           <p className="mt-6 text-xs text-subtle flex items-center gap-1"><Highlighter size={14} aria-hidden="true" /> Clique em um parágrafo para criar ou revisar uma anotação.</p>
           {missingAnnotations > 0 && (
             <p className="mt-2 text-xs text-muted">
-              {missingAnnotations === 1 ? '1 anotação sua não aparece' : `${missingAnnotations} anotações suas não aparecem`} nesta versão da apostila (o texto mudou). {missingAnnotations === 1 ? 'Ela continua' : 'Elas continuam'} no <Link to="/aluno/caderno" className="text-primary underline">Caderno</Link>.
+              {missingAnnotations === 1 ? '1 anotação sua não aparece' : `${missingAnnotations} anotações suas não aparecem`} nesta versão da apostila (o texto mudou). {missingAnnotations === 1 ? 'Ela continua' : 'Elas continuam'} no <Link to="/aluno/caderno" className="underline underline-offset-2 hover:text-text">Caderno</Link>.
             </p>
           )}
         </Card>

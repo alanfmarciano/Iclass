@@ -213,12 +213,17 @@ export function scrollAreaTop(element) {
 }
 
 // Onde o aluno está: o primeiro parágrafo que ainda aparece abaixo do topo e o último
-// título que já passou. null no começo do texto (nada a retomar).
+// título que já passou. null no começo do texto (nada a retomar). Se todos os parágrafos
+// já passaram do topo (o aluno chegou ao fim do texto, ao Anterior/Próxima ou, no celular,
+// desceu até o Caderno da unidade ou o Fórum, que ficam abaixo do texto), a posição é o
+// último parágrafo: só o primeiro parágrafo à vista quer dizer "começo".
 export function currentReadingPosition(root, top = 0) {
   if (!root) return null
   const nodes = readerParagraphs(root)
-  const index = nodes.findIndex((node) => node.getBoundingClientRect().bottom > top + 1)
-  if (index <= 0) return null
+  if (!nodes.length) return null
+  let index = nodes.findIndex((node) => node.getBoundingClientRect().bottom > top + 1)
+  if (index === 0) return null
+  if (index < 0) index = nodes.length - 1
   let secao = ''
   root.querySelectorAll(READER_HEADINGS).forEach((heading) => {
     if (heading.id && heading.getBoundingClientRect().top <= top + 8) secao = heading.id
@@ -233,4 +238,42 @@ export function readingPositionTarget(root, position) {
   if (node) return node
   if (!position.secao) return null
   return Array.from(root.querySelectorAll(READER_HEADINGS)).find((heading) => heading.id === position.secao) || null
+}
+
+// Quanto tempo o leitor segue o alvo enquanto as imagens acima dele carregam.
+export const FOLLOW_IMAGES_MS = 15000
+const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'mousedown', 'keydown']
+
+// As imagens da apostila são loading=lazy e chegam sem largura e altura: a que fica acima
+// do alvo e carrega depois da rolagem (Wi-Fi da sala, cache vazio) empurra o parágrafo
+// para fora da tela. Enquanto o aluno não mexe na página (roda do mouse, toque, clique,
+// tecla) e por até FOLLOW_IMAGES_MS, cada imagem que carrega (ou falha) dentro de `root`
+// chama scroll() de novo. Devolve a função que para de seguir.
+export function followTargetWhileImagesLoad(root, scroll, { timeoutMs = FOLLOW_IMAGES_MS } = {}) {
+  if (!root || typeof scroll !== 'function' || typeof window === 'undefined') return () => {}
+  let stopped = false
+  let frame = 0
+  let timer = null
+  const raf = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame.bind(window) : (fn) => setTimeout(fn, 0)
+  const caf = typeof window.cancelAnimationFrame === 'function' ? window.cancelAnimationFrame.bind(window) : clearTimeout
+  const onImage = (event) => {
+    if (stopped || !event.target || event.target.tagName !== 'IMG') return
+    caf(frame)
+    frame = raf(() => { if (!stopped) scroll() })
+  }
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    caf(frame)
+    clearTimeout(timer)
+    // 'load' e 'error' não sobem: a captura no <article> pega todas as imagens dele.
+    root.removeEventListener('load', onImage, true)
+    root.removeEventListener('error', onImage, true)
+    USER_SCROLL_EVENTS.forEach((name) => window.removeEventListener(name, stop, true))
+  }
+  root.addEventListener('load', onImage, true)
+  root.addEventListener('error', onImage, true)
+  USER_SCROLL_EVENTS.forEach((name) => window.addEventListener(name, stop, { capture: true, passive: true }))
+  timer = setTimeout(stop, timeoutMs)
+  return stop
 }
