@@ -3106,7 +3106,8 @@ router.post('/api/admin/announcements/calendar/delete', (req, res) => {
 // (routes/adminCertificates.js, utils/certificates.js): código de crypto, fotografia do
 // que vai impresso, aluno conferido (antes não era), requisitos (422 not_eligible sem
 // "emitir mesmo assim") e cancelamento com motivo ('Motivo não informado (tela antiga)'
-// quando a tela não manda). A resposta continua { success, certificate }.
+// quando a tela não manda; cancelar o que já está cancelado continua 200, sem gravar).
+// A resposta continua { success, certificate }.
 router.post('/api/admin/student/certificates/issue', ADMIN_SCHEMAS.certificateIssue, (req, res) => {
     validateAdmin(req, res, async (config, matchedAdmin) => {
         const email = (req.body.email || '').trim().toLowerCase();
@@ -3133,6 +3134,7 @@ router.post('/api/admin/student/certificates/revoke', ADMIN_SCHEMAS.certificateR
             if (result.field) payload.field = result.field;
             return res.status(result.status || 400).json(payload);
         }
+        if (result.unchanged) return res.json({ success: true });
         certificateRoutes.auditRevoked(req, matchedAdmin, result.certificate, result.previousStatus);
         await db.save({ only: ['certificates', 'auditLogs'] });
         res.json({ success: true });

@@ -11,7 +11,11 @@
 // POST /api/admin/certificates/issue-batch            lote da turma: modo 'simular' (quem
 //                                                     recebe, quem não e por quê) ou
 //                                                     'confirmar' (um por aluno elegível,
-//                                                     mesmo loteId)
+//                                                     mesmo loteId). Data ou carga horária
+//                                                     erradas no pedido: 400 nos dois modos;
+//                                                     o que só falha para um aluno entra em
+//                                                     recusados já na simulação; ninguém
+//                                                     para emitir: 409 nothing_to_issue
 // POST /api/admin/certificates/revoke                 cancela com motivo (3 a 500)
 // GET  /api/admin/certificates/:id/document           documento para imprimir (fotografia,
 //                                                     modelo, validação e QR)
@@ -30,7 +34,8 @@
 //   (lote, emitidos e recusados), certificate_revoked (com o motivo) e
 //   certificate_document_generated (certificado antigo que ganhou documento).
 // - As rotas antigas /api/admin/student/certificates/issue e /revoke (admin.js) continuam
-//   para a tela em cache e chamam o mesmo emissor (issueFromOldRoute, revokeFromOldRoute).
+//   para a tela em cache e chamam o mesmo emissor (issueFromOldRoute, revokeFromOldRoute);
+//   cancelar de novo pela rota antiga continua 200, sem gravar.
 // ---------------------------------------------------------------------------
 const express = require('express');
 const db = require('../database.js');
@@ -274,6 +279,10 @@ function revokeFromOldRoute(req, account) {
     const cert = certificates.findCertificateById(db.memory, req.body.id);
     if (!cert) return { ok: false, status: 404, error: 'Certificado não encontrado.' };
     if (!certificateInScope(account, cert)) return { ok: false, status: 403, error: outOfScopeMessage(account, 'O certificado solicitado') };
+    // A tela em cache recebia 200 ao cancelar de novo (UC-CERT-005): continua assim, sem
+    // mexer no certificado nem gravar auditoria (nada mudou). A rota nova responde 409
+    // already_revoked.
+    if (cert.status === certificates.STATUS_REVOKED) return { ok: true, unchanged: true, certificate: cert };
     const reason = String(req.body.reason || '').trim() || certificates.OLD_ROUTE_REASON;
     const result = certificates.revokeCertificate(cert, { actor: account, reason });
     return result;
@@ -341,6 +350,10 @@ function createAdminCertificatesRouter() {
             });
         }
         const input = issueInput({ ...req.body, ignorarRequisitos: undefined, justificativa: undefined });
+        // Data ou carga horária erradas no pedido recusam o lote já na simulação (antes, a
+        // simulação dizia quem recebia e o 'confirmar' não emitia ninguém).
+        const inputCheck = certificates.checkBatchInput(db.memory, { course, cls, input, hoje });
+        if (!inputCheck.ok) return sendFailure(res, inputCheck);
         const recebem = [];
         candidates.forEach(student => {
             const row = { studentId: student.id || null, email: normalizeEmail(student.email), nome: String(student.name || '') };
@@ -350,7 +363,13 @@ function createAdminCertificatesRouter() {
             if (duplicate) recusados.push({ ...row, code: 'already_issued', motivos: [`Já tem certificado emitido (${duplicate.code}).`] });
             else if (!eligibility.habilitado) recusados.push({ ...row, code: 'certificates_disabled', motivos: ['Este curso está configurado para não emitir certificado.'] });
             else if (!eligibility.elegivel) recusados.push({ ...row, code: 'not_eligible', motivos: eligibility.motivos });
-            else recebem.push({ ...row, student });
+            else {
+                // O que só se sabe aluno por aluno (conclusão padrão pela matrícula, modelo
+                // que pede carga horária ou data de início): a simulação já mostra a recusa.
+                const check = certificates.checkIssueData(db.memory, { student, course, cls, matricula: eligibility.matricula, input, hoje });
+                if (!check.ok) recusados.push({ ...row, code: check.code || 'invalid_data', field: check.field || null, motivos: [check.error] });
+                else recebem.push({ ...row, student });
+            }
         });
         const strip = item => { const { student, ...rest } = item; return rest; };
         if (req.body.modo !== 'confirmar') {
@@ -370,19 +389,20 @@ function createAdminCertificatesRouter() {
             auditIssued(req, account, result.certificate, { loteId });
             emitidos.push({ ...strip(item), certificado: certificates.adminCertificateView(db.memory, result.certificate) });
         }
-        if (emitidos.length) {
-            recordAudit(db.memory, {
-                req,
-                actor: account,
-                action: 'certificate_batch_issued',
-                category: 'academic',
-                courseId: cls.courseId,
-                studentClass: cls.name,
-                details: { loteId, emitidos: emitidos.length, recusados: recusados.length },
-            });
-            await saveCertificates();
+        if (!emitidos.length) {
+            return res.status(409).json({ success: false, code: 'nothing_to_issue', error: 'Nenhum aluno da lista pode receber o certificado agora.', recusados });
         }
-        return res.json({ success: true, modo: 'confirmar', loteId: emitidos.length ? loteId : null, emitidos, recusados });
+        recordAudit(db.memory, {
+            req,
+            actor: account,
+            action: 'certificate_batch_issued',
+            category: 'academic',
+            courseId: cls.courseId,
+            studentClass: cls.name,
+            details: { loteId, emitidos: emitidos.length, recusados: recusados.length },
+        });
+        await saveCertificates();
+        return res.json({ success: true, modo: 'confirmar', loteId, emitidos, recusados });
     }));
 
     router.post('/api/admin/certificates/revoke', SCHEMAS.revoke, (req, res) => validateAdmin(req, res, async (config, account) => {

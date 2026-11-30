@@ -322,7 +322,7 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 - "Emitir certificado" confere os requisitos: o aluno precisa estar matriculado na turma do curso, ter concluído o curso (turma encerrada ou cadastro "Concluído"; com critérios de avaliação, situação "Aprovado") e ter a frequência mínima. Quem não cumpre só recebe com a justificativa escrita, que fica na Auditoria. O cancelamento guarda o motivo e quem cancelou (pela tela de agora, que não pergunta o motivo, fica "Motivo não informado (tela antiga)"). Na tela de agora, o certificado recusado mostra o porquê e pede para atualizar a página (F5); as telas novas de emitir, imprimir e conferir chegam na próxima etapa. (FUN-07)
 - A Identidade visual ganhou o título, o texto (com `{nome}`, `{curso}`, `{cargaHoraria}`, `{dataConclusao}` e outras) e a orientação do certificado, e o curso pode dizer a carga horária, se emite certificado e se exige aprovação e frequência. Isso vai junto no pacote do curso. (FUN-07)
 - "Apagar de vez" não leva mais os certificados: eles ficam guardados sem o nome, e o código impresso continua conferível. O diálogo diz isso. Anonimizar continua guardando o certificado com o pseudônimo. (FUN-07)
-- O aluno tem a lista dos próprios certificados no servidor (a tela chega na próxima etapa). (FUN-07)
+- O aluno tem a lista dos próprios certificados no servidor (a tela chega na próxima etapa). Na cópia "Meus dados" do aluno, o certificado aparece sem a justificativa interna do "emitir mesmo assim" e, se foi cancelado, com "Cancelado pela escola." no lugar do motivo; a cópia feita pela administração continua com tudo. (FUN-07)
 
 ## 3.0.0 · 18/11/2026
 

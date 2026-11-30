@@ -238,6 +238,17 @@ test('[UC-CERT-001] rotas antigas da tela em cache: o mesmo emissor, aluno confe
     assert.equal(revoke.status, 200);
     assert.equal(db.memory.certificates[0].revokeReason, 'Motivo não informado (tela antiga)');
     assert.equal(audits('certificate_revoked')[0].reason, 'Motivo não informado (tela antiga)');
+    // Cancelar de novo pela tela em cache continua 200, como antes (UC-CERT-005 do
+    // desenho), sem mexer no certificado nem gravar outra auditoria.
+    const revokedAt = db.memory.certificates[0].revokedAt;
+    const again = await as('admin', request(app).post('/api/admin/student/certificates/revoke')).send({ id: res.body.certificate.id, reason: 'Outro motivo' });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.success, true);
+    assert.equal(db.memory.certificates[0].revokedAt, revokedAt);
+    assert.equal(db.memory.certificates[0].revokeReason, 'Motivo não informado (tela antiga)');
+    assert.equal(audits('certificate_revoked').length, 1);
+    const missing = await as('admin', request(app).post('/api/admin/student/certificates/revoke')).send({ id: 'cert_nao_existe' });
+    assert.equal(missing.status, 404);
 });
 
 test('[UC-CERT-002] requisitos: curso não concluído, frequência baixa e "emitir mesmo assim" com justificativa', async () => {
@@ -335,6 +346,42 @@ test('[UC-CERT-002] lote da turma: simular diz quem recebe e quem não; confirma
     assert.equal(badMode.status, 400);
     const tooMany = await as('admin', request(app).post('/api/admin/certificates/issue-batch')).send({ modo: 'simular', courseId: COURSE, studentClass: '1DES', alunos: Array.from({ length: 201 }, (_, i) => `a${i}@x.local`) });
     assert.equal(tooMany.status, 400);
+});
+
+test('[UC-CERT-002] lote: a simulação já recusa data e carga horária erradas, e o confirmar não responde sucesso sem emitir', async () => {
+    const batch = payload => as('admin', request(app).post('/api/admin/certificates/issue-batch')).send({ courseId: COURSE, studentClass: '1DES', ...payload });
+    // Erro no próprio pedido: 400 nos dois modos (antes, simular dizia "recebem: Ana" e o
+    // confirmar respondia success sem emitir ninguém).
+    for (const modo of ['simular', 'confirmar']) {
+        const future = await batch({ modo, dataConclusao: '2099-01-01' });
+        assert.equal(future.status, 400, `${modo}: ${JSON.stringify(future.body)}`);
+        assert.equal(future.body.field, 'dataConclusao');
+        const backwards = await batch({ modo, dataInicio: '2026-10-01', dataConclusao: '2026-09-01' });
+        assert.equal(backwards.status, 400, `${modo}: ${JSON.stringify(backwards.body)}`);
+        assert.equal(backwards.body.field, 'dataInicio');
+    }
+    assert.equal(db.memory.certificates.length, 0);
+    assert.equal(audits('certificate_batch_issued').length, 0);
+    // O que só falha aluno por aluno (o modelo pede carga horária e o curso não tem): a
+    // simulação já mostra a Ana em recusados, e o confirmar dá 409 nothing_to_issue.
+    db.memory.courses[0].certificado = { cargaHoraria: null };
+    db.memory.schools[0].branding = { certText: 'Certificamos que {nome} cursou {curso} ({cargaHoraria} h).' };
+    const simulate = await batch({ modo: 'simular' });
+    assert.equal(simulate.status, 200, JSON.stringify(simulate.body));
+    assert.deepEqual(simulate.body.recebem, []);
+    const ana = simulate.body.recusados.find(item => item.email === ANA);
+    assert.equal(ana.field, 'cargaHoraria');
+    assert.match(ana.motivos[0], /carga horária/);
+    const confirm = await batch({ modo: 'confirmar' });
+    assert.equal(confirm.status, 409, JSON.stringify(confirm.body));
+    assert.equal(confirm.body.code, 'nothing_to_issue');
+    // Com a carga horária no pedido, a simulação e o confirmar concordam.
+    const withHours = await batch({ modo: 'simular', cargaHoraria: 800 });
+    assert.deepEqual(withHours.body.recebem.map(item => item.email), [ANA]);
+    const issued = await batch({ modo: 'confirmar', cargaHoraria: 800 });
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    assert.deepEqual(issued.body.emitidos.map(item => item.email), [ANA]);
+    assert.equal(db.memory.certificates[0].cargaHoraria, 800);
 });
 
 test('[UC-CERT-002] lista da turma, escopo da Secretaria e professor fora', async () => {
@@ -450,6 +497,9 @@ test('[UC-CERT-004] anonimizar troca o nome impresso pelo pseudônimo; apagar de
     assert.equal(carlaCert.nomeImpresso, 'Cadastro apagado');
     assert.equal(carlaCert.textoImpresso, null);
     assert.equal(carlaCert.cadastroApagado, true);
+    // Instante em ms, como toda data dos registros (nomes_e_formatos.datas do plano).
+    assert.equal(typeof carlaCert.cadastroApagadoEm, 'number');
+    assert.ok(Math.abs(carlaCert.cadastroApagadoEm - Date.now()) < 60 * 1000, String(carlaCert.cadastroApagadoEm));
     assert.ok(!JSON.stringify(carlaCert).includes('Carla'), JSON.stringify(carlaCert));
     const carlaPublic = await validate(carlaCode);
     assert.equal(carlaPublic.status, 200);
@@ -561,6 +611,52 @@ test('[UC-CERT-005] Meus certificados: só os do aluno, cancelado com o texto ge
     assert.equal(oldDoc.status, 409);
     assert.equal((await request(app).get('/api/student/certificates')).status, 400, 'sem sessão: o mesmo 400 das outras rotas do aluno');
     assert.equal((await request(app).get('/api/student/certificates').set('x-session-token', 'token-desconhecido')).status, 401);
+});
+
+test('[UC-CERT-004] Meus dados: o aluno não vê a justificativa, o hash do modelo nem o motivo do cancelamento; o administrador vê tudo', async () => {
+    const issued = await issue('admin', { email: BRUNO, ignorarRequisitos: true, justificativa: 'Conselho de classe aprovou por exceção' });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    const revoked = await as('admin', request(app).post('/api/admin/certificates/revoke')).send({ id: issued.body.certificado.id, reason: 'Fraude no histórico descoberta pela coordenação' });
+    assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+    // Um antigo (formato de antes do B16): sai na cópia do aluno exatamente como antes.
+    const old = { id: 'cert_antigo_b', studentEmail: BRUNO, courseId: COURSE, courseName: 'Curso antigo', code: 'CERT-0B0B-ANTIGO', status: 'Emitido', issuedAt: Date.parse('2024-05-10T12:00:00Z'), issuedBy: ADMIN };
+    db.memory.certificates.push(old);
+
+    const mine = await asStudent(BRUNO, request(app).get('/api/student/my-data'));
+    assert.equal(mine.status, 200, JSON.stringify(mine.body));
+    assert.equal(mine.body.audience, 'aluno');
+    const [current, oldCopy] = mine.body.certificates;
+    const raw = JSON.stringify(mine.body.certificates);
+    assert.ok(!raw.includes('Conselho de classe'), 'sem a justificativa do "emitir mesmo assim"');
+    assert.ok(!raw.includes('Fraude'), 'sem o motivo verdadeiro do cancelamento');
+    assert.ok(!raw.includes(ADMIN), 'sem quem emitiu ou cancelou');
+    assert.equal('modeloHash' in current, false);
+    assert.equal('justificativa' in current.elegibilidade, false);
+    assert.equal(current.elegibilidade.ignorada, true);
+    assert.equal(current.revokeReason, certificates.STUDENT_REVOKED_TEXT);
+    assert.equal(current.status, 'Cancelado');
+    assert.equal(current.code, issued.body.certificado.codigo);
+    assert.equal(mine.body.counts.certificates, 2);
+    const { issuedBy, ...oldWithoutActor } = old;
+    assert.deepEqual(oldCopy, oldWithoutActor);
+
+    // A versão do administrador continua com o registro inteiro (menos senha, sessão e o
+    // que stripSecrets tira por nome, como modeloHash, desde antes do B16).
+    const full = await as('admin', request(app).get('/api/admin/lgpd/students/export').query({ email: BRUNO }));
+    assert.equal(full.status, 200, JSON.stringify(full.body));
+    const adminCopy = full.body.certificates.find(item => item.id === issued.body.certificado.id);
+    assert.equal(adminCopy.elegibilidade.justificativa, 'Conselho de classe aprovou por exceção');
+    assert.equal(adminCopy.revokeReason, 'Fraude no histórico descoberta pela coordenação');
+    assert.equal(adminCopy.issuedBy, ADMIN);
+    // Mesmo depois de "Gerar documento" num antigo, quem gerou não vai para o aluno.
+    const generated = await as('admin', request(app).post('/api/admin/certificates/cert_antigo_b/generate-document')).send({});
+    assert.equal(generated.status, 200, JSON.stringify(generated.body));
+    const again = await asStudent(BRUNO, request(app).get('/api/student/my-data'));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    const regenerated = again.body.certificates.find(item => item.id === 'cert_antigo_b');
+    assert.equal(regenerated.documentoGeradoDepois, true);
+    assert.equal('documentoGeradoPor' in regenerated, false);
+    assert.equal('modeloHash' in regenerated, false);
 });
 
 test('[UC-CERT-005] Identidade visual e curso: modelo do certificado validado e configuração no curso', async () => {

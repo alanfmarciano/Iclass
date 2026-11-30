@@ -318,12 +318,13 @@ const testRoutes = require('./routes/testmode.js');
 app.use(testRoutes);
 const setupModeRoutes = require('./routes/setupMode.js');
 app.use(setupModeRoutes);
+// Rotas públicas da fase 3 (sem login, fora de /api/admin): validação do certificado
+// (B16 / P4-S11), com limite de consultas por IP. Depois de setupModeRoutes e antes de
+// commonRoutes e privacy.js (ordem_no_createApp do plano; test/backend/public-routes.test.js).
+app.use(require('./routes/public.js'));
 app.use(commonRoutes);
 // Termos e Privacidade (H8a-1): rotas públicas e, no H8a-2, as do aluno; antes das do aluno.
 app.use(require('./routes/privacy.js'));
-// Rotas públicas da fase 3 (sem login, fora de /api/admin): validação do certificado
-// (B16 / P4-S11), com limite de consultas por IP.
-app.use(require('./routes/public.js'));
 // Rotas novas do aluno da fase 3 (ordem_no_createApp do plano), antes de student.js:
 // tarefas do aluno (C5 / P1-c; router próprio, com multer e os limites da tarefa), parte
 // acadêmica (P2) e comunicação e turma (P5: os grupos do aluno no P5-S4).

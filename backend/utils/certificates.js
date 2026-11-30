@@ -514,6 +514,31 @@ function buildSnapshot(memory, { student, course, cls, dataInicio, dataConclusao
     };
 }
 
+// Confere, sem gravar nada, se o certificado deste aluno sairia com estas datas, esta
+// carga horária e o modelo de hoje (o mesmo caminho de issueCertificate depois dos
+// requisitos). O lote usa na simulação, para não prometer o que o 'confirmar' recusa.
+function checkIssueData(memory, { student, course, cls, matricula = null, input = {}, hoje = null } = {}) {
+    const data = resolveIssueData(memory, { course, cls, matricula, input, hoje });
+    if (!data.ok) return data;
+    const built = buildSnapshot(memory, { student: student || {}, course, cls, ...data });
+    return built.ok ? { ok: true } : built;
+}
+
+// O que está errado no próprio pedido do lote (vale para todos os alunos): data de
+// conclusão inválida ou depois de hoje, data de início inválida ou depois da conclusão
+// digitada, carga horária fora do limite. Recusa o lote inteiro, em 'simular' e em
+// 'confirmar'. O que depende da matrícula de cada um (conclusão padrão) fica para
+// checkIssueData, aluno por aluno.
+function checkBatchInput(memory, { course, cls, input = {}, hoje = null } = {}) {
+    const has = key => input[key] !== undefined && input[key] !== null && input[key] !== '';
+    const data = resolveIssueData(memory, { course, cls, matricula: null, input, hoje });
+    if (data.ok) return { ok: true };
+    const field = data.field;
+    if (!field || !has(field)) return { ok: true };
+    if (field === 'dataInicio' && validDate(input.dataInicio) && !has('dataConclusao')) return { ok: true };
+    return data;
+}
+
 function actorEmailOf(actor) {
     if (actor && typeof actor === 'object') return normalizeEmail(actor.email) || 'admin';
     return normalizeEmail(actor) || text(actor) || 'admin';
@@ -835,6 +860,19 @@ function scrubTargets(cert, aluno) {
     };
 }
 
+// Registro do certificado na cópia de Meus dados do aluno (exportSection abaixo).
+const STUDENT_EXPORT_HIDDEN = Object.freeze(['modeloHash', 'documentoGeradoPor']);
+function studentExportRecord(item) {
+    const copy = { ...item };
+    STUDENT_EXPORT_HIDDEN.forEach(key => { delete copy[key]; });
+    if (isPlainObject(copy.elegibilidade)) {
+        const { justificativa, ...elegibilidade } = copy.elegibilidade;
+        copy.elegibilidade = elegibilidade;
+    }
+    if (copy.revokeReason) copy.revokeReason = STUDENT_REVOKED_TEXT;
+    return copy;
+}
+
 studentData.registerStudentDataHandler({
     collection: 'certificates',
     label: 'Certificados',
@@ -859,7 +897,8 @@ studentData.registerStudentDataHandler({
     // Apagar de vez: o registro fica sem dado pessoal (D12), e o código continua conferível.
     purge(memory, aluno) {
         if (!Array.isArray(memory.certificates)) return undefined;
-        const at = new Date().toISOString();
+        // Instante em ms, como toda data dos registros (nomes_e_formatos.datas do plano).
+        const at = Date.now();
         memory.certificates = memory.certificates.map(item => {
             if (!ownedByAluno(item, aluno)) return item;
             const targets = { ...scrubTargets(item, aluno), replacement: 'aluno' };
@@ -874,6 +913,20 @@ studentData.registerStudentDataHandler({
             return next;
         });
         return undefined;
+    },
+    // Meus dados: a versão do administrador é a de hoje (o registro inteiro, menos senha e
+    // sessão; undefined deixa a seção de hoje). A do aluno sai dos mesmos registros (a
+    // mesma posse dos e-mails da seção de hoje), sem o que é só da escola (desenho P4,
+    // lgpd_meus_dados_anonimizacao): o hash do modelo, a justificativa do "emitir mesmo
+    // assim" e quem gerou o documento depois; o motivo do cancelamento vira o texto que a
+    // rota do aluno mostra ('Cancelado pela escola.'). O certificado antigo, que não tem
+    // nenhum desses campos, sai exatamente como antes.
+    exportSection(memory, aluno, audience) {
+        if (audience !== 'aluno') return undefined;
+        const { cleanExportRecord } = require('./studentDataExport.js');
+        return list(memory && memory.certificates)
+            .filter(item => typeof aluno.owns === 'function' && aluno.owns(item.studentEmail, item, 'renamed'))
+            .map(item => cleanExportRecord(studentExportRecord(item), 'aluno'));
     },
     // Mesclar cadastros (P4-S4): os certificados do 'sai' passam para o 'fica'.
     merge(memory, fica, sai) {
@@ -933,6 +986,8 @@ module.exports = {
     certificateOwnedBy,
     studentCertificates,
     issueCertificate,
+    checkIssueData,
+    checkBatchInput,
     revokeCertificate,
     generateDocumentForOldCertificate,
     publicCertificateView,

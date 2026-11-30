@@ -52,8 +52,9 @@
 // dados e da contagem; exportKey troca a chave da seção) e label o nome em português
 // ('Trabalhos entregues'). Chave que já é de uma seção ou contagem de hoje ('submissions',
 // 'certificates'...) só com replaceCore: true (o B16 passou o anonimizar e o apagar do
-// certificado ao handler assim, em utils/certificates.js; a contagem e a seção de Meus
-// dados dele continuam as de hoje). Registrar de novo a mesma coleção troca o handler, e
+// certificado ao handler assim, em utils/certificates.js; a contagem continua a de hoje,
+// e a seção de Meus dados também, menos na versão do aluno, que sai do handler sem o que
+// é só da escola). Registrar de novo a mesma coleção troca o handler, e
 // a função que o retira devolve o anterior. As funções rodam na ordem de registro; erro
 // num handler sobe (anonimizar sem limpar uma coleção não pode passar como feito).
 const { studentEmailOwnership } = require('./gradebook.js');
