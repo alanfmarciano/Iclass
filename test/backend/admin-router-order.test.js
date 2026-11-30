@@ -2,7 +2,7 @@
 // ordem_no_createApp do plano): depois de createAdminCoursesRouter, nesta ordem, o
 // calendário acadêmico, a correção, o banco de questões, as tarefas, o diário, os
 // relatórios (fase3-b, J3 parte 2), os certificados, a importação de alunos, o pacote de
-// curso, os grupos, a pré-visualização e as conversas. "Nenhum caminho novo pode ser
+// curso, os grupos, a pré-visualização, as conversas e o aviso ao responsável. "Nenhum caminho novo pode ser
 // sombreado por rota genérica declarada antes em admin.js (/submissions/:id,
 // /attendance/*): conferir com teste de rota por caminho." Junção J3: os certificados
 // (B16) tinham entrado depois do pacote de curso e dos grupos.
@@ -28,12 +28,14 @@ const ROUTERS = [
     ['questionBank', '../../backend/routes/adminQuestionBank.js', 'createAdminQuestionBankRouter'],
     ['assignments', '../../backend/routes/adminAssignments.js', 'createAdminAssignmentsRouter'],
     ['diary', '../../backend/routes/adminDiary.js', 'createAdminDiaryRouter'],
+    ['reports', '../../backend/routes/adminReports.js', 'createAdminReportsRouter'],
     ['certificates', '../../backend/routes/adminCertificates.js', 'createAdminCertificatesRouter'],
     ['studentImport', '../../backend/routes/adminStudentImport.js', 'createAdminStudentImportRouter'],
     ['coursePackage', '../../backend/routes/adminCoursePackage.js', 'createAdminCoursePackageRouter'],
     ['groups', '../../backend/routes/adminGroups.js', 'createAdminGroupsRouter'],
     ['preview', '../../backend/routes/adminPreview.js', 'createAdminPreviewRouter'],
     ['messages', '../../backend/routes/adminMessages.js', 'createAdminMessagesRouter'],
+    ['guardians', '../../backend/routes/adminGuardians.js', 'createAdminGuardiansRouter'],
 ];
 
 function routeKeys(stack) {
@@ -103,6 +105,8 @@ test('os routers da fase 3 ficam na ordem do plano (certificados antes da import
     // Os certificados vêm antes do pacote de curso e dos grupos (o B16 tinha montado depois).
     assert.ok(at.certificates < at.coursePackage);
     assert.ok(at.certificates < at.groups);
+    // Os relatórios (J3 parte 2) entram entre o diário e os certificados.
+    assert.ok(at.diary < at.reports && at.reports < at.certificates);
 });
 
 test('nenhum caminho dos routers da fase 3 é engolido por rota declarada antes (nem engole uma de depois)', () => {

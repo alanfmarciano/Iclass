@@ -21,6 +21,7 @@ import { ArmazenamentoCard } from './sistema/ArmazenamentoCard'
 import { RedeCard } from './sistema/RedeCard'
 import { BackupCard, BackupHistory, NETWORK_KEPT_NOTE, legacyRestoreNote } from './sistema/BackupCard'
 import { RetencaoCard } from './sistema/RetencaoCard'
+import { ComunicacaoCard } from './sistema/ComunicacaoCard'
 import { readServerHealth, waitForServerRestart, RESTART_WAIT_MS } from './sistema/serverRestart'
 
 // Texto do diálogo Reiniciar (H3c). "Ninguém precisa entrar de novo" voltou com a frente
@@ -52,8 +53,9 @@ function SettingsCard() {
   async function save() {
     setBusy(true)
     // O prazo da lixeira saiu daqui para o cartão Retenção de dados (H8b): não vai no
-    // pedido, para não desfazer o que foi salvo lá com a tela aberta.
-    try { const { trash, retention, ...patch } = cfg; const r = await api.post('/api/admin/settings', patch); setCfg(r.settings); toast.success('Configurações salvas'); refetch() }
+    // pedido, para não desfazer o que foi salvo lá com a tela aberta. A comunicação com o
+    // responsável (B19) também tem cartão próprio e fica fora pelo mesmo motivo.
+    try { const { trash, retention, comunicacao, ...patch } = cfg; const r = await api.post('/api/admin/settings', patch); setCfg(r.settings); toast.success('Configurações salvas'); refetch() }
     catch (e) { toast.error(e.message) } finally { setBusy(false) }
   }
 
@@ -281,6 +283,8 @@ export default function SistemaPage() {
       <RedeCard canManage={canManage} isAdmin={isFullAdmin(auth)} />
 
       {canManage && <SettingsCard />}
+
+      {canManage && <ComunicacaoCard />}
 
       {canManage && <RetencaoCard isAdmin={isFullAdmin(auth)} />}
 

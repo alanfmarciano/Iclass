@@ -134,3 +134,45 @@ describe('boletim impresso', () => {
     expect(html).toContain('&lt;script&gt;x&lt;/script&gt;')
   })
 })
+
+describe('[UC-RELATORIO-004] boletins da turma em lote (B14)', () => {
+  const lote = (boletins) => ({
+    titulo: 'Boletins da turma',
+    filtrosAplicados: [{ id: 'curso', rotulo: 'Curso', valor: 'Informática' }, { id: 'turma', rotulo: 'Turma', valor: '1A' }, { id: 'situacao', rotulo: 'Situação', valor: 'Só os ativos' }],
+    geradoEm: Date.UTC(2026, 10, 30, 13, 0),
+    identidade: { displayName: 'Escola Aurora', schoolName: 'Escola Aurora', institution: { tradeName: 'Escola Aurora', legalName: 'Aurora Ltda' } },
+    fuso: 'America/Recife',
+    boletins,
+  })
+
+  it('uma folha por aluno, com quebra de página entre elas, o cabeçalho e o rodapé da escola e o nome escapado', async () => {
+    const { boletinsHtml, boletinsDocument } = await import('./boletimPrint')
+    const html = boletinsHtml(lote([
+      report([8], null, { student: { name: 'Ana <b>Souza</b>', email: 'ana@x.local' } }),
+      report([4], null, { student: { name: 'Bruno', email: 'sem e-mail' } }),
+      report([7], null, { student: { name: 'Carla', email: 'carla@x.local' } }),
+    ]))
+    expect(html.match(/<article class="folha/g)).toHaveLength(3)
+    expect(html.match(/class="folha nova-folha"/g)).toHaveLength(2)
+    expect(html).toContain('Boletim — Ana &lt;b&gt;Souza&lt;/b&gt;')
+    expect(html).not.toContain('<b>Souza</b>')
+    expect(html).toContain('Boletim — Bruno')
+    expect(html).toContain('Aurora Ltda')
+    expect(html).not.toContain('Gerado pelo IClass')
+    expect(html.match(/Gerado por Escola Aurora em 30\/11\/2026 às 10:00/g)).toHaveLength(3)
+    expect(notasEmVermelho(html)).toEqual(['4,0'])
+    const doc = boletinsDocument(lote([report([8])]))
+    expect(doc.titulo).toBe('Boletins da turma')
+    expect(doc.subtitulo).toBe('Informática · 1A')
+    expect(doc.folhas).toHaveLength(1)
+  })
+
+  it('endereço interno (.invalid, do aluno anonimizado ou sem e-mail) nunca sai na linha E-mail', () => {
+    const pares = (email) => boletimDocument(report([8], null, { student: { name: 'X', email } })).secoes[0].pares
+    expect(pares('anonimizado-b7b198e05c69@anonimizado.invalid')).toContainEqual(['E-mail', '—'])
+    expect(pares('aluno-alu_00000000000000ab@sem-email.invalid')).toContainEqual(['E-mail', '—'])
+    expect(pares('sem e-mail')).toContainEqual(['E-mail', 'sem e-mail'])
+    expect(pares('ana@x.local')).toContainEqual(['E-mail', 'ana@x.local'])
+    expect(boletimHtml(report([8], null, { student: { name: 'X', email: 'anonimizado-1@anonimizado.invalid' } }))).not.toContain('anonimizado.invalid')
+  })
+})

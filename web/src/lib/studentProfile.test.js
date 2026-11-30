@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NO_EMAIL_LABEL, displayEmail, isPlaceholderEmail, isStudentIdParam, studentFormIdentity,
+  NO_EMAIL_LABEL, displayEmail, isAnonymizedEmail, isPlaceholderEmail, isStudentIdParam, listEmail, studentFormIdentity,
   studentFormProblem, studentIdentityPayload, studentLoginLabel, studentRouteKey,
 } from './studentProfile'
 
@@ -19,6 +19,17 @@ describe('[UC-IDENT-003] aluno sem e-mail na tela', () => {
     expect(displayEmail({ email: PLACEHOLDER })).toBe('sem e-mail')
     expect(displayEmail('eva@x.local')).toBe('eva@x.local')
     expect(displayEmail(undefined)).toBe('')
+  })
+
+  it('listEmail: o pseudônimo do anonimizado fica vazio nas listas da turma; o resto como displayEmail', () => {
+    expect(isAnonymizedEmail('anonimizado-b7b198e05c69@anonimizado.invalid')).toBe(true)
+    expect(isAnonymizedEmail(' ANONIMIZADO-B7B198@ANONIMIZADO.INVALID ')).toBe(true)
+    expect(isAnonymizedEmail('anonimizado@exemplo.com')).toBe(false)
+    expect(listEmail('anonimizado-b7b198e05c69@anonimizado.invalid')).toBe('')
+    expect(listEmail({ email: 'anonimizado-b7b198e05c69@anonimizado.invalid' })).toBe('')
+    expect(listEmail(PLACEHOLDER)).toBe('sem e-mail')
+    expect(listEmail('eva@x.local')).toBe('eva@x.local')
+    expect(listEmail(null)).toBe('')
   })
 
   it('formulário: abre com a caixa marcada e o e-mail vazio; o corpo manda semEmail e e-mail vazio', () => {

@@ -893,6 +893,11 @@ function findScopedStudentEmail(pathName, req) {
     if (/^\/(student(?:\/.*)?|reset-password|delete-student|submissions(?:\/.*)?)$/.test(pathName)) {
         return body.originalEmail || body.email || query.email;
     }
+    // Aviso ao responsável e registro do contato (fase 3, B19): o aluno da query ou do
+    // corpo (email). O lote (emails) confere aluno por aluno na rota.
+    if (/^\/(guardian-notices\/student|guardian-contacts)$/.test(pathName)) {
+        return body.email || query.email;
+    }
     if (/^\/(monitor-review|exam-keystrokes)\//.test(pathName)) {
         return query.studentEmail || query.email;
     }

@@ -79,6 +79,19 @@ describe('[UC-IMPRESSAO-001] printDocument: cabeçalho da escola, rodapé do whi
     expect([...doc.querySelectorAll('table.pares td')].map((td) => td.textContent)).toEqual(['1DES', '—'])
   })
 
+  it('tabela com classe e largura de cada coluna (relatório largo); classe estranha e largura inválida não entram', () => {
+    const doc = parse(printDocumentHtml({ titulo: 'T', secoes: [
+      { tabela: { classe: 'relatorio assinar', larguras: [62.5, 37.5], colunas: ['Aluno', 'Nota'], linhas: [['Ana', '7,5']] } },
+      { tabela: { classe: '"><script>x</script>', larguras: ['abc', -1], colunas: ['A', 'B'], linhas: [] } },
+    ] }))
+    const [larga, estranha] = doc.querySelectorAll('table')
+    expect(larga.className).toBe('relatorio assinar')
+    expect([...larga.querySelectorAll('col')].map((col) => col.getAttribute('style'))).toEqual(['width:62.5%', 'width:37.5%'])
+    expect(estranha.className).toBe('scriptxscript')
+    expect([...estranha.querySelectorAll('col')].map((col) => col.getAttribute('style'))).toEqual([null, null])
+    expect(doc.querySelector('script')).toBeNull()
+  })
+
   it('logo da escola só com endereço seguro; schoolFromBranding lê a identidade efetiva', () => {
     expect(safeImageUrl('javascript:alert(1)')).toBe('')
     expect(safeImageUrl('//outro.site/logo.png')).toBe('')

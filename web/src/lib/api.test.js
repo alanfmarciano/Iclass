@@ -5,7 +5,7 @@ const buildMock = vi.hoisted(() => ({ noteServerBuild: vi.fn() }))
 vi.mock('./buildVersion', async (importOriginal) => ({ ...(await importOriginal()), noteServerBuild: buildMock.noteServerBuild }))
 
 import { getConnectionState, resetConnectionForTests } from './connection'
-import { BACKGROUND_HEADER, INSTRUCTOR_TIMEOUT_MS, NETWORK_MESSAGE, RETRYABLE_MESSAGE, POLL_TIMEOUT_MS, TIMEOUT_MESSAGE, api, dispositionFileName, downloadFile, fetchBlob, hasActiveSession, isLongAdminOperation, setAdminAccessDeniedHandler, setAuthProvider, setPasswordChangeRequiredHandler } from './api'
+import { BACKGROUND_HEADER, INSTRUCTOR_TIMEOUT_MS, NETWORK_MESSAGE, RETRYABLE_MESSAGE, POLL_TIMEOUT_MS, TIMEOUT_MESSAGE, api, currentAccountEmail, dispositionFileName, downloadFile, fetchBlob, hasActiveSession, isLongAdminOperation, setAdminAccessDeniedHandler, setAuthProvider, setPasswordChangeRequiredHandler } from './api'
 
 afterEach(() => {
   resetConnectionForTests()
@@ -30,6 +30,27 @@ describe('[UC-PROVA-003] sessão aberta no navegador (AVA-12)', () => {
   it('instrutor com sessão também conta como sessão aberta', () => {
     setAuthProvider(() => ({ role: 'admin', adminSession: 'sessao-admin' }))
     expect(hasActiveSession()).toBe(true)
+  })
+})
+
+// B11, rodada de pendências 2: o texto do diário guardado na aba é da conta que o escreveu;
+// a conta é a mesma cujos cabeçalhos vão nos pedidos.
+describe('[UC-DIARIO-001] conta da sessão que vai nos pedidos', () => {
+  it('é o e-mail (minúsculo) da sessão do provedor; sem sessão, vazio', () => {
+    setAuthProvider(() => ({ role: 'admin', adminSession: 'sessao-prof', email: 'Professor@Teste.local' }))
+    expect(currentAccountEmail()).toBe('professor@teste.local')
+    setAuthProvider(() => ({ role: 'admin', adminSession: 'sessao-admin', email: 'admin@teste.local' }))
+    expect(currentAccountEmail()).toBe('admin@teste.local')
+    setAuthProvider(() => ({}))
+    expect(currentAccountEmail()).toBe('')
+  })
+
+  it('sem provedor (logo depois do logout), usa a sessão guardada, como os cabeçalhos', () => {
+    localStorage.setItem('iclass-v3-auth', JSON.stringify({ role: 'admin', adminSession: 'sessao-prof', email: 'prof@teste.local' }))
+    setAuthProvider(() => ({}))
+    expect(currentAccountEmail()).toBe('prof@teste.local')
+    localStorage.setItem('iclass-v3-auth', JSON.stringify({ role: 'admin', email: 'prof@teste.local' }))
+    expect(currentAccountEmail()).toBe('')
   })
 })
 

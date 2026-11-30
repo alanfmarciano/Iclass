@@ -17,6 +17,9 @@ const date = (value) => {
   const ymd = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   return ymd ? value.split('-').reverse().join('/') : new Date(value).toLocaleDateString('pt-BR')
 }
+// Endereço interno ('*.invalid': o do aluno anonimizado e o do aluno sem e-mail, que o
+// servidor já manda como 'sem e-mail') nunca sai no papel.
+const shownEmail = (email) => (!email || /@[^@\s]*\.invalid$/i.test(String(email).trim()) ? '—' : email)
 const weight = (value) => (value === null || value === undefined ? '—' : String(value).replace('.', ','))
 
 // Nota em vermelho quando abaixo da média mínima do critério do boletim.
@@ -88,7 +91,7 @@ export function boletimDocument(report, identity = {}) {
     pares: [
       ['Nome', name],
       ...(student.matricula ? [['Matrícula', student.matricula]] : []),
-      ['E-mail', student.email || '—'],
+      ['E-mail', shownEmail(student.email)],
       ...(report.periodoLetivo ? [['Período letivo', `${report.periodoLetivo.nome} (${date(report.periodoLetivo.inicio)} a ${date(report.periodoLetivo.fim)})`]] : []),
       ['Emitido em', date(report.generatedAt)],
     ],
@@ -236,4 +239,39 @@ export function boletimHtml(report, identity) {
 // ou numa nova. Retorna false se o pop-up foi bloqueado.
 export function printBoletim(report, identity, targetWindow) {
   return printDocument(boletimDocument(report, identity), targetWindow)
+}
+
+// Boletins da turma em lote (fase 3, B14 / P4-S10; FUN-12): uma folha por aluno no mesmo
+// documento, cada uma com o boletim de boletimDocument (os boletins vêm prontos de
+// GET /api/admin/reports/report-cards, o mesmo JSON do boletim de um aluno). O cabeçalho e o
+// rodapé são os da escola do curso (lote.identidade, lote.fuso).
+export function boletinsDocument(lote) {
+  const boletins = Array.isArray(lote?.boletins) ? lote.boletins : []
+  const identity = lote?.identidade && typeof lote.identidade === 'object'
+    ? { escola: schoolFromBranding(lote.identidade), displayName: lote.identidade.displayName, fuso: lote.fuso }
+    : { fuso: lote?.fuso }
+  const docs = boletins.map((report) => boletimDocument(report, identity))
+  const first = docs[0] || boletimDocument({ institution: '' }, identity)
+  const turma = (lote?.filtrosAplicados || []).filter((filtro) => ['curso', 'turma', 'grupo'].includes(filtro.id)).map((filtro) => filtro.valor).join(' · ')
+  return {
+    titulo: lote?.titulo || 'Boletins da turma',
+    subtitulo: turma,
+    escola: first.escola,
+    displayName: first.displayName,
+    fuso: first.fuso,
+    geradoEm: lote?.geradoEm,
+    rodapeEsquerda: first.rodapeEsquerda,
+    estilo: first.estilo,
+    folhas: docs.map((doc) => ({ titulo: doc.titulo, subtitulo: doc.subtitulo, secoes: doc.secoes })),
+  }
+}
+
+export function boletinsHtml(lote) {
+  return printDocumentHtml(boletinsDocument(lote))
+}
+
+// Abre a caixa de impressão com todos os boletins. Retorna false se o pop-up foi
+// bloqueado.
+export function printBoletins(lote, targetWindow) {
+  return printDocument(boletinsDocument(lote), targetWindow)
 }

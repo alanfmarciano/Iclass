@@ -127,10 +127,8 @@ const setupChecklist = require('../utils/setupChecklist.js');
 const { VALID_POLICIES, calculateAttemptResult, effectiveScore, enrichSubmissionsWithAttemptResult, integrityDecision, isAwaitingCorrection, normalizeScore } = require('../utils/submissionAttempts.js');
 const {
     MANUAL_TYPES,
-    buildClassGradebook,
     buildCsv,
     MANUAL_TYPE_LABELS,
-    classGradingContext,
     consolidatedStudentAverage,
     isManualItemId,
     newManualItemId,
@@ -162,7 +160,7 @@ const {
     structureExamIndex,
 } = require('../utils/gradebook.js');
 const { XLSX_CONTENT_TYPE } = require('../utils/tabularFile.js');
-const { buildStudentReport } = require('../utils/studentReport.js');
+const { buildScopedClassGradebook, buildStudentReport } = require('../utils/studentReport.js');
 const { isStudentSessionOnline, sessionLastSeen } = require('../utils/studentSessions.js');
 const { revokeStudentSession, studentSessionByEmail } = require('../utils/authSessions.js');
 const loginGuard = require('../utils/loginGuard.js');
@@ -255,15 +253,18 @@ const { createAdminQuestionBankRouter } = require('./adminQuestionBank.js');
 const { createAdminGroupsRouter } = require('./adminGroups.js');
 const { createAdminPreviewRouter } = require('./adminPreview.js');
 const { createAdminMessagesRouter } = require('./adminMessages.js');
+const { createAdminGuardiansRouter } = require('./adminGuardians.js');
 const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminDiaryRouter } = require('./adminDiary.js');
 // Certificado no servidor (B16 / P4-S11): rotas novas e o emissor das rotas antigas.
 const certificateRoutes = require('./adminCertificates.js');
 const { certificateRecordWithoutInternalText } = require('../utils/certificates.js');
+const { createAdminReportsRouter } = require('./adminReports.js');
 const { createAdminStudentImportRouter } = require('./adminStudentImport.js');
 const { createAdminGradeImportRouter } = require('./adminGradeImport.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
+const { markReleaseBaseline } = require('../utils/releaseBaseline.js');
 const { body, bool, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 
@@ -2871,17 +2872,30 @@ const ATT_ORIGIN_LABEL = { chamada: 'Chamada', manual: 'Manual', login: 'Automá
 // linhas daquele curso (registro antigo sem curso continua entrando, como na chamada);
 // sem courseId (tela antiga), a turma precisa ser a única com esse nome, senão 400
 // course_required: antes, a turma homônima de outro curso entrava na planilha. from e to
-// ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas.
+// ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas; data que não
+// existe (2026-11-31) responde 400 com o campo, em vez de exportar o histórico inteiro.
+// Parâmetros conferidos por inputSchema (tipo e tamanho; repetido na URL vale o último,
+// como diz a API.md).
+const ATTENDANCE_EXPORT_QUERY = query({
+    studentClass: str({ max: 100, label: 'turma' }),
+    courseId: str({ max: 100, label: 'curso' }),
+    from: str({ max: 10, label: 'início do período' }),
+    to: str({ max: 10, label: 'fim do período' }),
+    // Exportar só um grupo da turma (P5-S5, C19).
+    groupId: adminIdField('grupo'),
+});
 router.get('/api/admin/attendance/export', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
-        const checkedQuery = ATTENDANCE_GROUP_QUERY.check(req, res);
-        if (!checkedQuery) return;
-        const className = String(req.query.studentClass || '').trim();
+        const params = ATTENDANCE_EXPORT_QUERY.check(req, res);
+        if (!params) return undefined;
+        const className = params.studentClass || '';
         if (!className) return res.status(400).json({ error: 'Turma é obrigatória.' });
-        const from = isValidIsoDate(req.query.from) ? req.query.from : null;
-        const to = isValidIsoDate(req.query.to) ? req.query.to : null;
+        const from = params.from || null;
+        const to = params.to || null;
+        if (from && !isValidIsoDate(from)) return res.status(400).json({ success: false, error: 'O início do período não é uma data válida. Use uma data real no formato AAAA-MM-DD.', field: 'from' });
+        if (to && !isValidIsoDate(to)) return res.status(400).json({ success: false, error: 'O fim do período não é uma data válida. Use uma data real no formato AAAA-MM-DD.', field: 'to' });
         if (from && to && from > to) return res.status(400).json({ error: 'O início do período é depois do fim.', field: 'from' });
-        let courseId = String(req.query.courseId || '').trim();
+        let courseId = params.courseId || '';
         const sameName = (db.memory.classes || []).filter(c => c && c.name === className);
         if (courseId) {
             if (!sameName.some(c => String(c.courseId || '') === courseId)) return res.status(404).json({ error: 'Turma não encontrada neste curso.', field: 'courseId' });
@@ -2893,8 +2907,8 @@ router.get('/api/admin/attendance/export', (req, res) => {
         // Exportar a chamada de um grupo (P5-S5): só as linhas dos membros. O grupo é da
         // turma do curso informado (ou da única turma com esse nome, resolvida acima).
         let groupFilter = { members: null, group: null };
-        if (String(checkedQuery.groupId || '').trim()) {
-            groupFilter = _attendanceGroupFilter(checkedQuery.groupId, courseId, className);
+        if (String(params.groupId || '').trim()) {
+            groupFilter = _attendanceGroupFilter(params.groupId, courseId, className);
             if (groupFilter.error) return res.status(groupFilter.status).json({ error: groupFilter.error, code: groupFilter.code });
         }
         const emailsInScope = new Set(filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)), matchedAdmin).map(s => (s.email || '').toLowerCase())
@@ -3483,6 +3497,9 @@ router.post('/api/admin/class/create', (req, res) => {
             attendanceConfig,
             contentOverrides: { materials: {}, evaluations: {}, unitNames: {}, extraUnits: [], structure: null }
         };
+        // As apostilas liberadas aqui não passam pelo interruptor: a marca diz ao relatório
+        // de liberações que vieram da criação da turma (utils/releaseBaseline.js).
+        markReleaseBaseline(newClass, 'turma_nova');
         if (term.change && term.value) newClass.periodoLetivoId = term.value;
         classes.push(newClass);
 
@@ -4130,9 +4147,9 @@ router.use(createAdminCoursesRouter());
 // Rotas novas da fase 3 (ordem_no_createApp do plano), depois do router de cursos, nesta
 // ordem: calendário acadêmico (P2), correção do professor (P3-S4a), banco de questões
 // (P3-S9a), tarefas com envio de arquivo (P1-b e P1-d), diário de classe (P4-S7),
-// relatórios (P4-S9, entra com a fase3-b na J3 parte 2, aqui), certificados (P4-S11),
-// importar alunos (P4-S6) e notas (P4-S15), pacote de curso (P4-S14), grupos de alunos
-// (P5-S4), pré-visualização como aluno (P5-S6a) e conversas com os alunos (P5-S7a).
+// relatórios (P4-S9), certificados (P4-S11), importar alunos (P4-S6) e notas (P4-S15),
+// pacote de curso (P4-S14), grupos de alunos (P5-S4), pré-visualização como aluno
+// (P5-S6a), conversas com os alunos (P5-S7a) e aviso ao responsável (P5-S8).
 // test/backend/admin-router-order.test.js confere a ordem e que nenhum caminho dos
 // routers novos é engolido por uma rota declarada antes.
 router.use(createAdminAcademicRouter());
@@ -4141,6 +4158,8 @@ router.use(createAdminQuestionBankRouter());
 router.use(createAdminAssignmentsRouter());
 // Diário de classe (P4-S7): conteúdo de cada aula do dia, na Chamada.
 router.use(createAdminDiaryRouter());
+// Central de relatórios (P4-S9): catálogo, tela, CSV, XLSX e impressão.
+router.use(createAdminReportsRouter());
 // Certificados (B16 / P4-S11): lista da turma, emitir, lote, cancelar e documento.
 router.use(certificateRoutes.createAdminCertificatesRouter());
 // Importar alunos por planilha (C20 / P4-S6): modelo, simular e confirmar.
@@ -4157,6 +4176,8 @@ router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestE
 router.use(createAdminGroupsRouter());
 router.use(createAdminPreviewRouter());
 router.use(createAdminMessagesRouter());
+// Aviso ao responsável e registro do contato (fase 3, B19 / P5-S8).
+router.use(createAdminGuardiansRouter());
 
 
 // Upload de comprovante/atestado de justificativa (PDF ou imagem)
@@ -5677,21 +5698,10 @@ router.get('/api/admin/gradebook', (req, res) => {
         if (!adminCanAccessClass(matchedAdmin, studentClass, courseId)) return res.status(403).json({ error: 'Turma não autorizada para esta conta.' });
 
         const course = (db.memory.courses || []).find(item => String(item.id) === courseId) || null;
-        const structure = effectiveStructure(courseId, studentClass)?.structure || course?.structure || [];
-        const submissions = scopeSubmissionsToContext(filterSubmissionsForAdmin(db.memory.submissions || [], matchedAdmin), gradeScope(courseId, studentClass));
-        const students = filterStudentsForAdmin(db.memory.students || [], matchedAdmin)
-            .filter(student => studentBelongsToClass(student, studentClass, courseId));
         // Contexto de notas da turma (B6 / P2-S3): avaliações manuais, itens dos provedores
-        // e, com os critérios do curso ligados, etapas, média final, situação e menção.
-        const grading = classGradingContext(db.memory, { course, cls, structure, hoje: settingsUtil.today() });
-        const gradebook = buildClassGradebook({
-            students,
-            submissions,
-            structure,
-            evaluations: db.memory.evaluations || {},
-            applications: db.memory.examApplications || [],
-            grading,
-        });
+        // e, com os critérios do curso ligados, etapas, média final, situação e menção. A
+        // mesma conta do relatório "Notas da turma" (B13, studentReport.js).
+        const gradebook = buildScopedClassGradebook(db.memory, { account: matchedAdmin, cls, course });
 
         const format = String(req.query.format || '').toLowerCase();
         if (format === 'csv' || format === 'xlsx') {
@@ -5699,8 +5709,8 @@ router.get('/api/admin/gradebook', (req, res) => {
             const stamp = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
             const baseName = `planilha_notas_${safeFilePart(course?.name || courseId)}_${safeFilePart(studentClass)}_${stamp}`;
             // O endereço interno do aluno sem e-mail sai como 'sem e-mail' (C1 / P4-S3), no
-            // CSV e no XLSX (B3b).
-            const publicGradebook = { ...gradebook, rows: gradebook.rows.map(row => ({ ...row, email: studentIdentity.publicStudentEmail(row.email) })) };
+            // CSV e no XLSX (B3b); o do aluno anonimizado sai vazio (B14, sheetStudentEmail).
+            const publicGradebook = { ...gradebook, rows: gradebook.rows.map(row => ({ ...row, email: studentIdentity.sheetStudentEmail(row.email) })) };
             if (format === 'xlsx') {
                 // Mesmas células do CSV (gradebookSheet), com a nota como número.
                 res.setHeader('Content-Type', XLSX_CONTENT_TYPE);
@@ -6357,6 +6367,9 @@ router.post('/api/admin/courses/:id/clone', (req, res) => {
             }
             // Encerramento da turma (B10) não passa para a cópia: ela nasce aberta.
             delete cloned.encerramento;
+            // As liberações vêm da turma de origem, sem histórico aqui: a marca diz ao
+            // relatório de liberações que a turma nasceu como cópia (utils/releaseBaseline.js).
+            markReleaseBaseline(cloned, 'copia');
             // Plano de avaliação da turma (contrato C6 do P2): as chaves dos itens e o id
             // novo das avaliações manuais (man_*) vêm de remapCourseKeys (mapManualId); as
             // notas não vêm para a cópia. Tarefa (asg_*) fica com o mesmo id.

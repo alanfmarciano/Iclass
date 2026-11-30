@@ -56,6 +56,22 @@ export function displayEmail(studentOrEmail) {
   return isPlaceholderEmail(email) ? NO_EMAIL_LABEL : email
 }
 
+// Aluno anonimizado: o cadastro fica com o pseudônimo 'anonimizado-<ref>@anonimizado.invalid'
+// (backend/utils/studentLifecycle.js), que é só a chave do registro. Nas listas da turma
+// (Quadro de notas) ele não aparece: a linha já diz 'Aluno anonimizado <REF>'.
+const ANONYMIZED_EMAIL = /@anonimizado\.invalid$/i
+
+export function isAnonymizedEmail(email) {
+  return typeof email === 'string' && ANONYMIZED_EMAIL.test(email.trim())
+}
+
+// O e-mail para a linha da turma: como displayEmail, e vazio para o anonimizado (o mesmo
+// que as planilhas e impressões do servidor fazem, sheetStudentEmail).
+export function listEmail(studentOrEmail) {
+  const email = typeof studentOrEmail === 'string' ? studentOrEmail : (studentOrEmail && studentOrEmail.email) || ''
+  return isAnonymizedEmail(email) ? '' : displayEmail(email)
+}
+
 // Endereço da ficha do aluno no painel: pelo id estável (/alunos/alu_...); cadastro sem
 // id (dado de antes da atualização, ainda não carregado de novo) cai no e-mail, que a
 // ficha aceita e troca pelo id.

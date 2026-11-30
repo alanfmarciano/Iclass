@@ -148,7 +148,7 @@ test('[UC-ENCERRADOS-001] desligar grava quando, quem e o motivo; o aluno não e
     assert.equal(row.by, 'admin@vida.local');
     assert.equal(row.reason, 'Mudou de cidade');
     assert.equal(row.anonymized, false);
-    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
     assert.deepEqual(row.classes, [{ name: CLASS, courseId: COURSE }]);
     assert.ok('lastBackupAt' in list.body);
 });
@@ -226,7 +226,7 @@ test('[UC-ENCERRADOS-002] anonimizar tira os dados pessoais de tudo e guarda not
     assert.equal(res.status, 200, res.body.error);
     assert.match(res.body.email, /^anonimizado-[0-9a-f]{12}@anonimizado\.invalid$/);
     assert.match(res.body.name, /^Aluno anonimizado [0-9A-F]{6}$/);
-    assert.deepEqual(res.body.kept, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(res.body.kept, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
     assert.ok(res.body.anonymizedAt > 0);
     // Memória e teclas numa transação só (um ciclo de gravação).
     assert.equal(db.storageStatus().savesSinceBoot - cyclesBefore, 1);
@@ -287,7 +287,7 @@ test('[UC-ENCERRADOS-002] anonimizar tira os dados pessoais de tudo e guarda not
     assert.equal(row.status, 'Anonimizado');
     assert.equal(row.anonymizedAt, res.body.anonymizedAt);
     assert.equal(row.matricula, '');
-    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
 
     // O e-mail antigo fica livre para um cadastro novo.
     const again = await admin(request(app).post('/api/admin/student/create'))
@@ -324,7 +324,7 @@ test('[UC-ENCERRADOS-002] cadastro anonimizado não é editado, reativado, nem a
     const gone = await purge({ email: pseudo, confirm: 'APAGAR', reason: 'Fim do prazo legal' });
     assert.equal(gone.status, 200, gone.body.error);
     // B16 (P4-S11, D12): o certificado fica sem dado pessoal e é contado em 'kept'.
-    assert.deepEqual(gone.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(gone.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
     assert.deepEqual(gone.body.kept, { certificates: 1 });
     assert.equal(db.memory.certificates.length, 1);
     assert.equal(db.memory.certificates[0].studentEmail, '');
@@ -425,7 +425,7 @@ test('[UC-ENCERRADOS-002] apagar de vez remove o cadastro e deixa a auditoria se
     assert.equal(res.status, 200, res.body.error);
     // B16 (P4-S11, D12): o certificado não sai; fica sem e-mail, marcado como cadastro
     // apagado, e a contagem dele vai para 'kept' (resposta e auditoria).
-    assert.deepEqual(res.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(res.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
     assert.deepEqual(res.body.kept, { certificates: 1 });
     assert.match(res.body.message, /certificados emitidos ficam guardados sem o nome/);
     assert.equal(findStudent(ANA.email), undefined);

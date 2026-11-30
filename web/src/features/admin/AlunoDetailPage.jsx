@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Pencil, BookOpen, CheckCircle2, LogIn, FileText, Download, Printer } from 'lucide-react'
+import { ArrowLeft, Pencil, BookOpen, CheckCircle2, LogIn, FileText, Download, Printer, MessageCircle } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
@@ -25,7 +25,8 @@ import { boletimChoiceOptions, boletimContext, fmtGradeValue, gradeOf } from '..
 import { acceptanceText, birthDateText } from '../../lib/legalAcceptance'
 import { ANONYMIZED_STATUS, isAnonymizedStatus } from './studentDeletion'
 import { downloadDataExport, openPrintWindow, printDataExport } from '../../lib/dataExportPrint'
-import { ADMIN_PERMISSIONS, canAccessAdminPermission, canReadStudentGrades, isFullAdmin } from '../../lib/adminPermissions'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission, canReadStudentGrades, canWriteAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
+import { GuardianContactsHistory, GuardianNoticeDialog } from './GuardianNoticePanel'
 import { displayEmail, isStudentIdParam, studentRouteKey } from '../../lib/studentProfile'
 import { compareOrdinal, compareText } from '../../lib/textSearch'
 
@@ -98,6 +99,15 @@ export default function AlunoDetailPage() {
   const workspace = useAdminWorkspace()
   const branding = useBranding()?.branding
   const [boletimChoices, setBoletimChoices] = useState(null)
+  // Avisar o responsável (B19 / P5-S8, FUN-11): o diálogo e a versão do histórico (relido
+  // depois de registrar um contato).
+  const [guardianOpen, setGuardianOpen] = useState(false)
+  const [guardianVersion, setGuardianVersion] = useState(0)
+  const [historyClass, setHistoryClass] = useState('')
+  const [courseNames, setCourseNames] = useState({})
+  // Turmas com contatos registrados (GET /guardian-contacts?email): a de onde o aluno saiu
+  // continua no seletor do histórico (D4: a prova de que a escola avisou não some).
+  const [contactClasses, setContactClasses] = useState([])
   // Boletim do curso/turma ativos (UXI-X1, FUN-X1). Aluno em vários cursos e fora
   // do curso ativo: o professor escolhe a matrícula.
   async function openBoletim(context) {
@@ -232,6 +242,51 @@ export default function AlunoDetailPage() {
   }, [subs, academic])
 
   const cls = (student?.classes || []).map((c) => typeof c === 'string' ? c : c.name).filter(Boolean).join(', ')
+  // Matrículas do aluno para o aviso ao responsável: a turma aberta no painel primeiro.
+  const guardianClasses = useMemo(() => {
+    const seen = new Set()
+    const out = []
+    ;(student?.classes || []).forEach((entry) => {
+      const studentClass = typeof entry === 'string' ? entry : (entry?.name || entry?.className || '')
+      const courseId = typeof entry === 'string' ? (student?.courseId || student?.currentCourseId || '') : (entry?.courseId || student?.courseId || '')
+      const key = `${courseId}::${studentClass}`
+      if (!studentClass || !courseId || seen.has(key)) return
+      seen.add(key)
+      const courseName = courseNames[courseId] || (courseId === workspace.courseId ? workspace.courseName : '')
+      out.push({ courseId, studentClass, label: `${studentClass} · ${courseName || courseId}` })
+    })
+    return out.sort((a, b) => Number(b.courseId === workspace.courseId && b.studentClass === workspace.className) - Number(a.courseId === workspace.courseId && a.studentClass === workspace.className))
+  }, [student, workspace.courseId, workspace.className, workspace.courseName, courseNames])
+  // Aluno em mais de um curso: o nome de cada curso no seletor de turma (o id técnico não
+  // diz nada ao professor).
+  const guardianCourseIds = [...new Set(guardianClasses.map((item) => item.courseId))].sort().join('|')
+  useEffect(() => {
+    if (!guardianCourseIds.includes('|')) return
+    api.get('/api/admin/course-summaries').then((summaries) => {
+      const rows = Array.isArray(summaries) ? summaries : summaries?.courses || []
+      setCourseNames(Object.fromEntries(rows.filter((row) => row && row.id).map((row) => [row.id, row.name || row.id])))
+    }).catch(() => {})
+  }, [guardianCourseIds])
+  const canNotifyGuardian = !!student && !isAnonymizedStatus(student.status) && guardianClasses.length > 0
+  const guardianReadOnly = !canWriteAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_STUDENTS)
+  const studentEmail = student?.email || ''
+  useEffect(() => {
+    if (!studentEmail) { setContactClasses([]); return undefined }
+    let alive = true
+    api.get(`/api/admin/guardian-contacts?${new URLSearchParams({ email: studentEmail })}`)
+      .then((res) => { if (alive) setContactClasses(Array.isArray(res?.turmas) ? res.turmas.filter((item) => item && item.courseId && item.studentClass) : []) })
+      .catch(() => { if (alive) setContactClasses([]) })
+    return () => { alive = false }
+  }, [studentEmail, guardianVersion])
+  // Histórico: as turmas de agora e, depois, as de onde o aluno saiu com contato registrado.
+  const historyClasses = useMemo(() => {
+    const keys = new Set(guardianClasses.map((item) => `${item.courseId}::${item.studentClass}`))
+    const former = contactClasses
+      .filter((item) => !keys.has(`${item.courseId}::${item.studentClass}`))
+      .map((item) => ({ courseId: item.courseId, studentClass: item.studentClass, label: `${item.studentClass} · ${item.curso || courseNames[item.courseId] || item.courseId} (saiu da turma)`, former: true }))
+    return [...guardianClasses, ...former]
+  }, [guardianClasses, contactClasses, courseNames])
+  const historyTarget = historyClasses.find((item) => `${item.courseId}::${item.studentClass}` === historyClass) || historyClasses[0] || null
 
   const tabs = [
     { id: 'geral', label: 'Visão geral' },
@@ -349,13 +404,28 @@ export default function AlunoDetailPage() {
                 </div>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <Card title="Atividade recente"><Timeline items={timeline} /></Card>
-                  <Card title="Responsável e contato">
+                  <Card title="Responsável e contato" action={canNotifyGuardian ? <Button size="sm" variant="secondary" icon={MessageCircle} onClick={() => setGuardianOpen(true)}>Avisar responsável</Button> : null}>
                     <div className="space-y-2 text-sm">
                       <div className="flex justify-between border-b border-border/50 pb-2"><span className="text-muted">Telefone</span><span className="text-text">{student.phone || '—'}</span></div>
                       <div className="flex justify-between border-b border-border/50 pb-2"><span className="text-muted">Unidade</span><span className="text-text">{student.unidade || '—'}</span></div>
                       <div className="flex justify-between gap-3 border-b border-border/50 pb-2"><span className="text-muted">Nascimento</span><span className="text-right text-text">{birthDateText(student.birthDate) || 'Não informado'}</span></div>
                       <div className="flex justify-between"><span className="text-muted">Responsável</span><span className="text-text">{student.guardian?.name ? `${student.guardian.name}${student.guardian.parentesco ? ' (' + student.guardian.parentesco + ')' : ''}` : '—'}</span></div>
                     </div>
+                    {historyTarget && (
+                      <div className="mt-4 border-t border-border/50 pt-3">
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-subtle">Histórico de contatos</p>
+                          {historyClasses.length > 1 && (
+                            <select aria-label="Turma do histórico de contatos" value={`${historyTarget.courseId}::${historyTarget.studentClass}`} onChange={(e) => setHistoryClass(e.target.value)}
+                              className="h-8 max-w-full rounded-md border border-border bg-surface px-2 text-xs text-text">
+                              {historyClasses.map((item) => <option key={`${item.courseId}::${item.studentClass}`} value={`${item.courseId}::${item.studentClass}`}>{item.label}</option>)}
+                            </select>
+                          )}
+                        </div>
+                        {historyTarget.former && <p className="mb-1 text-xs text-muted">O aluno não está mais nesta turma; o histórico continua aqui.</p>}
+                        <GuardianContactsHistory courseId={historyTarget.courseId} studentClass={historyTarget.studentClass} email={email} refreshKey={guardianVersion} readOnly={guardianReadOnly} />
+                      </div>
+                    )}
                   </Card>
                 </div>
               </div>
@@ -446,6 +516,10 @@ export default function AlunoDetailPage() {
           </div>
         )}
       </PageState>
+      {canNotifyGuardian && (
+        <GuardianNoticeDialog open={guardianOpen} onClose={() => setGuardianOpen(false)} email={email} studentName={dn(student)}
+          classes={guardianClasses} readOnly={guardianReadOnly} onRecorded={() => setGuardianVersion((v) => v + 1)} />
+      )}
     </div>
   )
 }

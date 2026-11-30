@@ -318,21 +318,34 @@ Registra a presença por aula. Escolha a data, marque quem veio e salve. A prese
 
 **Conteúdo das aulas.** Abaixo da lista de alunos fica o bloco **Conteúdo das aulas**, com um cartão para cada aula do dia (por exemplo, "Aula 1 · 07:30 · Redes"). Escreva o **Conteúdo ministrado** e, se quiser, a **Atividade** passada. Salva sozinho, como a chamada ("Salvo às 10:42"), e vai para o diário de classe da turma (veja Diário de classe). Não escreva dados de alunos ali: o que for de um aluno vai na observação dele, na chamada.
 
-**Exportar CSV.** O botão pede o período (o padrão é o mês da data escolhida) e baixa a planilha só desta turma, deste curso, com uma linha por aula de cada aluno.
+Num feriado ou outro dia sem aula, o bloco só aparece depois de **Fazer a chamada mesmo assim** (reposição): o conteúdo de um dia sem aula conta como aula dada no diário, mesmo antes de você concluir a chamada, por isso ele só é aceito na reposição. O conteúdo que você escreveu antes de o dia virar feriado continua aparecendo abaixo do aviso, marcado "fora da grade deste dia", e pode ser corrigido.
 
-<!-- P5 (B19) escreve aqui: avisar o responsável. -->
+Turma ainda sem alunos matriculados (turma nova): a Chamada mostra "Turma sem alunos" e, abaixo, o bloco **Conteúdo das aulas**, para registrar o que foi dado antes das matrículas.
+
+**Exportar CSV.** O botão pede o período (o padrão é o mês da data escolhida) e baixa a planilha só desta turma, deste curso, com uma linha por aula de cada aluno. Ele aparece também em dia sem aula (sábado, feriado).
+
+**Avisar o responsável.** Depois de **Concluir chamada**, se alguém faltou, aparece a faixa "Neste dia faltaram N alunos (M menores de idade)". Toque em **Avisar responsáveis** para ver quem faltou e a mensagem pronta de cada um (veja Responsáveis).
 
 ## Diário de classe {#diario}
 
 O diário de classe guarda o que foi dado em cada aula da turma, dia a dia. Ele é preenchido na **Chamada**, no bloco **Conteúdo das aulas**.
 
 - **Quem escreve.** Quem faz a chamada da turma: o professor, o Professor auxiliar, a Secretaria e o administrador. A Coordenação só consulta. Turma encerrada fica só para consulta; para mudar, reabra a turma em Turmas.
-- **Nada se perde.** O diário nunca é apagado pela tela. Se duas abas (ou duas pessoas) mexem no mesmo dia, o IClass não grava por cima: avisa "O conteúdo deste dia foi alterado em outra aba ou por outra pessoa" e deixa escolher entre **Ver a versão salva** e **Gravar o meu texto por cima**. Trocar de data com texto ainda não salvo grava antes de sair.
+- **Nada se perde.** O diário nunca é apagado pela tela. Se duas abas (ou duas pessoas) mexem no mesmo dia, o IClass não grava por cima: avisa "O conteúdo deste dia foi alterado em outra aba ou por outra pessoa" e deixa escolher entre **Ver a versão salva** e **Gravar o meu texto por cima**. Trocar de data ou sair da Chamada com texto ainda não salvo grava antes de sair, mesmo que outra gravação ainda esteja em andamento. Se essa gravação não der certo (sem rede, ou alguém gravou antes), o texto fica guardado na aba e volta para os campos quando você abrir aquele dia de novo, com um aviso; enquanto isso, o bloco de qualquer outro dia diz quais dias ficaram sem salvar e oferece **Tentar salvar agora**. Fechar ou recarregar a aba com texto por salvar (o do dia aberto, o de outro dia ou o que ainda está sendo salvo, mesmo depois de sair da Chamada) faz o navegador perguntar antes. Se você confirmar a saída, o IClass ainda tenta salvar o texto ao sair; sem rede, ele se perde. O texto guardado é só da sua conta: se você clicar em **Sair** e outra pessoa entrar nesta aba, ela não vê esse texto e ele não é gravado em nome dela; entre de novo com a sua conta, sem fechar a aba, para salvá-lo. Quando o texto não pode mais ser salvo (o dia virou feriado, a aula saiu da grade da turma ou você não tem mais a turma), o aviso diz o motivo e oferece **Descartar**; no próprio dia, a aula que não está mais entre as aulas do dia aparece à parte, para você copiar o texto antes de descartar. O mesmo vale quando a turma é encerrada antes de o texto ser salvo: ele não some, o aviso diz "A turma foi encerrada antes de este texto ser salvo", e no dia os campos ficam travados e o texto aparece à parte, para copiar e descartar. Se a turma for reaberta em **Turmas**, abra o dia de novo: o texto volta para os campos e pode ser salvo.
 - **Auditoria.** A primeira gravação do dia aparece como "Diário da aula registrado". Uma mudança feita por outra pessoa, ou mais de 24 horas depois, aparece como "Diário da aula alterado", com o texto de antes e o de depois. As correções do mesmo professor no mesmo dia não enchem a Auditoria.
 - **Aula que saiu da grade.** Se a grade da turma mudar depois, a aula já escrita continua no diário, marcada "fora da grade deste dia".
 - **Backup.** O diário vai no backup. Restaurar um backup de antes desta versão não apaga o diário de agora.
 
-<!-- P4 (B12) escreve aqui: documento impresso do mês e aulas previstas x dadas. -->
+**Diário do mês (para imprimir ou salvar em PDF).** Na Chamada, toque em **Diário do mês**, escolha o mês (vem o da data aberta) e a disciplina (todas, cada uma nas suas folhas, ou uma só) e toque em **Abrir para imprimir**. Abre a caixa de impressão do navegador; para guardar o arquivo, escolha "Salvar como PDF". Cada disciplina começa numa folha A4 deitada e traz:
+
+- a turma, a disciplina, o professor, o mês e o período letivo;
+- **aulas previstas x dadas**: previstas são as aulas da grade no mês, sem os feriados e os dias não letivos e só dentro do período letivo (no mês de hoje aparecem também as previstas até hoje); dadas são as aulas com chamada feita ou com conteúdo escrito;
+- a grade dos alunos com **P** (presente), **F** (falta), **J** (falta justificada que conta como falta) e **A** (falta justificada e abonada, que não conta como falta nem entra na frequência) em cada aula, as faltas e a frequência do mês. A aula de reposição (num feriado, com a chamada feita mesmo assim) aparece com `*`;
+- o conteúdo de cada aula e as linhas de assinatura do professor e da coordenação.
+
+Turma grande, mês com muitas aulas ou conteúdo longo continuam na folha seguinte, marcada "(continuação)": cada folha cabe numa página, com o cabeçalho da escola, e a numeração dos alunos segue de uma folha para a outra. Uma aula com o conteúdo maior que uma folha inteira sai em pedaços, com "(continuação)" ao lado do número da aula. Para isso dar certo, deixe a escala da caixa de impressão em 100% (o padrão): com a escala maior, uma folha pode passar para outra página sem o cabeçalho.
+
+O dia que só tem a presença automática (o aluno entrou no IClass) sem a chamada não conta como aula dada: o diário avisa, e basta fazer a chamada daquele dia. Turma sem período letivo cadastrado conta as previstas pela grade da semana; o diário avisa. Aluno que saiu da turma no meio do mês continua na folha daquele mês, com as presenças que teve.
 
 ## Avisos {#avisos}
 
@@ -393,11 +406,52 @@ A Coordenação lê as dúvidas e o histórico, sem responder.
 
 ## Responsáveis {#responsaveis}
 
-<!-- P5 (B19 e B20) escreve aqui: aviso de faltas, registro do contato e comunicado impresso. -->
+O IClass monta a mensagem para o responsável do aluno, mas **não manda nada sozinho e não usa a internet**: quem manda é você, pelo seu WhatsApp, e-mail, telefone ou por um bilhete impresso.
+
+**Onde fica.** Na **Chamada**, depois de concluir (faixa "Neste dia faltaram..."), e na ficha do aluno, no cartão **Responsável e contato**, botão **Avisar responsável**. Na ficha você escolhe o motivo:
+
+- **Faltas**: as aulas que o aluno faltou no período (a justificada que abona não entra) e a frequência geral, as mesmas do boletim.
+- **Acompanhamento**: a frequência geral e por disciplina e as notas já publicadas, com a média e a situação do boletim. O Professor auxiliar não vê notas, e a mensagem dele vai só com a frequência.
+- **Reunião de pais e responsáveis**: data, hora e local. O que ficar em branco aparece como [data], [hora] ou [local] para você completar.
+
+**Mandar.** Confira e, se quiser, edite o texto. Depois:
+
+- **Copiar** e cole onde quiser. Se o navegador não deixar copiar, o texto aparece selecionado para você copiar com Ctrl+C.
+- **Abrir no WhatsApp** ou **Abrir no e-mail**: abre o aplicativo do seu aparelho já com a mensagem e o contato do cadastro. Esses botões só aparecem quando a escola deixa (em **Sistema**, cartão **Comunicação com o responsável**) e quando o cadastro tem o telefone com DDD ou o e-mail do responsável. **Ligar** abre o telefone.
+- **Imprimir bilhete**: uma folha com o cabeçalho da escola, a mensagem e um canhoto para o responsável assinar e devolver.
+
+**Marcar como avisado.** Depois de mandar, toque em **Marcar como avisado**, escolha como avisou (WhatsApp, telefone, e-mail, bilhete, pessoalmente) e, se quiser, escreva uma observação. O contato fica no **Histórico de contatos** da ficha e a Chamada mostra "avisado" ao lado do aluno (só o contato sobre as faltas daquele dia; um aviso de acompanhamento ou de reunião não conta). O registro não se apaga: se errou, toque em **Corrigir** no contato do histórico, escolha o canal e o motivo certos e escreva o que estava errado. A correção entra como um registro novo, "corrige o registro de <data>", e o de antes continua no histórico, mas deixa de valer: se a correção diz que o assunto não era falta, o "avisado" sai da Chamada. Se o aluno mudou de turma, o histórico da turma antiga continua na ficha (escolha a turma no seletor do histórico) para quem ainda vê o aluno: o administrador e, enquanto o aluno estiver em alguma turma da escola, a secretaria e a coordenação dela. Se o aluno ficou sem turma ou foi para uma turma de outra escola, a secretaria e a coordenação da escola antiga deixam de vê-lo (como na lista de Alunos), e só o administrador vê e corrige o histórico da turma antiga. O professor vê só os alunos das turmas que dá agora; o aluno que saiu da turma dele sai também do histórico de contatos que ele vê, como sai da Chamada e da lista de Alunos.
+
+**Aluno maior de idade.** A tela avisa "Aluno maior de idade". Fale com o responsável só se o aluno autorizar, e marque **O aluno autorizou o contato com o responsável** ao registrar. Sem data de nascimento no cadastro, o aviso trata o aluno como menor.
+
+**Sem contato do responsável.** Se o cadastro não tem telefone nem e-mail do responsável, a tela avisa: use o bilhete impresso ou toque em **Completar o cadastro** (aparece para quem pode alterar o cadastro do aluno).
+
+A Coordenação vê os avisos e o histórico, mas não registra contato.
+
+**Comunicado da turma impresso.** Na **Chamada**, com a turma aberta, toque em **Comunicado aos responsáveis**. Escolha o motivo (faltas, acompanhamento ou reunião) e o período; o padrão é o mês da data aberta. Com **Só alunos com falta no período** ligado, entram só os alunos que faltaram. A lista mostra quem vai receber; desmarque quem não deve ir. Os alunos maiores de idade ficam de fora, a menos que você ligue **Incluir maiores de idade** (só se eles autorizaram). Toque em **Imprimir**: sai uma folha por aluno, com o cabeçalho da escola, a mensagem e o canhoto "Recebi o comunicado..." para o responsável assinar e devolver.
+
+**Marcar como entregues.** Depois de entregar as folhas, toque em **Marcar como entregues**, escolha como entregou (a folha impressa ou pessoalmente) e toque em **Registrar a entrega**. Cada aluno da lista ganha um contato no **Histórico de contatos**, como se você tivesse marcado um por um. Se a lista tem maior de idade, a tela pede a marca de que eles autorizaram o contato; sem ela, eles ficam de fora e a tela diz quem e por quê. Quem já tem contato registrado com o mesmo motivo no período (aparece "entregue" ou "avisado" na lista) fica fora do registro, para o histórico não repetir; se você entregou outra folha de verdade, marque **Registrar de novo também para eles**. A Coordenação imprime, mas não registra a entrega.
+
+**Quem ainda falta avisar.** Em **Relatórios**, o relatório **Responsáveis a avisar** lista os alunos com faltas no período (escolha o mínimo em **Faltas no período**), com o responsável, o telefone, a frequência e quando o responsável foi avisado. Quem ainda não foi avisado vem primeiro. No celular, cada aluno vira um cartão que mostra logo as faltas, quando o responsável foi avisado, o nome e o telefone dele; a turma e a matrícula ficam em **Ver tudo**. Com a turma escolhida, o botão **Comunicado aos responsáveis** abre o mesmo comunicado com os filtros do relatório.
 
 ## Relatórios {#relatorios}
 
-<!-- P4 (B13 e B14) escreve aqui: relatórios, impressão e boletins em lote. -->
+**Relatórios** (no menu, em Gestão) junta as listas que a escola pede: lista de alunos da turma com coluna para assinatura, frequência por disciplina e período, alunos abaixo da frequência mínima, notas da turma, progresso da turma, alunos sem acesso há alguns dias, liberações de material, responsáveis a avisar e os boletins da turma. Você só vê as turmas da sua conta.
+
+1. Toque no cartão do relatório.
+2. Escolha os filtros. Os que dizem "(opcional)" podem ficar em branco. No **Período**, use os atalhos ("Este mês", a etapa do período letivo, "Ano") ou escolha as datas; sem datas, vale o mês de hoje (até 400 dias).
+3. Toque em **Ver relatório**. A tabela mostra 100 linhas por vez, com o resumo em cima e os avisos (por exemplo, quantos alunos com cadastro encerrado ficaram de fora).
+4. Para levar: **Baixar CSV** ou **Baixar Excel (XLSX)** (abrem no Excel, no LibreOffice ou no Google Planilhas) ou **Imprimir / PDF** (na caixa de impressão, escolha a impressora ou "Salvar como PDF"). Eles levam os filtros da tabela que está na tela: se mudar um filtro, toque em **Ver relatório** de novo antes.
+
+**Boletins da turma**: escolha o curso, a turma e, se quiser, um grupo, e toque em **Imprimir boletins**. Sai um boletim por folha, igual ao "Boletim (PDF)" da ficha do aluno, com as notas já publicadas. Até 200 alunos por vez. Aluno anonimizado não tem boletim; se a turma ou o grupo só tem anonimizados, a tela avisa "Nenhum boletim foi impresso.".
+
+**Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma. Com muitas avaliações, o quadro impresso sai em partes (a coluna do aluno se repete em cada uma), para todas as colunas caberem na folha. O aluno anonimizado continua no quadro com as notas que teve, sem e-mail.
+
+**Último acesso** (em **Progresso da turma** e **Sem acesso há N dias**): é a data mais recente entre o login do aluno, a última apostila que ele abriu e o uso do portal com a sessão aberta (prova, tarefa, mensagens). O número "sem acesso há 14 dias ou mais" do cartão Engajamento, no Início, é o mesmo relatório com 14 dias. Só contam os alunos ativos: quem foi desligado ou anonimizado fica de fora. Depois de religar o IClass, o uso do portal antes de desligar passa a contar pelo login daquela sessão (no máximo a **Sessão máxima** de Sistema antes, 8 horas no padrão), até o aluno usar o portal de novo.
+
+**Registros administrativos** (só o administrador): escolha o curso, a turma e o período e toque em **Abrir na Auditoria**. A Auditoria abre com esses filtros, mostrando quem mudou nota, presença, cadastro e configuração.
+
+Baixar ou imprimir fica na **Auditoria** (qual relatório, os filtros e quantas linhas, sem os dados dos alunos). Para baixar ou imprimir, o relatório tem no máximo 5.000 linhas: se passar, filtre por período ou turma. No celular, os filtros ficam em **Filtros**, cada linha vira um cartão (toque em **Ver tudo** para ver todos os dados) e os botões ficam em **Baixar**.
 
 ## Cursos e turmas {#turmas}
 

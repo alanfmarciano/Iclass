@@ -316,6 +316,13 @@ const ENTREGAS_SCHEMA = shape(Object.fromEntries(Object.keys(settingsUtil.ENTREG
     int({ coerce: true, min: settingsUtil.ENTREGAS_LIMITS[key].min, max: settingsUtil.ENTREGAS_LIMITS[key].max, label: settingsUtil.ENTREGAS_LABELS[key] }),
 ])), { label: 'Limites das entregas', nullable: true });
 
+// Bloco 'comunicacao' (fase 3, P5 B19): linksExternos liga ou desliga os botões "Abrir no
+// WhatsApp" e "Abrir no e-mail" do aviso ao responsável. Só booleano; campo ausente ou
+// null no bloco inteiro: nada muda.
+const COMUNICACAO_SCHEMA = shape({
+    linksExternos: bool({ label: 'Mostrar Abrir no WhatsApp e no e-mail' }),
+}, { label: 'Comunicação com o responsável', nullable: true });
+
 function settingsChanges(before, after) {
     const flatBefore = flattenSettings(before);
     const flatAfter = flattenSettings(after);
@@ -1158,6 +1165,11 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                 const checked = ENTREGAS_SCHEMA.run(patch.entregas, 'entregas', 'entregas');
                 if (!checked.ok) return res.status(400).json({ success: false, error: checked.error, field: checked.field });
                 if (checked.value === null) delete patch.entregas;
+            }
+            if (patch.comunicacao !== undefined) {
+                const checked = COMUNICACAO_SCHEMA.run(patch.comunicacao, 'comunicacao', 'comunicacao');
+                if (!checked.ok) return res.status(400).json({ success: false, error: checked.error, field: checked.field });
+                if (checked.value === null) delete patch.comunicacao;
             }
             const next = settingsUtil.mergeSettings(patch);
             const combination = settingsUtil.entregasPatchError(patch.entregas, { before: before.entregas, next });

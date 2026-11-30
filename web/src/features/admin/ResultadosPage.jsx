@@ -265,6 +265,8 @@ export default function ResultadosPage() {
   const canWrite = canWriteAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_RESULTS)
   const canReadApplications = canAccessAdminPermission(auth, [ADMIN_PERMISSIONS.PAGE_EXAMS, ADMIN_PERMISSIONS.PAGE_MONITOR])
   const canReadStructure = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_EDITOR)
+  // "Imprimir quadro" usa o relatório "Notas da turma" (B14): só com Relatórios.
+  const canPrintGradebook = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.REPORTS_VIEW)
   // Boletim consolidado (provas + frequência) do aluno, pela caixa de impressão.
   // Passa pelo documento impresso da escola (printDocument): a janela abre no clique,
   // antes de esperar o servidor.
@@ -1132,7 +1134,7 @@ export default function ResultadosPage() {
       </div>
 
       {view === 'quadro' && (
-        <GradebookPanel courseId={activeCourseId} studentClass={activeClassName} gradebook={gradebookApi} onExport={exportGradebook} onOpenStudent={(email) => openStudentResults({ studentEmail: email })} />
+        <GradebookPanel courseId={activeCourseId} studentClass={activeClassName} gradebook={gradebookApi} onExport={exportGradebook} canPrint={canPrintGradebook} onOpenStudent={(email) => openStudentResults({ studentEmail: email })} />
       )}
 
       {view === 'plano' && (

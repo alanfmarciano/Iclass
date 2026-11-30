@@ -1,15 +1,16 @@
-import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import ChamadaPage from './ChamadaPage'
+import { resetChamadaDiarioState } from './ChamadaDiario'
 
 // A tela tem o "?" da Ajuda (um link), que só existe dentro do roteador, como no app.
 const render = (ui) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>)
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), info: vi.fn(), auth: undefined }))
 vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
-vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
+vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post }, currentAccountEmail: () => 'prof@x.local' }))
 vi.mock('../../context/ToastProvider', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), info: mocks.info }) }))
 vi.mock('../../hooks/useAdminWorkspace', () => ({
   useAdminWorkspace: () => ({ courseId: 'curso1', courseName: 'Curso', className: '1DES' }),
@@ -45,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  resetChamadaDiarioState()
   vi.clearAllMocks()
   mocks.auth = undefined
 })
@@ -122,7 +124,9 @@ describe('Chamada em dia não letivo', () => {
     expect(await screen.findByText(/chamada lançada mesmo assim, que conta na frequência/)).toBeInTheDocument()
     expect(screen.queryByText('Não há aula neste dia: Proclamação da República')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Concluir chamada' })).toBeInTheDocument()
-    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringContaining('mesmoAssim=1'))
+    // O roster não pediu o "mesmo assim" (o servidor entrou nele sozinho); o conteúdo das
+    // aulas, sim, segue a chamada da reposição.
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/roster\?.*mesmoAssim=1/))
   })
 
   it('[UC-PRESENCA-005] "Tentar novamente" depois de um erro não pede a grade "mesmo assim" sem o professor escolher', async () => {
@@ -139,6 +143,23 @@ describe('Chamada em dia não letivo', () => {
     const rosterCalls = mocks.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/admin/attendance/roster'))
     expect(rosterCalls.length).toBeGreaterThanOrEqual(2)
     rosterCalls.forEach((url) => expect(url).not.toContain('mesmoAssim=1'))
+  })
+
+  it('[UC-DIARIO-003] feriado: Exportar CSV (por período) aparece mesmo sem aula; no "mesmo assim" o conteúdo das aulas pede a grade da reposição', async () => {
+    const user = userEvent.setup()
+    mocks.get.mockImplementation(async (url) => {
+      if (!url.startsWith('/api/admin/attendance/roster')) return {}
+      const forcado = url.includes('mesmoAssim=1')
+      return { ...rosterWith([aluno('ana@x.local')]), aulas: forcado ? aulas : [], aulasGrade: aulas, naoLetivo: feriado, foraDoPeriodo: false, mesmoAssim: forcado }
+    })
+    render(<ChamadaPage />)
+    expect(await screen.findByText('Não há aula neste dia: Proclamação da República')).toBeInTheDocument()
+    // Antes o botão só aparecia em dia com grade: num sábado ou feriado não dava para exportar o mês.
+    expect(screen.getByRole('button', { name: 'Exportar CSV' })).toBeInTheDocument()
+    // No dia sem aula o bloco só lê o conteúdo já gravado (sem a grade da reposição).
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?.*mesmoAssim=1/))
+    await user.click(screen.getByRole('button', { name: 'Fazer a chamada mesmo assim' }))
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?.*&mesmoAssim=1$/)))
   })
 
   it('[UC-PRESENCA-005] dia não letivo sem grade no dia da semana não oferece "mesmo assim"', async () => {
@@ -293,6 +314,362 @@ describe('Exportar a presença e o conteúdo das aulas (B11, FUN-09)', () => {
     expect(await screen.findByRole('heading', { name: 'Conteúdo das aulas' })).toBeInTheDocument()
     expect(screen.getAllByLabelText('Conteúdo ministrado')).toHaveLength(2)
     expect(mocks.get).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?courseId=curso1&studentClass=1DES&date=/))
+  })
+
+  // Na Chamada inteira (não só no bloco sozinho): ao trocar de data, a tela ainda tem o
+  // roster da data anterior por uma renderização. Antes, o bloco montava ali com a data
+  // nova, desmontava no "carregando" e montava de novo: a primeira montagem (já fora da
+  // tela) pegava o texto que não tinha sido salvo, e ele sumia sem aviso; e a sessão
+  // largada fazia o navegador perguntar "Sair do site?" para sempre.
+  describe('trocar de data com o conteúdo por salvar', () => {
+    const vazio = (date) => ({ ...diario, date, aulas: diario.aulas.map((a) => ({ ...a })) })
+    function rotasComData() {
+      mocks.get.mockImplementation(async (url) => {
+        if (url.startsWith('/api/admin/attendance/diary')) {
+          const date = new URL(url, 'http://x').searchParams.get('date')
+          return { success: true, diario: vazio(date), limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+        }
+        return routes(url)
+      })
+    }
+    const diaryGets = (date) => mocks.get.mock.calls.map(([u]) => u).filter((u) => u.startsWith('/api/admin/attendance/diary') && u.includes(`date=${date}`))
+    function beforeUnloadBlocked() {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    async function abrirEscrever(texto) {
+      render(<ChamadaPage />)
+      await waitFor(() => expect(screen.getByLabelText('Data')).toHaveValue('2026-11-10'))
+      const campo = (await screen.findAllByLabelText('Conteúdo ministrado'))[0]
+      fireEvent.change(campo, { target: { value: texto } })
+    }
+    async function trocarData(date) {
+      fireEvent.change(screen.getByLabelText('Data'), { target: { value: date } })
+      await waitFor(() => expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue(''))
+      await waitFor(() => expect(diaryGets(date).length).toBeGreaterThan(0))
+    }
+
+    it('[UC-DIARIO-001] sem rede: o texto que não foi salvo volta, com o aviso e "Tentar salvar de novo", e só um pedido do diário por troca de data', async () => {
+      rotasComData()
+      mocks.post.mockRejectedValue(Object.assign(new Error('Sem conexão com o servidor.'), { status: 0 }))
+      await abrirEscrever('Sem rede')
+      await trocarData('2026-11-11')
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+      fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-11-10' } })
+      expect(await screen.findByText(/O texto que você escreveu neste dia não foi salvo quando você saiu dele/)).toBeInTheDocument()
+      expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Sem rede')
+      expect(screen.getByText(/Não salvo: Sem conexão com o servidor\./)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Tentar salvar de novo' })).toBeInTheDocument()
+      // Antes saíam dois GET do diário a cada troca (o bloco montava com o roster velho).
+      expect(diaryGets('2026-11-11')).toHaveLength(1)
+      expect(diaryGets('2026-11-10')).toHaveLength(2)
+      // O texto está na tela, por salvar: fechar a aba pergunta.
+      expect(beforeUnloadBlocked()).toBe(true)
+      // Gravou: nada mais por salvar, e fechar a aba não pergunta.
+      mocks.post.mockReset()
+      mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...vazio('2026-11-10'), versao: 1 } })
+      fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar de novo' }))
+      expect(await screen.findByText(/Salvo às/)).toBeInTheDocument()
+      expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ date: '2026-11-10', aulas: [{ ordem: 1, conteudo: 'Sem rede', atividade: '' }] }))
+      expect(beforeUnloadBlocked()).toBe(false)
+    })
+
+    it('[UC-DIARIO-001] outra pessoa gravou antes (409) depois de sair: na volta o texto vem com a pergunta; ver a versão salva não deixa aviso falso ao fechar a aba', async () => {
+      rotasComData()
+      const atual = { ...vazio('2026-11-10'), versao: 3, atualizadoPor: 'outra@x.local', aulas: diario.aulas.map((a) => ({ ...a, conteudo: a.ordem === 1 ? 'Texto da outra' : '' })) }
+      mocks.post.mockRejectedValue(Object.assign(new Error('O diário deste dia foi alterado em outra aba ou por outra pessoa.'), { status: 409, data: { code: 'diary_changed', atual } }))
+      await abrirEscrever('Meu texto')
+      await trocarData('2026-11-11')
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+      // O servidor agora tem a versão da outra pessoa.
+      mocks.get.mockImplementation(async (url) => {
+        if (url.startsWith('/api/admin/attendance/diary') && url.includes('date=2026-11-10')) return { success: true, diario: atual, limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+        if (url.startsWith('/api/admin/attendance/diary')) {
+          const date = new URL(url, 'http://x').searchParams.get('date')
+          return { success: true, diario: vazio(date), limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+        }
+        return routes(url)
+      })
+      fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-11-10' } })
+      expect(await screen.findByText(/O conteúdo deste dia foi alterado em outra aba ou por outra pessoa/)).toBeInTheDocument()
+      expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Meu texto')
+      fireEvent.click(screen.getByRole('button', { name: 'Ver a versão salva' }))
+      await waitFor(() => expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Texto da outra'))
+      // Antes, a sessão largada da primeira montagem ficava "por salvar" até fechar a aba.
+      expect(beforeUnloadBlocked()).toBe(false)
+    })
+
+    // Rodada de pendências do B11 (lost.cjs do revisor): antes, com o POST falhando, trocar
+    // de data ou sair da Chamada e recarregar a aba não perguntava nada e o texto sumia.
+    it('[UC-DIARIO-001] sem rede: trocar de data e recarregar pergunta; a outra data lista o dia sem salvar; sair da Chamada continua perguntando', async () => {
+      rotasComData()
+      mocks.post.mockRejectedValue(Object.assign(new Error('Sem conexão com o servidor.'), { status: 0 }))
+      await abrirEscrever('Texto que vai sumir')
+      await trocarData('2026-11-11')
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+      expect(await screen.findByText(/O conteúdo das aulas de 10\/11 \(1DES\) não foi salvo\./)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Tentar salvar agora' })).toBeInTheDocument()
+      expect(beforeUnloadBlocked()).toBe(true)
+      // Sair da Chamada (a página sai da tela): o aviso do navegador continua.
+      cleanup()
+      expect(beforeUnloadBlocked()).toBe(true)
+      // Voltar à Chamada e ao dia: o texto volta, e salvo, nada mais pergunta.
+      mocks.post.mockReset()
+      mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...vazio('2026-11-10'), versao: 1 } })
+      render(<ChamadaPage />)
+      await waitFor(() => expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Texto que vai sumir'))
+      fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar de novo' }))
+      expect(await screen.findByText(/Salvo às/)).toBeInTheDocument()
+      expect(beforeUnloadBlocked()).toBe(false)
+    })
+  })
+
+  it('[UC-DIARIO-001] a data escolhida antes de chegar o "hoje" da escola não volta para hoje (o conteúdo não vai para o dia errado)', async () => {
+    let releaseToday
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/settings/public')) return new Promise((resolve) => { releaseToday = () => resolve({ today: '2026-11-10' }) })
+      return routes(url)
+    })
+    render(<ChamadaPage />)
+    await waitFor(() => expect(releaseToday).toBeTypeOf('function'))
+    fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-07-13' } })
+    releaseToday()
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/roster?studentClass=1DES&courseId=curso1&date=2026-07-13')))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByLabelText('Data')).toHaveValue('2026-07-13')
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary?courseId=curso1&studentClass=1DES&date=2026-07-13')))
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary?courseId=curso1&studentClass=1DES&date=2026-11-10'))
+  })
+
+  it('[UC-DIARIO-001] turma sem alunos: o aviso "Turma sem alunos" e, abaixo, o conteúdo das aulas do dia, que grava', async () => {
+    mocks.get.mockImplementation(async (url) => (url.startsWith('/api/admin/attendance/roster') ? rosterWith([]) : routes(url)))
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...diario, versao: 1 } })
+    render(<ChamadaPage />)
+    expect(await screen.findByText('Turma sem alunos')).toBeInTheDocument()
+    // Antes, o ramo "Turma sem alunos" vinha antes e o bloco não aparecia.
+    const campos = await screen.findAllByLabelText('Conteúdo ministrado')
+    expect(campos).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Concluir chamada' })).not.toBeInTheDocument()
+    fireEvent.change(campos[0], { target: { value: 'Apresentação do curso' } })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ aulas: [{ ordem: 1, conteudo: 'Apresentação do curso', atividade: '' }] })), { timeout: 4000 })
+  })
+
+  it('[UC-DIARIO-001] feriado cadastrado depois do conteúdo: o conteúdo gravado aparece abaixo do aviso, fora da grade, e pode ser corrigido', async () => {
+    const feriado = { id: 'nl_9', nome: 'Feriado municipal', tipo: 'feriado', tipoRotulo: 'Feriado', inicio: '2026-11-10', fim: '2026-11-10', escopo: 'turma' }
+    const gravado = { ...diario, versao: 2, naoLetivo: feriado, aulas: [{ ...diario.aulas[0], naGrade: false, conteudo: 'Antes do feriado' }] }
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return { ...rosterWith([aluno('ana@x.local')]), aulas: [], aulasGrade: aulas, naoLetivo: feriado, foraDoPeriodo: false, mesmoAssim: false }
+      if (url.startsWith('/api/admin/attendance/diary')) return { success: true, diario: gravado, limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+      return routes(url)
+    })
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...gravado, versao: 3 } })
+    render(<ChamadaPage />)
+    expect(await screen.findByText('Não há aula neste dia: Feriado municipal')).toBeInTheDocument()
+    // Antes, só o cartão "Não há aula": o conteúdo gravado não aparecia na Chamada.
+    const campo = await screen.findByLabelText('Conteúdo ministrado')
+    expect(campo).toHaveValue('Antes do feriado')
+    expect(screen.getByText('fora da grade deste dia')).toBeInTheDocument()
+    // O pedido do dia sem aula não pede a grade da reposição.
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?.*mesmoAssim=1/))
+    fireEvent.change(campo, { target: { value: 'Antes do feriado (corrigido)' } })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ versao: 2, aulas: [{ ordem: 1, conteudo: 'Antes do feriado (corrigido)', atividade: '' }] })), { timeout: 4000 })
+    expect(mocks.post.mock.calls[0][1]).not.toHaveProperty('mesmoAssim')
+  })
+})
+
+
+describe('Diário de classe do mês (B12, FUN-09)', () => {
+  const mes = {
+    success: true,
+    diario: {
+      courseId: 'curso1', studentClass: '1DES', curso: { id: 'curso1', nome: 'Curso' }, turma: { nome: '1DES', periodo: '' },
+      mes: '2026-11', de: '2026-11-01', ate: '2026-11-30', hoje: null, periodoLetivo: null, professores: ['Marta'],
+      totais: { previstas: 4, previstasAteHoje: null, dadas: 1, alunos: 1 },
+      disciplinas: [{
+        id: 'PROG', nome: 'Programação', professor: '', cargaHoraria: null, noCurso: true, previstas: 4, previstasAteHoje: null, dadas: 1,
+        aulas: [{ date: '2026-11-03', ordem: 2, inicio: '08:20', chamada: true, reposicao: false }],
+        alunos: [{ nome: 'Ana', matricula: '', situacao: 'Ativo', marcas: { '2026-11-03#2': 'P' }, presencas: 1, faltas: 0, justificadas: 0, frequencia: 100 }],
+        conteudos: [{ date: '2026-11-03', ordem: 2, conteudo: 'Laços de repetição', atividade: '', chamada: true, reposicao: false }],
+      }],
+      avisos: [],
+    },
+    identidade: { displayName: 'Rede Técnica', institution: { tradeName: 'Escola Modelo' } },
+    fuso: 'America/Sao_Paulo',
+  }
+  const disciplinas = [{ id: 'RED', nome: 'Redes' }, { id: 'PROG', nome: 'Programação' }]
+  function routes(url, monthResult = () => mes) {
+    if (url.startsWith('/api/settings/public')) return { today: '2026-11-10' }
+    if (url.startsWith('/api/admin/attendance/roster')) return { ...rosterWith([aluno('ana@x.local')]), disciplinas }
+    if (url.startsWith('/api/admin/attendance/diary/month')) return monthResult()
+    if (url.startsWith('/api/admin/attendance/diary')) return { success: true, diario: { courseId: 'curso1', studentClass: '1DES', date: '2026-11-10', versao: null, aulas: [] }, limites: {} }
+    return {}
+  }
+  function fakeWindow() {
+    const written = []
+    return {
+      written,
+      closed: false,
+      document: { readyState: 'complete', open: vi.fn(), write: vi.fn((markup) => written.push(markup)), close: vi.fn() },
+      addEventListener: vi.fn(),
+      focus: vi.fn(),
+      print: vi.fn(),
+      close: vi.fn(function close() { this.closed = true }),
+    }
+  }
+
+  it('[UC-DIARIO-002] "Diário do mês" pede o mês (padrão: o da data) e a disciplina, busca o mês e abre o documento para imprimir', async () => {
+    const user = userEvent.setup()
+    const win = fakeWindow()
+    const open = vi.spyOn(window, 'open').mockReturnValue(win)
+    try {
+      mocks.get.mockImplementation(async (url) => routes(url))
+      render(<ChamadaPage />)
+      await screen.findByText('ana')
+      await waitFor(() => expect(screen.getByLabelText('Data')).toHaveValue('2026-11-10'))
+      await user.click(screen.getByRole('button', { name: 'Diário do mês' }))
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Diário de classe do mês')
+      expect(screen.getByLabelText('Mês')).toHaveValue('2026-11')
+      const select = screen.getByLabelText('Disciplina')
+      expect([...select.options].map((option) => option.textContent)).toEqual(['Todas (cada disciplina em folha separada)', 'Redes', 'Programação'])
+      await user.selectOptions(select, 'PROG')
+      await user.click(screen.getByRole('button', { name: 'Abrir para imprimir' }))
+      await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary/month?')))
+      const url = mocks.get.mock.calls.map(([u]) => u).find((u) => u.startsWith('/api/admin/attendance/diary/month'))
+      expect(Object.fromEntries(new URL(url, 'http://x').searchParams)).toEqual({ courseId: 'curso1', studentClass: '1DES', month: '2026-11', disciplinaId: 'PROG' })
+      // A janela abre no clique (antes da resposta) e recebe o documento pronto.
+      expect(open).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(win.written.some((markup) => markup.includes('Diário de classe') && markup.includes('Laços de repetição'))).toBe(true))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it('[UC-DIARIO-002] erro do servidor: o diálogo mostra a mensagem e a janela de impressão fecha', async () => {
+    const user = userEvent.setup()
+    const win = fakeWindow()
+    const open = vi.spyOn(window, 'open').mockReturnValue(win)
+    try {
+      mocks.get.mockImplementation(async (url) => routes(url, () => { throw new Error('Mês inválido. Informe o mês no formato AAAA-MM.') }))
+      render(<ChamadaPage />)
+      await screen.findByText('ana')
+      await user.click(screen.getByRole('button', { name: 'Diário do mês' }))
+      await user.click(await screen.findByRole('button', { name: 'Abrir para imprimir' }))
+      expect(await screen.findByText('Mês inválido. Informe o mês no formato AAAA-MM.')).toBeInTheDocument()
+      expect(win.close).toHaveBeenCalled()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it('[UC-DIARIO-002] pop-up bloqueado: avisa para liberar pop-ups; sem mês, o botão fica travado', async () => {
+    const user = userEvent.setup()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    try {
+      mocks.get.mockImplementation(async (url) => routes(url))
+      render(<ChamadaPage />)
+      await screen.findByText('ana')
+      await user.click(screen.getByRole('button', { name: 'Diário do mês' }))
+      await user.click(await screen.findByRole('button', { name: 'Abrir para imprimir' }))
+      expect(await screen.findByText(/O navegador bloqueou a janela de impressão/)).toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Mês'), { target: { value: '' } })
+      expect(screen.getByRole('button', { name: 'Abrir para imprimir' })).toBeDisabled()
+    } finally {
+      open.mockRestore()
+    }
+  })
+})
+
+describe('Avisar o responsável depois de concluir (B19, FUN-11)', () => {
+  it('[UC-RESPONSAVEL-001] concluir a chamada com 2 faltas mostra a faixa "Neste dia faltaram 2 alunos" e abre a lista', async () => {
+    let concluded = false
+    const faltou = (email) => aluno(email, { aulas: aulas.map((a) => ({ ...a, status: 'falta', hora: '' })) })
+    const rows = () => [faltou('ana@x.local'), faltou('bruno@x.local'), aluno('caio@x.local')].map((row) => ({ ...row, salvo: concluded, concluida: concluded, origin: concluded ? 'chamada' : '' }))
+    const avisos = [
+      { aluno: { email: 'ana@x.local', nomeExibido: 'ana', maiorDeIdade: false }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: 'Mãe da Ana', temContato: true }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }, { ordem: 2 }] }], texto: 'Olá.', links: {}, avisos: [], periodo: { de: '2026-10-19', ate: '2026-10-19' } },
+      { aluno: { email: 'bruno@x.local', nomeExibido: 'bruno', maiorDeIdade: false }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: '', temContato: false }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }, { ordem: 2 }] }], texto: 'Olá.', links: {}, avisos: ['sem_contato'], periodo: { de: '2026-10-19', ate: '2026-10-19' } },
+    ]
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return rosterWith(rows())
+      if (url.startsWith('/api/admin/guardian-notices/class')) return { success: true, avisos }
+      return {}
+    })
+    mocks.post.mockImplementation(async (url) => { if (url === '/api/admin/attendance/bulk') concluded = true; return { success: true, saved: 3 } })
+    render(<ChamadaPage />)
+    await screen.findAllByRole('radiogroup')
+    expect(screen.queryByText(/Neste dia faltaram/)).not.toBeInTheDocument()
+    expect(mocks.get.mock.calls.some(([url]) => url.startsWith('/api/admin/guardian-notices'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Concluir chamada' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Concluir chamada' }))
+    expect(await screen.findByText(/Neste dia faltaram 2 alunos \(2 menores de idade\)\./)).toBeInTheDocument()
+    const url = mocks.get.mock.calls.map(([value]) => value).find((value) => value.startsWith('/api/admin/guardian-notices/class'))
+    const params = new URLSearchParams(url.split('?')[1])
+    expect(params.get('courseId')).toBe('curso1')
+    expect(params.get('studentClass')).toBe('1DES')
+    expect(params.get('de')).toBe(params.get('ate'))
+    expect(params.get('somente')).toBe('faltosos')
+    expect(params.get('maiores')).toBe('1')
+    fireEvent.click(screen.getByRole('button', { name: 'Avisar responsáveis' }))
+    expect(await screen.findByText(/Faltou 2 aulas · Mãe da Ana/)).toBeInTheDocument()
+    expect(screen.getByText(/Faltou 2 aulas · sem contato do responsável/)).toBeInTheDocument()
+  })
+
+  it('[UC-RESPONSAVEL-003] quem já teve o responsável avisado das faltas do dia aparece com "avisado" na lista da Chamada', async () => {
+    const faltou = (email) => aluno(email, { aulas: aulas.map((a) => ({ ...a, status: 'falta', hora: '' })) })
+    const rows = [faltou('ana@x.local'), faltou('bruno@x.local'), aluno('caio@x.local')].map((row) => ({ ...row, salvo: true, concluida: true, origin: 'chamada' }))
+    const avisos = [
+      { aluno: { email: 'ana@x.local', nomeExibido: 'ana' }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: 'Mãe da Ana', temContato: true }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }] }], texto: 'Olá.', links: {}, avisos: [], periodo: { de: '2026-10-19', ate: '2026-10-19' },
+        ultimoContatoNoPeriodo: { id: 'gc_1', canal: 'telefone', canalTexto: 'Telefone', motivo: 'faltas', registradoEm: 1 } },
+      { aluno: { email: 'bruno@x.local', nomeExibido: 'bruno' }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: '', temContato: false }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }] }], texto: 'Olá.', links: {}, avisos: [], periodo: { de: '2026-10-19', ate: '2026-10-19' }, ultimoContatoNoPeriodo: null },
+    ]
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return rosterWith(rows)
+      if (url.startsWith('/api/admin/guardian-notices/class')) return { success: true, avisos }
+      return {}
+    })
+    render(<ChamadaPage />)
+    expect(await screen.findByText(/1 já avisado\./)).toBeInTheDocument()
+    const tags = await screen.findAllByText('avisado')
+    expect(tags).toHaveLength(1)
+    expect(tags[0].closest('[title]').getAttribute('title')).toBe('Responsável avisado das faltas deste dia por Telefone.')
+    const anaRow = tags[0].closest('div.px-3')
+    expect(within(anaRow).getByText('ana')).toBeInTheDocument()
+  })
+})
+
+describe('Comunicado aos responsáveis (B20, FUN-11)', () => {
+  it('[UC-RESPONSAVEL-005] "Comunicado aos responsáveis" abre a prévia do mês da data escolhida, só com quem faltou e sem os maiores', async () => {
+    const avisos = [
+      { aluno: { email: 'ana@x.local', nomeExibido: 'ana', maiorDeIdade: false }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: 'Mãe da Ana', temContato: true }, motivo: 'faltas', resumo: { faltasNoPeriodo: 3, frequenciaPct: 70 }, texto: 'Olá.', avisos: [], periodo: { de: '2026-10-01', ate: '2026-10-31' } },
+    ]
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return rosterWith([aluno('ana@x.local')])
+      if (url.startsWith('/api/admin/guardian-notices/class')) return { success: true, avisos, resumo: { maioresForaDaLista: 0 } }
+      return {}
+    })
+    render(<ChamadaPage />)
+    await screen.findAllByRole('radiogroup')
+    fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-10-19' } })
+    await screen.findAllByRole('radiogroup')
+    fireEvent.click(screen.getByRole('button', { name: 'Comunicado aos responsáveis' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Comunicado aos responsáveis' })
+    expect(await within(dialog).findByText('1 folha')).toBeInTheDocument()
+    const url = mocks.get.mock.calls.map(([value]) => value).filter((value) => value.startsWith('/api/admin/guardian-notices/class')).at(-1)
+    const params = new URLSearchParams(url.split('?')[1])
+    expect(params.get('courseId')).toBe('curso1')
+    expect(params.get('studentClass')).toBe('1DES')
+    expect(params.get('de')).toBe('2026-10-01')
+    expect(params.get('ate')).toBe('2026-10-31')
+    expect(params.get('somente')).toBe('faltosos')
+    expect(params.get('maiores')).toBe('0')
+    expect(within(dialog).getByRole('button', { name: 'Imprimir (1 folha)' })).toBeEnabled()
+    // Atalhos de teclado da Chamada ficam parados com o diálogo aberto ('f' não marca falta).
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.body, { key: 'f' })
+    expect(screen.getAllByRole('radio', { name: 'Falta' })[0]).toHaveAttribute('aria-checked', 'false')
   })
 })
 

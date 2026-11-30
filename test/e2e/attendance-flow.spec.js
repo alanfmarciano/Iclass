@@ -123,6 +123,57 @@ test('[UC-DIARIO-001] conteúdo das aulas salva sozinho e volta ao reabrir a dat
     await expect(dialogo).toBeHidden();
 });
 
+// Diário de classe do mês (B12 / P4-S8, FUN-09): com a chamada concluída e o conteúdo da
+// aula escrito, "Diário do mês" abre o documento para imprimir, cada disciplina nas suas
+// folhas e cada folha numa página.
+test('[UC-DIARIO-002] Diário do mês abre o documento com a presença e o conteúdo das aulas', async ({ page }) => {
+    test.setTimeout(60000);
+    await loginAdminAndEnterWorkspace(page);
+    await page.getByRole('link', { name: 'Chamada', exact: true }).click();
+    await page.getByLabel('Data').fill('2026-07-13');
+    const bloco = page.getByRole('region', { name: 'Conteúdo das aulas' });
+    await expect(bloco).toBeVisible();
+    const texto = `Sistemas de numeração (${Date.now()})`;
+    const saved = page.waitForResponse(response => (
+        response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/api/admin/attendance/diary'
+    ));
+    await bloco.getByLabel('Conteúdo ministrado').first().fill(texto);
+    expect((await saved).status()).toBe(200);
+
+    const chamada = page.waitForResponse(response => (
+        response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/api/admin/attendance/bulk'
+    ));
+    await page.getByRole('button', { name: 'Concluir chamada', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Concluir chamada?' }).getByRole('button', { name: 'Concluir chamada', exact: true }).click();
+    expect((await chamada).status()).toBe(200);
+
+    await page.getByRole('button', { name: 'Diário do mês', exact: true }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Diário de classe do mês' });
+    await expect(dialogo.getByLabel('Mês')).toHaveValue('2026-07');
+    const month = page.waitForResponse(res => new URL(res.url()).pathname === '/api/admin/attendance/diary/month');
+    const popupPromise = page.waitForEvent('popup');
+    await dialogo.getByRole('button', { name: 'Abrir para imprimir', exact: true }).click();
+    const response = await month;
+    expect(response.status()).toBe(200);
+    expect(new URL(response.url()).searchParams.get('month')).toBe('2026-07');
+    const popup = await popupPromise;
+    await expect(popup.locator('article.folha').first()).toBeVisible();
+    await expect(popup.locator('.subtitulo').first()).toHaveText('Fundamentos de TI · julho de 2026');
+    await expect(popup.getByText(texto)).toBeVisible();
+    await expect(popup.locator('table.grade').first()).toContainText('Alice Aluna');
+    await expect(popup.locator('.rodape').first()).toContainText('Gerado por');
+    // A J que conta como falta e a abonada (A) se distinguem na legenda.
+    await expect(popup.locator('.obs').first()).toContainText('A = falta justificada e abonada');
+    // Cada folha cabe numa página A4 deitada (o cabeçalho da escola em cada página).
+    const folhas = await popup.locator('article.folha').count();
+    const pdf = (await popup.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1');
+    expect((pdf.match(/\/Type\s*\/Page(?!s)/g) || []).length).toBe(folhas);
+    await expect(dialogo).toBeHidden();
+    await popup.close();
+});
+
 // Dia não letivo pela tela (B7 / P2-S6, FUN-15): o professor cadastra um feriado para
 // hoje no Calendário; o Dashboard deixa de cobrar a chamada e diz que hoje não tem aula, e
 // a Chamada mostra a faixa no lugar da grade. A seed tem grade de segunda a sexta: no fim

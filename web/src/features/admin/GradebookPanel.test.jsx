@@ -1,9 +1,12 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GradebookPanel, columnGroupOf, gradebookGroups } from './GradebookPanel'
 
-vi.mock('../../lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }))
+const apiMocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), printReport: vi.fn(() => true), win: { close: vi.fn() } }))
+vi.mock('../../lib/api', () => ({ api: { get: apiMocks.get, post: vi.fn() }, downloadFile: apiMocks.download }))
+vi.mock('../../lib/printDocument', async (importOriginal) => ({ ...(await importOriginal()), openPrintWindow: () => apiMocks.win }))
+vi.mock('./relatorios/reportView', async (importOriginal) => ({ ...(await importOriginal()), printReport: apiMocks.printReport }))
 
 afterEach(() => cleanup())
 
@@ -164,5 +167,58 @@ describe('Quadro de notas · tarefas (C18)', () => {
     expect(extra).toHaveTextContent('fora da média')
     expect(extra).toHaveAttribute('title', expect.stringContaining('não conta na média'))
     expect(headers.find((th) => th.textContent === 'Tarefa: Relatório')).not.toHaveAttribute('title', expect.stringContaining('média'))
+  })
+})
+
+describe('[UC-NOTAS-007] baixar Excel e imprimir o quadro (B14)', () => {
+  it('"Baixar Excel" baixa o mesmo quadro em .xlsx; sem Relatórios não há "Imprimir quadro"', async () => {
+    const user = userEvent.setup()
+    const onExport = vi.fn()
+    render(<GradebookPanel courseId="DES" studentClass="1 DES" gradebook={api(quadroComCriterios())} onExport={onExport} />)
+    expect(screen.queryByRole('button', { name: 'Imprimir quadro' })).toBe(null)
+    await user.click(screen.getByRole('button', { name: 'Exportar planilha (CSV)' }))
+    expect(onExport).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('button', { name: 'Baixar Excel' }))
+    expect(apiMocks.download).toHaveBeenCalledWith('/api/admin/gradebook?courseId=DES&studentClass=1+DES&format=xlsx', 'planilha_notas_DES_1_DES.xlsx')
+  })
+
+  it('"Imprimir quadro" usa o relatório Notas da turma (mesmo cálculo, auditoria) na janela aberta no clique', async () => {
+    const user = userEvent.setup()
+    const payload = { success: true, relatorio: { titulo: 'Notas da turma', colunas: [], linhas: [] }, identidade: {}, fuso: 'America/Recife' }
+    apiMocks.get.mockResolvedValueOnce(payload)
+    render(<GradebookPanel courseId="DES" studentClass="1DES" gradebook={api(quadroComCriterios())} canPrint />)
+    await user.click(screen.getByRole('button', { name: 'Imprimir quadro' }))
+    await waitFor(() => expect(apiMocks.printReport).toHaveBeenCalledWith(payload, apiMocks.win))
+    expect(apiMocks.get).toHaveBeenCalledWith('/api/admin/reports/notas-turma?courseId=DES&studentClass=1DES&imprimir=1')
+  })
+
+  it('falha ao imprimir fecha a janela e mostra o erro do servidor', async () => {
+    const user = userEvent.setup()
+    apiMocks.get.mockRejectedValueOnce(new Error('Sua conta não possui permissão para este relatório.'))
+    render(<GradebookPanel courseId="DES" studentClass="1DES" gradebook={api(quadroComCriterios())} canPrint />)
+    await user.click(screen.getByRole('button', { name: 'Imprimir quadro' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Sua conta não possui permissão para este relatório.')
+    expect(apiMocks.win.close).toHaveBeenCalled()
+  })
+})
+
+describe('[UC-NOTAS-007] aluno anonimizado no quadro (B14)', () => {
+  it('a linha mostra o pseudônimo sem o e-mail interno; o aluno sem e-mail continua "sem e-mail"', () => {
+    const data = {
+      columns: [{ id: 'P1', examKey: 'P1', label: 'Prova 1', moduleName: 'Módulo 1' }],
+      rows: [
+        { email: 'anonimizado-b7b198e05c69@anonimizado.invalid', name: 'Aluno anonimizado B7B198', cells: { P1: { score: 60 } }, average: 6, averageScore: 60, gradedCount: 1, pendingCount: 0 },
+        { email: 'aluno-alu_00000000000000f2@sem-email.invalid', name: 'Sem Email', cells: { P1: { score: 70 } }, average: 7, averageScore: 70, gradedCount: 1, pendingCount: 0 },
+        { email: 'ana@x.local', name: 'Ana', cells: { P1: { score: 80 } }, average: 8, averageScore: 80, gradedCount: 1, pendingCount: 0 },
+      ],
+      etapas: [],
+      avisos: [],
+    }
+    render(<GradebookPanel courseId="DES" studentClass="1DES" gradebook={api(data)} />)
+    const table = screen.getByRole('table')
+    expect(within(table).getByText('Aluno anonimizado B7B198')).toBeInTheDocument()
+    expect(table.textContent).not.toMatch(/anonimizado\.invalid|anonimizado-b7b198/)
+    expect(within(table).getByText('sem e-mail')).toBeInTheDocument()
+    expect(within(table).getByText('ana@x.local')).toBeInTheDocument()
   })
 })

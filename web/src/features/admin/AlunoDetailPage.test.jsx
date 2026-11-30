@@ -456,3 +456,63 @@ describe('[UC-IDENT-001] ficha do aluno pelo id', () => {
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(`/api/admin/student/report?email=${encodeURIComponent(internal)}&courseId=DES&studentClass=1DES`))
   })
 })
+
+describe('Ficha do aluno · avisar o responsável (B19)', () => {
+  it('[UC-RESPONSAVEL-003] a turma de onde o aluno saiu continua no seletor do histórico de contatos', async () => {
+    const user = userEvent.setup()
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/guardian-contacts?')) {
+        const params = new URLSearchParams(path.split('?')[1])
+        if (!params.get('studentClass')) {
+          return { success: true, contatos: [], turmas: [{ courseId: 'DES', studentClass: '1DES', curso: 'Técnico em Desenvolvimento', matriculado: true, contatos: 1 }, { courseId: 'DES', studentClass: '0DES', curso: 'Técnico em Desenvolvimento', matriculado: false, contatos: 1 }] }
+        }
+        if (params.get('studentClass') === '0DES') {
+          return { success: true, contatos: [{ id: 'gc_9_aaaaaa', canal: 'impresso', canalTexto: 'Bilhete impresso', motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-02-02', ate: '2026-02-02' }, registradoEm: Date.UTC(2026, 1, 2, 15) }] }
+        }
+        return { success: true, contatos: [] }
+      }
+      return fallback(path)
+    })
+    render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    const select = await screen.findByRole('combobox', { name: 'Turma do histórico de contatos' })
+    const former = await within(select).findByRole('option', { name: '0DES · Técnico em Desenvolvimento (saiu da turma)' })
+    expect(within(select).getAllByRole('option').at(-1)).toBe(former)
+    await user.selectOptions(select, former)
+    expect(await screen.findByText(/Bilhete impresso · Faltas/)).toBeInTheDocument()
+    expect(screen.getByText('O aluno não está mais nesta turma; o histórico continua aqui.')).toBeInTheDocument()
+    const call = mocks.get.mock.calls.map(([path]) => path).find((path) => path.includes('studentClass=0DES'))
+    expect(new URLSearchParams(call.split('?')[1]).get('email')).toBe('bia@x.local')
+  })
+
+  it('[UC-RESPONSAVEL-001] o cartão do responsável tem "Avisar responsável" e o histórico de contatos da turma', async () => {
+    const user = userEvent.setup()
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/guardian-contacts?')) {
+        return { success: true, contatos: [{ id: 'gc_1_aaaaaa', canal: 'telefone', canalTexto: 'Telefone', motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-03-02', ate: '2026-03-02' }, registradoEm: Date.UTC(2026, 2, 2, 15), registradoPorNome: 'Prof. Ana', observacao: 'Mãe atendeu.' }] }
+      }
+      if (path.startsWith('/api/admin/guardian-notices/student')) {
+        return { success: true, aviso: { aluno: { email: 'bia@x.local', nomeExibido: 'Bia' }, turma: { courseId: 'DES', studentClass: '1DES' }, responsavel: { nome: 'Rosa', temContato: true }, motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-03-01', ate: '2026-03-31' }, texto: 'Olá, Rosa.', links: {}, avisos: [] } }
+      }
+      return fallback(path)
+    })
+    render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Telefone · Faltas/)).toBeInTheDocument()
+    expect(screen.getByText('Mãe atendeu.')).toBeInTheDocument()
+    const historyCall = mocks.get.mock.calls.map(([path]) => path).find((path) => path.startsWith('/api/admin/guardian-contacts?'))
+    expect(new URLSearchParams(historyCall.split('?')[1]).get('email')).toBe('bia@x.local')
+    await waitFor(() => expect(screen.getByRole('option', { name: '2RED · Técnico em Redes' })).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Avisar responsável' }))
+    const dialog = await screen.findByRole('dialog', { name: /Avisar o responsável · Bia/ })
+    expect(await within(dialog).findByDisplayValue('Olá, Rosa.')).toBeInTheDocument()
+  })
+})

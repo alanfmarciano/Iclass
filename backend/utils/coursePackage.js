@@ -46,6 +46,7 @@ function parseCourseCertificateConfig(value) {
 const { schoolDateOf } = require('./schoolTime.js');
 const { normalizeEvaluationQuestions } = require('./questionModel.js');
 const { DEFAULT_CATEGORY, QUESTION_CATEGORY_MAX_CHARS, normalizeBankQuestion } = require('./questionBank.js');
+const { markReleaseBaseline } = require('./releaseBaseline.js');
 
 const COURSE_PACKAGE_FORMAT = 'iclass-curso';
 const COURSE_PACKAGE_VERSION = 1;
@@ -215,7 +216,8 @@ function readOverrides(cls) {
 // Troca as chaves de apostila e de avaliação de um curso e das turmas dele por
 // mapKey(chave, 'material' | 'evaluation'), sem mexer nos originais. Devolve cópias:
 // { course (estrutura remapeada), classes (variantes, nomes de unidade, unidades extras,
-// estrutura própria, releasedItems e releaseSchedule remapeados, courseId novo),
+// estrutura própria, releasedItems, releaseMeta e releaseSchedule remapeados, com todo
+// gabarito bloqueado e sem liberação por aluno, courseId novo),
 // materialKeys e evaluationKeys (Map chave antiga -> nova, na ordem em que apareceram) e
 // mapItemKey (chave de item liberável, com o prefixo Gabarito_) }.
 // A ordem dos passos é a do "Duplicar curso" de antes da extração: o nome de unidade de
@@ -293,20 +295,40 @@ function remapCourseKeys({ course = null, classes = [], newCourseId, mapKey, map
         };
         // Liberação por grupo (P5-S5): os grupos são da turma de origem e não vêm junto.
         delete cloned.groupReleasedItems;
-        cloned.releasedItems = Object.fromEntries(Object.entries(sourceClass.releasedItems || {}).map(([key, value]) => {
-            if (key.startsWith('Gabarito_')) return [`Gabarito_${evaluationKey(key.slice('Gabarito_'.length))}`, value];
-            return [mappedItemKey(key), value];
-        }));
+        const clonedItemKey = key => (key.startsWith('Gabarito_')
+            ? `Gabarito_${evaluationKey(key.slice('Gabarito_'.length))}`
+            : mappedItemKey(key));
+        // A cópia nasce com todo gabarito bloqueado: a prova do curso novo ainda não foi
+        // aplicada, e quem for matriculado na cópia (por exemplo, ao repetir o semestre)
+        // não pode ver o gabarito antes dela. Fica false o gabarito liberado para a turma,
+        // e a agenda e o releaseMeta do gabarito não vêm junto. As apostilas vêm como
+        // estavam na turma de origem.
+        const isAnswerKey = key => String(key).startsWith('Gabarito_');
+        cloned.releasedItems = Object.fromEntries(Object.entries(sourceClass.releasedItems || {})
+            .map(([key, value]) => [clonedItemKey(key), isAnswerKey(key) ? false : value]));
+        // Liberação por aluno: a cópia nasce sem alunos (a matrícula é da turma de origem),
+        // então nenhuma vem junto. Antes vinham com as chaves do curso novo e valiam para o
+        // aluno matriculado depois na cópia (inclusive o gabarito).
+        cloned.studentReleasedItems = {};
+        // A última mudança do interruptor (releaseMeta) das apostilas segue as chaves novas
+        // (só pelas chaves já vistas: a que não é de nenhum item do curso fica como está e
+        // não ganha cópia de arquivo).
+        if (isPlainObject(sourceClass.releaseMeta)) {
+            cloned.releaseMeta = Object.fromEntries(Object.entries(sourceClass.releaseMeta)
+                .filter(([key]) => !isAnswerKey(key))
+                .map(([key, value]) => [mappedItemKey(key), deepCopy(value)]));
+        }
         // Liberação agendada (P3-S12, D27): as chaves seguem as do curso novo, como
-        // releasedItems. O adiamento era da aplicação do curso de origem e não vem junto.
+        // releasedItems. O adiamento era da aplicação do curso de origem e não vem junto. O
+        // gabarito agendado fica de fora, como o liberado: na cópia ele sairia sozinho na
+        // data marcada, antes de a prova do curso novo ser aplicada.
         if (isPlainObject(sourceClass.releaseSchedule)) {
-            cloned.releaseSchedule = Object.fromEntries(Object.entries(sourceClass.releaseSchedule).map(([key, entry]) => {
-                const { adiadoEm, ...rest } = isPlainObject(entry) ? entry : {};
-                const clonedKey = key.startsWith('Gabarito_')
-                    ? `Gabarito_${evaluationKey(key.slice('Gabarito_'.length))}`
-                    : mappedItemKey(key);
-                return [clonedKey, deepCopy(rest)];
-            }));
+            cloned.releaseSchedule = Object.fromEntries(Object.entries(sourceClass.releaseSchedule)
+                .filter(([key]) => !isAnswerKey(key))
+                .map(([key, entry]) => {
+                    const { adiadoEm, ...rest } = isPlainObject(entry) ? entry : {};
+                    return [clonedItemKey(key), deepCopy(rest)];
+                }));
         }
         if (isPlainObject(cloned.avaliacao)) {
             const manualIds = new Map();
@@ -1591,7 +1613,9 @@ async function importCoursePackage(input, options = {}) {
                 }
             }));
             data.turmasModelo.filter(model => !skipped.has(model.name)).forEach(model => {
-                classes.push({
+                // Marca de nascimento: o relatório de liberações não confunde o padrão da
+                // turma nova com "liberado antes do histórico" (utils/releaseBaseline.js).
+                classes.push(markReleaseBaseline({
                     name: model.name,
                     period: ['Manhã', 'Tarde', 'Noite'].includes(model.period) ? model.period : 'Manhã',
                     courseId: newId,
@@ -1602,7 +1626,7 @@ async function importCoursePackage(input, options = {}) {
                     releasedItems: { ...releasedItems },
                     attendanceConfig: attendanceUtil.sanitizeAttendanceConfig(model.attendanceConfig, disciplinaIds) || attendanceUtil.configDefault(),
                     contentOverrides: { materials: {}, evaluations: {}, unitNames: {}, extraUnits: [], structure: null },
-                });
+                }, 'pacote'));
             });
         }
 

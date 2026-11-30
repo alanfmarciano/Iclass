@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   ClipboardCheck, Download, Check, X, Clock, LogOut, FileText, Paperclip, Users,
-  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, CalendarOff,
+  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, UserCheck, CalendarOff, BookOpen, Printer,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
@@ -19,6 +19,10 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ChamadaDiario } from './ChamadaDiario'
 import { Select } from '../../components/ui/Select'
 import { groupOptionLabel } from './useClassGroupOptions'
+import { openPrintWindow } from '../../lib/printDocument'
+import { printDiario } from './diarioPrint'
+import { ChamadaGuardianBand } from './GuardianNoticePanel'
+import { GuardianLetterDialog, monthOf } from './GuardianLetterDialog'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -123,6 +127,7 @@ function monthRange(value) {
   const last = new Date(Date.UTC(+m[1], +m[2], 0)).getUTCDate()
   return { from: `${m[1]}-${m[2]}-01`, to: `${m[1]}-${m[2]}-${String(last).padStart(2, '0')}` }
 }
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 const freqTone = (f) => (f == null ? 'text-subtle bg-surface-2' : f < 75 ? 'text-danger bg-danger-soft' : f < 85 ? 'text-warning bg-warning-soft' : 'text-success bg-success-soft')
 
 export default function ChamadaPage() {
@@ -152,6 +157,16 @@ export default function ChamadaPage() {
   // chamada já lançada naquela data, o servidor já entra no "mesmo assim" (chamadaNoDia).
   const [semAula, setSemAula] = useState(null)
   const [mesmoAssim, setMesmoAssim] = useState(false)
+  // A turma e a data do que está na tela (o roster carregado). Logo depois de trocar de
+  // data, a tela ainda tem o roster da data anterior por uma renderização: o conteúdo das
+  // aulas só monta quando o roster é da data escolhida, para não abrir (e largar) uma
+  // sessão do diário da data nova em cima da chamada da data velha.
+  const [loadedKey, setLoadedKey] = useState(null)
+  const viewKey = `${activeCourseId || ''}::${className || ''}::${date || ''}`
+  // Quem faltou e já teve o responsável avisado das faltas deste dia (B19 / P5-S8, D4):
+  // vem da faixa da Chamada concluída, marcado com a turma e o dia de onde veio.
+  const [guardianNotified, setGuardianNotified] = useState({ key: '', byEmail: {} })
+  const notifiedNow = guardianNotified.key === viewKey ? guardianNotified.byEmail : {}
   // Exportar a presença (FUN-09): o período (padrão: o mês da data escolhida) e o curso.
   const [exportRange, setExportRange] = useState(null)
   // Chamada de um grupo da turma (P5-S5, D18): a escolha fica no endereço (?grupo=id),
@@ -169,12 +184,22 @@ export default function ChamadaPage() {
       return params
     }, { replace: true })
   }, [setSearchParams])
+  // Diário de classe do mês (B12, FUN-09): o mês (padrão: o da data escolhida) e a
+  // disciplina ('' = todas, cada uma nas suas folhas).
+  const [diarioMes, setDiarioMes] = useState(null)
+  const [disciplinas, setDisciplinas] = useState([])
+  // Comunicado aos responsáveis em lote, impresso (B20 / P5-S9, FUN-11): o período
+  // começa no mês da data escolhida. Registrar a entrega atualiza a faixa e o "avisado".
+  const [comunicado, setComunicado] = useState(null)
+  const [guardianRefresh, setGuardianRefresh] = useState(0)
+  const guardianBandKey = useMemo(() => ({ roster, n: guardianRefresh }), [roster, guardianRefresh])
   const toast = useToast()
   const listRef = useRef(null)
   const autosaveRef = useRef(null)
 
   async function load(forcar = mesmoAssim) {
-    if (!className || !date) { setRoster([]); setGrade([]); setUi({}); setSemAula(null); return }
+    if (!className || !date) { setRoster([]); setGrade([]); setUi({}); setSemAula(null); setLoadedKey(null); return }
+    const requestedKey = `${activeCourseId || ''}::${className}::${date}`
     setLoading(true); setError(null)
     try {
       const groupQuery = groupId ? `&groupId=${encodeURIComponent(groupId)}` : ''
@@ -197,6 +222,7 @@ export default function ChamadaPage() {
       setMesmoAssim(!!r.mesmoAssim)
       setSemAula(r.naoLetivo || r.foraDoPeriodo ? { naoLetivo: r.naoLetivo || null, foraDoPeriodo: !!r.foraDoPeriodo, periodo: r.periodoLetivo || null, temGrade: (r.aulasGrade || []).length > 0 } : null)
       setRoster(r.roster || [])
+      setDisciplinas(Array.isArray(r.disciplinas) ? r.disciplinas : [])
       setTolerancia(r.toleranciaMin ?? 10)
       const next = {}
       ;(r.roster || []).forEach((s) => {
@@ -208,13 +234,18 @@ export default function ChamadaPage() {
         }
       })
       setUi(next); setDirty(false)
+      setLoadedKey(requestedKey)
       // Registro só da presença automática (acesso do aluno) não é rascunho do professor:
       // a tela pede para conferir e concluir (CRIT-02).
       const rows = r.roster || []
       setSavedAt(rows.some((s) => s.salvo && s.origin !== 'login') ? 'carregado' : rows.some((s) => s.salvo) ? 'automatica' : null)
     } catch (e) { setError(e) } finally { setLoading(false) }
   }
-  useEffect(() => { api.get('/api/settings/public', { auth: false }).then((r) => { if (r && r.today) setDate(r.today) }).catch(() => {}) }, [])
+  // O "hoje" da escola (fuso das configurações) só vale enquanto ninguém escolheu a data:
+  // antes, a resposta que chegava depois da escolha voltava a data para hoje sem aviso, e
+  // o conteúdo das aulas escrito em seguida ia para o dia errado.
+  const datePickedRef = useRef(false)
+  useEffect(() => { api.get('/api/settings/public', { auth: false }).then((r) => { if (r && r.today && !datePickedRef.current) setDate(r.today) }).catch(() => {}) }, [])
   // Outra turma ou outra data começa sem o "mesmo assim".
   useEffect(() => { setMesmoAssim(false); load(false) /* eslint-disable-next-line */ }, [className, date, activeCourseId, groupId])
   const fazerMesmoAssim = () => { setMesmoAssim(true); load(true) }
@@ -315,6 +346,23 @@ export default function ChamadaPage() {
     setExportRange(null)
   }
 
+  // Diário do mês: a janela de impressão abre no clique (antes de esperar o servidor, senão
+  // o navegador bloqueia o pop-up); o documento vem pronto do servidor (diarioPrint.js).
+  async function imprimirDiario({ month, disciplinaId }) {
+    if (!MONTH_RE.test(month || '')) throw new Error('Escolha o mês (AAAA-MM).')
+    const win = openPrintWindow('Preparando o diário de classe…')
+    try {
+      const params = new URLSearchParams({ courseId: activeCourseId || '', studentClass: className, month })
+      if (disciplinaId) params.set('disciplinaId', disciplinaId)
+      const data = await api.get(`/api/admin/attendance/diary/month?${params.toString()}`)
+      if (!printDiario(data, {}, win)) throw new Error('O navegador bloqueou a janela de impressão. Libere pop-ups para este site e tente de novo.')
+      setDiarioMes(null)
+    } catch (e) {
+      try { win?.close() } catch { /* janela já fechada */ }
+      throw e
+    }
+  }
+
   // ---- derivados ----
   const counts = useMemo(() => {
     const c = { p: 0, a: 0, f: 0, j: 0, early: 0, risco: 0, invalid: 0 }
@@ -345,7 +393,7 @@ export default function ChamadaPage() {
     function onKey(e) {
       if (e.target.matches('input, textarea, select')) return
       if (modal) { if (e.key === 'Escape') setModal(null); return }
-      if (exportRange) return
+      if (exportRange || diarioMes || comunicado) return
       const k = e.key.toLowerCase()
       if (k === 'arrowdown') { e.preventDefault(); setFocusIdx((i) => Math.min(visible.length - 1, i + 1)) }
       else if (k === 'arrowup') { e.preventDefault(); setFocusIdx((i) => Math.max(0, i - 1)) }
@@ -364,7 +412,7 @@ export default function ChamadaPage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [visible, focusIdx, ui, modal, exportRange, setStatus, patch])
+  }, [visible, focusIdx, ui, modal, exportRange, diarioMes, comunicado, setStatus, patch])
 
   useEffect(() => {
     if (focusIdx < 0 || !listRef.current) return
@@ -392,10 +440,14 @@ export default function ChamadaPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       <PageHeader title="Chamada" helpTopic="chamada" helpClassName={TOUCH_SQUARE} subtitle={`Presença por aula · ${courseName || activeCourseId} · ${className}${groupId && groupLabel ? ` · ${groupOptionLabel(groupLabel)}` : ''}`}>
-        {className && roster.length > 0 && grade.length > 0 && (
-          <div className="flex gap-2">
-            <Button size="sm" variant="secondary" icon={Download} onClick={() => setExportRange(monthRange(date))}>Exportar CSV</Button>
-            {!readOnly && <Button size="sm" icon={ClipboardCheck} loading={saving} onClick={abrirConclusao}>Concluir chamada</Button>}
+        {/* Exportar e o diário do mês são por período: aparecem também em dia sem aula
+            (sábado, feriado). O diário aparece também na turma sem alunos (o conteúdo). */}
+        {className && (
+          <div className="flex flex-wrap gap-2">
+            {roster.length > 0 && <Button size="sm" variant="secondary" icon={Download} onClick={() => setExportRange(monthRange(date))}>Exportar CSV</Button>}
+            <Button size="sm" variant="secondary" icon={BookOpen} onClick={() => setDiarioMes({ month: (date || '').slice(0, 7), disciplinaId: '' })}>Diário do mês</Button>
+            {roster.length > 0 && <Button size="sm" variant="secondary" icon={Printer} onClick={() => setComunicado({ ...monthOf(date), motivo: 'faltas' })}>Comunicado aos responsáveis</Button>}
+            {!readOnly && roster.length > 0 && grade.length > 0 && <Button size="sm" icon={ClipboardCheck} loading={saving} onClick={abrirConclusao}>Concluir chamada</Button>}
           </div>
         )}
       </PageHeader>
@@ -411,7 +463,7 @@ export default function ChamadaPage() {
         )}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="attendance-date" className="text-sm font-medium text-text">Data</label>
-          <input id="attendance-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm" />
+          <input id="attendance-date" type="date" value={date} onChange={(e) => { datePickedRef.current = true; setDate(e.target.value) }} className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm" />
         </div>
       </div>
 
@@ -420,25 +472,46 @@ export default function ChamadaPage() {
       ) : (
         <PageState loading={loading} error={error} onRetry={() => load()}>
           {roster.length === 0 ? (
-            <div className="bg-surface border border-border rounded-xl p-6">{groupId
-              ? <EmptyState icon={Users} title="Grupo sem alunos" description="Nenhum aluno ativo da turma está neste grupo. Escolha Toda a turma ou ajuste o grupo em Alunos › Grupos." />
-              : <EmptyState icon={Users} title="Turma sem alunos" description="Nenhum aluno matriculado nesta turma." />}</div>
+            // Turma (ou grupo) sem alunos: sem chamada, mas o conteúdo das aulas do dia já
+            // pode ser registrado (o diário é da turma; turma nova, antes das matrículas).
+            <div className="space-y-4">
+              <div className="bg-surface border border-border rounded-xl p-6">{groupId
+                ? <EmptyState icon={Users} title="Grupo sem alunos" description="Nenhum aluno ativo da turma está neste grupo. Escolha Toda a turma ou ajuste o grupo em Alunos › Grupos." />
+                : <EmptyState icon={Users} title="Turma sem alunos" description="Nenhum aluno matriculado nesta turma." />}</div>
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} mesmoAssim={!!semAula && mesmoAssim} />
+              )}
+            </div>
           ) : grade.length === 0 && semAula ? (
             // Dia sem aula (B3 e B7 / P2-S6, FUN-15): a faixa diz por quê, sem a grade; no
             // celular o texto quebra e o botão ocupa a largura toda.
-            <div role="status" className="space-y-3 rounded-xl border border-warning/40 bg-warning-soft p-4 sm:p-5">
-              <div className="flex items-start gap-3">
-                <CalendarOff size={20} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
-                <div className="min-w-0 space-y-1">
-                  <h3 className="text-[15px] font-semibold text-text">{semAula.naoLetivo ? `Não há aula neste dia: ${semAula.naoLetivo.nome}` : 'Fora do período letivo da turma'}</h3>
-                  <p className="text-sm text-muted">{semAulaDetalhe(semAula)}</p>
-                  <p className="text-sm text-muted">A chamada não é cobrada e a presença automática do acesso não conta na frequência.{semAula.temGrade && !readOnly ? ' Se houve aula (reposição), faça a chamada mesmo assim: ela conta normalmente.' : ''}</p>
+            <div className="space-y-4">
+              <div role="status" className="space-y-3 rounded-xl border border-warning/40 bg-warning-soft p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                  <CalendarOff size={20} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="text-[15px] font-semibold text-text">{semAula.naoLetivo ? `Não há aula neste dia: ${semAula.naoLetivo.nome}` : 'Fora do período letivo da turma'}</h3>
+                    <p className="text-sm text-muted">{semAulaDetalhe(semAula)}</p>
+                    <p className="text-sm text-muted">A chamada não é cobrada e a presença automática do acesso não conta na frequência.{semAula.temGrade && !readOnly ? ' Se houve aula (reposição), faça a chamada mesmo assim: ela conta normalmente.' : ''}</p>
+                  </div>
                 </div>
+                {semAula.temGrade && !readOnly && <Button className="w-full sm:w-auto" onClick={fazerMesmoAssim}>Fazer a chamada mesmo assim</Button>}
               </div>
-              {semAula.temGrade && !readOnly && <Button className="w-full sm:w-auto" onClick={fazerMesmoAssim}>Fazer a chamada mesmo assim</Button>}
+              {/* Conteúdo gravado antes de o dia virar dia sem aula (o feriado cadastrado
+                  depois): continua visível e alterável aqui, marcado "fora da grade deste
+                  dia". Sem conteúdo gravado, o servidor não manda aula e o bloco não aparece. */}
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} />
+              )}
             </div>
           ) : grade.length === 0 ? (
-            <div className="bg-surface border border-border rounded-xl p-6"><EmptyState icon={Clock} title="Sem aulas neste dia" description="Esta turma não tem grade horária configurada para este dia da semana. Configure a grade em Cursos e turmas, ou escolha outra data." /></div>
+            <div className="space-y-4">
+              <div className="bg-surface border border-border rounded-xl p-6"><EmptyState icon={Clock} title="Sem aulas neste dia" description="Esta turma não tem grade horária configurada para este dia da semana. Configure a grade em Cursos e turmas, ou escolha outra data." /></div>
+              {/* Conteúdo gravado antes de a grade mudar: continua visível, fora da grade. */}
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} />
+              )}
+            </div>
           ) : (
             <>
               {semAula && (
@@ -453,6 +526,12 @@ export default function ChamadaPage() {
                     ? 'Sua conta é só de consulta: a chamada aparece como foi salva, sem alterar.'
                     : 'Sua conta é só de consulta. A chamada deste dia ainda não foi salva: as marcações abaixo são o padrão da tela, não um registro.'}
                 </div>
+              )}
+              {/* Chamada concluída com falta (B19 / P5-S8, FUN-11): quantos faltaram e o
+                  atalho para avisar os responsáveis. Some sem falta no dia. */}
+              {loadedKey === viewKey && roster.some((s) => s.concluida) && (
+                <ChamadaGuardianBand courseId={activeCourseId} studentClass={className} date={date} refreshKey={guardianBandKey} readOnly={readOnly}
+                  onNotified={(byEmail) => setGuardianNotified({ key: viewKey, byEmail })} />
               )}
               {/* Barra de progresso + autosave */}
               <section className="sticky top-2 z-30 bg-surface-glass backdrop-blur border border-border rounded-xl shadow-sm p-3 flex flex-wrap items-center gap-4">
@@ -553,6 +632,11 @@ export default function ChamadaPage() {
                             {arrMissing(u) && <Tag tone="danger" Icon={AlertTriangle}>falta a hora da chegada</Tag>}
                             {lvMissing(u) && <Tag tone="danger" Icon={AlertTriangle}>falta a hora da saída</Tag>}
                             {jMissing(u) && <Tag tone="danger" Icon={AlertTriangle}>justificativa incompleta</Tag>}
+                            {notifiedNow[s.email] && (
+                              <span title={`Responsável avisado das faltas deste dia${notifiedNow[s.email].canalTexto ? ` por ${notifiedNow[s.email].canalTexto}` : ''}.`}>
+                                <Tag tone="success" Icon={UserCheck}>avisado</Tag>
+                              </span>
+                            )}
                             {u.st === 'j' && u.just?.arquivoNome && <Tag tone="info" Icon={Paperclip}>{u.just.arquivoNome}{u.just.abonado ? ' · abona' : ' · não abona'}</Tag>}
                             {s.origin === 'login' && (
                               <span title="Registro criado pelo acesso do aluno ao sistema. Confira antes de concluir a chamada.">
@@ -670,7 +754,9 @@ export default function ChamadaPage() {
               </fieldset>
 
               {/* Conteúdo das aulas: o diário de classe do dia (B11, FUN-09) */}
-              <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} />
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} mesmoAssim={!!semAula && mesmoAssim} />
+              )}
 
               {/* Ajuda de teclado */}
               {!readOnly && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted px-1">
@@ -707,6 +793,43 @@ export default function ChamadaPage() {
           </label>
         </div>
       </ConfirmDialog>
+
+      {/* Diário de classe do mês: documento para imprimir ou salvar em PDF */}
+      <ConfirmDialog
+        open={!!diarioMes}
+        onClose={() => setDiarioMes(null)}
+        onConfirm={() => imprimirDiario(diarioMes || {})}
+        title="Diário de classe do mês"
+        message={`Documento da turma ${className}${courseName ? ` (${courseName})` : ''}: presença por aula, aulas previstas e dadas e o conteúdo de cada aula, cada disciplina nas suas folhas. Abre a caixa de impressão; para PDF, escolha "Salvar como PDF".`}
+        confirmLabel="Abrir para imprimir"
+        confirmDisabled={!MONTH_RE.test(diarioMes?.month || '')}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-text">Mês
+            <input type="month" autoFocus value={diarioMes?.month || ''} placeholder="AAAA-MM" onChange={(e) => setDiarioMes((cur) => ({ ...(cur || {}), month: e.target.value }))}
+              className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm w-full" />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-text">Disciplina
+            <select value={diarioMes?.disciplinaId || ''} onChange={(e) => setDiarioMes((cur) => ({ ...(cur || {}), disciplinaId: e.target.value }))}
+              className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm w-full">
+              <option value="">Todas (cada disciplina em folha separada)</option>
+              {disciplinas.filter((d) => d && d.id).map((d) => <option key={d.id} value={d.id}>{d.nome || d.id}</option>)}
+            </select>
+          </label>
+        </div>
+      </ConfirmDialog>
+
+      {/* Comunicado aos responsáveis: uma folha por aluno e "Marcar como entregues" */}
+      <GuardianLetterDialog
+        open={!!comunicado}
+        onClose={() => setComunicado(null)}
+        courseId={activeCourseId}
+        studentClass={className}
+        courseName={courseName}
+        initial={comunicado}
+        readOnly={readOnly}
+        onChanged={() => setGuardianRefresh((n) => n + 1)}
+      />
 
       {/* Desfazer ação em massa */}
       {undoSnap && (
@@ -751,6 +874,7 @@ export default function ChamadaPage() {
 const TAG_TONE = {
   warning: 'bg-warning-soft text-warning', danger: 'bg-danger-soft text-danger',
   info: 'bg-info-soft text-info', early: 'bg-early-soft text-early',
+  success: 'bg-success-soft text-success',
 }
 function Tag({ tone, Icon, children }) {
   return <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${TAG_TONE[tone]}`}><Icon size={11} />{children}</span>

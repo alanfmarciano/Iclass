@@ -1,11 +1,15 @@
 import { useState } from 'react'
-import { AlertTriangle, ChevronDown, Download, Lock } from 'lucide-react'
+import { AlertTriangle, ChevronDown, FileSpreadsheet, FileText, Lock, Printer } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
 import { useApi } from '../../hooks/useApi'
+import { api, downloadFile } from '../../lib/api'
+import { openPrintWindow } from '../../lib/printDocument'
+import { ExportActions } from './relatorios/ExportActions'
+import { printReport } from './relatorios/reportView'
 import { criterioOf, fmtGrade, fmtGradeValue, fmtMencao, fmtMinimumGrade, gradeTone, situacaoTone } from '../../lib/grades'
-import { displayEmail } from '../../lib/studentProfile'
+import { listEmail } from '../../lib/studentProfile'
 
 // Quadro de notas da turma (FUN-06): uma linha por aluno, uma coluna por prova
 // (ou por aplicação, quando a mesma prova foi aplicada mais de uma vez) e a média.
@@ -24,6 +28,13 @@ import { displayEmail } from '../../lib/studentProfile'
 //
 // gradebook (opcional): o resultado de useApi do quadro, quando a tela já o carrega
 // (Resultados); sem ele, o painel busca sozinho.
+//
+// Baixar e imprimir (B14 / P4-S10, FUN-06): "Exportar planilha (CSV)" (onExport, de quem
+// chama), "Baixar Excel" (o mesmo quadro em .xlsx, GET /api/admin/gradebook?format=xlsx) e,
+// para quem tem Relatórios (canPrint: reports.view), "Imprimir quadro": o relatório "Notas
+// da turma" (o mesmo cálculo e as mesmas colunas da planilha) numa folha deitada, com o
+// cabeçalho da escola do curso, e a impressão fica na Auditoria (report_printed). No
+// celular, os botões ficam no menu "Baixar".
 
 const TONE_TEXT = { success: 'text-success', warning: 'text-warning', danger: 'text-danger', neutral: 'text-text', info: 'text-info' }
 
@@ -212,8 +223,15 @@ function PhoneList({ gradebook, criterio, withCriteria, groups, onOpenStudent })
   )
 }
 
-export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, onOpenStudent, gradebook }) {
+function fileName(courseId, studentClass, extension) {
+  const part = (value) => String(value || '').replace(/[^\p{L}\p{N}._-]+/gu, '_')
+  return `planilha_notas_${part(courseId)}_${part(studentClass)}.${extension}`
+}
+
+export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, onOpenStudent, gradebook, canPrint = false }) {
   const query = new URLSearchParams({ courseId: courseId || '', studentClass: studentClass || '' }).toString()
+  const [busy, setBusy] = useState('')
+  const [actionError, setActionError] = useState('')
   const own = useApi(!gradebook && courseId && studentClass ? `/api/admin/gradebook?${query}` : null, [refreshKey])
   const { data, loading, error, refetch } = gradebook || own
   const columns = data?.columns || []
@@ -226,6 +244,39 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
   // Turma encerrada (B10): notas travadas e conta com os critérios copiados no encerramento.
   const encerramento = data?.encerramento && data.encerramento.encerrada ? data.encerramento : null
 
+  async function run(id, task) {
+    setBusy(id)
+    setActionError('')
+    try {
+      await task()
+    } catch (e) {
+      setActionError(e?.message || 'Não foi possível concluir. Tente de novo.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const downloadXlsx = () => run('xlsx', () => downloadFile(`/api/admin/gradebook?${query}&format=xlsx`, fileName(courseId, studentClass, 'xlsx')))
+
+  // A janela de impressão abre no clique (depois de esperar o servidor o navegador
+  // bloqueia o pop-up).
+  const printGradebook = () => run('print', async () => {
+    const win = openPrintWindow('Preparando o quadro de notas…')
+    try {
+      const payload = await api.get(`/api/admin/reports/notas-turma?${query}&imprimir=1`)
+      if (!printReport(payload, win)) throw new Error('O navegador bloqueou a janela de impressão. Libere pop-ups para este site e tente de novo.')
+    } catch (e) {
+      try { win?.close() } catch { /* janela já fechada */ }
+      throw e
+    }
+  })
+
+  const actions = [
+    onExport ? { id: 'csv', label: 'Exportar planilha (CSV)', icon: FileText, onClick: () => run('csv', onExport), busy: busy === 'csv' } : null,
+    courseId && studentClass ? { id: 'xlsx', label: 'Baixar Excel', icon: FileSpreadsheet, onClick: downloadXlsx, busy: busy === 'xlsx' } : null,
+    canPrint && courseId && studentClass ? { id: 'print', label: 'Imprimir quadro', icon: Printer, onClick: printGradebook, busy: busy === 'print' } : null,
+  ].filter(Boolean)
+
   return (
     <section className="space-y-3" aria-label="Quadro de notas da turma">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -234,8 +285,9 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
             ? `Notas de 0 a 10 com a regra de cada prova. A média de cada etapa e a média final seguem os critérios do curso (média mínima ${fmtMinimumGrade(criterio)}).`
             : 'Notas de 0 a 10 com a regra de cada prova (todas as tentativas lançadas, publicadas ou não). A média é a mesma da lista de alunos.'}
         </p>
-        {onExport && <Button size="sm" variant="secondary" icon={Download} onClick={onExport}>Exportar planilha (CSV)</Button>}
+        <ExportActions actions={actions} className="w-full md:w-auto" />
       </div>
+      {actionError && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{actionError}</p>}
       {encerramento && (
         <p className="flex items-start gap-2 rounded-lg bg-info-soft px-3 py-2 text-sm text-info" role="status">
           <Lock size={15} className="mt-0.5 shrink-0" />
@@ -302,7 +354,7 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
                           {onOpenStudent && (row.gradedCount > 0 || row.pendingCount > 0)
                             ? <button type="button" className="text-left text-text hover:text-primary" onClick={() => onOpenStudent(row.email)}>{row.name}</button>
                             : <span className="text-text">{row.name}</span>}
-                          <span className="block text-xs font-normal text-subtle">{displayEmail(row.email)}</span>
+                          {listEmail(row.email) && <span className="block text-xs font-normal text-subtle">{listEmail(row.email)}</span>}
                         </th>
                         {withCriteria ? groups.flatMap((group) => [
                           ...group.colunas.map((column, index) => (

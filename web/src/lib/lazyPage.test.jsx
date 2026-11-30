@@ -341,14 +341,16 @@ describe('[UC-DESEMPENHO-001] lazyPage: telas sob demanda e recarga depois de um
     // tela Corrigir provas de Resultados (fase 3 A18) e a página pública do primeiro acesso
     // (/primeiro-acesso, fase 3 A20) e o assistente de primeiro uso (/bem-vindo, fase 3 A21)
     // e a página pública das licenças (/licencas, fase 3 A21b). Mais a página pública
-    // /validar do certificado de conclusão (fase 3 B17) e a Frequência do aluno (fase 3 B18).
-    expect(lazyScreens.length).toBe(62)
+    // /validar do certificado de conclusão (fase 3 B17), a Frequência do aluno (fase 3 B18) e a
+    // tela Relatórios do painel (fase 3 B14).
+    expect(lazyScreens.length).toBe(63)
     expect(lazyScreens).toContain('./features/PrimeiroAcessoPage')
     expect(lazyScreens).toContain('./features/LicencasPage')
     expect(lazyScreens).toContain('./features/admin/BemVindoPage')
     expect(lazyScreens).toContain('./features/admin/CorrecaoPage')
     expect(lazyScreens).toContain('./features/ValidarPage')
     expect(lazyScreens).toContain('./features/student/FrequenciaPage')
+    expect(lazyScreens).toContain('./features/admin/RelatoriosPage')
     expect(lazyScreens).toContain('./features/student/BuscaPage')
     expect(lazyScreens).toContain('./features/admin/MensagensPage')
     expect(lazyScreens).toContain('./features/student/MensagensPage')

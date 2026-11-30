@@ -6,13 +6,16 @@
 // [UC-DIARIO-003] regressão do FUN-09: a exportação da presença com from, to e courseId
 //   não inclui a turma homônima de outro curso nem as datas fora do período.
 // [UC-DIARIO-004] backup: o diário vai e volta; backup de antes do diário (sem a coleção,
-//   como o do 281029f) mantém o diário atual.
+//   como o do 281029f) mantém o diário atual, pela tela e pela backup-cli, com o backup
+//   real dos dados do 281029f (test/backend/fixtures/banco-281029f.db).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFile, spawnSync } = require('node:child_process');
 const request = require('supertest');
+const sqlite3 = require('sqlite3');
 const { ticketUrl } = require('./fixtures/backupDownload.js');
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-diario-'));
@@ -79,6 +82,7 @@ function seed() {
     ];
     db.memory.attendance = [];
     db.memory.classDiary = [];
+    db.memory.nonSchoolDays = [];
     db.memory.auditLogs = [];
 }
 
@@ -289,6 +293,66 @@ test('[UC-DIARIO-001] aula gravada que saiu da grade continua no diário (naGrad
     assert.equal(db.memory.classDiary[0].aulas[0].disciplinaId, 'PROG');
 });
 
+test('[UC-DIARIO-001] dia não letivo: a grade do dia vem do calendário (lessonsForDate); conteúdo só na reposição ("mesmo assim" ou chamada lançada)', async () => {
+    // Conteúdo gravado antes de o dia virar feriado continua no diário e pode ser alterado.
+    await save('prof', { versao: null, date: '2026-11-17', aulas: [{ ordem: 1, conteudo: 'Escrito antes do feriado' }] });
+    db.memory.nonSchoolDays = [
+        { id: 'nl_1', schemaVersion: 1, inicio: DATE, fim: DATE, tipo: 'feriado', nome: 'Feriado municipal', escopo: 'turma', courseId: COURSE, studentClass: '1DES' },
+        { id: 'nl_2', schemaVersion: 1, inicio: '2026-11-17', fim: '2026-11-17', tipo: 'recesso', nome: 'Recesso', escopo: 'instituicao' },
+    ];
+    const plain = await read('prof');
+    assert.equal(plain.status, 200);
+    assert.equal(plain.body.diario.naoLetivo.nome, 'Feriado municipal');
+    assert.equal(plain.body.diario.mesmoAssim, false);
+    assert.deepEqual(plain.body.diario.aulas, [], 'sem aula no calendário: a grade do dia é vazia');
+    // Escrever no feriado sem a chamada "mesmo assim": 400 em português, nada gravado.
+    const refused = await save('prof', { versao: null, aulas: [{ ordem: 1, conteudo: 'Aula no feriado' }] });
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, 'no_lesson_day');
+    assert.equal(refused.body.field, 'date');
+    assert.match(refused.body.error, /Não há aula neste dia no calendário da turma \(dia não letivo: Feriado municipal\)\. Se houve aula \(reposição\), faça a chamada mesmo assim/);
+    assert.equal(db.memory.classDiary.length, 1);
+    // A presença automática do acesso do aluno não é chamada: continua recusando.
+    db.memory.attendance.push({ id: 'att_login', studentEmail: 'ana@diario.local', studentClass: '1DES', courseId: COURSE, date: DATE, origin: 'login', aulas: [] });
+    assert.equal((await save('prof', { versao: null, aulas: [{ ordem: 1, conteudo: 'Aula no feriado' }] })).body.code, 'no_lesson_day');
+    // A chamada feita "mesmo assim" (reposição): a grade da semana e o conteúdo entram.
+    const view = await read('prof', `${Q}&mesmoAssim=1`);
+    assert.equal(view.body.diario.mesmoAssim, true);
+    assert.deepEqual(view.body.diario.aulas.map(aula => aula.ordem), [1, 2]);
+    const reposicao = await save('prof', { versao: null, mesmoAssim: true, aulas: [{ ordem: 1, conteudo: 'Reposição: IPv4' }] });
+    assert.equal(reposicao.status, 200, JSON.stringify(reposicao.body));
+    assert.equal(reposicao.body.diario.mesmoAssim, true);
+    // Com a chamada lançada na data, o diário entra sozinho na reposição (como o roster).
+    db.memory.attendance.push({ id: 'att_chamada', studentEmail: 'ana@diario.local', studentClass: '1DES', courseId: COURSE, date: DATE, origin: 'chamada', aulas: [{ ordem: 1, disciplinaId: 'RED', status: 'presente' }] });
+    const withCall = await read('prof');
+    assert.equal(withCall.body.diario.mesmoAssim, true);
+    assert.deepEqual(withCall.body.diario.aulas.map(aula => [aula.ordem, aula.conteudo]), [[1, 'Reposição: IPv4'], [2, '']]);
+    assert.equal((await save('prof', { versao: 1, aulas: [{ ordem: 2, conteudo: 'Reposição: laços' }] })).status, 200);
+    // O dia que virou recesso depois do conteúdo: a aula gravada aparece fora da grade e pode ser alterada.
+    const later = await read('prof', `courseId=${COURSE}&studentClass=1DES&date=2026-11-17`);
+    assert.deepEqual(later.body.diario.aulas.map(aula => [aula.ordem, aula.naGrade, aula.conteudo]), [[1, false, 'Escrito antes do feriado']]);
+    assert.equal((await save('prof', { versao: 1, date: '2026-11-17', aulas: [{ ordem: 1, conteudo: 'Corrigido' }] })).status, 200);
+    assert.equal((await save('prof', { versao: 2, date: '2026-11-17', aulas: [{ ordem: 2, conteudo: 'Nova no recesso' }] })).body.code, 'no_lesson_day');
+    // mesmoAssim de tipo errado: 400 do schema.
+    assert.equal((await save('prof', { versao: 2, mesmoAssim: 'sim', aulas: [] })).status, 400);
+    // Os mesmos valores do roster da Chamada (admin.js, GET roster): '1', 'true' e 'sim' em
+    // qualquer caixa ligam; valor desconhecido vale "não", sem 400. Antes, só as minúsculas
+    // exatas, e 'SIM' ou 'talvez' davam 400 só aqui.
+    for (const value of ['sim', 'SIM', ' Sim ', 'TRUE', '1']) {
+        const on = await read('prof', `${Q}&mesmoAssim=${encodeURIComponent(value)}`);
+        assert.equal(on.status, 200, value);
+        assert.equal(on.body.diario.mesmoAssim, true, value);
+    }
+    // Sem a reposição pedida, a chamada lançada na data já liga o "mesmo assim"; num dia
+    // sem chamada, o valor desconhecido fica como "não", igual ao roster.
+    for (const value of ['talvez', 'NAO', '0', 'false', '']) {
+        const off = await read('prof', `courseId=${COURSE}&studentClass=1DES&date=2026-11-17&mesmoAssim=${encodeURIComponent(value)}`);
+        assert.equal(off.status, 200, value);
+        assert.equal(off.body.diario.mesmoAssim, false, value);
+    }
+    assert.equal((await read('prof', `${Q}&mesmoAssim=${'x'.repeat(21)}`)).status, 400, 'texto longo demais: 400 do schema');
+});
+
 test('[UC-DIARIO-001] falha ao gravar no banco desfaz a mudança na memória; a tela tenta de novo com a mesma versão', async () => {
     await save('prof', { versao: null, aulas: [{ ordem: 1, conteudo: 'Aula 1' }] });
     const auditCount = db.memory.auditLogs.length;
@@ -382,6 +446,28 @@ test('[UC-DIARIO-003] exportação da presença com from, to e courseId: sem a t
     // Período ao contrário e curso sem a turma.
     assert.equal((await exportCsv('admin', `studentClass=1DES&courseId=${COURSE}&from=2026-11-30&to=2026-11-01`)).status, 400);
     assert.equal((await exportCsv('admin', 'studentClass=1DES&courseId=curso-que-nao-existe')).status, 404);
+    // Entrada pelo inputSchema: data que não existe dá 400 com o campo (antes exportava o
+    // histórico inteiro); texto grande demais também. Parâmetro repetido vale o último
+    // (leitor de query do server.js, ENG-03), nunca a lista juntada.
+    const badFrom = await exportCsv('admin', `studentClass=1DES&courseId=${COURSE}&from=2026-11-31&to=2026-11-30`);
+    assert.equal(badFrom.status, 400);
+    assert.equal(JSON.parse(badFrom.body).field, 'from');
+    assert.match(JSON.parse(badFrom.body).error, /início do período não é uma data válida/);
+    const badTo = await exportCsv('admin', `studentClass=1DES&courseId=${COURSE}&to=30/11/2026`);
+    assert.equal(badTo.status, 400);
+    assert.equal(JSON.parse(badTo.body).field, 'to');
+    const twice = await exportCsv('admin', `studentClass=1DES&courseId=${COURSE}&courseId=${OTHER_COURSE}`);
+    assert.equal(twice.status, 200);
+    assert.match(twice.body, /Bruno Lima/);
+    assert.doesNotMatch(twice.body, /Ana Souza/);
+    const longCourse = await exportCsv('admin', `studentClass=1DES&courseId=${'c'.repeat(101)}`);
+    assert.equal(longCourse.status, 400);
+    assert.equal(JSON.parse(longCourse.body).field, 'courseId');
+    assert.match(JSON.parse(longCourse.body).error, /"curso" aceita no máximo 100 caracteres/);
+    const long = await exportCsv('admin', `studentClass=${'x'.repeat(101)}`);
+    assert.equal(long.status, 400);
+    assert.equal(JSON.parse(long.body).field, 'studentClass');
+    assert.equal((await exportCsv('admin', 'courseId=x')).status, 400);
 });
 
 async function downloadBackup() {
@@ -430,4 +516,103 @@ test('[UC-DIARIO-004] backup: o diário vai e volta; backup de antes do diário 
     assert.equal(keep.status, 200, JSON.stringify(keep.body));
     assert.deepEqual(db.memory.classDiary[0].aulas.map(aula => [aula.ordem, aula.conteudo]), [[1, 'Conteúdo do backup'], [2, 'Escrito depois']]);
     assert.equal(db.memory.classDiary[0].versao, 2);
+});
+
+// --- backup do 281029f (o banco do Alan) -------------------------------------------------
+// O primeiro boot do código novo sobre o banco do 281029f faz o backup 'pre-atualizacao'
+// (os dados do 281029f, sem a tabela class_diary) antes de migrar. Depois da atualização o
+// professor escreve o diário; restaurar aquele backup, pela tela (backup.prepareRestore e
+// applyPreparedRestore, as funções da tela Sistema) e pela backup-cli, mantém o diário.
+const fixtureDb = path.join(__dirname, 'fixtures', 'banco-281029f.db');
+const bootChild = path.join(__dirname, 'fixtures', 'schema-boot-child.js');
+const backupCli = path.join(__dirname, '..', '..', 'backend', 'scripts', 'backup-cli.js');
+
+function childEnv(dataDir, port = 1) {
+    const env = {
+        ...process.env,
+        ICLASS_DATA_DIR: dataDir,
+        ICLASS_CONTENT_DIR: path.join(path.dirname(dataDir), 'content'),
+        ICLASS_ARCHIVE_DIR: path.join(path.dirname(dataDir), 'arquivados'),
+        TEST_MODE: '1',
+        PORT: String(port),
+    };
+    ['NODE_TEST_CONTEXT', 'ICLASS_VERIFY_SAVES', 'ICLASS_ATUALIZAR_SEM_BACKUP', 'ICLASS_TEST_MIGRATIONS', 'ICLASS_TEST_FREE_BYTES'].forEach(name => { delete env[name]; });
+    return env;
+}
+
+function bootChildOnce(dataDir, ...args) {
+    return new Promise((resolve, reject) => {
+        execFile(process.execPath, [bootChild, ...args], { env: childEnv(dataDir), encoding: 'utf8', timeout: 120000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+            const marker = String(stdout || '').lastIndexOf('@@');
+            if (marker === -1) return reject(new Error(`o filho não respondeu: ${stdout}\n${stderr}`));
+            const result = JSON.parse(stdout.slice(marker + 2));
+            result.exit = err ? err.code : 0;
+            return resolve(result);
+        });
+    });
+}
+
+async function withSqlite(file, mode, fn) {
+    const connection = await new Promise((resolve, reject) => {
+        const handle = new sqlite3.Database(file, mode, err => (err ? reject(err) : resolve(handle)));
+    });
+    const all = (sql, params = []) => new Promise((resolve, reject) => connection.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
+    const run = (sql, params = []) => new Promise((resolve, reject) => connection.run(sql, params, err => (err ? reject(err) : resolve())));
+    try {
+        return await fn({ all, run });
+    } finally {
+        await new Promise(resolve => connection.close(() => resolve()));
+    }
+}
+
+const DIARY_ROW = {
+    id: 'dia_1763900000000_abc123', schemaVersion: 1, courseId: 'curso_legacy_01', studentClass: '1DES', date: '2026-11-18',
+    aulas: [{ ordem: 1, disciplinaId: '', conteudo: 'Escrito depois da atualização', atividade: '', observacao: '' }],
+    registradoPor: 'professor@teste.local', registradoEm: 1763900000000, atualizadoPor: 'professor@teste.local', atualizadoEm: 1763900000000, versao: 3,
+};
+
+async function diaryRows(dbFile) {
+    return withSqlite(dbFile, sqlite3.OPEN_READONLY, async ({ all }) => (await all('SELECT key, value FROM class_diary')).map(row => JSON.parse(row.value)));
+}
+
+test('[UC-DIARIO-004] backup dos dados do 281029f (sem o diário) restaurado pela tela e pela backup-cli: o diário de agora fica', { timeout: 300000 }, async () => {
+    const root = path.join(tempRoot, 'banco-281029f');
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(path.join(root, 'content'), { recursive: true });
+    const dbFile = path.join(dataDir, 'database.db');
+    fs.copyFileSync(fixtureDb, dbFile);
+
+    // A atualização: backup de antes e migração; a tabela do diário nasce vazia.
+    const first = await bootChildOnce(dataDir);
+    assert.equal(first.exit, 0, first.message);
+    const backupsDir = path.join(dataDir, 'backups');
+    const [zip] = fs.readdirSync(backupsDir).filter(name => /^pre-atualizacao_.+\.zip$/.test(name));
+    assert.ok(zip, 'o boot fez o backup dos dados do 281029f');
+    assert.deepEqual(await diaryRows(dbFile), []);
+    // O professor escreve o diário depois da atualização.
+    await withSqlite(dbFile, sqlite3.OPEN_READWRITE, ({ run }) => run('INSERT INTO class_diary (key, value) VALUES (?, ?)', [DIARY_ROW.id, JSON.stringify(DIARY_ROW)]));
+
+    // Pela tela Sistema.
+    const screen = await bootChildOnce(dataDir, 'restaurar', path.join(backupsDir, zip));
+    assert.equal(screen.exit, 0, screen.message);
+    assert.equal(screen.restore.ok, true, screen.restore.message);
+    assert.equal(screen.preview.nota.classDiary, 'fica como está (o backup é de antes desta função)');
+    assert.ok(screen.preview.ficamComoEstao.some(item => item.colecao === 'classDiary' && item.rotulo === 'Diário de classe' && item.atual === 1),
+        JSON.stringify(screen.preview.ficamComoEstao));
+    assert.deepEqual(await diaryRows(dbFile), [DIARY_ROW]);
+
+    // Pela backup-cli (o 'restaurar' do launcher): troca o banco inteiro e copia do banco
+    // de antes as coleções que o backup não tem.
+    const cli = spawnSync(process.execPath, [backupCli, 'restaurar', path.join(backupsDir, zip), '--sim'], { env: childEnv(dataDir, 1), encoding: 'utf8', input: '', timeout: 120000 });
+    const output = `${cli.stdout}\n${cli.stderr}`;
+    assert.equal(cli.status, 0, output);
+    assert.match(cli.stdout, /Ficam como estão \(o backup é de antes desta função\): .*Diário de classe \(1\)/);
+    assert.match(cli.stdout, /Backup restaurado\./);
+    assert.deepEqual(await diaryRows(dbFile), [DIARY_ROW]);
+
+    // O boot seguinte sobe normal e o diário continua.
+    const after = await bootChildOnce(dataDir);
+    assert.equal(after.exit, 0, after.message);
+    assert.deepEqual(await diaryRows(dbFile), [DIARY_ROW]);
 });

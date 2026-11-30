@@ -83,6 +83,7 @@ const examDraw = require('../utils/examDraw.js');
 // abre, fecha e libera roda no timer do servidor (server.js); aqui ficam as rotas.
 const examSchedule = require('../utils/examSchedule.js');
 const { recordAudit } = require('../utils/audit.js');
+const { recordMaterialRelease, releasableItems } = require('../utils/materialReleases.js');
 const { displayName, normalizeEmail, studentInClass } = require('../utils/students.js');
 const { answerIdSecret } = require('../utils/examAnswerIds.js');
 const {
@@ -259,9 +260,22 @@ function answerKeyFamily(examKey) {
 // Nova rodada da prova na turma: o gabarito liberado na rodada anterior volta a ficar
 // bloqueado (turma e liberações individuais) até o professor liberar de novo. Vale
 // para a família inteira: aplicar a variante editada também trava o Gabarito_X.
-function lockAnswerKeyForNewApplication(cls, examKey, actor) {
+// Como o interruptor de Materiais, a trava fica na auditoria (D8 do P4): content_hidden
+// com details.motivo 'nova_aplicacao' para a turma e para cada aluno cujo gabarito
+// deixou de aparecer, na mesma gravação da preparação (o relatório "Liberações de
+// material" mostra "Escondido" em vez de deixar "Liberado" como último evento).
+function lockAnswerKeyForNewApplication(cls, examKey, actor, req = null) {
+    const family = answerKeyFamily(examKey);
+    // O que a turma via antes e, de cada aluno com liberação própria do gabarito, o que
+    // ele via (a entrada do aluno só existe quando a liberação dele cai junto; o que ele
+    // deixa de ver só por causa da turma já está na entrada da turma).
+    const visibleBefore = new Map([['', { visible: getReleasedItemsForClass(cls, ''), keys: family }]]);
+    Object.entries(cls.studentReleasedItems || {}).forEach(([email, items]) => {
+        const own = family.filter(key => items && items[key] === true);
+        if (own.length) visibleBefore.set(email, { visible: getReleasedItemsForClass(cls, email), keys: own });
+    });
     const changedKeys = new Set();
-    answerKeyFamily(examKey).forEach(answerKey => {
+    family.forEach(answerKey => {
         if (cls.releasedItems && cls.releasedItems[answerKey] === true) {
             cls.releasedItems[answerKey] = false;
             changedKeys.add(answerKey);
@@ -283,8 +297,32 @@ function lockAnswerKeyForNewApplication(cls, examKey, actor) {
         changedKeys.forEach(answerKey => {
             cls.releaseMeta[answerKey] = { by: actor, at, released: false, reason: 'nova_aplicacao' };
         });
+        recordAnswerKeyLock(cls, visibleBefore, req);
     }
     return changedKeys.size > 0;
+}
+
+// Uma entrada content_hidden por destino (a turma ou o aluno) cujo gabarito deixou de
+// aparecer: itemKey é a chave que a tela de Materiais mostra (a da estrutura da turma) e
+// details.chaves leva as outras da família que mudaram junto, como no interruptor.
+function recordAnswerKeyLock(cls, visibleBefore, req) {
+    const shown = new Set(releasableItems(cls).map(item => item.key));
+    visibleBefore.forEach(({ visible, keys }, email) => {
+        const after = getReleasedItemsForClass(cls, email);
+        const hidden = keys.filter(key => visible[key] === true && after[key] !== true);
+        if (!hidden.length) return;
+        const itemKey = hidden.find(key => shown.has(key)) || hidden[0];
+        recordMaterialRelease(db.memory, {
+            req,
+            cls,
+            itemKey,
+            studentEmail: email,
+            before: true,
+            after: false,
+            chaves: hidden,
+            motivo: 'nova_aplicacao',
+        });
+    });
 }
 
 // Aplicação preparada ou em andamento de qualquer prova da família na turma.
@@ -357,7 +395,7 @@ function prepareApplicationFromHistory(cls, examKey, historyEntry, applicationOp
 
     const actor = adminActor(req);
     const replacedApplicationIds = replacePreparedApplications({ studentClass: cls.name, courseId: cls.courseId, examKey, actor });
-    const answerKeyLocked = lockAnswerKeyForNewApplication(cls, examKey, actor);
+    const answerKeyLocked = lockAnswerKeyForNewApplication(cls, examKey, actor, req);
     const application = createExamApplication({
         examKey,
         courseId: cls.courseId,
@@ -2603,6 +2641,9 @@ function createAdminExamConfigRouter() {
             // cls.groupReleasedItems[groupId][itemKey] (o gabarito vale para a família da
             // prova, como na turma) e registra content_released/content_hidden com o grupo.
             if (groupId) return releaseItemForGroup(req, res, cls, String(itemKey), groupId, !!released);
+            // O que a turma (ou o aluno) via antes: liberar ou esconder o material entra na
+            // auditoria só quando isso muda (content_released / content_hidden, B13, D8 do P4).
+            const visibleBefore = getReleasedItemsForClass(cls, normalizedStudentEmail)[itemKey] === true;
             let affectedApplication = null;
             if (normalizedStudentEmail) {
                 if (!cls.studentReleasedItems) cls.studentReleasedItems = {};
@@ -2732,6 +2773,15 @@ function createAdminExamConfigRouter() {
                     cls.releaseMeta[key] = { by: releaseActor, at, released: !!released };
                 });
             }
+            recordMaterialRelease(db.memory, {
+                req,
+                cls,
+                itemKey,
+                studentEmail: normalizedStudentEmail,
+                before: visibleBefore,
+                after: getReleasedItemsForClass(cls, normalizedStudentEmail)[itemKey] === true,
+                chaves: familyAnswerKeys,
+            });
             await persistClasses(classes);
             res.json({
                 success: true,

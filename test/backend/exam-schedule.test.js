@@ -679,7 +679,7 @@ test('[UC-PROVA-008] gabarito agendado preso por preparada que não abriu: Mater
     assert.match(examSchedule.queueItems({ memory: db.memory, cls: classOf(studentClass), now: at }).find(entry => entry.id === 'liberacao_adiada').detalhe, /ainda está aberta/);
 });
 
-test('[UC-PROVA-008] clonar o curso leva a liberação agendada com as chaves do curso novo', async () => {
+test('[UC-PROVA-008] clonar o curso leva a liberação agendada da apostila com as chaves do curso novo; a do gabarito não vem', async () => {
     const at = Math.ceil((Date.now() + 30 * MINUTE) / MINUTE) * MINUTE;
     await admin(request(app).post('/api/admin/release-item')).send({ studentClass, courseId, itemKey: apostilaKey, releaseAtLocal: local(at) }).expect(200);
     await admin(request(app).post('/api/admin/release-item')).send({ studentClass, courseId, itemKey: answerKey, releaseAtLocal: local(at) }).expect(200);
@@ -688,14 +688,17 @@ test('[UC-PROVA-008] clonar o curso leva a liberação agendada com as chaves do
     const clonedCourseId = cloned.body.course.id;
     const clonedClass = db.memory.classes.find(cls => cls.name === studentClass && cls.courseId === clonedCourseId);
     assert.ok(clonedClass);
-    assert.deepEqual(Object.keys(clonedClass.releaseSchedule).sort(), [`${apostilaKey}_CLONE1`, `Gabarito_${examKey}_CLONE1`].sort());
+    // O gabarito agendado não vem para a cópia (B13): lá ele sairia sozinho na data marcada,
+    // antes de a prova do curso novo ser aplicada. A apostila agendada vem.
+    assert.deepEqual(Object.keys(clonedClass.releaseSchedule), [`${apostilaKey}_CLONE1`]);
     assert.equal(clonedClass.releaseSchedule[`${apostilaKey}_CLONE1`].at, at);
-    assert.equal(clonedClass.releaseSchedule[`Gabarito_${examKey}_CLONE1`].adiadoEm, undefined, 'o adiamento era da aplicação do curso de origem');
-    // A turma de origem continua com as chaves dela; a varredura liga o item do curso novo.
+    // A turma de origem continua com as chaves dela; a varredura liga a apostila do curso
+    // novo e o gabarito da cópia continua bloqueado.
     assert.deepEqual(Object.keys(classOf(studentClass).releaseSchedule).sort(), [apostilaKey, answerKey].sort());
     examSchedule.sweepSchedules(db.memory, { now: at });
     assert.equal(clonedClass.releasedItems[`${apostilaKey}_CLONE1`], true);
     assert.equal(clonedClass.releasedItems[apostilaKey], undefined);
+    assert.notEqual(clonedClass.releasedItems[`Gabarito_${examKey}_CLONE1`], true);
 });
 
 // ------------------------------------------------------------ pendências do A11 (A18)
