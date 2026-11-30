@@ -158,10 +158,10 @@ HELP_LINK_SCREENS.forEach(screen => {
 const readmePath = path.join(root, 'docs', 'README.md');
 const launcherPath = path.join(root, 'ligarIclassV3.bat');
 const nodeLauncherPath = path.join(root, 'backend', 'scripts', 'launcher.js');
-const plainWords = text => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
+const plainWords = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
 // "[N] Rótulo" citados num texto (Markdown): o rótulo vai até a pontuação ou o fim do negrito.
 function citedMenuOptions(text) {
-  return [...String(text).matchAll(/\[([0-9A-Z])\][*`]*\s*([^,.;:*`—\n()]*)/g)].map(match => ({ key: match[1], label: match[2] }));
+  return [...String(text).matchAll(/\[([0-9A-Z])\][*`]*\s*([^,.;:*`\u2014\n()]*)/g)].map(match => ({ key: match[1], label: match[2] }));
 }
 function checkCitedOptions(text, menu, where, menuName) {
   for (const { key, label } of citedMenuOptions(text)) {
@@ -210,7 +210,9 @@ if (!fs.existsSync(readmePath) || !fs.existsSync(launcherPath)) {
   if (!readme.includes('../web/src/features/help/conteudo/')) docProblems.push('docs/README.md: falta o link para o manual de uso (../web/src/features/help/conteudo/, a Ajuda dentro do IClass).');
 }
 // O tema {#pasta-antiga} fala do IClass antigo, que se usa pelo menu do ligarIclassV3.bat.
-['instalacao-e-rede', 'perguntas-frequentes', 'problemas'].forEach(docId => {
+// O manual do professor e a ajuda do aluno também são conferidos: uma opção citada ali
+// ("[7] Fazer backup") precisa existir no menu do pacote com o mesmo rótulo.
+['instalacao-e-rede', 'perguntas-frequentes', 'problemas', 'instrutor', 'aluno'].forEach(docId => {
   if (!helpBodies[docId]) return;
   helpBodies[docId].forEach((body, id) => {
     if (id === 'pasta-antiga') checkCitedOptions(body, menu, `${docId}.md {#${id}}`, 'menu do ligarIclassV3.bat');

@@ -6,6 +6,8 @@ import aluno from './conteudo/aluno.md?raw'
 import instalacao from './conteudo/instalacao-e-rede.md?raw'
 import perguntas from './conteudo/perguntas-frequentes.md?raw'
 import problemas from './conteudo/problemas.md?raw'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 // Ajuda (fase 3, A1 / P6-S9: OPS-13): os cinco textos da D20, os temas com âncora estável
 // e a regra de "tema sem texto não aparece".
@@ -133,6 +135,29 @@ describe('[UC-AJUDA-001] textos da ajuda', () => {
     expect(html).not.toContain('onerror')
     expect(html).toContain('<h4')
     expect(html).toContain('href="/sistema"')
+  })
+})
+
+// O preflight do Tailwind tira o marcador de toda lista. O texto renderizado (.prose-iclass:
+// Ajuda, apostilas, instruções) precisa dele de volta: o manual manda o leitor a "o passo 4
+// de Instalar", e sem o número na tela o passo não se acha (A22 ajuste 1).
+describe('[UC-AJUDA-003] listas do texto renderizado', () => {
+  // Lido do disco: o Vitest entrega CSS importado vazio.
+  const indexCss = readFileSync(join(__dirname, '../../index.css'), 'utf8')
+  const rule = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Todas as regras com o seletor sozinho ou numa lista (".a ul,.a ol { ... }").
+    return [...indexCss.matchAll(new RegExp(`(^|[},\\s])${escaped}\\s*(,[^{]*)?\\{([^}]*)\\}`, 'gm'))].map((match) => match[3]).join(';')
+  }
+  it('lista numerada sai com número e lista com marcador sai com marcador', () => {
+    expect(rule('.prose-iclass ol')).toMatch(/list-style(-type)?:\s*decimal/)
+    expect(rule('.prose-iclass ul')).toMatch(/list-style(-type)?:\s*disc/)
+  })
+  it('o guia de instalação cita passos pelo número, e os passos estão numerados no Markdown', () => {
+    const corpo = parseHelpDocument(instalacao).secoes.find((section) => section.id === 'instalar').corpo
+    const html = helpMarkdownToHtml(corpo, 1)
+    expect(html).toMatch(/<ol[^>]*>/)
+    expect((html.match(/<li>/g) || []).length).toBeGreaterThanOrEqual(7)
   })
 })
 

@@ -79,6 +79,17 @@ test('[UC-AJUDA-002] painel mostra versão e "Conectado", a Ajuda no menu, o "?"
     await expect(page.getByText('O texto sobre esta tela ainda está sendo escrito.', { exact: false })).toHaveCount(0);
   }
 
+  // Os passos numerados do guia aparecem com o número (o manual cita "o passo 4 de
+  // Instalar"), e as listas com marcador, com o marcador (A22 ajuste 1).
+  await page.goto('/ajuda?doc=instalacao-e-rede#instalar');
+  await expect(page.locator('h3#instalar')).toBeVisible({ timeout: 15000 });
+  const lists = await page.evaluate(() => {
+    const ol = document.getElementById('instalar').parentElement.querySelector('ol');
+    const ul = document.querySelector('.prose-iclass ul');
+    return { ol: ol && getComputedStyle(ol).listStyleType, items: ol ? ol.children.length : 0, ul: ul && getComputedStyle(ul).listStyleType };
+  });
+  expect(lists).toEqual({ ol: 'decimal', items: 7, ul: 'disc' });
+
   await page.goto('/sistema');
   await expect(page.getByText('Sobre o IClass')).toBeVisible({ timeout: 15000 });
   await page.getByRole('button', { name: 'Novidades' }).click();
