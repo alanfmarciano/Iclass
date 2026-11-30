@@ -32,7 +32,7 @@ const { registerReport } = require('./reports.js');
 const schoolTime = require('./schoolTime.js');
 const { buildScopedClassGradebook } = require('./studentReport.js');
 const { moduleAccessIndex, studentLastAccessMs } = require('./studentLastAccess.js');
-const { publicStudentEmail } = require('./studentIdentity.js');
+const { publicStudentEmail, sheetStudentEmail } = require('./studentIdentity.js');
 const { displayName } = require('./students.js');
 const { compareOrdinal, compareText } = require('./textSearch.js');
 
@@ -138,7 +138,7 @@ registerReport({
             ctx.alunosDaTurma(cls).forEach(student => {
                 linhas.push({
                     ...studentCells(cls, student),
-                    email: publicStudentEmail(student),
+                    email: sheetStudentEmail(student),
                     situacao: text(student.status) || 'Ativo',
                     assinatura: '',
                 });
@@ -317,7 +317,7 @@ registerReport({
         const course = courseOfClass(memory, cls, ctx);
         const gradebook = buildScopedClassGradebook(memory, { account, cls, course, hoje: ctx.hoje });
         const keep = row => (!ctx.aluno || row.email === emailOf(ctx.aluno)) && (!ctx.grupo || ctx.grupo.emails.has(row.email));
-        const rows = gradebook.rows.filter(keep).map(row => ({ ...row, email: publicStudentEmail(row.email) }));
+        const rows = gradebook.rows.filter(keep).map(row => ({ ...row, email: sheetStudentEmail(row.email) }));
         const { cabecalho, formatos, linhas } = gradebookSheet({ ...gradebook, rows });
         const ids = cabecalho.map((label, index) => (['aluno', 'email', 'matricula'][index]) || `c${index}`);
         const colunas = cabecalho.map((label, index) => ({ id: ids[index], rotulo: label, tipo: SHEET_TYPES[formatos[index]] || 'texto' }));
@@ -411,7 +411,7 @@ registerReport({
                 if (days !== null && days < ctx.dias) return;
                 linhas.push({
                     ...studentCells(cls, student),
-                    email: publicStudentEmail(student),
+                    email: sheetStudentEmail(student),
                     ultimoAcesso: lastDate,
                     dias: days,
                     observacao: days === null ? 'Nunca entrou' : '',

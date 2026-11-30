@@ -344,9 +344,9 @@ A Coordenação vê os avisos e o histórico, mas não registra contato.
 3. Toque em **Ver relatório**. A tabela mostra 100 linhas por vez, com o resumo em cima e os avisos (por exemplo, quantos alunos com cadastro encerrado ficaram de fora).
 4. Para levar: **Baixar CSV** ou **Baixar Excel (XLSX)** (abrem no Excel, no LibreOffice ou no Google Planilhas) ou **Imprimir / PDF** (na caixa de impressão, escolha a impressora ou "Salvar como PDF"). Eles levam os filtros da tabela que está na tela: se mudar um filtro, toque em **Ver relatório** de novo antes.
 
-**Boletins da turma**: escolha o curso, a turma e, se quiser, um grupo, e toque em **Imprimir boletins**. Sai um boletim por folha, igual ao "Boletim (PDF)" da ficha do aluno, com as notas já publicadas. Até 200 alunos por vez.
+**Boletins da turma**: escolha o curso, a turma e, se quiser, um grupo, e toque em **Imprimir boletins**. Sai um boletim por folha, igual ao "Boletim (PDF)" da ficha do aluno, com as notas já publicadas. Até 200 alunos por vez. Aluno anonimizado não tem boletim; se a turma ou o grupo só tem anonimizados, a tela avisa "Nenhum boletim foi impresso.".
 
-**Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma. Com muitas avaliações, o quadro impresso sai em partes (a coluna do aluno se repete em cada uma), para todas as colunas caberem na folha.
+**Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma. Com muitas avaliações, o quadro impresso sai em partes (a coluna do aluno se repete em cada uma), para todas as colunas caberem na folha. O aluno anonimizado continua no quadro com as notas que teve, sem e-mail.
 
 **Registros administrativos** (só o administrador): escolha o curso, a turma e o período e toque em **Abrir na Auditoria**. A Auditoria abre com esses filtros, mostrando quem mudou nota, presença, cadastro e configuração.
 

@@ -5492,8 +5492,8 @@ router.get('/api/admin/gradebook', (req, res) => {
             const stamp = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
             const baseName = `planilha_notas_${safeFilePart(course?.name || courseId)}_${safeFilePart(studentClass)}_${stamp}`;
             // O endereço interno do aluno sem e-mail sai como 'sem e-mail' (C1 / P4-S3), no
-            // CSV e no XLSX (B3b).
-            const publicGradebook = { ...gradebook, rows: gradebook.rows.map(row => ({ ...row, email: studentIdentity.publicStudentEmail(row.email) })) };
+            // CSV e no XLSX (B3b); o do aluno anonimizado sai vazio (B14, sheetStudentEmail).
+            const publicGradebook = { ...gradebook, rows: gradebook.rows.map(row => ({ ...row, email: studentIdentity.sheetStudentEmail(row.email) })) };
             if (format === 'xlsx') {
                 // Mesmas células do CSV (gradebookSheet), com a nota como número.
                 res.setHeader('Content-Type', XLSX_CONTENT_TYPE);

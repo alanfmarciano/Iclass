@@ -501,7 +501,10 @@ function ReportView({ report, onBack }) {
       const lote = await api.get(`/api/admin/reports/report-cards?${params}`)
       if (!lote.boletins || !lote.boletins.length) {
         try { win?.close() } catch { /* janela já fechada */ }
-        setNotice((lote.avisos && lote.avisos[0]) || 'Nenhum aluno para imprimir com estes filtros.')
+        // Nada saiu: a frase diz isso primeiro e traz todos os avisos (a turma só com
+        // anonimizados dá "Nenhum aluno..." e quantos ficaram de fora).
+        const avisos = (lote.avisos || []).filter(Boolean)
+        setNotice(['Nenhum boletim foi impresso.', ...(avisos.length ? avisos : ['Nenhum aluno para imprimir com estes filtros.'])].join(' '))
         return
       }
       if (!printBoletins(lote, win)) throw new Error('O navegador bloqueou a janela de impressão. Libere pop-ups para este site e tente de novo.')

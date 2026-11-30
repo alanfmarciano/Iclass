@@ -302,9 +302,37 @@ describe('[UC-RELATORIO-004] boletins da turma pela tela', () => {
     routeGet({ '/api/admin/reports/report-cards': { success: true, boletins: [], avisos: ['Nenhum aluno neste grupo.'] } })
     renderPage('/relatorios?r=report-cards')
     await user.click(await screen.findByRole('button', { name: 'Imprimir boletins' }))
-    expect(await screen.findByText('Nenhum aluno neste grupo.')).toBeTruthy()
+    expect(await screen.findByText('Nenhum boletim foi impresso. Nenhum aluno neste grupo.')).toBeTruthy()
     expect(mocks.printBoletins).not.toHaveBeenCalled()
     expect(mocks.win.close).toHaveBeenCalled()
+  })
+
+  it('turma só com anonimizados ("Todos"): o aviso diz que nada foi impresso e traz todos os avisos, não só o primeiro', async () => {
+    const user = userEvent.setup()
+    mocks.workspace = { courseId: 'INF', className: '1A' }
+    routeGet({
+      '/api/admin/reports/report-cards': {
+        success: true,
+        boletins: [],
+        avisos: ['Nenhum aluno nesta turma com os filtros escolhidos.', '1 cadastro anonimizado ficou de fora (não há boletim de aluno anonimizado).'],
+      },
+    })
+    renderPage('/relatorios?r=report-cards')
+    await user.click(await screen.findByRole('button', { name: 'Imprimir boletins' }))
+    const status = await screen.findByText(/^Nenhum boletim foi impresso\./)
+    expect(status.textContent).toBe('Nenhum boletim foi impresso. Nenhum aluno nesta turma com os filtros escolhidos. 1 cadastro anonimizado ficou de fora (não há boletim de aluno anonimizado).')
+    expect(mocks.printBoletins).not.toHaveBeenCalled()
+    expect(mocks.win.close).toHaveBeenCalled()
+  })
+
+  it('lote vazio sem aviso do servidor: diz que nada foi impresso', async () => {
+    const user = userEvent.setup()
+    mocks.workspace = { courseId: 'INF', className: '1A' }
+    routeGet({ '/api/admin/reports/report-cards': { success: true, boletins: [], avisos: [] } })
+    renderPage('/relatorios?r=report-cards')
+    await user.click(await screen.findByRole('button', { name: 'Imprimir boletins' }))
+    expect(await screen.findByText('Nenhum boletim foi impresso. Nenhum aluno para imprimir com estes filtros.')).toBeTruthy()
+    expect(mocks.printBoletins).not.toHaveBeenCalled()
   })
 })
 

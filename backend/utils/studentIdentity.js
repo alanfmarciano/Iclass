@@ -35,6 +35,9 @@ const PLACEHOLDER_PATTERN = /@sem-email\.invalid$/i;
 // até um separador.
 const PLACEHOLDER_IN_TEXT = /[^\s@;,"'<>()[\]{}]+@sem-email\.invalid\b/gi;
 const NO_EMAIL_LABEL = 'sem e-mail';
+// E-mail do pseudônimo do aluno anonimizado ('anonimizado-<ref>@anonimizado.invalid',
+// ANONYMIZED_EMAIL_DOMAIN de utils/studentLifecycle.js; o teste confere que são iguais).
+const ANONYMIZED_EMAIL_PATTERN = /@anonimizado\.invalid$/i;
 
 function list(value) {
     return Array.isArray(value) ? value : [];
@@ -248,6 +251,24 @@ function publicStudentEmail(studentOrEmail) {
     return typeof email === 'string' ? email.trim().toLowerCase() : '';
 }
 
+function isAnonymizedEmail(email) {
+    return typeof email === 'string' && ANONYMIZED_EMAIL_PATTERN.test(email.trim());
+}
+
+// O e-mail das planilhas e impressões de turma (relatórios, quadro de notas em CSV, XLSX e
+// "Imprimir quadro"): como publicStudentEmail, e o cadastro anonimizado fica com a célula
+// vazia. O e-mail do pseudônimo é só a chave interna do registro e não diz nada no papel;
+// a linha continua identificada por 'Aluno anonimizado <REF>' (o boletim em lote já não
+// leva o anonimizado). Aceita o cadastro ou o próprio e-mail.
+function sheetStudentEmail(studentOrEmail) {
+    const email = typeof studentOrEmail === 'string'
+        ? studentOrEmail
+        : (studentOrEmail && typeof studentOrEmail === 'object' ? studentOrEmail.email : '');
+    if (isAnonymizedEmail(email)) return '';
+    if (studentOrEmail && typeof studentOrEmail === 'object' && isAnonymizedStudent(studentOrEmail)) return '';
+    return publicStudentEmail(studentOrEmail);
+}
+
 // Troca o endereço interno por 'sem e-mail' dentro de um texto livre (linhas de auditoria,
 // células de CSV).
 function maskPlaceholderEmails(text) {
@@ -287,6 +308,8 @@ module.exports = {
     isPlaceholderEmail,
     hasPlaceholderEmail,
     publicStudentEmail,
+    isAnonymizedEmail,
+    sheetStudentEmail,
     maskPlaceholderEmails,
     maskPlaceholderEmailsDeep,
 };

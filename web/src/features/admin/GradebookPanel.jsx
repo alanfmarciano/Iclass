@@ -9,7 +9,7 @@ import { openPrintWindow } from '../../lib/printDocument'
 import { ExportActions } from './relatorios/ExportActions'
 import { printReport } from './relatorios/reportView'
 import { criterioOf, fmtGrade, fmtGradeValue, fmtMencao, fmtMinimumGrade, gradeTone, situacaoTone } from '../../lib/grades'
-import { displayEmail } from '../../lib/studentProfile'
+import { listEmail } from '../../lib/studentProfile'
 
 // Quadro de notas da turma (FUN-06): uma linha por aluno, uma coluna por prova
 // (ou por aplicação, quando a mesma prova foi aplicada mais de uma vez) e a média.
@@ -348,7 +348,7 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
                           {onOpenStudent && (row.gradedCount > 0 || row.pendingCount > 0)
                             ? <button type="button" className="text-left text-text hover:text-primary" onClick={() => onOpenStudent(row.email)}>{row.name}</button>
                             : <span className="text-text">{row.name}</span>}
-                          <span className="block text-xs font-normal text-subtle">{displayEmail(row.email)}</span>
+                          {listEmail(row.email) && <span className="block text-xs font-normal text-subtle">{listEmail(row.email)}</span>}
                         </th>
                         {withCriteria ? groups.flatMap((group) => [
                           ...group.colunas.map((column, index) => (

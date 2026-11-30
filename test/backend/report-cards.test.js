@@ -229,6 +229,103 @@ test('[UC-RELATORIO-004] aluno anonimizado não ganha boletim nem com "Todos (co
     assert.ok(!ativos.body.avisos.some(aviso => /anonimizado/.test(aviso)));
 });
 
+const ANON_EMAIL = 'anonimizado-b7b198e05c69@anonimizado.invalid';
+function pushAnonymized(classes = [{ name: '1A', courseId: COURSE }]) {
+    db.memory.students.push({
+        id: 'alu_00000000000000an', name: 'Aluno anonimizado B7B198', email: ANON_EMAIL,
+        matricula: '', status: 'Anonimizado', anonymizedAt: Date.now(), classes,
+    });
+}
+
+function binaryParser(res, callback) {
+    const chunks = [];
+    res.on('data', chunk => chunks.push(chunk));
+    res.on('end', () => callback(null, Buffer.concat(chunks)));
+}
+
+test('[UC-RELATORIO-004] turma ou grupo só com anonimizados ("Todos"): nenhum boletim, e o "Nenhum aluno..." vem antes do aviso dos anonimizados', async () => {
+    // Turma 1B só com o anonimizado (Davi sai dela).
+    db.memory.students = db.memory.students.filter(student => student.email !== 'davi@bol.local');
+    pushAnonymized([{ name: '1B', courseId: COURSE }]);
+    const turma = await as('admin', `/api/admin/reports/report-cards?courseId=${COURSE}&studentClass=1B&situacao=todos`);
+    assert.equal(turma.status, 200, JSON.stringify(turma.body));
+    assert.deepEqual(turma.body.boletins, []);
+    assert.deepEqual(turma.body.avisos, [
+        'Nenhum aluno nesta turma com os filtros escolhidos.',
+        '1 cadastro anonimizado ficou de fora (não há boletim de aluno anonimizado).',
+    ]);
+    // Grupo da 1A só com o anonimizado.
+    db.memory.students.at(-1).classes = [{ name: '1A', courseId: COURSE }];
+    db.memory.classGroups[1].membros = [{ email: ANON_EMAIL }];
+    const grupo = await as('admin', `/api/admin/reports/report-cards?${base}&groupId=grp_2_bbbbbb&situacao=todos`);
+    assert.equal(grupo.status, 200, JSON.stringify(grupo.body));
+    assert.deepEqual(grupo.body.boletins, []);
+    assert.equal(grupo.body.avisos[0], 'Nenhum aluno neste grupo.');
+    // Nada saiu: nada na auditoria.
+    assert.equal(db.memory.auditLogs.filter(entry => entry.action === 'report_printed').length, 0);
+});
+
+test('[UC-RELATORIO-004] o e-mail interno do anonimizado não vai ao papel nem às planilhas: "Imprimir quadro", Notas da turma, lista de alunos e quadro em CSV/XLSX ficam com a célula vazia', async () => {
+    pushAnonymized();
+    db.memory.submissions.push(submission('s_anon', ANON_EMAIL, 'Aluno anonimizado B7B198', 'Avaliacao_U1', 60));
+    const leaks = body => /anonimizado\.invalid|anonimizado-b7b198/i.test(typeof body === 'string' ? body : JSON.stringify(body));
+
+    // "Imprimir quadro" e Notas da turma > Imprimir / PDF (a mesma rota com imprimir=1).
+    const quadro = await as('admin', `/api/admin/reports/notas-turma?${base}&imprimir=1`);
+    assert.equal(quadro.status, 200, JSON.stringify(quadro.body));
+    assert.ok(!leaks(quadro.body), JSON.stringify(quadro.body.relatorio.linhas));
+    const linhaAnon = quadro.body.relatorio.linhas.find(linha => linha.aluno === 'Aluno anonimizado B7B198');
+    assert.ok(linhaAnon, 'o anonimizado continua no quadro, com as notas que teve');
+    assert.equal(linhaAnon.email, '');
+    // O aluno sem e-mail continua 'sem e-mail' e o e-mail real continua.
+    assert.equal(quadro.body.relatorio.linhas.find(linha => linha.aluno === 'Sem Email Silva').email, 'sem e-mail');
+    assert.equal(quadro.body.relatorio.linhas.find(linha => linha.aluno === 'Ana Souza').email, 'ana@bol.local');
+
+    const quadroCsv = await as('admin', `/api/admin/reports/notas-turma?${base}&format=csv`);
+    assert.equal(quadroCsv.status, 200);
+    assert.match(quadroCsv.text, /Aluno anonimizado B7B198/);
+    assert.ok(!leaks(quadroCsv.text));
+
+    const lista = await as('admin', `/api/admin/reports/lista-alunos?${base}&situacao=todos&imprimir=1`);
+    assert.equal(lista.status, 200);
+    const anonLista = lista.body.relatorio.linhas.find(linha => linha.aluno === 'Aluno anonimizado B7B198');
+    assert.ok(anonLista);
+    assert.equal(anonLista.email, '');
+    assert.ok(!leaks(lista.body));
+
+    // Quadro de notas (Resultados): CSV e "Baixar Excel".
+    const gradebookCsv = await as('admin', `/api/admin/gradebook?${base}&format=csv`);
+    assert.equal(gradebookCsv.status, 200);
+    assert.match(gradebookCsv.text, /Aluno anonimizado B7B198/);
+    assert.ok(!leaks(gradebookCsv.text));
+    const xlsx = await as('admin', `/api/admin/gradebook?${base}&format=xlsx`).buffer(true).parse(binaryParser);
+    assert.equal(xlsx.status, 200);
+    const { parseTabularFile } = require('../../backend/utils/tabularFile.js');
+    const planilha = parseTabularFile(xlsx.body, { nomeArquivo: 'quadro.xlsx' });
+    const anonXlsx = planilha.linhas.find(linha => linha.valores[0] === 'Aluno anonimizado B7B198');
+    assert.ok(anonXlsx);
+    assert.equal(anonXlsx.valores[1], '');
+    assert.ok(!planilha.linhas.some(linha => leaks(linha.valores.join(';'))));
+
+    // A tela (JSON do quadro) continua com o e-mail do pseudônimo: é a chave do registro
+    // que a tela manda nas rotas.
+    const tela = await as('admin', `/api/admin/gradebook?${base}`);
+    assert.ok(tela.body.rows.some(row => row.email === ANON_EMAIL));
+});
+
+test('sheetStudentEmail: anonimizado vazio, sem e-mail vira "sem e-mail", o resto como publicStudentEmail; o domínio é o mesmo do anonimizar', () => {
+    const identity = require('../../backend/utils/studentIdentity.js');
+    const { ANONYMIZED_EMAIL_DOMAIN } = require('../../backend/utils/studentLifecycle.js');
+    assert.equal(identity.sheetStudentEmail(`anonimizado-abc123@${ANONYMIZED_EMAIL_DOMAIN}`), '');
+    assert.equal(identity.sheetStudentEmail(` Anonimizado-ABC123@${ANONYMIZED_EMAIL_DOMAIN.toUpperCase()} `), '');
+    assert.equal(identity.sheetStudentEmail({ email: 'antigo@x.local', status: 'Anonimizado' }), '');
+    assert.equal(identity.sheetStudentEmail(PLACEHOLDER), 'sem e-mail');
+    assert.equal(identity.sheetStudentEmail({ email: 'Ana@Bol.Local' }), 'ana@bol.local');
+    assert.equal(identity.sheetStudentEmail(''), '');
+    assert.equal(identity.sheetStudentEmail(null), '');
+    assert.equal(identity.isAnonymizedEmail('anonimizado@exemplo.com'), false);
+});
+
 test('[UC-RELATORIO-004] imprimir os boletins fica na auditoria como report_printed, sem notas nem nomes; turma sem aluno não grava', async () => {
     const res = await as('professor', `/api/admin/reports/report-cards?${base}&groupId=grp_1_aaaaaa`);
     assert.equal(res.status, 200);

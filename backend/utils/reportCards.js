@@ -105,12 +105,14 @@ function buildReportCards(memory, { account, params = {}, hoje, now = Date.now()
         if (built.ok) boletins.push(built.report);
         else avisos.push(`${displayName(student) || 'Um aluno'}: ${built.error}`);
     });
+    // Sem nenhum aluno, o "Nenhum aluno..." vem primeiro: é o que explica por que nada sai
+    // (a turma ou o grupo só com anonimizados dá os dois avisos, nessa ordem).
+    if (!total) avisos.unshift(ctx.grupo ? 'Nenhum aluno neste grupo.' : 'Nenhum aluno nesta turma com os filtros escolhidos.');
     if (anonimizados) {
         avisos.push(anonimizados === 1
             ? '1 cadastro anonimizado ficou de fora (não há boletim de aluno anonimizado).'
             : `${formatCount(anonimizados)} cadastros anonimizados ficaram de fora (não há boletim de aluno anonimizado).`);
     }
-    if (!total) avisos.push(ctx.grupo ? 'Nenhum aluno neste grupo.' : 'Nenhum aluno nesta turma com os filtros escolhidos.');
     // report, ctx, output e total: o formato que reportAuditFields lê (report_printed).
     return { ok: true, report: REPORT_CARDS_DEFINITION, ctx, boletins, avisos, total: boletins.length, output: 'imprimir' };
 }
