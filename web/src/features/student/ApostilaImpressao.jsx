@@ -29,6 +29,20 @@ export function eagerImagesHtml(html) {
   return String(html || '').replace(/\sloading=(["'])lazy\1/gi, '')
 }
 
+// O HTML do leitor (markdownToHtml no modo leitor, fase 4, AG2) para o papel: as imagens
+// sem carregamento tardio e nada focável. A folha é aria-hidden e só existe para a
+// impressão; a caixa da tabela (tabela-rolagem) e o <pre> do leitor entram na ordem do
+// Tab da tela, mas na folha ficariam focáveis dentro de algo escondido do leitor de tela.
+// A caixa da tabela fica (o @media print do conteudo.css tira a rolagem dela).
+export function printSheetHtml(html) {
+  const eager = eagerImagesHtml(html)
+  if (!eager || typeof document === 'undefined') return eager
+  const template = document.createElement('template')
+  template.innerHTML = eager
+  template.content.querySelectorAll('[tabindex]').forEach((el) => el.removeAttribute('tabindex'))
+  return template.innerHTML
+}
+
 // A apostila já começa com o título da unidade (o # do Markdown igual ao nome da unidade)?
 // Aí a folha não repete o título.
 export function startsWithTitle(html, title) {
@@ -114,7 +128,8 @@ export function useApostilaPrint({ open, allowed }) {
 
 // A folha em si: portal no <body>, escondida na tela (index.css) e só com o texto na hora
 // de imprimir. Todo texto entra como texto (React escapa); o HTML é o da apostila, o
-// mesmo que o leitor mostra.
+// mesmo que o leitor mostra (modo leitor do markdownToHtml), sem nada focável
+// (printSheetHtml).
 export function ApostilaPrintSheet({ open, allowed, printing, sheetRef, html, unitTitle, moduleTitle, courseName, schoolName }) {
   if (!open || typeof document === 'undefined') return null
   const material = courseName ? `Material de uso dos alunos de ${courseName}` : 'Material de uso dos alunos'
@@ -129,7 +144,7 @@ export function ApostilaPrintSheet({ open, allowed, printing, sheetRef, html, un
             <span>{[courseName, moduleTitle].filter(Boolean).join(' · ')}</span>
           </header>
           {!startsWithTitle(html, unitTitle) && <h1 className="folha-impressao-titulo">{unitTitle}</h1>}
-          <article className="prose-iclass" dangerouslySetInnerHTML={{ __html: eagerImagesHtml(html) || '<p>Conteúdo indisponível.</p>' }} />
+          <article className="prose-iclass" dangerouslySetInnerHTML={{ __html: printSheetHtml(html) || '<p>Conteúdo indisponível.</p>' }} />
           <footer className="folha-impressao-rodape">{[material, schoolName].filter(Boolean).join(' · ')}</footer>
         </>
       ) : null}

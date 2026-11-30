@@ -115,7 +115,10 @@ export default function ModulosPage() {
     }
     // Outra unidade aberta enquanto esta carregava: o resultado desta não vale mais.
     if (openKeyRef.current !== unit.key) return
-    setHtml(markdownToHtml(text || ''))
+    // Modo leitor (fase 4, AG2; contrato C-G3-1): tabela com rolagem própria, <pre>
+    // focável, sem style e só as classes permitidas do material de fora. A folha de
+    // impressão (ApostilaImpressao) usa este mesmo HTML.
+    setHtml(markdownToHtml(text || '', { leitor: true }))
     if (!preview) api.post('/api/student/track-access', { email, key: unit.key, moduleKey: unit.moduleKey || '', courseId }).catch(() => {})
     await Promise.all([loadNote(unit.key), loadComments(unit.key), loadAnnotations(unit.key)])
   }

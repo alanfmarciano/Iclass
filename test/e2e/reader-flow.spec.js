@@ -1,0 +1,218 @@
+// Leitor do aluno no celular (fase 4, AG2; G3-S1 do desenho: UXA-15 e a regressão da
+// UXA-10). O professor grava uma apostila com o que o material de fora costuma ter (tabela
+// de quatro colunas, endereço comprido sem espaço, bloco de código largo e listas) pela
+// mesma rota do Editor, e o aluno num celular de 375 px abre a unidade:
+// - a tabela rola dentro da caixa dela (div.tabela-rolagem, role=region, com nome e no Tab)
+//   e nem a página nem o <main> rolam para o lado; a seta do teclado rola a tabela;
+// - as listas têm marcador (disc, circle dentro de outra lista, decimal);
+// - axe sem violação no leitor, no tema claro e no escuro;
+// - anotar um parágrafo, recarregar e ver o destaque; postar uma dúvida no fórum da
+//   unidade e vê-la ali e em "Dúvidas" (antes as duas chamadas iam sem a sessão: 401/400).
+const { test, expect } = require('@playwright/test');
+const { auditarTemas, esperarSemViolacoes, descreverResultado } = require('./support/acessibilidade');
+
+const COURSE = 'curso_legacy_01';
+const UNIT = 'Apostila_FECOP_5';
+// Dívida de contraste do leitor medida em 30/11/2026 (ver o teste abaixo).
+const DIVIDA_CONTRASTE_LEITOR = { claro: 2, escuro: 0 };
+const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
+
+const APOSTILA = [
+    '# Trabalho Remoto + VPN + Segurança',
+    '',
+    '## Objetivos da aula',
+    '',
+    '- Configurar o cliente de VPN da escola.',
+    '- Conferir a conexão:',
+    '  - pelo ícone da bandeja;',
+    '  - pelo comando de rede.',
+    '',
+    '## Comandos de diagnóstico',
+    '',
+    '| Comando | Para que serve | Exemplo de uso no laboratório | Saída esperada no terminal |',
+    '| --- | --- | --- | --- |',
+    '| ipconfig | Mostra o endereço da placa de rede | ipconfig /all > relatorio-da-placa.txt | Adaptador Ethernet conectado com DHCP habilitado |',
+    '| tracert | Mostra o caminho até o servidor da VPN | tracert vpn.escola-exemplo.local | Rota completa com todos os saltos e tempos de resposta |',
+    '',
+    'Parágrafo para anotar: a VPN cifra o tráfego entre a casa do aluno e a rede da escola.',
+    '',
+    'Endereço do manual: https://manuais.escola-exemplo.local/redes/vpn/configuracao-do-cliente-no-windows-e-no-linux-passo-a-passo.html',
+    '',
+    'Caminho no Linux: `/etc/openvpn/client/configuracao-da-escola-com-certificados-e-chaves.conf`',
+    '',
+    '```bash',
+    'sudo openvpn --config /etc/openvpn/client/configuracao-da-escola.conf --auth-user-pass /etc/openvpn/credenciais.txt --verb 4',
+    '```',
+    '',
+    '## Atividade prática',
+    '',
+    '1. Instale o cliente.',
+    '2. Importe o arquivo de configuração.',
+    '3. Teste a conexão e registre o resultado.',
+    '',
+].join('\n');
+
+async function professorToken(request) {
+    const res = await request.post('/api/session/admin-login', { data: { email: 'professor@teste.local', password: 'teste' } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    return (await res.json()).sessionToken;
+}
+
+async function gravarApostila(request) {
+    const token = await professorToken(request);
+    const res = await request.put(`/api/admin/material/${UNIT}`, {
+        headers: { 'x-admin-session': token },
+        data: { markdownText: APOSTILA, courseId: COURSE, scope: 'course' },
+    });
+    expect(res.ok(), await res.text()).toBeTruthy();
+}
+
+// Login pelo formulário: o acesso rápido refaz a semente.
+async function entrarComoAluno(browser) {
+    const context = await browser.newContext(MOBILE);
+    const page = await context.newPage();
+    await page.goto('/login');
+    await page.getByLabel('E-mail ou matrícula').fill('aluno@teste.local');
+    await page.getByLabel('Senha', { exact: true }).fill('teste');
+    await page.getByRole('button', { name: 'Entrar como aluno' }).click();
+    await expect(page).toHaveURL(/\/aluno/, { timeout: 15000 });
+    return { context, page };
+}
+
+async function abrirUnidade(page) {
+    await page.goto(`/aluno/modulos?unidade=${UNIT}`);
+    await expect(page.locator('article.prose-iclass h1')).toHaveText('Trabalho Remoto + VPN + Segurança', { timeout: 15000 });
+}
+
+async function larguras(page) {
+    return page.evaluate(() => {
+        const main = document.querySelector('main');
+        const box = document.querySelector('article .tabela-rolagem');
+        return {
+            doc: { scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth },
+            main: main ? { scroll: main.scrollWidth, client: main.clientWidth } : null,
+            tabela: box ? { scroll: box.scrollWidth, client: box.clientWidth } : null,
+        };
+    });
+}
+
+test.beforeEach(async ({ request }) => {
+    await request.post('/api/test/seed');
+});
+
+test('[UC-LEITOR-002] apostila no celular: tabela rola na própria caixa, listas com marcador, sem rolagem lateral e sem violação do axe', async ({ browser, request }) => {
+    test.setTimeout(120000);
+    await gravarApostila(request);
+    const { context, page } = await entrarComoAluno(browser);
+    try {
+        await abrirUnidade(page);
+
+        // A tabela fica na região rolável, com nome e no Tab.
+        const regiao = page.getByRole('region', { name: 'Tabela 1: Comando' });
+        await expect(regiao).toBeVisible();
+        await expect(regiao).toHaveAttribute('tabindex', '0');
+        await expect(regiao.locator('> table')).toHaveCount(1);
+
+        // Nem a página nem o <main> rolam para o lado; a tabela é mais larga que a caixa e
+        // rola só lá dentro.
+        const medida = await larguras(page);
+        expect(medida.doc.scroll, `página: ${JSON.stringify(medida)}`).toBeLessThanOrEqual(medida.doc.client);
+        expect(medida.main, 'o leitor tem <main>').not.toBeNull();
+        expect(medida.main.scroll, `<main>: ${JSON.stringify(medida)}`).toBeLessThanOrEqual(medida.main.client);
+        expect(medida.tabela.scroll, `tabela: ${JSON.stringify(medida)}`).toBeGreaterThan(medida.tabela.client);
+
+        // Pelo teclado: o foco chega na caixa e a seta rola a tabela.
+        await regiao.focus();
+        await expect(regiao).toBeFocused();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(() => regiao.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+
+        // O bloco de código largo também rola por dentro e entra no Tab.
+        const pre = page.locator('article pre');
+        await expect(pre).toHaveAttribute('tabindex', '0');
+        await expect(pre.locator('code.language-bash')).toHaveCount(1);
+
+        // Listas com marcador.
+        const marcadores = await page.evaluate(() => {
+            const style = el => (el ? getComputedStyle(el).listStyleType : null);
+            return {
+                ul: style(document.querySelector('article ul')),
+                ulDentro: style(document.querySelector('article ul ul')),
+                ol: style(document.querySelector('article ol')),
+            };
+        });
+        expect(marcadores).toEqual({ ul: 'disc', ulDentro: 'circle', ol: 'decimal' });
+
+        // Acessibilidade do leitor nos dois temas (helper único do axe, AG23a).
+        // O contraste tem dívida anterior a esta subetapa (o link da apostila em --primary e a
+        // dica "Clique em um parágrafo" em text-subtle, no tema claro), que é do F2a (tokens de
+        // contraste do G2): aqui a contagem só reprova se subir. Todo o resto do WCAG A/AA vale.
+        for (const resultado of await auditarTemas(page, 'Leitor 375 px')) {
+            expect(resultado.porRegra['scrollable-region-focusable'], descreverResultado(resultado)).toBeUndefined();
+            expect(resultado.porRegra['color-contrast'] || 0, `Contraste acima da dívida em ${descreverResultado(resultado)}`)
+                .toBeLessThanOrEqual(DIVIDA_CONTRASTE_LEITOR[resultado.tema]);
+            esperarSemViolacoes(resultado, { ignorar: ['color-contrast'] });
+        }
+
+        // No computador também não rola para o lado.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        const largo = await larguras(page);
+        expect(largo.doc.scroll, `página 1280: ${JSON.stringify(largo)}`).toBeLessThanOrEqual(largo.doc.client);
+        expect(largo.main.scroll, `<main> 1280: ${JSON.stringify(largo)}`).toBeLessThanOrEqual(largo.main.client);
+    } finally {
+        await context.close();
+    }
+});
+
+test('[UC-LEITOR-003] anotação volta depois de recarregar e a dúvida aparece no fórum da unidade e em Dúvidas (regressão da UXA-10)', async ({ browser, request }) => {
+    test.setTimeout(120000);
+    await gravarApostila(request);
+    const { context, page } = await entrarComoAluno(browser);
+    const recusas = [];
+    page.on('response', (response) => {
+        const url = response.url();
+        if (response.status() >= 400 && /\/api\/(student\/annotations?|forum)/.test(url)) recusas.push(`${response.status()} ${url}`);
+    });
+    try {
+        await abrirUnidade(page);
+
+        // Anotar o parágrafo (clique no parágrafo, como hoje).
+        const paragrafo = page.locator('article p', { hasText: 'Parágrafo para anotar' });
+        await paragrafo.click();
+        const dialogo = page.getByRole('dialog', { name: 'Anotação do parágrafo' });
+        await expect(dialogo).toBeVisible();
+        await dialogo.getByRole('textbox').fill('Revisar a parte da cifra antes da prova.');
+        await dialogo.getByRole('button', { name: 'Salvar' }).click();
+        await expect(dialogo).toBeHidden();
+        await expect(paragrafo).toHaveClass(/bg-warning\/10/);
+
+        // Recarregar: o destaque volta (vem do servidor, com a sessão do aluno).
+        await page.reload();
+        await expect(page.locator('article.prose-iclass h1')).toBeVisible({ timeout: 15000 });
+        const depois = page.locator('article p', { hasText: 'Parágrafo para anotar' });
+        await expect(depois).toHaveClass(/bg-warning\/10/);
+        await depois.click();
+        await expect(page.getByRole('dialog', { name: 'Anotação do parágrafo' }).getByRole('textbox')).toHaveValue('Revisar a parte da cifra antes da prova.');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog', { name: 'Anotação do parágrafo' })).toBeHidden();
+
+        // Dúvida no fórum da unidade: aparece ali e em "Dúvidas".
+        const duvida = 'A VPN da escola funciona no celular também?';
+        await page.getByPlaceholder('Escreva sua dúvida...').fill(duvida);
+        await page.getByRole('button', { name: 'Postar' }).click();
+        await expect(page.getByText(duvida)).toBeVisible();
+        expect((await larguras(page)).doc.scroll).toBeLessThanOrEqual(375);
+
+        await page.reload();
+        await expect(page.getByText(duvida)).toBeVisible({ timeout: 15000 });
+
+        await page.goto('/aluno/duvidas');
+        await expect(page.getByRole('heading', { name: 'Dúvidas', level: 1 })).toBeVisible({ timeout: 15000 });
+        await expect(page.getByText(duvida)).toBeVisible();
+
+        expect(recusas, 'anotações e fórum sem 4xx').toEqual([]);
+    } finally {
+        await context.close();
+    }
+});

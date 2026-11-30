@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ModulosPage from './ModulosPage'
 import { clearCourseContentCache } from './useCourseContent'
-import { eagerImagesHtml, startsWithTitle } from './ApostilaImpressao'
+import { eagerImagesHtml, printSheetHtml, startsWithTitle } from './ApostilaImpressao'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), released: {} }))
 
@@ -230,5 +230,48 @@ describe('[UC-CONTEUDO-002] Módulos do aluno · imprimir ou salvar a apostila e
     expect(startsWithTitle('<p>x</p><h1>Redes locais</h1>', 'Redes locais')).toBe(false)
     expect(startsWithTitle('<h1>Começo</h1>', 'Redes locais')).toBe(false)
     expect(startsWithTitle('', 'Redes locais')).toBe(false)
+  })
+})
+
+// Fase 4, AG2 (G3-S1; UXA-15, contrato C-G3-1): o leitor usa o modo leitor do
+// markdownToHtml (tabela com rolagem própria, <pre> focável, sem style nem classes de
+// fora) e a folha de impressão recebe o mesmo HTML, sem nada focável dentro do aria-hidden.
+describe('[UC-LEITOR-002] Módulos do aluno · apostila no modo leitor', () => {
+  const original = courseData.Apostila_DES_1
+  afterEach(() => { courseData.Apostila_DES_1 = original })
+
+  it('a tabela fica na região rolável com nome, o <pre> é focável e o style/classe de fora some; a folha leva a tabela sem tabindex', async () => {
+    courseData.Apostila_DES_1 = [
+      '# Unidade 1', '', 'Texto da apostila.', '',
+      '| Comando | Para que serve |', '| --- | --- |', '| ping | Testa a rede |', '',
+      '<p class="fixed inset-0" style="color:red">Aviso cru</p>', '',
+      '```bash', 'ping 10.0.0.1', '```',
+    ].join('\n')
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    expect(await screen.findByText('Texto da apostila.')).toBeInTheDocument()
+    const region = screen.getByRole('region', { name: 'Tabela 1: Comando' })
+    expect(region).toHaveAttribute('tabindex', '0')
+    expect(region).toHaveClass('tabela-rolagem')
+    const article = region.closest('article')
+    expect(article.querySelector('pre')).toHaveAttribute('tabindex', '0')
+    expect(article.querySelector('pre > code')).toHaveClass('language-bash')
+    const aviso = screen.getByText('Aviso cru')
+    expect(aviso).not.toHaveAttribute('style')
+    expect(aviso).not.toHaveAttribute('class')
+
+    act(() => { window.dispatchEvent(new Event('beforeprint')) })
+    const sheet = screen.getByTestId('folha-impressao')
+    expect(sheet.querySelector('.tabela-rolagem > table')).not.toBeNull()
+    expect(sheet.querySelector('pre')).not.toBeNull()
+    expect(sheet.querySelectorAll('[tabindex]')).toHaveLength(0)
+    act(() => { window.dispatchEvent(new Event('afterprint')) })
+    delete document.documentElement.dataset.impressao
+  })
+
+  it('printSheetHtml tira o tabindex e o carregamento tardio, e mantém o resto do HTML', () => {
+    expect(printSheetHtml('<div class="tabela-rolagem" role="region" tabindex="0" aria-label="Tabela 1: A"><table><tbody><tr><td>1</td></tr></tbody></table></div><pre tabindex="0"><code>x</code></pre><img src="/imagens/x.png" loading="lazy" alt="">'))
+      .toBe('<div class="tabela-rolagem" role="region" aria-label="Tabela 1: A"><table><tbody><tr><td>1</td></tr></tbody></table></div><pre><code>x</code></pre><img src="/imagens/x.png" alt="">')
+    expect(printSheetHtml('')).toBe('')
+    expect(printSheetHtml(null)).toBe('')
   })
 })

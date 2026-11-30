@@ -1,0 +1,36 @@
+/* Conteúdo da apostila (fase 4, AG2; UXA-15, D3 e contrato C-G3-6 do G3).
+   Importado por web/src/lib/contentMarkdown.js, que gera o HTML destas regras: quem
+   mostra apostila, ajuda, termos ou instruções de atividade já recebe estes estilos.
+   As regras de base de .prose-iclass (títulos, código, tabela) e a folha de impressão
+   continuam no index.css; aqui fica só o que a fase 4 acrescenta ao conteúdo, para o
+   index.css não virar disputa entre as trilhas. */
+
+/* Listas com marcador: o reset do Tailwind (preflight) zera list-style e os "Objetivos"
+   e os passos da apostila viravam parágrafos recuados. Lista dentro de lista muda o
+   marcador. */
+.prose-iclass ul { list-style: disc; }
+.prose-iclass ul ul { list-style: circle; }
+.prose-iclass ul ul ul { list-style: square; }
+.prose-iclass ol { list-style: decimal; }
+
+/* Palavra longa (endereço, caminho de arquivo, código entre crases) quebra em vez de
+   empurrar a página para o lado no celular de 375 px. */
+.prose-iclass { min-width: 0; max-width: 100%; overflow-wrap: break-word; }
+.prose-iclass code { overflow-wrap: anywhere; }
+.prose-iclass pre code { overflow-wrap: normal; }
+.prose-iclass pre { max-width: 100%; }
+
+/* Tabela com rolagem própria (markdownToHtml envolve cada <table> em
+   div.tabela-rolagem com role=region, tabindex=0 e aria-label). Vale fora do
+   .prose-iclass também (ajuda, termos e instruções usam o mesmo HTML). */
+.tabela-rolagem { max-width: 100%; overflow-x: auto; margin: 1em 0; border-radius: 6px; }
+.tabela-rolagem > table { margin: 0; }
+.tabela-rolagem:focus-visible,
+.prose-iclass pre:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* Impressão: no papel não há rolagem, então a caixa não corta a tabela (a quebra das
+   células é a da folha de impressão, no index.css). */
+@media print {
+  .tabela-rolagem { overflow: visible !important; max-width: none; border-radius: 0; }
+  .tabela-rolagem:focus-visible, .prose-iclass pre:focus-visible { outline: none; }
+}

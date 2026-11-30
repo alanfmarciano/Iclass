@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { htmlToMarkdown, markdownToHtml, shiftHeadingLevels, stripFileAccess } from './contentMarkdown'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 describe('markdownToHtml', () => {
   it('remove scripts, handlers e links javascript', () => {
@@ -58,5 +60,139 @@ describe('shiftHeadingLevels', () => {
     expect(shiftHeadingLevels('<p>oi</p>', 2)).toBe('<p>oi</p>')
     expect(shiftHeadingLevels('<h1>Oi</h1>', 0)).toBe('<h1>Oi</h1>')
     expect(shiftHeadingLevels('', 2)).toBe('')
+  })
+})
+
+// Fase 4, AG2 (G3-S1; UXA-15, D2 e D3 do G3, contrato C-G3-1): a tabela larga da apostila
+// estourava o cartão no celular e a página inteira rolava para o lado; as listas saíam
+// sem marcador; o HTML cru do material de fora podia trazer style e classes do Tailwind
+// que cobrem a tela do aluno.
+function parse(html) {
+  return new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').body.firstElementChild
+}
+
+const TABELA_LARGA = [
+  '| Comando | Para que serve | Exemplo | Saída esperada |',
+  '| --- | --- | --- | --- |',
+  '| ipconfig | Mostra o endereço | ipconfig /all | Adaptador Ethernet |',
+].join('\n')
+
+describe('[UC-LEITOR-002] tabela com rolagem própria (tabela-rolagem)', () => {
+  it('cada tabela fica dentro de div.tabela-rolagem com role=region, tabindex=0 e o nome "Tabela N: <primeiro cabeçalho>"', () => {
+    const root = parse(markdownToHtml(`${TABELA_LARGA}\n\nTexto.\n\n| A | B |\n| - | - |\n| 1 | 2 |`))
+    const boxes = root.querySelectorAll('div.tabela-rolagem')
+    expect(boxes).toHaveLength(2)
+    expect(root.querySelectorAll('table')).toHaveLength(2)
+    boxes.forEach((box) => {
+      expect(box.getAttribute('role')).toBe('region')
+      expect(box.getAttribute('tabindex')).toBe('0')
+      expect(box.children).toHaveLength(1)
+      expect(box.firstElementChild.tagName).toBe('TABLE')
+    })
+    expect(boxes[0].getAttribute('aria-label')).toBe('Tabela 1: Comando')
+    expect(boxes[1].getAttribute('aria-label')).toBe('Tabela 2: A')
+    // Nada da contagem do leitor muda: parágrafos, itens e citações continuam os mesmos.
+    expect(root.querySelectorAll('p')).toHaveLength(1)
+  })
+
+  it('o nome usa a legenda (caption) quando há, corta texto longo e sem cabeçalho fica "Tabela N"', () => {
+    const comLegenda = parse(markdownToHtml('<table><caption>Portas   mais usadas</caption><tr><th>Porta</th></tr><tr><td>80</td></tr></table>'))
+    expect(comLegenda.querySelector('.tabela-rolagem').getAttribute('aria-label')).toBe('Tabela 1: Portas mais usadas')
+    const semCabecalho = parse(markdownToHtml('<table><tr><td>1</td><td>2</td></tr></table>'))
+    expect(semCabecalho.querySelector('.tabela-rolagem').getAttribute('aria-label')).toBe('Tabela 1')
+    const longo = parse(markdownToHtml(`| ${'palavra '.repeat(30)}|\n| - |\n| x |`))
+    const label = longo.querySelector('.tabela-rolagem').getAttribute('aria-label')
+    expect(label.length).toBeLessThanOrEqual('Tabela 1: '.length + 80)
+    expect(label.endsWith('…')).toBe(true)
+  })
+
+  it('vale no modo padrão e no modo leitor; as questões de prova (question/choice) não mudam', () => {
+    expect(parse(markdownToHtml(TABELA_LARGA, { leitor: true })).querySelector('div.tabela-rolagem[role="region"] > table')).not.toBeNull()
+    for (const options of [{ question: true }, { question: true, choice: true }]) {
+      const root = parse(markdownToHtml(TABELA_LARGA, options))
+      expect(root.querySelector('table')).not.toBeNull()
+      expect(root.querySelector('.tabela-rolagem, [role="region"]')).toBeNull()
+    }
+  })
+
+  it('HTML que já vem com a caixa (o próprio HTML do IClass de novo) não ganha caixa dentro de caixa', () => {
+    const once = markdownToHtml(TABELA_LARGA)
+    const twice = parse(markdownToHtml(once))
+    expect(twice.querySelectorAll('.tabela-rolagem')).toHaveLength(1)
+    expect(twice.querySelector('.tabela-rolagem').getAttribute('aria-label')).toBe('Tabela 1: Comando')
+  })
+
+  it('o nome da tabela é texto: cabeçalho com aspas e sinais não vira atributo nem tag', () => {
+    const root = parse(markdownToHtml('| "x" onmouseover=alert(1) <b>y</b> |\n| - |\n| 1 |'))
+    const box = root.querySelector('.tabela-rolagem')
+    expect(box.getAttribute('aria-label')).toBe('Tabela 1: "x" onmouseover=alert(1) y')
+    expect(box.hasAttribute('onmouseover')).toBe(false)
+  })
+})
+
+describe('[UC-CONTEUDO-003] modo leitor: <pre> focável, sem style e só as classes permitidas', () => {
+  const RAW = [
+    '<div class="fixed inset-0 z-50 aviso-nota" style="position:fixed">Capa</div>',
+    '',
+    '<p style="color:red" class="text-xl">Texto</p>',
+    '',
+    '```python',
+    'def soma(a, b):',
+    '    return a + b  # <img src=x onerror=alert(1)>',
+    '```',
+  ].join('\n')
+
+  it('{ leitor: true } tira style e as classes de fora da lista, mantém language-* e aviso-*, e o <pre> ganha tabindex=0', () => {
+    const root = parse(markdownToHtml(RAW, { leitor: true }))
+    expect(root.querySelector('[style]')).toBeNull()
+    expect(root.querySelector('.fixed, .inset-0, .z-50, .text-xl')).toBeNull()
+    expect(root.querySelector('div').className).toBe('aviso-nota')
+    expect(root.querySelector('p').hasAttribute('class')).toBe(false)
+    expect(root.querySelector('pre').getAttribute('tabindex')).toBe('0')
+    expect(root.querySelector('pre > code').className).toBe('language-python')
+    // O <img> dentro do código continua texto.
+    expect(root.querySelector('img')).toBeNull()
+    expect(root.querySelector('pre').textContent).toContain('<img src=x onerror=alert(1)>')
+  })
+
+  it('a classe tabela-rolagem escrita à mão no material não passa: a caixa é a do IClass, com role e nome', () => {
+    const root = parse(markdownToHtml(`<div class="tabela-rolagem fixed">\n\n${TABELA_LARGA}\n\n</div>`, { leitor: true }))
+    const boxes = root.querySelectorAll('.tabela-rolagem')
+    expect(boxes).toHaveLength(1)
+    expect(boxes[0].getAttribute('role')).toBe('region')
+    expect(root.querySelector('.fixed')).toBeNull()
+  })
+
+  it('o modo padrão (ajuda, termos, tarefas, editor) não muda style, classes nem o <pre>', () => {
+    const root = parse(markdownToHtml(RAW))
+    expect(root.querySelector('p').getAttribute('style')).toBe('color:red')
+    expect(root.querySelector('p').className).toBe('text-xl')
+    expect(root.querySelector('pre').hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('continua limpando script, handlers e javascript: no modo leitor', () => {
+    const html = markdownToHtml('<script>alert(1)</script><img src=x onerror=alert(2)> [clique](javascript:alert(3))', { leitor: true })
+    expect(html).not.toMatch(/<script|onerror|href=["']javascript:/i)
+  })
+})
+
+describe('[UC-LEITOR-002] conteudo.css: listas com marcador, palavra longa quebra e impressão sem rolagem', () => {
+  const conteudoCss = readFileSync(join(__dirname, '../styles/conteudo.css'), 'utf8')
+  const contentMarkdownSource = readFileSync(join(__dirname, 'contentMarkdown.js'), 'utf8')
+
+  it('o contentMarkdown.js importa o conteudo.css (os estilos vêm com quem gera o HTML)', () => {
+    expect(contentMarkdownSource).toMatch(/import ['"]\.\.\/styles\/conteudo\.css['"]/)
+  })
+
+  it('ul com disc (circle dentro de outra lista), ol com decimal, overflow-wrap e tabela-rolagem que rola e mostra o foco', () => {
+    const css = conteudoCss.replace(/\s+/g, ' ')
+    expect(css).toMatch(/\.prose-iclass ul \{ list-style: disc; \}/)
+    expect(css).toMatch(/\.prose-iclass ul ul \{ list-style: circle; \}/)
+    expect(css).toMatch(/\.prose-iclass ol \{ list-style: decimal; \}/)
+    expect(css).toMatch(/\.prose-iclass \{[^}]*overflow-wrap: break-word/)
+    expect(css).toMatch(/\.tabela-rolagem \{[^}]*overflow-x: auto/)
+    expect(css).toMatch(/\.tabela-rolagem:focus-visible/)
+    const print = css.slice(css.indexOf('@media print'))
+    expect(print).toMatch(/\.tabela-rolagem \{[^}]*overflow: visible/)
   })
 })

@@ -1,6 +1,10 @@
 import { Marked, marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { currentPreviewToken } from './previewSession'
+// Estilos do conteúdo das apostilas (fase 4, AG2; contrato C-G3-6 em arquivo próprio): as
+// listas com marcador, a tabela com rolagem própria e a regra de impressão vêm junto com
+// quem gera o HTML, para o index.css não virar disputa.
+import '../styles/conteudo.css'
 
 const SAFE_URL_RE = /^(https?:|mailto:|tel:|#|\/)/i
 const SAFE_IMAGE_DATA_RE = /^data:image\/(png|jpe?g|gif|webp);base64,/i
@@ -44,7 +48,62 @@ export function resolveContentUrl(value) {
   return `/${normalized}`
 }
 
-function cleanGeneratedHtml(html) {
+// Tabela da apostila (fase 4, AG2; UXA-15, D3 do G3): cada <table> fica dentro de
+// <div class="tabela-rolagem" role="region" tabindex="0" aria-label="Tabela N: ...">. A
+// tabela larga rola dentro da caixa dela e a página não rola para o lado no celular; a
+// caixa entra na ordem do Tab (quem usa o teclado também rola: regra
+// scrollable-region-focusable do axe) e o leitor de tela anuncia o nome dela.
+export const TABLE_SCROLL_CLASS = 'tabela-rolagem'
+const TABLE_LABEL_MAX = 80
+
+// Modo leitor (fase 4, AG2; contrato C-G3-1): do material de fora, só ficam as classes
+// desta lista (linguagem do bloco de código, realce tk-* e avisos aviso-*). Uma classe
+// do Tailwind no HTML cru da apostila (class="fixed inset-0 z-50") cobriria a tela do
+// aluno; style some pelo mesmo motivo. As classes que o próprio IClass põe depois (a
+// tabela-rolagem acima) não passam por este filtro.
+const LEITOR_CLASS_RE = /^(?:language-[\w+#.-]+|tk-[\w-]+|aviso-[\w-]+)$/
+
+function collapseSpaces(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim()
+}
+
+// 'Tabela N: <legenda>' ou 'Tabela N: <primeiro cabeçalho>'; sem nenhum dos dois, 'Tabela N'.
+function tableLabel(table, number) {
+  const caption = Array.from(table.children).find((child) => child.tagName === 'CAPTION')
+  const header = table.querySelector('th')
+  let text = collapseSpaces((caption && caption.textContent) || (header && header.textContent) || '')
+  if (text.length > TABLE_LABEL_MAX) text = `${text.slice(0, TABLE_LABEL_MAX - 1).trimEnd()}…`
+  return text ? `Tabela ${number}: ${text}` : `Tabela ${number}`
+}
+
+function wrapTables(root) {
+  const doc = root.ownerDocument
+  root.querySelectorAll('table').forEach((table, index) => {
+    let box = table.parentElement
+    // HTML que já veio com a caixa (o próprio HTML do IClass passado de novo): reaproveita.
+    const reuse = box && box !== root && box.tagName === 'DIV' && box.classList.contains(TABLE_SCROLL_CLASS) && box.children.length === 1
+    if (!reuse) {
+      box = doc.createElement('div')
+      box.className = TABLE_SCROLL_CLASS
+      table.replaceWith(box)
+      box.appendChild(table)
+    }
+    box.setAttribute('role', 'region')
+    box.setAttribute('tabindex', '0')
+    box.setAttribute('aria-label', tableLabel(table, index + 1))
+  })
+}
+
+function limitLeitorAttributes(root) {
+  root.querySelectorAll('[style]').forEach((el) => el.removeAttribute('style'))
+  root.querySelectorAll('[class]').forEach((el) => {
+    const kept = Array.from(el.classList).filter((name) => LEITOR_CLASS_RE.test(name))
+    if (kept.length) el.setAttribute('class', kept.join(' '))
+    else el.removeAttribute('class')
+  })
+}
+
+function cleanGeneratedHtml(html, { leitor = false, tables = true } = {}) {
   const sanitized = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'svg', 'math'],
@@ -77,6 +136,13 @@ function cleanGeneratedHtml(html) {
     else anchor.removeAttribute('href')
     if (anchor.getAttribute('target') === '_blank') anchor.setAttribute('rel', 'noopener noreferrer')
   })
+
+  if (leitor) {
+    limitLeitorAttributes(root)
+    // Bloco de código largo rola por dentro; com tabindex, o teclado também rola.
+    root.querySelectorAll('pre').forEach((pre) => pre.setAttribute('tabindex', '0'))
+  }
+  if (tables) wrapTables(root)
 
   return DOMPurify.sanitize(root.innerHTML, {
     USE_PROFILES: { html: true },
@@ -193,14 +259,17 @@ const choiceMarked = new Marked({ gfm: true, breaks: true }, {
 // question: true usa o conversor das questões de prova (acima); com choice: true, o das
 // alternativas. Sem a opção, o Markdown padrão das apostilas, da ajuda e dos termos
 // (linha em branco separa parágrafos).
-export function markdownToHtml(markdownText, { question = false, choice = false } = {}) {
-  let html
+// leitor: true (fase 4, AG2; contrato C-G3-1) é o modo do leitor do aluno e da folha de
+// impressão: além do padrão, <pre tabindex="0">, sem atributo style e só as classes da
+// lista do modo leitor. A tabela com rolagem própria (tabela-rolagem) vale em todos os
+// modos que não são de questão; a questão (question/choice) não muda.
+export function markdownToHtml(markdownText, { question = false, choice = false, leitor = false } = {}) {
   if (question === true) {
-    html = (choice === true ? choiceMarked : questionMarked).parse(markdownText || '')
-  } else {
-    html = marked.parse(markdownText || '', { gfm: true, breaks: false })
+    const html = (choice === true ? choiceMarked : questionMarked).parse(markdownText || '')
+    return cleanGeneratedHtml(html, { tables: false })
   }
-  return cleanGeneratedHtml(html)
+  const html = marked.parse(markdownText || '', { gfm: true, breaks: false })
+  return cleanGeneratedHtml(html, { leitor: leitor === true })
 }
 
 function textOf(node) {
