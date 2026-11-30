@@ -16,7 +16,7 @@ fazer em passos curtos. Não crie arquivo novo nesta pasta.
 
 1. Use o endereço com o IP ou o QR code: eles funcionam sempre. Nem todo celular reconhece o nome (alguns Android antigos não reconhecem).
 2. Digite com a porta: `http://iclass.local:3000`.
-3. Em **Sistema > Rede**, veja a situação em **Nome na rede**. **Indisponível neste computador** quer dizer que outro programa usa a porta UDP 5353 ou que o firewall a bloqueia (o instalador libera essa porta; numa instalação feita sem ele, peça para liberar). **Em uso por outro computador** quer dizer que outro IClass da rede já usa o nome: os alunos digitam o nome que a tela mostra (como `iclass-2`), ou o administrador dá um nome diferente para esta sala.
+3. Em **Sistema > Rede**, veja a situação em **Nome na rede**. **Indisponível neste computador** quer dizer que outro programa usa a porta UDP 5353 ou que o firewall a bloqueia (o instalador libera essa porta; numa instalação feita sem ele, peça para liberar). **Em uso por outro computador** quer dizer que outro IClass da rede já usa o nome: os alunos digitam o nome que a tela mostra (como `iclass-2`), ou o administrador dá um nome diferente para esta sala. **Em uso por outros computadores** quer dizer que o nome e as variações até `-9` já estão todos em uso na rede: o administrador escolhe outro nome em **Sistema > Rede**; enquanto isso, use o IP ou o QR code.
 
 ## Aparece "Sem conexão com o servidor" {#sem-conexao}
 
@@ -43,4 +43,4 @@ No computador do IClass, abra o atalho **IClass** e use **[7] Redefinir a senha 
 
 ## O backup está atrasado ou falhou {#backup-falhou}
 
-Em **Sistema**, o **Precisa de você** e o cartão **Backup** dizem o que aconteceu. Os motivos mais comuns: o pendrive ou o HD do destino externo não está ligado, ou falta espaço. Ligue o destino e use **Fazer backup agora**. Enquanto o destino externo não estiver escolhido, a cópia fica só neste computador.
+No **Dashboard**, o **Precisa de você** diz o que aconteceu, e em **Sistema** o cartão **Backup** mostra os detalhes. Os motivos mais comuns: o pendrive ou o HD do destino externo não está ligado, ou falta espaço. Ligue o destino e use **Fazer backup agora**. Enquanto o destino externo não estiver escolhido, a cópia fica só neste computador.

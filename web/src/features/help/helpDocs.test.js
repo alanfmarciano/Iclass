@@ -198,6 +198,19 @@ describe('[UC-AJUDA-003] a ajuda diz o que o IClass faz quando o computador desl
     expect(monitor).not.toMatch(/Wi-Fi para os dados/)
     expect(monitor).toContain('Com os dados móveis o celular não chega ao IClass')
     expect(section(aluno, 'prova-e-conexao')).toContain('com os dados móveis o celular não chega ao IClass')
+    // A Ajuda > Novidades (CHANGELOG) diz o mesmo (junção J3, contrato C4 do P6).
+    const changelog = readFileSync(join(__dirname, '../../../../CHANGELOG.md'), 'utf8')
+    expect(changelog).not.toMatch(/Wi-Fi para os dados/)
+    expect(changelog).toContain('Com os dados móveis o celular não chega ao IClass')
+  })
+
+  it('os avisos prontos de Msg e Aviso turma ficam junto do Tempo, fora do computador desligado; o backup atrasado aponta o Dashboard', () => {
+    const monitor = section(instrutor, 'monitor')
+    const desligado = monitor.split('\n\n').find((paragraph) => paragraph.startsWith('**Computador do IClass desligado'))
+    expect(desligado).toBeTruthy()
+    expect(desligado).not.toContain('**Aviso turma**')
+    expect(monitor.split('\n\n').find((paragraph) => paragraph.startsWith('Em **Tempo**'))).toContain('Em **Msg** e **Aviso turma** há avisos prontos')
+    expect(section(problemas, 'backup-falhou')).toContain('No **Dashboard**, o **Precisa de você**')
   })
 
   it('trocar de computador: os arquivos entregues não vão no ZIP e voltam pelo destino externo; a licença é aceita de novo', () => {
@@ -228,6 +241,10 @@ describe('[UC-AJUDA-003] a ajuda diz o que o IClass faz quando o computador desl
       expect(nameStateText(name, 3000).text.startsWith(label), label).toBe(true)
       expect(section(instrutor, 'sistema'), `instrutor ${label}`).toContain(`**${label}**`)
       expect(section(instalacao, 'nome-na-rede'), `instalacao ${label}`).toContain(`**${label}**`)
+    }
+    // O tema do problema cobre os dois avisos de nome ocupado.
+    for (const label of ['Indisponível neste computador', 'Em uso por outro computador', 'Em uso por outros computadores']) {
+      expect(section(problemas, 'nome-nao-abre'), `problemas ${label}`).toContain(`**${label}**`)
     }
   })
 })
