@@ -304,7 +304,13 @@ function escapeHtml(text) {
 
 // "Guia de instalação.html" a partir do guia do técnico da Ajuda (D20): o mesmo texto,
 // numa página que abre no navegador sem o IClass ligado. Os comentários do arquivo (as
-// instruções para quem escreve) não vão; o {#id} do título vira a âncora.
+// instruções para quem escreve) não vão; o {#id} do título vira a âncora. Link para uma
+// tela do IClass ("/certificado") não abre de um arquivo no disco: vira o texto com o
+// caminho ("Certificado (/certificado, no endereço do IClass)"), e o resto fica como está.
+function appLinksAsText(html) {
+    return html.replace(/<a href="(\/(?!\/)[^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_match, href, text) => `${text} (<code>${href}</code>, no endereço do IClass)`);
+}
+
 function renderGuide(markdown, { version, marked }) {
     const body = String(markdown)
         .replace(/<!--[\s\S]*?-->/g, '')
@@ -317,7 +323,7 @@ function renderGuide(markdown, { version, marked }) {
         })
         .join('\n')
         .replace(/\n{3,}/g, '\n\n');
-    const html = marked.parse(body);
+    const html = appLinksAsText(marked.parse(body));
     return `<!doctype html>
 <html lang="pt-BR">
 <head>

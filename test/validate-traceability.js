@@ -58,19 +58,34 @@ const HELP_FILES = ['aluno.md', 'instalacao-e-rede.md', 'instrutor.md', 'pergunt
 const helpFiles = fs.existsSync(helpDir) ? fs.readdirSync(helpDir).sort() : [];
 if (JSON.stringify(helpFiles) !== JSON.stringify(HELP_FILES)) docProblems.push(`web/src/features/help/conteudo/ tem ${helpFiles.join(', ') || 'nada'}; precisam ser só os cinco: ${HELP_FILES.join(', ')} (escreva debaixo do título do seu tema em instrutor.md ou aluno.md).`);
 const helpAnchors = {};
+// Texto de cada tema, sem os comentários (<!-- -->): tema só com o título (ou só com o
+// recado para quem escreve) não aparece na Ajuda (A22 / P6-S9b).
+const helpBodies = {};
+const helpTexts = {};
 helpFiles.filter(name => HELP_FILES.includes(name)).forEach(name => {
   const text = fs.readFileSync(path.join(helpDir, name), 'utf8');
+  const docId = name.replace(/\.md$/, '');
+  helpTexts[docId] = text;
   const ids = [];
+  const bodies = new Map();
+  let current = null;
+  let inFence = false;
   text.split(/\r?\n/).forEach(line => {
-    if (!/^##\s/.test(line)) return;
+    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+    if (inFence || !/^##\s/.test(line)) { if (current) bodies.set(current, `${bodies.get(current)}\n${line}`); return; }
+    current = null;
     const match = /\{#([^}]*)\}\s*$/.exec(line);
     if (!match) { if (name === 'instrutor.md' || name === 'aluno.md') docProblems.push(`${name}: o título "${line}" não tem âncora {#id}.`); return; }
     if (!/^[a-z0-9][a-z0-9-]*$/.test(match[1])) docProblems.push(`${name}: âncora {#${match[1]}} fora do formato (minúsculas sem acento, números e hífen).`);
     if (ids.includes(match[1])) docProblems.push(`${name}: âncora {#${match[1]}} repetida.`);
     ids.push(match[1]);
+    current = match[1];
+    bodies.set(current, '');
   });
-  helpAnchors[name.replace(/\.md$/, '')] = new Set(ids);
+  helpAnchors[docId] = new Set(ids);
+  helpBodies[docId] = new Map([...bodies].map(([id, body]) => [id, body.replace(/<!--[\s\S]*?-->/g, '').trim()]));
 });
+const helpHasText = (docId, id) => !!(helpBodies[docId] && helpBodies[docId].get(id));
 // Valor de um atributo JSX: "x", 'x', {"x"}, {'x'} ou {`x`} (sem ${}) dão o texto; outra
 // expressão ({topico}, {cond ? 'a' : 'b'}) dá null, e a conferência recusa: a âncora
 // precisa estar escrita na tela para o test:docs conferir.
@@ -97,6 +112,7 @@ screenSources.forEach(file => {
     if (topic === null || topic === undefined) { docProblems.push(`${relative}: helpTopic precisa ser um texto escrito na tela (helpTopic="ancora"), para o test:docs conferir a âncora.`); continue; }
     topics.push(topic);
     if (!(helpAnchors.instrutor || new Set()).has(topic)) docProblems.push(`${relative}: helpTopic="${topic}" não existe em instrutor.md.`);
+    else if (!helpHasText('instrutor', topic)) docProblems.push(`${relative}: helpTopic="${topic}" leva a um tema sem texto em instrutor.md (o "?" abriria "ainda está sendo escrito"): escreva o texto debaixo do título.`);
   }
   for (const match of content.matchAll(/<HelpLink\b([^>]*)>/g)) {
     const topic = jsxAttribute(match[1], 'topic');
@@ -106,20 +122,20 @@ screenSources.forEach(file => {
     const docId = doc || 'instrutor';
     if (docId === 'instrutor') topics.push(topic);
     if (!(helpAnchors[docId] || new Set()).has(topic)) docProblems.push(`${relative}: <HelpLink topic="${topic}"${docId !== 'instrutor' ? ` doc="${docId}"` : ''}> aponta para uma âncora que não existe em ${docId}.md.`);
+    else if (!helpHasText(docId, topic)) docProblems.push(`${relative}: <HelpLink topic="${topic}"${docId !== 'instrutor' ? ` doc="${docId}"` : ''}> leva a um tema sem texto em ${docId}.md: escreva o texto debaixo do título.`);
   }
   if (topics.length) helpTopicsByFile.set(relative, topics);
 });
 
-// As cinco telas com o botão "?" da D20 do P6 (UC-AJUDA-001). Chamada e Turmas são da
-// trilha B até a J2 (order_notes do plano): ficam como pendentes, com dono, e o test:docs
-// pede para tirar a marca quando o botão entrar. Uma tela pendente que já tem o botão, ou
-// uma tela sem marca e sem o botão, reprova.
+// As cinco telas com o botão "?" da D20 do P6 (UC-AJUDA-001). Chamada e Turmas eram da
+// trilha B até a J2 e ganharam o botão no A22 (P6-S9b). Uma tela marcada "pendente" que
+// já tem o botão, ou uma tela sem marca e sem o botão, reprova.
 const HELP_LINK_SCREENS = [
   { arquivo: 'web/src/features/admin/ProvasPage.jsx', tema: 'provas' },
   { arquivo: 'web/src/features/admin/MonitorPage.jsx', tema: 'monitor' },
-  { arquivo: 'web/src/features/admin/ChamadaPage.jsx', tema: 'chamada', pendente: 'A22 (P6-S9b), depois da J2: a ChamadaPage é da trilha B até lá' },
+  { arquivo: 'web/src/features/admin/ChamadaPage.jsx', tema: 'chamada' },
   { arquivo: 'web/src/features/admin/SistemaPage.jsx', tema: 'sistema' },
-  { arquivo: 'web/src/features/admin/TurmasPage.jsx', tema: 'turmas', pendente: 'A22 (P6-S9b), depois da J2: a TurmasPage é da trilha B até lá (título próprio, sem PageHeader: <HelpLink topic="turmas" />)' },
+  { arquivo: 'web/src/features/admin/TurmasPage.jsx', tema: 'turmas' },
 ];
 const pendingHelpLinks = [];
 HELP_LINK_SCREENS.forEach(screen => {
@@ -130,37 +146,91 @@ HELP_LINK_SCREENS.forEach(screen => {
   if (screen.pendente && !has) pendingHelpLinks.push(`${screen.arquivo.replace(/^.*\//, '')} (${screen.pendente})`);
 });
 
-// --- docs/README.md (fase 3, A1 / P6-S9: D20 do P6; [UC-AJUDA-003]) ---------------------
-// O "Início rápido (Windows)" só cita opção do menu que existe, com o rótulo de lá, e o
-// README leva ao manual (a Ajuda). Os rótulos vêm do menu do ligarIclassV3.bat (o launcher
-// de hoje); quando o launcher em Node (A16, backend/scripts/launcher.js) virar o menu, esta
-// conferência passa a ler os rótulos de lá.
+// --- docs/README.md e menus citados na Ajuda (fase 3, A1 e A22 / P6-S9: D20 do P6;
+// [UC-AJUDA-003]) ---------------------------------------------------------------------------
+// Toda opção de menu citada ("[N] Rótulo") existe e confere com o rótulo de lá:
+// - no README, a seção "## Início rápido (Windows)" é o menu do ligarIclassV3.bat (a pasta
+//   do código, como o Alan usa hoje) e "## Menu do IClass (pacote)" é o menu do launcher em
+//   Node (backend/scripts/launcher.js, o do pacote: atalho IClass e IClass.cmd);
+// - nos textos da Ajuda para quem instala (instalacao-e-rede.md, perguntas-frequentes.md e
+//   problemas.md), o menu do pacote.
+// O README também leva ao manual (a Ajuda).
 const readmePath = path.join(root, 'docs', 'README.md');
 const launcherPath = path.join(root, 'ligarIclassV3.bat');
-const plainWords = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
-if (!fs.existsSync(readmePath) || !fs.existsSync(launcherPath)) {
-  docProblems.push('docs/README.md ou ligarIclassV3.bat não existe.');
-} else {
-  const menu = new Map();
+const nodeLauncherPath = path.join(root, 'backend', 'scripts', 'launcher.js');
+const plainWords = text => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
+// "[N] Rótulo" citados num texto (Markdown): o rótulo vai até a pontuação ou o fim do negrito.
+function citedMenuOptions(text) {
+  return [...String(text).matchAll(/\[([0-9A-Z])\][*`]*\s*([^,.;:*`—\n()]*)/g)].map(match => ({ key: match[1], label: match[2] }));
+}
+function checkCitedOptions(text, menu, where, menuName) {
+  for (const { key, label } of citedMenuOptions(text)) {
+    const words = menu.get(key);
+    if (!words) { docProblems.push(`${where} cita a opção [${key}], que não existe no ${menuName}.`); continue; }
+    const missing = plainWords(label).filter(word => word.length >= 3 && !words.has(word));
+    if (missing.length) docProblems.push(`${where}: a opção [${key}] "${label.trim()}" não confere com o ${menuName} (${[...words].join(' ')}).`);
+  }
+}
+// Menu do launcher em Node: as linhas { key: 'N', label: '...' } do launcher.js, também as
+// que só aparecem na instalação pelo pacote ([9] e [V]); o que vem de ${...} fica de fora.
+const nodeMenu = new Map();
+if (fs.existsSync(nodeLauncherPath)) {
+  for (const match of fs.readFileSync(nodeLauncherPath, 'utf8').matchAll(/\bkey:\s*'([0-9A-Z])',\s*label:\s*(['`])((?:(?!\2).)*)\2/g)) {
+    const words = nodeMenu.get(match[1]) || new Set();
+    plainWords(match[3].replace(/\$\{[^}]*\}/g, ' ')).forEach(word => words.add(word));
+    nodeMenu.set(match[1], words);
+  }
+}
+if (!nodeMenu.size) docProblems.push('backend/scripts/launcher.js: não achei as opções do menu ({ key: \'1\', label: \'...\' }).');
+// Menu do ligarIclassV3.bat: as linhas "echo [N] - Rótulo".
+const menu = new Map();
+if (fs.existsSync(launcherPath)) {
   fs.readFileSync(launcherPath, 'utf8').split(/\r?\n/).forEach(line => {
     const match = /^\s*echo\s+(?:![A-Z]+!)?\[([0-9A-Z])\](?:![A-Z]+!)?\s+-\s+(.+)$/.exec(line);
     if (match) menu.set(match[1], new Set(plainWords(match[2].replace(/![A-Z]+!/g, ' '))));
   });
+}
+if (!fs.existsSync(readmePath) || !fs.existsSync(launcherPath)) {
+  docProblems.push('docs/README.md ou ligarIclassV3.bat não existe.');
+} else {
   const readme = fs.readFileSync(readmePath, 'utf8');
-  const quick = /^## Início rápido \(Windows\)\s*$([\s\S]*?)(?=^## )/m.exec(readme);
+  const section = heading => new RegExp(`^## ${heading.replace(/[()]/g, '\\$&')}\\s*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec(readme);
+  const quick = section('Início rápido (Windows)');
   if (!menu.size) docProblems.push('ligarIclassV3.bat: não achei as opções do menu ("echo [N] - Rótulo").');
-  if (!quick) {
-    docProblems.push('docs/README.md: falta a seção "## Início rápido (Windows)" com o menu do ligarIclassV3.bat.');
-  } else {
-    for (const match of quick[1].matchAll(/\[([0-9A-Z])\][*`]*\s*([^,.;*`\u2014\n(]*)/g)) {
-      const label = menu.get(match[1]);
-      if (!label) { docProblems.push(`docs/README.md cita a opção [${match[1]}], que não existe no menu do ligarIclassV3.bat.`); continue; }
-      const missing = plainWords(match[2]).filter(word => word.length >= 3 && !label.has(word));
-      if (missing.length) docProblems.push(`docs/README.md: a opção [${match[1]}] "${match[2].trim()}" não confere com o menu do ligarIclassV3.bat (${[...label].join(' ')}).`);
-    }
+  if (!quick) docProblems.push('docs/README.md: falta a seção "## Início rápido (Windows)" com o menu do ligarIclassV3.bat.');
+  else checkCitedOptions(quick[1], menu, 'docs/README.md', 'menu do ligarIclassV3.bat');
+  const packaged = section('Menu do IClass (pacote)');
+  if (!packaged) docProblems.push('docs/README.md: falta a seção "## Menu do IClass (pacote)" com o menu do launcher.js (o IClass instalado pelo pacote).');
+  else {
+    checkCitedOptions(packaged[1], nodeMenu, 'docs/README.md (Menu do IClass)', 'menu do launcher.js');
+    const cited = new Set(citedMenuOptions(packaged[1]).map(option => option.key));
+    const missingKeys = [...nodeMenu.keys()].filter(key => !cited.has(key));
+    if (missingKeys.length) docProblems.push(`docs/README.md (Menu do IClass): faltam as opções ${missingKeys.map(key => `[${key}]`).join(', ')} do menu do launcher.js.`);
   }
   if (!readme.includes('../web/src/features/help/conteudo/')) docProblems.push('docs/README.md: falta o link para o manual de uso (../web/src/features/help/conteudo/, a Ajuda dentro do IClass).');
 }
+// O tema {#pasta-antiga} fala do IClass antigo, que se usa pelo menu do ligarIclassV3.bat.
+['instalacao-e-rede', 'perguntas-frequentes', 'problemas'].forEach(docId => {
+  if (!helpBodies[docId]) return;
+  helpBodies[docId].forEach((body, id) => {
+    if (id === 'pasta-antiga') checkCitedOptions(body, menu, `${docId}.md {#${id}}`, 'menu do ligarIclassV3.bat');
+    else checkCitedOptions(body, nodeMenu, `${docId}.md {#${id}}`, 'menu do IClass (launcher.js)');
+  });
+});
+
+// --- Temas que a Ajuda precisa ter com texto (fase 3, A22 / P6-S9b: OPS-13) ---------------
+// O guia de quem instala e os temas de entrar do aluno não podem ficar vazios: são o que se
+// lê quando algo não funciona. O nome na rede (A21c) entra no guia com a porta UDP 5353.
+const REQUIRED_HELP_TOPICS = {
+  'instalacao-e-rede': ['como-funciona', 'requisitos', 'rede-e-firewall', 'instalar', 'menu', 'atualizar', 'backup', 'nome-na-rede', 'conexao-segura', 'pasta-antiga'],
+  aluno: ['endereco', 'esqueci-a-senha', 'troca-de-senha', 'prova-e-conexao', 'conexao-segura'],
+  instrutor: ['primeiros-passos', 'dashboard', 'endereco-da-sala', 'provas', 'monitor', 'chamada', 'turmas', 'sistema'],
+};
+Object.entries(REQUIRED_HELP_TOPICS).forEach(([docId, ids]) => ids.forEach(id => {
+  if (!(helpAnchors[docId] || new Set()).has(id)) docProblems.push(`${docId}.md: falta o tema {#${id}}.`);
+  else if (!helpHasText(docId, id)) docProblems.push(`${docId}.md: o tema {#${id}} está sem texto.`);
+}));
+if (helpBodies['instalacao-e-rede'] && !/UDP 5353/.test(helpBodies['instalacao-e-rede'].get('nome-na-rede') || '')) docProblems.push('instalacao-e-rede.md: o tema {#nome-na-rede} precisa citar a porta UDP 5353 (o firewall do nome na rede).');
 
 if (docProblems.length) {
   console.error(`Documentação da versão e da ajuda com problemas:\n- ${docProblems.join('\n- ')}`);

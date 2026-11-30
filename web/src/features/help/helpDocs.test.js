@@ -3,6 +3,9 @@ import { HELP_DOCS, anchorFromHash, loadHelpDoc, parseHelpDocument, slugify, str
 import { helpMarkdownToHtml } from './HelpArticle'
 import instrutor from './conteudo/instrutor.md?raw'
 import aluno from './conteudo/aluno.md?raw'
+import instalacao from './conteudo/instalacao-e-rede.md?raw'
+import perguntas from './conteudo/perguntas-frequentes.md?raw'
+import problemas from './conteudo/problemas.md?raw'
 
 // Ajuda (fase 3, A1 / P6-S9: OPS-13): os cinco textos da D20, os temas com âncora estável
 // e a regra de "tema sem texto não aparece".
@@ -52,12 +55,45 @@ describe('[UC-AJUDA-001] textos da ajuda', () => {
     ;['atividades', 'mensagens', 'busca', 'frequencia', 'certificados', 'provas'].forEach((id) => expect(ids).toContain(id))
     const visible = visibleSections(doc).map((section) => section.id)
     expect(visible).toEqual(expect.arrayContaining(['endereco', 'esqueci-a-senha', 'troca-de-senha', 'prova-e-conexao', 'conexao-segura']))
-    // Atividades ganhou texto na fase 3 C9, Mensagens no C14 e Busca no C16; Dúvidas ainda
-    // não tem texto.
-    expect(visible).toContain('atividades')
-    expect(visible).toContain('mensagens')
-    expect(visible).toContain('busca')
-    expect(visible).not.toContain('duvidas')
+    // Atividades ganhou texto na fase 3 C9, Mensagens no C14, Busca no C16 e o resto do
+    // portal (Início, Módulos, Biblioteca, Dúvidas e Meus dados) no A22.
+    ;['atividades', 'mensagens', 'busca', 'inicio', 'modulos', 'biblioteca', 'duvidas', 'meus-dados'].forEach((id) => expect(visible, id).toContain(id))
+  })
+
+  // Manual completo (fase 3, A22 / P6-S9b: OPS-13). Os temas das telas que já existiam e
+  // não tinham dono escrevendo na fase 3 ganham texto; os de outro grupo ficam com ele.
+  it('[UC-AJUDA-003] o manual do professor tem texto em cada tela que já existia', () => {
+    const visible = visibleSections(parseHelpDocument(instrutor)).map((section) => section.id)
+    ;['primeiros-passos', 'dashboard', 'endereco-da-sala', 'matriculas', 'provas', 'banco-de-questoes', 'monitor', 'tarefas', 'resultados', 'correcao', 'materiais', 'editor', 'biblioteca',
+      'alunos', 'grupos', 'ver-como-aluno', 'chamada', 'avisos', 'calendario', 'forum', 'mensagens', 'turmas', 'periodo-letivo', 'cadastros-encerrados', 'escolas', 'identidade', 'contas',
+      'minha-conta', 'sistema', 'auditoria', 'privacidade'].forEach((id) => expect(visible, id).toContain(id))
+  })
+
+  it('[UC-AJUDA-003] guia de instalação, perguntas frequentes e problemas: todos os temas com texto, sem tema guardado vazio', () => {
+    for (const [name, text] of [['instalacao-e-rede', instalacao], ['perguntas-frequentes', perguntas], ['problemas', problemas]]) {
+      const doc = parseHelpDocument(text)
+      expect(doc.secoes.length, name).toBeGreaterThan(2)
+      doc.secoes.forEach((section) => expect(section.corpo, `${name}#${section.id}`).not.toBe(''))
+    }
+    const ids = parseHelpDocument(instalacao).secoes.map((section) => section.id)
+    expect(ids).toEqual(['como-funciona', 'requisitos', 'rede-e-firewall', 'instalar', 'menu', 'nome-na-rede', 'conexao-segura', 'atualizar', 'backup', 'pasta-antiga'])
+  })
+
+  it('[UC-AJUDA-003] o nome fixo na rede (iclass.local) está no guia, no manual e na ajuda do aluno, sempre com a porta e com o QR code como caminho certo', () => {
+    const section = (text, id) => parseHelpDocument(text).secoes.find((item) => item.id === id)?.corpo || ''
+    const nome = section(instalacao, 'nome-na-rede')
+    expect(nome).toContain('`http://iclass.local:3000`')
+    expect(nome).toContain('UDP 5353')
+    expect(nome).toContain('Nem todo celular reconhece o nome')
+    expect(section(instalacao, 'rede-e-firewall')).toContain('**porta UDP 5353**')
+    expect(section(instrutor, 'endereco-da-sala')).toContain('`http://iclass.local:3000`')
+    expect(section(instrutor, 'sistema')).toContain('**Anunciar o nome na rede (mDNS)**')
+    const endereco = section(aluno, 'endereco')
+    expect(endereco).toContain('`http://iclass.local:3000`')
+    expect(endereco).toContain('QR code')
+    expect(section(problemas, 'nome-nao-abre')).toContain('UDP 5353')
+    // O aluno sem e-mail pede a senha pela matrícula (P4-S3).
+    expect(section(aluno, 'esqueci-a-senha')).toContain('matrícula')
   })
 
   it('lê título, abertura e temas; tema sem texto (só comentário) fica escondido; ## dentro de código não abre tema', () => {

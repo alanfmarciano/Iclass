@@ -1,7 +1,11 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChamadaPage from './ChamadaPage'
+
+// A tela tem o "?" da Ajuda (um link), que só existe dentro do roteador, como no app.
+const render = (ui) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>)
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), auth: undefined }))
 vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
@@ -207,5 +211,14 @@ describe('Chamada da Coordenação (só consulta)', () => {
     render(<ChamadaPage />)
     expect(await screen.findByText('Sua conta é só de consulta. A chamada deste dia ainda não foi salva: as marcações abaixo são o padrão da tela, não um registro.')).toBeInTheDocument()
     expect(mocks.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('Ajuda da Chamada (A22)', () => {
+  it('[UC-AJUDA-002] o "?" ao lado do título leva ao tema Chamada da Ajuda', async () => {
+    mocks.get.mockImplementation(async (url) => (url.startsWith('/api/admin/attendance/roster') ? rosterWith([aluno('ana@x.local')]) : {}))
+    render(<ChamadaPage />)
+    const link = await screen.findByRole('link', { name: 'Ajuda sobre esta tela' })
+    expect(link).toHaveAttribute('href', '/ajuda#chamada')
   })
 })

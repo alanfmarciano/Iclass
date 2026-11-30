@@ -13,6 +13,7 @@ import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { matchesSearch } from '../../lib/textSearch'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canWriteAdminPermission } from '../../lib/adminPermissions'
+import { TOUCH_SQUARE } from './tarefas/touch'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -336,7 +337,7 @@ export default function ChamadaPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
-      <PageHeader title="Chamada" subtitle={`Presença por aula · ${courseName || activeCourseId} · ${className}`}>
+      <PageHeader title="Chamada" helpTopic="chamada" helpClassName={TOUCH_SQUARE} subtitle={`Presença por aula · ${courseName || activeCourseId} · ${className}`}>
         {className && roster.length > 0 && grade.length > 0 && (
           <div className="flex gap-2">
             <Button size="sm" variant="secondary" icon={Download} onClick={exportCsv}>Exportar CSV</Button>

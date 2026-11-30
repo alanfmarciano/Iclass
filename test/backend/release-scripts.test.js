@@ -279,3 +279,26 @@ test('[UC-RELEASE-004] opções do montar-pacote.js, nome do ZIP e Guia de insta
     assert.match(html, /<strong>porta TCP 3000<\/strong>/);
     assert.doesNotMatch(html, /instrução para quem escreve|\{#/);
 });
+
+test('[UC-AJUDA-003] Guia de instalação a partir do guia da Ajuda: todos os temas, o nome na rede com a UDP 5353 e link de tela como texto', () => {
+    const marked = require(path.join(ROOT, 'web', 'node_modules', 'marked', 'lib', 'marked.cjs'));
+    // Link para uma tela do IClass não abre de um arquivo no disco: vira texto com o caminho.
+    const sample = montar.renderGuide('# Guia\n\n## Certificado {#cert}\n\nVeja [Certificado](/certificado) e [o site](https://exemplo.org).\n', { version: '3.1.0', marked });
+    assert.match(sample, /Certificado \(<code>\/certificado<\/code>, no endereço do IClass\)/);
+    assert.doesNotMatch(sample, /href="\/certificado"/);
+    assert.match(sample, /<a href="https:\/\/exemplo\.org">o site<\/a>/);
+
+    const source = fs.readFileSync(path.join(ROOT, 'web', 'src', 'features', 'help', 'conteudo', 'instalacao-e-rede.md'), 'utf8');
+    const html = montar.renderGuide(source, { version: '3.1.0', marked });
+    const anchors = [...source.matchAll(/^## .*\{#([a-z0-9-]+)\}\s*$/gm)].map(match => match[1]);
+    assert.ok(anchors.length >= 10, anchors.join(','));
+    for (const id of ['requisitos', 'rede-e-firewall', 'instalar', 'menu', 'nome-na-rede', 'conexao-segura', 'atualizar', 'backup', 'pasta-antiga']) {
+        assert.ok(anchors.includes(id), id);
+        assert.match(html, new RegExp(`<h2 id="${id}">`), id);
+    }
+    // O nome na rede (A21c) com a porta do firewall.
+    const nome = html.slice(html.indexOf('<h2 id="nome-na-rede">'), html.indexOf('<h2', html.indexOf('<h2 id="nome-na-rede">') + 5));
+    assert.match(nome, /iclass\.local/);
+    assert.match(nome, /UDP 5353/);
+    assert.doesNotMatch(html, /<!--|\{#|href="\/(?!\/)/);
+});

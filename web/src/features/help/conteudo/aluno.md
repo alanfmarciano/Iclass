@@ -18,11 +18,13 @@ Regras para escrever aqui (contrato C4 do P6, fase 3):
 
 O IClass funciona pela rede Wi-Fi da sala, sem internet. Conecte o celular na mesma Wi-Fi do computador do professor e aponte a câmera para o **QR code** que o professor mostra no quadro. Se preferir, digite o endereço que aparece embaixo do QR, do jeito que está escrito, com os números e os dois-pontos (por exemplo, `http://192.168.0.10:3000`).
 
-Se a página não abrir, confira se o celular está mesmo na Wi-Fi da sala, e não nos dados móveis.
+Se o professor mostrar também um nome, como `http://iclass.local:3000`, você pode digitar o nome em vez dos números (sempre com o `:3000` no fim). Nem todo celular reconhece o nome: se não abrir, use o QR code ou o endereço com os números.
+
+Se a página não abrir, confira se o celular está mesmo na Wi-Fi da sala, e não nos dados móveis. O endereço pode mudar de uma aula para outra: use o que o professor mostrar no dia.
 
 ## Esqueci a senha {#esqueci-a-senha}
 
-Na tela de entrada, toque em **Senha**, digite o seu e-mail e toque em **Solicitar nova senha**. Depois avise o professor: ele gera uma senha temporária para você. No próximo acesso, entre com ela e escolha uma senha nova.
+Na tela de entrada, toque em **Senha**, digite o seu e-mail (ou a sua matrícula) e toque em **Solicitar nova senha**. Depois avise o professor: ele gera uma senha temporária para você. No próximo acesso, entre com ela e escolha uma senha nova.
 
 ## Troca de senha obrigatória {#troca-de-senha}
 
@@ -40,9 +42,19 @@ Quando a escola usa a conexão segura (o endereço começa com `https`), o naveg
 
 ## Início {#inicio}
 
+A primeira tela do portal mostra o que merece a sua atenção hoje: **Continuar aprendendo** (a última apostila que você abriu), **Meus módulos** com o progresso, as **Últimas notas publicadas**, a **Frequência**, os **Próximos compromissos** (aulas, provas e entregas) e os **Avisos recentes**. As notas só aparecem depois que o professor publica. Em dia sem aula, aparece o motivo (feriado, recesso).
+
 **Meus grupos.** Se o professor dividiu a turma em equipes ou subturmas, a Início mostra o cartão **Meus grupos**: o nome de cada grupo seu, a que atividade ele pertence (por exemplo, "Projeto integrador") e o nome dos colegas do grupo. Sem grupo, o cartão não aparece. Grupo errado? Fale com o professor: só ele muda os grupos.
 
 ## Módulos {#modulos}
+
+Em **Módulos** ficam as apostilas liberadas para a sua turma, com o progresso de cada módulo. Toque numa unidade para ler.
+
+- **Concluir unidade** marca a unidade como lida (e conta no seu progresso). **Desmarcar** volta atrás.
+- **Caderno desta unidade**: as suas notas sobre a unidade. Toque num parágrafo para escrever uma anotação só nele. Tudo vai para o seu **Caderno**.
+- **Fórum da unidade**: escreva a sua dúvida sobre a unidade. O professor responde ali, e você acompanha em **Dúvidas**.
+
+Unidade com cadeado ainda não foi liberada pelo professor.
 
 **Imprimir ou salvar em PDF.** Com a apostila aberta, toque em **Imprimir ou salvar em PDF** (no celular, o botão da impressora ao lado de **Concluir unidade**). Abre a caixa de impressão do aparelho: escolha a impressora ou **Salvar como PDF** para levar a apostila no celular ou no pen drive. Sai só o texto da unidade, com o nome da escola e do curso; o menu, o seu caderno, as anotações e o fórum não saem. Se o botão não aparece, a escola desligou a impressão deste curso.
 
@@ -61,6 +73,8 @@ Toque na **lupa** no alto da tela (ao lado do sino) para procurar uma palavra na
 **Link de uma unidade.** Quando a apostila está aberta, o endereço da página leva direto a ela (termina em `?unidade=` e o nome da unidade). Recarregar a página ou tocar em **Voltar** do navegador mantém você na mesma unidade. Se o link for de uma unidade bloqueada para a sua turma, a tela avisa e mostra a lista de módulos.
 
 ## Biblioteca {#biblioteca}
+
+A **Biblioteca** tem os materiais de apoio que o professor publicou: arquivos (PDF, slides) e links de sites e vídeos, separados por matéria. Toque no material para ver em tela cheia. Se a prévia não abrir, use **Abrir em nova aba**.
 
 ## Provas {#provas}
 
@@ -157,6 +171,10 @@ Em **Minhas anotações** você escreve o que quiser e toca em **Salvar**. As an
 
 ## Dúvidas {#duvidas}
 
+Em **Dúvidas**, escolha o tópico (a unidade da apostila), escreva a sua pergunta e toque em **Enviar**. A dúvida vai para o professor, e a resposta aparece aqui, junto com as dúvidas que você fez no fórum das unidades. Enquanto ninguém respondeu, aparece "O instrutor ainda não respondeu."
+
+As perguntas marcadas como **FAQ** são as perguntas frequentes da turma: vale olhar antes de perguntar. Para falar só com o professor, sem a turma ver, use **Mensagens**.
+
 ## Mensagens {#mensagens}
 
 Em **Mensagens** você conversa em particular com um professor da sua turma, sobre um assunto pessoal ou um pedido de revisão de nota. A turma não vê essas conversas (para dúvidas da matéria, que ajudam todo mundo, use **Dúvidas**).
@@ -202,3 +220,7 @@ Mostra as aulas, provas, entregas e avisos do seu curso. Feriados, recessos e ou
 <!-- P4 (B18) escreve aqui: telefone e boletim. -->
 
 ## Meus dados {#meus-dados}
+
+Em **Meus dados** você vê uma cópia dos dados pessoais que o IClass guarda sobre você. **Baixar meus dados (arquivo JSON)** salva um arquivo no aparelho, e **Ver para imprimir** abre para imprimir ou salvar em PDF. Dá para fazer até 5 cópias por hora.
+
+Algum dado errado? Fale com o professor ou com a secretaria. Para saber como a escola usa os seus dados, leia a **Política de Privacidade** (o link aparece no cadastro, na tela de entrada).

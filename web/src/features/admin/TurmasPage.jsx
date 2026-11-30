@@ -22,6 +22,8 @@ import { GradingCriteriaDialog } from './GradingCriteriaDialog'
 import { AcademicTermsSection, brDate, termOptionLabel, termOptionsForCourse } from './AcademicTermsSection'
 import { groupsPath } from './grupos/groupsPath'
 import { PreviewButton, canPreviewAsStudent } from './PreviewLauncher'
+import { HelpLink } from '../../components/ui/HelpLink'
+import { TOUCH_SQUARE } from './tarefas/touch'
 
 const CLASS_PERIODS = ['Manhã', 'Tarde', 'Noite']
 
@@ -277,7 +279,7 @@ export default function TurmasPage() {
     <div className="mx-auto max-w-[1500px] space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-[2rem] font-semibold tracking-[-0.045em] text-text">Cursos e turmas</h1>
+          <div className="flex items-center gap-1.5"><h1 className="text-[2rem] font-semibold tracking-[-0.045em] text-text">Cursos e turmas</h1><HelpLink topic="turmas" className={TOUCH_SQUARE} /></div>
           <p className="mt-1.5 text-sm text-muted">Gerencie cursos, turmas e o escopo de atuação dos professores.</p>
           <CourseImportButton className="mt-3" schools={schools} onImported={course => { setStatusFilter('active'); setSelectedCourseId(course.id); refresh() }} />
         </div>

@@ -46,7 +46,7 @@ test('[UC-AJUDA-002] Ajuda do aluno abre sem login pelo "Problemas para entrar?"
   await context.close();
 });
 
-test('[UC-AJUDA-002] painel mostra versão e "Conectado", a Ajuda no menu e Sobre o IClass com as Novidades', async ({ page, request }) => {
+test('[UC-AJUDA-002] painel mostra versão e "Conectado", a Ajuda no menu, o "?" de Chamada e Turmas e Sobre o IClass com as Novidades', async ({ page, request }) => {
   const version = require('../../package.json').version;
   await page.goto('/login');
   await page.getByRole('button', { name: 'Administrador', exact: true }).click();
@@ -60,6 +60,24 @@ test('[UC-AJUDA-002] painel mostra versão e "Conectado", a Ajuda no menu e Sobr
   await page.getByLabel('Buscar na ajuda').fill('monitor');
   await expect(page.getByRole('region', { name: 'Resultado da busca' }).getByRole('link').first()).toBeVisible();
   await expectNoWcagViolations(page, 'Ajuda do painel');
+
+  // O "?" de Chamada e de Cursos e turmas (A22) abre o tema da tela, com texto.
+  for (const [path, topic, heading] of [['/chamada', 'chamada', 'Chamada'], ['/turmas', 'turmas', 'Cursos e turmas']]) {
+    await page.goto(path);
+    // Sem curso e turma escolhidos, o painel pede a escolha antes da tela (como no uso real).
+    const gate = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const help = page.getByRole('link', { name: 'Ajuda sobre esta tela' });
+    await expect(gate.or(help)).toBeVisible({ timeout: 15000 });
+    if (await gate.isVisible().catch(() => false)) {
+      await page.getByRole('button', { name: /Entrar em .+, turma/ }).first().click();
+      await page.goto(path);
+    }
+    await help.click();
+    await expect(page).toHaveURL(new RegExp(`/ajuda#${topic}$`));
+    const title = page.getByRole('heading', { level: 3, name: heading, exact: true });
+    await expect(title).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('O texto sobre esta tela ainda está sendo escrito.', { exact: false })).toHaveCount(0);
+  }
 
   await page.goto('/sistema');
   await expect(page.getByText('Sobre o IClass')).toBeVisible({ timeout: 15000 });
