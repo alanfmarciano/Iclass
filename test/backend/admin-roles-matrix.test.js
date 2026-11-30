@@ -413,6 +413,15 @@ test('[UC-PAPEIS-001] coordenação só consulta: 403 read_only_account em todo 
     assert.equal(reply.body.code, 'read_only_account');
     assert.equal(db.memory.forum[0].replies.length, 0);
 
+    // Rotas novas da fase 3 que gravam nota (J3): importar notas por planilha também é
+    // recusado como só consulta, antes de ler o arquivo; a lista para preencher é leitura.
+    const gradeImport = await as('coordenacao', request(app).post('/api/admin/submissions/import'))
+        .field('modo', 'confirmar').field('courseId', COURSE_A).field('studentClass', '1A').field('examKey', 'man_x');
+    assert.equal(gradeImport.status, 403);
+    assert.deepEqual(gradeImport.body, { error: 'Sua conta é só de consulta.', code: 'read_only_account' });
+    const gradeTemplate = await as('coordenacao', request(app).get(`/api/admin/submissions/import/template?courseId=${COURSE_A}&studentClass=1A`));
+    assert.notEqual(gradeTemplate.body && gradeTemplate.body.code, 'read_only_account');
+
     // Leitura passa (escopo das escolas dela).
     const students = await as('coordenacao', request(app).get('/api/admin/students')).expect(200);
     assert.deepEqual(students.body.map(student => student.email), ['ana@papeis.local']);

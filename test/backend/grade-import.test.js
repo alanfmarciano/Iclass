@@ -257,7 +257,7 @@ test('[UC-IMPORT-004] quem já tem nota fica como está; com "nova tentativa", e
     const ana = sim.body.linhas.find(row => row.n === 2);
     assert.equal(ana.acao, 'ignorar');
     assert.equal(ana.notaAnterior, 60);
-    assert.match(ana.mensagens.join(' '), /Já tem nota 6,0 nesta avaliação: fica como está/);
+    assert.match(ana.mensagens.join(' '), /Já tem nota 6,0 \(ainda não publicada\) nesta avaliação: fica como está/);
     const done = await confirm('professor', buffer);
     assert.equal(done.status, 200, done.body.error);
     assert.deepEqual([done.body.lancadas, done.body.ignoradas], [1, 1]);
@@ -270,6 +270,134 @@ test('[UC-IMPORT-004] quem já tem nota fica como está; com "nova tentativa", e
     assert.deepEqual(subsOf('bruno@notas.local', MANUAL).map(item => item.attemptNumber), [1, 2]);
     const row = again.body.linhas.find(item => item.n === 2);
     assert.match(row.mensagens.join(' '), /entra como tentativa 2 \(regra da avaliação: Melhor nota\)/);
+});
+
+// Ajuste 1: "já tem nota" seguia só o arquivamento. A tentativa anulada fora da conta
+// (integridade 'desconsiderar' ou resultStatus 'invalidated') fazia a linha ser ignorada com
+// "Já tem nota 0,0", e o professor que importava a nota da prova refeita no papel não
+// conseguia lançá-la sem "nova tentativa".
+test('[UC-IMPORT-004] já tem nota segue a regra da nota: anulada fora da conta não conta; anulada com zero e aguardando correção ficam, com a mensagem certa', () => {
+    const cls = { name: '1A', courseId: COURSE };
+    const student = { id: 'alu_1', name: 'Ana Souza', email: 'ana@notas.local', matricula: 'M-1', status: 'Ativo', classes: [{ name: '1A', courseId: COURSE }] };
+    const run = (previous, extra = {}) => rules.analyzeGradeImport({
+        linhas: [{ numero: 2, valores: ['M-1', '8'] }],
+        mapping: { 0: 'matricula', 1: 'nota' },
+        students: [student],
+        cls,
+        previousAttempts: () => previous,
+        ...extra,
+    }).linhas[0];
+    const sub = (fields) => ({ id: `s${Math.random()}`, score: 0, attemptNumber: 1, timestamp: 1, ...fields });
+
+    const invalidated = run([sub({ resultStatus: 'invalidated' })]);
+    assert.equal(invalidated.acao, 'lancar');
+    assert.equal(invalidated.tentativa, 2);
+    assert.match(invalidated.mensagens.join(' '), /anuladas fora da conta: entra como tentativa 2/);
+    assert.doesNotMatch(invalidated.mensagens.join(' '), /Já tem nota/);
+
+    const discarded = run([sub({ score: 90, integrity: { decisao: 'desconsiderar', motivo: 'cola' } })]);
+    assert.equal(discarded.acao, 'lancar');
+    assert.equal(discarded.notaAnterior, undefined);
+
+    const archived = run([sub({ score: 90, resultStatus: 'archived' })]);
+    assert.equal(archived.acao, 'lancar');
+
+    // Desfeita a anulação, a entrega volta a contar com a nota dela.
+    const undone = run([sub({ score: 90, gradePublished: true, integrity: { decisao: 'desconsiderar', desfeitaEm: 5 } })]);
+    assert.equal(undone.acao, 'ignorar');
+    assert.equal(undone.notaAnterior, 90);
+    assert.match(undone.mensagens[0], /^Já tem nota 9,0 nesta avaliação: fica como está\./);
+
+    const zeroed = run([sub({ score: 90, integrity: { decisao: 'zero', motivo: 'cola' } })]);
+    assert.equal(zeroed.acao, 'ignorar');
+    assert.equal(zeroed.notaAnterior, 0);
+    assert.match(zeroed.mensagens[0], /Já tem nota 0,0 \(tentativa anulada por integridade, conta zero\) nesta avaliação: fica como está\. Para lançar esta nota também, marque "Lançar como nova tentativa"\./);
+
+    const waiting = run([sub({ score: 40, correcao: { situacao: 'pendente' } })]);
+    assert.equal(waiting.acao, 'ignorar');
+    assert.equal(waiting.notaAnterior, null);
+    assert.match(waiting.mensagens[0], /Já tem entrega aguardando correção \(ainda sem nota\) nesta avaliação: fica como está/);
+    assert.doesNotMatch(waiting.mensagens.join(' '), /nota 4,0/);
+
+    // Com "nova tentativa" as duas entram como tentativa seguinte, com o que já existe dito.
+    const zeroedNew = run([sub({ score: 90, integrity: { decisao: 'zero' } })], { novaTentativa: true });
+    assert.equal(zeroedNew.acao, 'lancar');
+    assert.match(zeroedNew.mensagens.join(' '), /Já tem nota 0,0 \(tentativa anulada por integridade, conta zero\): entra como tentativa 2/);
+    const waitingNew = run([sub({ score: 40, correcao: { situacao: 'pendente' } })], { novaTentativa: true });
+    assert.equal(waitingNew.acao, 'lancar');
+    assert.match(waitingNew.mensagens.join(' '), /aguardando correção \(ainda sem nota\): entra como tentativa 2/);
+
+    // Regra Média: o que já existe é a nota da regra, não a da última tentativa.
+    const average = run([
+        sub({ score: 60, attemptNumber: 1, aggregationPolicy: 'average', gradePublished: true }),
+        sub({ score: 80, attemptNumber: 2, aggregationPolicy: 'average', gradePublished: true, timestamp: 2 }),
+    ]);
+    assert.equal(average.notaAnterior, 70);
+    assert.match(average.mensagens[0], /Já tem nota 7,0 nesta avaliação/);
+});
+
+test('[UC-IMPORT-004] pela rota: entrega anulada com "desconsiderar" não impede a nota da prova refeita, que entra como tentativa 2', async () => {
+    db.memory.submissions.push({
+        id: 'sub_anulada', student: { name: 'Ana Souza', email: 'ana@notas.local', studentClass: '1A', courseId: COURSE },
+        examKey: MANUAL, score: 0, attemptNumber: 1, type: 'manual', timestamp: new Date(Date.now() - 60000).toISOString(),
+        integrity: { decisao: 'desconsiderar', motivo: 'Cola', por: 'prof@notas.local', em: Date.now() - 30000 },
+    });
+    const buffer = csv([['Matrícula', 'Nota'], ['M-1', '7']]);
+    const sim = await simulate('professor', buffer);
+    assert.equal(sim.status, 200, sim.body.error);
+    assert.equal(sim.body.linhas[0].acao, 'lancar');
+    assert.equal(sim.body.linhas[0].tentativa, 2);
+    const done = await confirm('professor', buffer);
+    assert.equal(done.status, 200, done.body.error);
+    assert.deepEqual(subsOf('ana@notas.local', MANUAL).map(item => [item.score, item.attemptNumber]), [[0, 1], [70, 2]]);
+});
+
+// Ajuste 1: a lista para preencher trazia quem saiu da turma (Transferido, Inativo) e a
+// importação lançava a nota dele com um aviso só.
+test('[UC-IMPORT-004] quem saiu da turma (Inativo, Transferido, Evadido) fica fora da lista e da importação; Concluído continua', async () => {
+    db.memory.students.push(
+        { id: 'alu_00000000000000c1', name: 'Lucas Transferido', email: 'lucas@notas.local', matricula: 'M-6', status: 'Transferido', classes: [{ name: '1A', courseId: COURSE }], studentClass: '1A' },
+        { id: 'alu_00000000000000c2', name: 'Igor Inativo', email: 'igor@notas.local', matricula: 'M-7', status: 'Inativo', classes: [{ name: '1A', courseId: COURSE }], studentClass: '1A' },
+        { id: 'alu_00000000000000c3', name: 'Eva Evadida', email: 'eva@notas.local', matricula: 'M-8', status: 'evadido', classes: [{ name: '1A', courseId: COURSE }], studentClass: '1A' },
+        { id: 'alu_00000000000000c4', name: 'Carla Concluída', email: 'carla@notas.local', matricula: 'M-9', status: 'Concluído', classes: [{ name: '1A', courseId: COURSE }], studentClass: '1A' },
+    );
+    const template = await as('professor', request(app).get(`/api/admin/submissions/import/template?format=csv&courseId=${COURSE}&studentClass=1A`)).buffer(true);
+    assert.equal(template.status, 200);
+    const names = parseTabularFile(Buffer.from(template.text, 'utf8'), { nomeArquivo: 'notas.csv' }).linhas.map(linha => linha.valores[0]);
+    assert.deepEqual(names, ['Ana Souza', 'Bruno Lima', 'Carla Concluída', 'Dora Sem Email', 'Eli']);
+
+    const buffer = csv([['Matrícula', 'Nota'], ['M-6', '4'], ['M-7', '5'], ['M-8', '6'], ['M-9', '7'], ['M-1', '8']]);
+    const sim = await simulate('professor', buffer);
+    assert.equal(sim.status, 200, sim.body.error);
+    assert.deepEqual(sim.body.linhas.map(row => row.acao), ['ignorar', 'ignorar', 'ignorar', 'lancar', 'lancar']);
+    assert.match(sim.body.linhas[0].mensagens.join(' '), /Situação no cadastro: Transferido\. Quem saiu da turma fica de fora da importação; se precisar, lance a nota pelo "Lançar nota"\./);
+    assert.match(sim.body.linhas[3].mensagens.join(' '), /Situação no cadastro: Concluído\./);
+    const done = await confirm('professor', buffer);
+    assert.equal(done.status, 200, done.body.error);
+    assert.deepEqual([done.body.lancadas, done.body.ignoradas], [2, 3]);
+    assert.equal(subsOf('lucas@notas.local', MANUAL).length, 0);
+    assert.equal(subsOf('carla@notas.local', MANUAL).length, 1);
+});
+
+// Ajuste 1: os parâmetros da lista para preencher passam pelo inputSchema.
+test('[UC-IMPORT-005] lista para preencher: formato, curso e turma conferidos pelo inputSchema', async () => {
+    // Pelo administrador: o professor sem curso e turma válidos já para no escopo (403).
+    const get = query => as('admin', request(app).get(`/api/admin/submissions/import/template?${query}`));
+    const badFormat = await get(`format=pdf&courseId=${COURSE}&studentClass=1A`);
+    assert.equal(badFormat.status, 400);
+    assert.equal(badFormat.body.field, 'format');
+    const noCourse = await get('format=csv&studentClass=1A');
+    assert.equal(noCourse.status, 400);
+    assert.equal(noCourse.body.field, 'courseId');
+    const longClass = await get(`courseId=${COURSE}&studentClass=${'x'.repeat(101)}`);
+    assert.equal(longClass.status, 400);
+    assert.equal(longClass.body.field, 'studentClass');
+    const upper = await get(`format=XLSX&courseId=${COURSE}&studentClass=1A`);
+    assert.equal(upper.status, 200);
+    assert.match(upper.headers['content-disposition'], /notas-1A\.xlsx/);
+    const unknownClass = await get(`courseId=${COURSE}&studentClass=9Z`);
+    assert.equal(unknownClass.status, 404);
+    assert.equal(unknownClass.body.field, 'studentClass');
 });
 
 test('[UC-IMPORT-004] XLSX igual ao CSV; a lista da turma para baixar volta pela importação', async () => {

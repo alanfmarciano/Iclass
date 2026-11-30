@@ -54,7 +54,7 @@ const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const academicCalendar = require('../utils/academicCalendar.js');
 const { recordAudit, withdrawUnsavedAuditEntries } = require('../utils/audit.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
-const { body, oneOf, str } = require('../utils/inputSchema.js');
+const { body, oneOf, query, str } = require('../utils/inputSchema.js');
 const { isBlockedUploadName } = require('../utils/uploadSecurity.js');
 const { LIMITES, TabularFileError, XLSX_CONTENT_TYPE, buildXlsx, parseTabularFile } = require('../utils/tabularFile.js');
 const {
@@ -83,6 +83,12 @@ const SCHEMA = body({
     publicar: oneOf(BOOL_TEXT, { label: 'publicar as notas' }),
     sha256: str({ pattern: /^[a-f0-9]{64}$/i, label: 'conferência do arquivo' }),
     conferencia: str({ pattern: /^[a-f0-9]{64}$/i, label: 'conferência da planilha' }),
+});
+// Parâmetros da lista para preencher (GET .../import/template).
+const TEMPLATE_QUERY = query({
+    format: oneOf(['csv', 'xlsx', 'CSV', 'XLSX'], { label: 'formato' }),
+    courseId: str({ required: true, max: 100, label: 'curso' }),
+    studentClass: str({ required: true, max: 100, label: 'turma' }),
 });
 const FILE_MISSING = 'Envie a planilha das notas (CSV ou XLSX).';
 const PLAN_CHANGED_ERROR = 'As colunas, as opções, a avaliação ou as notas da turma mudaram desde a conferência. Confira a planilha de novo antes de importar.';
@@ -259,16 +265,19 @@ function createAdminGradeImportRouter({ uploadErrorMessage, isUploadRequestError
     }
 
     // Lista da turma para preencher as notas (os alunos matriculados, em ordem de nome; o
-    // aluno sem e-mail sai com o e-mail vazio e é achado pela matrícula).
+    // aluno sem e-mail sai com o e-mail vazio e é achado pela matrícula). Quem saiu da turma
+    // (Inativo, Transferido, Evadido) fica de fora, como na importação.
     router.get('/api/admin/submissions/import/template', (req, res) => {
         validateAdmin(req, res, (config, matchedAdmin) => {
             if (refuseWithoutPermission(res, matchedAdmin)) return;
-            const format = String(req.query.format || 'csv').trim().toLowerCase();
-            if (!['csv', 'xlsx'].includes(format)) return res.status(400).json({ success: false, error: 'Formato inválido. Use csv ou xlsx.', field: 'format' });
-            const cls = resolveClass(req.query || {}, res, matchedAdmin);
+            const params = TEMPLATE_QUERY.check(req, res);
+            if (!params) return;
+            const format = String(params.format || 'csv').toLowerCase();
+            const cls = resolveClass(params, res, matchedAdmin);
             if (!cls) return;
             const rows = (db.memory.students || [])
-                .filter(student => student && !isAnonymizedStudent(student) && gradeRules.enrolledInClass(student, cls) && adminCanAccessStudent(matchedAdmin, student))
+                .filter(student => student && !isAnonymizedStudent(student) && !gradeRules.hasLeftClass(student)
+                    && gradeRules.enrolledInClass(student, cls) && adminCanAccessStudent(matchedAdmin, student))
                 .map(student => [
                     String(student.nomeSocial || student.name || '').trim(),
                     String(student.matricula || '').trim(),

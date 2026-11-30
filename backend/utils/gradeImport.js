@@ -27,10 +27,19 @@
 //   existe), a não ser com "Lançar como nova tentativa para quem já tem nota": aí entra
 //   como tentativa seguinte, e vale a regra das tentativas da avaliação (Melhor nota, por
 //   padrão), como no lançamento manual. Nenhuma nota existente é mudada pela importação.
+//   "Já tem nota" segue a regra da nota (submissionAttempts.calculateAttemptResult): a
+//   tentativa arquivada, a anulada que fica fora da conta (integridade 'desconsiderar' ou
+//   resultStatus 'invalidated') não contam, e a nota da importação entra como tentativa
+//   seguinte sem pedir nada; a anulada com 'zero' conta 0 e a que espera correção não
+//   tem nota ainda: as duas ficam como estão, com a mensagem dizendo o que são.
+// - Aluno que saiu da turma (situação Inativo, Transferido ou Evadido no cadastro) não
+//   entra na lista para preencher e a linha dele fica de fora: a nota de quem saiu, se
+//   for o caso, é lançada pelo "Lançar nota", um aluno por vez.
 // Nada do arquivo é guardado: a rota simula e depois confirma com o sha256 e a conferência.
 const crypto = require('node:crypto');
 const { normalizeEmail, isValidEmail, isAnonymizedStudent, studentClassEntries } = require('./students.js');
 const { matriculaKey, nameTokens, sameStudentName } = require('./studentImport.js');
+const { calculateAttemptResult, integrityDecision, isArchived } = require('./submissionAttempts.js');
 
 const SCALES = Object.freeze(['0-10', '0-100']);
 const SCALE_MAX = Object.freeze({ '0-10': 10, '0-100': 100 });
@@ -143,6 +152,54 @@ function sameClassmateName(sheetName, student) {
 
 const POLICY_LABELS = { highest: 'Melhor nota', latest: 'Última tentativa', average: 'Média das consideradas', selected: 'Tentativa escolhida' };
 
+// Situações do cadastro de quem saiu da turma: não entra na lista para preencher e não
+// recebe nota pela planilha. 'Concluído' (terminou o curso) e 'Bloqueado' continuam.
+const LEFT_CLASS_STATUSES = Object.freeze(['Inativo', 'Transferido', 'Evadido']);
+function foldText(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+}
+const LEFT_CLASS_KEYS = new Set(LEFT_CLASS_STATUSES.map(foldText));
+function hasLeftClass(student) {
+    return !!student && LEFT_CLASS_KEYS.has(foldText(student.status));
+}
+
+// A entrega fica fora da conta da nota e não conta como "já tem nota": arquivada, anulada
+// por integridade com 'desconsiderar' ou marcada 'invalidated' (descartada).
+function outOfResult(submission) {
+    return isArchived(submission)
+        || submission.resultStatus === 'invalidated'
+        || integrityDecision(submission) === 'desconsiderar';
+}
+
+// O que o aluno já tem nesta avaliação, pela regra da nota (as entregas que contam).
+// Devolve null sem nenhuma que conte, ou { nota (0 a 100 ou null), texto, policy }:
+// texto completa "Já tem ..." ("nota 8,5", "nota 0,0 (tentativa anulada por integridade)",
+// "entrega aguardando correção").
+function existingResult(considered) {
+    if (!considered.length) return null;
+    const group = calculateAttemptResult(considered);
+    const policy = group.policy || 'highest';
+    if (group.score === null || group.score === undefined) {
+        return {
+            nota: null,
+            policy,
+            texto: group.aguardandoCorrecao ? 'entrega aguardando correção (ainda sem nota)' : 'entrega sem nota válida',
+        };
+    }
+    const contributing = considered.filter(item => group.contributingIds.includes(String(item.id)));
+    const zeroed = contributing.length > 0 && contributing.every(item => integrityDecision(item) === 'zero');
+    const unpublished = contributing.length > 0 && contributing.every(item => item.gradePublished !== true);
+    const notes = [];
+    if (zeroed) notes.push('tentativa anulada por integridade, conta zero');
+    else if (unpublished) notes.push('ainda não publicada');
+    if (group.aguardandoCorrecao) notes.push('outra entrega aguardando correção');
+    return {
+        nota: group.score,
+        policy,
+        texto: `nota ${gradeText(group.score)}${notes.length ? ` (${notes.join('; ')})` : ''}`,
+    };
+}
+
 // Confere as linhas e diz o que a importação faria com cada uma.
 // options: {
 //   linhas: [{ numero, valores }] (de parseTabularFile), mapping, escala,
@@ -225,16 +282,19 @@ function analyzeGradeImport(options) {
         }
         if (seenStudent.has(student)) { row.mensagens.push(`O mesmo aluno já está na linha ${seenStudent.get(student)} da planilha.`); continue; }
         seenStudent.set(student, n);
+        if (hasLeftClass(student)) {
+            row.acao = 'ignorar';
+            row.mensagens.push(`Situação no cadastro: ${student.status}. Quem saiu da turma fica de fora da importação; se precisar, lance a nota pelo "Lançar nota".`);
+            continue;
+        }
 
         const previous = (previousAttempts(student) || []).filter(Boolean);
-        const considered = previous.filter(item => item.resultStatus !== 'archived');
-        const last = [...considered].sort((a, b) => (Number(a.attemptNumber) || 0) - (Number(b.attemptNumber) || 0)).pop();
-        if (considered.length && !novaTentativa) {
+        const considered = previous.filter(item => !outOfResult(item));
+        const existing = existingResult(considered);
+        if (existing && !novaTentativa) {
             row.acao = 'ignorar';
-            row.notaAnterior = Number.isFinite(Number(last && last.score)) ? Number(last.score) : null;
-            row.mensagens.push(row.notaAnterior === null
-                ? 'Já tem entrega nesta avaliação: fica como está.'
-                : `Já tem nota ${gradeText(row.notaAnterior)} nesta avaliação: fica como está.`);
+            row.notaAnterior = existing.nota;
+            row.mensagens.push(`Já tem ${existing.texto} nesta avaliação: fica como está. Para lançar esta nota também, marque "Lançar como nova tentativa".`);
             continue;
         }
         row.acao = 'lancar';
@@ -242,12 +302,11 @@ function analyzeGradeImport(options) {
         row.tentativa = Math.max(previous.length, ...previous.map(item => Number(item.attemptNumber) || 0)) + 1;
         row.mensagens.push(`Nota ${gradeText(grade.score)}.`);
         if (grade.rounded) row.mensagens.push(`A nota da planilha (${notaText.slice(0, 20)}) é gravada com uma casa: ${gradeText(grade.score)}.`);
-        if (considered.length) {
-            const policy = [...previous].reverse().find(item => item.aggregationPolicy)?.aggregationPolicy || 'highest';
-            row.notaAnterior = Number.isFinite(Number(last && last.score)) ? Number(last.score) : null;
-            row.mensagens.push(`Já tem nota${row.notaAnterior === null ? '' : ` ${gradeText(row.notaAnterior)}`}: entra como tentativa ${row.tentativa} (regra da avaliação: ${POLICY_LABELS[policy] || POLICY_LABELS.highest}).`);
+        if (existing) {
+            row.notaAnterior = existing.nota;
+            row.mensagens.push(`Já tem ${existing.texto}: entra como tentativa ${row.tentativa} (regra da avaliação: ${POLICY_LABELS[existing.policy] || POLICY_LABELS.highest}).`);
         } else if (previous.length) {
-            row.mensagens.push(`As entregas anteriores estão desconsideradas: entra como tentativa ${row.tentativa}.`);
+            row.mensagens.push(`As entregas anteriores estão arquivadas ou anuladas fora da conta: entra como tentativa ${row.tentativa}.`);
         }
         if (fromEmail && hasNameColumn && name && !sameClassmateName(name, student)) row.mensagens.push(`O nome na planilha (${name.slice(0, 80)}) é diferente do cadastro (${recordName}).`);
         if (fromEmail && matKey && matriculaKey(student.matricula) !== matKey) row.mensagens.push(`A matrícula na planilha (${matricula.slice(0, 40)}) é diferente da do cadastro${student.matricula ? ` (${String(student.matricula).slice(0, 40)})` : ''}: valeu o e-mail.`);
@@ -289,7 +348,9 @@ module.exports = {
     mappingProblems,
     gradeText,
     parseGradeCell,
+    LEFT_CLASS_STATUSES,
     enrolledInClass,
+    hasLeftClass,
     analyzeGradeImport,
     writePlan,
     publicRow,

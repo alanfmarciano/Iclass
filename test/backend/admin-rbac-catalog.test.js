@@ -316,7 +316,10 @@ test('fase 3: quem passa no guarda em cada rota nova, por papel (sem escopo)', (
         'POST /conversations/conv_1/admin-open': { admin: true, legado: true, professor: false, monitor: false, secretaria: false, coordenacao: false },
         'GET /reports/frequencia-turma': { admin: true, professor: true, monitor: false, secretaria: true, coordenacao: true },
         'POST /students/import': { admin: true, professor: true, monitor: false, secretaria: true, coordenacao: false },
-        'POST /submissions/import': { admin: true, professor: true, monitor: false, secretaria: false },
+        // A coordenação tem page.results (consulta) e passa no guarda de permissão; o POST
+        // para no somente leitura (403 read_only_account), conferido em admin-roles-matrix.
+        'POST /submissions/import': { admin: true, legado: true, professor: true, monitor: false, secretaria: false, coordenacao: true },
+        'GET /submissions/import/template': { admin: true, legado: true, professor: true, monitor: false, secretaria: false, coordenacao: true },
         'POST /students/merge': { admin: true, professor: false, monitor: false, secretaria: false, coordenacao: false },
         'POST /certificates/issue': { admin: true, professor: false, monitor: false, secretaria: true, coordenacao: false },
         'POST /exam-applications/app_1/attempt-action': { admin: true, professor: true, monitor: true, secretaria: false, coordenacao: false },
