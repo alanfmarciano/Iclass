@@ -13,7 +13,7 @@ vi.mock('../../hooks/useApi', () => ({
   },
 }))
 
-import FrequenciaPage, { AUTOMATIC_NOTE, dayLabel, remainingText } from './FrequenciaPage'
+import FrequenciaPage, { AUTOMATIC_NOTE, automaticSummary, dayLabel, remainingText } from './FrequenciaPage'
 
 const DATA = {
   frequencia: 72,
@@ -69,7 +69,9 @@ describe('[UC-CONTA-004] Frequência do aluno', () => {
   })
 
   // Ajuste 1 do B18: a falta criada pela hora do acesso aparecia igual à da chamada.
-  it('falta só pela hora do acesso: avisa que o professor ainda confere na chamada', () => {
+  // Ajuste 2 do B18: o aviso dizia que as faltas "ainda esperam a chamada" mesmo de dias de
+  // semanas atrás, que nunca tiveram chamada; agora diz só o que é fato (dia sem chamada).
+  it('falta só pela hora do acesso: diz que o dia não teve chamada e que o professor pode corrigir', () => {
     mocks.data = {
       ...DATA,
       faltasAutomaticas: 2,
@@ -79,7 +81,9 @@ describe('[UC-CONTA-004] Frequência do aluno', () => {
       ],
     }
     render(<MemoryRouter><FrequenciaPage /></MemoryRouter>)
-    expect(screen.getByText('2 faltas foram marcadas pela hora do seu acesso e ainda esperam a chamada do professor.')).toBeInTheDocument()
+    expect(screen.getByText('2 faltas foram marcadas pela hora do seu acesso, em dias sem chamada do professor.')).toBeInTheDocument()
+    expect(screen.queryByText(/ainda esper/)).toBeNull()
+    expect(AUTOMATIC_NOTE).not.toMatch(/ainda/)
     expect(screen.getAllByText('Pelo seu acesso')).toHaveLength(1)
     const dia = screen.getByText('1ª aula · Lógica: falta').closest('li').parentElement.closest('li')
     expect(dia).toHaveTextContent(AUTOMATIC_NOTE)
@@ -113,5 +117,22 @@ describe('[UC-CONTA-004] Frequência do aluno', () => {
     expect(remainingText(1)).toBe('Pode faltar mais 1 aula')
     expect(remainingText(0)).toBe('Não pode faltar mais')
     expect(remainingText(null)).toBe('')
+  })
+
+  // Ajuste 2 do B18: o desenho pede texto de 14 px no celular; os selos saíam com 12 px.
+  it('selos da página (mínimo, pelo seu acesso, justificativa) com 14 px, não 12 px', () => {
+    mocks.data = {
+      ...DATA,
+      faltasAutomaticas: 1,
+      faltas: [{ date: '2026-03-13', automatica: true, aulas: [{ ordem: 1, disciplinaId: 'LOG', disciplina: 'Lógica', status: 'falta', contaComoFalta: true }], justificativa: null }, ...DATA.faltas],
+    }
+    render(<MemoryRouter><FrequenciaPage /></MemoryRouter>)
+    const selos = [screen.getByText(/^Abaixo do mínimo de|^Mínimo:/), screen.getByText('Pelo seu acesso'), screen.getByText('Atestado · abonada')]
+    selos.forEach((selo) => {
+      expect(selo.className).toMatch(/(^|\s)text-sm(\s|$)/)
+      expect(selo.className).not.toMatch(/(^|\s)text-xs(\s|$)/)
+    })
+    expect(automaticSummary(1)).toBe('1 falta foi marcada pela hora do seu acesso, em dia sem chamada do professor.')
+    expect(automaticSummary(0)).toBe('')
   })
 })

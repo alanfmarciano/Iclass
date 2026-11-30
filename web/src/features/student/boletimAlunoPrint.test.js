@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boletimAlunoHtml } from './boletimAlunoPrint'
+import { boletimAlunoDocument, boletimAlunoHtml } from './boletimAlunoPrint'
 
 // "Imprimir meu boletim" (fase 3, B18 / P4-S13; FUN-17): só formata o resumo de notas e a
 // frequência que vêm prontos do servidor, pelo documento impresso único.
@@ -89,9 +89,28 @@ describe('[UC-CONTA-004] boletim impresso pelo aluno', () => {
     expect(outro).toContain('em 30/11/2026 às 11:14')
   })
 
-  it('faltas só pela hora do acesso aparecem à parte, como ainda sem a chamada do professor', () => {
+  // Ajuste 2 do B18: não promete que a chamada ainda vem (o dia pode ser antigo).
+  it('faltas só pela hora do acesso aparecem à parte, como dias sem chamada do professor', () => {
     const html = boletimAlunoHtml({ resumo: RESUMO, frequencia: { ...FREQUENCIA, faltasAutomaticas: 2 }, aluno: { nome: 'Ana' } })
-    expect(html).toContain('Faltas pela hora do acesso (o professor ainda confere na chamada)')
+    expect(html).toContain('Faltas pela hora do acesso (dias sem chamada do professor)')
+    expect(html).not.toContain('ainda confere')
     expect(boletimAlunoHtml({ resumo: RESUMO, frequencia: FREQUENCIA, aluno: { nome: 'Ana' } })).not.toContain('hora do acesso')
+  })
+
+  // Ajuste 2 do B18: "Situação por disciplina" com menção tinha 3 alinhamentos para 4 colunas.
+  it('cada tabela tem um alinhamento por coluna (com e sem menção, aulas previstas e faltas restantes)', () => {
+    const porDisciplina = [{ id: 'LOG', nome: 'Lógica', mediaFinal: 7, situacaoRotulo: 'Aprovado', mencao: { sigla: 'B', nome: 'Bom' } }]
+    const casos = [
+      { resumo: { ...RESUMO, situacaoPorDisciplina: porDisciplina }, frequencia: FREQUENCIA },
+      { resumo: { ...RESUMO, situacaoPorDisciplina: porDisciplina.map((d) => ({ ...d, mencao: null })) }, frequencia: { ...FREQUENCIA, porDisciplina: FREQUENCIA.porDisciplina.map((d) => ({ ...d, aulasPrevistas: null, faltasPermitidasRestantes: null })) } },
+    ]
+    let tabelas = 0
+    casos.forEach((dados) => {
+      boletimAlunoDocument({ ...dados, aluno: { nome: 'Ana' } }).secoes.filter((secao) => secao && secao.tabela).forEach((secao) => {
+        tabelas += 1
+        expect(secao.tabela.alinhar, secao.titulo).toHaveLength(secao.tabela.colunas.length)
+      })
+    })
+    expect(tabelas).toBeGreaterThanOrEqual(8)
   })
 })

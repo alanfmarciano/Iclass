@@ -324,7 +324,10 @@ test('[UC-CONTA-003] falta só pela hora do acesso: marcada como automática at�
 });
 
 test('[UC-CONTA-003] telefone com texto livre é recusado; pontuação de telefone e código do país passam', async () => {
-    for (const value of ['liga pra mim 12345678 <script>', '(81) 99999-0000 ramal 2', 'tel: 81999990000']) {
+    // Quebra de linha, tabulação e espaços Unicode (não separável, ideográfico, de largura
+    // zero) também são recusados: só o espaço comum separa os números.
+    const controles = ['81 9999\n0000', '\t81\t9999\t0000\t', '81\r99999-0000', '81\u00a099999-0000', '81\u300099999-0000', '81\u200b99999-0000', '81\v99999\f0000'];
+    for (const value of ['liga pra mim 12345678 <script>', '(81) 99999-0000 ramal 2', 'tel: 81999990000', ...controles]) {
         const res = await asStudent(ANA, request(app).post('/api/student/profile')).send({ phone: value });
         assert.equal(res.status, 400, value);
         assert.equal(res.body.field, 'phone');

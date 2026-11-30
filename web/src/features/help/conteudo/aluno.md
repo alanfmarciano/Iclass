@@ -182,7 +182,7 @@ No **Início**, toque no cartão **Frequência** para abrir a página com as sua
 - cada disciplina com as presenças, as faltas e, quando a escola cadastrou as aulas previstas, quantas faltas você ainda pode ter;
 - os dias com falta do último ano, com a aula e a disciplina. Falta **abonada** (atestado aceito pela escola) não conta; falta justificada sem abono continua contando.
 
-Quando a escola usa a presença automática, entrar no IClass depois do começo de uma aula marca falta nela até o professor fazer a chamada. Esses dias aparecem com **Pelo seu acesso**: o professor ainda confere na chamada e pode corrigir.
+Quando a escola usa a presença automática, entrar no IClass depois do começo de uma aula marca falta nela até o professor fazer a chamada. Esses dias aparecem com **Pelo seu acesso**: não tiveram chamada do professor. Se a falta estiver errada, fale com ele: o professor pode corrigir na chamada.
 
 Achou uma falta errada? Fale com o professor da disciplina ou com a secretaria: só eles corrigem a chamada.
 

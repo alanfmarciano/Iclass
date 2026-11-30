@@ -85,7 +85,7 @@ export function boletimAlunoDocument({ resumo, frequencia, aluno = {}, curso = '
         titulo: 'Situação por disciplina',
         tabela: {
           colunas: ['Disciplina', 'Média final', 'Situação', ...(withMencao ? ['Menção'] : [])],
-          alinhar: ['', 'direita', ''],
+          alinhar: ['', 'direita', '', ...(withMencao ? [''] : [])],
           linhas: porDisciplina.map((item) => [item.nome, gradeCell(item.mediaFinal, criterio), item.situacaoRotulo || '—', ...(withMencao ? [fmtMencao(item.mencao, '—')] : [])]),
         },
       })
@@ -129,7 +129,7 @@ export function boletimAlunoDocument({ resumo, frequencia, aluno = {}, curso = '
       ['Frequência geral', pct(attendance.frequencia)],
       ['Faltas (aulas)', count(attendance.faltasTotal ?? 0)],
       ...(attendance.justificadas ? [['Faltas abonadas (não contam)', count(attendance.justificadas)]] : []),
-      ...(attendance.faltasAutomaticas ? [['Faltas pela hora do acesso (o professor ainda confere na chamada)', count(attendance.faltasAutomaticas)]] : []),
+      ...(attendance.faltasAutomaticas ? [['Faltas pela hora do acesso (dias sem chamada do professor)', count(attendance.faltasAutomaticas)]] : []),
       ...(attendance.aulasPrevistas !== null && attendance.aulasPrevistas !== undefined ? [['Aulas previstas no período', count(attendance.aulasPrevistas)]] : []),
       ...(attendance.limiteOrigem === 'criterios' && attendance.limite !== null && attendance.limite !== undefined ? [['Frequência mínima', `${attendance.limite}%`]] : []),
       ...(attendance.faltasPermitidasRestantes !== null && attendance.faltasPermitidasRestantes !== undefined ? [['Faltas que ainda pode ter', count(attendance.faltasPermitidasRestantes)]] : []),
@@ -139,7 +139,7 @@ export function boletimAlunoDocument({ resumo, frequencia, aluno = {}, curso = '
     titulo: 'Frequência por disciplina',
     tabela: {
       colunas: ['Disciplina', ...(withPlanned ? ['Aulas previstas'] : []), 'Presenças', 'Faltas', 'Frequência', ...(withRemaining ? ['Faltas que ainda pode ter'] : [])],
-      alinhar: ['', ...(withPlanned ? ['direita'] : []), 'direita', 'direita', 'direita', 'direita'],
+      alinhar: ['', ...(withPlanned ? ['direita'] : []), 'direita', 'direita', 'direita', ...(withRemaining ? ['direita'] : [])],
       linhas: disciplinas.map((d) => [
         d.nome,
         ...(withPlanned ? [count(d.aulasPrevistas)] : []),

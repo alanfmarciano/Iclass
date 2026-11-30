@@ -34,8 +34,18 @@ export function remainingText(value) {
 }
 
 // Dia marcado só pela presença automática (a hora em que entrou no IClass): conta como no
-// boletim, mas ainda não é a chamada do professor.
-export const AUTOMATIC_NOTE = 'Marcada pela hora em que você entrou no IClass. O professor ainda confere na chamada e pode corrigir.'
+// boletim, mas não é a chamada do professor. O texto não promete que a chamada ainda vem
+// (o dia pode ser de semanas atrás e o professor nunca ter feito a chamada).
+export const AUTOMATIC_NOTE = 'Marcada pela hora em que você entrou no IClass, sem chamada do professor nesse dia. Se estiver errada, fale com o professor: ele pode corrigir na chamada.'
+
+// Selos da página com 14 px (Badge size 'sm'), o mínimo do desenho no celular; o padrão é 12 px.
+const BADGE_SIZE = 'sm'
+
+// "3 faltas foram marcadas pela hora do seu acesso, em dias sem chamada do professor."
+export function automaticSummary(n) {
+  if (!n || n <= 0) return ''
+  return `${n === 1 ? '1 falta foi marcada' : `${n} faltas foram marcadas`} pela hora do seu acesso, em ${n === 1 ? 'dia' : 'dias'} sem chamada do professor.`
+}
 
 function statusText(aula) {
   if (aula.status === 'justificada') return aula.contaComoFalta ? 'justificada (conta como falta)' : 'abonada'
@@ -99,14 +109,14 @@ export default function FrequenciaPage() {
                     <p className={`text-3xl font-semibold tabular-nums ${data.abaixoDoLimite ? 'text-danger' : 'text-text'}`}>{pct(data.frequencia)}</p>
                   </div>
                 </div>
-                {limite !== null && <Badge tone={data.abaixoDoLimite ? 'danger' : 'success'}>{data.abaixoDoLimite ? `Abaixo do mínimo de ${limite}%` : `Mínimo: ${limite}%`}</Badge>}
+                {limite !== null && <Badge size={BADGE_SIZE} tone={data.abaixoDoLimite ? 'danger' : 'success'}>{data.abaixoDoLimite ? `Abaixo do mínimo de ${limite}%` : `Mínimo: ${limite}%`}</Badge>}
               </div>
               <div className="mt-4"><Bar value={data.frequencia} limite={limite} /></div>
               <p className="mt-3 text-sm text-muted">
                 {data.aulas ? `${plural(data.presencas || 0, 'presença', 'presenças')} e ${plural(data.faltasTotal || 0, 'falta', 'faltas')} em ${plural(data.aulas, 'aula', 'aulas')} lançadas.` : 'Nenhuma aula lançada ainda.'}
                 {data.justificadas ? ` ${plural(data.justificadas, 'falta abonada não conta', 'faltas abonadas não contam')}.` : ''}
               </p>
-              {data.faltasAutomaticas > 0 && <p className="mt-1 text-sm text-muted">{data.faltasAutomaticas === 1 ? '1 falta foi marcada' : `${data.faltasAutomaticas} faltas foram marcadas`} pela hora do seu acesso e ainda {data.faltasAutomaticas === 1 ? 'espera' : 'esperam'} a chamada do professor.</p>}
+              {data.faltasAutomaticas > 0 && <p className="mt-1 text-sm text-muted">{automaticSummary(data.faltasAutomaticas)}</p>}
               {remaining && <p className="mt-1 text-sm font-medium text-text">{remaining} no período letivo.</p>}
               {limite !== null && data.limiteOrigem === 'turma' && <p className="mt-1 text-sm text-muted">O mínimo de {limite}% é o aviso da sua turma. A escola confirma o que vale para aprovação.</p>}
             </CardBody>
@@ -131,8 +141,8 @@ export default function FrequenciaPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong className="text-[15px] capitalize text-text">{dayLabel(dia.date)}</strong>
                         <span className="flex flex-wrap gap-1.5">
-                          {dia.automatica && <Badge tone="info">Pelo seu acesso</Badge>}
-                          {dia.justificativa && <Badge tone={dia.justificativa.abonado ? 'success' : 'warning'}>{dia.justificativa.tipoRotulo}{dia.justificativa.abonado ? ' · abonada' : ''}</Badge>}
+                          {dia.automatica && <Badge size={BADGE_SIZE} tone="info">Pelo seu acesso</Badge>}
+                          {dia.justificativa && <Badge size={BADGE_SIZE} tone={dia.justificativa.abonado ? 'success' : 'warning'}>{dia.justificativa.tipoRotulo}{dia.justificativa.abonado ? ' · abonada' : ''}</Badge>}
                         </span>
                       </div>
                       {dia.automatica && <p className="mt-1 text-sm text-muted">{AUTOMATIC_NOTE}</p>}

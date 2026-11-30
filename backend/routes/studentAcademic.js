@@ -156,8 +156,10 @@ const isPlainObject = value => !!value && typeof value === 'object' && !Array.is
 // O aluno digita só o número: dígitos e a pontuação de telefone (espaço, parênteses, hífen,
 // ponto, barra e o + do código do país). isValidPhone conta só os dígitos (é a regra do
 // painel, que aceita o que já está gravado); aqui o texto livre ('liga pra mim 1234-5678')
-// não entra no cadastro. Vazio continua valendo (apagar o telefone).
-const PHONE_CHARS = /^[0-9\s()+\-./]*$/;
+// não entra no cadastro. Vazio continua valendo (apagar o telefone). O espaço é só o
+// espaço comum: quebra de linha, tabulação e outros espaços (\s pegaria todos) não entram
+// no cadastro nem na auditoria.
+const PHONE_CHARS = /^[0-9 ()+\-./]*$/;
 const isStudentPhone = value => PHONE_CHARS.test(String(value || '')) && isValidPhone(value);
 
 router.post('/api/student/profile', validateStudentSession, PROFILE_SCHEMA, async (req, res) => {
