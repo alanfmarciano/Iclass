@@ -4127,17 +4127,22 @@ router.use(createAdminAuditRouter());
 router.use(createAdminPrivacyRouter());
 router.use(createAdminStudentRecordsRouter());
 router.use(createAdminCoursesRouter());
-// Rotas novas da fase 3 (ordem_no_createApp do plano), depois do router de cursos:
-// calendário acadêmico (P2), correção do professor (P3-S4a), banco de questões (P3-S9a),
-// tarefas com envio de arquivo (P1-b e P1-d), diário de classe (P4-S7), pacote de curso
-// (P4-S14), grupos de alunos (P5-S4), pré-visualização como aluno (P5-S6a) e conversas
-// com os alunos (P5-S7a).
+// Rotas novas da fase 3 (ordem_no_createApp do plano), depois do router de cursos, nesta
+// ordem: calendário acadêmico (P2), correção do professor (P3-S4a), banco de questões
+// (P3-S9a), tarefas com envio de arquivo (P1-b e P1-d), diário de classe (P4-S7),
+// relatórios (P4-S9, entra com a fase3-b na J3 parte 2, aqui), certificados (P4-S11),
+// importar alunos (P4-S6) e notas (P4-S15), pacote de curso (P4-S14), grupos de alunos
+// (P5-S4), pré-visualização como aluno (P5-S6a) e conversas com os alunos (P5-S7a).
+// test/backend/admin-router-order.test.js confere a ordem e que nenhum caminho dos
+// routers novos é engolido por uma rota declarada antes.
 router.use(createAdminAcademicRouter());
 router.use(createAdminCorrectionsRouter());
 router.use(createAdminQuestionBankRouter());
 router.use(createAdminAssignmentsRouter());
 // Diário de classe (P4-S7): conteúdo de cada aula do dia, na Chamada.
 router.use(createAdminDiaryRouter());
+// Certificados (B16 / P4-S11): lista da turma, emitir, lote, cancelar e documento.
+router.use(certificateRoutes.createAdminCertificatesRouter());
 // Importar alunos por planilha (C20 / P4-S6): modelo, simular e confirmar.
 router.use(createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestError }));
 // Importar notas de uma avaliação por planilha (C21 / P4-S15): lista da turma, simular e
@@ -4150,8 +4155,6 @@ router.use(createAdminGradeImportRouter({
 // Pacote de curso (P4-S14): exportar e importar entre instalações.
 router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
 router.use(createAdminGroupsRouter());
-// Certificados (B16 / P4-S11): lista da turma, emitir, lote, cancelar e documento.
-router.use(certificateRoutes.createAdminCertificatesRouter());
 router.use(createAdminPreviewRouter());
 router.use(createAdminMessagesRouter());
 
