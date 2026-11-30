@@ -14,10 +14,12 @@
 //   painel (ficha do aluno);
 // - GuardianClassDialog: os alunos que faltaram no dia, cada um com o painel (Chamada);
 // - ChamadaGuardianBand: a faixa da Chamada concluída ("Neste dia faltaram N alunos");
-// - GuardianContactsHistory: o histórico de contatos do aluno na turma (ficha).
+// - GuardianContactsHistory: o histórico de contatos do aluno na turma (ficha), com
+//   "Corrigir" em cada contato (D4: registro novo que aponta o anterior em 'corrige').
 // O comunicado impresso em lote e o "Marcar como entregues" são do B20.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, Copy, Mail, MessageCircle, Phone, Printer, RotateCcw, UserCheck, Users } from 'lucide-react'
+import { Link, useInRouterContext } from 'react-router-dom'
+import { AlertTriangle, Check, Copy, Mail, MessageCircle, Pencil, Phone, Printer, RotateCcw, UserCheck, Users } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Modal } from '../../components/ui/Modal'
@@ -26,6 +28,9 @@ import { Textarea } from '../../components/ui/Textarea'
 import { useCopyText } from '../../components/ui/ManualCopyModal'
 import { api } from '../../lib/api'
 import { html, printDocument, schoolFromBranding } from '../../lib/printDocument'
+import { ADMIN_PERMISSIONS, canWriteAdminPermission } from '../../lib/adminPermissions'
+import { studentRouteKey } from '../../lib/studentProfile'
+import { useAuth } from '../../context/AuthProvider'
 import { useToast } from '../../context/ToastProvider'
 
 export const REASONS = [
@@ -33,6 +38,8 @@ export const REASONS = [
   { key: 'boletim', label: 'Acompanhamento (frequência e notas)' },
   { key: 'reuniao', label: 'Reunião de pais e responsáveis' },
 ]
+// Motivos de um registro (a correção pode trocar para "Outro assunto").
+const CONTACT_REASONS = [...REASONS, { key: 'outro', label: 'Outro assunto' }]
 export const CHANNELS = [
   { key: 'whatsapp', label: 'WhatsApp' },
   { key: 'telefone', label: 'Telefone' },
@@ -53,10 +60,29 @@ const fmtDateTime = (ms) => (ms ? new Date(ms).toLocaleString('pt-BR', { day: '2
 const periodText = (periodo) => (!periodo ? '' : periodo.de === periodo.ate ? brDate(periodo.de) : `${brDate(periodo.de)} a ${brDate(periodo.ate)}`)
 const list = (value) => (Array.isArray(value) ? value : [])
 
-// 'AAAA-MM-DD' de hoje no aparelho e de n dias atrás (o período padrão da ficha).
+// 'AAAA-MM-DD' de hoje no aparelho e de n dias atrás (só o plano B, quando o servidor não
+// diz o dia de hoje no fuso da escola).
 export function isoDay(offsetDays = 0, base = new Date()) {
   const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offsetDays)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+// 'AAAA-MM-DD' somado de n dias, sem passar pelo fuso do aparelho.
+export function shiftIsoDay(ymd, offsetDays) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || '')
+  if (!m) return ''
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + offsetDays))
+  return d.toISOString().slice(0, 10)
+}
+
+// Hoje no fuso da escola (GET /api/settings/public, o mesmo da Chamada); sem resposta, o
+// dia do aparelho.
+export async function schoolToday() {
+  try {
+    const res = await api.get('/api/settings/public', { auth: false })
+    if (res && /^\d{4}-\d{2}-\d{2}$/.test(res.today || '')) return res.today
+  } catch { /* plano B abaixo */ }
+  return isoDay(0)
 }
 
 // Links com o texto como está no campo (o professor pode ter editado): o servidor manda
@@ -106,6 +132,21 @@ export function guardianNotePrintOptions(notice, text) {
   }
 }
 
+// "Completar o cadastro": a tela de alteração do aluno (Diretório), para quem pode
+// alterar cadastro. Fora do roteador (teste isolado), um link comum.
+function CompleteRecordLink({ notice }) {
+  const auth = useAuth()?.auth
+  const inRouter = useInRouterContext()
+  if (!auth || !canWriteAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_EDIT)) return null
+  const key = studentRouteKey({ id: notice?.aluno?.studentId, email: notice?.aluno?.email })
+  if (!key) return null
+  const to = `/diretorio/${key}`
+  const className = 'font-semibold text-primary underline underline-offset-2'
+  return inRouter
+    ? <Link to={to} className={className}>Completar o cadastro</Link>
+    : <a href={to} className={className}>Completar o cadastro</a>
+}
+
 // Avisos sobre o aluno e o contato (faixa acima da mensagem).
 function NoticeWarnings({ notice }) {
   const avisos = list(notice?.avisos)
@@ -113,7 +154,7 @@ function NoticeWarnings({ notice }) {
   if (avisos.includes('maior_de_idade')) {
     items.push({ key: 'maior', tone: 'warning', text: `Aluno maior de idade${notice?.aluno?.idade ? ` (${notice.aluno.idade} anos)` : ''}. Fale com o responsável só se o aluno autorizar.` })
   }
-  if (avisos.includes('sem_contato')) items.push({ key: 'contato', tone: 'warning', text: 'O cadastro não tem telefone nem e-mail válido do responsável. Use o bilhete impresso ou atualize o cadastro.' })
+  if (avisos.includes('sem_contato')) items.push({ key: 'contato', tone: 'warning', text: 'O cadastro não tem telefone nem e-mail válido do responsável. Use o bilhete impresso ou atualize o cadastro.', extra: <CompleteRecordLink notice={notice} /> })
   if (avisos.includes('sem_data_nascimento')) items.push({ key: 'nascimento', tone: 'info', text: 'Sem data de nascimento no cadastro: o aviso trata o aluno como menor de idade.' })
   if (avisos.includes('cadastro_encerrado')) items.push({ key: 'encerrado', tone: 'info', text: `Cadastro encerrado (${notice?.aluno?.situacao || 'inativo'}).` })
   if (avisos.includes('notas_ocultas')) items.push({ key: 'notas', tone: 'info', text: 'Sua conta não lê notas: a mensagem vai só com a frequência.' })
@@ -123,25 +164,126 @@ function NoticeWarnings({ notice }) {
       {items.map((item) => (
         <div key={item.key} role="status" className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm text-text ${item.tone === 'warning' ? 'border-warning/40 bg-warning-soft' : 'border-info/40 bg-info-soft'}`}>
           <AlertTriangle size={15} className={`mt-0.5 shrink-0 ${item.tone === 'warning' ? 'text-warning' : 'text-info'}`} aria-hidden="true" />
-          <span>{item.text}</span>
+          <span>{item.text}{item.extra ? <> {item.extra}</> : null}</span>
         </div>
       ))}
     </div>
   )
 }
 
-function ContactLine({ contato }) {
+// Um contato do histórico. corrected: o contato que este corrige (quando está na lista);
+// correction: { courseId, studentClass, email, onRecorded } liga o "Corrigir" (sem ele, ou
+// com readOnly, só leitura).
+function ContactLine({ contato, corrected = null, correction = null, readOnly = false }) {
+  const [fixing, setFixing] = useState(false)
+  const canFix = !!correction && !readOnly && !!contato.id
   return (
     <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-2 text-sm">
-      <span className="text-text">
+      <span className="min-w-0 text-text">
         {contato.canalTexto || contato.canal} · {contato.motivoTexto || contato.motivo}
         {contato.periodo?.de ? <span className="text-muted"> · {periodText(contato.periodo)}</span> : null}
-        {contato.corrige ? <span className="text-muted"> · corrige um registro anterior</span> : null}
+        {contato.corrige ? <span className="text-muted"> · {corrected ? `corrige o registro de ${fmtDateTime(corrected.registradoEm)}` : 'corrige um registro anterior'}</span> : null}
         {contato.lote ? <span className="text-muted"> · comunicado da turma</span> : null}
       </span>
-      <span className="text-xs text-subtle">{fmtDateTime(contato.registradoEm)}{contato.registradoPorNome ? ` · ${contato.registradoPorNome}` : ''}</span>
+      <span className="flex items-center gap-2 text-xs text-subtle">
+        {fmtDateTime(contato.registradoEm)}{contato.registradoPorNome ? ` · ${contato.registradoPorNome}` : ''}
+        {canFix && !fixing && (
+          <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setFixing(true)} aria-label={`Corrigir o registro de ${fmtDateTime(contato.registradoEm)}`}>Corrigir</Button>
+        )}
+      </span>
       {contato.observacao ? <span className="basis-full text-xs text-muted break-words">{contato.observacao}</span> : null}
+      {canFix && fixing && (
+        <div className="basis-full pt-2">
+          <ContactCorrectionForm contato={contato} {...correction} onDone={(novo) => { setFixing(false); correction.onRecorded?.(novo) }} onCancel={() => setFixing(false)} />
+        </div>
+      )}
     </li>
+  )
+}
+
+// Corrigir um registro (D4): o contato não se edita nem se apaga; a correção é um contato
+// novo com 'corrige' apontando o anterior, no mesmo período, com o canal e o motivo certos
+// e a observação do que estava errado.
+export function ContactCorrectionForm({ contato, courseId, studentClass, email, onDone, onCancel }) {
+  const toast = useToast()
+  const [form, setForm] = useState(() => ({
+    canal: contato?.canal || 'outro',
+    motivo: CONTACT_REASONS.some((item) => item.key === contato?.motivo) ? contato.motivo : 'outro',
+    observacao: '',
+    autorizado: false,
+  }))
+  const [askConsent, setAskConsent] = useState(!!contato?.autorizadoPeloAluno)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save() {
+    if (saving) return
+    if (!form.observacao.trim()) { setError('Escreva o que estava errado no registro.'); return }
+    if (askConsent && !form.autorizado) { setError('Marque que o aluno autorizou o contato.'); return }
+    setSaving(true)
+    setError('')
+    try {
+      const res = await api.post('/api/admin/guardian-contacts', {
+        courseId,
+        studentClass,
+        email,
+        motivo: form.motivo,
+        canal: form.canal,
+        ...(contato?.periodo?.de ? { de: contato.periodo.de, ate: contato.periodo.ate || contato.periodo.de } : {}),
+        observacao: form.observacao,
+        corrige: contato.id,
+        ...(askConsent && form.autorizado ? { autorizadoPeloAluno: true } : {}),
+      })
+      toast.success('Correção registrada')
+      onDone?.(res?.contato || null)
+    } catch (e) {
+      // Aluno que fez 18 anos depois do registro: o servidor pede a marca.
+      if (e?.data?.code === 'consent_required') setAskConsent(true)
+      setError(e.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-surface-2 p-3">
+      <p className="text-sm font-medium text-text">Corrigir o registro de {fmtDateTime(contato?.registradoEm)}</p>
+      <p className="text-xs text-muted">O registro de antes fica no histórico; a correção entra como um registro novo que aponta para ele.</p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Select label="Como avisou (correção)" value={form.canal} onChange={(e) => setForm((cur) => ({ ...cur, canal: e.target.value }))}>
+          {CHANNELS.map((channel) => <option key={channel.key} value={channel.key}>{channel.label}</option>)}
+        </Select>
+        <Select label="Motivo (correção)" value={form.motivo} onChange={(e) => setForm((cur) => ({ ...cur, motivo: e.target.value }))}>
+          {CONTACT_REASONS.map((reason) => <option key={reason.key} value={reason.key}>{reason.label}</option>)}
+        </Select>
+      </div>
+      <Textarea label="O que estava errado" value={form.observacao} maxLength={OBSERVATION_MAX} counterFrom={400}
+        onChange={(e) => setForm((cur) => ({ ...cur, observacao: e.target.value }))} rows={2} className="min-h-[64px]"
+        placeholder="Ex.: foi por telefone, não por WhatsApp." />
+      {askConsent && (
+        <label className="flex items-start gap-2 text-sm text-text">
+          <input type="checkbox" className="mt-0.5" checked={form.autorizado} onChange={(e) => setForm((cur) => ({ ...cur, autorizado: e.target.checked }))} />
+          <span>{CONSENT_LABEL}</span>
+        </label>
+      )}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="secondary" onClick={onCancel}>Cancelar</Button>
+        <Button size="sm" loading={saving} onClick={save}>Registrar correção</Button>
+      </div>
+    </div>
+  )
+}
+
+// Lista de contatos (mais novo primeiro, como o servidor manda) com o "Corrigir".
+function ContactList({ rows, correction = null, readOnly = false }) {
+  const byId = new Map(list(rows).filter((row) => row?.id).map((row) => [row.id, row]))
+  return (
+    <ul className="divide-y divide-border">
+      {list(rows).map((contato) => (
+        <ContactLine key={contato.id} contato={contato} corrected={contato.corrige ? byId.get(contato.corrige) || null : null} correction={correction} readOnly={readOnly} />
+      ))}
+    </ul>
   )
 }
 
@@ -283,7 +425,8 @@ export function GuardianNoticePanel({ notice, readOnly = false, onRecorded }) {
       {list(notice.ultimosContatos).length > 0 && (
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-subtle">Últimos contatos nesta turma</p>
-          <ul className="divide-y divide-border">{notice.ultimosContatos.map((contato) => <ContactLine key={contato.id} contato={contato} />)}</ul>
+          <ContactList rows={notice.ultimosContatos} readOnly={readOnly}
+            correction={{ courseId: notice.turma?.courseId, studentClass: notice.turma?.studentClass, email: notice.aluno?.email, onRecorded }} />
         </div>
       )}
       {manualCopy}
@@ -309,8 +452,10 @@ function noticeQuery({ courseId, studentClass, email, motivo, de, ate, reuniao }
 export function GuardianNoticeDialog({ open, onClose, email, studentName = '', classes = [], defaultClass = null, readOnly = false, onRecorded }) {
   const [klass, setKlass] = useState(null)
   const [motivo, setMotivo] = useState('faltas')
-  const [de, setDe] = useState(() => isoDay(-30))
-  const [ate, setAte] = useState(() => isoDay(0))
+  // Período padrão: os últimos 30 dias até hoje no fuso da escola (o servidor diz o dia);
+  // o aviso só é pedido depois de saber o dia.
+  const [de, setDe] = useState('')
+  const [ate, setAte] = useState('')
   const [reuniao, setReuniao] = useState({ data: '', hora: '', local: '' })
   const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -320,10 +465,21 @@ export function GuardianNoticeDialog({ open, onClose, email, studentName = '', c
     const first = defaultClass || classes[0] || null
     setKlass(first ? `${first.courseId}::${first.studentClass}` : '')
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!open || (de && ate)) return undefined
+    let alive = true
+    schoolToday().then((today) => {
+      if (!alive) return
+      setAte((cur) => cur || today)
+      setDe((cur) => cur || shiftIsoDay(today, -30))
+    })
+    return () => { alive = false }
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = useMemo(() => classes.find((item) => `${item.courseId}::${item.studentClass}` === klass) || null, [classes, klass])
 
   const load = useCallback(async () => {
     if (!open || !chosen || !email) return
+    if (motivo !== 'reuniao' && (!de || !ate)) return
     setLoading(true)
     setError('')
     try {
@@ -430,13 +586,14 @@ export function GuardianClassDialog({ open, onClose, courseId, studentClass, dat
           return (
             <li key={email} className="py-3">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 flex-1">
+                {/* No celular o nome fica numa linha só dele; etiquetas e botão vão abaixo. */}
+                <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
                   <p className="text-sm font-medium text-text break-words">{item.aluno?.nomeExibido}</p>
                   <p className="text-xs text-muted">Faltou {absenceSummary(item)} · {item.responsavel?.temContato ? guardianLine(item.responsavel) : 'sem contato do responsável'}</p>
                 </div>
                 {item.aluno?.maiorDeIdade && <Badge tone="warning">maior de idade</Badge>}
                 {item.ultimoContatoNoPeriodo && <Badge tone="success"><UserCheck size={12} aria-hidden="true" /> avisado</Badge>}
-                <Button size="sm" variant={expanded ? 'ghost' : 'secondary'} onClick={() => setOpenEmail(expanded ? '' : email)}
+                <Button size="sm" className="ml-auto sm:ml-0" variant={expanded ? 'ghost' : 'secondary'} onClick={() => setOpenEmail(expanded ? '' : email)}
                   aria-expanded={expanded}>{expanded ? 'Fechar' : 'Ver mensagem'}</Button>
               </div>
               {expanded && (
@@ -454,7 +611,9 @@ export function GuardianClassDialog({ open, onClose, courseId, studentClass, dat
 
 // Faixa da Chamada depois de concluir: quantos faltaram no dia e quantos são menores.
 // Some sem falta, sem resposta (teste com api.get vazio) ou com erro.
-export function ChamadaGuardianBand({ courseId, studentClass, date, refreshKey, readOnly = false }) {
+// onNotified(mapa e-mail -> ultimoContatoNoPeriodo) leva à lista da Chamada quem já teve
+// o responsável avisado das faltas deste dia (etiqueta "avisado" ao lado do nome).
+export function ChamadaGuardianBand({ courseId, studentClass, date, refreshKey, readOnly = false, onNotified }) {
   const [data, setData] = useState(null)
   const [open, setOpen] = useState(false)
   const reload = useCallback(() => {
@@ -466,6 +625,12 @@ export function ChamadaGuardianBand({ courseId, studentClass, date, refreshKey, 
     return () => { alive = false }
   }, [courseId, studentClass, date])
   useEffect(() => reload(), [reload, refreshKey])
+  useEffect(() => {
+    if (!onNotified) return
+    const map = {}
+    list(data?.avisos).forEach((item) => { if (item?.aluno?.email && item.ultimoContatoNoPeriodo) map[item.aluno.email] = item.ultimoContatoNoPeriodo })
+    onNotified(map)
+  }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
   const avisos = list(data?.avisos)
   if (!avisos.length) return null
   const menores = avisos.filter((item) => !item.aluno?.maiorDeIdade).length
@@ -481,15 +646,17 @@ export function ChamadaGuardianBand({ courseId, studentClass, date, refreshKey, 
         </p>
         <Button size="sm" className="w-full sm:w-auto" icon={MessageCircle} onClick={() => setOpen(true)}>Avisar responsáveis</Button>
       </div>
-      <GuardianClassDialog open={open} onClose={() => { setOpen(false); reload() }} courseId={courseId} studentClass={studentClass} date={date} readOnly={readOnly} data={data} />
+      <GuardianClassDialog open={open} onClose={() => { setOpen(false); reload() }} courseId={courseId} studentClass={studentClass} date={date} readOnly={readOnly} data={data} onChanged={reload} />
     </>
   )
 }
 
-// Histórico de contatos do aluno numa turma (ficha do aluno).
-export function GuardianContactsHistory({ courseId, studentClass, email, refreshKey }) {
+// Histórico de contatos do aluno numa turma (ficha do aluno), do mais novo para o mais
+// antigo, com "Corrigir" em cada um (fora da conta só de consulta).
+export function GuardianContactsHistory({ courseId, studentClass, email, refreshKey, readOnly = false, onRecorded }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
+  const [version, setVersion] = useState(0)
   useEffect(() => {
     if (!courseId || !studentClass || !email) { setRows([]); return undefined }
     let alive = true
@@ -499,9 +666,13 @@ export function GuardianContactsHistory({ courseId, studentClass, email, refresh
       .then((res) => { if (alive) setRows(list(res?.contatos)) })
       .catch((e) => { if (alive) { setRows([]); setError(e.message) } })
     return () => { alive = false }
-  }, [courseId, studentClass, email, refreshKey])
+  }, [courseId, studentClass, email, refreshKey, version])
   if (error) return <p role="alert" className="text-sm text-danger">{error}</p>
   if (!rows) return <p className="text-sm text-muted">Carregando…</p>
   if (!rows.length) return <p className="text-sm text-muted">Nenhum contato com o responsável registrado nesta turma.</p>
-  return <ul className="divide-y divide-border">{[...rows].reverse().map((contato) => <ContactLine key={contato.id} contato={contato} />)}</ul>
+  const newestFirst = [...rows].sort((a, b) => (b.registradoEm || 0) - (a.registradoEm || 0))
+  return (
+    <ContactList rows={newestFirst} readOnly={readOnly}
+      correction={{ courseId, studentClass, email, onRecorded: (novo) => { setVersion((v) => v + 1); onRecorded?.(novo) } }} />
+  )
 }

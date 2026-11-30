@@ -317,11 +317,11 @@ O IClass monta a mensagem para o responsável do aluno, mas **não manda nada so
 - **Abrir no WhatsApp** ou **Abrir no e-mail**: abre o aplicativo do seu aparelho já com a mensagem e o contato do cadastro. Esses botões só aparecem quando a escola deixa (em **Sistema**, cartão **Comunicação com o responsável**) e quando o cadastro tem o telefone com DDD ou o e-mail do responsável. **Ligar** abre o telefone.
 - **Imprimir bilhete**: uma folha com o cabeçalho da escola, a mensagem e um canhoto para o responsável assinar e devolver.
 
-**Marcar como avisado.** Depois de mandar, toque em **Marcar como avisado**, escolha como avisou (WhatsApp, telefone, e-mail, bilhete, pessoalmente) e, se quiser, escreva uma observação. O contato fica no **Histórico de contatos** da ficha e a Chamada mostra o aluno como "avisado". O registro não se apaga: se errou, registre outro contato com a observação certa.
+**Marcar como avisado.** Depois de mandar, toque em **Marcar como avisado**, escolha como avisou (WhatsApp, telefone, e-mail, bilhete, pessoalmente) e, se quiser, escreva uma observação. O contato fica no **Histórico de contatos** da ficha e a Chamada mostra "avisado" ao lado do aluno (só o contato sobre as faltas daquele dia; um aviso de acompanhamento ou de reunião não conta). O registro não se apaga: se errou, toque em **Corrigir** no contato do histórico, escolha o canal e o motivo certos e escreva o que estava errado. A correção entra como um registro novo, "corrige o registro de <data>", e o de antes continua no histórico.
 
 **Aluno maior de idade.** A tela avisa "Aluno maior de idade". Fale com o responsável só se o aluno autorizar, e marque **O aluno autorizou o contato com o responsável** ao registrar. Sem data de nascimento no cadastro, o aviso trata o aluno como menor.
 
-**Sem contato do responsável.** Se o cadastro não tem telefone nem e-mail do responsável, a tela avisa: use o bilhete impresso ou atualize o cadastro.
+**Sem contato do responsável.** Se o cadastro não tem telefone nem e-mail do responsável, a tela avisa: use o bilhete impresso ou toque em **Completar o cadastro** (aparece para quem pode alterar o cadastro do aluno).
 
 A Coordenação vê os avisos e o histórico, mas não registra contato.
 

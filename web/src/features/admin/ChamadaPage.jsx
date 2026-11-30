@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import {
   ClipboardCheck, Download, Check, X, Clock, LogOut, FileText, Paperclip, Users,
-  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, CalendarOff, BookOpen,
+  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, UserCheck, CalendarOff, BookOpen,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
@@ -158,6 +158,10 @@ export default function ChamadaPage() {
   // sessão do diário da data nova em cima da chamada da data velha.
   const [loadedKey, setLoadedKey] = useState(null)
   const viewKey = `${activeCourseId || ''}::${className || ''}::${date || ''}`
+  // Quem faltou e já teve o responsável avisado das faltas deste dia (B19 / P5-S8, D4):
+  // vem da faixa da Chamada concluída, marcado com a turma e o dia de onde veio.
+  const [guardianNotified, setGuardianNotified] = useState({ key: '', byEmail: {} })
+  const notifiedNow = guardianNotified.key === viewKey ? guardianNotified.byEmail : {}
   // Exportar a presença (FUN-09): o período (padrão: o mês da data escolhida) e o curso.
   const [exportRange, setExportRange] = useState(null)
   // Diário de classe do mês (B12, FUN-09): o mês (padrão: o da data escolhida) e a
@@ -462,7 +466,8 @@ export default function ChamadaPage() {
               {/* Chamada concluída com falta (B19 / P5-S8, FUN-11): quantos faltaram e o
                   atalho para avisar os responsáveis. Some sem falta no dia. */}
               {loadedKey === viewKey && roster.some((s) => s.concluida) && (
-                <ChamadaGuardianBand courseId={activeCourseId} studentClass={className} date={date} refreshKey={roster} readOnly={readOnly} />
+                <ChamadaGuardianBand courseId={activeCourseId} studentClass={className} date={date} refreshKey={roster} readOnly={readOnly}
+                  onNotified={(byEmail) => setGuardianNotified({ key: viewKey, byEmail })} />
               )}
               {/* Barra de progresso + autosave */}
               <section className="sticky top-2 z-30 bg-surface-glass backdrop-blur border border-border rounded-xl shadow-sm p-3 flex flex-wrap items-center gap-4">
@@ -563,6 +568,11 @@ export default function ChamadaPage() {
                             {arrMissing(u) && <Tag tone="danger" Icon={AlertTriangle}>falta a hora da chegada</Tag>}
                             {lvMissing(u) && <Tag tone="danger" Icon={AlertTriangle}>falta a hora da saída</Tag>}
                             {jMissing(u) && <Tag tone="danger" Icon={AlertTriangle}>justificativa incompleta</Tag>}
+                            {notifiedNow[s.email] && (
+                              <span title={`Responsável avisado das faltas deste dia${notifiedNow[s.email].canalTexto ? ` por ${notifiedNow[s.email].canalTexto}` : ''}.`}>
+                                <Tag tone="success" Icon={UserCheck}>avisado</Tag>
+                              </span>
+                            )}
                             {u.st === 'j' && u.just?.arquivoNome && <Tag tone="info" Icon={Paperclip}>{u.just.arquivoNome}{u.just.abonado ? ' · abona' : ' · não abona'}</Tag>}
                             {s.origin === 'login' && (
                               <span title="Registro criado pelo acesso do aluno ao sistema. Confira antes de concluir a chamada.">
@@ -788,6 +798,7 @@ export default function ChamadaPage() {
 const TAG_TONE = {
   warning: 'bg-warning-soft text-warning', danger: 'bg-danger-soft text-danger',
   info: 'bg-info-soft text-info', early: 'bg-early-soft text-early',
+  success: 'bg-success-soft text-success',
 }
 function Tag({ tone, Icon, children }) {
   return <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${TAG_TONE[tone]}`}><Icon size={11} />{children}</span>

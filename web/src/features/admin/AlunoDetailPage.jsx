@@ -392,7 +392,7 @@ export default function AlunoDetailPage() {
                             </select>
                           )}
                         </div>
-                        <GuardianContactsHistory courseId={historyTarget.courseId} studentClass={historyTarget.studentClass} email={email} refreshKey={guardianVersion} />
+                        <GuardianContactsHistory courseId={historyTarget.courseId} studentClass={historyTarget.studentClass} email={email} refreshKey={guardianVersion} readOnly={guardianReadOnly} />
                       </div>
                     )}
                   </Card>

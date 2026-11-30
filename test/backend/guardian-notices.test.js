@@ -163,19 +163,20 @@ test('[UC-RESPONSAVEL-001] faltas do dia pelo registro que vale (chamada sobre m
     assert.equal(aviso.resumo.faltasNoPeriodo, 1);
     assert.equal(aviso.resumo.aulasNoPeriodo, 2);
     assert.deepEqual(aviso.resumo.disciplinasComFalta, ['Redes']);
-    // A frequência geral é a do boletim: os registros que valem no dia, contados por
-    // computeAttendanceStats (a justificada abonada fica fora da conta).
+    // A frequência geral é a do boletim até o fim do período: os registros que valem no
+    // dia, contados por computeAttendanceStats (a justificada abonada fica fora da conta).
     const rows = attendanceUtil.dedupeByDate(db.memory.attendance.filter(item => item.studentEmail === ANA));
-    const stats = attendanceUtil.computeAttendanceStats(rows);
+    const stats = attendanceUtil.computeAttendanceStats(rows.filter(item => item.date <= '2026-03-02'));
     assert.equal(aviso.frequencia.geralPct, stats.frequenciaGeral);
     assert.equal(aviso.frequencia.faltas, stats.faltasContam);
-    assert.equal(aviso.frequencia.faltas, 2, '02/03 (Redes) e 04/03 (registro antigo)');
+    assert.equal(aviso.frequencia.faltas, 1, 'só 02/03 (Redes): o resto é depois do período');
+    const allStats = attendanceUtil.computeAttendanceStats(rows);
     assert.equal(aviso.responsavel.nome, 'Maria Souza');
     assert.equal(aviso.responsavel.temContato, true);
     assert.deepEqual(aviso.avisos, []);
     assert.match(aviso.texto, /^Olá, Maria Souza\.\nAqui é Prof\. Ana Paula, da Escola Modelo\./);
     assert.match(aviso.texto, /Ana Souza, da turma 1A, faltou no dia 02\/03\/2026: 1ª aula \(Redes\)\./);
-    assert.match(aviso.texto, new RegExp(`frequência geral está em ${stats.frequenciaGeral}%`));
+    assert.match(aviso.texto, new RegExp(`frequência geral até 02/03/2026 era de ${stats.frequenciaGeral}%`));
     assert.deepEqual(aviso.ultimosContatos, []);
     assert.equal(aviso.ultimoContatoNoPeriodo, null);
 
@@ -183,6 +184,8 @@ test('[UC-RESPONSAVEL-001] faltas do dia pelo registro que vale (chamada sobre m
     const longer = await notice('prof', ANA, '&de=2026-03-01&ate=2026-03-31');
     assert.equal(longer.status, 200);
     assert.deepEqual(longer.body.aviso.faltas.map(item => item.data), ['2026-03-02', '2026-03-04']);
+    assert.equal(longer.body.aviso.frequencia.geralPct, allStats.frequenciaGeral);
+    assert.equal(longer.body.aviso.frequencia.faltas, 2, '02/03 (Redes) e 04/03 (registro antigo)');
     assert.match(longer.body.aviso.texto, /teve 2 faltas no período de 01\/03\/2026 a 31\/03\/2026:\n- 02\/03\/2026: 1ª aula \(Redes\)\n- 04\/03\/2026: 1ª aula/);
 
     // Faltou todas as aulas do dia: "as 2 aulas (Redes e Programação)".
@@ -534,4 +537,69 @@ test('[UC-RESPONSAVEL-004] mesclar e religar o id; backup de antes mantém os co
     assert.equal(read.studentEmail, 'x@y.local');
     assert.deepEqual(read.resumo, { faltasNoPeriodo: 0, aulasNoPeriodo: 0, frequenciaPct: null, disciplinasComFalta: [] });
     assert.equal(JSON.stringify(old), before, 'leitura sem reescrever');
+});
+
+// ---------------------------------------------------------------------------
+// B19 ajuste 1: regressões apontadas na conferência
+// ---------------------------------------------------------------------------
+
+test('[UC-RESPONSAVEL-004] anonimizar tira da observação o telefone e o e-mail do responsável (não só o pedaço do nome)', async () => {
+    db.memory.students.find(item => item.email === ANA).phone = '(11) 95555-4400';
+    const obs = 'A Maria (mãe) atendeu; -Ana disse @Ana_Souza M-001 maria@familia.local (11) 98888-1100; ligar também no 11 97777-0000 ou +55 11 95555-4400 em 30/11/2026';
+    const res = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', observacao: obs });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    db.memory.students.find(item => item.email === ANA).status = 'Transferido';
+    const anonymized = await as('admin', request(app).post('/api/admin/students/anonymize')).send({ email: ANA, confirm: 'ANONIMIZAR', reason: 'Pedido da família' });
+    assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));
+    const row = db.memory.guardianContacts.find(item => item.id === res.body.contato.id);
+    ['Maria', 'maria', 'familia.local', 'Ana', 'Souza', 'M-001', '98888', '1100', '97777', '95555', '4400'].forEach(secret => {
+        assert.equal(row.observacao.includes(secret), false, `${secret} em "${row.observacao}"`);
+    });
+    assert.match(row.observacao, /^A responsável \(mãe\) atendeu; -aluno disse @aluno_aluno responsável \[telefone\]; ligar também no \[telefone\] ou \[telefone\] em 30\/11\/2026$/);
+    assert.equal(notices.scrubPhones('Nota 7,5 em 2 provas no dia 30/11/2026, sala 12'), 'Nota 7,5 em 2 provas no dia 30/11/2026, sala 12', 'número que não é telefone fica');
+});
+
+test('[UC-RESPONSAVEL-003] "avisado" na Chamada só conta contato sobre faltas: boletim ou reunião no mesmo período não marca o aluno', async () => {
+    const boletim = await record({ email: ANA, motivo: 'boletim', canal: 'whatsapp', de: '2026-02-01', ate: '2026-03-02' });
+    assert.equal(boletim.status, 201, JSON.stringify(boletim.body));
+    const reuniao = await record({ email: ANA, motivo: 'reuniao', canal: 'impresso', de: '2026-03-02', ate: '2026-03-02' });
+    assert.equal(reuniao.status, 201, JSON.stringify(reuniao.body));
+    const day = '&de=2026-03-02&ate=2026-03-02&somente=faltosos&maiores=1';
+    let res = await as('prof', request(app).get(`/api/admin/guardian-notices/class?${Q}${day}`));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.avisos.find(item => item.aluno.email === ANA).ultimoContatoNoPeriodo, null);
+    // O aviso de acompanhamento do mesmo período vê o contato do boletim.
+    const report = await notice('prof', ANA, '&motivo=boletim&de=2026-03-01&ate=2026-03-02');
+    assert.equal(report.body.aviso.ultimoContatoNoPeriodo.id, boletim.body.contato.id);
+    const faltas = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', de: '2026-03-02', ate: '2026-03-02' });
+    assert.equal(faltas.status, 201);
+    res = await as('prof', request(app).get(`/api/admin/guardian-notices/class?${Q}${day}`));
+    const ana = res.body.avisos.find(item => item.aluno.email === ANA).ultimoContatoNoPeriodo;
+    assert.equal(ana.id, faltas.body.contato.id);
+    assert.equal(ana.motivo, 'faltas');
+});
+
+test('[UC-RESPONSAVEL-001] assinatura com o artigo do nome da escola; frequência geral só até o fim do período', async () => {
+    assert.equal(notices.schoolWithArticle('Instituto Técnico'), 'do Instituto Técnico');
+    assert.equal(notices.schoolWithArticle('Colégio Estadual'), 'do Colégio Estadual');
+    assert.equal(notices.schoolWithArticle('SENAI Paulista'), 'do SENAI Paulista');
+    assert.equal(notices.schoolWithArticle('Escola Modelo'), 'da Escola Modelo');
+    assert.equal(notices.schoolWithArticle('Etec Centro'), 'da Etec Centro');
+    assert.equal(notices.schoolWithArticle('Ateliê do Saber'), 'da escola Ateliê do Saber');
+    db.memory.schools[0].name = 'Instituto Técnico';
+    db.memory.schools[0].info = { tradeName: 'Instituto Técnico' };
+    const res = await notice('prof', ANA, '&motivo=faltas&de=2026-03-02&ate=2026-03-02');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.match(res.body.aviso.texto, /\nAqui é Prof\. Ana Paula, do Instituto Técnico\.\n/);
+    assert.equal(res.body.aviso.texto.includes('da Instituto'), false);
+
+    // Até 02/03 só há o dia 02/03 (1 falta em 2 aulas): 50%. As aulas de 03 a 05/03 não
+    // entram na frequência de um acompanhamento "até 02/03/2026".
+    const until = await notice('prof', ANA, '&motivo=boletim&de=2026-03-01&ate=2026-03-02');
+    assert.equal(until.status, 200);
+    assert.equal(until.body.aviso.frequencia.totalAulas, 2);
+    assert.equal(until.body.aviso.frequencia.geralPct, 50);
+    assert.match(until.body.aviso.texto, /até 02\/03\/2026:\nFrequência geral: 50% \(1 falta em 2 aulas registradas\)\./);
+    const all = await notice('prof', ANA, '&motivo=boletim&de=2026-03-01&ate=2026-03-31');
+    assert.ok(all.body.aviso.frequencia.totalAulas > 2);
 });

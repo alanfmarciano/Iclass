@@ -543,4 +543,26 @@ describe('Avisar o responsável depois de concluir (B19, FUN-11)', () => {
     expect(await screen.findByText(/Faltou 2 aulas · Mãe da Ana/)).toBeInTheDocument()
     expect(screen.getByText(/Faltou 2 aulas · sem contato do responsável/)).toBeInTheDocument()
   })
+
+  it('[UC-RESPONSAVEL-003] quem já teve o responsável avisado das faltas do dia aparece com "avisado" na lista da Chamada', async () => {
+    const faltou = (email) => aluno(email, { aulas: aulas.map((a) => ({ ...a, status: 'falta', hora: '' })) })
+    const rows = [faltou('ana@x.local'), faltou('bruno@x.local'), aluno('caio@x.local')].map((row) => ({ ...row, salvo: true, concluida: true, origin: 'chamada' }))
+    const avisos = [
+      { aluno: { email: 'ana@x.local', nomeExibido: 'ana' }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: 'Mãe da Ana', temContato: true }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }] }], texto: 'Olá.', links: {}, avisos: [], periodo: { de: '2026-10-19', ate: '2026-10-19' },
+        ultimoContatoNoPeriodo: { id: 'gc_1', canal: 'telefone', canalTexto: 'Telefone', motivo: 'faltas', registradoEm: 1 } },
+      { aluno: { email: 'bruno@x.local', nomeExibido: 'bruno' }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: '', temContato: false }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }] }], texto: 'Olá.', links: {}, avisos: [], periodo: { de: '2026-10-19', ate: '2026-10-19' }, ultimoContatoNoPeriodo: null },
+    ]
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return rosterWith(rows)
+      if (url.startsWith('/api/admin/guardian-notices/class')) return { success: true, avisos }
+      return {}
+    })
+    render(<ChamadaPage />)
+    expect(await screen.findByText(/1 já avisado\./)).toBeInTheDocument()
+    const tags = await screen.findAllByText('avisado')
+    expect(tags).toHaveLength(1)
+    expect(tags[0].closest('[title]').getAttribute('title')).toBe('Responsável avisado das faltas deste dia por Telefone.')
+    const anaRow = tags[0].closest('div.px-3')
+    expect(within(anaRow).getByText('ana')).toBeInTheDocument()
+  })
 })

@@ -241,11 +241,14 @@ function inPeriod(record, de, ate) {
 
 // Faltas e frequência do aluno: records são os do aluno na turma, um por dia (o registro
 // que vale no dia, classAttendanceByEmail). Devolve as faltas do período por dia e aula,
-// as contas do período e a frequência geral (todas as aulas lançadas, como no boletim).
+// as contas do período e a frequência geral até o fim do período (as aulas lançadas até
+// 'ate', a mesma conta do boletim; a mensagem diz "até <ate>", e aula lançada depois não
+// entra).
 function attendanceSummary(records, { de, ate, course }) {
     const names = disciplineNames(course);
     const nameOf = id => (id ? (names.get(String(id)) || String(id)) : '');
-    const rows = list(records).filter(record => !attendanceUtil.isIgnoredNonSchoolRecord(record));
+    const rows = list(records).filter(record => !attendanceUtil.isIgnoredNonSchoolRecord(record)
+        && !(YMD.test(String((record && record.date) || '')) && String(record.date) > ate));
     const period = rows.filter(record => inPeriod(record, de, ate))
         .sort((a, b) => String(a.date).localeCompare(String(b.date)));
     const faltas = [];
@@ -319,10 +322,23 @@ function greeting(responsavel) {
     return responsavel && responsavel.nome ? `Olá, ${responsavel.nome}.` : 'Olá.';
 }
 
+// "da Escola Modelo", "do Instituto Técnico": o artigo vem da primeira palavra do nome;
+// nome que não começa por uma palavra conhecida vira "da escola <nome>" (nunca "da
+// Instituto").
+const FEMININE_SCHOOL_HEADS = new Set(['escola', 'faculdade', 'universidade', 'etec', 'fatec', 'fundacao', 'academia', 'unidade', 'associacao', 'cooperativa', 'creche', 'organizacao', 'secretaria']);
+const MASCULINE_SCHOOL_HEADS = new Set(['instituto', 'colegio', 'centro', 'senai', 'senac', 'sesi', 'sesc', 'liceu', 'ginasio', 'educandario', 'nucleo', 'campus', 'polo', 'curso', 'cefet', 'if', 'externato', 'internato', 'conservatorio', 'seminario', 'grupo', 'complexo', 'espaco', 'sistema', 'projeto', 'programa']);
+function schoolWithArticle(escola) {
+    const head = String(escola || '').trim().split(/[\s,.;:()-]+/)[0] || '';
+    const key = head.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (FEMININE_SCHOOL_HEADS.has(key)) return `da ${escola}`;
+    if (MASCULINE_SCHOOL_HEADS.has(key)) return `do ${escola}`;
+    return `da escola ${escola}`;
+}
+
 function signature({ autor, escola }) {
-    if (autor && escola) return `Aqui é ${autor}, da ${escola}.`;
+    if (autor && escola) return `Aqui é ${autor}, ${schoolWithArticle(escola)}.`;
     if (autor) return `Aqui é ${autor}.`;
-    if (escola) return `Aqui é da ${escola}.`;
+    if (escola) return `Aqui é ${schoolWithArticle(escola)}.`;
     return '';
 }
 
@@ -361,7 +377,13 @@ function absenceText(ctx) {
         lines.push(`Informamos que ${aluno}, da turma ${turma}, teve ${plural(resumo.faltasNoPeriodo, 'falta', 'faltas')} ${whenText(de, ate)}:`);
         faltas.forEach(dia => lines.push(`- ${brDate(dia.data)}: ${dayLessonsText(dia)}`));
     }
-    if (resumo.frequenciaPct !== null && resumo.frequenciaPct !== undefined) lines.push(`A frequência geral está em ${resumo.frequenciaPct}%.`);
+    if (resumo.frequenciaPct !== null && resumo.frequenciaPct !== undefined) {
+        // A frequência é contada até o fim do período: de um período que já passou, o texto
+        // diz até quando.
+        lines.push(ctx.today && ate < ctx.today
+            ? `A frequência geral até ${brDate(ate)} era de ${resumo.frequenciaPct}%.`
+            : `A frequência geral está em ${resumo.frequenciaPct}%.`);
+    }
     if (faltas.length) lines.push('Se houver justificativa (atestado ou declaração), por favor envie à escola.');
     return lines.join('\n');
 }
@@ -474,10 +496,13 @@ function studentContacts(memory, email, { courseId, studentClass } = {}) {
         .sort((a, b) => (msOrNull(b.registradoEm) ?? 0) - (msOrNull(a.registradoEm) ?? 0));
 }
 
-// O contato mais recente cujo período cruza o pedido (a Chamada mostra "avisado hoje").
-function lastContactInPeriod(memory, email, { courseId, studentClass, de, ate }) {
+// O contato mais recente do mesmo motivo cujo período cruza o pedido (a Chamada mostra
+// "avisado" ao lado de quem faltou). Só conta o contato sobre o mesmo assunto: um
+// boletim ou uma convocação para reunião não diz ao responsável que o aluno faltou.
+function lastContactInPeriod(memory, email, { courseId, studentClass, de, ate, motivo = null }) {
     const found = studentContacts(memory, email, { courseId, studentClass }).find(row => {
         const read = readContact(row);
+        if (motivo && read.motivo !== motivo) return false;
         if (!read.periodo.de || !read.periodo.ate) return false;
         return read.periodo.de <= ate && read.periodo.ate >= de;
     });
@@ -532,6 +557,7 @@ function buildGuardianNotice(memory, student, options = {}) {
         grades,
         withGrades,
         reuniao,
+        today,
     };
     const texto = motivo === 'boletim' ? reportText(ctx) : motivo === 'reuniao' ? meetingText(ctx) : absenceText(ctx);
     const assunto = subjectFor(motivo, ctx);
@@ -569,7 +595,7 @@ function buildGuardianNotice(memory, student, options = {}) {
         linksExternos,
         links: contactLinks(responsavel, { texto, assunto }, linksExternos),
         avisos,
-        ultimoContatoNoPeriodo: lastContactInPeriod(memory, email, { courseId: cls.courseId, studentClass: cls.name, de, ate }),
+        ultimoContatoNoPeriodo: lastContactInPeriod(memory, email, { courseId: cls.courseId, studentClass: cls.name, de, ate, motivo }),
         identidade,
         fuso: settingsUtil.getSettings().timezone,
     };
@@ -743,17 +769,47 @@ function ownedBy(aluno) {
         && aluno.owns(row.studentEmail, { timestamp: msOrNull(row.registradoEm) ?? undefined }, 'renamed');
 }
 
+// Telefone escrito na observação: com ou sem +55, com ou sem DDD (entre parênteses ou
+// não), 8 ou 9 dígitos com hífen, ponto ou espaço no meio. Ao anonimizar sai qualquer
+// telefone, não só os do cadastro (a observação pode trazer o de outro parente).
+const PHONE_IN_TEXT = /(?<![\p{L}\p{N}/])(?:\+?55[\s.-]*)?(?:\(\s*\d{2}\s*\)|\d{2})?[\s.-]*\d{4,5}[\s.-]?\d{4}(?!\p{N})/gu;
+function scrubPhones(text) {
+    return String(text || '').replace(PHONE_IN_TEXT, (match) => {
+        const lead = /^[\s.-]*/.exec(match)[0];
+        return `${lead}[telefone]`;
+    });
+}
+
+function textEmail(value) {
+    const mail = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return mail.includes('@') ? mail : '';
+}
+
+// Limpa a observação ao anonimizar (LGPD): sai o que identifica o aluno (nome, nome social,
+// e-mails, matrícula) e o responsável (nome, e-mail), e todo telefone. Ordem: telefones;
+// nome completo, e-mails e matrícula do aluno ('aluno'); nome completo e e-mail do
+// responsável ('responsável'); partes do nome do aluno ('aluno': o sobrenome que os dois
+// têm vira 'aluno'); partes do nome do responsável ('responsável').
 function scrubberFor(aluno) {
     const { scrubReason } = require('./studentLifecycle.js');
     const student = isObject(aluno && aluno.student) ? aluno.student : {};
     const names = [student.name, student.nomeSocial].map(value => cleanLine(value, 200)).filter(Boolean);
     const parts = names.flatMap(name => name.split(/\s+/)).filter(word => word.length >= 3);
     const matriculas = [student.matricula].filter(Boolean);
-    const emails = [...new Set([...(aluno.emails || []), aluno.email].filter(Boolean))];
-    // O nome do responsável também sai da observação (é dado pessoal de outra pessoa).
-    const guardian = isObject(student.guardian) ? cleanLine(student.guardian.name, 200) : '';
+    const emails = [...new Set([...(aluno.emails || []), aluno.email, textEmail(student.email)].filter(Boolean))];
+    // O responsável é dado pessoal de outra pessoa: nome e e-mail saem também.
+    const guardianInfo = isObject(student.guardian) ? student.guardian : {};
+    const guardian = cleanLine(guardianInfo.name, 200);
     const guardianParts = guardian ? guardian.split(/\s+/).filter(word => word.length >= 3) : [];
-    return text => scrubReason(text, { emails, names: [...names, ...parts, guardian, ...guardianParts].filter(Boolean), matriculas, replacement: 'aluno', foldAccents: true });
+    const guardianEmails = [textEmail(guardianInfo.email), textEmail(student.guardianEmail)].filter(Boolean);
+    return text => {
+        let out = scrubPhones(text);
+        out = scrubReason(out, { emails, names, matriculas, replacement: 'aluno', foldAccents: true });
+        out = scrubReason(out, { emails: guardianEmails, names: [guardian].filter(Boolean), replacement: 'responsável', foldAccents: true });
+        out = scrubReason(out, { names: parts, replacement: 'aluno', foldAccents: true });
+        out = scrubReason(out, { names: guardianParts, replacement: 'responsável', foldAccents: true });
+        return out;
+    };
 }
 
 function exportRows(memory, aluno, audience) {
@@ -797,8 +853,9 @@ registerStudentDataHandler({
         });
     },
     // Anonimizar: o contato fica (a escola provou que avisou), com o pseudônimo no lugar
-    // do aluno, sem o nome do responsável e com a observação sem o nome, o e-mail e a
-    // matrícula do aluno nem o nome do responsável. O resumo (números) fica.
+    // do aluno, sem o nome do responsável e com a observação sem o nome, os e-mails e a
+    // matrícula do aluno, sem o nome e o e-mail do responsável e sem telefone nenhum
+    // (scrubberFor). O resumo (números) fica.
     anonymize(memory, aluno, pseudonimo) {
         const email = normalizeEmail(pseudonimo && pseudonimo.email);
         const mine = contactList(memory).filter(ownedBy(aluno));
@@ -879,4 +936,6 @@ module.exports = {
     contactView,
     studentContacts,
     lastContactInPeriod,
+    scrubPhones,
+    schoolWithArticle,
 };

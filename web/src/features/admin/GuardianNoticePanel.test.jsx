@@ -1,10 +1,11 @@
 // Aviso ao responsável (fase 3, B19 / P5-S8, FUN-11).
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ChamadaGuardianBand, GuardianNoticeDialog, GuardianNoticePanel, guardianNotePrintOptions, noticeLinks } from './GuardianNoticePanel'
+import { ChamadaGuardianBand, GuardianContactsHistory, GuardianNoticeDialog, GuardianNoticePanel, guardianNotePrintOptions, noticeLinks, shiftIsoDay } from './GuardianNoticePanel'
 import { printDocumentHtml } from '../../lib/printDocument'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), copyText: vi.fn(), success: vi.fn(), error: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), copyText: vi.fn(), success: vi.fn(), error: vi.fn(), auth: null }))
+vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
 vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
 vi.mock('../../lib/clipboard', () => ({ copyText: mocks.copyText }))
 vi.mock('../../context/ToastProvider', () => ({ useToast: () => ({ success: mocks.success, error: mocks.error }) }))
@@ -39,6 +40,7 @@ function notice(extra = {}) {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  mocks.auth = null
 })
 
 describe('GuardianNoticePanel', () => {
@@ -164,5 +166,89 @@ describe('Diálogo da ficha e faixa da Chamada', () => {
     render(<ChamadaGuardianBand courseId="curso_resp" studentClass="1A" date="2026-03-02" />)
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2))
     expect(screen.queryByText(/Neste dia/)).not.toBeInTheDocument()
+  })
+})
+
+describe('B19 ajuste 1: correção, avisado, cadastro e período', () => {
+  const HISTORY = [
+    { id: 'gc_1_aaaaaa', canal: 'whatsapp', canalTexto: 'WhatsApp', motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-03-02', ate: '2026-03-02' }, registradoEm: Date.UTC(2026, 2, 2, 15), registradoPorNome: 'Prof. Ana' },
+  ]
+
+  it('[UC-RESPONSAVEL-003] "Corrigir" no histórico grava um contato novo com corrige do anterior, no mesmo período', async () => {
+    const onRecorded = vi.fn()
+    mocks.get.mockResolvedValue({ success: true, contatos: HISTORY })
+    mocks.post.mockResolvedValue({ success: true, contato: { id: 'gc_2_bbbbbb' } })
+    render(<GuardianContactsHistory courseId="curso_resp" studentClass="1A" email="ana@resp.local" onRecorded={onRecorded} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Corrigir o registro de/ }))
+    fireEvent.change(screen.getByLabelText('Como avisou (correção)'), { target: { value: 'telefone' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Registrar correção' })) })
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toBe('Escreva o que estava errado no registro.')
+    fireEvent.change(screen.getByLabelText('O que estava errado'), { target: { value: 'Foi por telefone, não WhatsApp.' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Registrar correção' })) })
+    expect(mocks.post).toHaveBeenCalledWith('/api/admin/guardian-contacts', {
+      courseId: 'curso_resp', studentClass: '1A', email: 'ana@resp.local', motivo: 'faltas', canal: 'telefone',
+      de: '2026-03-02', ate: '2026-03-02', observacao: 'Foi por telefone, não WhatsApp.', corrige: 'gc_1_aaaaaa',
+    })
+    expect(onRecorded).toHaveBeenCalledWith({ id: 'gc_2_bbbbbb' })
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2))
+  })
+
+  it('[UC-RESPONSAVEL-003] a correção aparece ligada ao registro de antes; conta só de consulta não tem "Corrigir"; maior de idade pede a marca', async () => {
+    mocks.get.mockResolvedValue({ success: true, contatos: [...HISTORY, { id: 'gc_2_bbbbbb', canal: 'telefone', canalTexto: 'Telefone', motivo: 'faltas', motivoTexto: 'Faltas', corrige: 'gc_1_aaaaaa', autorizadoPeloAluno: true, periodo: { de: '2026-03-02', ate: '2026-03-02' }, registradoEm: Date.UTC(2026, 2, 3, 15) }] })
+    const { unmount } = render(<GuardianContactsHistory readOnly courseId="curso_resp" studentClass="1A" email="ana@resp.local" />)
+    expect(await screen.findByText(/corrige o registro de 02\/03\/2026/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Corrigir/ })).not.toBeInTheDocument()
+    const items = screen.getAllByRole('listitem')
+    expect(items[0].textContent).toMatch(/^Telefone/)
+    unmount()
+
+    const err = Object.assign(new Error('Marque que o aluno autorizou o contato.'), { status: 400, data: { code: 'consent_required' } })
+    mocks.post.mockRejectedValueOnce(err).mockResolvedValueOnce({ success: true, contato: { id: 'gc_3_cccccc' } })
+    mocks.get.mockResolvedValue({ success: true, contatos: HISTORY })
+    render(<GuardianContactsHistory courseId="curso_resp" studentClass="1A" email="bruno@resp.local" />)
+    fireEvent.click(await screen.findByRole('button', { name: /Corrigir o registro de/ }))
+    expect(screen.queryByLabelText('O aluno autorizou o contato com o responsável')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('O que estava errado'), { target: { value: 'Canal errado.' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Registrar correção' })) })
+    expect(screen.getByRole('alert').textContent).toBe('Marque que o aluno autorizou o contato.')
+    fireEvent.click(screen.getByLabelText('O aluno autorizou o contato com o responsável'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Registrar correção' })) })
+    expect(mocks.post).toHaveBeenLastCalledWith('/api/admin/guardian-contacts', expect.objectContaining({ corrige: 'gc_1_aaaaaa', autorizadoPeloAluno: true }))
+  })
+
+  it('[UC-RESPONSAVEL-001] sem contato do responsável: "Completar o cadastro" leva ao Diretório só para quem altera cadastro', () => {
+    const semContato = notice({ aluno: { email: 'carla@resp.local', studentId: 'alu_00000000000000c3', nomeExibido: 'Carla' }, responsavel: { nome: '', temContato: false }, links: {}, avisos: ['sem_contato'] })
+    const { unmount } = render(<GuardianNoticePanel notice={semContato} />)
+    expect(screen.queryByRole('link', { name: 'Completar o cadastro' })).not.toBeInTheDocument()
+    unmount()
+    mocks.auth = { email: 'prof@resp.local', role: 'professor', readOnly: false, effectivePermissions: ['page.students', 'students.edit'] }
+    const second = render(<GuardianNoticePanel notice={semContato} />)
+    expect(screen.getByRole('link', { name: 'Completar o cadastro' }).getAttribute('href')).toBe('/diretorio/alu_00000000000000c3')
+    second.unmount()
+    mocks.auth = { email: 'coord@resp.local', role: 'coordenacao', readOnly: true, effectivePermissions: ['page.students', 'students.edit'] }
+    render(<GuardianNoticePanel notice={semContato} />)
+    expect(screen.queryByRole('link', { name: 'Completar o cadastro' })).not.toBeInTheDocument()
+  })
+
+  it('[UC-RESPONSAVEL-003] a faixa passa à Chamada quem já foi avisado das faltas do dia', async () => {
+    const onNotified = vi.fn()
+    mocks.get.mockResolvedValueOnce({ success: true, avisos: [notice({ ultimoContatoNoPeriodo: { id: 'gc_1', canal: 'telefone', canalTexto: 'Telefone', motivo: 'faltas' } }), notice({ aluno: { email: 'bruno@resp.local', nomeExibido: 'Bruno' } })] })
+    render(<ChamadaGuardianBand courseId="curso_resp" studentClass="1A" date="2026-03-02" onNotified={onNotified} />)
+    expect(await screen.findByText(/1 já avisado\./)).toBeInTheDocument()
+    expect(onNotified).toHaveBeenLastCalledWith({ 'ana@resp.local': expect.objectContaining({ canalTexto: 'Telefone' }) })
+  })
+
+  it('[UC-RESPONSAVEL-001] o período padrão da ficha são os 30 dias até hoje no fuso da escola (o dia vem do servidor)', async () => {
+    expect(shiftIsoDay('2026-03-01', -30)).toBe('2026-01-30')
+    expect(shiftIsoDay('2026-11-30', 0)).toBe('2026-11-30')
+    mocks.get.mockImplementation(async (url) => (url.startsWith('/api/settings/public') ? { today: '2026-11-30' } : { success: true, aviso: notice() }))
+    render(<GuardianNoticeDialog open email="ana@resp.local" classes={[{ courseId: 'curso_resp', studentClass: '1A' }]} />)
+    expect(await screen.findByLabelText('Mensagem (confira e edite antes de mandar)')).toBeInTheDocument()
+    const noticeCalls = mocks.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/admin/guardian-notices/student'))
+    expect(noticeCalls).toHaveLength(1)
+    const params = new URLSearchParams(noticeCalls[0].split('?')[1])
+    expect(params.get('ate')).toBe('2026-11-30')
+    expect(params.get('de')).toBe('2026-10-31')
   })
 })
