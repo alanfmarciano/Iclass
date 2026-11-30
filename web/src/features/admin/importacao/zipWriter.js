@@ -16,6 +16,12 @@
 //   maiúsculas): as regras de checkEntries no servidor (backend/utils/coursePackage.js),
 //   para o erro aparecer aqui, antes do envio.
 // - Sem ZIP64: o pacote tem no máximo 200 MB e 5000 entradas (PACKAGE_LIMITS do servidor).
+// - buildCoursePackageZip repete as conferências de arquivo do servidor (checkEntries,
+//   checkListedPath e headOk de coursePackage.js, com as listas de uploadSecurity.js):
+//   pasta e nome de cada tipo, extensão aceita e bloqueada, assinatura dos primeiros bytes
+//   e limites. O teste test/backend/pacote-navegador.test.js passa os mesmos casos pelos
+//   dois lados. Ficam só no servidor a conferência dos dados do manifesto (curso,
+//   avaliações, questões) e a do .json/.zip que parece um backup do IClass.
 import { bytesOf, sha256Hex } from './sha256.js'
 
 // Erro de leitura ou escrita de ZIP, com o texto pronto para a tela (português), um código
@@ -220,6 +226,71 @@ const PACKAGE_FOLDERS = [
 // Nomes que o servidor aceita em cada pasta (checkListedPath em coursePackage.js).
 const CONTENT_FILE = /^conteudo\/([a-zA-Z0-9_-]{1,200})\.md$/
 const UPLOAD_FILE = /^midia\/uploads\/[A-Za-z0-9._-]{1,200}$/
+// Extensões aceitas: IMAGE_EXTENSIONS e UPLOAD_EXTENSIONS de coursePackage.js; nunca as
+// de BLOCKED_EXTENSIONS de uploadSecurity.js (página, script, programa), que o servidor
+// recusa também em /uploads mesmo se um dia entrarem na lista aceita.
+export const PACKAGE_IMAGE_EXTENSIONS = Object.freeze(['.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp'])
+export const PACKAGE_UPLOAD_EXTENSIONS = Object.freeze(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.pdf', '.zip', '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.doc', '.xls', '.ppt', '.mp4', '.mov', '.webm', '.csv', '.txt', '.md', '.json'])
+export const BLOCKED_UPLOAD_EXTENSIONS = Object.freeze(['.html', '.htm', '.xhtml', '.js', '.mjs', '.cjs', '.svg', '.exe', '.com', '.bat', '.cmd', '.ps1', '.msi', '.scr', '.jar', '.php', '.asp', '.aspx', '.sh'])
+const IMAGE_EXTENSION_SET = new Set(PACKAGE_IMAGE_EXTENSIONS)
+const UPLOAD_EXTENSION_SET = new Set(PACKAGE_UPLOAD_EXTENSIONS)
+const BLOCKED_EXTENSION_SET = new Set(BLOCKED_UPLOAD_EXTENSIONS)
+
+// Extensão do nome como o path.extname do Node (o servidor usa ele): do último ponto do
+// último segmento em diante, em minúsculas; '' sem ponto, com o ponto só no começo
+// ('.png') e no segmento '..'.
+export function extensionOf(value) {
+  const text = String(value ?? '')
+  const base = text.slice(text.lastIndexOf('/') + 1)
+  if (base === '..') return ''
+  const dot = base.lastIndexOf('.')
+  return dot <= 0 ? '' : base.slice(dot).toLowerCase()
+}
+
+// Assinatura dos primeiros 32 bytes para a extensão (headSignatureMatches de
+// uploadSecurity.js; o SVG, só nas imagens, é texto sem byte zero).
+function startsWith(head, bytes, offset = 0) {
+  return bytes.every((byte, index) => head[offset + index] === byte)
+}
+function asciiAt(head, start, end) {
+  return String.fromCharCode(...head.subarray(start, end))
+}
+export function signatureMatches(data, extension) {
+  const head = bytesOf(data).subarray(0, 32)
+  const ext = String(extension || '').toLowerCase()
+  if (ext === '.jpg' || ext === '.jpeg') return startsWith(head, [0xff, 0xd8, 0xff])
+  if (ext === '.png') return startsWith(head, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  if (ext === '.gif') return asciiAt(head, 0, 6) === 'GIF87a' || asciiAt(head, 0, 6) === 'GIF89a'
+  if (ext === '.webp') return asciiAt(head, 0, 4) === 'RIFF' && asciiAt(head, 8, 12) === 'WEBP'
+  if (ext === '.pdf') return asciiAt(head, 0, 5) === '%PDF-'
+  if (['.zip', '.docx', '.xlsx', '.pptx', '.odt', '.ods'].includes(ext)) return startsWith(head, [0x50, 0x4b])
+  if (['.doc', '.xls', '.ppt'].includes(ext)) return startsWith(head, [0xd0, 0xcf, 0x11, 0xe0])
+  if (['.mp4', '.mov'].includes(ext)) return asciiAt(head, 4, 8) === 'ftyp'
+  if (ext === '.webm') return startsWith(head, [0x1a, 0x45, 0xdf, 0xa3])
+  if (['.csv', '.txt', '.md', '.json'].includes(ext)) return !head.includes(0)
+  if (ext === '.svg') return head.length > 0 && !head.includes(0)
+  return false
+}
+
+const KIND_LABEL = { conteudo: 'da apostila', upload: 'do arquivo', imagem: 'da imagem' }
+
+// Tipo de arquivo de cada pasta: extensão aceita e assinatura que confere. Devolve null ou
+// o ZipError com o texto para a tela.
+function fileTypeProblem(tipo, caminho, data) {
+  const ext = extensionOf(caminho)
+  const name = shortPath(caminho.slice(caminho.lastIndexOf('/') + 1))
+  if (tipo === 'upload' && (BLOCKED_EXTENSION_SET.has(ext) || !UPLOAD_EXTENSION_SET.has(ext))) {
+    return new ZipError(`O arquivo "${name}" é de um tipo que o IClass não aceita no curso (${ext ? ext.slice(1).toUpperCase() : 'sem extensão'}). Aceitos: imagens, PDF, documentos do Office e do LibreOffice, vídeos MP4, MOV e WEBM, CSV, TXT, MD, JSON e ZIP.`, { code: 'file_type', path: shortPath(caminho) })
+  }
+  if (tipo === 'imagem' && !IMAGE_EXTENSION_SET.has(ext)) {
+    return new ZipError(`A imagem "${name}" está num formato que a apostila não mostra (${ext ? ext.slice(1).toUpperCase() : 'sem extensão'}). Use PNG, JPG, GIF, WEBP ou SVG.`, { code: 'file_type', path: shortPath(caminho) })
+  }
+  const ok = tipo === 'conteudo' ? !bytesOf(data).subarray(0, 32).includes(0) : signatureMatches(data, ext)
+  if (!ok) {
+    return new ZipError(`O conteúdo ${KIND_LABEL[tipo]} "${name}" não é do tipo que o nome diz (${tipo === 'conteudo' ? 'não é texto' : ext.slice(1).toUpperCase()}). O arquivo pode estar corrompido ou com a extensão trocada.`, { code: 'file_signature', path: shortPath(caminho) })
+  }
+  return null
+}
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -230,7 +301,10 @@ function isPlainObject(value) {
 // pacote (conteudo/<chave>.md, midia/uploads/<nome> ou midia/imagens/<caminho>) e os
 // dados; o tipo, a chave da apostila, o tamanho e o sha256 de manifest.arquivos saem
 // daqui, e manifest.json vai no fim do ZIP, como no "Exportar curso".
-// Devolve { blob, manifest, bytes }. Lança ZipError com o texto para a tela.
+// Devolve { blob, manifest, bytes }. Lança ZipError com o texto para a tela e o código:
+// unsafe_path (pasta ou nome), duplicate_path, file_type (extensão que o servidor não
+// aceita), file_signature (conteúdo que não é do tipo do nome), too_large ou
+// too_many_entries.
 export async function buildCoursePackageZip({ manifest, files = [] } = {}, { date, limits = COURSE_PACKAGE_LIMITS } = {}) {
   if (!isPlainObject(manifest)) throw new TypeError('manifest precisa ser um objeto.')
   if (!Array.isArray(files)) throw new TypeError('files precisa ser uma lista de { caminho, data }.')
@@ -260,6 +334,8 @@ export async function buildCoursePackageZip({ manifest, files = [] } = {}, { dat
       throw new ZipError(`Nome de imagem inválido no pacote: "${shortPath(caminho)}" (sem dois-pontos).`, { code: 'unsafe_path', path: shortPath(caminho) })
     }
     const data = bytesOf(file.data)
+    const typeProblem = fileTypeProblem(tipo, caminho, data)
+    if (typeProblem) throw typeProblem
     if (data.length > limits.maxEntryBytes) {
       throw new ZipError(`O arquivo "${shortPath(caminho)}" é grande demais para o pacote (${formatMb(data.length)}; o limite é ${formatMb(limits.maxEntryBytes)}).`, { code: 'too_large', path: shortPath(caminho) })
     }

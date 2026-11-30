@@ -2,20 +2,23 @@
 // escrever o .iclass-curso.zip sem compressão e o sha256 de reserva (sem crypto.subtle).
 // Os ZIPs de teste são feitos aqui byte a byte (rawZip, com o zlib do Node), vêm de
 // programas de verdade (Info-ZIP e Python, em base64) ou saem do zipWriter; o que o
-// zipWriter escreve é conferido pelo adm-zip e pelo próprio leitor do servidor
-// (backend/utils/zipInspect.js e readCoursePackage de backend/utils/coursePackage.js).
+// zipWriter escreve é conferido pelo leitor de ZIP do servidor (backend/utils/zipInspect.js,
+// só com módulos do Node) e pelo CRC-32 do zlib.
+// Este arquivo roda só com o node_modules de web/ (o job 'interface' do CI faz npm ci só
+// ali) e não carrega backend/database.js (que abriria data/database.db da pasta do
+// programa): a conferência do pacote pelo readCoursePackage do servidor, com os mesmos
+// casos dos dois lados, fica em test/backend/pacote-navegador.test.js.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import nodeCrypto from 'node:crypto'
+import nodePath from 'node:path'
 import zlib from 'node:zlib'
 import { ZIP_READ_LIMITS, ZipError, canReadCompressedZip, isSystemPath, normalizeZipPath, openZip, problemMessage } from './zipReader'
-import { COURSE_PACKAGE_LIMITS, buildCoursePackageZip, buildZip, buildZipBlob, checkWritePath, crc32 } from './zipWriter'
+import { BLOCKED_UPLOAD_EXTENSIONS, PACKAGE_UPLOAD_EXTENSIONS, buildCoursePackageZip, buildZip, buildZipBlob, checkWritePath, crc32, extensionOf, signatureMatches } from './zipWriter'
 import { bytesOf, createSha256, hasSubtleDigest, sha256Hex, sha256HexSync } from './sha256'
 
 const require = createRequire(import.meta.url)
-const AdmZip = require('adm-zip')
 const zipInspect = require('../../../../../backend/utils/zipInspect.js')
-const { PACKAGE_LIMITS, readCoursePackage } = require('../../../../../backend/utils/coursePackage.js')
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -167,19 +170,6 @@ const PYTHON_ZIP64 = [
 
 const fromBase64 = (value) => new Uint8Array(Buffer.from(value, 'base64'))
 
-// O adm-zip confere "instanceof Uint8Array", e no ambiente jsdom o Uint8Array global não é o
-// do Node (o do Buffer, nem o do TextEncoder): enquanto ele lê, o global volta a ser o do
-// Node. (O zipReader e o sha256 não dependem disso: conferem por ArrayBuffer.isView.)
-function withNodeUint8Array(read) {
-  const original = globalThis.Uint8Array
-  globalThis.Uint8Array = Object.getPrototypeOf(Buffer.prototype).constructor
-  try {
-    return read()
-  } finally {
-    globalThis.Uint8Array = original
-  }
-}
-
 // Lê um Blob ou File do jsdom (sem arrayBuffer) pelo FileReader.
 function blobBytes(blob) {
   return new Promise((resolve, reject) => {
@@ -312,7 +302,7 @@ describe('[UC-PACOTE-005] zipReader: ZIP de UC lido no navegador', () => {
 
   it('recusa entradas demais (20.000) antes de ler o índice, e o limite exato passa', async () => {
     expect(ZIP_READ_LIMITS.maxEntries).toBe(20000)
-    expect(ZIP_READ_LIMITS.maxEntryBytes).toBe(PACKAGE_LIMITS.maxEntryBytes)
+    expect(ZIP_READ_LIMITS.maxEntryBytes).toBe(200 * 1024 * 1024) // PACKAGE_LIMITS.maxEntryBytes (test/backend/pacote-navegador.test.js)
     const claimsMore = rawZip([{ name: 'a.md', data: 'a' }], { end: { count: 20001 } })
     const error = await expectZipError(openZip(claimsMore), 'too_many_entries')
     expect(error.message).toBe('O ZIP tem arquivos demais (20.001; o limite é 20.000).')
@@ -465,11 +455,11 @@ describe('[UC-PACOTE-005] zipWriter: .iclass-curso.zip sem compressão com CRC-3
     }
   })
 
-  it('o ZIP escrito é lido pelo próprio leitor, pelo adm-zip e pelo leitor do servidor, com o CRC conferido', async () => {
+  it('o ZIP escrito é lido pelo próprio leitor e pelo leitor de ZIP do servidor, com o CRC conferido', async () => {
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), nodeCrypto.randomBytes(500)])
     const files = [
       { path: 'conteudo/Apostila_SA1.md', data: '# Introdução\n\nTexto com ação.\n' },
-      { path: 'midia/imagens/uc/Figura ação.png', data: png },
+      { path: 'midia/imagens/uc/Figura-ação.png', data: png },
       { path: 'midia/uploads/vazio.txt', data: new Uint8Array(0) },
       { path: 'manifest.json', data: new TextEncoder().encode('{"formato":"x"}').buffer },
     ]
@@ -477,27 +467,26 @@ describe('[UC-PACOTE-005] zipWriter: .iclass-curso.zip sem compressão com CRC-3
 
     const own = await openZip(bytes)
     expect(own.files.map((entry) => [entry.path, entry.method, entry.size])).toEqual([
-      ['conteudo/Apostila_SA1.md', 0, Buffer.byteLength(files[0].data)], ['midia/imagens/uc/Figura ação.png', 0, 508], ['midia/uploads/vazio.txt', 0, 0], ['manifest.json', 0, 15],
+      ['conteudo/Apostila_SA1.md', 0, Buffer.byteLength(files[0].data)], ['midia/imagens/uc/Figura-ação.png', 0, 508], ['midia/uploads/vazio.txt', 0, 0], ['manifest.json', 0, 15],
     ])
     expect(own.files[0].lastModified).toEqual(new Date(2026, 10, 30, 12, 34, 56))
     expect(text(await own.read('conteudo/Apostila_SA1.md'))).toBe('# Introdução\n\nTexto com ação.\n')
-    expect(nodeSha(await own.read('midia/imagens/uc/Figura ação.png'))).toBe(nodeSha(png))
+    expect(nodeSha(await own.read('midia/imagens/uc/Figura-ação.png'))).toBe(nodeSha(png))
 
-    withNodeUint8Array(() => {
-      const adm = new AdmZip(Buffer.from(bytes))
-      expect(adm.getEntries().map((entry) => entry.entryName)).toEqual(files.map((file) => file.path))
-      expect(adm.readAsText('conteudo/Apostila_SA1.md')).toBe('# Introdução\n\nTexto com ação.\n')
-      expect(nodeSha(adm.getEntry('midia/imagens/uc/Figura ação.png').getData())).toBe(nodeSha(png))
-      expect(adm.getEntry('midia/uploads/vazio.txt').getData()).toHaveLength(0)
-    })
-
-    const directory = await zipInspect.readZipDirectory(zipInspect.bufferSource(Buffer.from(bytes)))
+    // O leitor do servidor acha cada entrada pelo índice e pelo cabeçalho local, e os dados
+    // que ele lê batem com o CRC-32 gravado (conta do zlib, não a do zipWriter).
+    const source = zipInspect.bufferSource(Buffer.from(bytes))
+    const directory = await zipInspect.readZipDirectory(source)
     expect(directory.delta).toBe(0)
     expect(directory.entries.map((entry) => entry.name)).toEqual(files.map((file) => file.path))
     for (const [index, entry] of directory.entries.entries()) {
       expect(entry).toMatchObject({ method: 0, encrypted: false, isDirectory: false })
       expect(zipInspect.isSymlinkEntry(entry)).toBe(false)
-      expect(entry.crc32).toBe(zlib.crc32(bytesOf(files[index].data)))
+      const expected = Buffer.from(bytesOf(files[index].data))
+      expect(entry.crc32).toBe(zlib.crc32(expected))
+      const read = await zipInspect.readZipEntryBuffer(source, directory, entry, entry.size + 1)
+      expect(nodeSha(read)).toBe(nodeSha(expected))
+      expect(zlib.crc32(read)).toBe(entry.crc32)
     }
 
     // Só o nome com acento leva o sinal de UTF-8 (bit 11).
@@ -512,16 +501,18 @@ describe('[UC-PACOTE-005] zipWriter: .iclass-curso.zip sem compressão com CRC-3
       }
       return null
     }
-    expect(flagsOf('midia/imagens/uc/Figura ação.png')).toBe(0x0800)
+    expect(flagsOf('midia/imagens/uc/Figura-ação.png')).toBe(0x0800)
     expect(flagsOf('conteudo/Apostila_SA1.md')).toBe(0)
 
-    // O CRC gravado vale: um byte trocado nos dados é recusado pelo adm-zip e pelo leitor.
+    // O CRC gravado vale: com um byte trocado nos dados, o CRC do que o servidor lê deixa
+    // de bater e o leitor daqui recusa.
     const tampered = bytes.slice()
     const dataAt = Buffer.from(tampered).indexOf(Buffer.from('Texto com'))
     tampered[dataAt] = 0x74
-    withNodeUint8Array(() => {
-      expect(() => new AdmZip(Buffer.from(tampered)).getEntry('conteudo/Apostila_SA1.md').getData()).toThrow(/CRC/i)
-    })
+    const tamperedSource = zipInspect.bufferSource(Buffer.from(tampered))
+    const tamperedDirectory = await zipInspect.readZipDirectory(tamperedSource)
+    const tamperedEntry = tamperedDirectory.entries[0]
+    expect(zlib.crc32(await zipInspect.readZipEntryBuffer(tamperedSource, tamperedDirectory, tamperedEntry, tamperedEntry.size + 1))).not.toBe(tamperedEntry.crc32)
     await expectZipError((await openZip(tampered)).read('conteudo/Apostila_SA1.md'), 'crc')
   })
 
@@ -545,25 +536,22 @@ describe('[UC-PACOTE-005] zipWriter: .iclass-curso.zip sem compressão com CRC-3
       expect(caught, String(path)).toBeInstanceOf(ZipError)
       expect(caught.code).toBe('unsafe_path')
     }
-    expect(checkWritePath('midia/imagens/uc/Figura ação.png')).toBe('midia/imagens/uc/Figura ação.png')
+    expect(checkWritePath('midia/imagens/uc/Figura-ação.png')).toBe('midia/imagens/uc/Figura-ação.png')
     expect(() => buildZip([{ path: 'SA1/A.md', data: '1' }, { path: 'sa1/a.md', data: '2' }])).toThrow(expect.objectContaining({ code: 'duplicate_path' }))
     expect(() => buildZip([{ path: 'a', data: '' }, { path: 'b', data: '' }, { path: 'c', data: '' }], { maxEntries: 2 })).toThrow(expect.objectContaining({ code: 'too_many_entries', message: 'O pacote teria 3 arquivos; o limite é 2.' }))
     expect(() => buildZip([{ path: 'a', data: 'x'.repeat(200) }], { maxBytes: 100 })).toThrow(expect.objectContaining({ code: 'too_large' }))
     expect(() => buildZip([{ path: 'a', data: 12 }])).toThrow(TypeError)
   })
 
-  it('o .iclass-curso.zip montado aqui passa pela conferência do servidor (readCoursePackage), com e sem crypto.subtle', async () => {
-    expect(COURSE_PACKAGE_LIMITS).toEqual({
-      maxBytes: PACKAGE_LIMITS.maxBytes, maxEntries: PACKAGE_LIMITS.maxEntries, maxTotalBytes: PACKAGE_LIMITS.maxTotalBytes, maxEntryBytes: PACKAGE_LIMITS.maxEntryBytes,
-    })
+  it('monta o .iclass-curso.zip v1 com manifest.arquivos (tipo, chave, bytes, sha256) e os mesmos bytes com e sem crypto.subtle', async () => {
     const pdf = Buffer.from('%PDF-1.4\n% plano da SA1\n%%EOF\n')
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('imagem')])
     const input = {
       manifest: { formato: 'outro', versao: 9, curso: { name: 'Redes de Computadores' }, biblioteca: [] },
       files: [
-        { caminho: 'conteudo/Apostila_SA1.md', data: '# Situação de aprendizagem 1\n\n![figura](/imagens/uc/Figura ação.png)\n' },
+        { caminho: 'conteudo/Apostila_SA1.md', data: '# Situação de aprendizagem 1\n\n![figura](/imagens/uc/Figura-ação.png)\n' },
         { caminho: 'midia/uploads/plano_sa1.pdf', data: pdf },
-        { caminho: 'midia/imagens/uc/Figura ação.png', data: png },
+        { caminho: 'midia/imagens/uc/Figura-ação.png', data: png },
       ],
     }
     const accept = async () => {
@@ -573,13 +561,13 @@ describe('[UC-PACOTE-005] zipWriter: .iclass-curso.zip sem compressão com CRC-3
       expect(manifest.arquivos).toEqual([
         { caminho: 'conteudo/Apostila_SA1.md', tipo: 'conteudo', chave: 'Apostila_SA1', bytes: Buffer.byteLength(input.files[0].data), sha256: nodeSha(input.files[0].data) },
         { caminho: 'midia/uploads/plano_sa1.pdf', tipo: 'upload', bytes: pdf.length, sha256: nodeSha(pdf) },
-        { caminho: 'midia/imagens/uc/Figura ação.png', tipo: 'imagem', bytes: png.length, sha256: nodeSha(png) },
+        { caminho: 'midia/imagens/uc/Figura-ação.png', tipo: 'imagem', bytes: png.length, sha256: nodeSha(png) },
       ])
       const zipBytes = await blobBytes(blob)
-      const pkg = await readCoursePackage(Buffer.from(zipBytes), { verifyFiles: true })
-      expect(pkg.manifest.formato).toBe('iclass-curso')
-      expect(pkg.files.map((file) => [file.caminho, file.tipo, file.sha256])).toEqual(manifest.arquivos.map((item) => [item.caminho, item.tipo, item.sha256]))
-      expect((await openZip(zipBytes)).files.map((entry) => entry.path).at(-1)).toBe('manifest.json')
+      const zip = await openZip(zipBytes)
+      expect(zip.files.map((entry) => entry.path)).toEqual([...manifest.arquivos.map((item) => item.caminho), 'manifest.json'])
+      expect(JSON.parse(text(await zip.read('manifest.json')))).toEqual(manifest)
+      for (const item of manifest.arquivos) expect(nodeSha(await zip.read(item.caminho))).toBe(item.sha256)
       return zipBytes
     }
     const digest = vi.spyOn(globalThis.crypto.subtle, 'digest')
@@ -592,7 +580,7 @@ describe('[UC-PACOTE-005] zipWriter: .iclass-curso.zip sem compressão com CRC-3
     expect(await accept()).toEqual(withSubtle)
   })
 
-  it('o pacote recusa arquivo fora das pastas, apostila com nome que o servidor recusa e passar dos limites', async () => {
+  it('o pacote recusa arquivo fora das pastas, nome ou tipo que o servidor recusa, conteúdo que não é do tipo do nome e passar dos limites', async () => {
     const build = (files, limits) => buildCoursePackageZip({ manifest: { curso: {} }, files }, limits ? { limits } : {})
     await expectZipError(build([{ caminho: 'outra/x.md', data: 'x' }]), 'unsafe_path')
     await expectZipError(build([{ caminho: 'manifest.json', data: '{}' }]), 'unsafe_path')
@@ -603,11 +591,57 @@ describe('[UC-PACOTE-005] zipWriter: .iclass-curso.zip sem compressão com CRC-3
     await expectZipError(build([{ caminho: 'midia/uploads/sa1/plano.pdf', data: 'x' }]), 'unsafe_path')
     await expectZipError(build([{ caminho: 'midia/uploads/plano ação.pdf', data: 'x' }]), 'unsafe_path')
     await expectZipError(build([{ caminho: 'midia/imagens/uc/a:b.png', data: 'x' }]), 'unsafe_path')
-    await expectZipError(build([{ caminho: 'midia/uploads/a.pdf', data: '1' }, { caminho: 'midia/uploads/A.pdf', data: '2' }]), 'duplicate_path')
+    await expectZipError(build([{ caminho: 'midia/uploads/a.pdf', data: '%PDF-1' }, { caminho: 'midia/uploads/A.pdf', data: '%PDF-2' }]), 'duplicate_path')
+    // Tipo de arquivo (extensão) e assinatura dos primeiros bytes: as listas de
+    // coursePackage.js e uploadSecurity.js. Um simulador .html de uma SA derrubaria o pacote
+    // inteiro só na prévia do servidor; aqui o erro diz qual arquivo é.
+    const html = await expectZipError(build([{ caminho: 'midia/uploads/simulador.html', data: '<html></html>' }]), 'file_type')
+    expect(html.message).toMatch(/^O arquivo "simulador\.html" é de um tipo que o IClass não aceita no curso \(HTML\)\./)
+    expect(html.path).toBe('midia/uploads/simulador.html')
+    for (const caminho of ['midia/uploads/setup.exe', 'midia/uploads/LEIAME', 'midia/uploads/.txt', 'midia/uploads/figura.svg', 'midia/uploads/rede.pkt', 'midia/uploads/script.JS']) {
+      await expectZipError(build([{ caminho, data: 'texto' }]), 'file_type')
+    }
+    expect((await expectZipError(build([{ caminho: 'midia/imagens/uc/a.bmp', data: 'BM' }]), 'file_type')).message).toBe('A imagem "a.bmp" está num formato que a apostila não mostra (BMP). Use PNG, JPG, GIF, WEBP ou SVG.')
+    await expectZipError(build([{ caminho: 'midia/imagens/uc/sem-extensao', data: 'x' }]), 'file_type')
+    const fakePng = await expectZipError(build([{ caminho: 'midia/uploads/foto.png', data: 'não sou PNG' }]), 'file_signature')
+    expect(fakePng.message).toBe('O conteúdo do arquivo "foto.png" não é do tipo que o nome diz (PNG). O arquivo pode estar corrompido ou com a extensão trocada.')
+    await expectZipError(build([{ caminho: 'midia/imagens/uc/a.jpg', data: '%PDF-1.4' }]), 'file_signature')
+    await expectZipError(build([{ caminho: 'midia/imagens/uc/a.svg', data: '' }]), 'file_signature')
+    await expectZipError(build([{ caminho: 'midia/uploads/dados.csv', data: new Uint8Array([0x61, 0, 0x62]) }]), 'file_signature')
+    await expectZipError(build([{ caminho: 'conteudo/Apostila.md', data: new Uint8Array([0x23, 0x20, 0]) }]), 'file_signature')
     const small = { maxBytes: 1000, maxEntries: 3, maxTotalBytes: 100, maxEntryBytes: 60 }
     await expectZipError(build([{ caminho: 'midia/uploads/a.txt', data: 'x'.repeat(61) }], small), 'too_large')
     await expectZipError(build([{ caminho: 'midia/uploads/a.txt', data: 'x'.repeat(60) }, { caminho: 'midia/uploads/b.txt', data: 'x'.repeat(60) }], small), 'too_large')
     await expectZipError(build(['a', 'b', 'c'].map((name) => ({ caminho: `midia/uploads/${name}.txt`, data: name })), small), 'too_many_entries')
+  })
+  it('extensão como o path.extname do servidor e assinatura dos primeiros bytes de cada tipo aceito', () => {
+    for (const name of ['LEIAME', '.png', 'a.', '..png', '...png', 'a..png', 'a.PNG', 'x/y.b/z', 'uc/.a.b', 'a.b.c', '..', 'uc/..', 'a. png', 'Figura-ação.JPeG']) {
+      expect(extensionOf(name), name).toBe(nodePath.extname(name).toLowerCase())
+    }
+    expect(PACKAGE_UPLOAD_EXTENSIONS.filter((ext) => BLOCKED_UPLOAD_EXTENSIONS.includes(ext))).toEqual([])
+    const ascii = (value) => new TextEncoder().encode(value)
+    const ok = {
+      '.png': new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]),
+      '.jpg': new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
+      '.jpeg': new Uint8Array([0xff, 0xd8, 0xff, 0xdb]),
+      '.gif': ascii('GIF89a...'),
+      '.webp': ascii('RIFF\u0000\u0000\u0000\u0000WEBPVP8 '),
+      '.pdf': ascii('%PDF-1.7'),
+      '.docx': ascii('PK\u0003\u0004'),
+      '.xls': new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1]),
+      '.mp4': ascii('\u0000\u0000\u0000\u0018ftypmp42'),
+      '.webm': new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+      '.csv': ascii('a;b\n1;2\n'),
+      '.svg': ascii('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+    }
+    for (const [ext, data] of Object.entries(ok)) {
+      expect(signatureMatches(data, ext), ext).toBe(true)
+      expect(signatureMatches(ascii('\u0000qualquer coisa'), ext), `${ext} errado`).toBe(false)
+    }
+    expect(signatureMatches(new Uint8Array(0), '.txt')).toBe(true) // texto vazio: como no servidor
+    expect(signatureMatches(ascii('texto'), '.bmp')).toBe(false)
+    // Só os 32 primeiros bytes contam (o servidor lê só eles).
+    expect(signatureMatches(ascii(`${'a'.repeat(32)}\u0000`), '.md')).toBe(true)
   })
 })
 
