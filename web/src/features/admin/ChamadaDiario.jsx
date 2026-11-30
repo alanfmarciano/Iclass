@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, BookOpen, Check, Loader2, RotateCcw } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Textarea } from '../../components/ui/Textarea'
@@ -21,10 +21,14 @@ import { api } from '../../lib/api'
 // este bloco enquanto carrega), não joga fora o que ficou por salvar: a sessão daquela
 // data segue sozinha, encadeia a gravação pendente depois da que está em curso e, se a
 // gravação falhar (rede, outra aba gravou antes), guarda o texto até a data ser aberta de
-// novo, quando ele volta para os campos com um aviso. Abrir de novo uma data que ainda
-// está gravando espera a gravação terminar antes de ler. Fechar ou recarregar a aba com
-// texto por salvar: o navegador pergunta antes, e o texto da data na tela vai num pedido
-// que sobrevive à saída da página (keepalive).
+// novo, quando ele volta para os campos com um aviso. Enquanto isso, o bloco de qualquer
+// outra data lista os dias com texto guardado e oferece "Tentar salvar agora". Abrir de
+// novo uma data que ainda está gravando espera a gravação terminar antes de ler.
+// Fechar ou recarregar a aba com texto por salvar (na data da tela, numa gravação em
+// curso ou guardado de uma data que já saiu da tela, mesmo depois de sair da Chamada): o
+// navegador pergunta antes, e o texto vai num pedido que sobrevive à saída da página
+// (keepalive). O aviso do navegador é do módulo, não do bloco: ele continua valendo
+// depois que a Chamada sai da tela.
 // ---------------------------------------------------------------------------
 const AUTOSAVE_MS = 2000
 const brTime = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -34,12 +38,26 @@ const EMPTY = Object.freeze({ conteudo: '', atividade: '' })
 // Fora do componente, porque precisam sobreviver a ele: a gravação em curso de cada data
 // e o texto que não chegou ao servidor depois que a data saiu da tela.
 const pendingSaves = new Map() // chave -> Promise da sessão que ainda grava
-const unsavedDrafts = new Map() // chave -> { texts, ordens, versao, conflito, erro }
+const unsavedDrafts = new Map() // chave -> { courseId, className, date, mesmoAssim, texts, ordens, versao, conflito, erro }
 const liveSessions = new Set() // sessões com gravação em curso ou texto por salvar
+
+// Quem mostra a lista de textos guardados (o aviso das outras datas) é avisado quando ela muda.
+const draftListeners = new Set()
+let draftsVersion = 0
+function draftsChanged() {
+  draftsVersion += 1
+  draftListeners.forEach((listener) => listener())
+}
+function subscribeDrafts(listener) {
+  draftListeners.add(listener)
+  return () => draftListeners.delete(listener)
+}
+const getDraftsVersion = () => draftsVersion
 
 // Para os testes: começa sem gravação pendente nem texto guardado.
 export function resetChamadaDiarioState() {
   pendingSaves.clear(); unsavedDrafts.clear(); liveSessions.clear()
+  draftsChanged()
 }
 
 function textsOf(diario) {
@@ -55,7 +73,7 @@ function newSession({ courseId, className, date, mesmoAssim }) {
     key: `${courseId}::${className}::${date}`,
     courseId, className, date, mesmoAssim: !!mesmoAssim,
     versao: null, texts: {}, dirty: new Set(),
-    saving: false, again: false, running: null,
+    saving: false, again: false, running: null, timer: null,
     conflict: null, error: null, closed: false,
     // active: é a data que está na tela. ui: o que a gravação muda na tela (só se active).
     active: true, ui: null,
@@ -104,12 +122,14 @@ function keepUnsaved(session) {
   if (session.active || !session.dirty.size || session.closed) return
   const ordens = [...session.dirty]
   unsavedDrafts.set(session.key, {
+    courseId: session.courseId, className: session.className, date: session.date, mesmoAssim: session.mesmoAssim,
     texts: Object.fromEntries(ordens.map((ordem) => [ordem, { ...(session.texts[ordem] || EMPTY) }])),
     ordens,
     versao: session.versao,
     conflito: !!session.conflict,
     erro: session.conflict ? null : session.error,
   })
+  draftsChanged()
 }
 
 function settle(session) {
@@ -146,6 +166,57 @@ function flushSession(session, { keepalive = false } = {}) {
   return running
 }
 
+// Tenta gravar o texto guardado das datas que já saíram da tela (as sem conflito: no
+// conflito a escolha é do professor, na data). Cada uma vira uma sessão fora da tela: deu
+// certo, o texto sai da lista; não deu, volta para ela (com o conflito, se for o caso).
+// Abrir a data enquanto isso espera a gravação terminar (pendingSaves), como sempre.
+function retryDrafts({ keepalive = false, except = null } = {}) {
+  const runs = []
+  for (const [key, draft] of [...unsavedDrafts]) {
+    if (key === except || draft.conflito || pendingSaves.has(key)) continue
+    unsavedDrafts.delete(key)
+    const session = newSession(draft)
+    session.active = false
+    session.versao = draft.versao
+    session.texts = { ...draft.texts }
+    session.dirty = new Set(draft.ordens.map(Number))
+    session.error = draft.erro
+    runs.push(flushSession(session, { keepalive }))
+  }
+  if (runs.length) draftsChanged()
+  return Promise.all(runs)
+}
+
+// Há texto por salvar em algum lugar: na data da tela, numa gravação em curso ou guardado
+// de uma data que saiu da tela.
+const hasUnsavedWork = () => pendingSaves.size > 0 || unsavedDrafts.size > 0 || [...liveSessions].some(hasPending)
+
+// Fechar ou recarregar a aba com texto por salvar: o navegador pergunta antes; e na saída
+// o texto por salvar vai num pedido que sobrevive à página (keepalive). Fica no módulo, uma
+// vez só, e não sai com o bloco: o texto guardado e a gravação em curso continuam depois
+// que a Chamada sai da tela (antes, o aviso saía junto com o bloco e o texto guardado não
+// contava, e recarregar a aba perdia o texto sem perguntar).
+let unloadGuardInstalled = false
+function installUnloadGuard() {
+  if (unloadGuardInstalled || typeof window === 'undefined') return
+  unloadGuardInstalled = true
+  window.addEventListener('beforeunload', (event) => {
+    if (!hasUnsavedWork()) return
+    event.preventDefault()
+    event.returnValue = ''
+  })
+  window.addEventListener('pagehide', () => {
+    liveSessions.forEach((session) => {
+      if (session.saving || !session.dirty.size || session.conflict || session.closed) return
+      clearTimeout(session.timer)
+      flushSession(session, { keepalive: true })
+    })
+    retryDrafts({ keepalive: true })
+  })
+}
+
+const brDay = (date) => { const [, m, d] = String(date || '').split('-'); return d && m ? `${d}/${m}` : String(date || '') }
+
 export function ChamadaDiario({ courseId, className, date, readOnly = false, accountEmail = '', mesmoAssim = false }) {
   const [diario, setDiario] = useState(null)
   const [limites, setLimites] = useState({ conteudoMax: 2000, atividadeMax: 1000 })
@@ -160,8 +231,6 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
   const timerRef = useRef(null)
   const key = `${courseId}::${className}::${date}`
   const locked = readOnly || closed || !!diario?.encerrada
-  const lockedRef = useRef(locked)
-  lockedRef.current = locked
 
   // O que a gravação de uma sessão muda na tela, só enquanto ela é a data na tela.
   function attachUi(session) {
@@ -212,6 +281,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
       const draft = unsavedDrafts.get(session.key)
       if (draft) {
         unsavedDrafts.delete(session.key)
+        draftsChanged()
         const changed = session.closed ? [] : draft.ordens.filter((ordem) => !sameText(draft.texts[ordem], base[ordem]))
         if (changed.length) {
           session.texts = { ...base }
@@ -256,27 +326,13 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
   // A chamada da data passou para o "mesmo assim" (reposição) sem trocar de data.
   useEffect(() => { if (sessionRef.current) sessionRef.current.mesmoAssim = !!mesmoAssim }, [mesmoAssim])
 
-  // Fechar ou recarregar a aba com texto por salvar: o navegador pergunta antes; e o
-  // texto da data na tela vai num pedido que sobrevive à saída da página (keepalive).
-  useEffect(() => {
-    const onBeforeUnload = (event) => {
-      if (!pendingSaves.size && ![...liveSessions].some(hasPending)) return
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    const onPageHide = () => {
-      const session = sessionRef.current
-      if (!session || session.saving || !session.dirty.size || session.conflict || session.closed || lockedRef.current) return
-      clearTimeout(timerRef.current)
-      flushSession(session, { keepalive: true })
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    window.addEventListener('pagehide', onPageHide)
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload)
-      window.removeEventListener('pagehide', onPageHide)
-    }
-  }, [])
+  // Fechar ou recarregar a aba com texto por salvar: o aviso do navegador é do módulo
+  // (installUnloadGuard) e continua depois que este bloco sai da tela.
+  useEffect(() => { installUnloadGuard() }, [])
+
+  // Texto guardado de outras datas (a gravação falhou depois que elas saíram da tela).
+  useSyncExternalStore(subscribeDrafts, getDraftsVersion, getDraftsVersion)
+  const otherDrafts = [...unsavedDrafts.entries()].filter(([draftKey]) => draftKey !== key).map(([, draft]) => draft)
 
   function edit(ordem, field, value) {
     const session = sessionRef.current
@@ -289,7 +345,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
     setDirtyOrdens([...session.dirty])
     setStatus(null)
     clearTimeout(timerRef.current)
-    if (!session.conflict) timerRef.current = setTimeout(() => flushSession(session), AUTOSAVE_MS)
+    if (!session.conflict) session.timer = timerRef.current = setTimeout(() => flushSession(session), AUTOSAVE_MS)
   }
 
   function retry() {
@@ -335,7 +391,22 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
       </section>
     )
   }
-  if (!diario || !Array.isArray(diario.aulas) || diario.aulas.length === 0) return null
+  // Aviso do texto guardado de outras datas: fica na tela até ele ser salvo.
+  const retryable = otherDrafts.some((draft) => !draft.conflito)
+  const draftDays = otherDrafts.map((draft) => `${brDay(draft.date)} (${draft.className})`)
+  const draftsNotice = !readOnly && otherDrafts.length > 0 ? (
+    <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft p-3 space-y-2 text-sm text-text">
+      <p>
+        O conteúdo das aulas de {draftDays.length > 1 ? `${draftDays.slice(0, -1).join(', ')} e ${draftDays[draftDays.length - 1]}` : draftDays[0]} não foi salvo.
+        {' '}Ele está guardado nesta aba: abra {draftDays.length > 1 ? 'cada dia' : 'esse dia'} para conferir{retryable ? ', ou tente salvar agora' : ' e escolher o que fazer com ele'}. Fechar ou recarregar a aba antes disso faz o navegador perguntar.
+      </p>
+      {retryable && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => retryDrafts({ except: key })}>Tentar salvar agora</Button>}
+    </div>
+  ) : null
+
+  if (!diario || !Array.isArray(diario.aulas) || diario.aulas.length === 0) {
+    return draftsNotice ? <section aria-label="Conteúdo das aulas" className="rounded-xl border border-border bg-surface p-3 sm:p-4">{draftsNotice}</section> : null
+  }
 
   const someContent = diario.aulas.some((aula) => (texts[aula.ordem]?.conteudo || texts[aula.ordem]?.atividade))
   const otherAuthor = diario.atualizadoPor && accountEmail && diario.atualizadoPor.toLowerCase() !== String(accountEmail).toLowerCase()
@@ -360,6 +431,8 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
           ) : null}
         </div>
       </div>
+
+      {draftsNotice}
 
       {restored && dirtyOrdens.length > 0 && !locked && (
         <p role="alert" className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-text">

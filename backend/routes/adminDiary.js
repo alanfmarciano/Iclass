@@ -57,7 +57,7 @@ const { reportIdentity } = require('../utils/studentReport.js');
 const {
     classEntryCourseId, classEntryName, isClosedStudentStatus, lastStatusChangeIndex, studentInClass, studentStatusSince,
 } = require('../utils/students.js');
-const { body, bool, int, list, oneOf, query, shape, str } = require('../utils/inputSchema.js');
+const { body, bool, int, list, query, shape, str } = require('../utils/inputSchema.js');
 
 const { DIARY_LIMITS } = diary;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,7 +70,9 @@ const CLASS_FIELDS = {
 };
 
 const SCHEMAS = Object.freeze({
-    day: query({ ...CLASS_FIELDS, mesmoAssim: oneOf(['', '0', '1', 'true', 'false', 'sim'], { label: 'mesmo assim' }) }),
+    // "Mesmo assim" como no roster da Chamada: '1', 'true' ou 'sim' em qualquer caixa;
+    // outro valor vale "não" (o roster também o ignora).
+    day: query({ ...CLASS_FIELDS, mesmoAssim: str({ max: 20, label: 'mesmo assim' }) }),
     month: query({
         courseId: CLASS_FIELDS.courseId,
         studentClass: CLASS_FIELDS.studentClass,
@@ -181,8 +183,9 @@ function createAdminDiaryRouter() {
         if (!found) return undefined;
         if (!isValidDate(params.date)) return invalidDate(res);
         res.set('Cache-Control', 'no-store');
-        // Os mesmos valores que o roster da Chamada aceita para o "mesmo assim".
-        const mesmoAssim = ['1', 'true', 'sim'].includes(params.mesmoAssim);
+        // Os mesmos valores que o roster da Chamada aceita para o "mesmo assim" (admin.js,
+        // GET /api/admin/attendance/roster): qualquer caixa, valor desconhecido vale "não".
+        const mesmoAssim = ['1', 'true', 'sim'].includes(String(params.mesmoAssim || '').trim().toLowerCase());
         return res.json({ success: true, diario: view(found, params.date, mesmoAssim), limites: DIARY_LIMITS });
     }));
 

@@ -43,9 +43,11 @@
 2. Em cada cartão (Aula 1 · 07:30 · Redes), escreve o **Conteúdo ministrado** e, se quiser, a **Atividade**.
 3. O sistema salva sozinho 2 s depois da última tecla ("Salvo às 10:42"), só as aulas que mudaram, com a versão que a tela leu.
 4. Se outra aba ou outra pessoa gravou antes, o sistema não sobrescreve: a tela mostra o aviso e deixa escolher entre **Ver a versão salva** e **Gravar o meu texto por cima**.
-5. Se o instrutor troca de data ou sai da Chamada com texto por salvar (mesmo com uma gravação ainda em andamento), o texto é gravado logo depois; se a gravação falhar, ele volta para os campos, com um aviso, quando o dia é aberto de novo. Fechar ou recarregar a aba com texto por salvar faz o navegador perguntar antes.
+5. Se o instrutor troca de data ou sai da Chamada com texto por salvar (mesmo com uma gravação ainda em andamento), o texto é gravado logo depois; se a gravação falhar, ele fica guardado na aba e volta para os campos, com um aviso, quando o dia é aberto de novo, e o bloco dos outros dias lista os dias sem salvar com **Tentar salvar agora**. Fechar ou recarregar a aba com texto por salvar (o do dia aberto, o guardado de outro dia ou uma gravação em curso, também depois de sair da Chamada) faz o navegador perguntar antes.
 
-**Fluxo alternativo (dia sem aula):** num feriado ou fora do período letivo, o bloco só aparece depois de **Fazer a chamada mesmo assim** (reposição); sem a reposição, o servidor recusa o conteúdo ("Não há aula neste dia no calendário da turma..."). O conteúdo gravado antes de o dia virar feriado (ou antes de a grade mudar) aparece abaixo do aviso de dia sem aula, marcado "fora da grade deste dia", e continua alterável.
+**Fluxo alternativo (dia sem aula):** num feriado ou fora do período letivo, o bloco só aparece depois de **Fazer a chamada mesmo assim** (reposição); sem a reposição, o servidor recusa o conteúdo ("Não há aula neste dia no calendário da turma..."). O conteúdo gravado antes de o dia virar feriado (ou antes de a grade mudar) aparece abaixo do aviso de dia sem aula, marcado "fora da grade deste dia", e continua alterável. Na reposição, o conteúdo grava mesmo antes de a chamada ser concluída e, sozinho, já conta como aula dada no diário do mês (D5: aula dada = chamada ou conteúdo).
+
+**Fluxo alternativo (turma sem alunos):** a turma nova, ainda sem matrículas, mostra "Turma sem alunos" e, abaixo, o bloco **Conteúdo das aulas** do dia, que grava como sempre.
 
 **Resultado esperado:** o diário do dia volta igual ao reabrir a data; a primeira gravação fica na Auditoria como "Diário da aula registrado" e a mudança feita por outra pessoa, ou mais de 24 h depois, como "Diário da aula alterado", com o antes e o depois. O diário nunca é apagado pela tela.
 

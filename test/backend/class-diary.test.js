@@ -335,11 +335,22 @@ test('[UC-DIARIO-001] dia não letivo: a grade do dia vem do calendário (lesson
     assert.equal((await save('prof', { versao: 2, date: '2026-11-17', aulas: [{ ordem: 2, conteudo: 'Nova no recesso' }] })).body.code, 'no_lesson_day');
     // mesmoAssim de tipo errado: 400 do schema.
     assert.equal((await save('prof', { versao: 2, mesmoAssim: 'sim', aulas: [] })).status, 400);
-    assert.equal((await read('prof', `${Q}&mesmoAssim=talvez`)).status, 400);
-    // Os mesmos valores do roster da Chamada: antes, mesmoAssim=sim dava 400 só aqui.
-    const sim = await read('prof', `${Q}&mesmoAssim=sim`);
-    assert.equal(sim.status, 200);
-    assert.equal(sim.body.diario.mesmoAssim, true);
+    // Os mesmos valores do roster da Chamada (admin.js, GET roster): '1', 'true' e 'sim' em
+    // qualquer caixa ligam; valor desconhecido vale "não", sem 400. Antes, só as minúsculas
+    // exatas, e 'SIM' ou 'talvez' davam 400 só aqui.
+    for (const value of ['sim', 'SIM', ' Sim ', 'TRUE', '1']) {
+        const on = await read('prof', `${Q}&mesmoAssim=${encodeURIComponent(value)}`);
+        assert.equal(on.status, 200, value);
+        assert.equal(on.body.diario.mesmoAssim, true, value);
+    }
+    // Sem a reposição pedida, a chamada lançada na data já liga o "mesmo assim"; num dia
+    // sem chamada, o valor desconhecido fica como "não", igual ao roster.
+    for (const value of ['talvez', 'NAO', '0', 'false', '']) {
+        const off = await read('prof', `courseId=${COURSE}&studentClass=1DES&date=2026-11-17&mesmoAssim=${encodeURIComponent(value)}`);
+        assert.equal(off.status, 200, value);
+        assert.equal(off.body.diario.mesmoAssim, false, value);
+    }
+    assert.equal((await read('prof', `${Q}&mesmoAssim=${'x'.repeat(21)}`)).status, 400, 'texto longo demais: 400 do schema');
 });
 
 test('[UC-DIARIO-001] falha ao gravar no banco desfaz a mudança na memória; a tela tenta de novo com a mesma versão', async () => {

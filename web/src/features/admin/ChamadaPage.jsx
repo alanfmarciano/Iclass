@@ -208,7 +208,11 @@ export default function ChamadaPage() {
       setSavedAt(rows.some((s) => s.salvo && s.origin !== 'login') ? 'carregado' : rows.some((s) => s.salvo) ? 'automatica' : null)
     } catch (e) { setError(e) } finally { setLoading(false) }
   }
-  useEffect(() => { api.get('/api/settings/public', { auth: false }).then((r) => { if (r && r.today) setDate(r.today) }).catch(() => {}) }, [])
+  // O "hoje" da escola (fuso das configurações) só vale enquanto ninguém escolheu a data:
+  // antes, a resposta que chegava depois da escolha voltava a data para hoje sem aviso, e
+  // o conteúdo das aulas escrito em seguida ia para o dia errado.
+  const datePickedRef = useRef(false)
+  useEffect(() => { api.get('/api/settings/public', { auth: false }).then((r) => { if (r && r.today && !datePickedRef.current) setDate(r.today) }).catch(() => {}) }, [])
   // Outra turma ou outra data começa sem o "mesmo assim".
   useEffect(() => { setMesmoAssim(false); load(false) /* eslint-disable-next-line */ }, [className, date, activeCourseId])
   const fazerMesmoAssim = () => { setMesmoAssim(true); load(true) }
@@ -415,7 +419,7 @@ export default function ChamadaPage() {
         <div className="flex flex-col gap-1.5"><span className="text-sm font-medium text-text">Turma</span><div className="h-[38px] rounded-md border border-border bg-surface-2 px-3 py-2 text-sm font-semibold text-text">{className}</div></div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="attendance-date" className="text-sm font-medium text-text">Data</label>
-          <input id="attendance-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm" />
+          <input id="attendance-date" type="date" value={date} onChange={(e) => { datePickedRef.current = true; setDate(e.target.value) }} className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm" />
         </div>
       </div>
 
@@ -424,7 +428,14 @@ export default function ChamadaPage() {
       ) : (
         <PageState loading={loading} error={error} onRetry={() => load()}>
           {roster.length === 0 ? (
-            <div className="bg-surface border border-border rounded-xl p-6"><EmptyState icon={Users} title="Turma sem alunos" description="Nenhum aluno matriculado nesta turma." /></div>
+            // Turma sem alunos (turma nova, antes das matrículas): sem chamada, mas o
+            // conteúdo das aulas do dia já pode ser registrado (o diário é da turma).
+            <div className="space-y-4">
+              <div className="bg-surface border border-border rounded-xl p-6"><EmptyState icon={Users} title="Turma sem alunos" description="Nenhum aluno matriculado nesta turma." /></div>
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} mesmoAssim={!!semAula && mesmoAssim} />
+              )}
+            </div>
           ) : grade.length === 0 && semAula ? (
             // Dia sem aula (B3 e B7 / P2-S6, FUN-15): a faixa diz por quê, sem a grade; no
             // celular o texto quebra e o botão ocupa a largura toda.

@@ -380,6 +380,60 @@ describe('Exportar a presença e o conteúdo das aulas (B11, FUN-09)', () => {
       // Antes, a sessão largada da primeira montagem ficava "por salvar" até fechar a aba.
       expect(beforeUnloadBlocked()).toBe(false)
     })
+
+    // Rodada de pendências do B11 (lost.cjs do revisor): antes, com o POST falhando, trocar
+    // de data ou sair da Chamada e recarregar a aba não perguntava nada e o texto sumia.
+    it('[UC-DIARIO-001] sem rede: trocar de data e recarregar pergunta; a outra data lista o dia sem salvar; sair da Chamada continua perguntando', async () => {
+      rotasComData()
+      mocks.post.mockRejectedValue(Object.assign(new Error('Sem conexão com o servidor.'), { status: 0 }))
+      await abrirEscrever('Texto que vai sumir')
+      await trocarData('2026-11-11')
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+      expect(await screen.findByText(/O conteúdo das aulas de 10\/11 \(1DES\) não foi salvo\./)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Tentar salvar agora' })).toBeInTheDocument()
+      expect(beforeUnloadBlocked()).toBe(true)
+      // Sair da Chamada (a página sai da tela): o aviso do navegador continua.
+      cleanup()
+      expect(beforeUnloadBlocked()).toBe(true)
+      // Voltar à Chamada e ao dia: o texto volta, e salvo, nada mais pergunta.
+      mocks.post.mockReset()
+      mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...vazio('2026-11-10'), versao: 1 } })
+      render(<ChamadaPage />)
+      await waitFor(() => expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Texto que vai sumir'))
+      fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar de novo' }))
+      expect(await screen.findByText(/Salvo às/)).toBeInTheDocument()
+      expect(beforeUnloadBlocked()).toBe(false)
+    })
+  })
+
+  it('[UC-DIARIO-001] a data escolhida antes de chegar o "hoje" da escola não volta para hoje (o conteúdo não vai para o dia errado)', async () => {
+    let releaseToday
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/settings/public')) return new Promise((resolve) => { releaseToday = () => resolve({ today: '2026-11-10' }) })
+      return routes(url)
+    })
+    render(<ChamadaPage />)
+    await waitFor(() => expect(releaseToday).toBeTypeOf('function'))
+    fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-07-13' } })
+    releaseToday()
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/roster?studentClass=1DES&courseId=curso1&date=2026-07-13')))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByLabelText('Data')).toHaveValue('2026-07-13')
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary?courseId=curso1&studentClass=1DES&date=2026-07-13')))
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary?courseId=curso1&studentClass=1DES&date=2026-11-10'))
+  })
+
+  it('[UC-DIARIO-001] turma sem alunos: o aviso "Turma sem alunos" e, abaixo, o conteúdo das aulas do dia, que grava', async () => {
+    mocks.get.mockImplementation(async (url) => (url.startsWith('/api/admin/attendance/roster') ? rosterWith([]) : routes(url)))
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...diario, versao: 1 } })
+    render(<ChamadaPage />)
+    expect(await screen.findByText('Turma sem alunos')).toBeInTheDocument()
+    // Antes, o ramo "Turma sem alunos" vinha antes e o bloco não aparecia.
+    const campos = await screen.findAllByLabelText('Conteúdo ministrado')
+    expect(campos).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Concluir chamada' })).not.toBeInTheDocument()
+    fireEvent.change(campos[0], { target: { value: 'Apresentação do curso' } })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ aulas: [{ ordem: 1, conteudo: 'Apresentação do curso', atividade: '' }] })), { timeout: 4000 })
   })
 
   it('[UC-DIARIO-001] feriado cadastrado depois do conteúdo: o conteúdo gravado aparece abaixo do aviso, fora da grade, e pode ser corrigido', async () => {
