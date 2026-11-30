@@ -181,3 +181,17 @@ describe('Início do aluno · Continue de onde parou', () => {
     expect(navigate).toHaveBeenCalledWith('/aluno/modulos')
   })
 })
+
+// Fase 3, B18 (P4-S13; FUN-17): o cartão Frequência leva à página com as faltas por
+// disciplina e os dias (antes o número não levava a nada).
+describe('Início do aluno · Frequência', () => {
+  it('[UC-CONTA-004] o cartão Frequência abre a página Frequência', () => {
+    mocks.dashboard = { modules: [], announcements: [], calendar: [], frequency: 87 }
+    mocks.assignments = { serverNow: Date.now(), timezone: 'America/Sao_Paulo', assignments: [] }
+    render(<MemoryRouter><InicioPage /></MemoryRouter>)
+    const card = screen.getByRole('button', { name: /Frequência\s*87%/ })
+    expect(card).toHaveTextContent('Ver faltas por disciplina')
+    fireEvent.click(card)
+    expect(navigate).toHaveBeenCalledWith('/aluno/frequencia')
+  })
+})

@@ -81,12 +81,38 @@ const DIFERENCAS_ESPERADAS = [
         'memoriaDepoisDeApagar.auditLogs.*.details.removed.conversations',
         'encerradosDepois.*.counts.conversations',
     ].map(caminho => ({ caminho, motivo: 'C13 (P5-S7a): contagem "Conversas com professores" do handler das conversas.' })),
+    // B10 (P2-S9): o histórico de matrícula registra o handler 'historicoMatriculas' com
+    // contagem ("Histórico de matrículas"), nos mesmos lugares (0 aqui: os alunos do gerador
+    // já nascem encerrados, sem histórico gravado). O teste de baixo confere os valores.
+    ...[
+        'encerrados.*.counts.historicoMatriculas',
+        'encerradosRota.body.items.*.counts.historicoMatriculas',
+        'anonimizar.body.kept.historicoMatriculas',
+        'memoriaDepoisDeAnonimizar.auditLogs.*.details.kept.historicoMatriculas',
+        'apagar.body.removed.historicoMatriculas',
+        'memoriaDepoisDeApagar.auditLogs.*.details.kept.historicoMatriculas',
+        'memoriaDepoisDeApagar.auditLogs.*.details.removed.historicoMatriculas',
+        'encerradosDepois.*.counts.historicoMatriculas',
+    ].map(caminho => ({ caminho, motivo: 'B10 (P2-S9): contagem "Histórico de matrículas" do handler do histórico de matrícula.' })),
     // C14 (P5-S7b, revisão): o sino do aluno e o do painel mandam mensagensNovas (conversas
     // com mensagem nova, contadas antes do corte da lista), para o número do menu
     // Mensagens. Campo novo; os itens e o unread continuam os de antes (0 aqui: o gerador
     // não tem conversa).
     ...['sinoAluno.body.mensagensNovas', 'sinoInstrutor.body.mensagensNovas']
         .map(caminho => ({ caminho, motivo: 'C14 (P5-S7b): mensagensNovas no sino para o contador do menu Mensagens.' })),
+    // B16 (P4-S11, X8 e D12 do P4): no 'apagar de vez' o certificado não sai mais; fica sem
+    // dado pessoal (studentEmail vazio, cadastroApagado) e o código continua conferível. A
+    // contagem dele sai de 'removed' e vai para 'kept' (resposta e auditoria), e a mensagem
+    // da resposta diz que os certificados ficam. O anonimizar continua igual ao de antes
+    // (certificado antigo só troca o e-mail). O teste de baixo confere os valores.
+    ...[
+        'apagar.body.message',
+        'apagar.body.removed.certificates',
+        'apagar.body.kept',
+        'memoriaDepoisDeApagar.certificates.**',
+        'memoriaDepoisDeApagar.auditLogs.*.details.removed.certificates',
+        'memoriaDepoisDeApagar.auditLogs.*.details.kept',
+    ].map(caminho => ({ caminho, motivo: 'B16 (P4-S11): o certificado fica no apagar de vez, sem dado pessoal (D12).' })),
 ];
 
 function run(env = {}) {
@@ -223,10 +249,61 @@ test('[UC-FUNDACAO-002] C13: a contagem nova das conversas é 0 sem conversa e t
     walk(output, '');
     assert.ok(values.length >= 9, JSON.stringify(values));
     values.forEach(([where, value]) => assert.equal(value, 0, where));
-    assert.deepEqual(output.encerradosRota.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores' });
+    // B10 (P2-S9): o histórico de matrícula também tem contagem (o teste de baixo).
+    assert.deepEqual(output.encerradosRota.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas' });
     // Sem conversa, Meus dados continua o de antes (sem seção nova).
     assert.equal('conversas' in output.meusDadosAluno, false);
     assert.equal('conversas' in output.meusDadosAdmin, false);
+});
+
+test('[UC-MATRICULA-002] B10: a contagem nova do histórico de matrícula é 0 sem histórico e tem o nome "Histórico de matrículas"', () => {
+    const { output } = run();
+    const values = [];
+    const walk = (value, pathText) => {
+        if (!value || typeof value !== 'object') return;
+        Object.keys(value).forEach(key => {
+            const next = pathText ? `${pathText}.${key}` : key;
+            if (key === 'historicoMatriculas' && /\.(counts|kept|removed)\.historicoMatriculas$/.test(next)) values.push([next, value[key]]);
+            else walk(value[key], next);
+        });
+    };
+    walk(output, '');
+    assert.ok(values.length >= 9, JSON.stringify(values));
+    values.forEach(([where, value]) => assert.equal(value, 0, where));
+    assert.equal(output.encerradosRota.body.countLabels.historicoMatriculas, 'Histórico de matrículas');
+    // Sem histórico, Meus dados continua o de antes (sem seção nova).
+    assert.equal('enrollmentHistory' in output.meusDadosAluno, false);
+    assert.equal('enrollmentHistory' in output.meusDadosAdmin, false);
+});
+
+test('[UC-CERT-004] B16: no apagar de vez o certificado fica sem dado pessoal e vai para kept; o anonimizar é o de antes', () => {
+    const { output } = run();
+    // Antes: o certificado do Caio (apagado) saía; os outros dois ficavam.
+    assert.deepEqual(BEFORE.memoriaDepoisDeApagar.certificates.map(item => item.id), ['cert_bia', 'cert_duda']);
+    const after = output.memoriaDepoisDeApagar.certificates;
+    assert.deepEqual(after.map(item => item.id), ['cert_bia', 'cert_caio', 'cert_duda']);
+    const caio = after.find(item => item.id === 'cert_caio');
+    assert.equal(caio.code, 'CERT-C', 'o código impresso continua conferível');
+    assert.equal(caio.studentEmail, '');
+    assert.equal(caio.cadastroApagado, true);
+    // Fora o id do registro (que a fixture escreveu com o nome), nada do aluno apagado fica.
+    const { id, ...rest } = caio;
+    assert.equal(id, 'cert_caio');
+    assert.ok(!/caio/i.test(JSON.stringify(rest)), 'nada do aluno apagado fica no certificado');
+    // Os outros dois são os de antes, campo a campo (o da Bia já com o pseudônimo).
+    assert.deepEqual(after.filter(item => item.id !== 'cert_caio'), BEFORE.memoriaDepoisDeApagar.certificates);
+    assert.deepEqual(output.memoriaDepoisDeAnonimizar.certificates, BEFORE.memoriaDepoisDeAnonimizar.certificates);
+    // A contagem passa de 'removed' para 'kept', com o mesmo número.
+    assert.equal(BEFORE.apagar.body.removed.certificates, 1);
+    assert.equal('certificates' in output.apagar.body.removed, false);
+    assert.deepEqual(output.apagar.body.kept, { certificates: 1 });
+    const { certificates, ...restBefore } = BEFORE.apagar.body.removed;
+    assert.equal(certificates, 1);
+    assert.deepEqual(Object.fromEntries(Object.entries(output.apagar.body.removed).filter(([key]) => key in restBefore)), restBefore);
+    const purged = output.memoriaDepoisDeApagar.auditLogs.find(entry => entry.action === 'student_purged');
+    assert.deepEqual(purged.details.kept, { certificates: 1 });
+    assert.equal('certificates' in purged.details.removed, false);
+    assert.match(output.apagar.body.message, /^Cadastro apagado de vez\. Os certificados emitidos ficam guardados sem o nome/);
 });
 
 test('o comparador acha diferença de valor, de chave e de ordem (não ficou cego)', () => {

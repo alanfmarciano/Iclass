@@ -145,8 +145,9 @@ test('[UC-FUNDACAO-003] anonimizar: o handler recebe o aluno com os e-mails dele
     // C10 (P1-h) e C12 (P5-S4): os handlers de Trabalhos entregues (assignmentSubmissions) e
     // de Grupos de alunos (classGroups) agora ficam sempre registrados (classGroups carrega
     // antes, pelo middlewares.js). C13 (P5-S7a): o de Conversas com professores
-    // (conversations) também, carregado junto pelo middlewares.js.
-    assert.deepEqual(Object.keys(response.body.kept), ['submissions', 'attendance', 'certificates', 'classGroups', 'conversations', 'assignmentSubmissions', 'entregasTeste']);
+    // (conversations) também, carregado junto pelo middlewares.js. B10 (P2-S9): o do
+    // Histórico de matrículas (historicoMatriculas) também (HANDLER_MODULES de studentDataHandlers.js).
+    assert.deepEqual(Object.keys(response.body.kept), ['submissions', 'attendance', 'certificates', 'classGroups', 'conversations', 'assignmentSubmissions', 'historicoMatriculas', 'entregasTeste']);
     assert.equal(calls.length, 1);
     const [, aluno, pseudonimo] = calls[0];
     assert.equal(aluno.email, BIA);
@@ -178,10 +179,11 @@ test('[UC-FUNDACAO-003] apagar de vez: o handler tira os registros do aluno, inc
 test('[UC-FUNDACAO-003] Cadastros encerrados e Meus dados trazem a coleção nova (versão do aluno e do administrador)', async () => {
     registerTestHandler();
     const rows = closedStudentRows(db.memory, { sinceOf: student => student.statusChangedAt || null });
-    // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado.
+    // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado;
+    // B10 (P2-S9): o do Histórico de matrículas (historicoMatriculas) também.
     assert.deepEqual(rows.map(row => [row.email, row.counts]), [
-        [BIA, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, entregasTeste: 1 }],
-        [CAIO, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, entregasTeste: 1 }],
+        [BIA, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0, entregasTeste: 1 }],
+        [CAIO, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0, entregasTeste: 1 }],
     ]);
     const route = await request(app).get('/api/admin/students/closed').set(adminHeaders());
     assert.equal(route.body.items[0].counts.entregasTeste, 1);
@@ -212,14 +214,15 @@ test('[UC-FUNDACAO-003] Meus dados leva o nome e as colunas da seção nova (ext
     assert.equal(keys.indexOf('extraSections'), keys.indexOf('entregasTeste') + 1);
     assert.ok(!('extraSections' in forStudent.counts));
     const route = await request(app).get('/api/admin/students/closed').set(adminHeaders());
-    // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado.
-    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', entregasTeste: 'Entregas de teste' });
+    // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado;
+    // B10 (P2-S9): o do Histórico de matrículas (historicoMatriculas) também.
+    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas', entregasTeste: 'Entregas de teste' });
     // Sem o handler de teste, a seção dele some. O de Trabalhos entregues segue: sem tarefas
     // na base, não gera seção em Meus dados, mas a contagem dele tem nome em Cadastros encerrados.
     while (cleanups.length) cleanups.pop()();
     assert.ok(!('extraSections' in buildStudentDataExport(db.memory, ANA, { audience: 'aluno', now: NOW })));
     const plain = await request(app).get('/api/admin/students/closed').set(adminHeaders());
-    assert.deepEqual(plain.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores' });
+    assert.deepEqual(plain.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas' });
 });
 
 test('[UC-FUNDACAO-003] contagem com replaceCore substitui a de hoje igual em Cadastros encerrados, no anonimizar e no apagar', async () => {
@@ -233,12 +236,13 @@ test('[UC-FUNDACAO-003] contagem com replaceCore substitui a de hoje igual em Ca
     }));
     const rows = closedStudentRows(db.memory, { sinceOf: student => student.statusChangedAt || null });
     assert.deepEqual(rows.map(row => [row.email, row.counts]), [
-        [BIA, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0 }],
-        [CAIO, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0 }],
+        [BIA, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0 }],
+        [CAIO, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0 }],
     ]);
     const route = await request(app).get('/api/admin/students/closed').set(adminHeaders());
-    // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado.
-    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores' }, 'a contagem de hoje (certificados) já tem nome na tela');
+    // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado;
+    // B10 (P2-S9): o do Histórico de matrículas (historicoMatriculas) também.
+    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas' }, 'a contagem de hoje (certificados) já tem nome na tela');
     const anonymized = await request(app).post('/api/admin/students/anonymize').set(adminHeaders())
         .send({ email: BIA, confirm: 'ANONIMIZAR', reason: 'Pedido da família' });
     assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));
@@ -246,7 +250,24 @@ test('[UC-FUNDACAO-003] contagem com replaceCore substitui a de hoje igual em Ca
     const purged = await request(app).post('/api/admin/students/purge').set(adminHeaders())
         .send({ email: CAIO, confirm: 'APAGAR', reason: 'Pedido do titular' });
     assert.equal(purged.status, 200, JSON.stringify(purged.body));
-    assert.equal(purged.body.removed.certificates, 1);
+    // B16: no apagar de vez a contagem dos certificados vai em 'kept' (eles ficam).
+    assert.equal(purged.body.kept.certificates, 1);
+    assert.equal('certificates' in purged.body.removed, false);
+});
+
+test('[UC-FUNDACAO-003] retirar um handler registrado por cima devolve o anterior (o de certificados do B16 continua)', () => {
+    handlers.studentDataHandlers();
+    const real = handlers.studentDataHandlers().find(handler => handler.collection === 'certificates');
+    assert.ok(real, 'utils/certificates.js registra o handler ao carregar');
+    assert.equal(typeof real.purge, 'function');
+    const remove = handlers.registerStudentDataHandler({ collection: 'certificates', label: 'Teste', replaceCore: true });
+    assert.equal(handlers.studentDataHandlers().find(handler => handler.collection === 'certificates').label, 'Teste');
+    remove();
+    assert.equal(handlers.studentDataHandlers().find(handler => handler.collection === 'certificates'), real);
+    // Coleção nova, sem anterior: sai do registro.
+    const removeNew = handlers.registerStudentDataHandler({ collection: 'colecaoSoDoTeste', label: 'Só do teste' });
+    removeNew();
+    assert.equal(handlers.studentDataHandlers().some(handler => handler.collection === 'colecaoSoDoTeste'), false);
 });
 
 test('[UC-FUNDACAO-003] handler que falha no anonimizar ou no apagar: a memória volta inteira, nada é gravado e o pedido é recusado', async () => {

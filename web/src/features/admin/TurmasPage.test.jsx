@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import TurmasPage from './TurmasPage'
+import TurmasPage, { courseCertificateChange, courseCertificateForm, courseCertificatePayload } from './TurmasPage'
 
 // Criar, alterar, excluir e restaurar curso vão pelas rotas novas do painel
 // (/api/admin/courses, SEG-12): as antigas (/api/courses) respondem 410.
@@ -72,7 +72,7 @@ describe('TurmasPage · cursos', () => {
     renderPage()
     await user.click(await screen.findByRole('button', { name: 'Editar' }))
     const dialog = screen.getByRole('dialog', { name: 'Editar curso' })
-    const toggle = within(dialog).getByRole('switch')
+    const toggle = within(dialog).getByRole('switch', { name: /Alunos podem imprimir/ })
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(dialog).toHaveTextContent('Alunos podem imprimir ou salvar a apostila em PDF')
     await user.click(toggle)
@@ -127,6 +127,36 @@ describe('TurmasPage · cursos', () => {
     expect(screen.getAllByText('Sem professor')).toHaveLength(1)
   })
 
+  // Fase 3, B10 (P2-S9, FUN-05): quem gerencia turmas encerra a aberta e reabre a encerrada;
+  // a encerrada mostra a marca e a data; o professor não tem os botões.
+  it('[UC-CURSO-003] turma aberta tem "Encerrar turma" (abre o resumo do servidor); a encerrada mostra a marca e "Reabrir turma"', async () => {
+    const user = userEvent.setup()
+    mocks.apiData['/api/admin/classes'] = [
+      { name: '1DES', courseId: 'DES', period: 'Manhã', encerrada: false, encerramento: null },
+      { name: '2DES', courseId: 'DES', period: 'Tarde', encerrada: true, encerramento: { encerrada: true, situacao: 'encerrada', em: Date.UTC(2026, 6, 10, 15), por: 'admin@teste.local' } },
+    ]
+    mocks.get.mockResolvedValue({ turma: { courseId: 'DES', name: '1DES' }, alunos: 0, situacoes: [], pendencias: [], avisos: [], podeEncerrar: true })
+    renderPage()
+    expect(screen.getAllByText('Encerrada')).toHaveLength(1)
+    expect(screen.getByText(/Encerrada em 10\/07\/2026 por admin@teste.local/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Encerrar turma 2DES' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reabrir turma 2DES' })).toBeInTheDocument()
+    // A encerrada não tem "Excluir" (o servidor recusa com 409: reabra antes).
+    expect(screen.getByRole('button', { name: 'Excluir turma 1DES' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Excluir turma 2DES' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Encerrar turma 1DES' }))
+    expect(await screen.findByRole('dialog', { name: 'Encerrar a turma 1DES?' })).toBeInTheDocument()
+    expect(mocks.get).toHaveBeenCalledWith('/api/admin/class/close-summary?courseId=DES&name=1DES')
+  })
+
+  it('[UC-CURSO-003] o professor não encerra nem reabre turma', () => {
+    mocks.auth = { role: 'professor', accountRole: 'professor' }
+    mocks.apiData['/api/admin/classes'] = [{ name: '1DES', courseId: 'DES', period: 'Manhã', encerrada: true, encerramento: { encerrada: true, em: Date.now() } }]
+    renderPage()
+    expect(screen.getByText('Encerrada')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Encerrar turma|Reabrir turma/ })).toBeNull()
+  })
+
   // Fase 3, C12 (P5-S4, CRIT-11): "Grupos" na turma para quem tem a tela Alunos, também o
   // professor (que não vê as ações de administração da turma).
   it('[UC-GRUPO-001] o professor vê "Grupos" na turma e abre a tela da turma', async () => {
@@ -155,6 +185,66 @@ describe('TurmasPage · cursos', () => {
     mocks.auth = { role: 'admin', accountRole: 'secretaria', effectivePermissions: ['page.classes', 'page.students'] }
     renderPage()
     expect(screen.queryByRole('button', { name: /Ver como aluno/ })).toBeNull()
+  })
+})
+
+// Fase 3, B17 (P4-S12, FUN-07): o curso guarda a configuração do certificado (carga
+// horária, requisitos) e a turma tem "Certificados" para quem tem students.certificates.
+describe('TurmasPage · certificados', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.auth = { role: 'admin', accountRole: 'admin' }
+    mocks.apiData = {
+      '/api/admin/course-summaries?includeDeleted=1': [
+        { id: 'DES', name: 'Técnico em TI', description: 'Desenvolvimento', schoolId: 'escola-a', status: 'active', stats: { classCount: 1, studentCount: 3 } },
+      ],
+      '/api/admin/classes': [{ name: '1DES', courseId: 'DES', period: 'Manhã' }],
+      '/api/admin/schools': [{ id: 'escola-a', name: 'Escola A' }],
+      '/api/admin/accounts': [],
+    }
+  })
+  afterEach(() => cleanup())
+
+  it('[UC-CERT-008] helpers da configuração: curso antigo vale o padrão e só manda o que mudou', () => {
+    expect(courseCertificateForm({})).toEqual({ habilitado: true, cargaHoraria: '', exigirAprovacao: true, exigirFrequencia: true })
+    expect(courseCertificateForm({ certificado: { habilitado: false, cargaHoraria: 800, exigirAprovacao: false, exigirFrequencia: true } })).toEqual({ habilitado: false, cargaHoraria: '800', exigirAprovacao: false, exigirFrequencia: true })
+    expect(courseCertificatePayload({ habilitado: true, cargaHoraria: ' 1200 ', exigirAprovacao: true, exigirFrequencia: false })).toEqual({ habilitado: true, cargaHoraria: 1200, exigirAprovacao: true, exigirFrequencia: false })
+    const initial = courseCertificateForm({})
+    expect(courseCertificateChange({ certificado: initial, certificadoInicial: { ...initial } })).toEqual({})
+    expect(courseCertificateChange({ certificado: { ...initial, cargaHoraria: '' }, certificadoInicial: initial })).toEqual({})
+    expect(courseCertificateChange({ certificado: { ...initial, cargaHoraria: '400' }, certificadoInicial: initial })).toEqual({ certificado: { habilitado: true, cargaHoraria: 400, exigirAprovacao: true, exigirFrequencia: true } })
+  })
+
+  it('[UC-CERT-008] "Editar" curso manda a carga horária e os requisitos do certificado', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Editar' }))
+    const dialog = screen.getByRole('dialog', { name: 'Editar curso' })
+    await user.type(within(dialog).getByLabelText('Carga horária do certificado (horas)'), '800')
+    await user.click(within(dialog).getByRole('switch', { name: 'Exigir a frequência mínima' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(mocks.put).toHaveBeenCalledWith('/api/admin/courses/DES', expect.objectContaining({
+      certificado: { habilitado: true, cargaHoraria: 800, exigirAprovacao: true, exigirFrequencia: false },
+    })))
+  })
+
+  it('[UC-CERT-008] "Certificados" na turma para o administrador e a Secretaria; o professor não tem', async () => {
+    mocks.apiData['/api/admin/certificates?courseId=DES&studentClass=1DES'] = {
+      turma: { courseId: 'DES', nome: '1DES', curso: 'Técnico em TI' }, configuracao: { habilitado: true }, padroes: {}, alunos: [], limites: {},
+    }
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(screen.getByRole('button', { name: 'Certificados da turma 1DES' }))
+    const dialog = screen.getByRole('dialog', { name: 'Certificados da turma 1DES' })
+    expect(within(dialog).getByText('Nenhum aluno matriculado nesta turma.')).toBeInTheDocument()
+    cleanup()
+    mocks.auth = { role: 'admin', accountRole: 'secretaria', effectivePermissions: ['page.classes', 'page.students', 'students.certificates'] }
+    renderPage()
+    expect(screen.getByRole('button', { name: 'Certificados da turma 1DES' })).toBeInTheDocument()
+    cleanup()
+    mocks.auth = { role: 'professor', accountRole: 'professor' }
+    renderPage()
+    expect(screen.queryByRole('button', { name: /Certificados da turma/ })).toBeNull()
   })
 })
 

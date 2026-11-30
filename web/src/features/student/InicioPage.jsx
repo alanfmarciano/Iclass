@@ -177,7 +177,8 @@ export default function InicioPage() {
 
         <div className="stagger-grid grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Metric label="Nota geral" value={fmtGradeValue(data.overallNote, '-')} helper={data.overallNote == null ? 'Aguardando publicação' : 'Somente notas publicadas'} icon={TrendingUp} tone="text-success" />
-          <Metric label="Frequência" value={data.frequency == null ? '-' : `${data.frequency}%`} helper={data.frequency == null ? 'Sem registros ainda' : 'Presença registrada'} icon={UserCheck} tone="text-info" />
+          {/* Abre a página Frequência (B18 / P4-S13, FUN-17): faltas por disciplina e os dias. */}
+          <Metric label="Frequência" value={data.frequency == null ? '-' : `${data.frequency}%`} helper={data.frequency == null ? 'Sem registros ainda · ver detalhes' : 'Ver faltas por disciplina'} icon={UserCheck} tone="text-info" onClick={() => nav('/aluno/frequencia')} />
           <Metric label="Tópicos concluídos" value={`${data.completedCount || 0}/${data.totalUnits || 0}`} helper="Progresso no curso" icon={CheckCircle2} tone="text-success" />
           <Metric label="Pendências" value={data.pendingCount || 0} helper="Conteúdos liberados para estudar" icon={AlertTriangle} tone="text-warning" onClick={() => nav('/aluno/modulos')} />
         </div>

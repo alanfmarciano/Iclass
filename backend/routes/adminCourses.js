@@ -12,6 +12,10 @@
 //   salvar em PDF a apostila no leitor. Ausente vale true (curso de antes desta versão,
 //   pergunta P-C4 com a resposta recomendada); false esconde o botão e a folha de
 //   impressão do leitor mostra só "Impressão desativada pela escola.";
+// - certificado (fase 3, B16 / P4-S11, FUN-07): a configuração do certificado do curso
+//   ({ habilitado, cargaHoraria, exigirAprovacao, exigirFrequencia }, conferida por
+//   utils/certificates.js parseCourseCertificateConfig; null volta ao padrão). Entra na
+//   auditoria só quando o curso tem a configuração (curso de antes fica igual);
 // - cada mudança fica na trilha de auditoria (course_created, course_updated,
 //   course_deleted; o curso duplicado é course_cloned, na rota /clone de admin.js).
 // As rotas antigas de escrita em /api/courses respondem 410 (common.js). Os campos que a
@@ -28,6 +32,7 @@ const { recordAudit } = require('../utils/audit.js');
 const { extractBranding, validateBrandingPatch } = require('../utils/branding.js');
 const { coursePrintAllowed, isCourseDeleted } = require('../utils/contentAccess.js');
 const { isInheritedKey } = require('../utils/ownEntry.js');
+const { parseCourseCertificateConfig } = require('../utils/certificates.js');
 
 // O código do curso entra em nomes de arquivo do conteúdo duplicado
 // (<chave>_<código>.md) e em chaves de mapa: só letras sem acento, números, '-' e '_'.
@@ -103,6 +108,7 @@ function courseAuditView(course) {
         deleted: course.deleted === true,
         deletedAt: course.deletedAt || null,
         permitirImpressao: coursePrintAllowed(course),
+        ...(course.certificado && typeof course.certificado === 'object' ? { certificado: { ...course.certificado } } : {}),
     };
 }
 
@@ -141,6 +147,8 @@ function createAdminCoursesRouter() {
             const printAllowed = body.permitirImpressao === undefined ? null : parsePrintAllowed(body.permitirImpressao);
             if (printAllowed && printAllowed.error) return sendFieldError(res, printAllowed.error, 'permitirImpressao');
             if (body.branding !== undefined && rejectInvalidCourseBranding(res, body.branding)) return;
+            const certificado = body.certificado === undefined ? null : parseCourseCertificateConfig(body.certificado);
+            if (certificado && certificado.error) return sendFieldError(res, certificado.error, certificado.field);
             if (!Array.isArray(db.memory.courses)) db.memory.courses = [];
             if (findCourseIndex(id) !== -1) return sendFieldError(res, 'Já existe um curso com esse código.', 'id');
 
@@ -156,6 +164,7 @@ function createAdminCoursesRouter() {
                 deletedAt: null,
             };
             if (printAllowed) course.permitirImpressao = printAllowed.value;
+            if (certificado && certificado.value && Object.keys(certificado.value).length) course.certificado = certificado.value;
             if (body.branding !== undefined) course.branding = extractBranding(body.branding);
             db.memory.courses.push(course);
             const brandingKeys = changedBrandingKeys({}, course.branding);
@@ -213,6 +222,11 @@ function createAdminCoursesRouter() {
                 patch.permitirImpressao = printAllowed.value;
             }
             if (body.branding !== undefined && rejectInvalidCourseBranding(res, body.branding)) return;
+            let certificado;
+            if (body.certificado !== undefined) {
+                certificado = parseCourseCertificateConfig(body.certificado);
+                if (certificado.error) return sendFieldError(res, certificado.error, certificado.field);
+            }
             // Restaurar um curso excluído ("Restaurar" em Cursos e turmas).
             if (isCourseDeleted(course) && (body.deleted === false || body.status === 'active')) {
                 patch.status = 'active';
@@ -225,6 +239,12 @@ function createAdminCoursesRouter() {
             const previousBranding = { ...(course.branding || {}) };
             const updated = { ...course, ...patch, id: course.id };
             if (body.branding !== undefined) updated.branding = { ...previousBranding, ...extractBranding(body.branding) };
+            // Certificado em merge com o que já estava; null (ou objeto vazio) volta ao padrão.
+            if (certificado) {
+                const merged = certificado.value === null ? {} : { ...(course.certificado || {}), ...certificado.value };
+                if (Object.keys(merged).length) updated.certificado = merged;
+                else delete updated.certificado;
+            }
             const after = courseAuditView(updated);
             const brandingKeys = changedBrandingKeys(previousBranding, updated.branding);
             const changed = JSON.stringify(before) !== JSON.stringify(after) || brandingKeys.length > 0;

@@ -68,6 +68,8 @@ const PREVIEW_READ_ROUTES = Object.freeze([
     { method: 'GET', pattern: /^\/api\/student\/calendar-events$/i, label: 'calendário' },
     { method: 'GET', pattern: /^\/api\/student\/calendar\.ics$/i, label: 'agenda .ics da turma (B3)' },
     { method: 'GET', pattern: /^\/api\/student\/grades-summary$/i, label: 'resumo de notas da turma (B6)' },
+    { method: 'GET', pattern: /^\/api\/student\/certificates$/i, label: 'meus certificados (B16; na prévia, nenhum)' },
+    { method: 'GET', pattern: /^\/api\/student\/attendance$/i, label: 'minha frequência (B18; na prévia, sem aulas)' },
     { method: 'GET', pattern: /^\/api\/student\/notifications$/i, label: 'sino' },
     { method: 'GET', pattern: /^\/api\/student\/dashboard$/i, label: 'Início' },
     { method: 'GET', pattern: /^\/api\/student\/assignments$/i, label: 'tarefas da turma' },

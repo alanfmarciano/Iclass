@@ -43,7 +43,7 @@ const studentFeeds = require('../utils/studentFeeds.js');
 // ao carregar, para o sino abaixo juntar os itens dele.
 require('../utils/gradeChangeNotices.js');
 const attendanceUtil = require('../utils/attendance.js');
-const { assertClassOpen, classOfSubmission, lessonsForDate } = require('../utils/academicCalendar.js');
+const { assertClassOpen, classOfSubmission, lessonsForDate, isClassClosed, CLASS_CLOSED_ATTEMPT_MESSAGE } = require('../utils/academicCalendar.js');
 const examReviewRequests = require('../utils/examReviewRequests.js');
 const { studentCalendarEvents, upcomingNonSchoolDayEvents } = require('../utils/calendarFeed.js');
 const examSchedule = require('../utils/examSchedule.js');
@@ -73,12 +73,11 @@ const {
 } = require('../utils/examAttempts.js');
 const { consolidateSubmissions, enrichSubmissionsWithAttemptResult, integrityDecision, isAwaitingCorrection, normalizeScore, roundGrade } = require('../utils/submissionAttempts.js');
 const { examTitle, recordGradeAudit, scopeSubmissionsToContext, manualAssessmentTitle, manualItemOfClass, structureModuleId } = require('../utils/gradebook.js');
-const { normalizeCriteria } = require('../utils/gradingRules.js');
 const { buildStudentGradesSummary } = require('../utils/studentReport.js');
 const { createStudentSession, hasSessionCredential, revokeStudentSession, pruneExpiredSessions, studentSessionByEmail } = require('../utils/authSessions.js');
 const { applicationSessionPolicy, lockedAttemptMessage, noteAttemptIp, noteSessionEnded, recordSessionReplaced, requestUserAgent } = require('../utils/examSessionIntegrity.js');
 const { attemptPasswordLogin } = require('../utils/passwordLogin.js');
-const { studentSessionProfile } = require('../utils/studentProfile.js');
+const { studentPhones, studentSessionProfile } = require('../utils/studentProfile.js');
 const studentIdentity = require('../utils/studentIdentity.js');
 const { passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const {
@@ -294,7 +293,8 @@ function ensureDailyLoginAttendance(rawEmail, { req = null, source = 'login' } =
             .map(entry => findClassByNameAndCourse(db.memory.classes || [], entry.name, entry.courseId)
                 || (db.memory.classes || []).find(c => String(c.name || '').toLowerCase() === entry.name.toLowerCase()
                     && (!entry.courseId || !c.courseId || String(c.courseId) === entry.courseId)))
-            .filter(cls => cls && studentBelongsToClass(student, cls));
+            // Turma encerrada (B10) não tem mais aula: o acesso não cria presença nela.
+            .filter(cls => cls && studentBelongsToClass(student, cls) && !isClassClosed(cls));
         // As aulas de hoje pelo calendário (FUN-15): em dia não letivo e fora do período
         // letivo da turma não há aula, e o acesso não cria presença nem falta.
         const classObj = candidates.find(cls => {
@@ -485,7 +485,8 @@ router.get('/api/classes', (req, res) => {
     const classes = readJSON(DB_CLASSES_FILE);
     const courses = db.memory.courses || [];
     const isCourseDeleted = (course) => course && (course.deleted === true || course.status === 'deleted' || course.status === 'inactive' || !!course.deletedAt);
-    const activeClasses = classes.filter(c => c.registrationEnabled).map(c => {
+    // Turma encerrada (B10) não recebe matrícula nova: some da lista do cadastro.
+    const activeClasses = classes.filter(c => c.registrationEnabled && !isClassClosed(c)).map(c => {
         const course = courses.find(course => course.id === c.courseId);
         if (!course || isCourseDeleted(course)) return null;
         return {
@@ -1020,7 +1021,7 @@ router.post('/api/student/register', STUDENT_SCHEMAS.register, async (req, res) 
     if (!policy.ok) return res.status(400).json(passwordPolicyRefusal(policy));
 
     const classes = readJSON(DB_CLASSES_FILE);
-    const matchedClass = classes.find(c => c.name === studentClass && c.courseId === courseId && c.registrationEnabled);
+    const matchedClass = classes.find(c => c.name === studentClass && c.courseId === courseId && c.registrationEnabled && !isClassClosed(c));
     if (!matchedClass) {
         return res.status(400).json({ success: false, error: 'A turma selecionada não existe ou não está liberada para cadastro.', field: 'studentClass' });
     }
@@ -1156,9 +1157,14 @@ function enrollmentPayload(student) {
 
 // Dados da conta para Minha conta (H5b; SEG-16): a matrícula não vai no perfil do login
 // (utils/studentProfile.js), que fica guardado no navegador; a tela a lê aqui, na hora.
+// Desde o B18 (P4-S13, FUN-17), também os telefones do aluno e do responsável e se ele pode
+// mudá-los (POST /api/student/profile, routes/studentAcademic.js). Na prévia, o aluno
+// virtual vem sem telefone e sem poder mudar.
 router.get('/api/student/account', validateStudentSession, (req, res) => {
     const student = req.studentAccount || {};
-    res.json({ success: true, matricula: typeof student.matricula === 'string' ? student.matricula : (student.matricula == null ? '' : String(student.matricula)) });
+    const phones = req.preview ? { phone: '', guardianPhone: '', podeAlterarTelefone: false } : studentPhones(req.studentAccount || null);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, matricula: typeof student.matricula === 'string' ? student.matricula : (student.matricula == null ? '' : String(student.matricula)), ...phones });
 });
 
 router.get('/api/student/enrollments', validateStudentSession, (req, res) => {
@@ -1168,7 +1174,7 @@ router.get('/api/student/enrollments', validateStudentSession, (req, res) => {
 router.post('/api/student/enrollments/request', validateStudentSession, STUDENT_SCHEMAS.enrollmentRequest, async (req, res) => {
     const courseId = String(req.body.courseId || '').trim();
     const studentClass = String(req.body.studentClass || '').trim();
-    const matchedClass = (db.memory.classes || []).find(item => item.courseId === courseId && item.name === studentClass && item.registrationEnabled);
+    const matchedClass = (db.memory.classes || []).find(item => item.courseId === courseId && item.name === studentClass && item.registrationEnabled && !isClassClosed(item));
     if (!matchedClass) return res.status(400).json({ error: 'A turma não está disponível para matrícula.' });
     const student = req.studentAccount;
     const memberships = Array.isArray(student.classes) ? student.classes : [];
@@ -1548,6 +1554,9 @@ router.post('/api/student/exam-applications/:applicationId/start-attempt', valid
     if (!cls || !studentBelongsToClass(req.studentAccount, cls)) {
         return res.status(403).json({ error: 'Aplicação não autorizada para este estudante.' });
     }
+    // Turma encerrada (B10): a prova não aceita tentativa (o encerramento recusa turma com
+    // prova aberta; isto cobre a aba antiga e o banco que chegou assim).
+    if (!assertClassOpen(cls, { res, message: CLASS_CLOSED_ATTEMPT_MESSAGE })) return;
     const config = cls.onlineExamConfigs?.[application.examKey];
     const now = Date.now();
     // Uma tentativa vencida nunca ganha prazo novo: vira entrega com as respostas salvas.
@@ -1877,7 +1886,9 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
         // O servidor já tinha entregue no fim do tempo com as respostas salvas; o envio
         // automático do navegador (respostas congeladas no zero) ainda vale dentro da
         // janela de tolerância e fica marcado com o atraso.
-        if (application && canReplaceServerFinalization(previousSameAttempt, { auto: auto === true, answers, now: nowTs })) {
+        // Turma encerrada (B10): a entrega do servidor fica como está (o envio atrasado não
+        // troca nota numa turma encerrada) e o aluno recebe a confirmação de sempre.
+        if (application && !isClassClosed(cls) && canReplaceServerFinalization(previousSameAttempt, { auto: auto === true, answers, now: nowTs })) {
             replaceServerFinalization(previousSameAttempt, {
                 application,
                 onlineConfig,
@@ -2418,7 +2429,9 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
     // avaliação manual arquivada fica guardada e sai da média, como no boletim.
     const gradesCls = (db.memory.classes || []).find(item => item.name === cls.name && String(item.courseId || '') === String(cls.courseId || '')) || cls;
     const gradesSummary = buildStudentGradesSummary(db.memory, { email, course, cls: gradesCls, hoje: settingsUtil.today() });
-    const withCriteria = !!(course && normalizeCriteria(course.avaliacao));
+    // Critérios ligados pela mesma conta do resumo (turma encerrada: os copiados no
+    // encerramento, B10), não pelo curso de agora.
+    const withCriteria = !!course && gradesSummary.regraAntiga === false;
     const isArchivedManual = examKey => !!(manualItemOfClass(gradesCls, examKey) || {}).arquivadoEm;
 
     const modules = structure.map((module, moduleIndex) => {
@@ -2452,11 +2465,11 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
     const completedCount = totalUnits.filter(key => completed[key]).length;
     const availableUnits = totalUnits.filter(key => released[key] === true);
     const pendingCount = availableUnits.filter(key => !completed[key]).length;
-    const attendance = (db.memory.attendance || []).filter(item => item.studentEmail === email && (!className || !item.studentClass || item.studentClass === className));
-    // Dedup por data (chamada > manual > login) e frequência por aula, geral —
-    // mesmo motor do admin. null quando não há aulas lançadas.
-    const attendanceRows = attendanceUtil.dedupeByDate(attendance);
-    const frequency = attendanceUtil.computeAttendanceStats(attendanceRows).frequenciaGeral;
+    // Frequência geral pela mesma conta do boletim e da página Frequência (B18 / P4-S13): as
+    // presenças da turma do curso (classAttendanceByEmail: registro de outro curso não
+    // entra), dedup por data (chamada > manual > login) e frequência por aula. null quando
+    // não há aulas lançadas. O cartão do Início mostra o mesmo número da página.
+    const frequency = gradesSummary.frequencia;
 
     const unitInfo = new Map();
     structure.forEach(module => (module.units || module.items || []).forEach(unit => {

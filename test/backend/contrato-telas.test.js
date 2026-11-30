@@ -352,6 +352,12 @@ test('[UC-ERRO-003] contrato das telas do professor: preferências (modelos, adi
     ok(await asInstructor('/api/admin/schools/update').send({ id: schoolId, name: 'Escola Técnica Nova', info: { ...info, phone: '(11) 5555-0000' } }), 'editar escola');
     screen('features/admin/IdentidadePage.jsx', "api.post('/api/admin/schools/update', { id: schoolId, branding: form })");
     ok(await asInstructor('/api/admin/schools/update').send({ id: schoolId, branding: { displayName: 'Escola Nova', shortName: 'EN', themeMode: 'dark', primaryColor: '#ef4444', loginWelcome: 'Bem-vindo!' } }), 'identidade da escola');
+    // Identidade > Certificado (B17): título até 80, texto até 2.000, rodapé até 300 (o
+    // maxLength dos campos) e a orientação; vazio herda.
+    screen('features/admin/CertificadoModeloSection.jsx', "maxLength={CERT_TITLE_MAX} disabled={!canManage} onChange={(e) => set({ certTitle: e.target.value })}");
+    screen('features/admin/CertificadoModeloSection.jsx', "onChange={(e) => set({ certText: e.target.value })}");
+    ok(await asInstructor('/api/admin/schools/update').send({ id: schoolId, branding: { certTitle: 't'.repeat(80), certText: `{nome} ${'x'.repeat(1993)}`, certOrientation: 'retrato', certLogoUrl: '', certFooter: 'r'.repeat(300) } }), 'modelo do certificado da escola');
+    ok(await asInstructor('/api/admin/schools/update').send({ id: schoolId, branding: { certTitle: '', certText: '', certOrientation: '', certLogoUrl: '', certFooter: '' } }), 'modelo do certificado herdado');
     screen('features/admin/EscolaEditPage.jsx', "api.post('/api/admin/schools/delete', { id: form.id })");
     ok(await asInstructor('/api/admin/schools/delete').send({ id: schoolId }), 'remover escola');
 });
@@ -363,9 +369,26 @@ test('[UC-ERRO-003] contrato das telas do professor: Alunos (certificado, observ
     screen('features/admin/AlunosPage.jsx', "setObsForm({ category: 'Observação geral', visibility: 'Equipe pedagógica', text: '' })");
     screen('features/admin/AlunosPage.jsx', "api.post('/api/admin/student/observations/create', { email: obs.email, ...obsForm })");
     ok(await asInstructor('/api/admin/student/observations/create', 'professor').send({ email: student, category: 'Observação geral', visibility: 'Equipe pedagógica', text: 'o'.repeat(5000) }), 'observação');
-    screen('features/admin/AlunosPage.jsx', "api.post('/api/admin/student/certificates/issue', { email: profile.email, courseName: profileCourseName })");
-    const certificate = await asInstructor('/api/admin/student/certificates/issue').send({ email: student, courseName: 'Técnico em Desenvolvimento de Sistemas' });
-    assert.ok(certificate.status < 500 && certificate.body.field === undefined, JSON.stringify(certificate.body));
+    // Certificado (fase 3, B17 / P4-S12): a ficha e a turma emitem pelo diálogo com os
+    // requisitos (CertificateIssueDialog, rota nova do B16); a tela Alunos não chama mais a
+    // rota antiga /api/admin/student/certificates/issue (que continua no servidor). O
+    // "Emitir mesmo assim" manda a justificativa; datas vazias vão null.
+    screen('features/admin/CertificateIssueDialog.jsx', "...(student?.id ? { studentId: student.id } : { email: student?.email }),");
+    screen('features/admin/CertificateIssueDialog.jsx', "...(needsJustification ? { ignorarRequisitos: true, justificativa } : {}),");
+    screen('features/admin/CertificateIssueDialog.jsx', "api.post('/api/admin/certificates/issue', payload)");
+    const studentId = db.memory.students.find(item => item.email === student).id;
+    const certificate = ok(await asInstructor('/api/admin/certificates/issue').send({
+        studentId, courseId: COURSE_ID, studentClass: CLASS_NAME, dataInicio: null, dataConclusao: '2026-11-27', cargaHoraria: 10000,
+        ignorarRequisitos: true, justificativa: 'j'.repeat(500),
+    }), 'emitir certificado (mesmo assim, justificativa de 500)');
+    // Cancelar (ficha e turma): motivo de até 500.
+    screen('features/admin/StudentCertificates.jsx', "api.post('/api/admin/certificates/revoke', { id: revoking.id, reason })");
+    screen('features/admin/CertificadosTurmaPanel.jsx', "api.post('/api/admin/certificates/revoke', { id: revoking.id, reason })");
+    ok(await asInstructor('/api/admin/certificates/revoke').send({ id: certificate.body.certificado.id, reason: 'm'.repeat(500) }), 'cancelar certificado');
+    // Lote da turma: simular com os campos em branco (sem datas e sem carga horária).
+    screen('features/admin/CertificadosTurmaPanel.jsx', "const body = { modo, courseId, studentClass, alunos: 'elegiveis' }");
+    const batch = await asInstructor('/api/admin/certificates/issue-batch').send({ modo: 'simular', courseId: COURSE_ID, studentClass: CLASS_NAME, alunos: 'elegiveis' });
+    assert.ok(batch.status < 500 && batch.body.field === undefined, JSON.stringify(batch.body));
 
     // StudentPasswordDialogs: senha digitada ou temporária.
     screen('features/admin/StudentPasswordDialogs.jsx', "api.post('/api/admin/reset-password', mode === 'typed' ? { email, newPassword: typed } : { email })");
@@ -585,6 +608,16 @@ test('[UC-CURSO-002] contrato das telas de Turmas: disciplinas, assistente de ho
         professor: String(d.professor || '').trim(),
         modulos: [...new Set(d.modulos || [])],
       })`);
+    // Editar curso > Certificado (B17 / P4-S12): só vai quando mudou; carga em branco é null.
+    screen('features/admin/TurmasPage.jsx', "permitirImpressao: form.permitirImpressao !== false, ...courseCertificateChange(form) })");
+    screen('features/admin/TurmasPage.jsx', "cargaHoraria: hours === '' ? null : Number(hours),");
+    for (const certificado of [
+        { habilitado: true, cargaHoraria: 10000, exigirAprovacao: false, exigirFrequencia: true },
+        { habilitado: false, cargaHoraria: null, exigirAprovacao: true, exigirFrequencia: false },
+    ]) {
+        const course = db.memory.courses.find(item => item.id === COURSE_ID);
+        ok(await request(app).put(`/api/admin/courses/${COURSE_ID}`).set('x-admin-session', tokens.admin).send({ name: course.name, description: course.description || '', schoolId: course.schoolId, permitirImpressao: true, certificado }), `curso com certificado ${JSON.stringify(certificado)}`);
+    }
     screen('features/admin/TurmasPage.jsx', "api.post('/api/admin/course/disciplinas', { courseId: selectedCourse.id, disciplinas })");
     const fromScreen = ok(await asInstructor('/api/admin/course/disciplinas').send({ courseId: COURSE_ID, disciplinas: [
         { id: 'FUTEC', nome: 'Fundamentos de TI', cor: '#4f9bf5', cargaHoraria: 80, professor: 'Profa. Ana', modulos: ['FUTEC'] },

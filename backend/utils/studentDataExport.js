@@ -544,6 +544,8 @@ function buildStudentDataExport(memory, email, { audience = 'aluno', keystrokes 
         acceptances: acceptancesSection(student, audience),
         submissions: submissionsSection(memory, ownership, wanted, audience),
         attendance: ownedList(memory, 'attendance', ownership, audience),
+        // Na versão do aluno, o handler dos certificados (utils/certificates.js, B16) troca
+        // esta seção pela dele, sem o que é só da escola; a do administrador fica esta.
         certificates: ownedList(memory, 'certificates', ownership, audience),
         observations: observationsSection(memory, ownership, audience),
         progress: byEmailSection(memory, 'progress', ownership, audience),
@@ -598,6 +600,7 @@ module.exports = {
     STUDENT_NOTICE,
     ADMIN_NOTICE,
     buildStudentDataExport,
+    cleanExportRecord: clean,
     exportFileName,
     withoutActors,
 };

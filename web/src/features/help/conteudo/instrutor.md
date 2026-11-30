@@ -307,11 +307,23 @@ Mostra o portal do aluno exatamente como um aluno da turma o vê, sem criar um a
 
 Registra a presença por aula. Escolha a data, marque quem veio e salve. A presença também pode ser marcada sozinha quando o aluno entra no IClass, se a turma estiver configurada assim.
 
-<!-- P4 (B11) escreve aqui: conteúdo das aulas e diário de classe. P5 (B19): avisar o responsável. -->
+**Conteúdo das aulas.** Abaixo da lista de alunos fica o bloco **Conteúdo das aulas**, com um cartão para cada aula do dia (por exemplo, "Aula 1 · 07:30 · Redes"). Escreva o **Conteúdo ministrado** e, se quiser, a **Atividade** passada. Salva sozinho, como a chamada ("Salvo às 10:42"), e vai para o diário de classe da turma (veja Diário de classe). Não escreva dados de alunos ali: o que for de um aluno vai na observação dele, na chamada.
+
+**Exportar CSV.** O botão pede o período (o padrão é o mês da data escolhida) e baixa a planilha só desta turma, deste curso, com uma linha por aula de cada aluno.
+
+<!-- P5 (B19) escreve aqui: avisar o responsável. -->
 
 ## Diário de classe {#diario}
 
-<!-- P4 (B11 e B12) escreve aqui: diário, documento impresso e aulas previstas x dadas. -->
+O diário de classe guarda o que foi dado em cada aula da turma, dia a dia. Ele é preenchido na **Chamada**, no bloco **Conteúdo das aulas**.
+
+- **Quem escreve.** Quem faz a chamada da turma: o professor, o Professor auxiliar, a Secretaria e o administrador. A Coordenação só consulta. Turma encerrada fica só para consulta; para mudar, reabra a turma em Turmas.
+- **Nada se perde.** O diário nunca é apagado pela tela. Se duas abas (ou duas pessoas) mexem no mesmo dia, o IClass não grava por cima: avisa "O conteúdo deste dia foi alterado em outra aba ou por outra pessoa" e deixa escolher entre **Ver a versão salva** e **Gravar o meu texto por cima**. Trocar de data com texto ainda não salvo grava antes de sair.
+- **Auditoria.** A primeira gravação do dia aparece como "Diário da aula registrado". Uma mudança feita por outra pessoa, ou mais de 24 horas depois, aparece como "Diário da aula alterado", com o texto de antes e o de depois. As correções do mesmo professor no mesmo dia não enchem a Auditoria.
+- **Aula que saiu da grade.** Se a grade da turma mudar depois, a aula já escrita continua no diário, marcada "fora da grade deste dia".
+- **Backup.** O diário vai no backup. Restaurar um backup de antes desta versão não apaga o diário de agora.
+
+<!-- P4 (B12) escreve aqui: documento impresso do mês e aulas previstas x dadas. -->
 
 ## Avisos {#avisos}
 
@@ -411,6 +423,17 @@ No formulário da turma, **Turno** é Manhã, Tarde ou Noite, e **Período letiv
 - o **professor responsável** (só informativo: não muda quem acessa a turma);
 - os **módulos do curso** que são dela. Cada módulo fica em uma disciplina só: o módulo que já está em outra aparece travado, com o nome dela. Assim o boletim liga a frequência, que é por disciplina, às notas, que são por módulo.
 
+**Encerrar a turma.** No fim do semestre ou do curso, clique em **Encerrar turma** na turma. O IClass mostra quantos alunos estão em cada situação (Aprovado, Em recuperação, Reprovado, Cursando) e o que ainda impede encerrar: prova aberta no Monitor, prova agendada, prova ou tarefa esperando correção. Resolva isso primeiro. Depois digite **ENCERRAR** (em letras maiúsculas), escreva o motivo se quiser e confirme. Encerrada, a turma:
+
+- não recebe nota, chamada, prova nem matrícula nova (quem tentar recebe "Esta turma foi encerrada...") e não aparece no cadastro do aluno;
+- não pode ser excluída nem mudar a grade da semana, a tolerância ou o período letivo;
+- guarda os critérios de avaliação de agora: mudar os critérios do curso depois não muda a média dela;
+- continua com os alunos, as notas e a presença, que aparecem em Resultados com a faixa "Turma encerrada" e saem no boletim como estavam.
+
+Nada é apagado. Para corrigir alguma coisa, clique em **Reabrir turma** e escreva o motivo, que fica na Auditoria; a turma volta a usar os critérios de agora do curso. Ao encerrar um período letivo, o IClass oferece encerrar de uma vez as turmas dele que ainda estão abertas (só as que não têm pendência). Para levar os alunos ao semestre seguinte, use a matrícula em lote em **Alunos**: a ficha do aluno guarda desde quando ele está em cada turma, e as turmas de onde saiu, e a turma encerrada (com a data do encerramento), ficam no histórico (aparece em Meus dados).
+
+**Nota esperando correção.** Com os critérios ligados, o aluno com prova que você ainda não corrigiu fica "Aguardando correção" no quadro, no boletim e em Minhas notas, sem situação final, até a correção. A tentativa anulada por cola com "desconsiderar" aparece como "anulada" no quadro e na planilha, e a aplicação de recuperação ou de segunda chamada aparece com esse nome na coluna.
+
 ## Período letivo {#periodo-letivo}
 
 <!-- P2 (B5 e B8) escreve aqui: períodos, etapas e carga horária. -->
@@ -431,6 +454,24 @@ Na ficha do aluno, a "Evolução das notas" passa a filtrar pelo período letivo
 ## Certificados {#certificados}
 
 <!-- P4 (B16 e B17) escreve aqui: emitir, modelo e validar certificado. -->
+
+O IClass emite o certificado de conclusão do curso, imprime (ou salva em PDF) e deixa qualquer pessoa conferir se ele vale, pelo código ou pelo QR code do papel. Emitir, imprimir e cancelar é para quem tem a permissão de certificados (Administrador e Secretaria); o professor vê a lista na ficha do aluno.
+
+**Antes de emitir: o curso e o modelo.**
+
+- Em **Cursos e turmas > Editar** (o curso), a parte **Certificado** diz se o curso emite certificado, a carga horária (em branco, vale a soma das cargas das disciplinas) e se exige aprovação e a frequência mínima.
+- Em **Identidade visual**, a parte **Certificado** tem o título, o texto, a orientação da folha (paisagem ou retrato), o logo e o rodapé. Os botões embaixo do texto inserem as variáveis: `{nome}`, `{curso}`, `{cargaHoraria}`, `{dataInicio}`, `{dataConclusao}`, `{turma}`, `{escola}` e `{cidade}`. Em branco, vale o texto do nível acima (no Sistema, o texto padrão). A prévia mostra a folha com um aluno de exemplo, e **Imprimir exemplo** abre a folha de verdade.
+- A assinatura, o nome e o cargo do responsável e a cidade vêm do cadastro da escola (**Escolas > editar**). Se o texto usa `{cidade}` e a escola não tem a cidade, a prévia avisa que o trecho sai em branco.
+
+**Emitir para um aluno.** Na ficha do aluno, aba **Certificados**, clique em **Emitir certificado** e escolha a turma (a atual ou uma de onde ele saiu). O diálogo mostra os requisitos de hoje, cada um com a marca de cumprido ou não: matrícula na turma, situação final "Aprovado" (sem critérios de avaliação, curso concluído: turma encerrada ou cadastro "Concluído") e a frequência contra a mínima do curso. As datas e a carga horária já vêm preenchidas pela matrícula e pelo curso; confira e clique em **Emitir certificado**. Quem não cumpre os requisitos só recebe com **Emitir mesmo assim** e uma justificativa, que fica na Auditoria (não sai no papel).
+
+**Emitir para a turma.** Em **Cursos e turmas**, na turma, clique em **Certificados**. A lista mostra cada aluno como **Pode receber**, **Não cumpre** (com o porquê) ou **Emitido**. Em **Emitir para os elegíveis**, deixe as datas em branco para usar as da turma (a conclusão é a data do encerramento, ou hoje; quem saiu antes conclui na data da saída) e clique em **Ver quem recebe**: nada é emitido ainda. Confira a lista e clique em **Confirmar e emitir**. Depois, **Imprimir os emitidos** abre todos de uma vez, uma folha por certificado.
+
+**Imprimir.** **Imprimir** abre a caixa de impressão do navegador: escolha a impressora ou **Salvar como PDF**. Se o navegador bloquear a janela, libere os pop-ups do endereço do IClass. A folha traz o código por extenso e o QR code. A 2ª via sai igual à 1ª, mesmo que a Identidade visual ou o cadastro tenham mudado (a tela avisa quando o modelo mudou). O certificado antigo (código `CERT-...`) não tem documento guardado: **Gerar documento** cria um com os dados de hoje e o mesmo código; confira antes de entregar.
+
+**Cancelar.** **Cancelar certificado** pede o motivo (fica na Auditoria). O certificado continua registrado, mas a conferência passa a responder "Certificado cancelado". Não dá para desfazer: para valer de novo, emita outro.
+
+**Conferir (validar).** O QR code do papel abre a página **/validar** no celular, já com o resultado, sem login. Quem tem só o papel abre **/validar** no endereço da sala e digita o código (os hífens entram sozinhos). A página mostra o nome, o curso, a carga horária, as datas e a escola, como estão no papel, ou diz que o certificado foi cancelado ou não existe. Ela não mostra e-mail nem o motivo do cancelamento. A conferência funciona na rede da escola; fora dela, quem recebe o certificado confirma com a secretaria.
 
 ## Importar alunos {#importar-alunos}
 

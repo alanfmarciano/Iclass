@@ -289,6 +289,9 @@ const ACTION_LABELS = Object.freeze({
     // A21: o administrador desfez o "Ocultar" dos Primeiros passos.
     setup_checklist_restored: 'Primeiros passos mostrados de novo',
     mdns_name_conflict: 'Nome na rede em uso por outro computador',
+    // Certificado no servidor (B16 / P4-S11): o certificado antigo, sem fotografia, ganhou
+    // o documento com os dados do dia em que foi pedido.
+    certificate_document_generated: 'Documento do certificado antigo gerado',
 });
 
 // Categoria de uma ação sem category gravada (entradas antigas, ou ação nova que não

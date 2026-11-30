@@ -459,6 +459,9 @@ const MAY_ALTER = {
     // Anonimizar e apagar de vez o aluno (C13): o motivo de encerrar/reabrir as conversas
     // dele (conversation_*) perde o nome ou sai, como as entregas do C10.
     'backend/utils/conversations.js': ['scrubConversationAudit'],
+    // Apagar de vez o aluno (B16): a justificativa e o motivo do cancelamento dos
+    // certificados dele (certificate_issued/certificate_revoked) viram texto fixo.
+    'backend/utils/certificates.js': ['purgeCertificateAuditTexts'],
 };
 // Onde entra entrada sem o recordAudit: o próprio audit.js, a carga do banco e a
 // restauração (backup.js, que junta a trilha do backup com a atual por mergeAuditTrails).

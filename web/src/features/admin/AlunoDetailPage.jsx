@@ -17,6 +17,7 @@ import { openPrintWindow as openDocumentWindow, schoolFromBranding } from '../..
 import { useBranding } from '../../context/BrandingProvider'
 import { useAuth } from '../../context/AuthProvider'
 import { StudentAuditPanel } from './StudentAuditPanel'
+import { StudentCertificates } from './StudentCertificates'
 import { Modal } from '../../components/ui/Modal'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { AcademicGradeBadge, academicGradeText } from './AcademicGradeBadge'
@@ -129,6 +130,9 @@ export default function AlunoDetailPage() {
   // Editar o cadastro pede students.edit (professor e Secretaria; o Professor auxiliar e a
   // Coordenação só consultam e o servidor recusaria a gravação).
   const canEditStudent = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_EDIT)
+  // Certificados (B17 / P4-S12): emitir, imprimir e cancelar pedem students.certificates
+  // (administrador e Secretaria); as outras contas veem a lista.
+  const canCertificates = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_CERTIFICATES)
   // Conta que não lê nota (Professor auxiliar): o servidor manda a ficha sem nota
   // (gradesHidden) e a tela tira os quadros de nota em vez de mostrar zeros.
   const gradesHidden = !canReadStudentGrades(auth)
@@ -187,9 +191,14 @@ export default function AlunoDetailPage() {
     if (student && student.id && !isStudentIdParam(param)) nav(`/alunos/${student.id}`, { replace: true })
   }, [student, param, nav])
 
-  useEffect(() => {
+  function loadAcademic() {
     if (!email) return
     api.get(`/api/admin/student/academic?email=${encodeURIComponent(email)}`).then(setAcademic).catch(() => setAcademic({ submissions: [], progress: { completedCount: 0 }, moduleAccess: [], attendance: { count: 0, recent: [] }, certificates: [] }))
+  }
+
+  useEffect(() => {
+    if (!email) return
+    loadAcademic()
     // Média da matrícula no curso/turma ativos, consolidada como em Resultados.
     const dashQuery = new URLSearchParams({ email, courseId: workspace.courseId || '', studentClass: workspace.className || '' })
     api.get(`/api/admin/student/dashboard?${dashQuery}`).then(setDash).catch(() => setDash(null))
@@ -228,6 +237,7 @@ export default function AlunoDetailPage() {
     { id: 'geral', label: 'Visão geral' },
     { id: 'academico', label: 'Acadêmico' },
     { id: 'frequencia', label: 'Frequência' },
+    { id: 'certificados', label: 'Certificados' },
     ...(canAudit ? [{ id: 'auditoria', label: 'Auditoria' }] : []),
     ...(canSecurity ? [{ id: 'seguranca', label: 'Segurança' }] : []),
   ]
@@ -388,6 +398,15 @@ export default function AlunoDetailPage() {
                 </Card>
                 <Card title="Calendário de frequência"><MonthCalendar email={student.email} /></Card>
               </div>
+            )}
+
+            {tab === 'certificados' && (
+              <Card title="Certificados">
+                {!academic ? <p className="text-sm text-muted">Carregando…</p> : (
+                  <StudentCertificates student={student} certificates={academic.certificates} canManage={canCertificates}
+                    displayName={branding?.displayName || ''} onChanged={loadAcademic} />
+                )}
+              </Card>
             )}
 
             <Modal open={!!boletimChoices} onClose={() => setBoletimChoices(null)} title="Boletim de qual curso?" description="O aluno tem matrícula em mais de um curso. Escolha a turma do boletim.">

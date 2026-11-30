@@ -178,7 +178,7 @@ const {
 const { collectMonitorActivity, monitorKeystrokeEmail } = require('../utils/monitorActivity.js');
 const { attemptOverdueMs, deliveredWithoutAttemptsLeft, dropReopenSnapshots, reopenDeadlineDeliveries, settleExpiredAttempts } = require('../utils/examDeadline.js');
 const { normalizeMaxAttempts } = require('../utils/examAttempts.js');
-const { planControlAction, resolveInProgressAttempts } = require('../utils/examFinish.js');
+const { controlActionCloses, planControlAction, resolveInProgressAttempts } = require('../utils/examFinish.js');
 const { withoutSealedToken } = require('../utils/examToken.js');
 const { activeStudent } = require('../utils/examParticipants.js');
 
@@ -211,7 +211,24 @@ const fileStore = require('../utils/storage.js');
 const settingsUtil = require('../utils/settings.js');
 const { computeStudentDashboard, studentOverview, buildOverviewIndex } = require('../utils/studentAnalytics.js');
 const { computeNow, computeQueue, computeTrends } = require('../utils/dashboardAggregates.js');
-const { assertClassOpen, classOfSubmission, classesOfSubmissions, dayStatus, weeklyLessons, termForClass, termSummary, normalizeTerm, submissionTerm } = require('../utils/academicCalendar.js');
+const { assertClassOpen, classOfSubmission, classesOfSubmissions, dayStatus, weeklyLessons, termForClass, termSummary, normalizeTerm, submissionTerm, isClassClosed, classClosureView, CLASS_CLOSED_EXAM_MESSAGE } = require('../utils/academicCalendar.js');
+const enrollmentHistory = require('../utils/enrollmentHistory.js');
+// Datas da matrícula (B10 / P2-S9): o que muda as turmas do aluno passa por aqui, para a
+// matrícula nova ganhar 'desde' e a que saiu ir para o histórico (utils/enrollmentHistory.js).
+const CLOSED_CLASS_ENROLL_REFUSAL = 'Esta turma foi encerrada e não recebe matrícula nova. Para matricular, reabra a turma em Turmas.';
+const CLOSED_CLASS_SETTINGS_REFUSAL = 'Esta turma foi encerrada: a grade da semana, a tolerância, o limiar de risco e o período letivo ficam como estavam. Para mudar, reabra a turma em Turmas.';
+const CLOSED_CLASS_DELETE_REFUSAL = 'Esta turma foi encerrada e não pode ser excluída. Para excluir, reabra a turma em Turmas (com o motivo).';
+function enrollmentChange(student, nextEntries) {
+    return enrollmentHistory.applyClassMembershipChange(db.memory, student, nextEntries, { today: settingsUtil.today(), isClosed: isClassClosed });
+}
+function withEnrollmentChange(record, change) {
+    const out = { ...record, classes: change.classes };
+    if (change.historicoMatriculas !== undefined) out.historicoMatriculas = change.historicoMatriculas;
+    return out;
+}
+function enrollmentStatusChange(before, after) {
+    return enrollmentHistory.applyEnrollmentStatusChange(db.memory, before, after, { today: settingsUtil.today() });
+}
 const { schoolDateOf } = require('../utils/schoolTime.js');
 const { renameStudentData } = require('../utils/studentDataHandlers.js');
 const studentIdentity = require('../utils/studentIdentity.js');
@@ -237,8 +254,12 @@ const { createAdminPreviewRouter } = require('./adminPreview.js');
 const { createAdminMessagesRouter } = require('./adminMessages.js');
 const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
+const { createAdminDiaryRouter } = require('./adminDiary.js');
+// Certificado no servidor (B16 / P4-S11): rotas novas e o emissor das rotas antigas.
+const certificateRoutes = require('./adminCertificates.js');
+const { certificateRecordWithoutInternalText } = require('../utils/certificates.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
-const { body, either, int, list, num, shape, str } = require('../utils/inputSchema.js');
+const { body, bool, either, int, list, num, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
@@ -287,7 +308,14 @@ const ADMIN_SCHEMAS = {
     schoolCreate: body({ name: adminTextField(200, 'nome da escola'), info: schoolInfoField(), branding: schoolBrandingField() }),
     schoolUpdate: body({ id: adminIdField('escola'), name: adminTextField(200, 'nome da escola'), info: schoolInfoField(), branding: schoolBrandingField() }),
     schoolDelete: body({ id: adminIdField('escola') }),
-    certificateIssue: body({ email: adminEmailField(), courseName: adminTextField(200, 'curso'), courseId: adminIdField('curso') }),
+    certificateIssue: body({
+        email: adminEmailField(),
+        courseName: adminTextField(200, 'curso'),
+        courseId: adminIdField('curso'),
+        ignorarRequisitos: bool({ label: 'emitir mesmo assim' }),
+        justificativa: adminTextField(500, 'justificativa'),
+    }),
+    certificateRevoke: body({ id: adminIdField('certificado'), reason: adminTextField(500, 'motivo') }),
     observationCreate: body({
         email: adminEmailField(),
         category: adminTextField(100, 'categoria'),
@@ -448,12 +476,18 @@ router.post('/api/admin/enrollment-requests/:id/approve', (req, res) => {
         const className = String(req.body.className || found.request.requestedClassName || '').trim();
         const cls = (db.memory.classes || []).find(item => item.courseId === found.request.courseId && item.name === className);
         if (!cls) return res.status(400).json({ error: 'Escolha uma turma válida deste curso.' });
+        // Turma encerrada (B10) não recebe matrícula nova.
+        if (!assertClassOpen(cls, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
         if (!Array.isArray(found.student.classes)) found.student.classes = [];
         const alreadyMember = found.student.classes.some(item => {
             if (item && typeof item === 'object') return item.courseId === cls.courseId && item.name === cls.name;
             return item === cls.name;
         });
-        if (!alreadyMember) found.student.classes.push({ name: cls.name, courseId: cls.courseId, period: cls.period || '' });
+        if (!alreadyMember) {
+            // Matrícula nova ganha 'desde' (B10); as que já estavam ficam como estão.
+            const change = enrollmentChange(found.student, [...found.student.classes, { name: cls.name, courseId: cls.courseId, period: cls.period || '' }]);
+            found.student.classes = change.classes;
+        }
         if (!found.student.studentClass) {
             found.student.studentClass = cls.name;
             found.student.period = cls.period || '';
@@ -720,7 +754,7 @@ router.post('/api/admin/submissions/result-control', (req, res) => {
         const before = groupResult().find(item => String(item.id) === String(target.id));
         if (!['archive', 'restore', 'select', 'policy'].includes(action)) return res.status(400).json({ error: 'Ação de resultado inválida.' });
         if (action === 'policy' && !VALID_POLICIES.has(policy)) return res.status(400).json({ error: 'Regra de cálculo inválida.' });
-        // Turma encerrada não muda a composição da nota (sem efeito até o B10).
+        // Turma encerrada não muda a composição da nota.
         if (!assertClassOpen(classesOfSubmissions(db.memory, group.map(groups.resolved)), { res })) return;
         // Grupo com alguma tentativa já publicada: o aluno já viu a nota, então mudar a
         // composição pede o motivo (CONF-09). Conferido antes de mexer em qualquer coisa.
@@ -919,7 +953,7 @@ router.post('/api/admin/submissions/publish', (req, res) => {
         if (ids.size === 0) return res.status(400).json({ error: 'Selecione ao menos uma nota.' });
         const submissions = readJSON(DB_SUBMISSIONS_FILE);
         const allowedIds = new Set(filterSubmissionsForAdmin(submissions, matchedAdmin).map(item => String(item.id)));
-        // Turma encerrada não publica nem oculta nota (sem efeito até o B10).
+        // Turma encerrada não publica nem oculta nota.
         if (!assertClassOpen(classesOfSubmissions(db.memory, submissions.filter(item => ids.has(String(item.id)) && allowedIds.has(String(item.id)))), { res })) return;
         // Ocultar uma nota que o aluno já viu pede o motivo (CONF-09); publicar não. A
         // conferência vem antes de qualquer mudança: sem o motivo, nenhuma nota muda.
@@ -989,7 +1023,7 @@ router.post('/api/admin/submissions/delete', (req, res) => {
             ));
         }
         if (removed.length === 0) return res.status(404).json({ error: 'Tentativa não encontrada.' });
-        // Turma encerrada não perde nota (sem efeito até o B10).
+        // Turma encerrada não perde nota.
         if (!assertClassOpen(classesOfSubmissions(db.memory, removed), { res })) return;
         // Excluir uma nota que o aluno já viu pede o motivo (CONF-09), antes de excluir.
         const motive = gradeChangeReason(req.body, { required: removed.some(item => item.gradePublished === true) });
@@ -1154,7 +1188,7 @@ router.post('/api/admin/submissions/restore', (req, res) => {
             restoredBy: matchedAdmin?.email || 'admin',
         };
         if (restored.student) restored.student.name = student.name || restored.student.name;
-        // Turma encerrada não recebe a nota de volta (sem efeito até o B10).
+        // Turma encerrada não recebe a nota de volta.
         if (!assertClassOpen(classOfSubmission(db.memory, restored), { res })) return;
         const submissions = readJSON(DB_SUBMISSIONS_FILE);
 
@@ -1336,7 +1370,7 @@ router.post('/api/admin/submissions/create', (req, res) => {
         // Verifica configurações da prova para a turma
         const classes = readJSON(DB_CLASSES_FILE);
         const cls = findClassByNameAndCourse(classes, studentClass, studentCourseId) || classes.find(c => c.name === studentClass);
-        // Turma encerrada não recebe lançamento (sem efeito até o B10).
+        // Turma encerrada não recebe lançamento.
         if (!assertClassOpen(cls, { res })) return;
         let manualItem = null;
         if (isManualItem) {
@@ -1667,6 +1701,8 @@ router.post('/api/admin/student/create', (req, res) => {
             if (!matchedClass) {
                 return res.status(400).json({ success: false, error: `A turma ${className} não está pré-cadastrada no sistema.`, field: 'classes' });
             }
+            // Turma encerrada (B10) não recebe matrícula nova.
+            if (!assertClassOpen(matchedClass, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
         }
 
         const students = db.memory.students;
@@ -1692,7 +1728,7 @@ router.post('/api/admin/student/create', (req, res) => {
             // Dados de acessibilidade/saúde: só o administrador grava (SEG-04).
             accessibility: isFullAdmin(matchedAdmin) ? (fields.accessibility || null) : null,
             password: passwordHash,
-            classes: studentClasses,
+            classes: enrollmentChange(null, studentClasses).classes,
             studentClass: classEntryName(studentClasses[0]), // Compatibilidade com submissões legadas (sempre o nome)
             period: fields.period || 'Tarde',
             loginTime: null,
@@ -1811,6 +1847,11 @@ router.post('/api/admin/student/update', (req, res) => {
 
         const before = students[studentIndex];
         const newEmailNormalized = fields.email;
+        // Datas da matrícula (B10): turma que entra ganha 'desde'; turma encerrada não recebe
+        // matrícula nova (sair dela pode: a matrícula vai para o histórico).
+        const membership = enrollmentChange(before, studentClasses);
+        const closedAdded = membership.added.map(entry => findClassByNameAndCourse(db.memory.classes || [], entry.name, entry.courseId)).find(cls => cls && isClassClosed(cls));
+        if (closedAdded && !assertClassOpen(closedAdded, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
         // Dados de acessibilidade/saúde: o professor recebe a observação ocultada e não
         // altera esse bloco; o que está gravado continua como está (SEG-04).
         if (!isFullAdmin(matchedAdmin)) delete fields.accessibility;
@@ -1839,6 +1880,9 @@ router.post('/api/admin/student/update', (req, res) => {
             period: fields.period || before.period,
             updatedAt: Date.now()
         };
+        // Datas da matrícula e histórico (B10): turma que entrou ganha 'desde', a que saiu vai
+        // para o histórico; desligar guarda as matrículas, reativar começa outras.
+        students[studentIndex] = enrollmentStatusChange(before, withEnrollmentChange(students[studentIndex], membership));
         if (studentIdentity.isPlaceholderEmail(newEmailNormalized)) students[studentIndex].semEmail = true;
         else delete students[studentIndex].semEmail;
 
@@ -1977,6 +2021,8 @@ router.post('/api/admin/student/bulk-enroll', (req, res) => {
         if (!adminCanAccessClass(matchedAdmin, cls.name, cls.courseId)) {
             return res.status(403).json({ error: 'Turma fora do seu escopo.' });
         }
+        // Turma encerrada (B10) não recebe matrícula nova.
+        if (!assertClassOpen(cls, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
 
         const { targets, skipped } = resolveBulkTargets(emails, matchedAdmin);
         if (!targets.length && !skipped.length) {
@@ -2003,13 +2049,12 @@ router.post('/api/admin/student/bulk-enroll', (req, res) => {
             const nextClasses = [...normalizeClassEntriesForStorage(current), { name: cls.name, courseId: cls.courseId, period: cls.period || '' }];
             const changes = diffStudentForAudit(before, { classes: nextClasses });
             const primaryName = classEntryName(before.studentClass) || classEntryName(nextClasses[0]);
-            students[index] = {
+            students[index] = withEnrollmentChange({
                 ...before,
-                classes: nextClasses,
                 studentClass: primaryName, // Compatibilidade (sempre o nome)
                 period: before.period || (primaryName === cls.name ? cls.period || '' : ''),
                 updatedAt: Date.now(),
-            };
+            }, enrollmentChange(before, nextClasses));
             if (changes.length) {
                 recordStudentAudit(db.memory, {
                     actor: (matchedAdmin && matchedAdmin.email) || 'admin',
@@ -2069,7 +2114,8 @@ router.post('/api/admin/student/bulk-status', (req, res) => {
                 return;
             }
             const changes = diffStudentForAudit(before, { status: nextStatus });
-            students[index] = applyStudentStatus(before, nextStatus, matchedAdmin, reason, { now });
+            // Desligar guarda as matrículas no histórico; reativar começa outras (B10).
+            students[index] = enrollmentStatusChange(before, applyStudentStatus(before, nextStatus, matchedAdmin, reason, { now }));
             if (changes.length) {
                 recordStudentAudit(db.memory, {
                     actor: (matchedAdmin && matchedAdmin.email) || 'admin',
@@ -2301,7 +2347,12 @@ router.get('/api/admin/student/academic', (req, res) => {
         const progressMap = (db.memory.progress && db.memory.progress[email]) || {};
         const completedUnits = Object.keys(progressMap).filter(k => progressMap[k]);
         const attendance = (db.memory.attendance || []).filter(a => a.studentEmail === email).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-        const certificates = (db.memory.certificates || []).filter(c => c.studentEmail === email).sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0));
+        // Certificados (B16): sem students.certificates (professor, Coordenação, Professor
+        // auxiliar), o registro vem sem a justificativa, o motivo do cancelamento e o hash
+        // do modelo (certificateRecordWithoutInternalText); a lista em si continua visível.
+        const canManageCertificates = hasAdminCapability(matchedAdmin, 'students.certificates');
+        const certificates = (db.memory.certificates || []).filter(c => c.studentEmail === email).sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0))
+            .map(c => (canManageCertificates ? c : certificateRecordWithoutInternalText(c)));
         const moduleAccess = (db.memory.moduleAccess || []).filter(m => m.studentEmail === email).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, 50);
         res.json({
             ...(withGrades ? {} : { gradesHidden: true }),
@@ -2404,7 +2455,7 @@ router.post('/api/admin/student/attendance/mark', (req, res) => {
         // Marca presente em todas as aulas da grade do dia (fallback: 1 aula).
         const cls = findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId)
             || (db.memory.classes || []).find(c => c.name === studentClass);
-        // Turma encerrada não recebe presença (sem efeito até o B10).
+        // Turma encerrada não recebe presença.
         if (!assertClassOpen(cls, { res })) return;
         // A grade da semana mesmo em dia não letivo: quem marca a presença num feriado
         // (reposição) marca de propósito, e a marcação conta na frequência (D13 do P2).
@@ -2641,7 +2692,7 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
         // `concluida` é só o marcador de workflow que a tela de chamada exibe.
         const concluida = req.body.concluida === true;
         if (!className || !courseId || !date || !entries) return res.status(400).json({ error: 'Curso, turma, data e lançamentos são obrigatórios.' });
-        // Turma encerrada não recebe chamada (sem efeito até o B10).
+        // Turma encerrada não recebe chamada.
         if (!assertClassOpen(findClassByNameAndCourse(db.memory.classes || [], className, courseId), { res })) return;
         if (!Array.isArray(db.memory.attendance)) db.memory.attendance = [];
         const now = Date.now();
@@ -2728,19 +2779,35 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
 const ATT_ORIGIN_LABEL = { chamada: 'Chamada', manual: 'Manual', login: 'Automática (acesso do aluno)' };
 
 // Exporta presença da turma em CSV (uma linha por aula; respeita período opcional).
+// Turma do curso (FUN-09, B11): com courseId, só os alunos da turma daquele curso e só as
+// linhas daquele curso (registro antigo sem curso continua entrando, como na chamada);
+// sem courseId (tela antiga), a turma precisa ser a única com esse nome, senão 400
+// course_required: antes, a turma homônima de outro curso entrava na planilha. from e to
+// ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas.
 router.get('/api/admin/attendance/export', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const className = String(req.query.studentClass || '').trim();
         if (!className) return res.status(400).json({ error: 'Turma é obrigatória.' });
-        const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : null;
-        const to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : null;
-        const emailsInScope = new Set(filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className)), matchedAdmin).map(s => (s.email || '').toLowerCase()));
+        const from = isValidIsoDate(req.query.from) ? req.query.from : null;
+        const to = isValidIsoDate(req.query.to) ? req.query.to : null;
+        if (from && to && from > to) return res.status(400).json({ error: 'O início do período é depois do fim.', field: 'from' });
+        let courseId = String(req.query.courseId || '').trim();
+        const sameName = (db.memory.classes || []).filter(c => c && c.name === className);
+        if (courseId) {
+            if (!sameName.some(c => String(c.courseId || '') === courseId)) return res.status(404).json({ error: 'Turma não encontrada neste curso.', field: 'courseId' });
+        } else if (sameName.length > 1) {
+            return res.status(400).json({ error: 'Há turmas com este nome em mais de um curso: informe o curso.', field: 'courseId', code: 'course_required' });
+        } else if (sameName.length === 1) {
+            courseId = String(sameName[0].courseId || '');
+        }
+        const emailsInScope = new Set(filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)), matchedAdmin).map(s => (s.email || '').toLowerCase()));
         const nameByEmail = {};
         (db.memory.students || []).forEach(s => { if (s.email) nameByEmail[s.email.toLowerCase()] = (s.nomeSocial && s.nomeSocial.trim()) || s.name || ''; });
         // Nome de disciplina por curso.
         const discNome = {};
         (db.memory.courses || []).forEach(c => (c.disciplinas || []).forEach(d => { discNome[`${c.id}::${d.id}`] = d.nome; }));
-        let rows = (db.memory.attendance || []).filter(a => a.studentClass === className && emailsInScope.has(a.studentEmail));
+        let rows = (db.memory.attendance || []).filter(a => a.studentClass === className && emailsInScope.has(a.studentEmail)
+            && (!courseId || !a.courseId || String(a.courseId) === courseId));
         if (from) rows = rows.filter(a => (a.date || '') >= from);
         if (to) rows = rows.filter(a => (a.date || '') <= to);
         rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (nameByEmail[a.studentEmail] || '').localeCompare(nameByEmail[b.studentEmail] || '', 'pt-BR'));
@@ -3055,61 +3122,42 @@ router.post('/api/admin/announcements/calendar/delete', (req, res) => {
 });
 
 
-// Emitir certificado (Fase 4)
+// Emitir e cancelar certificado pela tela antiga (Fase 4; a tela em cache no navegador
+// ainda chama). B16 / P4-S11 (FUN-07): as duas chamam o mesmo emissor da tela nova
+// (routes/adminCertificates.js, utils/certificates.js): código de crypto, fotografia do
+// que vai impresso, aluno conferido (antes não era), requisitos (422 not_eligible sem
+// "emitir mesmo assim") e cancelamento com motivo ('Motivo não informado (tela antiga)'
+// quando a tela não manda; cancelar o que já está cancelado continua 200, sem gravar).
+// A resposta continua { success, certificate }.
 router.post('/api/admin/student/certificates/issue', ADMIN_SCHEMAS.certificateIssue, (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
+    validateAdmin(req, res, async (config, matchedAdmin) => {
         const email = (req.body.email || '').trim().toLowerCase();
         const courseName = (req.body.courseName || '').trim();
-        if (!email || !courseName) return res.status(400).json({ error: 'Aluno e curso são obrigatórios.' });
-        if (!Array.isArray(db.memory.certificates)) db.memory.certificates = [];
-        const code = 'CERT-' + Math.random().toString(16).slice(2, 6).toUpperCase() + '-' + Date.now().toString(36).toUpperCase();
-        const cert = {
-            id: 'cert_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
-            studentEmail: email,
-            courseId: req.body.courseId || '',
-            courseName,
-            code,
-            status: 'Emitido',
-            issuedAt: Date.now(),
-            issuedBy: (matchedAdmin && matchedAdmin.email) || 'admin',
-        };
-        db.memory.certificates.push(cert);
-        recordAudit(db.memory, {
-            req,
-            actor: matchedAdmin,
-            action: 'certificate_issued',
-            category: 'academic',
-            studentEmail: email,
-            courseId: cert.courseId || undefined,
-            details: { certificateId: cert.id, code: cert.code, courseName: cert.courseName },
-        });
-        db.save();
-        res.json({ success: true, certificate: cert });
+        if (!email || (!courseName && !req.body.courseId)) return res.status(400).json({ error: 'Aluno e curso são obrigatórios.' });
+        const result = certificateRoutes.issueFromOldRoute(req, matchedAdmin);
+        if (!result.ok) {
+            const payload = { success: false, error: result.error };
+            ['field', 'code', 'motivos', 'certificateId'].forEach(key => { if (result[key] !== undefined) payload[key] = result[key]; });
+            return res.status(result.status || 400).json(payload);
+        }
+        certificateRoutes.auditIssued(req, matchedAdmin, result.certificate);
+        await db.save({ only: ['certificates', 'auditLogs'] });
+        res.json({ success: true, certificate: result.certificate });
     });
 });
 
-// Cancelar certificado (Fase 4)
-router.post('/api/admin/student/certificates/revoke', (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
-        const { id } = req.body;
-        const cert = (db.memory.certificates || []).find(c => c.id === id);
-        if (!cert) return res.status(404).json({ error: 'Certificado não encontrado.' });
-        const previousStatus = cert.status || 'Emitido';
-        cert.status = 'Cancelado';
-        cert.revokedAt = Date.now();
-        cert.revokedBy = (matchedAdmin && matchedAdmin.email) || 'admin';
-        recordAudit(db.memory, {
-            req,
-            actor: matchedAdmin,
-            action: 'certificate_revoked',
-            category: 'academic',
-            studentEmail: cert.studentEmail || undefined,
-            courseId: cert.courseId || undefined,
-            before: { status: previousStatus },
-            after: { status: cert.status },
-            details: { certificateId: cert.id, code: cert.code, courseName: cert.courseName },
-        });
-        db.save();
+router.post('/api/admin/student/certificates/revoke', ADMIN_SCHEMAS.certificateRevoke, (req, res) => {
+    validateAdmin(req, res, async (config, matchedAdmin) => {
+        const result = certificateRoutes.revokeFromOldRoute(req, matchedAdmin);
+        if (!result.ok) {
+            const payload = { error: result.error };
+            if (result.code) payload.code = result.code;
+            if (result.field) payload.field = result.field;
+            return res.status(result.status || 400).json(payload);
+        }
+        if (result.unchanged) return res.json({ success: true });
+        certificateRoutes.auditRevoked(req, matchedAdmin, result.certificate, result.previousStatus);
+        await db.save({ only: ['certificates', 'auditLogs'] });
         res.json({ success: true });
     });
 });
@@ -3132,6 +3180,9 @@ router.get('/api/admin/classes', (req, res) => {
           .filter(cls => (!courseId || String(cls.courseId) === courseId) && (!studentClass || cls.name === studentClass))
           .map(cls => ({
             ...(withAnswerKeys ? cls : classWithoutAnswerKeys(cls)),
+            // Encerramento (B10): a tela recebe a situação, sem a cópia dos critérios.
+            encerramento: classClosureView(cls),
+            encerrada: isClassClosed(cls),
             attendanceConfig: attendanceUtil.effectiveAttendanceConfig(cls),
             studentCount: students.filter(student => studentBelongsToClass(student, cls.name, cls.courseId)).length,
             professorCount: professors.filter(account => adminCanAccessClass(account, cls.name, cls.courseId)).length,
@@ -3270,18 +3321,26 @@ router.post('/api/admin/class/update', (req, res) => {
         // período encerrado, só se já era o dela).
         const term = resolveClassTermInput(db.memory, matchedAdmin, course, req.body.periodoLetivoId, cls.periodoLetivoId);
         if (!term.ok) return res.status(term.status).json({ success: false, error: term.error, field: term.field, ...(term.code ? { code: term.code } : {}) });
+        let nextAttendanceConfig = null;
+        if (req.body.attendanceConfig !== undefined) {
+            const disciplinaIds = new Set(((course && course.disciplinas) || []).map(d => d.id));
+            nextAttendanceConfig = attendanceUtil.sanitizeAttendanceConfig(req.body.attendanceConfig, disciplinaIds);
+            if (!nextAttendanceConfig) return res.status(400).json({ error: 'Configuração de presença inválida.' });
+        }
+        // Turma encerrada (B10): a grade da semana, a tolerância, o limiar de risco e o
+        // período letivo mudam as aulas previstas, as faltas permitidas e a situação; ficam
+        // como estavam até reabrir. Turno e cadastro aberto não mexem em nota nem presença.
+        const changesAttendance = nextAttendanceConfig
+            && JSON.stringify(nextAttendanceConfig) !== JSON.stringify(attendanceUtil.sanitizeAttendanceConfig(attendanceUtil.effectiveAttendanceConfig(cls), new Set(((course && course.disciplinas) || []).map(d => d.id))));
+        const changesTerm = term.change && (term.value || null) !== (cls.periodoLetivoId || null);
+        if ((changesAttendance || changesTerm) && !assertClassOpen(cls, { res, message: CLOSED_CLASS_SETTINGS_REFUSAL })) return;
         if (req.body.period !== undefined) {
             const period = normalizeClassPeriod(req.body.period);
             if (!period) return res.status(400).json({ error: 'Período inválido. Selecione Manhã, Tarde ou Noite.' });
             cls.period = period;
         }
         if (req.body.registrationEnabled !== undefined) cls.registrationEnabled = !!req.body.registrationEnabled;
-        if (req.body.attendanceConfig !== undefined) {
-            const disciplinaIds = new Set(((course && course.disciplinas) || []).map(d => d.id));
-            const cfg = attendanceUtil.sanitizeAttendanceConfig(req.body.attendanceConfig, disciplinaIds);
-            if (!cfg) return res.status(400).json({ error: 'Configuração de presença inválida.' });
-            cls.attendanceConfig = cfg;
-        }
+        if (nextAttendanceConfig) cls.attendanceConfig = nextAttendanceConfig;
         if (term.change) {
             if (term.value) cls.periodoLetivoId = term.value;
             else delete cls.periodoLetivoId;
@@ -3378,6 +3437,10 @@ router.post('/api/admin/class/delete', (req, res) => {
         const classes = readJSON(DB_CLASSES_FILE);
         const removed = classes.find(c => c.name === name && c.courseId === courseId);
         if (!removed) return res.status(404).json({ error: 'Turma não encontrada.' });
+        // Turma encerrada (B10) não é excluída: excluir e criar de novo com o mesmo nome
+        // soltaria as notas dela do portão e perderia a cópia dos critérios sem o motivo
+        // que a reabertura pede. Para excluir, reabra (com o motivo) antes.
+        if (!assertClassOpen(removed, { res, message: CLOSED_CLASS_DELETE_REFUSAL })) return;
         const filtered = classes.filter(c => !(c.name === name && c.courseId === courseId));
         recordAcademicAudit(req, matchedAdmin, 'class_deleted', { courseId, className: name }, removed, null);
         writeJSON(DB_CLASSES_FILE, filtered);
@@ -3879,15 +3942,20 @@ router.use(createAdminStudentRecordsRouter());
 router.use(createAdminCoursesRouter());
 // Rotas novas da fase 3 (ordem_no_createApp do plano), depois do router de cursos:
 // calendário acadêmico (P2), correção do professor (P3-S4a), banco de questões (P3-S9a),
-// tarefas com envio de arquivo (P1-b e P1-d), pacote de curso (P4-S14), grupos de alunos
-// (P5-S4), pré-visualização como aluno (P5-S6a) e conversas com os alunos (P5-S7a).
+// tarefas com envio de arquivo (P1-b e P1-d), diário de classe (P4-S7), pacote de curso
+// (P4-S14), grupos de alunos (P5-S4), pré-visualização como aluno (P5-S6a) e conversas
+// com os alunos (P5-S7a).
 router.use(createAdminAcademicRouter());
 router.use(createAdminCorrectionsRouter());
 router.use(createAdminQuestionBankRouter());
 router.use(createAdminAssignmentsRouter());
+// Diário de classe (P4-S7): conteúdo de cada aula do dia, na Chamada.
+router.use(createAdminDiaryRouter());
 // Pacote de curso (P4-S14): exportar e importar entre instalações.
 router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
 router.use(createAdminGroupsRouter());
+// Certificados (B16 / P4-S11): lista da turma, emitir, lote, cancelar e documento.
+router.use(certificateRoutes.createAdminCertificatesRouter());
 router.use(createAdminPreviewRouter());
 router.use(createAdminMessagesRouter());
 
@@ -4373,6 +4441,10 @@ router.post('/api/admin/server-exam-control', (req, res) => {
         if (applicationId && !application) {
             return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
         }
+        // Turma encerrada (B10), como na rota control do Monitor: encerrar e cancelar passam;
+        // abrir, retomar e pausar, não.
+        const closesExam = application ? controlActionCloses(application, action) : (action === 'finished' || action === 'cancelled');
+        if (!closesExam && !assertClassOpen(cls, { res, message: CLASS_CLOSED_EXAM_MESSAGE })) return;
         if (application) {
             // Encerrar ou cancelar uma aplicação em andamento pelo controle antigo segue a
             // mesma regra do Monitor: sem decisão sobre as respostas, nada é encerrado (AVA-04).
@@ -4541,6 +4613,8 @@ router.post('/api/admin/adjust-student-time', ADMIN_SCHEMAS.adjustStudentTime, (
         const scopedClass = findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId);
         const application = findExamApplication(db.memory.examApplications, applicationId || scopedClass?.onlineExamConfigs?.[examKey]?.applicationId);
         if (applicationId && !application) return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
+        // Turma encerrada (B10): o tempo a mais devolve entrega à prova (mexe em nota).
+        if (!assertClassOpen(scopedClass, { res, message: CLASS_CLOSED_EXAM_MESSAGE })) return;
         // Tempo extra para um aluno nunca reabre tentativa vencida: ela é entregue (respostas
         // salvas) antes do ajuste. No ajuste da TURMA, quem foi entregue automaticamente no
         // fim do tempo há até 2 min volta para a prova com o tempo extra (reopenDeadlineDeliveries);
@@ -5439,7 +5513,8 @@ router.get('/api/admin/gradebook', (req, res) => {
             return res.status(200).send(gradebookCsv(publicGradebook));
         }
         // criterio (C1 do P2): a tela pinta a nota pela média mínima que vem daqui.
-        res.json({ courseId, courseName: course?.name || courseId, studentClass, generatedAt: Date.now(), ...gradebook, criterio: gradeCriterionFor(db.memory, { courseId, studentClass }) });
+        // encerramento (B10): a turma encerrada mostra a faixa e as notas ficam travadas.
+        res.json({ courseId, courseName: course?.name || courseId, studentClass, generatedAt: Date.now(), ...gradebook, criterio: gradeCriterionFor(db.memory, { courseId, studentClass }), encerramento: classClosureView(cls) });
     });
 });
 

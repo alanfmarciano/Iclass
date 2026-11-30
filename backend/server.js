@@ -325,7 +325,10 @@ const testRoutes = require('./routes/testmode.js');
 app.use(testRoutes);
 const setupModeRoutes = require('./routes/setupMode.js');
 app.use(setupModeRoutes);
-// Rotas públicas (fase 3: /iclass-licencas.txt do A21b; o certificado do P4-S11 entra aqui).
+// Rotas públicas da fase 3 (sem login, fora de /api/admin): /iclass-licencas.txt (A21b) e a
+// validação do certificado (B16 / P4-S11), com limite de consultas por IP. Depois de
+// setupModeRoutes e antes de commonRoutes e privacy.js (ordem_no_createApp do plano;
+// test/backend/public-routes.test.js).
 app.use(require('./routes/public.js'));
 app.use(commonRoutes);
 // Termos e Privacidade (H8a-1): rotas públicas e, no H8a-2, as do aluno; antes das do aluno.

@@ -15,7 +15,9 @@
 //   pseudônimo.
 // - 'purge' (POST /api/admin/students/purge): a cascata de remoção de sempre (a que o
 //   antigo delete-student fazia, que agora responde 410), com a auditoria anonimizada e
-//   uma entrada student_purged sem dados pessoais.
+//   uma entrada student_purged sem dados pessoais. O certificado não sai (B16 / P4-S11,
+//   D12): fica sem nome nem e-mail (handler 'certificates' de utils/certificates.js) e a
+//   contagem dele vai em 'kept', não em 'removed'.
 //
 // Quem é dono de cada registro segue studentEmailOwnership (gradebook.js): todos os
 // e-mails conhecidos do aluno, cada um no período em que foi dele, por campo exato
@@ -444,6 +446,19 @@ function recordCounts(memory, owned, aluno) {
     };
 }
 
+// Coleções que o apagar de vez não tira (só tira o dado pessoal delas): os certificados
+// (B16 / P4-S11, D12). As contagens delas vão para 'kept'; o resto continua em 'removed'.
+const KEPT_ON_PURGE = Object.freeze(['certificates']);
+function splitPurgeCounts(counts) {
+    const removed = {};
+    const kept = {};
+    Object.keys(counts).forEach(key => {
+        if (KEPT_ON_PURGE.includes(key)) kept[key] = counts[key];
+        else removed[key] = counts[key];
+    });
+    return { removed, kept };
+}
+
 // Cópia profunda da memória (só as coleções, sem funções) e a volta para ela: as chaves
 // que mudaram recebem a cópia de antes, as que não existiam saem e as que não mudaram
 // ficam como estão (mesmo objeto).
@@ -474,6 +489,9 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     // O aluno para os handlers das coleções novas (cadastro como estava antes do passo).
     const aluno = studentData.studentContextFrom(student, ownership);
     const counts = recordCounts(memory, (item, value) => ownedRecord(item, value), aluno);
+    // No apagar de vez, os certificados ficam (sem dado pessoal): saem de 'removed' e vão
+    // para 'kept' na resposta e na auditoria (B16).
+    const purgeCounts = splitPurgeCounts(counts);
     // Cópia da memória antes do passo, para voltar atrás se um handler falhar (só quando
     // há handler; sem handler, o passo é o de antes).
     const before = studentData.hasStudentDataHandlers(anonymize ? 'anonymize' : 'purge') ? snapshotMemory(memory) : null;
@@ -544,18 +562,19 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
             }));
     });
 
-    // Presença e certificados: ficam com o pseudônimo no anonimizar. O resto indexado pelo
-    // e-mail (acessos aos módulos, observações, logs de prova e de login) sai nos dois.
-    // Login de professor com o mesmo e-mail fica. O log de login não é renomeado na troca
-    // de e-mail: vale o dono do e-mail na data.
+    // Presença: fica com o pseudônimo no anonimizar. O resto indexado pelo e-mail (acessos
+    // aos módulos, observações, logs de prova e de login) sai nos dois. Login de professor
+    // com o mesmo e-mail fica. O log de login não é renomeado na troca de e-mail: vale o
+    // dono do e-mail na data. Os certificados nunca saem (B16 / P4-S11, D12): o handler
+    // 'certificates' (utils/certificates.js) põe o pseudônimo no anonimizar e, no apagar de
+    // vez, deixa o registro sem dado pessoal, para o código impresso continuar conferível.
     const loginKind = item => (item.role && item.role !== 'student' ? 'anyone' : 'student');
     if (anonymize) {
         memory.attendance = (memory.attendance || []).map(item => (ownedRecord(item, item && item.studentEmail) ? anonymizedAttendance(item, pseudonym.email) : item));
-        memory.certificates = (memory.certificates || []).map(item => (ownedRecord(item, item && item.studentEmail) ? { ...item, studentEmail: pseudonym.email } : item));
     }
     const removed = anonymize
         ? ['moduleAccess', 'pedagogicalObservations', 'proctoringLogs', 'loginLogs']
-        : ['attendance', 'moduleAccess', 'pedagogicalObservations', 'certificates', 'proctoringLogs', 'loginLogs'];
+        : ['attendance', 'moduleAccess', 'pedagogicalObservations', 'proctoringLogs', 'loginLogs'];
     removed.forEach(collection => {
         if (!Array.isArray(memory[collection])) return;
         memory[collection] = memory[collection].filter(item => !(item && ownedRecord(item, item.studentEmail || item.email,
@@ -655,7 +674,7 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
             action: 'student_purged',
             category: 'student',
             reason: cleanReason,
-            details: { removed: counts, wasAnonymized: isAnonymizedStudent(student) },
+            details: { removed: purgeCounts.removed, kept: purgeCounts.kept, wasAnonymized: isAnonymizedStudent(student) },
         }, { timestamp: at });
     }
 
@@ -672,7 +691,13 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     });
     const saved = db.save();
     const effectsDone = afterCommitEffects(db, saved, diskEffects, { mode, deletedBy: actor });
-    return { pseudonym, counts, keystrokes: keystrokeIds.length, completion: Promise.all([effectsDone, keystrokesDone]) };
+    return {
+        pseudonym,
+        counts: anonymize ? counts : purgeCounts.removed,
+        kept: anonymize ? undefined : purgeCounts.kept,
+        keystrokes: keystrokeIds.length,
+        completion: Promise.all([effectsDone, keystrokesDone]),
+    };
 }
 
 // O que os handlers deixaram para depois (arquivos das entregas de tarefa e do pacote de
@@ -709,7 +734,8 @@ function afterCommitEffects(db, saved, effects, { mode, deletedBy }) {
 
 // Anonimiza (mode 'anonymize') ou apaga de vez (mode 'purge') o cadastro encerrado.
 // db: o módulo database.js (memória, teclas e gravação). Lança StudentLifecycleError
-// nas recusas previstas. Devolve, depois do COMMIT, { email?, name?, counts, keystrokes }.
+// nas recusas previstas. Devolve, depois do COMMIT, { email?, name?, counts, kept?, keystrokes }:
+// no apagar de vez, counts é o que saiu e kept o que ficou sem dado pessoal (certificados).
 async function runStudentLifecycle(db, { mode, email, actor, reason, req, now = Date.now } = {}) {
     if (mode !== 'anonymize' && mode !== 'purge') throw new TypeError('runStudentLifecycle: modo desconhecido.');
     const wanted = normalizeEmail(email);
@@ -745,6 +771,7 @@ async function runStudentLifecycle(db, { mode, email, actor, reason, req, now = 
         email: result.pseudonym ? result.pseudonym.email : undefined,
         name: result.pseudonym ? result.pseudonym.name : undefined,
         counts: result.counts,
+        ...(result.kept ? { kept: result.kept } : {}),
         keystrokes: result.keystrokes,
         at,
     };

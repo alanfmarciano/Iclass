@@ -12,6 +12,7 @@ import { useToast } from '../../context/ToastProvider'
 import { useAuth } from '../../context/AuthProvider'
 import { useBranding } from '../../context/BrandingProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
+import { CertificadoModeloSection } from './CertificadoModeloSection'
 
 const PALETTE = ['#ef4444', '#6d28d9', '#2563eb', '#059669', '#d97706', '#db2777', '#0891b2', '#111827']
 const SCOPES = [
@@ -156,7 +157,7 @@ function LumenLivePreview({ name, primary, secondary }) {
 
 export default function IdentidadePage() {
   const { auth } = useAuth()
-  const { refreshBranding } = useBranding()
+  const { branding: activeBranding, refreshBranding } = useBranding()
   // Conta com escopo (não é administrador pleno): só a identidade das escolas dela.
   const isProfessor = !isFullAdmin(auth)
   const { data: schools, setData: setSchools } = useApi('/api/admin/schools')
@@ -499,6 +500,9 @@ export default function IdentidadePage() {
               <ColorRow label="Cor de fundo" value={form.loginBgColor} placeholder={inherited.loginBgColor} disabled={!canManage} onChange={(v) => set({ loginBgColor: v })} />
               <Input label="Imagem de fundo — URL" value={form.loginBgUrl || ''} disabled={!canManage} onChange={(e) => set({ loginBgUrl: e.target.value })} placeholder="opcional" />
             </div>
+            {/* Modelo do certificado (B17 / P4-S12, FUN-07): salva junto com o resto, no Salvar do topo. */}
+            <CertificadoModeloSection form={form} inherited={inherited} set={set} canManage={canManage} scope={scope} target={target}
+              displayName={activeBranding?.displayName || ''} onPrintError={(message) => toast.error(message)} />
           </div>
 
           <div>

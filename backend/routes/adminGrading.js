@@ -37,7 +37,7 @@
 //   Auditoria manual_assessment_created/updated/archived/restored.
 //
 // O plano e as avaliações manuais passam pelo portão da turma encerrada (assertClassOpen,
-// 409 class_closed, sem efeito até o B10). Gravação parcial: courses ou classes, e
+// 409 class_closed). Gravação parcial: courses ou classes, e
 // auditLogs. Nada é apagado: id do plano que saiu da estrutura fica guardado.
 const db = require('../database.js');
 const {
@@ -61,6 +61,7 @@ const {
     buildClassGradebook,
     buildGradeGroups,
     classGradingContext,
+    effectiveGradingSources,
     gradeItemProviderList,
     planItemView,
     planWarnings,
@@ -441,7 +442,9 @@ function planView(account, { course, cls, structure }) {
             notasPublicadas: count.publicadas,
         };
     });
-    const etapas = criteriaView(course.avaliacao).etapas;
+    // Etapas dos critérios que valem para a turma (encerrada: os copiados no encerramento,
+    // B10), como o resto do plano.
+    const etapas = criteriaView(effectiveGradingSources(course, cls).curso).etapas;
     return {
         courseId: grading.courseId,
         studentClass: grading.studentClass,
@@ -935,4 +938,4 @@ function registerGradingRoutes(router) {
     return router;
 }
 
-module.exports = { registerGradingRoutes, criteriaView };
+module.exports = { registerGradingRoutes, criteriaView, classGradebookFor, structureFor };

@@ -56,6 +56,19 @@ Rede local de sala de aula: os "atacantes" plausíveis são alunos na mesma LAN 
 
 ## Histórico de correções
 
+### 2026-11-30 — autoatendimento do aluno (fase 3, B18 / P4-S13)
+
+- O aluno muda só o próprio telefone e o do responsável (`POST /api/student/profile`): o resto do corpo é ignorado, a sessão recusa o e-mail de outra pessoa, o cadastro encerrado ou anonimizado é recusado e cada troca fica na Auditoria (`student_self_updated`, ator o aluno) e no histórico de Meus dados. Os telefones continuam fora do perfil guardado no navegador (lidos na hora por `GET /api/student/account`). (FUN-17)
+- O telefone digitado pelo aluno aceita só dígitos e a pontuação de telefone (texto livre, quebra de linha, tabulação e espaços Unicode são recusados, para não irem ao cadastro nem à Auditoria), além dos 8 a 13 dígitos do painel. (FUN-17)
+- A frequência do aluno (`GET /api/student/attendance`) só sai para o aluno da turma e leva só data, aula, disciplina, situação e o tipo da justificativa com o abono: nunca a observação do professor, o texto ou o comprovante da justificativa, o IP do login nem quem marcou. (FUN-17)
+
+### 2026-11-30 — certificado no servidor (fase 3, B16 / P4-S11)
+
+- O código do certificado era sorteado com `Math.random` e não havia como conferir um certificado. Agora o código novo é `IC-XXXX-XXXX-XXXX`, 12 caracteres Crockford base32 de `crypto.randomBytes` (60 bits): ninguém acha um certificado por tentativa. (FUN-07)
+- Validação pública sem login (`GET /api/public/certificates/:codigo`): responde só o que está impresso e a situação; nunca o e-mail, quem emitiu nem o motivo do cancelamento; cadastro anonimizado ou apagado sai sem o nome. 30 consultas por minuto por IP (`utils/rateLimit.js`), acima 429 com `Retry-After`; não grava nada.
+- O aluno vê só os próprios certificados; o cancelado aparece com "Cancelado pela escola.", sem o motivo. Emitir e cancelar continuam com a permissão `students.certificates` (nunca o professor) e o escopo da escola; a rota antiga passou a conferir o aluno e o escopo.
+- Apagar de vez o aluno mantém o certificado sem dado pessoal (LGPD, D12): sem e-mail, id e nome, e o texto livre da equipe sobre ele (justificativa do "emitir mesmo assim" e motivo do cancelamento) vira "Removido com o cadastro." no certificado e nas entradas `certificate_issued`/`certificate_revoked` da auditoria. Só trocar o nome completo deixava o primeiro nome e o que foi escrito (ex.: saúde) no registro que fica para sempre.
+
 ### 2026-11-22 — token da prova que aparece de novo (fase 3, A4)
 
 - O token da prova ficava em texto puro no histórico das configurações salvas (`classes[].examHistory[prova][].accessToken`), que `GET /api/admin/exam-history` devolvia e que ia para todo backup. Agora o histórico guarda só `tokenEnabled`; a migração `2026-11-p3-token-historico` e a normalização `2026-11-p3-token-historico-sempre` (todo boot e toda restauração, porque a versão 281029f volta a gravar o token se abrir o banco migrado) tiram o texto que havia. (AVA-14)

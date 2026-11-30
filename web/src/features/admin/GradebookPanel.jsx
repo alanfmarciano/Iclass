@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, ChevronDown, Download } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Download, Lock } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
@@ -94,7 +94,11 @@ function Cell({ cell, criterio, muted = false }) {
   }
   return (
     <>
-      {cell ? <span className={tone ? TONE_TEXT[tone] : undefined}>{fmtGrade(cell.score)}</span> : <span className="text-subtle">—</span>}
+      {/* Sem nota porque toda tentativa que contava foi anulada com "desconsiderar" (B10,
+          pendências da J2): "anulada", a mesma palavra do CSV e do XLSX. */}
+      {cell?.anulada && cell.score == null
+        ? <span className="text-xs italic text-subtle">anulada</span>
+        : cell ? <span className={tone ? TONE_TEXT[tone] : undefined}>{fmtGrade(cell.score)}</span> : <span className="text-subtle">—</span>}
       {cell?.pending > 0 && <span className="ml-1 text-[10px] text-warning" title="Há tentativa ainda não publicada para o aluno">•</span>}
     </>
   )
@@ -215,6 +219,8 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
   const groups = withCriteria ? gradebookGroups(data) : []
   const comMencao = withCriteria && Array.isArray(data?.mencoes) && data.mencoes.length > 0
   const avisos = Array.isArray(data?.avisos) ? data.avisos : []
+  // Turma encerrada (B10): notas travadas e conta com os critérios copiados no encerramento.
+  const encerramento = data?.encerramento && data.encerramento.encerrada ? data.encerramento : null
 
   return (
     <section className="space-y-3" aria-label="Quadro de notas da turma">
@@ -226,6 +232,12 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
         </p>
         {onExport && <Button size="sm" variant="secondary" icon={Download} onClick={onExport}>Exportar planilha (CSV)</Button>}
       </div>
+      {encerramento && (
+        <p className="flex items-start gap-2 rounded-lg bg-info-soft px-3 py-2 text-sm text-info" role="status">
+          <Lock size={15} className="mt-0.5 shrink-0" />
+          <span>Turma encerrada{encerramento.em ? ` em ${new Date(encerramento.em).toLocaleDateString('pt-BR')}` : ''}: as notas não mudam mais, e a média e a situação seguem os critérios de avaliação do dia do encerramento. Para mudar, reabra a turma em Turmas.</span>
+        </p>
+      )}
       {avisos.map((aviso) => (
         <p key={aviso.codigo || aviso.texto} className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning" role="status">
           <AlertTriangle size={15} className="mt-0.5 shrink-0" /> <span>{aviso.texto} Ajuste no Plano de avaliação.</span>
