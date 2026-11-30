@@ -9,10 +9,15 @@
 //
 // Regras (D13):
 // - só com a nota publicada e visível ao aluno (nem aguardando a correção do professor,
-//   nem anulada com 'desconsiderar'), em tentativa que conta (não arquivada);
+//   nem anulada com 'desconsiderar'), em tentativa que conta: nem arquivada, nem fora da
+//   conta das tentativas (a de nota menor com a regra "maior nota", a anterior com "última"
+//   ...; countsTowardResult, a mesma conta de "Minhas provas");
 // - até 7 dias depois da publicação (gradePublishedAt; registro antigo sem a data usa a
 //   hora da entrega, que é anterior: o prazo nunca fica maior do que o certo);
-// - um pedido aberto por vez em cada entrega, e no máximo MAX_REQUESTS_PER_SUBMISSION
+// - um pedido aberto por vez em cada prova (P-B2: "um aberto por prova"): com um pedido
+//   aberto em qualquer tentativa da mesma prova (o mesmo aluno, a mesma avaliação e o mesmo
+//   curso, segunda chamada inclusive), nenhuma outra recebe pedido; e no máximo
+//   MAX_REQUESTS_PER_SUBMISSION
 //   pedidos na mesma entrega (o aluno pode pedir de novo depois da resposta, dentro do
 //   prazo, mas não sem fim);
 // - o professor responde na tela Corrigir; a mudança de nota, quando há, vem antes pela
@@ -24,7 +29,15 @@
 //   matrícula da resposta do professor (anonymizeReviewRequests).
 const crypto = require('crypto');
 const studentFeeds = require('./studentFeeds.js');
-const { integrityDecision, isArchived, isAwaitingCorrection, normalizeScore } = require('./submissionAttempts.js');
+const {
+    attemptGroupKey,
+    enrichSubmissionsWithAttemptResult,
+    integrityDecision,
+    isArchived,
+    isAwaitingCorrection,
+    normalizeScore,
+    submissionEmail,
+} = require('./submissionAttempts.js');
 
 const REVIEW_WINDOW_DAYS = 7;
 const REVIEW_WINDOW_MS = REVIEW_WINDOW_DAYS * 24 * 60 * 60 * 1000;
@@ -66,19 +79,48 @@ function gradeVisibleToStudent(submission) {
 const REFUSALS = {
     not_published: 'Só dá para pedir revisão depois que a nota desta prova for publicada.',
     archived: 'Esta tentativa não conta no seu resultado: peça a revisão da tentativa que conta.',
+    not_counting: 'Esta tentativa não conta no seu resultado: peça a revisão da tentativa que conta.',
+    open_in_other_attempt: 'Você já tem um pedido de revisão aberto em outra tentativa desta prova. Espere a resposta do professor.',
     deadline_passed: `O prazo para pedir revisão desta prova (${REVIEW_WINDOW_DAYS} dias depois da publicação da nota) já terminou.`,
     already_open: 'Você já tem um pedido de revisão aberto nesta prova. Espere a resposta do professor.',
     limit: `Esta prova já teve ${MAX_REQUESTS_PER_SUBMISSION} pedidos de revisão. Fale com o professor.`,
 };
 
+const courseOf = submission => String(submission?.student?.courseId || submission?.courseId || '');
+
+// Contexto da entrega entre as entregas de pool (qualquer lista que contenha as do aluno;
+// a rota passa todas): as outras tentativas da mesma prova (o mesmo aluno, a mesma
+// avaliação e o mesmo curso, em qualquer aplicação) e se esta conta no resultado, pela
+// conta das tentativas publicadas da mesma aplicação (a de "Minhas provas").
+function reviewContext(pool, submission) {
+    const email = submissionEmail(submission);
+    const id = String(submission?.id ?? '');
+    const list = (Array.isArray(pool) ? pool : []).filter(item => isPlain(item) && submissionEmail(item) === email);
+    const siblings = list.filter(item => String(item.id ?? '') !== id
+        && String(item.examKey || '') === String(submission?.examKey || '')
+        && courseOf(item) === courseOf(submission));
+    let countsTowardResult = null;
+    if (submission?.gradePublished === true) {
+        const group = attemptGroupKey(submission);
+        const published = list.filter(item => item.gradePublished === true && attemptGroupKey(item) === group);
+        if (!published.some(item => String(item.id ?? '') === id)) published.push(submission);
+        const enriched = enrichSubmissionsWithAttemptResult(published).find(item => String(item.id ?? '') === id);
+        countsTowardResult = enriched ? enriched.countsTowardResult === true : null;
+    }
+    return { siblings, countsTowardResult };
+}
+
 // { podePedir, motivo (código ou null), mensagem, prazoAte (ms ou null) } da entrega.
-function reviewEligibility(submission, { now = Date.now() } = {}) {
+// siblings e countsTowardResult vêm de reviewContext (sem eles, só a própria entrega).
+function reviewEligibility(submission, { now = Date.now(), siblings = [], countsTowardResult = null } = {}) {
     const publishedAt = gradeVisibleToStudent(submission) ? publishedAtOf(submission) : null;
     const prazoAte = publishedAt ? publishedAt + REVIEW_WINDOW_MS : null;
     const refuse = code => ({ podePedir: false, motivo: code, mensagem: REFUSALS[code], prazoAte });
     if (!publishedAt) return refuse('not_published');
     if (isArchived(submission)) return refuse('archived');
     if (openReviewRequest(submission)) return refuse('already_open');
+    if (countsTowardResult === false) return refuse('not_counting');
+    if ((Array.isArray(siblings) ? siblings : []).some(item => openReviewRequest(item))) return refuse('open_in_other_attempt');
     if (now > prazoAte) return refuse('deadline_passed');
     if (reviewRequestsOf(submission).length >= MAX_REQUESTS_PER_SUBMISSION) return refuse('limit');
     return { podePedir: true, motivo: null, mensagem: '', prazoAte };
@@ -96,7 +138,7 @@ function newRequestId(now) {
 
 // Grava o pedido na entrega. Devolve { ok: true, request } ou { ok: false, status, body }
 // (a rota responde sem mudar nada).
-function addReviewRequest(submission, { questionNumber = null, texto = '', now = Date.now() } = {}) {
+function addReviewRequest(submission, { questionNumber = null, texto = '', now = Date.now(), siblings = [], countsTowardResult = null } = {}) {
     const text = String(texto || '').trim();
     if (text.length < REVIEW_TEXT_MIN) {
         return { ok: false, status: 400, body: { success: false, field: 'texto', error: `Explique o pedido com pelo menos ${REVIEW_TEXT_MIN} letras.` } };
@@ -111,7 +153,7 @@ function addReviewRequest(submission, { questionNumber = null, texto = '', now =
             return { ok: false, status: 400, body: { success: false, field: 'questionNumber', error: 'Esta questão não é da sua prova.' } };
         }
     }
-    const eligibility = reviewEligibility(submission, { now });
+    const eligibility = reviewEligibility(submission, { now, siblings, countsTowardResult });
     if (!eligibility.podePedir) {
         return { ok: false, status: 409, body: { success: false, code: `review_${eligibility.motivo}`, error: eligibility.mensagem } };
     }
@@ -176,13 +218,30 @@ function reviewRequestsForStudent(submission) {
     }));
 }
 
-// O que o professor vê (a tela Corrigir): tudo.
-function reviewRequestsForTeacher(submission) {
-    return reviewRequestsOf(submission).map(item => ({
-        ...reviewRequestsForStudent({ pedidosRevisao: [item] })[0],
-        respondidoPor: item.situacao === 'respondido' ? (item.respondidoPor || null) : null,
-        ...(item.studentAnonymized === true ? { studentAnonymized: true } : {}),
-    }));
+// Posição da questão na prova do aluno (1, 2, ...; a "Questão N" dos cartões da tela
+// Corrigir), ou null para a prova toda ou questão que não está na entrega.
+function questionPositionOf(submission, questionNumber) {
+    if (questionNumber === null || questionNumber === undefined) return null;
+    const graded = Array.isArray(submission?.gradedAnswers) ? submission.gradedAnswers : [];
+    const index = graded.findIndex(answer => Number(answer?.questionNumber) === Number(questionNumber));
+    return index >= 0 ? index + 1 : null;
+}
+
+// O que o professor vê (a tela Corrigir): tudo, com a posição da questão na prova
+// (questionPosition) e o nome de quem respondeu (nameOf: e-mail da conta -> nome; sem ele,
+// o próprio registro).
+function reviewRequestsForTeacher(submission, { nameOf = null } = {}) {
+    return reviewRequestsOf(submission).map(item => {
+        const by = item.situacao === 'respondido' ? (item.respondidoPor || null) : null;
+        const view = reviewRequestsForStudent({ pedidosRevisao: [item] })[0];
+        return {
+            ...view,
+            questionPosition: questionPositionOf(submission, view.questionNumber),
+            respondidoPor: by,
+            respondidoPorNome: by ? String((typeof nameOf === 'function' && nameOf(by)) || by) : null,
+            ...(item.studentAnonymized === true ? { studentAnonymized: true } : {}),
+        };
+    });
 }
 
 // Anonimização (contrato C7 do P3): o texto do pedido é do aluno e sai; a resposta do
@@ -249,6 +308,8 @@ module.exports = {
     gradeVisibleToStudent,
     openReviewRequest,
     publishedAtOf,
+    questionPositionOf,
+    reviewContext,
     reviewEligibility,
     reviewRequestsForStudent,
     reviewRequestsForTeacher,

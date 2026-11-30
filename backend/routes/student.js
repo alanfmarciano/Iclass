@@ -1788,10 +1788,14 @@ router.post('/api/student/submissions/:id/review-request', validateStudentSessio
     }
     // Turma encerrada não recebe pedido de revisão (sem efeito até o B10; contrato C5).
     if (!assertClassOpen(classOfSubmission(db.memory, submission), { res })) return;
+    // Um aberto por prova (P-B2) e só a tentativa que conta: as outras tentativas do aluno
+    // na mesma prova e a conta das tentativas (examReviewRequests.reviewContext).
+    const context = examReviewRequests.reviewContext(submissions, submission);
     const added = examReviewRequests.addReviewRequest(submission, {
         questionNumber: req.body.questionNumber,
         texto: req.body.texto,
         now: Date.now(),
+        ...context,
     });
     if (!added.ok) return res.status(added.status).json(added.body);
     const title = examTitle(submission.examKey, { evaluations: db.memory.evaluations || {}, classes: db.memory.classes || [] });
@@ -1810,7 +1814,7 @@ router.post('/api/student/submissions/:id/review-request', validateStudentSessio
     res.status(201).json({
         success: true,
         pedido: examReviewRequests.reviewRequestsForStudent({ pedidosRevisao: [added.request] })[0],
-        revisao: examReviewRequests.reviewEligibility(submission),
+        revisao: examReviewRequests.reviewEligibility(submission, examReviewRequests.reviewContext(submissions, submission)),
     });
 });
 
@@ -2174,11 +2178,14 @@ router.post('/api/student/my-submissions', validateStudentSession, STUDENT_SCHEM
     const submissions = readJSON(DB_SUBMISSIONS_FILE);
     const normalizedEmail = email.trim().toLowerCase();
     
+    // Todas as entregas do aluno, fora do recorte da turma: o pedido de revisão é um aberto
+    // por prova (reviewContext procura as outras tentativas da mesma prova).
+    const allOwnSubmissions = submissions.filter(s => s.student && s.student.email && s.student.email.toLowerCase() === normalizedEmail);
     // Mesmo recorte do painel do aluno e do boletim: registro antigo sem curso entra
     // no curso da matrícula do aluno naquela turma (antes ficava fora desta lista e a
     // "Média das consideradas" divergia da média do painel).
     const ownSubmissions = scopeSubmissionsToContext(
-        submissions.filter(s => s.student && s.student.email && s.student.email.toLowerCase() === normalizedEmail),
+        allOwnSubmissions,
         { courseId, studentClass, students: db.memory.students || [], classes: db.memory.classes || [] },
     );
     const publishedResultById = new Map(
@@ -2210,7 +2217,7 @@ router.post('/api/student/my-submissions', validateStudentSession, STUDENT_SCHEM
                 answerKeyReleased: canViewAnswerKey,
                 // Pedido de revisão (P3-S5 / A19): se o aluno pode pedir agora, até quando e,
                 // quando não pode, o motivo (a tela mostra o botão ou o aviso).
-                revisao: examReviewRequests.reviewEligibility(s),
+                revisao: examReviewRequests.reviewEligibility(s, examReviewRequests.reviewContext(allOwnSubmissions, s)),
                 // Nome legível da prova (o aluno via a chave técnica "Avaliacao_FUTEC_1").
                 examTitle: studentApplicationLabel({ examKey: s.examKey }, cls)
             };

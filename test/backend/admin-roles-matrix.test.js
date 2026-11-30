@@ -592,6 +592,53 @@ test('[UC-PAPEIS-001] professor auxiliar não muda nota pelas ações novas do M
     assert.equal((await post('secretaria', correction, { motivo: 'Gabarito errado' })).status, 403);
 });
 
+// Correção da prova e pedido de revisão da nota (fase 3, A18 e A19 / P3-S4b e P3-S5;
+// contrato C9 do P3): tudo por page.results. A Coordenação lê a fila e a entrega e não
+// grava (read_only_account); o professor auxiliar (sem notas) e a secretaria não alcançam.
+// A rota do aluno (POST /api/student/submissions/:id/review-request) fica fora de
+// /api/admin e pede a sessão do aluno.
+test('[UC-PAPEIS-001] correção e pedido de revisão: linha de cada rota nova na matriz', async () => {
+    const rows = [
+        ['GET', '/api/admin/corrections', { professor: 'passa', coordenacao: 'passa', monitor: 'permissao', secretaria: 'permissao', admin: 'passa' }],
+        ['GET', '/api/admin/submissions/sub_x/correction', { professor: 'passa', coordenacao: 'passa', monitor: 'permissao', secretaria: 'permissao', admin: 'passa' }],
+        ['POST', '/api/admin/submissions/sub_x/correction', { professor: 'passa', coordenacao: 'leitura', monitor: 'permissao', secretaria: 'permissao', admin: 'passa' }],
+        ['POST', '/api/admin/submissions/sub_x/review-requests/rev_x/answer', { professor: 'passa', coordenacao: 'leitura', monitor: 'permissao', secretaria: 'permissao', admin: 'passa' }],
+    ];
+    for (const [method, url, expected] of rows) {
+        assert.equal(resolveAdminApiPermission(method, url.replace('/api/admin', '')), 'page.results', url);
+        for (const [name, decision] of Object.entries(expected)) {
+            assert.equal(await guardDecision(name, method, url), decision, `${name} ${method} ${url}`);
+            assert.equal(expectedDecision(account(name), method, url), decision, `catálogo: ${name} ${method} ${url}`);
+        }
+    }
+    // As rotas estão no código (a matriz geral as percorre).
+    const declared = adminRoutes().map(route => `${route.method} ${route.route}`);
+    ['GET /api/admin/corrections', 'GET /api/admin/submissions/:id/correction', 'POST /api/admin/submissions/:id/correction', 'POST /api/admin/submissions/:id/review-requests/:requestId/answer']
+        .forEach(route => assert.ok(declared.includes(route), route));
+
+    // Pelo app inteiro: a Coordenação recebe 403 read_only_account ao responder; o
+    // professor auxiliar, 403 de permissão; nada muda no pedido.
+    db.memory.submissions = [{
+        id: 'sub_rev', examKey: 'P1', student: { email: 'ana@papeis.local', name: 'Ana', studentClass: '1A', courseId: COURSE_A },
+        score: 50, gradePublished: true, gradePublishedAt: Date.now(), gradedAnswers: [{ questionNumber: 1 }],
+        pedidosRevisao: [{ id: 'rev_1', questionNumber: null, texto: 'Revise a prova, por favor.', criadoEm: Date.now(), situacao: 'aberto', resposta: '', notaMudou: false, respondidoPor: null, respondidoEm: null }],
+    }];
+    const url = '/api/admin/submissions/sub_rev/review-requests/rev_1/answer';
+    const coord = await as('coordenacao', request(app).post(url)).send({ resposta: 'A nota está certa.' });
+    assert.equal(coord.status, 403);
+    assert.equal(coord.body.code, 'read_only_account');
+    assert.equal((await as('monitor', request(app).post(url)).send({ resposta: 'A nota está certa.' })).status, 403);
+    assert.equal((await as('secretaria', request(app).post(url)).send({ resposta: 'A nota está certa.' })).status, 403);
+    assert.equal(db.memory.submissions[0].pedidosRevisao[0].situacao, 'aberto');
+    const prof = await as('professor', request(app).post(url)).send({ resposta: 'A nota está certa.' });
+    assert.equal(prof.status, 200, JSON.stringify(prof.body));
+    assert.equal(db.memory.submissions[0].pedidosRevisao[0].situacao, 'respondido');
+    // O pedido do aluno pede a sessão dele: a sessão do painel não pede revisão.
+    const panel = await as('admin', request(app).post('/api/student/submissions/sub_rev/review-request')).send({ texto: 'Revise a prova, por favor.' });
+    assert.ok([400, 401].includes(panel.status), `${panel.status} ${JSON.stringify(panel.body)}`);
+    assert.equal(db.memory.submissions[0].pedidosRevisao.length, 1);
+});
+
 // Qualquer identificador terminado em role/Role (account.role, actualRole, nextRole...)
 // comparado com 'professor', dos dois lados. Antes só '.role' contava, e o
 // actualRole !== 'professor' do acesso rápido local (setupMode.js) escapava.

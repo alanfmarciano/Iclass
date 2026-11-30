@@ -335,6 +335,24 @@ function answersFromGradedAnswers(gradedAnswers) {
     return answers;
 }
 
+// Anonimização do aluno (fase 3, P3-S5 / A19; modelo_de_dados.anonimizacao_e_meus_dados
+// e contrato C7 do P3): o texto livre que ele escreveu na prova (resposta curta e
+// dissertativa) sai da entrega; pontos, acerto, correção e nota ficam. A linha ganha
+// responseRemoved, para a recorreção não corrigir o texto de troca como se fosse a
+// resposta (examGrading.regradeSubmission mantém os pontos dela). Numérica e escolha não
+// são texto livre e ficam. Rodar de novo não muda nada.
+const REMOVED_RESPONSE_TEXT = '[resposta removida na anonimização]';
+
+function anonymizeGradedAnswers(gradedAnswers) {
+    if (!Array.isArray(gradedAnswers)) return gradedAnswers;
+    return gradedAnswers.map(answer => {
+        if (!answer || typeof answer !== 'object' || !TEXT_TYPES.has(answer.type)) return answer;
+        if (typeof answer.studentResponse !== 'string' || !answer.studentResponse) return answer;
+        if (answer.responseRemoved === true && answer.studentResponse === REMOVED_RESPONSE_TEXT) return answer;
+        return { ...answer, studentResponse: REMOVED_RESPONSE_TEXT, responseRemoved: true };
+    });
+}
+
 // A questão foi respondida (gradedAnswers novo ou antigo).
 function isAnswered(graded) {
     return answerFromGraded(graded) !== null;
@@ -420,11 +438,13 @@ module.exports = {
     DEFAULT_POINTS,
     MAX_CHOICES,
     QUESTION_TYPES,
+    REMOVED_RESPONSE_TEXT,
     alternativeLetters,
     answerFingerprint,
     answerFromGraded,
     answerKeyText,
     answersFromGradedAnswers,
+    anonymizeGradedAnswers,
     correctLetterFor,
     correctLettersFor,
     describeAnswer,

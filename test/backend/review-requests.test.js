@@ -87,13 +87,13 @@ function seed() {
 
 // Entrega pelo mesmo caminho do envio do aluno; só as duas objetivas (sem dissertativa)
 // quando objectiveOnly.
-function deliver(key, answers, { objectiveOnly = true, publishedDaysAgo = null } = {}) {
+function deliver(key, answers, { objectiveOnly = true, publishedDaysAgo = null, numbers = null } = {}) {
     const application = db.memory.examApplications[0];
     const student = STUDENTS[key];
     const submission = createSubmissionFromAttempt({
         application,
         onlineConfig: {},
-        state: { studentEmail: student.email, studentClass: CLASS, courseId: COURSE, examKey: EXAM, applicationId: APP, assignedVersion: 'A', assignedQuestionNumbers: objectiveOnly ? [1, 2] : [1, 2, 3], attemptNumber: 1 },
+        state: { studentEmail: student.email, studentClass: CLASS, courseId: COURSE, examKey: EXAM, applicationId: APP, assignedVersion: 'A', assignedQuestionNumbers: numbers || (objectiveOnly ? [1, 2] : [1, 2, 3]), attemptNumber: 1 },
         evaluation: db.memory.evaluations[EXAM],
         student: db.memory.students.find(item => item.email === student.email),
         answers,
@@ -213,7 +213,7 @@ test('[UC-CORRECAO-001] professor vê o pedido na fila e na entrega, muda a nota
     // Fila da tela Corrigir: o pedido aparece mesmo sem correção pendente.
     const queue = await request(app).get(`/api/admin/corrections?courseId=${COURSE}&studentClass=${CLASS}`).set(adminAs(PROF)).expect(200);
     assert.equal(queue.body.total, 0);
-    assert.deepEqual(queue.body.pedidosRevisao.map(item => [item.submissionId, item.requestId, item.questionNumber, item.aluno.name]), [[sub.id, requestId, 2, 'Ana Lima']]);
+    assert.deepEqual(queue.body.pedidosRevisao.map(item => [item.submissionId, item.requestId, item.questionNumber, item.questionPosition, item.aluno.name]), [[sub.id, requestId, 2, 2, 'Ana Lima']]);
     assert.equal(JSON.stringify(queue.body.pedidosRevisao).includes('duas respostas'), false, 'a fila não traz o texto');
     // Fila "Precisa de você": um pedido leva direto à entrega.
     const dashboard = await request(app).get(`/api/admin/dashboard/queue?courseId=${COURSE}&studentClass=${CLASS}`).set(adminAs(PROF)).expect(200);
@@ -244,6 +244,9 @@ test('[UC-CORRECAO-001] professor vê o pedido na fila e na entrega, muda a nota
     assert.equal(answered.body.pedido.situacao, 'respondido');
     assert.equal(answered.body.pedido.notaMudou, true);
     assert.equal(answered.body.pedido.respondidoPor, PROF);
+    // A tela mostra o nome da conta, não o e-mail (ajuste 1), e a posição da questão.
+    assert.equal(answered.body.pedido.respondidoPorNome, 'Professora Paula');
+    assert.equal(answered.body.pedido.questionPosition, 2);
     const audit = db.memory.auditLogs.filter(entry => entry.action === 'grade_review_answered');
     assert.equal(audit.length, 1);
     assert.equal(audit[0].details.notaMudou, true);
@@ -263,7 +266,9 @@ test('[UC-CORRECAO-001] professor vê o pedido na fila e na entrega, muda a nota
     assert.equal(answeredItem.text, 'Prova de revisão: a sua nota mudou. Veja a resposta do professor.');
     assert.equal(answeredItem.href, `/aluno/provas?entrega=${encodeURIComponent(sub.id)}`);
     assert.equal(answeredItem.unread, true);
-    assert.deepEqual(items.filter(entry => entry.title === 'Nota alterada').map(entry => entry.text), ['Prova de revisão: O professor revisou a correção e a sua nota mudou.']);
+    // A mudança feita para responder o pedido já vem no aviso da resposta: o "Nota alterada"
+    // genérico não repete o mesmo fato (ajuste 1).
+    assert.deepEqual(items.filter(entry => entry.title === 'Nota alterada'), []);
     // Sem fila depois da resposta.
     const after = await request(app).get(`/api/admin/corrections?courseId=${COURSE}&studentClass=${CLASS}`).set(adminAs(PROF)).expect(200);
     assert.deepEqual(after.body.pedidosRevisao, []);
@@ -342,4 +347,149 @@ test('elegibilidade: registro antigo sem gradePublishedAt conta da hora da entre
     assert.equal(reviews.reviewEligibility({ ...base, gradePublishedAt: now, score: '' }, { now }).motivo, 'not_published');
     // Entrega antiga sem nenhum pedido: o aluno lê a lista vazia (sem o campo).
     assert.deepEqual(reviews.reviewRequestsForStudent({}), []);
+});
+
+// Ajuste 1 (P-B2 "um aberto por prova"): um pedido aberto em qualquer tentativa da mesma
+// prova (a mesma aplicação ou a segunda chamada) segura as outras; e só a tentativa que
+// conta no resultado recebe pedido.
+test('[UC-CORRECAO-001] um pedido aberto por prova, em qualquer tentativa; a tentativa fora da conta não pede', async () => {
+    const first = deliver('ana', { 1: 'A', 2: 'A' }, { publishedDaysAgo: 2 });
+    const second = deliver('ana', { 1: 'A', 2: 'B' }, { publishedDaysAgo: 1 });
+    second.attemptNumber = 2;
+    second.timestamp = new Date(Date.parse(first.timestamp) + 60 * 1000).toISOString();
+    assert.deepEqual([first.score, second.score], [50, 100]);
+
+    // Regra "maior nota": a de 50 não conta; o aluno pede na que conta.
+    const notCounting = await ask('ana', first.id, { texto: TEXT });
+    assert.equal(notCounting.status, 409);
+    assert.equal(notCounting.body.code, 'review_not_counting');
+    assert.match(notCounting.body.error, /não conta no seu resultado/);
+    let view = await mine('ana');
+    assert.equal(view.find(item => item.id === first.id).revisao.motivo, 'not_counting');
+    assert.equal(view.find(item => item.id === second.id).revisao.podePedir, true);
+
+    // Com a média das tentativas as duas contam: a primeira aberta segura a segunda.
+    first.aggregationPolicy = 'average';
+    second.aggregationPolicy = 'average';
+    const opened = await ask('ana', second.id, { texto: TEXT });
+    assert.equal(opened.status, 201, JSON.stringify(opened.body));
+    const blocked = await ask('ana', first.id, { texto: 'Quero a revisão da primeira tentativa.' });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, 'review_open_in_other_attempt');
+    assert.match(blocked.body.error, /outra tentativa desta prova/);
+
+    // Segunda chamada (outra aplicação da mesma prova) também é a mesma prova.
+    const makeup = JSON.parse(JSON.stringify(first));
+    makeup.id = 'sub_segunda_chamada';
+    makeup.applicationId = 'app_segunda_chamada';
+    makeup.aggregationPolicy = 'highest';
+    delete makeup.pedidosRevisao;
+    db.memory.submissions.push(makeup);
+    const makeupAsk = await ask('ana', makeup.id, { texto: TEXT });
+    assert.equal(makeupAsk.status, 409);
+    assert.equal(makeupAsk.body.code, 'review_open_in_other_attempt');
+    view = await mine('ana');
+    assert.deepEqual(view.map(item => [item.id, item.revisao.motivo]).sort(), [
+        [first.id, 'open_in_other_attempt'], [makeup.id, 'open_in_other_attempt'], [second.id, 'already_open'],
+    ].sort());
+
+    // O pedido de outro aluno na mesma prova não segura o da Ana, nem o contrário.
+    const bruno = deliver('bruno', { 1: 'A', 2: 'B' }, { publishedDaysAgo: 1 });
+    assert.equal((await ask('bruno', bruno.id, { texto: TEXT })).status, 201);
+
+    // Respondido o pedido, a prova volta a aceitar pedido (dentro do prazo).
+    await answer(PROF, second.id, opened.body.pedido.id, { resposta: 'A nota está certa.' }).expect(200);
+    assert.equal((await ask('ana', first.id, { texto: 'Agora a revisão da primeira tentativa.' })).status, 201);
+    assert.equal(db.memory.auditLogs.filter(entry => entry.action === 'grade_review_requested').length, 3);
+});
+
+// Ajuste 1 (contrato C7 do P3; modelo_de_dados.anonimizacao_e_meus_dados): anonimizar o
+// aluno tira o texto que ele escreveu na prova (resposta curta e dissertativa), também da
+// cópia da nota apagada na lixeira; pontos, correção e nota ficam, e a recorreção depois
+// não corrige o texto de troca como resposta errada.
+test('anonimizar tira as respostas escritas da prova (resposta curta e dissertativa); pontos e nota ficam, também na recorreção', async () => {
+    const { regradeFromOwnSnapshot } = require('../../backend/utils/examGrading.js');
+    const { REMOVED_RESPONSE_TEXT } = require('../../backend/utils/examScoring.js');
+    const questions = [
+        { originalNumber: 1, number: 1, type: 'multiple_choice', points: 1, text: 'Porta do HTTP?', correctAnswer: 'A', alternatives: [{ letter: 'A', text: '80', isCorrect: true }, { letter: 'B', text: '21', isCorrect: false }] },
+        { originalNumber: 2, number: 2, type: 'short_answer', points: 1, text: 'Protocolo da web?', acceptedAnswers: ['HTTP'] },
+        { originalNumber: 3, number: 3, type: 'essay', points: 2, text: 'Explique.', expectedAnswer: 'Regras.' },
+        { originalNumber: 4, number: 4, type: 'numeric', points: 1, text: 'Porta do HTTPS?', numeric: { value: 443, tolerance: 0 } },
+    ];
+    db.memory.evaluations[EXAM].questions = clone(questions);
+    db.memory.examApplications[0].versionSnapshots = [{ version: 'A', questions: clone(questions) }];
+    const PERSONAL = 'Eu, Ana Lima, telefone 81 99999-0000, acho que protocolo é um conjunto de regras.';
+    const answers = { 1: 'A', 2: { texto: 'http' }, 3: { texto: PERSONAL }, 4: { numero: '443' } };
+    const sub = deliver('ana', answers, { numbers: [1, 2, 3, 4] });
+    const removedCopy = deliver('ana', { ...answers, 2: { texto: 'Meu nome é Ana Lima' } }, { numbers: [1, 2, 3, 4] });
+    removedCopy.attemptNumber = 2;
+    assert.equal(sub.correcao.situacao, 'pendente');
+    const detail = await request(app).get(`/api/admin/submissions/${sub.id}/correction`).set(adminAs(PROF)).expect(200);
+    const corrected = await request(app).post(`/api/admin/submissions/${sub.id}/correction`).set(adminAs(PROF))
+        .send({ versao: detail.body.versao, itens: { 3: { pontos: 1.5 } }, concluir: true });
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+    const live = db.memory.submissions.find(item => item.id === sub.id);
+    const before = { score: live.score, points: live.gradedAnswers.map(item => [item.questionNumber, item.pointsEarned, item.isCorrect]) };
+    assert.equal(before.score, 90, 'A, http, 1,5 de 2 e 443: 4,5 de 5');
+    // A outra tentativa vai para a lixeira de notas (a auditoria guarda a cópia inteira).
+    await request(app).post('/api/admin/submissions/delete').set(adminAs(PROF)).send({ id: removedCopy.id }).expect(200);
+    const trashed = () => db.memory.auditLogs.find(entry => entry.action === 'grade_delete' && entry.details?.deletedSubmission?.id === removedCopy.id);
+    assert.ok(JSON.stringify(trashed()).includes('Meu nome é Ana Lima'));
+
+    db.memory.students.find(item => item.email === STUDENTS.ana.email).status = 'Inativo';
+    await studentLifecycle.runStudentLifecycle(db, { mode: 'anonymize', email: STUDENTS.ana.email, actor: ADMIN, reason: 'Pedido da família' });
+    const anonymized = db.memory.submissions.find(item => item.id === sub.id);
+    const byNumber = number => anonymized.gradedAnswers.find(item => Number(item.questionNumber) === number);
+    assert.equal(byNumber(2).studentResponse, REMOVED_RESPONSE_TEXT);
+    assert.equal(byNumber(2).responseRemoved, true);
+    assert.equal(byNumber(3).studentResponse, '[resposta removida na anonimização]');
+    assert.equal(byNumber(4).studentResponse, '443', 'numérica não é texto livre');
+    assert.equal(byNumber(1).studentChoice, 'A');
+    assert.equal(anonymized.score, before.score);
+    assert.deepEqual(anonymized.gradedAnswers.map(item => [item.questionNumber, item.pointsEarned, item.isCorrect]), before.points);
+    const text = JSON.stringify(anonymized);
+    assert.equal(text.includes('99999'), false);
+    assert.equal(text.includes('Ana Lima'), false);
+    assert.equal(JSON.stringify(trashed()).includes('Meu nome é Ana Lima'), false, 'a cópia na lixeira também perde o texto');
+    assert.equal(JSON.stringify(db.memory.auditLogs).includes('99999'), false);
+
+    // A tela Corrigir mostra a conta do sistema que a resposta curta tinha (1 de 1), não a
+    // do texto de troca; a dissertativa continua "para o professor" com os pontos dele.
+    const view = await request(app).get(`/api/admin/submissions/${sub.id}/correction`).set(adminAs(PROF)).expect(200);
+    const row = number => view.body.questoes.find(item => Number(item.questionNumber) === number);
+    assert.equal(row(2).studentResponse, REMOVED_RESPONSE_TEXT);
+    assert.equal(row(2).automatico.pointsEarned, 1);
+    assert.equal(row(3).automatico.pending, true);
+    assert.equal(view.body.score, before.score);
+    // Recorreção depois (gabarito corrigido de outra questão): a resposta curta tirada fica
+    // com o ponto que tinha; o texto de troca não é corrigido como resposta errada.
+    regradeFromOwnSnapshot({ submission: anonymized, application: db.memory.examApplications[0], onlineConfig: {}, evaluation: db.memory.evaluations[EXAM], reason: 'Recorreção', by: PROF });
+    assert.equal(anonymized.score, before.score);
+    assert.equal(byNumber(2).pointsEarned, 1);
+    assert.equal(byNumber(2).isCorrect, true);
+    assert.equal(byNumber(2).responseRemoved, true);
+    assert.equal(byNumber(2).studentResponse, REMOVED_RESPONSE_TEXT);
+    assert.equal(byNumber(3).pointsEarned, 1.5);
+    assert.equal(anonymized.correcao.itens['2'], undefined, 'a correção gravada não ganha item');
+    // Anular a questão continua valendo por cima.
+    regradeFromOwnSnapshot({ submission: anonymized, application: { ...db.memory.examApplications[0], annulledQuestions: [{ questionNumber: 2, mode: 'remover_do_total' }] }, onlineConfig: {}, evaluation: db.memory.evaluations[EXAM], reason: 'Anulação', by: PROF });
+    assert.equal(byNumber(2).pointsPossible, 0);
+});
+
+test('anonymizeGradedAnswers: só texto livre (resposta curta e dissertativa), em branco fica, idempotente', () => {
+    const { anonymizeGradedAnswers, REMOVED_RESPONSE_TEXT } = require('../../backend/utils/examScoring.js');
+    const list = [
+        { questionNumber: 1, type: 'multiple_choice', studentChoice: 'B', studentResponse: null },
+        { questionNumber: 2, type: 'short_answer', studentResponse: 'Ana' },
+        { questionNumber: 3, type: 'essay', studentResponse: null, pointsEarned: 0 },
+        { questionNumber: 4, type: 'essay', studentResponse: 'Texto da Ana' },
+        { questionNumber: 5, type: 'numeric', studentResponse: '3,5' },
+        { questionNumber: 6, studentChoice: 'A' },
+    ];
+    const once = anonymizeGradedAnswers(list);
+    assert.deepEqual(once.map(item => item.studentResponse), [null, REMOVED_RESPONSE_TEXT, null, REMOVED_RESPONSE_TEXT, '3,5', undefined]);
+    assert.deepEqual(once.map(item => item.responseRemoved === true), [false, true, false, true, false, false]);
+    assert.deepEqual(anonymizeGradedAnswers(once), once);
+    assert.equal(list[1].studentResponse, 'Ana', 'não muda a lista de entrada');
+    assert.equal(anonymizeGradedAnswers(undefined), undefined);
 });

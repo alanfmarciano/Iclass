@@ -316,6 +316,34 @@ function createSubmissionFromAttempt({
     };
 }
 
+// Respostas de texto tiradas na anonimização do aluno (examScoring.anonymizeGradedAnswers):
+// { número da questão: linha de gradedAnswers }.
+function removedResponses(gradedAnswers) {
+    return new Map((Array.isArray(gradedAnswers) ? gradedAnswers : [])
+        .filter(answer => answer && typeof answer === 'object' && answer.responseRemoved === true)
+        .map(answer => [Number(answer.questionNumber), answer])
+        .filter(([number]) => Number.isFinite(number)));
+}
+
+// A recorreção de uma entrega anonimizada não tem mais o texto da resposta curta ou da
+// dissertativa: a questão fica com os pontos que já tinha (como se o professor os tivesse
+// lançado), em vez de o texto de troca ser corrigido como resposta errada. Questão com
+// pontos do professor, ainda aguardando correção ou anulada fica como está (a anulação
+// vale por cima). Só para a conta: a correção gravada (correcao.itens) não muda.
+function keepRemovedResponsePoints(manual, removed) {
+    if (!removed || !removed.size) return manual;
+    const items = manual && typeof manual === 'object' && !Array.isArray(manual) ? { ...manual } : {};
+    removed.forEach((answer, number) => {
+        const current = items[number] || items[String(number)];
+        const teacherPoints = current && typeof current === 'object' && current.pontos !== null && current.pontos !== undefined && current.pontos !== ''
+            && Number.isFinite(Number(String(current.pontos).replace(',', '.')));
+        if (teacherPoints || answer.pending === true || answer.annulled === true) return;
+        const earned = Number(answer.pointsEarned);
+        items[number] = { ...(current && typeof current === 'object' ? current : {}), pontos: Number.isFinite(earned) ? earned : 0 };
+    });
+    return items;
+}
+
 // Recorrige uma entrega (anulação, correção ou troca de questão). Quando a nota
 // muda, a anterior fica em submission.scoreHistory com o motivo (AVA-08). As respostas
 // saem de gradedAnswers por tipo (letra, lista de letras, número ou texto) e a correção
@@ -329,7 +357,11 @@ function regradeSubmission({ submission, application, onlineConfig, evaluation, 
         assignedQuestionNumbers: existing.map(answer => Number(answer.questionNumber)).filter(Number.isFinite),
     };
     const manual = submission?.correcao && typeof submission.correcao === 'object' ? submission.correcao.itens : null;
-    const grade = gradeAttempt({ application, onlineConfig, state, evaluation, answers, manual, onPaper: submission?.answersOnPaper === true });
+    const removed = removedResponses(existing);
+    const grade = gradeAttempt({ application, onlineConfig, state, evaluation, answers, manual: keepRemovedResponsePoints(manual, removed), onPaper: submission?.answersOnPaper === true });
+    if (removed.size) {
+        grade.gradedAnswers = grade.gradedAnswers.map(answer => (removed.has(Number(answer?.questionNumber)) ? { ...answer, responseRemoved: true } : answer));
+    }
     const previous = { score: submission.score, correctCount: submission.correctCount, totalCount: submission.totalCount };
     if (previous.score !== grade.score || previous.correctCount !== grade.correctCount || previous.totalCount !== grade.totalCount) {
         if (!Array.isArray(submission.scoreHistory)) submission.scoreHistory = [];

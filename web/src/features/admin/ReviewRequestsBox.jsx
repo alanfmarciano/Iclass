@@ -12,7 +12,9 @@ import { Textarea } from '../../components/ui/Textarea'
 //   vem antes: ajuste os pontos abaixo e salve; o servidor marca "a nota mudou" pelo
 //   histórico da nota.
 // A questão aparece pela posição na prova do aluno (a mesma "Questão N" dos cartões de
-// correção); o pedido guarda o número da questão.
+// correção), na fila e na caixa; o pedido guarda o número da questão, que é o que o aluno
+// vê na revisão dele: quando os dois diferem, o rótulo diz os dois ("Questão 2 · nº 7 na
+// revisão do aluno"), porque o texto do aluno cita o número dele.
 
 export const REVIEW_ANSWER_MAX = 2000
 
@@ -21,10 +23,15 @@ const fmtWhen = (value) => {
   return date && !Number.isNaN(date.getTime()) ? date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''
 }
 
-export function reviewQuestionLabel(questionNumber, questoes) {
+// position: a posição já calculada (questionPosition do servidor) ou, sem ela, a lista de
+// questões da entrega (questoes[].position da tela Corrigir).
+export function reviewQuestionLabel(questionNumber, positionOrQuestoes) {
   if (questionNumber === null || questionNumber === undefined || questionNumber === '') return 'A prova toda'
-  const row = (Array.isArray(questoes) ? questoes : []).find((question) => Number(question.questionNumber) === Number(questionNumber))
-  return `Questão ${row?.position ?? questionNumber}`
+  const position = Array.isArray(positionOrQuestoes)
+    ? positionOrQuestoes.find((question) => Number(question.questionNumber) === Number(questionNumber))?.position
+    : positionOrQuestoes
+  const shown = Number(position) > 0 ? Number(position) : Number(questionNumber)
+  return shown === Number(questionNumber) ? `Questão ${shown}` : `Questão ${shown} · nº ${questionNumber} na revisão do aluno`
 }
 
 export function ReviewQueueList({ rows, selectedId, anonymous, onSelect }) {
@@ -47,7 +54,7 @@ export function ReviewQueueList({ rows, selectedId, anonymous, onSelect }) {
                 className={`min-h-11 w-full rounded-lg border px-3 py-2 text-left text-sm ${active ? 'border-primary bg-primary-soft font-semibold text-primary' : 'border-border bg-surface text-text hover:bg-surface-2'}`}
               >
                 <span className="block truncate">{anonymous ? 'Aluno (pedido de revisão)' : (row.aluno?.name || row.aluno?.email || 'Aluno')}</span>
-                <span className="block truncate text-xs font-normal text-muted">{row.prova} · {row.questionNumber ? `questão nº ${row.questionNumber}` : 'a prova toda'} · {fmtWhen(row.criadoEm)}</span>
+                <span className="block truncate text-xs font-normal text-muted">{row.prova} · {reviewQuestionLabel(row.questionNumber, row.questionPosition)} · {fmtWhen(row.criadoEm)}</span>
               </button>
             </li>
           )
@@ -70,7 +77,7 @@ export function ReviewRequestsBox({ requests, questoes, readOnly, replies, error
           return (
             <li key={request.id} className="rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-muted">{reviewQuestionLabel(request.questionNumber, questoes)} · pedido em {fmtWhen(request.criadoEm)}</span>
+                <span className="text-xs font-semibold text-muted">{reviewQuestionLabel(request.questionNumber, request.questionPosition ?? questoes)} · pedido em {fmtWhen(request.criadoEm)}</span>
                 <Badge tone={open ? 'warning' : (request.notaMudou ? 'success' : 'neutral')}>{open ? 'Aguardando resposta' : (request.notaMudou ? 'Respondido · a nota mudou' : 'Respondido · nota mantida')}</Badge>
               </div>
               {request.texto
@@ -78,7 +85,7 @@ export function ReviewRequestsBox({ requests, questoes, readOnly, replies, error
                 : <p className="mt-1.5 text-muted">{request.studentAnonymized ? 'Texto removido na anonimização do aluno.' : 'Sem texto.'}</p>}
               {!open && (
                 <div className="mt-2 rounded-md border border-info/30 bg-info-soft px-3 py-2">
-                  <p className="text-xs font-semibold text-muted">Resposta{request.respondidoPor ? ` de ${request.respondidoPor}` : ''}{request.respondidoEm ? ` · ${fmtWhen(request.respondidoEm)}` : ''}</p>
+                  <p className="text-xs font-semibold text-muted">Resposta{(request.respondidoPorNome || request.respondidoPor) ? ` de ${request.respondidoPorNome || request.respondidoPor}` : ''}{request.respondidoEm ? ` · ${fmtWhen(request.respondidoEm)}` : ''}</p>
                   <p className="mt-1 whitespace-pre-wrap break-words text-text">{request.resposta}</p>
                 </div>
               )}

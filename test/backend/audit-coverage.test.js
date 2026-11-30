@@ -661,6 +661,62 @@ test('[UC-CORRECAO-001] correção, conclusão, ajuste, anulação e desfazer a 
     assert.equal(db.memory.auditLogs.length, before);
 });
 
+// Pedido de revisão da nota (fase 3, A19 / P3-S5): o pedido do aluno e a resposta do
+// professor ficam na trilha (categoria nota), com o aluno, o curso, a turma e a entrega; o
+// texto do pedido e o da resposta não vão para a auditoria. Recusa não grava.
+test('[UC-CORRECAO-001] pedido de revisão e resposta ficam na trilha, sem o texto; recusa não grava', async () => {
+    const { createSubmissionFromAttempt } = require('../../backend/utils/examGrading.js');
+    const { createStudentSession } = require('../../backend/utils/authSessions.js');
+    const questions = [1, 2].map(number => ({ originalNumber: number, number, type: 'multiple_choice', points: 1, text: `Questão ${number}`, correctAnswer: 'A', alternatives: [{ letter: 'A', text: 'Sim' }, { letter: 'B', text: 'Não' }] }));
+    const application = { id: 'app_revisao_cobertura', examKey: 'Avaliacao_P1', studentClass: '1DES', courseId: COURSE, status: 'finished', versionSnapshots: [{ version: 'A', questions }], annulledQuestions: [] };
+    db.memory.examApplications = [application];
+    const submission = createSubmissionFromAttempt({
+        application,
+        onlineConfig: {},
+        state: { studentEmail: 'ana@cobertura.local', studentClass: '1DES', courseId: COURSE, examKey: 'Avaliacao_P1', applicationId: application.id, assignedVersion: 'A', assignedQuestionNumbers: [1, 2], attemptNumber: 1 },
+        evaluation: db.memory.evaluations.Avaliacao_P1,
+        student: db.memory.students[0],
+        answers: { 1: 'A', 2: 'B' },
+    });
+    submission.gradePublished = true;
+    submission.gradePublishedAt = Date.now();
+    db.memory.submissions = [submission];
+    const student = { 'x-session-token': createStudentSession(db.memory, 'ana@cobertura.local') };
+    const ask = payload => request(app).post(`/api/student/submissions/${submission.id}/review-request`).set(student).send(payload);
+
+    const before = db.memory.auditLogs.length;
+    await ask({ texto: 'curto' }).expect(400);
+    await ask({ questionNumber: 9, texto: 'A questão 9 estava certa.' }).expect(400);
+    assert.equal(db.memory.auditLogs.length, before, 'recusa não grava');
+
+    const asked = await ask({ questionNumber: 2, texto: 'A alternativa B da questão 2 também está certa.' });
+    assert.equal(asked.status, 201, JSON.stringify(asked.body));
+    const requested = last('grade_review_requested');
+    assert.ok(requested, 'sem grade_review_requested');
+    assert.equal(requested.category, 'grade');
+    assert.equal(requested.actor, 'ana@cobertura.local');
+    assert.deepEqual([requested.courseId, requested.studentClass, requested.studentEmail, requested.submissionId], [COURSE, '1DES', 'ana@cobertura.local', submission.id]);
+    assert.equal(requested.field, 'Questão 2');
+    assert.equal(JSON.stringify(requested).includes('também está certa'), false);
+    await ask({ texto: 'Outro pedido sobre a prova toda.' }).expect(409);
+    assert.equal(entries('grade_review_requested').length, 1, 'o pedido recusado (um aberto por prova) não grava');
+
+    const reply = payload => professor(request(app).post(`/api/admin/submissions/${submission.id}/review-requests/${asked.body.pedido.id}/answer`)).send(payload);
+    await reply({ resposta: '   ' }).expect(400);
+    assert.equal(entries('grade_review_answered').length, 0);
+    await reply({ resposta: 'Revi: a alternativa B não vale.' }).expect(200);
+    const answered = last('grade_review_answered');
+    assert.ok(answered, 'sem grade_review_answered');
+    assert.equal(answered.category, 'grade');
+    assert.equal(answered.actor, 'prof@cobertura.local');
+    assert.deepEqual([answered.courseId, answered.studentClass, answered.studentEmail, answered.submissionId], [COURSE, '1DES', 'ana@cobertura.local', submission.id]);
+    assert.equal(answered.details.notaMudou, false);
+    assert.equal(JSON.stringify(answered).includes('não vale'), false);
+    await reply({ resposta: 'De novo.' }).expect(409);
+    assert.equal(entries('grade_review_answered').length, 1, 'responder de novo não grava');
+
+});
+
 // Pacote de curso (fase 3, A14 / P4-S14): exportar e importar ficam na trilha (categoria
 // acadêmica, com o curso); a prévia e a importação recusada não gravam nada.
 test('[UC-PACOTE-001] pacote de curso: exportar e importar ficam na trilha; a prévia e a recusa não', async () => {

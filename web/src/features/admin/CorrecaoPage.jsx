@@ -313,7 +313,10 @@ export default function CorrecaoPage() {
   // Número de cada entrega em "Corrigir sem ver o nome", fixo enquanto a tela está aberta.
   const anonNumbersRef = useRef(new Map())
 
-  function applyDetail(data) {
+  // keepReplies: a mesma entrega voltou do servidor depois de gravar a correção (mudar a
+  // nota antes de responder ao pedido de revisão): a resposta digitada e ainda não enviada
+  // fica, para os pedidos que continuam abertos. Abrir outra entrega começa sem resposta.
+  function applyDetail(data, { keepReplies = false } = {}) {
     unsavedRef.current = false
     const start = initialDraft(data?.questoes)
     setDetail(data)
@@ -323,8 +326,17 @@ export default function CorrecaoPage() {
     setErrors({})
     setFormError('')
     setConflict(false)
-    setReplies({})
-    setReplyErrors({})
+    if (keepReplies) {
+      const open = new Set((Array.isArray(data?.pedidosRevisao) ? data.pedidosRevisao : [])
+        .filter((item) => item && item.situacao !== 'respondido')
+        .map((item) => String(item.id)))
+      const keep = (current) => Object.fromEntries(Object.entries(current || {}).filter(([id]) => open.has(String(id))))
+      setReplies(keep)
+      setReplyErrors(keep)
+    } else {
+      setReplies({})
+      setReplyErrors({})
+    }
   }
 
   async function loadDetail(id) {
@@ -458,7 +470,7 @@ export default function CorrecaoPage() {
         if (concluir) setDone({ before: detail.score, after: detail.score, published: detail.gradePublished === true })
         return
       }
-      applyDetail({ ...detail, ...result, questoes: result.questoes || detail.questoes })
+      applyDetail({ ...detail, ...result, questoes: result.questoes || detail.questoes }, { keepReplies: true })
       if (concluir || (detail.situacao === 'pendente' && result.situacao === 'concluida')) {
         // A entrega sai da fila: o endereço fica com ela, para o resultado continuar à vista.
         if (!submissionId) {

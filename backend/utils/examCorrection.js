@@ -76,7 +76,14 @@ function annulmentsOf(application, onlineConfig) {
 
 // Conta automática da questão (sem os pontos do professor): o que o sistema daria.
 function automaticScore(question, graded, annulment, onPaper = false) {
-    return scoreQuestion(question || {}, answerFromGraded(graded || {}), { annulment: annulment || null, onPaper });
+    // Resposta curta tirada na anonimização do aluno (responseRemoved, A19): a conta do
+    // sistema é a que ela já tinha (o texto de troca não é a resposta), como na recorreção
+    // (examGrading.keepRemovedResponsePoints); a anulação vale por cima. A dissertativa
+    // não muda: a conta do sistema dela é sempre "espera o professor".
+    const kept = graded && graded.responseRemoved === true && graded.type === 'short_answer' && graded.pending !== true && !annulment
+        ? { pontos: Number(graded.pointsEarned) || 0 }
+        : null;
+    return scoreQuestion(question || {}, answerFromGraded(graded || {}), { annulment: annulment || null, manual: kept, onPaper });
 }
 
 function rubricOf(question) {

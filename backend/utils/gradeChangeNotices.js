@@ -20,6 +20,10 @@
 // publicação. Registro sem gradePublishedAt (anterior ao 559072a) só avisa pela marca.
 // O aviso só aparece enquanto o aluno vê a nota (a mesma regra do item "Nota publicada":
 // nem aguardando a correção do professor, nem anulada com 'desconsiderar').
+// A mudança feita para responder um pedido de revisão (entre o pedido e a resposta, com
+// "a nota mudou") já chega pelo item "Seu pedido de revisão foi respondido"
+// (examReviewRequests.js): o aviso genérico não repete o mesmo fato. Enquanto o pedido
+// está aberto, o genérico aparece (o professor pode demorar a responder).
 const studentFeeds = require('./studentFeeds.js');
 const { examTitle, scopeSubmissionsToContext } = require('./gradebook.js');
 const { integrityDecision, isAwaitingCorrection, normalizeScore } = require('./submissionAttempts.js');
@@ -51,6 +55,23 @@ function noticeText(entry, publishedAt) {
     return to !== null && from !== to ? GENERIC_TEXT : '';
 }
 
+// A entrada do histórico é a mudança que um pedido de revisão respondido com "a nota
+// mudou" já avisou (hora entre o pedido e a resposta).
+function coveredByAnsweredReview(entry, submission) {
+    const at = timeOf(entry && entry.at);
+    if (!at || !Array.isArray(submission && submission.pedidosRevisao)) return false;
+    return submission.pedidosRevisao.some(request => request && typeof request === 'object'
+        && request.situacao === 'respondido' && request.notaMudou === true
+        && at >= timeOf(request.criadoEm) && at <= timeOf(request.respondidoEm));
+}
+
+// Texto do aviso da entrada na entrega, ou ''.
+function submissionNoticeText(entry, submission, publishedAt) {
+    const text = noticeText(entry, publishedAt);
+    if (!text || (entry && entry.avisoAluno)) return text;
+    return coveredByAnsweredReview(entry, submission) ? '' : text;
+}
+
 function visibleGrade(submission) {
     const decision = integrityDecision(submission);
     if (decision === 'desconsiderar') return false;
@@ -77,7 +98,7 @@ function noticeItems(ctx) {
         && visibleGrade(submission)
         && String(submission.student?.email || '').trim().toLowerCase() === email
         && Array.isArray(submission.scoreHistory)
-        && submission.scoreHistory.some(entry => noticeText(entry, timeOf(submission.gradePublishedAt))));
+        && submission.scoreHistory.some(entry => submissionNoticeText(entry, submission, timeOf(submission.gradePublishedAt))));
     if (!own.length) return [];
     // O mesmo recorte de contexto do item "Nota publicada" (e da tela Notas).
     const scoped = scopeSubmissionsToContext(own, { courseId, studentClass, students: memory.students || [], classes: memory.classes || [] });
@@ -87,7 +108,7 @@ function noticeItems(ctx) {
         const label = String(title || 'Prova').replace(/^Avaliacao_/, '').replace(/_/g, ' ');
         const publishedAt = timeOf(submission.gradePublishedAt);
         submission.scoreHistory.forEach((entry, index) => {
-            const text = noticeText(entry, publishedAt);
+            const text = submissionNoticeText(entry, submission, publishedAt);
             if (!text) return;
             const at = Date.parse(entry.at) || 0;
             items.push({
@@ -113,4 +134,5 @@ module.exports = {
     markGradeChangeNotice,
     noticeItems,
     noticeText,
+    submissionNoticeText,
 };

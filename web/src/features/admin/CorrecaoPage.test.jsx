@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Link, RouterProvider, createMemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CorrecaoPage from './CorrecaoPage'
+import { reviewQuestionLabel } from './ReviewRequestsBox'
 import { correctionBody, initialDraft, missingQuestions, parsePoints, queueLabel, validateDraft } from './correctionForm'
 
 const mocks = vi.hoisted(() => {
@@ -404,7 +405,8 @@ describe('Pedidos de revisão na tela Corrigir (A19)', () => {
   it('[UC-CORRECAO-001] o pedido aberto aparece no topo; abrir a entrega mostra o texto e a resposta vai para o servidor', async () => {
     const user = userEvent.setup()
     withReviews()
-    mocks.post.mockResolvedValue({ success: true, submissionId: 's9', pedido: { ...OPEN, situacao: 'respondido', resposta: 'A nota está certa.', respondidoPor: 'prof@x.local', respondidoEm: Date.now() }, pedidosRevisao: [{ ...OPEN, situacao: 'respondido', resposta: 'A nota está certa.', respondidoPor: 'prof@x.local', respondidoEm: Date.now() }] })
+    const answered = { ...OPEN, situacao: 'respondido', resposta: 'A nota está certa.', respondidoPor: 'prof@x.local', respondidoPorNome: 'Professora Paula', respondidoEm: Date.now() }
+    mocks.post.mockResolvedValue({ success: true, submissionId: 's9', pedido: answered, pedidosRevisao: [answered] })
     renderPage()
     const list = await screen.findByRole('region', { name: 'Pedidos de revisão' })
     expect(list).toHaveTextContent('1 pedido de revisão de nota')
@@ -423,8 +425,42 @@ describe('Pedidos de revisão na tela Corrigir (A19)', () => {
     await user.click(send)
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/submissions/s9/review-requests/rev_1/answer', { resposta: 'A nota está certa.' }))
     expect(await within(box).findByText('Respondido · nota mantida')).toBeInTheDocument()
-    expect(box).toHaveTextContent('Resposta de prof@x.local')
+    // O nome de quem respondeu, não o e-mail da conta (ajuste 1).
+    expect(box).toHaveTextContent('Resposta de Professora Paula')
+    expect(box).not.toHaveTextContent('prof@x.local')
     expect(mocks.toast.success).toHaveBeenCalledWith('Resposta enviada. O aluno vê a resposta; a nota ficou como estava.')
+  })
+
+  it('[UC-CORRECAO-001] a resposta digitada continua no campo depois de salvar a mudança da nota (ajuste 1)', async () => {
+    // Antes, gravar a correção (o caminho pedido: mude a nota, salve e responda) zerava a
+    // resposta digitada sem aviso.
+    const user = userEvent.setup()
+    withReviews()
+    mocks.post.mockImplementation(async (path, body) => (path.endsWith('/correction')
+      ? { success: true, submissionId: 's9', score: 80, scoreBefore: 70, gradePublished: true, situacao: 'concluida', versao: 1, comentarioGeral: body.comentarioGeral || '', questoes: correction('s9').questoes, pedidosRevisao: [OPEN] }
+      : { success: true }))
+    renderPage('/resultados/correcao?submissionId=s9')
+    const box = await screen.findByRole('region', { name: 'Pedidos de revisão do aluno' })
+    await user.type(within(box).getByLabelText('Resposta para o aluno'), 'Revi a questão 2 e aumentei a nota.')
+    await user.type(screen.getByLabelText(/Comentário geral/), 'Revisado.')
+    await user.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    expect(mocks.post.mock.calls[0][0]).toBe('/api/admin/submissions/s9/correction')
+    await waitFor(() => expect(screen.getByLabelText(/Comentário geral/)).toHaveValue('Revisado.'))
+    const after = screen.getByRole('region', { name: 'Pedidos de revisão do aluno' })
+    expect(within(after).getByLabelText('Resposta para o aluno')).toHaveValue('Revi a questão 2 e aumentei a nota.')
+    expect(within(after).getByRole('button', { name: 'Responder ao aluno' })).toBeEnabled()
+    // Continua protegida pelo "Sair sem salvar?".
+    await user.click(screen.getByRole('link', { name: 'Chamada' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('A resposta ao pedido de revisão que você digitou ainda não foi enviada.')
+  })
+
+  it('rótulo da questão do pedido: a posição dos cartões e, quando difere, o número que o aluno vê', () => {
+    expect(reviewQuestionLabel(null, 3)).toBe('A prova toda')
+    expect(reviewQuestionLabel(2, 2)).toBe('Questão 2')
+    expect(reviewQuestionLabel(7, 1)).toBe('Questão 1 · nº 7 na revisão do aluno')
+    expect(reviewQuestionLabel(7, [{ questionNumber: 7, position: 3 }])).toBe('Questão 3 · nº 7 na revisão do aluno')
+    expect(reviewQuestionLabel(7, null)).toBe('Questão 7')
   })
 
   it('[UC-CORRECAO-001] resposta digitada e não enviada pede confirmação ao sair; a Coordenação vê sem o campo', async () => {

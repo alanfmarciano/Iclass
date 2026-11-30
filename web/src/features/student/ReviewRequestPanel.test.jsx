@@ -90,6 +90,18 @@ describe('Pedido de revisão (aluno)', () => {
     expect(mocks.post).toHaveBeenCalledWith('/api/student/submissions/sub_1/review-request', { questionNumber: null, texto: 'Revise a prova toda, por favor.' })
   })
 
+  it('um aberto por prova e só a tentativa que conta: o motivo do servidor aparece, sem o botão (ajuste 1)', () => {
+    const other = 'Você já tem um pedido de revisão aberto em outra tentativa desta prova. Espere a resposta do professor.'
+    render(<ReviewRequestPanel submission={submission({ revisao: { podePedir: false, motivo: 'open_in_other_attempt', mensagem: other, prazoAte: Date.now() + DAY } })} onSent={vi.fn()} />)
+    expect(screen.getByText(other)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pedir revisão' })).not.toBeInTheDocument()
+    cleanup()
+    const notCounting = 'Esta tentativa não conta no seu resultado: peça a revisão da tentativa que conta.'
+    render(<ReviewRequestPanel submission={submission({ countsTowardResult: false, revisao: { podePedir: false, motivo: 'not_counting', mensagem: notCounting, prazoAte: Date.now() + DAY } })} onSent={vi.fn()} />)
+    expect(screen.getByText(notCounting)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pedir revisão' })).not.toBeInTheDocument()
+  })
+
   it('nota não publicada e sem pedido: nada aparece; números das questões sem repetir', () => {
     const { container } = render(<ReviewRequestPanel submission={submission({ gradePublished: false, revisao: { podePedir: false, motivo: 'not_published', mensagem: 'x', prazoAte: null } })} />)
     expect(container).toBeEmptyDOMElement()

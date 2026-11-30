@@ -69,6 +69,7 @@ const {
     REVIEW_ANSWER_MAX,
     answerReviewRequest,
     openReviewRequest,
+    questionPositionOf,
     reviewRequestsForTeacher,
 } = require('../utils/examReviewRequests.js');
 
@@ -97,6 +98,18 @@ const CORRECTION_SCHEMA = body({
 
 function actorOf(matchedAdmin) {
     return (matchedAdmin && (matchedAdmin.email || matchedAdmin.name)) || 'Administrador';
+}
+
+// Nome da conta do painel pelo e-mail gravado em "quem respondeu" (o pedido de revisão
+// guarda o e-mail; a tela mostra o nome). Conta apagada ou sem nome: o próprio registro.
+function accountNameOf(value) {
+    const email = String(value || '').trim().toLowerCase();
+    const account = email ? (db.memory.admins || []).find(item => item && String(item.email || '').trim().toLowerCase() === email) : null;
+    return (account && String(account.name || '').trim()) || String(value || '');
+}
+
+function teacherReviewRequests(submission) {
+    return reviewRequestsForTeacher(submission, { nameOf: accountNameOf });
 }
 
 function studentOf(submission) {
@@ -236,6 +249,8 @@ function reviewQueueRow(submission, request) {
         applicationId: submission.applicationId || null,
         attemptNumber: submission.attemptNumber || 1,
         questionNumber: request.questionNumber ?? null,
+        // Posição na prova do aluno (a "Questão N" dos cartões da tela Corrigir).
+        questionPosition: questionPositionOf(submission, request.questionNumber ?? null),
         criadoEm: request.criadoEm || null,
     };
 }
@@ -309,7 +324,7 @@ function createAdminCorrectionsRouter() {
                 integrity: integrityDecision(submission),
                 ...correctionSummary(submission),
                 questoes,
-                pedidosRevisao: reviewRequestsForTeacher(submission),
+                pedidosRevisao: teacherReviewRequests(submission),
             });
         });
     });
@@ -393,7 +408,7 @@ function createAdminCorrectionsRouter() {
                 reaberta: applied.reopened === true,
                 ...correctionSummary(draft),
                 questoes: correctionQuestionRows(draft, { ...context, withAnswerKey: canReadQuestionAnswerKey(matchedAdmin) }),
-                pedidosRevisao: reviewRequestsForTeacher(draft),
+                pedidosRevisao: teacherReviewRequests(draft),
             });
         });
     });
@@ -427,8 +442,8 @@ function createAdminCorrectionsRouter() {
             res.json({
                 success: true,
                 submissionId: submission.id,
-                pedido: reviewRequestsForTeacher({ pedidosRevisao: [answered.request] })[0],
-                pedidosRevisao: reviewRequestsForTeacher(submission),
+                pedido: teacherReviewRequests(submission).find(item => item.id === String(answered.request.id)),
+                pedidosRevisao: teacherReviewRequests(submission),
             });
         });
     });
