@@ -17,6 +17,7 @@ const DEFAULTS = Object.freeze({
     backup: { destino: '', guardarExterno: 14 },
     retention: { proctoringDays: 0, loginLogsDays: 0, reviewedAt: null, reviewedBy: null },
     entregas: { maxMbPorArquivo: 20, maxMbPorEnvio: 50, discoLivreMinimoMb: 2048 },
+    comunicacao: { linksExternos: true },
 });
 
 // Blocos que o POST genérico de configurações (/api/admin/settings) nunca altera: cada
@@ -175,6 +176,15 @@ function entregasSettings(stored = storedSettings(), uploadMaxMb, { forStorage =
     return { maxMbPorArquivo, maxMbPorEnvio, discoLivreMinimoMb: read('discoLivreMinimoMb') };
 }
 
+// Aviso ao responsável (settings.comunicacao, fase 3, P5 B19, P-C1 sem resposta do Alan):
+// linksExternos liga os botões "Abrir no WhatsApp" e "Abrir no e-mail" do aviso (o botão
+// abre o aplicativo do aparelho de quem clica; o IClass não usa a internet). Ligado por
+// padrão, inclusive no banco de antes desta versão (sem o bloco); só false desliga.
+function comunicacaoSettings(stored = storedSettings()) {
+    const comunicacao = stored.comunicacao && typeof stored.comunicacao === 'object' && !Array.isArray(stored.comunicacao) ? stored.comunicacao : {};
+    return { linksExternos: comunicacao.linksExternos !== false };
+}
+
 function getSettings() {
     const s = storedSettings();
     return {
@@ -190,6 +200,7 @@ function getSettings() {
         backup: backupSettings(s),
         retention: (({ trashDays, ...rest }) => rest)(retentionSettings(s)),
         entregas: entregasSettings(s, { ...DEFAULTS.upload, ...(s.upload || {}) }.maxSizeMb),
+        comunicacao: comunicacaoSettings(s),
     };
 }
 
@@ -233,6 +244,11 @@ function mergeSettings(patch) {
         if (Number.isFinite(Number(value))) entregasNext[key] = Number(value);
     });
     next.entregas = entregasSettings({ entregas: entregasNext }, Infinity, { forStorage: true });
+    // Comunicação com o responsável: só um booleano no pedido troca; o resto fica.
+    const comunicacaoPatch = p.comunicacao && typeof p.comunicacao === 'object' && !Array.isArray(p.comunicacao) ? p.comunicacao : {};
+    next.comunicacao = {
+        linksExternos: typeof comunicacaoPatch.linksExternos === 'boolean' ? comunicacaoPatch.linksExternos : cur.comunicacao.linksExternos,
+    };
     // Blocos protegidos: o que está gravado continua, e o que veio no pedido é ignorado.
     const stored = storedSettings();
     PROTECTED_SETTINGS_SECTIONS.forEach(section => {

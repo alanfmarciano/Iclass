@@ -1,0 +1,329 @@
+// ---------------------------------------------------------------------------
+// Aviso ao responsável e registro do contato pelo painel (fase 3, B19 / P5-S8, FUN-11;
+// D1 a D5 do P5).
+//
+// GET  /api/admin/guardian-notices/student?courseId&studentClass&email&motivo&de&ate
+//      (&reuniaoData&reuniaoHora&reuniaoLocal)    aviso de um aluno, com o texto pronto,
+//                                                  os links e os 3 últimos contatos
+// GET  /api/admin/guardian-notices/class?courseId&studentClass&motivo&de&ate
+//      &somente=faltosos|todos&maiores=0|1        avisos da turma (até 200 alunos)
+// POST /api/admin/guardian-contacts               "Marcar como avisado" (um aluno)
+// POST /api/admin/guardian-contacts/batch         comunicado entregue em lote (impresso
+//                                                  ou pessoalmente; a tela é do B20)
+// GET  /api/admin/guardian-contacts?courseId&studentClass&email&de&ate
+//                                                  histórico (do mais antigo ao mais novo)
+//
+// Regras:
+// - Permissão 'page.students' no guarda (adminPermissions.js, regras /guardian-notices e
+//   /guardian-contacts). A coordenação (só consulta) lê os avisos e o histórico; o POST
+//   dela recebe 403 read_only_account no guarda. Escopo: a turma da query ou do corpo no
+//   guarda e de novo aqui; o aluno (email) no guarda (findScopedStudentEmail) e aqui
+//   precisa estar na turma.
+// - O IClass não manda nada (D1): o servidor só monta o texto e os links; quem clica abre
+//   o aplicativo do próprio aparelho. Links só com settings.comunicacao.linksExternos.
+// - Notas só pelo boletim (buildStudentReport) e só para quem lê nota
+//   (canReadStudentGrades): o Professor auxiliar vê o aviso de faltas e o acompanhamento
+//   sem as notas (aviso 'notas_ocultas').
+// - Registro do contato: append em guardianContacts, auditoria na mesma gravação
+//   (db.save({ only: ['guardianContacts', 'auditLogs'] })), categoria 'student'.
+//   Registrar contato não é lançamento de nota nem de frequência: vale também em turma
+//   encerrada.
+// ---------------------------------------------------------------------------
+const express = require('express');
+const db = require('../database.js');
+const { adminCanAccessClass, adminCanAccessStudent, filterStudentsForAdmin, findClassByNameAndCourse, validateAdmin } = require('../middlewares.js');
+const { outOfScopeMessage } = require('../utils/adminRoles.js');
+const { canReadStudentGrades } = require('../utils/adminPermissions.js');
+const { recordAudit } = require('../utils/audit.js');
+const { isCourseDeleted } = require('../utils/contentAccess.js');
+const notices = require('../utils/guardianNotice.js');
+const settingsUtil = require('../utils/settings.js');
+const { normalizeEmail, studentInClass, isAnonymizedStudent } = require('../utils/students.js');
+const { body, bool, list, oneOf, query, str } = require('../utils/inputSchema.js');
+
+const { LIMITS } = notices;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_PATTERN = /^\d{2}:\d{2}$/;
+const EMAIL_MAX = 254;
+const FLAG_VALUES = ['', '0', '1', 'true', 'false', 'sim', 'nao'];
+
+const CLASS_FIELDS = {
+    courseId: str({ max: 100, required: true, label: 'curso' }),
+    studentClass: str({ max: 100, required: true, label: 'turma' }),
+};
+const PERIOD_FIELDS = {
+    de: str({ max: 10, pattern: DATE_PATTERN, label: 'data inicial' }),
+    ate: str({ max: 10, pattern: DATE_PATTERN, label: 'data final' }),
+};
+const MEETING_FIELDS = {
+    reuniaoData: str({ max: 10, pattern: DATE_PATTERN, label: 'data da reunião' }),
+    reuniaoHora: str({ max: 5, pattern: TIME_PATTERN, label: 'hora da reunião' }),
+    reuniaoLocal: str({ max: LIMITS.meetingPlaceMax, label: 'local da reunião' }),
+};
+
+const SCHEMAS = Object.freeze({
+    student: query({
+        ...CLASS_FIELDS,
+        email: str({ max: EMAIL_MAX, required: true, label: 'aluno' }),
+        motivo: oneOf(notices.NOTICE_REASONS, { label: 'motivo' }),
+        ...PERIOD_FIELDS,
+        ...MEETING_FIELDS,
+    }),
+    classNotices: query({
+        ...CLASS_FIELDS,
+        motivo: oneOf(notices.NOTICE_REASONS, { label: 'motivo' }),
+        ...PERIOD_FIELDS,
+        ...MEETING_FIELDS,
+        somente: oneOf(['faltosos', 'todos'], { label: 'quem entra' }),
+        maiores: oneOf(FLAG_VALUES, { label: 'maiores de idade' }),
+    }),
+    history: query({
+        ...CLASS_FIELDS,
+        email: str({ max: EMAIL_MAX, label: 'aluno' }),
+        ...PERIOD_FIELDS,
+    }),
+    record: body({
+        ...CLASS_FIELDS,
+        email: str({ max: EMAIL_MAX, required: true, label: 'aluno' }),
+        motivo: oneOf(notices.CONTACT_REASONS, { required: true, label: 'motivo' }),
+        canal: oneOf(notices.CHANNELS, { required: true, label: 'como avisou' }),
+        ...PERIOD_FIELDS,
+        observacao: str({ max: LIMITS.observacaoMax, label: 'observação' }),
+        autorizadoPeloAluno: bool({ label: 'o aluno autorizou' }),
+        corrige: str({ max: 64, nullable: true, label: 'contato corrigido' }),
+    }),
+    batch: body({
+        ...CLASS_FIELDS,
+        emails: list(str({ max: EMAIL_MAX, label: 'aluno' }), { max: LIMITS.batchMax, required: true, label: 'alunos' }),
+        motivo: oneOf(notices.CONTACT_REASONS, { required: true, label: 'motivo' }),
+        canal: oneOf(notices.BATCH_CHANNELS, { required: true, label: 'como entregou' }),
+        ...PERIOD_FIELDS,
+        autorizados: list(str({ max: EMAIL_MAX, label: 'aluno' }), { max: LIMITS.batchMax, label: 'maiores que autorizaram' }),
+    }),
+});
+
+function sendFailure(res, result) {
+    const payload = { success: false, error: result.error };
+    if (result.field) payload.field = result.field;
+    if (result.code) payload.code = result.code;
+    return res.status(result.status || 400).json(payload);
+}
+
+function flag(value) {
+    return ['1', 'true', 'sim'].includes(String(value || '').trim().toLowerCase());
+}
+
+// Turma do pedido, existente, de curso ativo e no escopo da conta. { cls, course } ou null
+// (já respondeu).
+function scopedClass(res, account, courseIdValue, studentClassValue) {
+    const courseId = String(courseIdValue || '').trim();
+    const studentClass = String(studentClassValue || '').trim();
+    const cls = courseId && studentClass ? findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId) : null;
+    const course = cls ? (db.memory.courses || []).find(item => item && String(item.id) === String(cls.courseId)) : null;
+    if (!cls || !course || isCourseDeleted(course)) {
+        sendFailure(res, { status: 404, error: 'Turma não encontrada.', field: 'studentClass' });
+        return null;
+    }
+    if (!adminCanAccessClass(account, cls.name, cls.courseId)) {
+        sendFailure(res, { status: 403, error: outOfScopeMessage(account, 'A turma solicitada'), field: 'studentClass' });
+        return null;
+    }
+    return { cls, course };
+}
+
+// Aluno do pedido: cadastrado, matriculado na turma e no escopo da conta.
+function scopedStudent(res, account, cls, emailValue) {
+    const email = normalizeEmail(emailValue);
+    const student = email ? (db.memory.students || []).find(item => item && normalizeEmail(item.email) === email) : null;
+    if (student && !adminCanAccessStudent(account, student)) {
+        sendFailure(res, { status: 403, error: outOfScopeMessage(account, 'O aluno solicitado'), field: 'email' });
+        return null;
+    }
+    if (!student || !studentInClass(student, cls.name, cls.courseId)) {
+        sendFailure(res, { status: 404, error: 'Aluno não encontrado nesta turma.', field: 'email', code: 'student_not_found' });
+        return null;
+    }
+    return student;
+}
+
+function noticeOptions(q, account, found, period, meeting) {
+    return {
+        cls: found.cls,
+        course: found.course,
+        motivo: q.motivo || 'faltas',
+        de: period.de,
+        ate: period.ate,
+        autor: account && account.name,
+        withGrades: canReadStudentGrades(account),
+        reuniao: meeting,
+    };
+}
+
+function limits() {
+    return {
+        periodoMaxDias: LIMITS.periodMaxDays,
+        observacaoMax: LIMITS.observacaoMax,
+        loteMax: LIMITS.batchMax,
+        turmaMax: LIMITS.classMax,
+    };
+}
+
+function createAdminGuardiansRouter() {
+    const router = express.Router();
+
+    router.get('/api/admin/guardian-notices/student', (req, res) => validateAdmin(req, res, (config, account) => {
+        const q = SCHEMAS.student.check(req, res);
+        if (!q) return undefined;
+        const found = scopedClass(res, account, q.courseId, q.studentClass);
+        if (!found) return undefined;
+        const student = scopedStudent(res, account, found.cls, q.email);
+        if (!student) return undefined;
+        if (isAnonymizedStudent(student)) return sendFailure(res, { status: 409, error: 'O cadastro deste aluno foi anonimizado.', code: 'student_anonymized' });
+        const period = notices.resolvePeriod({ de: q.de, ate: q.ate });
+        if (!period.ok) return sendFailure(res, period);
+        const meeting = notices.resolveMeeting({ data: q.reuniaoData, hora: q.reuniaoHora, local: q.reuniaoLocal });
+        if (!meeting.ok) return sendFailure(res, meeting);
+        const aviso = notices.buildGuardianNotice(db.memory, student, { ...noticeOptions(q, account, found, period, meeting), withHistory: true });
+        res.set('Cache-Control', 'no-store');
+        return res.json({ success: true, aviso, limites: limits() });
+    }));
+
+    router.get('/api/admin/guardian-notices/class', (req, res) => validateAdmin(req, res, (config, account) => {
+        const q = SCHEMAS.classNotices.check(req, res);
+        if (!q) return undefined;
+        const found = scopedClass(res, account, q.courseId, q.studentClass);
+        if (!found) return undefined;
+        const period = notices.resolvePeriod({ de: q.de, ate: q.ate });
+        if (!period.ok) return sendFailure(res, period);
+        const meeting = notices.resolveMeeting({ data: q.reuniaoData, hora: q.reuniaoHora, local: q.reuniaoLocal });
+        if (!meeting.ok) return sendFailure(res, meeting);
+        const result = notices.buildClassGuardianNotices(db.memory, {
+            ...noticeOptions(q, account, found, period, meeting),
+            students: filterStudentsForAdmin(db.memory.students || [], account),
+            somente: q.somente || 'faltosos',
+            maiores: flag(q.maiores),
+        });
+        if (!result.ok) return sendFailure(res, result);
+        res.set('Cache-Control', 'no-store');
+        return res.json({
+            success: true,
+            turma: { courseId: String(found.cls.courseId), studentClass: found.cls.name, curso: found.course.name || '' },
+            periodo: { de: period.de, ate: period.ate },
+            motivo: q.motivo || 'faltas',
+            linksExternos: settingsUtil.getSettings().comunicacao.linksExternos,
+            avisos: result.avisos,
+            resumo: result.resumo,
+            limites: limits(),
+        });
+    }));
+
+    router.get('/api/admin/guardian-contacts', (req, res) => validateAdmin(req, res, (config, account) => {
+        const q = SCHEMAS.history.check(req, res);
+        if (!q) return undefined;
+        const found = scopedClass(res, account, q.courseId, q.studentClass);
+        if (!found) return undefined;
+        let email = '';
+        if (q.email) {
+            const student = scopedStudent(res, account, found.cls, q.email);
+            if (!student) return undefined;
+            email = normalizeEmail(student.email);
+        }
+        let period = null;
+        if (q.de || q.ate) {
+            period = notices.resolvePeriod({ de: q.de, ate: q.ate });
+            if (!period.ok) return sendFailure(res, period);
+        }
+        // Só os alunos que a conta enxerga (o histórico da turma inteira também).
+        const visible = new Set(filterStudentsForAdmin(db.memory.students || [], account).map(item => normalizeEmail(item.email)));
+        const rows = (Array.isArray(db.memory.guardianContacts) ? db.memory.guardianContacts : [])
+            .filter(row => row && typeof row === 'object'
+                && String(row.courseId || '') === String(found.cls.courseId)
+                && String(row.studentClass || '') === found.cls.name
+                && (!email || normalizeEmail(row.studentEmail) === email)
+                && visible.has(normalizeEmail(row.studentEmail)))
+            .map(row => notices.contactView(db.memory, row))
+            .filter(row => !period || (row.periodo.de && row.periodo.ate && row.periodo.de <= period.ate && row.periodo.ate >= period.de))
+            .sort((a, b) => a.registradoEm - b.registradoEm);
+        res.set('Cache-Control', 'no-store');
+        return res.json({ success: true, contatos: rows });
+    }));
+
+    router.post('/api/admin/guardian-contacts', SCHEMAS.record, (req, res) => validateAdmin(req, res, async (config, account) => {
+        const found = scopedClass(res, account, req.body.courseId, req.body.studentClass);
+        if (!found) return undefined;
+        const student = scopedStudent(res, account, found.cls, req.body.email);
+        if (!student) return undefined;
+        const result = notices.recordGuardianContact(db.memory, student, {
+            cls: found.cls,
+            course: found.course,
+            actor: account,
+            input: req.body,
+        });
+        if (!result.ok) return sendFailure(res, result);
+        const { contact } = result;
+        recordAudit(db.memory, {
+            req,
+            actor: account,
+            action: 'guardian_contact_recorded',
+            category: 'student',
+            studentEmail: contact.studentEmail,
+            courseId: contact.courseId,
+            studentClass: contact.studentClass,
+            details: {
+                contactId: contact.id,
+                motivo: contact.motivo,
+                canal: contact.canal,
+                periodo: contact.periodo,
+                autorizadoPeloAluno: contact.autorizadoPeloAluno === true,
+                corrige: contact.corrige || null,
+            },
+        });
+        await db.save({ only: ['guardianContacts', 'auditLogs'] });
+        return res.status(201).json({ success: true, contato: notices.contactView(db.memory, contact) });
+    }));
+
+    router.post('/api/admin/guardian-contacts/batch', SCHEMAS.batch, (req, res) => validateAdmin(req, res, async (config, account) => {
+        const found = scopedClass(res, account, req.body.courseId, req.body.studentClass);
+        if (!found) return undefined;
+        const result = notices.recordGuardianContactsBatch(db.memory, {
+            cls: found.cls,
+            course: found.course,
+            students: filterStudentsForAdmin(db.memory.students || [], account),
+            actor: account,
+            input: req.body,
+        });
+        if (!result.ok) return sendFailure(res, result);
+        if (!result.contacts.length) {
+            return res.json({ success: true, registrados: 0, contatos: [], ignorados: result.ignorados, lote: null });
+        }
+        recordAudit(db.memory, {
+            req,
+            actor: account,
+            action: 'guardian_contacts_batch',
+            category: 'student',
+            courseId: found.cls.courseId,
+            studentClass: found.cls.name,
+            details: {
+                lote: result.lote,
+                motivo: result.contacts[0].motivo,
+                canal: result.contacts[0].canal,
+                periodo: result.contacts[0].periodo,
+                quantidade: result.contacts.length,
+                alunos: result.contacts.map(item => item.studentEmail),
+                ignorados: result.ignorados,
+            },
+        });
+        await db.save({ only: ['guardianContacts', 'auditLogs'] });
+        return res.status(201).json({
+            success: true,
+            registrados: result.contacts.length,
+            contatos: result.contacts.map(item => notices.contactView(db.memory, item)),
+            ignorados: result.ignorados,
+            lote: result.lote,
+        });
+    }));
+
+    return router;
+}
+
+module.exports = { createAdminGuardiansRouter };

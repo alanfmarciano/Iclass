@@ -456,3 +456,32 @@ describe('[UC-IDENT-001] ficha do aluno pelo id', () => {
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(`/api/admin/student/report?email=${encodeURIComponent(internal)}&courseId=DES&studentClass=1DES`))
   })
 })
+
+describe('Ficha do aluno · avisar o responsável (B19)', () => {
+  it('[UC-RESPONSAVEL-001] o cartão do responsável tem "Avisar responsável" e o histórico de contatos da turma', async () => {
+    const user = userEvent.setup()
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/guardian-contacts?')) {
+        return { success: true, contatos: [{ id: 'gc_1_aaaaaa', canal: 'telefone', canalTexto: 'Telefone', motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-03-02', ate: '2026-03-02' }, registradoEm: Date.UTC(2026, 2, 2, 15), registradoPorNome: 'Prof. Ana', observacao: 'Mãe atendeu.' }] }
+      }
+      if (path.startsWith('/api/admin/guardian-notices/student')) {
+        return { success: true, aviso: { aluno: { email: 'bia@x.local', nomeExibido: 'Bia' }, turma: { courseId: 'DES', studentClass: '1DES' }, responsavel: { nome: 'Rosa', temContato: true }, motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-03-01', ate: '2026-03-31' }, texto: 'Olá, Rosa.', links: {}, avisos: [] } }
+      }
+      return fallback(path)
+    })
+    render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Telefone · Faltas/)).toBeInTheDocument()
+    expect(screen.getByText('Mãe atendeu.')).toBeInTheDocument()
+    const historyCall = mocks.get.mock.calls.map(([path]) => path).find((path) => path.startsWith('/api/admin/guardian-contacts?'))
+    expect(new URLSearchParams(historyCall.split('?')[1]).get('email')).toBe('bia@x.local')
+    await waitFor(() => expect(screen.getByRole('option', { name: '2RED · Técnico em Redes' })).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Avisar responsável' }))
+    const dialog = await screen.findByRole('dialog', { name: /Avisar o responsável · Bia/ })
+    expect(await within(dialog).findByDisplayValue('Olá, Rosa.')).toBeInTheDocument()
+  })
+})

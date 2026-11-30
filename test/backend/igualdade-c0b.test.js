@@ -81,6 +81,19 @@ const DIFERENCAS_ESPERADAS = [
         'memoriaDepoisDeApagar.auditLogs.*.details.removed.conversations',
         'encerradosDepois.*.counts.conversations',
     ].map(caminho => ({ caminho, motivo: 'C13 (P5-S7a): contagem "Conversas com professores" do handler das conversas.' })),
+    // B19 (P5-S8): os contatos com responsáveis registram o handler 'guardianContacts' com
+    // contagem ("Contatos com responsáveis"), nos mesmos lugares (0 aqui: o gerador não
+    // tem contato registrado).
+    ...[
+        'encerrados.*.counts.guardianContacts',
+        'encerradosRota.body.items.*.counts.guardianContacts',
+        'anonimizar.body.kept.guardianContacts',
+        'memoriaDepoisDeAnonimizar.auditLogs.*.details.kept.guardianContacts',
+        'apagar.body.removed.guardianContacts',
+        'memoriaDepoisDeApagar.auditLogs.*.details.kept.guardianContacts',
+        'memoriaDepoisDeApagar.auditLogs.*.details.removed.guardianContacts',
+        'encerradosDepois.*.counts.guardianContacts',
+    ].map(caminho => ({ caminho, motivo: 'B19 (P5-S8): contagem "Contatos com responsáveis" do handler dos contatos com o responsável.' })),
     // B10 (P2-S9): o histórico de matrícula registra o handler 'historicoMatriculas' com
     // contagem ("Histórico de matrículas"), nos mesmos lugares (0 aqui: os alunos do gerador
     // já nascem encerrados, sem histórico gravado). O teste de baixo confere os valores.
@@ -237,10 +250,30 @@ test('[UC-FUNDACAO-002] C13: a contagem nova das conversas é 0 sem conversa e t
     assert.ok(values.length >= 9, JSON.stringify(values));
     values.forEach(([where, value]) => assert.equal(value, 0, where));
     // B10 (P2-S9): o histórico de matrícula também tem contagem (o teste de baixo).
-    assert.deepEqual(output.encerradosRota.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas' });
+    assert.deepEqual(output.encerradosRota.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', guardianContacts: 'Contatos com responsáveis', historicoMatriculas: 'Histórico de matrículas' });
     // Sem conversa, Meus dados continua o de antes (sem seção nova).
     assert.equal('conversas' in output.meusDadosAluno, false);
     assert.equal('conversas' in output.meusDadosAdmin, false);
+});
+
+test('[UC-RESPONSAVEL-004] B19: a contagem nova dos contatos com responsáveis é 0 sem contato e tem o nome "Contatos com responsáveis"', () => {
+    const { output } = run();
+    const values = [];
+    const walk = (value, pathText) => {
+        if (!value || typeof value !== 'object') return;
+        Object.keys(value).forEach(key => {
+            const next = pathText ? `${pathText}.${key}` : key;
+            if (key === 'guardianContacts' && /\.(counts|kept|removed)\.guardianContacts$/.test(next)) values.push([next, value[key]]);
+            else walk(value[key], next);
+        });
+    };
+    walk(output, '');
+    assert.ok(values.length >= 9, JSON.stringify(values));
+    values.forEach(([where, value]) => assert.equal(value, 0, where));
+    assert.equal(output.encerradosRota.body.countLabels.guardianContacts, 'Contatos com responsáveis');
+    // Sem contato, Meus dados continua o de antes (sem seção nova).
+    assert.equal('contatosResponsaveis' in output.meusDadosAluno, false);
+    assert.equal('contatosResponsaveis' in output.meusDadosAdmin, false);
 });
 
 test('[UC-MATRICULA-002] B10: a contagem nova do histórico de matrícula é 0 sem histórico e tem o nome "Histórico de matrículas"', () => {

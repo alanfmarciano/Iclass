@@ -1,0 +1,537 @@
+// Aviso ao responsável e registro do contato (fase 3, B19 / P5-S8, FUN-11; D1 a D5 do P5).
+// [UC-RESPONSAVEL-001] aviso: faltas do dia pelo registro que vale (chamada > manual >
+//   login), frequência de computeAttendanceStats, só nota publicada, escopo 403, período
+//   até 400 dias, texto sem dado de outro aluno, links só com linksExternos.
+// [UC-RESPONSAVEL-002] maior de idade: aviso 'maior_de_idade', marca "o aluno autorizou"
+//   obrigatória, lote e aviso da turma deixam os maiores de fora por padrão.
+// [UC-RESPONSAVEL-003] registro do contato: append, resumo do servidor, auditoria na mesma
+//   gravação, 'corrige' do mesmo aluno, lote de 30 alunos, coordenação só lê.
+// [UC-RESPONSAVEL-004] ciclo de vida: troca de e-mail, anonimizar, apagar de vez, mesclar,
+//   religar e Meus dados (aluno e administração).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const request = require('supertest');
+
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-responsaveis-'));
+process.env.ICLASS_DATA_DIR = tempRoot;
+process.env.ICLASS_CONTENT_DIR = path.join(tempRoot, 'content');
+process.env.ICLASS_ARCHIVE_DIR = path.join(tempRoot, 'archives');
+process.env.TEST_MODE = '1';
+
+const db = require('../../backend/database.js');
+const attendanceUtil = require('../../backend/utils/attendance.js');
+const notices = require('../../backend/utils/guardianNotice.js');
+const settingsUtil = require('../../backend/utils/settings.js');
+const studentData = require('../../backend/utils/studentDataHandlers.js');
+const { missingCollectionOutcome } = require('../../backend/utils/backupSchema.js');
+const { createAdminSession, createStudentSession } = require('../../backend/utils/authSessions.js');
+const { createApp } = require('../../backend/server.js');
+
+const COURSE = 'curso_resp';
+const CLASS = '1A';
+const OTHER = '1B';
+const ANA = 'ana@resp.local';
+const BRUNO = 'bruno@resp.local';
+const CAIO = 'caio@resp.local';
+const DAVI = 'davi@resp.local';
+const tokens = {};
+let app;
+let saves = [];
+
+const as = (who, req) => req.set('x-admin-session', tokens[who]);
+const asStudent = (email, req) => req.set('x-session-token', tokens[email]);
+const audits = action => (db.memory.auditLogs || []).filter(entry => entry.action === action);
+const Q = `courseId=${COURSE}&studentClass=${CLASS}`;
+
+function day(email, date, origin, aulas, extra = {}) {
+    return {
+        id: `att_${email}_${date}_${origin}`,
+        studentEmail: email,
+        courseId: COURSE,
+        studentClass: CLASS,
+        date,
+        origin,
+        aulas: aulas.map(([disciplinaId, status], index) => ({ ordem: index + 1, disciplinaId, status, inicio: '', hora: '' })),
+        ...extra,
+    };
+}
+
+function submission(id, email, examKey, score, published) {
+    return {
+        id, examKey, score, maxScore: 100, gradePublished: published, timestamp: '2026-03-10T10:00:00.000Z',
+        student: { email, studentClass: CLASS, courseId: COURSE }, studentClass: CLASS, courseId: COURSE,
+    };
+}
+
+function seed() {
+    db.memory.config = { ...(db.memory.config || {}), settings: { timezone: 'America/Sao_Paulo' } };
+    db.memory.schools = [{ id: 'escola_r', name: 'Escola Modelo', info: { tradeName: 'Escola Modelo' }, branding: {} }];
+    db.memory.courses = [{
+        id: COURSE,
+        name: 'Informática',
+        schoolId: 'escola_r',
+        disciplinas: [{ id: 'RED', nome: 'Redes' }, { id: 'PRG', nome: 'Programação' }],
+        structure: [{ id: 'm1', name: 'Módulo 1', units: [
+            { key: 'u1', name: 'Introdução', apostilaKey: 'Apostila_U1', avaliacaoKey: 'Avaliacao_U1' },
+            { key: 'u2', name: 'Redes', apostilaKey: 'Apostila_U2', avaliacaoKey: 'Avaliacao_U2' },
+        ] }],
+    }];
+    db.memory.classes = [{ name: CLASS, courseId: COURSE, period: 'Manhã' }, { name: OTHER, courseId: COURSE, period: 'Tarde' }];
+    const pass = db.hashPassword('Senha-forte-123');
+    db.memory.students = [
+        { id: 'alu_00000000000000a1', name: 'Ana Souza', email: ANA, matricula: 'M-001', birthDate: '2012-05-10', status: 'Ativo', password: pass,
+            classes: [{ name: CLASS, courseId: COURSE }], guardian: { name: 'Maria Souza', parentesco: 'Mãe', phone: '(11) 98888-1100', email: 'maria@familia.local' } },
+        { id: 'alu_00000000000000b2', name: 'Bruno Lima', email: BRUNO, matricula: 'M-002', birthDate: '2000-01-01', status: 'Ativo', password: pass,
+            classes: [{ name: CLASS, courseId: COURSE }], guardian: { name: 'José Lima', parentesco: 'Pai', phone: '(11) 97777-2200' } },
+        { id: 'alu_00000000000000c3', name: 'Caio Prado', email: CAIO, matricula: 'M-003', status: 'Ativo', password: pass, classes: [{ name: CLASS, courseId: COURSE }] },
+        { id: 'alu_00000000000000d4', name: 'Davi Reis', email: DAVI, matricula: 'M-004', birthDate: '2011-01-01', status: 'Ativo', password: pass,
+            classes: [{ name: OTHER, courseId: COURSE }], guardian: { name: 'Rita Reis', phone: '(11) 96666-3300' } },
+    ];
+    db.memory.admins = [
+        { email: 'adm@resp.local', name: 'Administração', role: 'admin', password: pass },
+        { email: 'prof@resp.local', name: 'Prof. Ana Paula', role: 'professor', password: pass, assignedClasses: [{ courseId: COURSE, className: CLASS }] },
+        { email: 'prof2@resp.local', name: 'Outro Professor', role: 'professor', password: pass, assignedClasses: [{ courseId: COURSE, className: OTHER }] },
+        { email: 'monitor@resp.local', name: 'Auxiliar', role: 'monitor', password: pass, assignedClasses: [{ courseId: COURSE, className: CLASS }] },
+        { email: 'coord@resp.local', name: 'Coordenação', role: 'coordenacao', password: pass, assignedSchoolIds: ['escola_r'] },
+    ];
+    db.memory.adminSessions = {};
+    db.memory.sessions = {};
+    db.memory.attendance = [
+        // 02/03: a chamada (só Redes em falta) vale sobre a marca manual (tudo falta) e o
+        // login (presente) do mesmo dia.
+        day(ANA, '2026-03-02', 'login', [['', 'presente']]),
+        day(ANA, '2026-03-02', 'manual', [['RED', 'falta'], ['PRG', 'falta']]),
+        day(ANA, '2026-03-02', 'chamada', [['RED', 'falta'], ['PRG', 'presente']]),
+        // 03/03: falta justificada e abonada não conta.
+        day(ANA, '2026-03-03', 'chamada', [['RED', 'justificada'], ['PRG', 'justificada']], { justificativa: { abonado: true, motivo: 'Atestado' } }),
+        // 04/03: registro antigo, sem aulas, ausente = 1 falta.
+        { id: 'att_legado', studentEmail: ANA, courseId: COURSE, studentClass: CLASS, date: '2026-03-04', origin: 'manual', status: 'ausente' },
+        day(ANA, '2026-03-05', 'chamada', [['RED', 'presente'], ['PRG', 'presente']]),
+        day(BRUNO, '2026-03-02', 'chamada', [['RED', 'falta'], ['PRG', 'falta']]),
+        day(CAIO, '2026-03-02', 'chamada', [['RED', 'presente'], ['PRG', 'presente']]),
+    ];
+    db.memory.evaluations = { Avaliacao_U1: { title: 'Prova de Introdução', questions: [] }, Avaliacao_U2: { title: 'Prova de Redes', questions: [] } };
+    db.memory.submissions = [
+        submission('s1', ANA, 'Avaliacao_U1', 75, true),
+        submission('s2', ANA, 'Avaliacao_U2', 30, false),
+        submission('s3', BRUNO, 'Avaliacao_U1', 40, true),
+    ];
+    db.memory.examApplications = [];
+    db.memory.guardianContacts = [];
+    db.memory.auditLogs = [];
+    db.memory.certificates = [];
+    ['admin', 'prof', 'prof2', 'monitor', 'coord'].forEach(who => {
+        tokens[who] = createAdminSession(db.memory, `${who === 'admin' ? 'adm' : who}@resp.local`);
+    });
+    [ANA, BRUNO].forEach(email => { tokens[email] = createStudentSession(db.memory, email); });
+    saves = [];
+}
+
+function notice(who, email, extra = '') {
+    return as(who, request(app).get(`/api/admin/guardian-notices/student?${Q}&email=${encodeURIComponent(email)}${extra}`));
+}
+
+function record(body, who = 'prof') {
+    return as(who, request(app).post('/api/admin/guardian-contacts')).send({ courseId: COURSE, studentClass: CLASS, ...body });
+}
+
+test.before(async () => {
+    await db.init();
+    app = createApp();
+    const original = db.save.bind(db);
+    db.save = (options) => { saves.push(options && options.only ? [...options.only].sort() : 'full'); return original(options); };
+});
+test.beforeEach(() => { seed(); });
+test.after(async () => {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await db.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------
+// [UC-RESPONSAVEL-001] o aviso
+// ---------------------------------------------------------------------------
+
+test('[UC-RESPONSAVEL-001] faltas do dia pelo registro que vale (chamada sobre manual e login); frequência de computeAttendanceStats', async () => {
+    const res = await notice('prof', ANA, '&motivo=faltas&de=2026-03-02&ate=2026-03-02');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const aviso = res.body.aviso;
+    assert.deepEqual(aviso.faltas, [{ data: '2026-03-02', aulasNoDia: 2, aulas: [{ ordem: 1, disciplinaId: 'RED', disciplina: 'Redes', justificada: false }] }]);
+    assert.equal(aviso.resumo.faltasNoPeriodo, 1);
+    assert.equal(aviso.resumo.aulasNoPeriodo, 2);
+    assert.deepEqual(aviso.resumo.disciplinasComFalta, ['Redes']);
+    // A frequência geral é a do boletim: os registros que valem no dia, contados por
+    // computeAttendanceStats (a justificada abonada fica fora da conta).
+    const rows = attendanceUtil.dedupeByDate(db.memory.attendance.filter(item => item.studentEmail === ANA));
+    const stats = attendanceUtil.computeAttendanceStats(rows);
+    assert.equal(aviso.frequencia.geralPct, stats.frequenciaGeral);
+    assert.equal(aviso.frequencia.faltas, stats.faltasContam);
+    assert.equal(aviso.frequencia.faltas, 2, '02/03 (Redes) e 04/03 (registro antigo)');
+    assert.equal(aviso.responsavel.nome, 'Maria Souza');
+    assert.equal(aviso.responsavel.temContato, true);
+    assert.deepEqual(aviso.avisos, []);
+    assert.match(aviso.texto, /^Olá, Maria Souza\.\nAqui é Prof\. Ana Paula, da Escola Modelo\./);
+    assert.match(aviso.texto, /Ana Souza, da turma 1A, faltou no dia 02\/03\/2026: 1ª aula \(Redes\)\./);
+    assert.match(aviso.texto, new RegExp(`frequência geral está em ${stats.frequenciaGeral}%`));
+    assert.deepEqual(aviso.ultimosContatos, []);
+    assert.equal(aviso.ultimoContatoNoPeriodo, null);
+
+    // Período de vários dias: a lista por dia; o abonado não entra; o registro antigo entra.
+    const longer = await notice('prof', ANA, '&de=2026-03-01&ate=2026-03-31');
+    assert.equal(longer.status, 200);
+    assert.deepEqual(longer.body.aviso.faltas.map(item => item.data), ['2026-03-02', '2026-03-04']);
+    assert.match(longer.body.aviso.texto, /teve 2 faltas no período de 01\/03\/2026 a 31\/03\/2026:\n- 02\/03\/2026: 1ª aula \(Redes\)\n- 04\/03\/2026: 1ª aula/);
+
+    // Faltou todas as aulas do dia: "as 2 aulas (Redes e Programação)".
+    const bruno = await notice('prof', BRUNO, '&de=2026-03-02&ate=2026-03-02');
+    assert.match(bruno.body.aviso.texto, /Bruno Lima, da turma 1A, faltou no dia 02\/03\/2026: as 2 aulas \(Redes e Programação\)\./);
+});
+
+test('[UC-RESPONSAVEL-001] acompanhamento: só nota publicada entra, pelo boletim; o Professor auxiliar recebe sem notas', async () => {
+    const res = await notice('prof', ANA, '&motivo=boletim&de=2026-03-01&ate=2026-03-31');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const aviso = res.body.aviso;
+    assert.deepEqual(aviso.notas.map(item => [item.avaliacao, item.notaTexto]), [['Prova de Introdução', '7,5']]);
+    assert.equal(aviso.notasVisiveis, true);
+    assert.match(aviso.texto, /- Prova de Introdução \(Módulo 1\): 7,5/);
+    assert.equal(aviso.texto.includes('Prova de Redes'), false, 'a nota não publicada não entra');
+    assert.match(aviso.texto, /Por disciplina: Programação \d+%; Redes \d+%\./);
+
+    const monitor = await notice('monitor', ANA, '&motivo=boletim&de=2026-03-01&ate=2026-03-31');
+    assert.equal(monitor.status, 200, JSON.stringify(monitor.body));
+    assert.deepEqual(monitor.body.aviso.notas, []);
+    assert.equal(monitor.body.aviso.notasVisiveis, false);
+    assert.ok(monitor.body.aviso.avisos.includes('notas_ocultas'));
+    assert.equal(/7,5|Notas publicadas/.test(monitor.body.aviso.texto), false);
+});
+
+test('[UC-RESPONSAVEL-001] escopo: aluno e turma de fora do professor 403; aluno de outra turma 404; período acima de 400 dias 400', async () => {
+    const outsideClass = await as('prof2', request(app).get(`/api/admin/guardian-notices/student?${Q}&email=${ANA}`));
+    assert.equal(outsideClass.status, 403);
+    const outsideStudent = await as('prof2', request(app).get(`/api/admin/guardian-notices/student?courseId=${COURSE}&studentClass=${OTHER}&email=${ANA}`));
+    assert.equal(outsideStudent.status, 403, 'o aluno de fora do escopo no guarda');
+    const notInClass = await notice('admin', DAVI);
+    assert.equal(notInClass.status, 404);
+    assert.equal(notInClass.body.code, 'student_not_found');
+    const tooLong = await notice('prof', ANA, '&de=2025-01-01&ate=2026-03-02');
+    assert.equal(tooLong.status, 400);
+    assert.equal(tooLong.body.field, 'ate');
+    const reversed = await notice('prof', ANA, '&de=2026-03-05&ate=2026-03-01');
+    assert.equal(reversed.status, 400);
+    assert.equal(reversed.body.field, 'de');
+    const badDate = await notice('prof', ANA, '&de=2026-02-30');
+    assert.equal(badDate.status, 400);
+    const badReason = await notice('prof', ANA, '&motivo=cobranca');
+    assert.equal(badReason.status, 400);
+    assert.equal(badReason.body.field, 'motivo');
+    const classOut = await as('prof2', request(app).get(`/api/admin/guardian-notices/class?${Q}`));
+    assert.equal(classOut.status, 403);
+    // Coordenação (só consulta) lê.
+    const coord = await notice('coord', ANA, '&de=2026-03-02');
+    assert.equal(coord.status, 200);
+});
+
+test('[UC-RESPONSAVEL-001] o texto da turma não leva e-mail nem matrícula de nenhum aluno; links só com a configuração ligada', async () => {
+    const res = await as('prof', request(app).get(`/api/admin/guardian-notices/class?${Q}&de=2026-03-02&ate=2026-03-02&somente=todos&maiores=1`));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.avisos.map(item => item.aluno.email), [ANA, BRUNO, CAIO]);
+    res.body.avisos.forEach(item => {
+        [ANA, BRUNO, CAIO, DAVI, 'M-001', 'M-002', 'M-003', 'M-004', 'maria@familia.local'].forEach(secret => {
+            assert.equal(item.texto.includes(secret), false, `${item.aluno.email}: ${secret}`);
+        });
+    });
+    const ana = res.body.avisos[0];
+    assert.equal(ana.linksExternos, true, 'ligado por padrão (P-C1)');
+    assert.ok(ana.links.whatsapp.startsWith('https://wa.me/5511988881100?text='));
+    assert.equal(decodeURIComponent(ana.links.whatsapp.split('?text=')[1]), ana.texto);
+    assert.ok(ana.links.email.startsWith('mailto:maria@familia.local?subject='));
+    assert.equal(ana.links.telefone, 'tel:+5511988881100');
+    const caio = res.body.avisos[2];
+    assert.deepEqual(caio.links, {}, 'sem contato, sem link');
+    assert.ok(caio.avisos.includes('sem_contato'));
+    assert.ok(caio.avisos.includes('sem_data_nascimento'));
+    assert.equal(res.body.resumo.semContato, 1);
+
+    const off = await as('admin', request(app).post('/api/admin/settings')).send({ comunicacao: { linksExternos: false } });
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.equal(off.body.settings.comunicacao.linksExternos, false);
+    assert.deepEqual(audits('settings_updated').at(-1).details.changes, [{ key: 'comunicacao.linksExternos', before: true, after: false }]);
+    const again = await notice('prof', ANA, '&de=2026-03-02');
+    assert.equal(again.body.aviso.linksExternos, false);
+    assert.deepEqual(again.body.aviso.links, {});
+    const invalid = await as('admin', request(app).post('/api/admin/settings')).send({ comunicacao: { linksExternos: 'sim' } });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.field, 'comunicacao.linksExternos');
+    // Salvar o resto das configurações não mexe no bloco.
+    await as('admin', request(app).post('/api/admin/settings')).send({ timezone: 'America/Sao_Paulo' });
+    assert.equal(settingsUtil.getSettings().comunicacao.linksExternos, false);
+});
+
+test('[UC-RESPONSAVEL-001] banco antigo sem o bloco comunicacao: links ligados; número do WhatsApp com DDD e com 55', () => {
+    db.memory.config.settings = { timezone: 'America/Sao_Paulo' };
+    assert.deepEqual(settingsUtil.getSettings().comunicacao, { linksExternos: true });
+    db.memory.config.settings = { comunicacao: 'estranho' };
+    assert.deepEqual(settingsUtil.getSettings().comunicacao, { linksExternos: true });
+    assert.equal(notices.whatsappNumber('(11) 98888-1100'), '5511988881100');
+    assert.equal(notices.whatsappNumber('+55 11 3333-4444'), '551133334444');
+    assert.equal(notices.whatsappNumber('98888-1100'), '', 'sem DDD não monta o link');
+});
+
+test('[UC-RESPONSAVEL-001] reunião: data, hora e local no texto; o que falta fica marcado', async () => {
+    const res = await notice('prof', ANA, '&motivo=reuniao&reuniaoData=2026-04-10&reuniaoHora=19:00&reuniaoLocal=Auditório');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.match(res.body.aviso.texto, /no dia 10\/04\/2026 às 19:00, em Auditório\./);
+    assert.equal(res.body.aviso.assunto, 'Reunião de pais e responsáveis - turma 1A');
+    const partial = await notice('prof', ANA, '&motivo=reuniao');
+    assert.match(partial.body.aviso.texto, /no dia \[data\] às \[hora\], em \[local\]\./);
+    const bad = await notice('prof', ANA, '&motivo=reuniao&reuniaoHora=7h');
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.field, 'reuniaoHora');
+});
+
+// ---------------------------------------------------------------------------
+// [UC-RESPONSAVEL-002] maior de idade
+// ---------------------------------------------------------------------------
+
+test('[UC-RESPONSAVEL-002] maior de idade: aviso maior_de_idade; registrar pede a marca do aluno; com a marca grava', async () => {
+    const res = await notice('prof', BRUNO, '&de=2026-03-02');
+    assert.equal(res.status, 200);
+    assert.ok(res.body.aviso.avisos.includes('maior_de_idade'));
+    assert.equal(res.body.aviso.aluno.maiorDeIdade, true);
+
+    const refused = await record({ email: BRUNO, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02' });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.error, 'Marque que o aluno autorizou o contato.');
+    assert.equal(refused.body.field, 'autorizadoPeloAluno');
+    assert.equal(db.memory.guardianContacts.length, 0);
+
+    const ok = await record({ email: BRUNO, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02', autorizadoPeloAluno: true });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal(ok.body.contato.autorizadoPeloAluno, true);
+    // Menor de idade: a marca não é pedida nem gravada.
+    const minor = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', de: '2026-03-02', ate: '2026-03-02', autorizadoPeloAluno: true });
+    assert.equal(minor.status, 201);
+    assert.equal('autorizadoPeloAluno' in db.memory.guardianContacts[1], false);
+});
+
+test('[UC-RESPONSAVEL-002] aviso da turma e lote deixam os maiores de fora por padrão e contam quem ficou de fora', async () => {
+    const res = await as('prof', request(app).get(`/api/admin/guardian-notices/class?${Q}&de=2026-03-02&ate=2026-03-02`));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.avisos.map(item => item.aluno.email), [ANA], 'só quem faltou, sem o maior');
+    assert.equal(res.body.resumo.maioresForaDaLista, 1);
+    assert.equal(res.body.resumo.maiores, 1);
+    const withAdults = await as('prof', request(app).get(`/api/admin/guardian-notices/class?${Q}&de=2026-03-02&ate=2026-03-02&maiores=1`));
+    assert.deepEqual(withAdults.body.avisos.map(item => item.aluno.email), [ANA, BRUNO]);
+
+    const batch = await as('prof', request(app).post('/api/admin/guardian-contacts/batch')).send({
+        courseId: COURSE, studentClass: CLASS, emails: [ANA, BRUNO, DAVI, 'ninguem@resp.local'], motivo: 'reuniao', canal: 'impresso', de: '2026-03-02',
+    });
+    assert.equal(batch.status, 201, JSON.stringify(batch.body));
+    assert.equal(batch.body.registrados, 1);
+    assert.deepEqual(batch.body.ignorados, [
+        { email: BRUNO, motivo: 'maior_de_idade' },
+        { email: DAVI, motivo: 'fora_da_turma' },
+        { email: 'ninguem@resp.local', motivo: 'fora_da_turma' },
+    ]);
+    const authorized = await as('prof', request(app).post('/api/admin/guardian-contacts/batch')).send({
+        courseId: COURSE, studentClass: CLASS, emails: [BRUNO], autorizados: [BRUNO], motivo: 'reuniao', canal: 'pessoalmente',
+    });
+    assert.equal(authorized.status, 201);
+    assert.equal(authorized.body.contatos[0].autorizadoPeloAluno, true);
+    const whatsapp = await as('prof', request(app).post('/api/admin/guardian-contacts/batch')).send({
+        courseId: COURSE, studentClass: CLASS, emails: [ANA], motivo: 'reuniao', canal: 'whatsapp',
+    });
+    assert.equal(whatsapp.status, 400, 'lote só impresso ou pessoalmente');
+});
+
+// ---------------------------------------------------------------------------
+// [UC-RESPONSAVEL-003] registro do contato
+// ---------------------------------------------------------------------------
+
+test('[UC-RESPONSAVEL-003] contato: append, resumo refeito no servidor, auditoria na mesma gravação; aparece no aviso e no histórico', async () => {
+    const res = await record({
+        email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-01', ate: '2026-03-31', observacao: '  Mãe respondeu\nque vai trazer o atestado ',
+        resumo: { faltasNoPeriodo: 99, aulasNoPeriodo: 99 },
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(db.memory.guardianContacts.length, 1);
+    const row = db.memory.guardianContacts[0];
+    assert.match(row.id, notices.CONTACT_ID_PATTERN);
+    assert.deepEqual(Object.keys(row).sort(), ['canal', 'courseId', 'id', 'motivo', 'observacao', 'periodo', 'registradoEm', 'registradoPor', 'responsavel', 'resumo', 'schemaVersion', 'studentClass', 'studentEmail', 'studentId'].sort());
+    assert.deepEqual(row.resumo.faltasNoPeriodo, 2, 'o resumo enviado pelo cliente é ignorado');
+    assert.deepEqual(row.resumo.disciplinasComFalta, ['Redes']);
+    assert.deepEqual(row.responsavel, { nome: 'Maria Souza', parentesco: 'Mãe' });
+    assert.equal(row.observacao, 'Mãe respondeu que vai trazer o atestado');
+    assert.equal(row.studentId, 'alu_00000000000000a1');
+    assert.equal(row.registradoPor, 'prof@resp.local');
+    assert.equal(JSON.stringify(row).includes('98888'), false, 'sem o telefone do responsável');
+    const audit = audits('guardian_contact_recorded');
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].category, 'student');
+    assert.equal(audit[0].studentEmail, ANA);
+    assert.equal(audit[0].details.contactId, row.id);
+    assert.deepEqual(saves.at(-1), ['auditLogs', 'guardianContacts']);
+    assert.equal(res.body.contato.canalTexto, 'WhatsApp');
+    assert.equal(res.body.contato.registradoPorNome, 'Prof. Ana Paula');
+
+    const after = await notice('prof', ANA, '&de=2026-03-02');
+    assert.equal(after.body.aviso.ultimoContatoNoPeriodo.id, row.id);
+    assert.equal(after.body.aviso.ultimosContatos[0].id, row.id);
+
+    const second = await record({ email: ANA, motivo: 'outro', canal: 'pessoalmente', de: '2026-03-05' });
+    assert.equal(second.status, 201);
+    const history = await as('coord', request(app).get(`/api/admin/guardian-contacts?${Q}&email=${ANA}`));
+    assert.equal(history.status, 200);
+    assert.deepEqual(history.body.contatos.map(item => item.motivo), ['faltas', 'outro'], 'do mais antigo ao mais novo');
+    const filtered = await as('prof', request(app).get(`/api/admin/guardian-contacts?${Q}&de=2026-03-05&ate=2026-03-05`));
+    assert.deepEqual(filtered.body.contatos.map(item => item.motivo), ['faltas', 'outro'], 'o período de março cruza o dia 05');
+    const onlyEarly = await as('prof', request(app).get(`/api/admin/guardian-contacts?${Q}&de=2026-04-01&ate=2026-04-02`));
+    assert.deepEqual(onlyEarly.body.contatos, []);
+});
+
+test('[UC-RESPONSAVEL-003] corrige aponta para contato do mesmo aluno; coordenação não grava; campos errados 400', async () => {
+    const bruno = await record({ email: BRUNO, motivo: 'faltas', canal: 'whatsapp', autorizadoPeloAluno: true });
+    const ana = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp' });
+    assert.equal(ana.status, 201);
+    const wrong = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', corrige: bruno.body.contato.id });
+    assert.equal(wrong.status, 400);
+    assert.equal(wrong.body.code, 'contact_not_found');
+    const fix = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', corrige: ana.body.contato.id, observacao: 'Foi por telefone, não WhatsApp.' });
+    assert.equal(fix.status, 201);
+    assert.equal(fix.body.contato.corrige, ana.body.contato.id);
+    assert.equal(db.memory.guardianContacts.find(row => row.id === ana.body.contato.id).canal, 'whatsapp', 'a linha antiga nunca muda');
+
+    const coord = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp' }, 'coord');
+    assert.equal(coord.status, 403);
+    assert.equal(coord.body.code, 'read_only_account');
+    const prof2 = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp' }, 'prof2');
+    assert.equal(prof2.status, 403);
+    const badChannel = await record({ email: ANA, motivo: 'faltas', canal: 'sinal' });
+    assert.equal(badChannel.status, 400);
+    assert.equal(badChannel.body.field, 'canal');
+    const longNote = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', observacao: 'x'.repeat(501) });
+    assert.equal(longNote.status, 400);
+    assert.equal(longNote.body.field, 'observacao');
+    const tooLong = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2024-01-01', ate: '2026-01-01' });
+    assert.equal(tooLong.status, 400);
+    assert.equal(db.memory.guardianContacts.length, 3);
+});
+
+test('[UC-RESPONSAVEL-003] lote com 30 alunos grava 30 linhas e uma entrada guardian_contacts_batch', async () => {
+    const emails = [];
+    for (let i = 0; i < 30; i++) {
+        const email = `lote${String(i).padStart(2, '0')}@resp.local`;
+        emails.push(email);
+        db.memory.students.push({ id: `alu_000000000000l${String(i).padStart(3, '0')}`, name: `Aluno ${i}`, email, birthDate: '2013-02-02', status: 'Ativo', classes: [{ name: CLASS, courseId: COURSE }] });
+    }
+    const res = await as('prof', request(app).post('/api/admin/guardian-contacts/batch')).send({ courseId: COURSE, studentClass: CLASS, emails, motivo: 'reuniao', canal: 'impresso', de: '2026-03-10' });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.registrados, 30);
+    assert.equal(db.memory.guardianContacts.length, 30);
+    assert.equal(new Set(db.memory.guardianContacts.map(row => row.lote)).size, 1);
+    assert.equal(new Set(db.memory.guardianContacts.map(row => row.id)).size, 30);
+    const audit = audits('guardian_contacts_batch');
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].details.quantidade, 30);
+    assert.equal(audit[0].details.lote, res.body.lote);
+    assert.equal(audits('guardian_contact_recorded').length, 0);
+    assert.deepEqual(saves.at(-1), ['auditLogs', 'guardianContacts']);
+    const coord = await as('coord', request(app).post('/api/admin/guardian-contacts/batch')).send({ courseId: COURSE, studentClass: CLASS, emails, motivo: 'reuniao', canal: 'impresso' });
+    assert.equal(coord.status, 403);
+});
+
+// ---------------------------------------------------------------------------
+// [UC-RESPONSAVEL-004] ciclo de vida do aluno
+// ---------------------------------------------------------------------------
+
+test('[UC-RESPONSAVEL-004] troca de e-mail renomeia; Meus dados do aluno e da administração trazem a seção', async () => {
+    await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', observacao: 'Avisado.' });
+    const res = await as('admin', request(app).post('/api/admin/student/update')).send({ originalEmail: ANA, email: 'ana.nova@resp.local', name: 'Ana Souza', studentClass: CLASS, classes: [{ name: CLASS, courseId: COURSE }] });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(db.memory.guardianContacts[0].studentEmail, 'ana.nova@resp.local');
+    tokens['ana.nova@resp.local'] = createStudentSession(db.memory, 'ana.nova@resp.local');
+
+    const mine = await asStudent('ana.nova@resp.local', request(app).get('/api/student/my-data?finalidade=baixar'));
+    assert.equal(mine.status, 200, JSON.stringify(mine.body));
+    assert.equal(mine.body.contatosResponsaveis.length, 1);
+    assert.equal(mine.body.contatosResponsaveis[0].canal, 'WhatsApp');
+    assert.equal(mine.body.contatosResponsaveis[0].observacao, 'Avisado.');
+    assert.equal('registradoPor' in mine.body.contatosResponsaveis[0], false, 'o aluno não vê o e-mail de quem registrou');
+    assert.equal(mine.body.extraSections.find(item => item.key === 'contatosResponsaveis').label, 'Contatos com responsáveis');
+    const admin = await as('admin', request(app).get(`/api/admin/lgpd/students/export?email=${encodeURIComponent('ana.nova@resp.local')}&finalidade=baixar`));
+    assert.equal(admin.status, 200);
+    assert.equal(admin.body.contatosResponsaveis[0].registradoPor, 'prof@resp.local');
+    assert.equal(admin.body.contatosResponsaveis[0].id, db.memory.guardianContacts[0].id);
+});
+
+test('[UC-RESPONSAVEL-004] anonimizar: pseudônimo, responsável vazio, observação limpa; apagar de vez tira as linhas; Cadastros encerrados conta', async () => {
+    await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', observacao: 'Maria Souza disse que Ana Souza (M-001, ana@resp.local) estava doente.' });
+    await record({ email: BRUNO, motivo: 'faltas', canal: 'whatsapp', autorizadoPeloAluno: true });
+    const batch = await as('prof', request(app).post('/api/admin/guardian-contacts/batch')).send({ courseId: COURSE, studentClass: CLASS, emails: [ANA, CAIO], motivo: 'reuniao', canal: 'impresso' });
+    assert.equal(batch.status, 201, JSON.stringify(batch.body));
+    db.memory.students.find(item => item.email === ANA).status = 'Transferido';
+    db.memory.students.find(item => item.email === BRUNO).status = 'Concluído';
+    const closed = await as('admin', request(app).get('/api/admin/students/closed'));
+    assert.equal(closed.status, 200);
+    assert.equal(closed.body.items.find(item => item.email === ANA).counts.guardianContacts, 2);
+    assert.equal(closed.body.countLabels.guardianContacts, 'Contatos com responsáveis');
+
+    const anonymized = await as('admin', request(app).post('/api/admin/students/anonymize')).send({ email: ANA, confirm: 'ANONIMIZAR', reason: 'Pedido da família' });
+    assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));
+    assert.equal(anonymized.body.kept.guardianContacts, 2);
+    const pseudonym = db.memory.students.find(item => item.status === 'Anonimizado').email;
+    // A trilha do contato e a do lote (e-mails em details.alunos) ficam sem o e-mail dela.
+    const trail = JSON.stringify(db.memory.auditLogs.filter(entry => String(entry.action).startsWith('guardian_')));
+    assert.equal(trail.includes(ANA), false);
+    assert.equal(trail.includes(CAIO), true, 'o do Caio fica');
+    const row = db.memory.guardianContacts[0];
+    assert.equal(row.studentEmail, pseudonym);
+    assert.equal(row.studentId, null);
+    assert.deepEqual(row.responsavel, { nome: '', parentesco: '' });
+    ['Maria', 'Souza', 'M-001', ANA].forEach(secret => assert.equal(row.observacao.includes(secret), false, secret));
+    assert.equal(row.resumo.faltasNoPeriodo >= 0, true, 'os números ficam');
+    // Aluno anonimizado: nem aviso nem contato novo.
+    const after = await record({ email: pseudonym, motivo: 'faltas', canal: 'whatsapp' }, 'admin');
+    assert.ok([404, 409].includes(after.status), String(after.status));
+
+    const purged = await as('admin', request(app).post('/api/admin/students/purge')).send({ email: BRUNO, confirm: 'APAGAR', reason: 'Pedido da família' });
+    assert.equal(purged.status, 200, JSON.stringify(purged.body));
+    assert.equal(purged.body.removed.guardianContacts, 1);
+    assert.equal(JSON.stringify(db.memory.guardianContacts).includes(BRUNO), false);
+    assert.equal(db.memory.guardianContacts.length, 3, 'os dois da Ana (pseudônimo) e o do Caio');
+});
+
+test('[UC-RESPONSAVEL-004] mesclar e religar o id; backup de antes mantém os contatos (missing keep); linha antiga lida com padrões', () => {
+    const memory = {
+        classes: [{ name: CLASS, courseId: COURSE }],
+        students: [
+            { id: 'alu_000000000000fica', email: ANA, name: 'Ana', status: 'Ativo', classes: [{ name: CLASS, courseId: COURSE }] },
+            { id: 'alu_0000000000000sai', email: 'ana.dup@resp.local', name: 'Ana dup', status: 'Ativo', classes: [{ name: CLASS, courseId: COURSE }] },
+        ],
+        guardianContacts: [
+            { id: 'gc_1_aaaaaa', studentEmail: 'ana.dup@resp.local', studentId: 'alu_0000000000000sai', courseId: COURSE, studentClass: CLASS, motivo: 'faltas', canal: 'whatsapp', registradoEm: 1 },
+            { id: 'gc_2_bbbbbb', studentEmail: ANA, studentId: null, courseId: COURSE, studentClass: CLASS, motivo: 'faltas', canal: 'telefone', registradoEm: 2 },
+        ],
+    };
+    const fica = studentData.studentDataContext(memory, ANA);
+    const sai = studentData.studentDataContext(memory, 'ana.dup@resp.local');
+    studentData.mergeStudentData(memory, fica, sai);
+    assert.deepEqual(memory.guardianContacts.map(row => [row.studentEmail, row.studentId]), [[ANA, 'alu_000000000000fica'], [ANA, null]]);
+    assert.equal(studentData.relinkStudentData(memory, { [ANA]: 'alu_000000000000fica' }), true);
+    assert.equal(memory.guardianContacts[1].studentId, 'alu_000000000000fica');
+
+    const entry = db.COLLECTION_TABLES.find(item => item.collection === 'guardianContacts');
+    assert.ok(entry, 'a coleção guardianContacts está no registro');
+    assert.equal(missingCollectionOutcome(entry), 'keep');
+    const old = { id: 'gc_3_cccccc', studentEmail: 'X@Y.local', motivo: 'cobranca' };
+    const before = JSON.stringify(old);
+    const read = notices.readContact(old);
+    assert.equal(read.motivo, 'outro');
+    assert.equal(read.canal, 'outro');
+    assert.equal(read.studentEmail, 'x@y.local');
+    assert.deepEqual(read.resumo, { faltasNoPeriodo: 0, aulasNoPeriodo: 0, frequenciaPct: null, disciplinasComFalta: [] });
+    assert.equal(JSON.stringify(old), before, 'leitura sem reescrever');
+});

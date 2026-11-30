@@ -147,7 +147,8 @@ test('[UC-FUNDACAO-003] anonimizar: o handler recebe o aluno com os e-mails dele
     // antes, pelo middlewares.js). C13 (P5-S7a): o de Conversas com professores
     // (conversations) também, carregado junto pelo middlewares.js. B10 (P2-S9): o do
     // Histórico de matrículas (historicoMatriculas) também (HANDLER_MODULES de studentDataHandlers.js).
-    assert.deepEqual(Object.keys(response.body.kept), ['submissions', 'attendance', 'certificates', 'classGroups', 'conversations', 'assignmentSubmissions', 'historicoMatriculas', 'entregasTeste']);
+    // B19 (P5-S8): Contatos com responsáveis (guardianContacts) também.
+    assert.deepEqual(Object.keys(response.body.kept), ['submissions', 'attendance', 'certificates', 'classGroups', 'conversations', 'assignmentSubmissions', 'historicoMatriculas', 'guardianContacts', 'entregasTeste']);
     assert.equal(calls.length, 1);
     const [, aluno, pseudonimo] = calls[0];
     assert.equal(aluno.email, BIA);
@@ -182,8 +183,8 @@ test('[UC-FUNDACAO-003] Cadastros encerrados e Meus dados trazem a coleção nov
     // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado;
     // B10 (P2-S9): o do Histórico de matrículas (historicoMatriculas) também.
     assert.deepEqual(rows.map(row => [row.email, row.counts]), [
-        [BIA, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0, entregasTeste: 1 }],
-        [CAIO, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0, entregasTeste: 1 }],
+        [BIA, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, guardianContacts: 0, historicoMatriculas: 0, entregasTeste: 1 }],
+        [CAIO, { submissions: 0, attendance: 0, certificates: 0, assignmentSubmissions: 0, classGroups: 0, conversations: 0, guardianContacts: 0, historicoMatriculas: 0, entregasTeste: 1 }],
     ]);
     const route = await request(app).get('/api/admin/students/closed').set(adminHeaders());
     assert.equal(route.body.items[0].counts.entregasTeste, 1);
@@ -216,13 +217,13 @@ test('[UC-FUNDACAO-003] Meus dados leva o nome e as colunas da seção nova (ext
     const route = await request(app).get('/api/admin/students/closed').set(adminHeaders());
     // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado;
     // B10 (P2-S9): o do Histórico de matrículas (historicoMatriculas) também.
-    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas', entregasTeste: 'Entregas de teste' });
+    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', guardianContacts: 'Contatos com responsáveis', historicoMatriculas: 'Histórico de matrículas', entregasTeste: 'Entregas de teste' });
     // Sem o handler de teste, a seção dele some. O de Trabalhos entregues segue: sem tarefas
     // na base, não gera seção em Meus dados, mas a contagem dele tem nome em Cadastros encerrados.
     while (cleanups.length) cleanups.pop()();
     assert.ok(!('extraSections' in buildStudentDataExport(db.memory, ANA, { audience: 'aluno', now: NOW })));
     const plain = await request(app).get('/api/admin/students/closed').set(adminHeaders());
-    assert.deepEqual(plain.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas' });
+    assert.deepEqual(plain.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', guardianContacts: 'Contatos com responsáveis', historicoMatriculas: 'Histórico de matrículas' });
 });
 
 test('[UC-FUNDACAO-003] contagem com replaceCore substitui a de hoje igual em Cadastros encerrados, no anonimizar e no apagar', async () => {
@@ -236,13 +237,13 @@ test('[UC-FUNDACAO-003] contagem com replaceCore substitui a de hoje igual em Ca
     }));
     const rows = closedStudentRows(db.memory, { sinceOf: student => student.statusChangedAt || null });
     assert.deepEqual(rows.map(row => [row.email, row.counts]), [
-        [BIA, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0 }],
-        [CAIO, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0, historicoMatriculas: 0 }],
+        [BIA, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0, guardianContacts: 0, historicoMatriculas: 0 }],
+        [CAIO, { submissions: 0, attendance: 0, certificates: 1, assignmentSubmissions: 0, classGroups: 0, conversations: 0, guardianContacts: 0, historicoMatriculas: 0 }],
     ]);
     const route = await request(app).get('/api/admin/students/closed').set(adminHeaders());
     // C10 (P1-h): o handler de Trabalhos entregues (assignmentSubmissions) agora fica sempre registrado;
     // B10 (P2-S9): o do Histórico de matrículas (historicoMatriculas) também.
-    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', historicoMatriculas: 'Histórico de matrículas' }, 'a contagem de hoje (certificados) já tem nome na tela');
+    assert.deepEqual(route.body.countLabels, { assignmentSubmissions: 'Trabalhos entregues', classGroups: 'Grupos de alunos', conversations: 'Conversas com professores', guardianContacts: 'Contatos com responsáveis', historicoMatriculas: 'Histórico de matrículas' }, 'a contagem de hoje (certificados) já tem nome na tela');
     const anonymized = await request(app).post('/api/admin/students/anonymize').set(adminHeaders())
         .send({ email: BIA, confirm: 'ANONIMIZAR', reason: 'Pedido da família' });
     assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));

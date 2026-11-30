@@ -816,3 +816,31 @@ test('[UC-MENSAGEM-002] mensagens: encerrar, reabrir e a leitura pela administra
     assert.equal(opened.details.conversationId, id);
     assert.equal((await admin(request(app).get(`/api/admin/conversations/${id}/messages`))).status, 200);
 });
+
+// Aviso ao responsável (fase 3, B19 / P5-S8, FUN-11): registrar o contato e o comunicado
+// em lote ficam na trilha do aluno (categoria 'student'); montar o aviso (GET) não.
+test('[UC-RESPONSAVEL-003] responsável: contato registrado e comunicado em lote ficam na trilha; o aviso não', async () => {
+    db.memory.guardianContacts = [];
+    const before = db.memory.auditLogs.length;
+    const viewed = await professor(request(app).get(`/api/admin/guardian-notices/student?courseId=${COURSE}&studentClass=1DES&email=ana@cobertura.local`));
+    assert.equal(viewed.status, 200, JSON.stringify(viewed.body));
+    assert.equal(db.memory.auditLogs.length, before, 'ver o aviso não entra na trilha');
+    const recorded = await professor(request(app).post('/api/admin/guardian-contacts')).send({ courseId: COURSE, studentClass: '1DES', email: 'ana@cobertura.local', motivo: 'faltas', canal: 'telefone' });
+    assert.equal(recorded.status, 201, JSON.stringify(recorded.body));
+    const entry = last('guardian_contact_recorded');
+    assert.equal(entry.category, 'student');
+    assert.equal(entry.studentEmail, 'ana@cobertura.local');
+    assert.equal(entry.courseId, COURSE);
+    assert.equal(entry.studentClass, '1DES');
+    assert.equal(entry.actor, 'prof@cobertura.local');
+    assert.equal(entry.details.contactId, recorded.body.contato.id);
+    assert.equal(entry.details.canal, 'telefone');
+    const batch = await professor(request(app).post('/api/admin/guardian-contacts/batch')).send({ courseId: COURSE, studentClass: '1DES', emails: ['ana@cobertura.local'], motivo: 'reuniao', canal: 'impresso' });
+    assert.equal(batch.status, 201, JSON.stringify(batch.body));
+    const lote = last('guardian_contacts_batch');
+    assert.equal(lote.category, 'student');
+    assert.equal(lote.courseId, COURSE);
+    assert.equal(lote.studentClass, '1DES');
+    assert.equal(lote.details.lote, batch.body.lote);
+    assert.equal(lote.details.quantidade, 1);
+});

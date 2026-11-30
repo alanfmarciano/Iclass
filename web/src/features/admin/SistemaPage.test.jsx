@@ -501,3 +501,40 @@ describe('Sistema · restaurar backup (prévia com token, H4a)', () => {
     expect(screen.getByRole('listitem')).toHaveTextContent('Backup de versão anterior: as aplicações de prova foram refeitas a partir das turmas do backup (1 aplicação atual descartada, 2 refeitas).')
   })
 })
+
+describe('SistemaPage · comunicação com o responsável (B19)', () => {
+  const SETTINGS = {
+    timezone: 'America/Sao_Paulo',
+    session: { idleMinutes: 60, absoluteHours: 8 },
+    upload: { maxSizeMb: 50, allowedTypes: ['pdf'] },
+    attendance: { autoOnLogin: true, windowStart: '', windowEnd: '' },
+    trash: { retentionDays: 0 },
+    maintenance: { enabled: false, message: 'x' },
+    retention: { proctoringDays: 0 },
+    entregas: { maxMbPorArquivo: 20, maxMbPorEnvio: 50, discoLivreMinimoMb: 2048 },
+    comunicacao: { linksExternos: false },
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.workspace = INSTITUTION
+    mocks.apiData['/api/admin/settings'] = SETTINGS
+    mocks.get.mockResolvedValue({})
+    mocks.post.mockResolvedValue({ success: true, settings: SETTINGS })
+  })
+  afterEach(() => {
+    cleanup()
+    delete mocks.apiData['/api/admin/settings']
+  })
+
+  it('[UC-RESPONSAVEL-001] o cartão aparece para quem gerencia o sistema; "Salvar configurações" não leva o bloco da comunicação', async () => {
+    const user = userEvent.setup()
+    render(<MemoryRouter><SistemaPage /></MemoryRouter>)
+    expect(await screen.findByText('Comunicação com o responsável')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: /Mostrar Abrir no WhatsApp e no e-mail/ }).getAttribute('aria-checked')).toBe('false')
+    await user.click(screen.getByRole('button', { name: 'Salvar configurações' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/settings', expect.any(Object)))
+    const body = mocks.post.mock.calls.find(([url]) => url === '/api/admin/settings')[1]
+    expect('comunicacao' in body).toBe(false)
+    expect('retention' in body).toBe(false)
+  })
+})

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChamadaPage from './ChamadaPage'
@@ -506,5 +506,41 @@ describe('Diário de classe do mês (B12, FUN-09)', () => {
     } finally {
       open.mockRestore()
     }
+  })
+})
+
+describe('Avisar o responsável depois de concluir (B19, FUN-11)', () => {
+  it('[UC-RESPONSAVEL-001] concluir a chamada com 2 faltas mostra a faixa "Neste dia faltaram 2 alunos" e abre a lista', async () => {
+    let concluded = false
+    const faltou = (email) => aluno(email, { aulas: aulas.map((a) => ({ ...a, status: 'falta', hora: '' })) })
+    const rows = () => [faltou('ana@x.local'), faltou('bruno@x.local'), aluno('caio@x.local')].map((row) => ({ ...row, salvo: concluded, concluida: concluded, origin: concluded ? 'chamada' : '' }))
+    const avisos = [
+      { aluno: { email: 'ana@x.local', nomeExibido: 'ana', maiorDeIdade: false }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: 'Mãe da Ana', temContato: true }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }, { ordem: 2 }] }], texto: 'Olá.', links: {}, avisos: [], periodo: { de: '2026-10-19', ate: '2026-10-19' } },
+      { aluno: { email: 'bruno@x.local', nomeExibido: 'bruno', maiorDeIdade: false }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: '', temContato: false }, faltas: [{ data: '2026-10-19', aulas: [{ ordem: 1 }, { ordem: 2 }] }], texto: 'Olá.', links: {}, avisos: ['sem_contato'], periodo: { de: '2026-10-19', ate: '2026-10-19' } },
+    ]
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return rosterWith(rows())
+      if (url.startsWith('/api/admin/guardian-notices/class')) return { success: true, avisos }
+      return {}
+    })
+    mocks.post.mockImplementation(async (url) => { if (url === '/api/admin/attendance/bulk') concluded = true; return { success: true, saved: 3 } })
+    render(<ChamadaPage />)
+    await screen.findAllByRole('radiogroup')
+    expect(screen.queryByText(/Neste dia faltaram/)).not.toBeInTheDocument()
+    expect(mocks.get.mock.calls.some(([url]) => url.startsWith('/api/admin/guardian-notices'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Concluir chamada' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Concluir chamada' }))
+    expect(await screen.findByText(/Neste dia faltaram 2 alunos \(2 menores de idade\)\./)).toBeInTheDocument()
+    const url = mocks.get.mock.calls.map(([value]) => value).find((value) => value.startsWith('/api/admin/guardian-notices/class'))
+    const params = new URLSearchParams(url.split('?')[1])
+    expect(params.get('courseId')).toBe('curso1')
+    expect(params.get('studentClass')).toBe('1DES')
+    expect(params.get('de')).toBe(params.get('ate'))
+    expect(params.get('somente')).toBe('faltosos')
+    expect(params.get('maiores')).toBe('1')
+    fireEvent.click(screen.getByRole('button', { name: 'Avisar responsáveis' }))
+    expect(await screen.findByText(/Faltou 2 aulas · Mãe da Ana/)).toBeInTheDocument()
+    expect(screen.getByText(/Faltou 2 aulas · sem contato do responsável/)).toBeInTheDocument()
   })
 })

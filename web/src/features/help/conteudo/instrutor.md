@@ -240,7 +240,7 @@ Num feriado ou outro dia sem aula, o bloco só aparece depois de **Fazer a chama
 
 **Exportar CSV.** O botão pede o período (o padrão é o mês da data escolhida) e baixa a planilha só desta turma, deste curso, com uma linha por aula de cada aluno. Ele aparece também em dia sem aula (sábado, feriado).
 
-<!-- P5 (B19) escreve aqui: avisar o responsável. -->
+**Avisar o responsável.** Depois de **Concluir chamada**, se alguém faltou, aparece a faixa "Neste dia faltaram N alunos (M menores de idade)". Toque em **Avisar responsáveis** para ver quem faltou e a mensagem pronta de cada um (veja Responsáveis).
 
 ## Diário de classe {#diario}
 
@@ -303,7 +303,29 @@ No celular, o mês aparece como uma lista dos dias que têm evento.
 
 ## Responsáveis {#responsaveis}
 
-<!-- P5 (B19 e B20) escreve aqui: aviso de faltas, registro do contato e comunicado impresso. -->
+O IClass monta a mensagem para o responsável do aluno, mas **não manda nada sozinho e não usa a internet**: quem manda é você, pelo seu WhatsApp, e-mail, telefone ou por um bilhete impresso.
+
+**Onde fica.** Na **Chamada**, depois de concluir (faixa "Neste dia faltaram..."), e na ficha do aluno, no cartão **Responsável e contato**, botão **Avisar responsável**. Na ficha você escolhe o motivo:
+
+- **Faltas**: as aulas que o aluno faltou no período (a justificada que abona não entra) e a frequência geral, as mesmas do boletim.
+- **Acompanhamento**: a frequência geral e por disciplina e as notas já publicadas, com a média e a situação do boletim. O Professor auxiliar não vê notas, e a mensagem dele vai só com a frequência.
+- **Reunião de pais e responsáveis**: data, hora e local. O que ficar em branco aparece como [data], [hora] ou [local] para você completar.
+
+**Mandar.** Confira e, se quiser, edite o texto. Depois:
+
+- **Copiar** e cole onde quiser. Se o navegador não deixar copiar, o texto aparece selecionado para você copiar com Ctrl+C.
+- **Abrir no WhatsApp** ou **Abrir no e-mail**: abre o aplicativo do seu aparelho já com a mensagem e o contato do cadastro. Esses botões só aparecem quando a escola deixa (em **Sistema**, cartão **Comunicação com o responsável**) e quando o cadastro tem o telefone com DDD ou o e-mail do responsável. **Ligar** abre o telefone.
+- **Imprimir bilhete**: uma folha com o cabeçalho da escola, a mensagem e um canhoto para o responsável assinar e devolver.
+
+**Marcar como avisado.** Depois de mandar, toque em **Marcar como avisado**, escolha como avisou (WhatsApp, telefone, e-mail, bilhete, pessoalmente) e, se quiser, escreva uma observação. O contato fica no **Histórico de contatos** da ficha e a Chamada mostra o aluno como "avisado". O registro não se apaga: se errou, registre outro contato com a observação certa.
+
+**Aluno maior de idade.** A tela avisa "Aluno maior de idade". Fale com o responsável só se o aluno autorizar, e marque **O aluno autorizou o contato com o responsável** ao registrar. Sem data de nascimento no cadastro, o aviso trata o aluno como menor.
+
+**Sem contato do responsável.** Se o cadastro não tem telefone nem e-mail do responsável, a tela avisa: use o bilhete impresso ou atualize o cadastro.
+
+A Coordenação vê os avisos e o histórico, mas não registra contato.
+
+<!-- P5 (B20) escreve aqui: comunicado impresso da turma e "Marcar como entregues". -->
 
 ## Relatórios {#relatorios}
 

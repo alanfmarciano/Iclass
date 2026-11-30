@@ -17,6 +17,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ChamadaDiario } from './ChamadaDiario'
 import { openPrintWindow } from '../../lib/printDocument'
 import { printDiario } from './diarioPrint'
+import { ChamadaGuardianBand } from './GuardianNoticePanel'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -457,6 +458,11 @@ export default function ChamadaPage() {
                     ? 'Sua conta é só de consulta: a chamada aparece como foi salva, sem alterar.'
                     : 'Sua conta é só de consulta. A chamada deste dia ainda não foi salva: as marcações abaixo são o padrão da tela, não um registro.'}
                 </div>
+              )}
+              {/* Chamada concluída com falta (B19 / P5-S8, FUN-11): quantos faltaram e o
+                  atalho para avisar os responsáveis. Some sem falta no dia. */}
+              {loadedKey === viewKey && roster.some((s) => s.concluida) && (
+                <ChamadaGuardianBand courseId={activeCourseId} studentClass={className} date={date} refreshKey={roster} readOnly={readOnly} />
               )}
               {/* Barra de progresso + autosave */}
               <section className="sticky top-2 z-30 bg-surface-glass backdrop-blur border border-border rounded-xl shadow-sm p-3 flex flex-wrap items-center gap-4">

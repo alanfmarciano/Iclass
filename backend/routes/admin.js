@@ -239,6 +239,7 @@ const { createAdminQuestionBankRouter } = require('./adminQuestionBank.js');
 const { createAdminGroupsRouter } = require('./adminGroups.js');
 const { createAdminPreviewRouter } = require('./adminPreview.js');
 const { createAdminMessagesRouter } = require('./adminMessages.js');
+const { createAdminGuardiansRouter } = require('./adminGuardians.js');
 const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminDiaryRouter } = require('./adminDiary.js');
@@ -3958,6 +3959,8 @@ router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestE
 router.use(createAdminGroupsRouter());
 router.use(createAdminPreviewRouter());
 router.use(createAdminMessagesRouter());
+// Aviso ao responsável e registro do contato (fase 3, B19 / P5-S8).
+router.use(createAdminGuardiansRouter());
 
 
 // Upload de comprovante/atestado de justificativa (PDF ou imagem)
