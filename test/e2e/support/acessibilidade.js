@@ -17,7 +17,9 @@
 //   5. roda o axe (regras WCAG 2.0, 2.1 e 2.2 nível A e AA) pelo evaluate do Playwright, e
 //      não por <script> inline: a CSP do IClass (script-src 'self') recusa script inline e a
 //      auditoria precisa rodar com a CSP de verdade ligada;
-//   6. tira a neutralização e volta a altura da janela, para o spec continuar a usar a tela
+//   6. rola por partes as regiões com rolagem lateral (tabelas largas no celular) e mede de
+//      novo o contraste do que estava fora da parte visível (a largura da janela não muda);
+//   7. tira a neutralização e volta a altura da janela, para o spec continuar a usar a tela
 //      como estava.
 //
 // O resultado vem por regra (porRegra) e traz o contraste separado (aprovados, violações,
@@ -44,6 +46,16 @@ const LIMITE_INCOMPLETO_CONTRASTE = 0.25;
 // Nome do tema no teste -> valor de data-theme e de prefers-color-scheme.
 const TEMAS = Object.freeze({ claro: 'light', escuro: 'dark' });
 
+// O que cada linha resolve (o spec do helper tem um caso para cada uma):
+//   background-image e content de ::before/::after: gradiente e grade por cima ou por baixo do
+//     texto deixam o contraste "incompleto" (bgGradient, bgImage, elmPartiallyObscured);
+//   animation e transition: no meio da animação de entrada (opacidade) ou da troca de tema o
+//     axe lê uma cor que não é a final e acusa contraste que não existe;
+//   transform: texto deslocado (translate da entrada) sai do cartão e o axe compara com o
+//     fundo errado;
+//   backdrop-filter: o axe 4.12 não o lê (calcula só com background-color), então não muda a
+//     medida; sai para a tela durante a auditoria (e a captura de uma falha) ser a mesma que o
+//     axe calculou, sem o desfoque do vidro.
 const CSS_NEUTRALIZAR = `
 *, *::before, *::after {
   background-image: none !important;
@@ -194,9 +206,30 @@ async function desligarNeutralizacao(page) {
   }).catch(() => {});
 }
 
-async function rodarAxe(page, { tags, excluir, incluir, regras }) {
+// Tabelas largas no celular rolam de lado dentro de uma região com overflow-x (a tabela de
+// Alunos, o Monitor, Resultados). O que está fora da parte visível dessa região também é
+// "parcialmente encoberto" para o axe (elmPartiallyObscured), e a 375 px isso passa de 25%
+// dos nós de contraste da tela. A janela não pode crescer na largura (mudaria o layout
+// responsivo), então a região é rolada por partes: em cada posição o axe mede de novo, só a
+// regra color-contrast e só nos nós incompletos de dentro da região (cada nó vale pela
+// primeira posição em que o axe consegue medi-lo; o que continua sem medida fica com o
+// motivo que o axe deu já visível), e o resultado se junta ao da tela inteira. O
+// passo é meia largura visível da região, então todo texto com até meia largura cabe
+// inteiro em alguma posição; texto mais largo que isso e região com rolagem lateral dentro
+// de outra continuam como incompletos (e contam para o limite de 25%). No fim a rolagem
+// lateral volta ao ponto em que estava.
+const MAXIMO_POSICOES_ROLAGEM_LATERAL = 40;
+
+async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) {
   if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
-  return page.evaluate(async ({ tags: tagsAxe, excluir: seletoresFora, incluir: seletoresDentro, regras: regrasAxe }) => {
+  return page.evaluate(async ({
+    tags: tagsAxe,
+    excluir: seletoresFora,
+    incluir: seletoresDentro,
+    regras: regrasAxe,
+    rolarLateral: medirRolagemLateral,
+    maximoPosicoes,
+  }) => {
     const contextoAxe = (seletoresFora.length || seletoresDentro.length)
       ? {
         ...(seletoresDentro.length ? { include: seletoresDentro.map(s => [s]) } : {}),
@@ -206,6 +239,8 @@ async function rodarAxe(page, { tags, excluir, incluir, regras }) {
     const resultados = await window.axe.run(contextoAxe, {
       runOnly: { type: 'tag', values: tagsAxe },
       ...(regrasAxe ? { rules: regrasAxe } : {}),
+      // elementRef: o nó traz o elemento, para juntar as medições por rolagem lateral.
+      elementRef: true,
       // Sem resultTypes: com ele o axe corta os aprovados a um nó por regra, e a fração
       // de contraste incompleto precisa da contagem exata dos aprovados.
     });
@@ -216,15 +251,102 @@ async function rodarAxe(page, { tags, excluir, incluir, regras }) {
       nos: item.nodes.length,
       alvos: item.nodes.map(no => no.target.join(' ')),
     });
-    const contrasteAprovado = resultados.passes.find(item => item.id === 'color-contrast');
-    const contrasteViolado = resultados.violations.find(item => item.id === 'color-contrast');
-    const contrasteIncompleto = resultados.incomplete.find(item => item.id === 'color-contrast');
-    const motivosIncompletos = {};
-    for (const no of contrasteIncompleto ? contrasteIncompleto.nodes : []) {
+    const motivoDe = no => {
       const chaves = [...(no.any || []), ...(no.all || []), ...(no.none || [])]
         .map(verificacao => verificacao.data && verificacao.data.messageKey)
         .filter(Boolean);
-      const motivo = chaves[0] || 'semMotivo';
+      return chaves[0] || 'semMotivo';
+    };
+    const regraContraste = lista => lista.find(item => item.id === 'color-contrast');
+
+    // Nós de contraste incompletos dentro de uma região que rola de lado, agrupados pela
+    // região mais próxima.
+    const rolagemLateral = { regioes: 0, posicoes: 0, aprovados: 0, violacoes: 0 };
+    const incompletoInicial = regraContraste(resultados.incomplete);
+    const regioes = new Map();
+    if (medirRolagemLateral && incompletoInicial) {
+      for (const no of incompletoInicial.nodes) {
+        // Todo nó incompleto dentro da região entra: fora da parte visível o axe às vezes
+        // dá outro motivo (shortTextContent) em vez de elmPartiallyObscured.
+        if (!no.element) continue;
+        for (let pai = no.element.parentElement; pai && pai !== document.body && pai !== document.documentElement; pai = pai.parentElement) {
+          if (!/(auto|scroll)/.test(getComputedStyle(pai).overflowX) || pai.scrollWidth <= pai.clientWidth + 1) continue;
+          if (!regioes.has(pai)) regioes.set(pai, []);
+          regioes.get(pai).push(no.element);
+          break;
+        }
+      }
+    }
+    const quadros = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const desfecho = new Map(); // elemento -> { violacao, nó do axe, regra }
+    const outroMotivo = new Map(); // elemento -> nó do axe incompleto por outro motivo
+    for (const [regiao, elementos] of regioes) {
+      const inicio = regiao.scrollLeft;
+      const fim = regiao.scrollWidth - regiao.clientWidth;
+      const passo = Math.max(1, Math.floor(regiao.clientWidth / 2));
+      const posicoes = [];
+      for (let posicao = 0; posicao < fim && posicoes.length < maximoPosicoes - 1; posicao += passo) posicoes.push(posicao);
+      posicoes.push(fim);
+      rolagemLateral.regioes += 1;
+      try {
+        for (const posicao of posicoes) {
+          const pendentes = elementos.filter(elemento => !desfecho.has(elemento));
+          if (!pendentes.length) break;
+          regiao.scrollTo({ left: posicao, behavior: 'instant' });
+          await quadros();
+          rolagemLateral.posicoes += 1;
+          const parcial = await window.axe.run({ include: pendentes }, {
+            runOnly: { type: 'rule', values: ['color-contrast'] },
+            elementRef: true,
+          });
+          for (const [lista, violacao] of [[parcial.violations, true], [parcial.passes, false]]) {
+            const item = regraContraste(lista);
+            for (const no of item ? item.nodes : []) {
+              if (pendentes.includes(no.element)) desfecho.set(no.element, { violacao, no, item });
+            }
+          }
+          // Visível, mas ainda sem medida por outro motivo (texto curto demais, por exemplo):
+          // continua incompleto, agora com o motivo de verdade.
+          const aindaIncompleto = regraContraste(parcial.incomplete);
+          for (const no of aindaIncompleto ? aindaIncompleto.nodes : []) {
+            if (pendentes.includes(no.element) && (motivoDe(no) !== 'elmPartiallyObscured' || !outroMotivo.has(no.element))) outroMotivo.set(no.element, no);
+          }
+        }
+      } finally {
+        regiao.scrollTo({ left: inicio, behavior: 'instant' });
+      }
+    }
+    if (incompletoInicial && outroMotivo.size) {
+      incompletoInicial.nodes = incompletoInicial.nodes.map(no => (
+        !desfecho.has(no.element) && outroMotivo.has(no.element)
+          ? { ...no, any: outroMotivo.get(no.element).any, all: outroMotivo.get(no.element).all, none: outroMotivo.get(no.element).none }
+          : no
+      ));
+    }
+    if (regioes.size) await quadros();
+    if (desfecho.size) {
+      // Tira os nós resolvidos do "incompleto" e põe cada um no aprovado ou na violação.
+      incompletoInicial.nodes = incompletoInicial.nodes.filter(no => !desfecho.has(no.element));
+      if (!incompletoInicial.nodes.length) resultados.incomplete.splice(resultados.incomplete.indexOf(incompletoInicial), 1);
+      for (const [elemento, { violacao, no, item }] of desfecho) {
+        const lista = violacao ? resultados.violations : resultados.passes;
+        let destino = regraContraste(lista);
+        if (!destino) {
+          destino = { ...item, nodes: [] };
+          lista.push(destino);
+        }
+        destino.nodes.push({ ...no, element: elemento });
+        if (violacao) rolagemLateral.violacoes += 1;
+        else rolagemLateral.aprovados += 1;
+      }
+    }
+
+    const contrasteAprovado = regraContraste(resultados.passes);
+    const contrasteViolado = regraContraste(resultados.violations);
+    const contrasteIncompleto = regraContraste(resultados.incomplete);
+    const motivosIncompletos = {};
+    for (const no of contrasteIncompleto ? contrasteIncompleto.nodes : []) {
+      const motivo = motivoDe(no);
       motivosIncompletos[motivo] = (motivosIncompletos[motivo] || 0) + 1;
     }
     return {
@@ -235,10 +357,11 @@ async function rodarAxe(page, { tags, excluir, incluir, regras }) {
         violacoes: contrasteViolado ? contrasteViolado.nodes.length : 0,
         incompletos: contrasteIncompleto ? contrasteIncompleto.nodes.length : 0,
         motivosIncompletos,
+        rolagemLateral,
       },
       versaoAxe: window.axe.version,
     };
-  }, { tags, excluir, incluir, regras });
+  }, { tags, excluir, incluir, regras, rolarLateral, maximoPosicoes: MAXIMO_POSICOES_ROLAGEM_LATERAL });
 }
 
 /**
@@ -249,6 +372,8 @@ async function rodarAxe(page, { tags, excluir, incluir, regras }) {
  * @param {boolean} [opcoes.neutralizar=true] zera fundo e animação durante a auditoria
  * @param {boolean} [opcoes.expandir=true] aumenta a altura da janela durante a auditoria até
  *   caber o conteúdo que rola, para o axe medir o contraste abaixo da dobra
+ * @param {boolean} [opcoes.rolarLateral=true] rola por partes as regiões com rolagem lateral
+ *   (tabelas largas no celular) para o axe medir o contraste do que fica fora da parte visível
  * @param {'claro'|'escuro'} [opcoes.tema] tema a aplicar antes de auditar (fica aplicado depois;
  *   auditarTemas volta ao tema do começo); sem ele, audita no tema em que a tela está
  * @param {string[]} [opcoes.excluir] seletores CSS fora da auditoria
@@ -262,6 +387,7 @@ async function auditarTela(page, contexto, opcoes = {}) {
   const {
     neutralizar = true,
     expandir = true,
+    rolarLateral = true,
     tema,
     excluir = [],
     incluir = [],
@@ -280,7 +406,7 @@ async function auditarTela(page, contexto, opcoes = {}) {
     if (tamanhoOriginal) await expandirAltura(page, tamanhoOriginal);
     if (neutralizar) await ligarNeutralizacao(page);
     else await esperarQuadros(page);
-    const bruto = await rodarAxe(page, { tags, excluir, incluir, regras });
+    const bruto = await rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral });
     const estado = await page.evaluate(() => ({
       url: window.location.pathname + window.location.search,
       tema: document.documentElement.getAttribute('data-theme'),
@@ -350,10 +476,14 @@ function descreverResultado(resultado) {
     ? resultado.violacoes.map(v => `${v.id} (${v.impacto || 'sem impacto'}, ${v.nos} ${v.nos === 1 ? 'nó' : 'nós'}): ${v.alvos.slice(0, 5).join(' | ')}`).join('\n  ')
     : 'nenhuma';
   const percentual = Math.round(contraste.fracaoIncompleta * 1000) / 10;
+  const rolagem = contraste.rolagemLateral;
+  const lateral = rolagem && rolagem.regioes
+    ? `; rolagem lateral: ${rolagem.regioes} ${rolagem.regioes === 1 ? 'região' : 'regiões'} em ${rolagem.posicoes} posições, ${rolagem.aprovados} aprovados e ${rolagem.violacoes} com violação a mais`
+    : '';
   return [
     `${resultado.contexto} — ${resultado.url}, tema ${resultado.tema || 'desconhecido'}${resultado.temaForcado ? ' (forçado)' : ''}, ${resultado.largura} px (altura auditada ${resultado.alturaAuditada} px)${resultado.neutralizado ? '' : ', sem neutralizar o fundo'}`,
     `  violações: ${regras}`,
-    `  contraste: ${contraste.aprovados} aprovados, ${contraste.violacoes} com violação, ${contraste.incompletos} incompletos (${percentual}%) ${JSON.stringify(contraste.motivosIncompletos)}`,
+    `  contraste: ${contraste.aprovados} aprovados, ${contraste.violacoes} com violação, ${contraste.incompletos} incompletos (${percentual}%) ${JSON.stringify(contraste.motivosIncompletos)}${lateral}`,
   ].join('\n');
 }
 
@@ -382,6 +512,9 @@ module.exports = {
   aplicarTema,
   esperarSemViolacoes,
   descreverResultado,
+  // Para o spec do próprio helper conferir a neutralização sem passar pelo axe.
+  ligarNeutralizacao,
+  desligarNeutralizacao,
   TAGS_WCAG,
   TEMAS,
   LIMITE_INCOMPLETO_CONTRASTE,

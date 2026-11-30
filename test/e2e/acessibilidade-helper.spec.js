@@ -8,6 +8,8 @@ const {
     auditarTemas,
     esperarSemViolacoes,
     descreverResultado,
+    ligarNeutralizacao,
+    desligarNeutralizacao,
     LIMITE_INCOMPLETO_CONTRASTE,
 } = require('./support/acessibilidade');
 
@@ -181,4 +183,138 @@ test('[UC-ACESSIBILIDADE-001] auditarTela mede o contraste abaixo da dobra de um
     // A janela e a rolagem voltam como estavam.
     expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
     expect(await page.locator('main').evaluate(main => main.scrollTop)).toBe(150);
+});
+
+// Tela em movimento: o que a neutralização tira além do fundo. Texto escuro que ainda está
+// aparecendo (opacidade animada, como o .app-enter), texto que está escurecendo devagar
+// (transição de cor, como na troca de tema), texto claro deslocado para fora do cartão
+// escuro (transform, como o translate da entrada) e um cartão de vidro (backdrop-filter).
+// Parado, tudo tem contraste bom.
+const TELA_EM_MOVIMENTO = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Tela em movimento</title>
+<style>
+  body { margin: 0; padding: 24px; font: 16px/1.5 sans-serif; color: #111; background: #fff; }
+  .surge { animation: surge 60s linear both; }
+  @keyframes surge { from { opacity: 0.15; } to { opacity: 1; } }
+  #transicao { color: #e0e0e0; transition: color 60s linear; }
+  #transicao.escuro { color: #111; }
+  .cartao-escuro { background: #111; color: #fff; padding: 8px; height: 40px; }
+  #movido { display: inline-block; transform: translateY(80px); }
+  .vidro { background: rgba(17, 17, 17, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; padding: 8px; margin-top: 100px; }
+</style></head>
+<body><main>
+  <h1>Tela em movimento</h1>
+  <p id="animado" class="surge">Texto escuro que ainda está aparecendo.</p>
+  <p id="transicao">Texto que está escurecendo devagar.</p>
+  <div class="cartao-escuro"><span id="movido">Texto claro deslocado para fora do cartão.</span></div>
+  <div class="vidro" id="vidro"><p>Texto claro no vidro escuro.</p></div>
+</main></body></html>`;
+
+async function estiloEmMovimento(page) {
+    return page.evaluate(() => {
+        const estilo = id => getComputedStyle(document.getElementById(id));
+        return {
+            animacao: estilo('animado').animationName,
+            transicao: estilo('transicao').transitionDuration,
+            deslocamento: estilo('movido').transform,
+            // No Chromium o -webkit-backdrop-filter é só outro nome do backdrop-filter.
+            vidro: estilo('vidro').backdropFilter,
+        };
+    });
+}
+
+test('[UC-ACESSIBILIDADE-001] auditarTela neutraliza animação, transição, deslocamento e vidro, que mudam as cores que o axe lê', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(TELA_EM_MOVIMENTO);
+    // A transição começa agora e leva 60 s: durante a auditoria a cor está no meio do caminho.
+    await page.evaluate(() => {
+        const paragrafo = document.getElementById('transicao');
+        void paragrafo.offsetWidth;
+        paragrafo.classList.add('escuro');
+    });
+
+    // Sem neutralizar, o axe lê a cor do meio da animação e da transição e acusa contraste que
+    // não existe; o texto deslocado fica sobre o fundo branco e não tem medida.
+    const cru = await auditarTela(page, 'Tela em movimento sem neutralizar', { neutralizar: false });
+    const contrasteCru = cru.violacoes.find(v => v.id === 'color-contrast');
+    expect(contrasteCru && contrasteCru.alvos, descreverResultado(cru)).toEqual(['#animado', '#transicao']);
+    const incompletoCru = cru.incompletos.find(v => v.id === 'color-contrast');
+    expect(incompletoCru && incompletoCru.alvos, descreverResultado(cru)).toEqual(['#movido']);
+
+    // Com a neutralização (padrão), a tela parada: tudo medido e aprovado.
+    const medido = await auditarTela(page, 'Tela em movimento');
+    expect(medido.violacoes, descreverResultado(medido)).toEqual([]);
+    expect(medido.contraste.incompletos, descreverResultado(medido)).toBe(0);
+    expect(medido.contraste.aprovados, descreverResultado(medido)).toBe(5);
+
+    // Cada propriedade sai durante a auditoria (o backdrop-filter não muda o cálculo do axe
+    // 4.12, que só lê background-color, mas a tela auditada fica sem o desfoque) e volta depois.
+    const parado = { animacao: 'none', transicao: '0s', deslocamento: 'none', vidro: 'none' };
+    await ligarNeutralizacao(page);
+    expect(await estiloEmMovimento(page)).toEqual(parado);
+    await desligarNeutralizacao(page);
+    expect(await estiloEmMovimento(page)).toEqual({
+        animacao: 'surge',
+        transicao: '60s',
+        deslocamento: expect.stringMatching(/^matrix\(/),
+        vidro: 'blur(8px)',
+    });
+});
+
+// Tabela larga no celular: rola de lado dentro de uma região com overflow-x (como a tabela de
+// Alunos, o Monitor e Resultados a 375 px). Só uma célula, na última coluna, fora da parte
+// visível, tem contraste ruim.
+const COLUNAS_TABELA_LARGA = 8;
+const linhaDaTabelaLarga = linha => Array.from({ length: COLUNAS_TABELA_LARGA }, (_, indice) => (
+    linha === 1 && indice === COLUNAS_TABELA_LARGA - 1
+        ? '<td class="fraco" id="fraco-direita">Texto claro demais</td>'
+        : `<td>Linha ${linha}, coluna ${indice + 1}</td>`
+)).join('');
+const TELA_COM_TABELA_LARGA = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Tabela larga</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; }
+  .cartao { background: #fff; border: 1px solid #767676; border-radius: 8px; }
+  .rolagem { overflow-x: auto; }
+  table { border-collapse: collapse; }
+  td { padding: 8px 16px; white-space: nowrap; }
+  .fraco { color: #b8b8b8; }
+</style></head>
+<body><main>
+  <h1>Tabela larga</h1>
+  <div class="cartao"><div class="rolagem" id="rolagem" tabindex="0" role="region" aria-label="Tabela larga">
+    <table><tbody>${[1, 2, 3, 4].map(linha => `<tr>${linhaDaTabelaLarga(linha)}</tr>`).join('')}</tbody></table>
+  </div></div>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela rola por partes a tabela larga do celular e mede o contraste do que fica fora da parte visível', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.setContent(TELA_COM_TABELA_LARGA);
+    const rolagem = page.locator('#rolagem');
+    await rolagem.evaluate(regiao => { regiao.scrollLeft = 40; });
+    expect(await rolagem.evaluate(regiao => regiao.scrollWidth > regiao.clientWidth * 2)).toBe(true);
+
+    // Sem rolar de lado, o que está fora da parte visível fica "parcialmente encoberto": a
+    // célula ruim passa sem violação e o helper acusa o falso verde.
+    const soVisivel = await auditarTela(page, 'Tabela larga, só a parte visível', { rolarLateral: false });
+    expect(soVisivel.porRegra['color-contrast'] || 0).toBe(0);
+    expect(soVisivel.contraste.motivosIncompletos.elmPartiallyObscured || 0, descreverResultado(soVisivel)).toBeGreaterThan(0);
+    expect(soVisivel.contraste.fracaoIncompleta).toBeGreaterThan(LIMITE_INCOMPLETO_CONTRASTE);
+    expect(soVisivel.contraste.rolagemLateral).toEqual({ regioes: 0, posicoes: 0, aprovados: 0, violacoes: 0 });
+    expect(() => esperarSemViolacoes(soVisivel, { ignorar: ['color-contrast'] })).toThrow(/Falso verde/);
+
+    // Rolando por partes (padrão): toda célula medida, a ruim como violação, na mesma largura.
+    const inteira = await auditarTela(page, 'Tabela larga');
+    expect(inteira.largura).toBe(375);
+    expect(inteira.porRegra, descreverResultado(inteira)).toEqual({ 'color-contrast': 1 });
+    expect(inteira.violacoes[0].alvos).toEqual(['#fraco-direita']);
+    expect(inteira.contraste.incompletos, descreverResultado(inteira)).toBe(0);
+    expect(inteira.contraste.aprovados).toBe(soVisivel.contraste.aprovados + soVisivel.contraste.incompletos - 1);
+    expect(inteira.contraste.rolagemLateral).toMatchObject({ regioes: 1, violacoes: 1 });
+    expect(inteira.contraste.rolagemLateral.posicoes).toBeGreaterThan(1);
+    expect(descreverResultado(inteira)).toContain('rolagem lateral: 1 região');
+    expect(() => esperarSemViolacoes(inteira, { ignorar: ['color-contrast'] })).not.toThrow();
+
+    // A rolagem lateral volta ao ponto em que estava.
+    expect(await rolagem.evaluate(regiao => regiao.scrollLeft)).toBe(40);
 });
