@@ -11,11 +11,15 @@ const attendanceUtil = require('./attendance.js');
 const academicCalendar = require('./academicCalendar.js');
 const { buildGradeGroups, scopeSubmissionsToContext } = require('./gradebook.js');
 const { studentSessionByEmail } = require('./authSessions.js');
-const { moduleAccessIndex, studentLastAccessMs } = require('./studentLastAccess.js');
+const { daysWithoutAccess, moduleAccessIndex, studentCountsForAccess } = require('./studentLastAccess.js');
+const schoolTime = require('./schoolTime.js');
 const { collectInstructorQueue } = require('./studentFeeds.js');
 const { applicationParticipant } = require('./examApplications.js');
 
 const DIA_MS = 86400000;
+// "Sem acesso há 14 dias ou mais" do cartão Engajamento (o relatório "Sem acesso há N dias"
+// com N = 14).
+const SEM_ACESSO_DIAS = 14;
 const AULA_PADRAO_MIN = 50; // grade só tem o início; o fim é o início da próxima ou +50min
 const ONLINE_JANELA_MIN = 5;
 const ACTIVE_APP = new Set(['waiting', 'running', 'paused']);
@@ -540,8 +544,9 @@ function securityQueueItems(security) {
 // withGrades === false (conta que não lê nota, como o Professor auxiliar;
 // canReadStudentGrades em adminPermissions.js): a média das provas sai vazia (valores
 // null, base zerada) e a resposta leva gradesHidden: true; frequência, disciplinas e
-// engajamento ficam iguais.
-function computeTrends({ memory, students, course, cls, now, withGrades = true }) {
+// engajamento ficam iguais. timezone: o fuso da escola para os dias sem acesso (padrão:
+// o de Sistema, schoolTime.js).
+function computeTrends({ memory, students, course, cls, now, withGrades = true, timezone = undefined }) {
     const emails = emailSet(students);
     const courseId = course ? String(course.id) : '';
     const inWin = (ts, startDaysAgo, endDaysAgo) =>
@@ -605,12 +610,15 @@ function computeTrends({ memory, students, course, cls, now, withGrades = true }
     const engAnterior = distinctIn(14, 7);
     const engSerie = [];
     for (let i = 5; i >= 0; i--) engSerie.push({ label: sliceLabel(i * 7 + 7), valor: distinctIn(i * 7 + 7, i * 7) });
-    // Último acesso: o mesmo dos relatórios "Sem acesso há N dias" e "Progresso da turma"
-    // (utils/studentLastAccess.js): login, apostila aberta e presença da sessão do portal.
+    // Sem acesso há 14 dias ou mais: a mesma conta do relatório "Sem acesso há N dias" com
+    // N = 14 (utils/studentLastAccess.js): o último acesso (login, apostila aberta e presença
+    // da sessão do portal), os dias de calendário da escola até hoje e só os alunos ativos
+    // (o cadastro desligado ou anonimizado não entra no portal e não conta aqui).
     const accessIndex = moduleAccessIndex(memory, emails);
-    const semAcessoMais14d = students.filter(s => {
-        const ts = studentLastAccessMs(memory, s, { index: accessIndex });
-        return ts == null || now - ts > 14 * DIA_MS;
+    const hoje = schoolTime.schoolDateOf(now, timezone);
+    const semAcessoMais14d = students.filter(studentCountsForAccess).filter(s => {
+        const { days } = daysWithoutAccess(memory, s, { index: accessIndex, hoje, fuso: timezone });
+        return days === null || days >= SEM_ACESSO_DIAS;
     }).length;
 
     // ---- Frequência por disciplina (D5: condicionada à cobertura) ----

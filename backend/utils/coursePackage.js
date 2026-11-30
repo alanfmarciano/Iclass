@@ -209,8 +209,8 @@ function readOverrides(cls) {
 // Troca as chaves de apostila e de avaliação de um curso e das turmas dele por
 // mapKey(chave, 'material' | 'evaluation'), sem mexer nos originais. Devolve cópias:
 // { course (estrutura remapeada), classes (variantes, nomes de unidade, unidades extras,
-// estrutura própria, releasedItems, studentReleasedItems, releaseMeta e releaseSchedule
-// remapeados, courseId novo),
+// estrutura própria, releasedItems, releaseMeta e releaseSchedule remapeados, com todo
+// gabarito bloqueado e sem liberação por aluno, courseId novo),
 // materialKeys e evaluationKeys (Map chave antiga -> nova, na ordem em que apareceram) e
 // mapItemKey (chave de item liberável, com o prefixo Gabarito_) }.
 // A ordem dos passos é a do "Duplicar curso" de antes da extração: o nome de unidade de
@@ -289,29 +289,37 @@ function remapCourseKeys({ course = null, classes = [], newCourseId, mapKey, map
         const clonedItemKey = key => (key.startsWith('Gabarito_')
             ? `Gabarito_${evaluationKey(key.slice('Gabarito_'.length))}`
             : mappedItemKey(key));
+        // A cópia nasce com todo gabarito bloqueado: a prova do curso novo ainda não foi
+        // aplicada, e quem for matriculado na cópia (por exemplo, ao repetir o semestre)
+        // não pode ver o gabarito antes dela. Fica false o gabarito liberado para a turma,
+        // e a agenda e o releaseMeta do gabarito não vêm junto. As apostilas vêm como
+        // estavam na turma de origem.
+        const isAnswerKey = key => String(key).startsWith('Gabarito_');
         cloned.releasedItems = Object.fromEntries(Object.entries(sourceClass.releasedItems || {})
-            .map(([key, value]) => [clonedItemKey(key), value]));
-        // Liberações por aluno e a última mudança do interruptor (releaseMeta) seguem as
-        // mesmas chaves: antes a cópia ficava com as chaves do curso de origem, que não
-        // valiam para nenhum item do curso novo. Só pelas chaves já vistas (a chave que
-        // não é de nenhum item do curso fica como está e não ganha cópia de arquivo).
-        const knownItemKey = key => (key.startsWith('Gabarito_')
-            ? `Gabarito_${evaluationKeys.get(key.slice('Gabarito_'.length)) || key.slice('Gabarito_'.length)}`
-            : mappedItemKey(key));
-        const remapItemMap = map => Object.fromEntries(Object.entries(map)
-            .map(([key, value]) => [knownItemKey(key), deepCopy(value)]));
-        if (isPlainObject(sourceClass.studentReleasedItems)) {
-            cloned.studentReleasedItems = Object.fromEntries(Object.entries(sourceClass.studentReleasedItems)
-                .map(([email, items]) => [email, isPlainObject(items) ? remapItemMap(items) : deepCopy(items)]));
+            .map(([key, value]) => [clonedItemKey(key), isAnswerKey(key) ? false : value]));
+        // Liberação por aluno: a cópia nasce sem alunos (a matrícula é da turma de origem),
+        // então nenhuma vem junto. Antes vinham com as chaves do curso novo e valiam para o
+        // aluno matriculado depois na cópia (inclusive o gabarito).
+        cloned.studentReleasedItems = {};
+        // A última mudança do interruptor (releaseMeta) das apostilas segue as chaves novas
+        // (só pelas chaves já vistas: a que não é de nenhum item do curso fica como está e
+        // não ganha cópia de arquivo).
+        if (isPlainObject(sourceClass.releaseMeta)) {
+            cloned.releaseMeta = Object.fromEntries(Object.entries(sourceClass.releaseMeta)
+                .filter(([key]) => !isAnswerKey(key))
+                .map(([key, value]) => [mappedItemKey(key), deepCopy(value)]));
         }
-        if (isPlainObject(sourceClass.releaseMeta)) cloned.releaseMeta = remapItemMap(sourceClass.releaseMeta);
         // Liberação agendada (P3-S12, D27): as chaves seguem as do curso novo, como
-        // releasedItems. O adiamento era da aplicação do curso de origem e não vem junto.
+        // releasedItems. O adiamento era da aplicação do curso de origem e não vem junto. O
+        // gabarito agendado fica de fora, como o liberado: na cópia ele sairia sozinho na
+        // data marcada, antes de a prova do curso novo ser aplicada.
         if (isPlainObject(sourceClass.releaseSchedule)) {
-            cloned.releaseSchedule = Object.fromEntries(Object.entries(sourceClass.releaseSchedule).map(([key, entry]) => {
-                const { adiadoEm, ...rest } = isPlainObject(entry) ? entry : {};
-                return [clonedItemKey(key), deepCopy(rest)];
-            }));
+            cloned.releaseSchedule = Object.fromEntries(Object.entries(sourceClass.releaseSchedule)
+                .filter(([key]) => !isAnswerKey(key))
+                .map(([key, entry]) => {
+                    const { adiadoEm, ...rest } = isPlainObject(entry) ? entry : {};
+                    return [clonedItemKey(key), deepCopy(rest)];
+                }));
         }
         if (isPlainObject(cloned.avaliacao)) {
             const manualIds = new Map();

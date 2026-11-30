@@ -21,6 +21,7 @@ const { FIRST_WAVE_IDS } = require('../../backend/utils/reportDefinitions.js');
 const { parseTabularFile, XLSX_CONTENT_TYPE } = require('../../backend/utils/tabularFile.js');
 const { ACTION_LABELS, inferAuditCategory } = require('../../backend/utils/audit.js');
 const { computeTrends } = require('../../backend/utils/dashboardAggregates.js');
+const { getReleasedItemsForClass } = require('../../backend/middlewares.js');
 const settingsUtil = require('../../backend/utils/settings.js');
 const { createApp } = require('../../backend/server.js');
 
@@ -529,6 +530,65 @@ test('[UC-RELATORIO-001] último acesso igual ao do Dashboard: apostila aberta e
     assert.equal(trends.engajamento.semAcessoMais14d, course.body.relatorio.linhas.length);
 });
 
+test('[UC-RELATORIO-001] presença depois de religar: a sessão nasce de um login e dura no máximo a Sessão máxima, então o último acesso volta ao login dela (horas, nunca dias), igual no Dashboard', async () => {
+    const { checkStudentSessionToken, createStudentSession, persistedSessionRows, restoreSessions, sessionAbsoluteTtlMs } = require('../../backend/utils/authSessions.js');
+    const now = Date.now();
+    const davi = db.memory.students.find(student => student.email === 'davi@rel.local');
+    const trendsFor = () => computeTrends({
+        memory: db.memory,
+        students: db.memory.students.filter(student => student.classes.some(item => item.courseId === COURSE && item.name === '1B')),
+        course: db.memory.courses.find(item => item.id === COURSE),
+        now: Date.now(),
+    });
+    const report = async () => (await as('admin', `/api/admin/reports/sem-acesso?courseId=${COURSE}&studentClass=1B&dias=14`)).body.relatorio.linhas;
+
+    // O cenário da revisão (login há 20 dias e presença de ontem) não existe: a sessão desse
+    // login venceu na Sessão máxima (8 h no padrão, até 24 h), o pedido seguinte é recusado
+    // (sem renovar a presença) e a retomada depois de religar a descarta.
+    assert.ok(sessionAbsoluteTtlMs() <= 24 * 3600000);
+    const stale = { students: db.memory.students, admins: [], sessions: {}, adminSessions: {} };
+    const staleToken = createStudentSession(stale, 'davi@rel.local', { now: davi.lastLoginAt });
+    assert.equal(checkStudentSessionToken(staleToken, now, { memory: stale }).reason, 'expired');
+    const staleRestored = { students: db.memory.students, admins: [], sessions: {}, adminSessions: {} };
+    assert.equal(restoreSessions(staleRestored, persistedSessionRows(stale), { now, downtimeMs: 60000 }).students, 0);
+
+    // Sessão de verdade: login há 3 horas (grava lastLoginAt) e o portal em uso agora.
+    davi.lastLoginAt = now - 3 * 3600000;
+    const live = { students: db.memory.students, admins: [], sessions: {}, adminSessions: {} };
+    createStudentSession(live, 'davi@rel.local', { now: davi.lastLoginAt });
+    live.sessions['davi@rel.local'].lastSeen = now;
+    db.memory.sessions = live.sessions;
+    assert.deepEqual(await report(), []);
+    assert.equal(trendsFor().engajamento.semAcessoMais14d, 0);
+    const before = (await as('admin', `/api/admin/reports/progresso-turma?courseId=${COURSE}&studentClass=1B`)).body.relatorio.linhas[0].ultimoAcesso;
+
+    // Religar: a sessão volta com lastSeen null e vale o login dela, que fica no máximo a
+    // Sessão máxima antes do uso real: o aluno continua fora de "sem acesso", e relatório e
+    // Dashboard continuam iguais.
+    const restored = { students: db.memory.students, admins: [], sessions: {}, adminSessions: {} };
+    assert.equal(restoreSessions(restored, persistedSessionRows(live), { now, downtimeMs: 60000 }).students, 1);
+    assert.equal(restored.sessions['davi@rel.local'].lastSeen, null);
+    db.memory.sessions = restored.sessions;
+    assert.deepEqual(await report(), []);
+    assert.equal(trendsFor().engajamento.semAcessoMais14d, 0);
+    const after = (await as('admin', `/api/admin/reports/progresso-turma?courseId=${COURSE}&studentClass=1B`)).body.relatorio.linhas[0].ultimoAcesso;
+    const dayMs = value => Date.parse(`${value}T00:00:00Z`);
+    assert.ok(dayMs(before) - dayMs(after) <= 86400000, `${before} -> ${after}: no máximo um dia de calendário`);
+});
+
+test('[UC-RELATORIO-001] "sem acesso" igual no Dashboard e no relatório com todos os alunos da turma: desligado e anonimizado não contam em nenhum dos dois', async () => {
+    // Carla (Inativo, último login há 40 dias) e um anonimizado estão na 1A. Antes o Dashboard
+    // os contava como "sem acesso há +14 dias" e o relatório não.
+    db.memory.students.push({ id: 'alu_0000000000000a0n', name: 'Aluno 0001', email: 'anon@rel.local', status: 'Anonimizado', anonymizedAt: '2026-01-01T00:00:00Z', classes: [{ name: '1A', courseId: COURSE }] });
+    const all = db.memory.students.filter(student => student.classes.some(item => item.courseId === COURSE && item.name === '1A'));
+    const trends = computeTrends({ memory: db.memory, students: all, course: db.memory.courses.find(item => item.id === COURSE), now: Date.now() });
+    const res = await as('admin', `/api/admin/reports/sem-acesso?${base}&dias=14`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.relatorio.linhas.map(row => row.aluno), ['Bruno Lima']);
+    assert.equal(trends.engajamento.semAcessoMais14d, res.body.relatorio.linhas.length);
+    assert.equal(trends.engajamento.total, all.length);
+});
+
 test('[UC-RELATORIO-003] gabarito travado ao preparar uma nova aplicação da prova: content_hidden com o motivo e "Escondido" no relatório', async () => {
     const postAs = (url, body) => request(app).post(url).set('x-admin-session', TOKENS.admin).send(body);
     const turma = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE);
@@ -718,8 +778,12 @@ test('[UC-RELATORIO-003] turma criada depois desta atualização (Nova turma, Du
         ['Lógica', 'Gabarito', 'Liberado', false],
     ]);
 
-    // Duplicar curso: a cópia traz as liberações da turma de origem (1A, de antes desta
-    // atualização), mas na turma nova elas não são "antes do histórico".
+    // Duplicar curso: a cópia traz as liberações da apostila da turma de origem (1A, de antes
+    // desta atualização), mas na turma nova elas não são "antes do histórico". O gabarito
+    // nasce bloqueado (a prova do curso novo não foi aplicada) e a liberação da Ana na 1A
+    // não vem (a cópia nasce sem alunos): matriculada na cópia, ela não vê o gabarito.
+    const origin1A = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE);
+    origin1A.studentReleasedItems = { 'ana@rel.local': { Gabarito_Avaliacao_U3: true, Apostila_U2: true } };
     const cloned = await postAs(`/api/admin/courses/${COURSE}/clone`, { newId: 'INFO2', newName: 'Informática 2' });
     assert.equal(cloned.status, 200, JSON.stringify(cloned.body));
     const copy1A = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === 'INFO2');
@@ -727,12 +791,18 @@ test('[UC-RELATORIO-003] turma criada depois desta atualização (Nova turma, Du
     assert.equal(db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE).releaseBaseline, undefined, 'a origem continua sem a marca');
     const copyReport = await as('admin', '/api/admin/reports/liberacoes?courseId=INFO2&studentClass=1A');
     assert.equal(copyReport.status, 200, JSON.stringify(copyReport.body));
-    assert.deepEqual(copyReport.body.relatorio.linhas.map(row => [row.tipo, row.acao]), [
-        ['Apostila', 'Liberado na turma de origem (curso duplicado)'],
-        ['Gabarito', 'Liberado na turma de origem (curso duplicado)'],
-        ['Apostila', 'Liberado (padrão do curso)'],
-        ['Apostila', 'Liberado (padrão do curso)'],
+    assert.deepEqual(copyReport.body.relatorio.linhas.map(row => [row.tipo, row.acao, row.para]), [
+        ['Apostila', 'Liberado na turma de origem (curso duplicado)', 'Turma'],
+        ['Apostila', 'Liberado (padrão do curso)', 'Turma'],
+        ['Apostila', 'Liberado (padrão do curso)', 'Turma'],
     ]);
+    assert.equal(origin1A.releasedItems.Gabarito_Avaliacao_U1, true, 'a origem continua com o gabarito liberado');
+    assert.equal(copy1A.releasedItems.Gabarito_Avaliacao_U1_INFO2, false);
+    assert.deepEqual(copy1A.studentReleasedItems, {});
+    const anaNaCopia = getReleasedItemsForClass(copy1A, 'ana@rel.local');
+    assert.equal(anaNaCopia.Gabarito_Avaliacao_U1_INFO2, false);
+    assert.equal(anaNaCopia.Gabarito_Avaliacao_U3_INFO2, false);
+    delete origin1A.studentReleasedItems;
     assert.ok(copyReport.body.relatorio.avisos.some(text => /^A turma nasceu em \d{2}\/\d{2}\/\d{4} ao duplicar o curso/.test(text)), JSON.stringify(copyReport.body.relatorio.avisos));
     assert.ok(!copyReport.body.relatorio.avisos.some(text => /antes desta atualização/.test(text)));
 

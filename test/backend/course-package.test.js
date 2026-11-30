@@ -597,9 +597,12 @@ test('remapCourseKeys: o "Duplicar curso" e o pacote usam o mesmo remapeamento',
         name: 'T1', courseId: 'A',
         contentOverrides: { materials: { Apostila_REDES_1: { key: 'Apostila_REDES_1__turma_x' } }, evaluations: {}, unitNames: { Avaliacao_REDES_1: 'Prova da turma' }, extraUnits: [{ moduleId: 'MOD1', unit: { id: '9', apostilaKey: 'Apostila_EXTRA' } }], structure: null },
         releasedItems: { Apostila_REDES_1: true, Gabarito_Avaliacao_REDES_1: true, Outro: false },
-        releaseSchedule: { Gabarito_Avaliacao_REDES_1: { at: 5, adiadoEm: 9 } },
+        releaseSchedule: { Gabarito_Avaliacao_REDES_1: { at: 5, adiadoEm: 9 }, Apostila_REDES_2: { at: 7, adiadoEm: 8, por: 'prof@x.local' } },
         studentReleasedItems: { 'ana@x.local': { Gabarito_Avaliacao_REDES_1: true, Apostila_REDES_2: false, Gabarito_Avaliacao_SUMIU: true } },
-        releaseMeta: { Gabarito_Avaliacao_REDES_1: { by: 'prof@x.local', at: '2026-11-01T10:00:00.000Z', released: true } },
+        releaseMeta: {
+            Gabarito_Avaliacao_REDES_1: { by: 'prof@x.local', at: '2026-11-01T10:00:00.000Z', released: true },
+            Apostila_REDES_1: { by: 'prof@x.local', at: '2026-10-01T10:00:00.000Z', released: true },
+        },
     };
     const snapshot = JSON.stringify({ course, cls });
     const result = coursePackage.remapCourseKeys({ course, classes: [cls], newCourseId: 'B', mapKey: key => `${key}_B` });
@@ -610,13 +613,15 @@ test('remapCourseKeys: o "Duplicar curso" e o pacote usam o mesmo remapeamento',
     assert.deepEqual(copy.contentOverrides.materials, { Apostila_REDES_1_B: { key: 'Apostila_REDES_1__turma_x_B' } });
     assert.deepEqual(copy.contentOverrides.unitNames, { Avaliacao_REDES_1_B: 'Prova da turma' });
     assert.equal(copy.contentOverrides.extraUnits[0].unit.apostilaKey, 'Apostila_EXTRA_B');
-    assert.deepEqual(copy.releasedItems, { Apostila_REDES_1_B: true, Gabarito_Avaliacao_REDES_1_B: true, Outro: false });
-    assert.deepEqual(copy.releaseSchedule, { Gabarito_Avaliacao_REDES_1_B: { at: 5 } });
-    // Liberação por aluno e releaseMeta seguem as chaves novas (antes ficavam com as do curso
-    // de origem); a chave que não é de nenhum item do curso fica como está e não vira
-    // avaliação para copiar.
-    assert.deepEqual(copy.studentReleasedItems, { 'ana@x.local': { Gabarito_Avaliacao_REDES_1_B: true, Apostila_REDES_2_B: false, Gabarito_Avaliacao_SUMIU: true } });
-    assert.deepEqual(copy.releaseMeta, { Gabarito_Avaliacao_REDES_1_B: { by: 'prof@x.local', at: '2026-11-01T10:00:00.000Z', released: true } });
+    // A cópia nasce com o gabarito bloqueado (a prova do curso novo ainda não foi aplicada):
+    // o liberado para a turma fica false e o agendado não vem; a apostila vem como estava.
+    assert.deepEqual(copy.releasedItems, { Apostila_REDES_1_B: true, Gabarito_Avaliacao_REDES_1_B: false, Outro: false });
+    assert.deepEqual(copy.releaseSchedule, { Apostila_REDES_2_B: { at: 7, por: 'prof@x.local' } });
+    // Nenhuma liberação por aluno: a cópia nasce sem alunos (antes a da Ana vinha com as
+    // chaves novas e valia se ela fosse matriculada na cópia, inclusive o gabarito).
+    assert.deepEqual(copy.studentReleasedItems, {});
+    // O releaseMeta da apostila segue a chave nova; o do gabarito não vem.
+    assert.deepEqual(copy.releaseMeta, { Apostila_REDES_1_B: { by: 'prof@x.local', at: '2026-10-01T10:00:00.000Z', released: true } });
     assert.equal(result.evaluationKeys.has('Avaliacao_SUMIU'), false);
     // A variante da turma também é copiada (como no clone antigo), na ordem em que aparece.
     assert.deepEqual([...result.materialKeys.keys()], ['Apostila_REDES_1', 'Apostila_REDES_2', 'Apostila_REDES_1__turma_x', 'Apostila_EXTRA']);

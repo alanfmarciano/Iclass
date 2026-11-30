@@ -183,6 +183,27 @@ test('[UC-DASH-003] trends: janelas móveis de 30 dias e "sem dado" nunca vira z
     assert.equal(t.media.serie.length, 6);
 });
 
+test('[UC-DASH-003] trends: "sem acesso há 14 dias ou mais" conta só alunos ativos e os dias de calendário da escola (o relatório "Sem acesso há N dias" com 14)', () => {
+    const memory = baseMemory();
+    const DIA = 86400000;
+    memory.students.push(
+        // Desligados e anonimizado, sem acesso há muito tempo: não entram no portal e não contam.
+        { email: 'd@t.local', name: 'Aluno D', status: 'Inativo', classes: [{ name: '1DES', courseId: 'TI' }], lastLoginAt: NOW - 40 * DIA },
+        { email: 'e@t.local', name: 'Aluno E', status: 'Transferido', classes: [{ name: '1DES', courseId: 'TI' }] },
+        { email: 'f@t.local', name: 'Aluno F', status: 'Anonimizado', anonymizedAt: '2026-06-01T00:00:00Z', classes: [{ name: '1DES', courseId: 'TI' }] },
+        // Ativo: login em 01/07 às 23:00 (São Paulo), 13 dias e 10 horas antes de agora, mas
+        // 14 dias de calendário: conta, como no relatório com dias=14 (antes, com a conta em
+        // horas, ficava de fora no Dashboard e entrava no relatório).
+        { email: 'g@t.local', name: 'Aluno G', status: 'Ativo', classes: [{ name: '1DES', courseId: 'TI' }], lastLoginAt: Date.parse('2026-07-02T02:00:00Z') },
+        // Ativo: login em 02/07 (13 dias de calendário): não conta.
+        { email: 'h@t.local', name: 'Aluno H', status: 'Ativo', classes: [{ name: '1DES', courseId: 'TI' }], lastLoginAt: Date.parse('2026-07-02T12:00:00Z') },
+    );
+    const t = computeTrends({ memory, students: memory.students, course: memory.courses[0], now: NOW, timezone: 'America/Sao_Paulo' });
+    // c@ (20 dias) e g@ (14 dias de calendário); d@, e@ e f@ ficam de fora.
+    assert.equal(t.engajamento.semAcessoMais14d, 2);
+    assert.equal(t.engajamento.total, memory.students.length, 'o total do cartão continua com todos os alunos do escopo');
+});
+
 test('[UC-DASH-003] trends: a média das provas usa a nota consolidada (várias tentativas contam uma vez)', () => {
     const memory = baseMemory();
     const recente = (dias, minutos = 0) => new Date(NOW - dias * 86400000 - minutos * 60000).toISOString();

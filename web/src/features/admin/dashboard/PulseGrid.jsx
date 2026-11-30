@@ -48,7 +48,7 @@ export function PulseGrid({ trends, gradesHidden = false }) {
       <MetricCard
         label="Engajamento" value={engajamento.atual} unit={`/${engajamento.total}`}
         delta={engajamento.anterior != null ? engajamento.atual - engajamento.anterior : null}
-        base={`acessaram o material nos últimos 7 dias · ${engajamento.semAcessoMais14d} sem acesso há +14 dias`}
+        base={`acessaram o material nos últimos 7 dias · ${engajamento.semAcessoMais14d} sem acesso há 14 dias ou mais`}
         serie={engajamento.serie} tone="primary"
       />
     </div>

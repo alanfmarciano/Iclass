@@ -31,7 +31,7 @@ const { RELEASE_AUDIT_ACTIONS, releasableItems, readReleaseBaseline } = require(
 const { registerReport } = require('./reports.js');
 const schoolTime = require('./schoolTime.js');
 const { buildScopedClassGradebook } = require('./studentReport.js');
-const { moduleAccessIndex, studentLastAccessMs } = require('./studentLastAccess.js');
+const { daysWithoutAccess, moduleAccessIndex, studentLastAccessMs } = require('./studentLastAccess.js');
 const { publicStudentEmail, sheetStudentEmail } = require('./studentIdentity.js');
 const { displayName } = require('./students.js');
 const { compareOrdinal, compareText } = require('./textSearch.js');
@@ -405,9 +405,8 @@ registerReport({
         ctx.turmas.forEach(cls => {
             ctx.alunosDaTurma(cls, { situacao: 'ativos' }).forEach(student => {
                 ativos += 1;
-                const last = lastAccessMs(memory, student, accessIndex);
-                const lastDate = last ? schoolTime.schoolDateOf(last, ctx.fuso) : null;
-                const days = lastDate ? Math.max(0, dayDiff(lastDate, ctx.hoje)) : null;
+                // A mesma conta de dias do Dashboard (utils/studentLastAccess.js).
+                const { lastDate, days } = daysWithoutAccess(memory, student, { index: accessIndex, hoje: ctx.hoje, fuso: ctx.fuso });
                 if (days !== null && days < ctx.dias) return;
                 linhas.push({
                     ...studentCells(cls, student),
@@ -440,14 +439,6 @@ registerReport({
         };
     },
 });
-
-function dayDiff(from, to) {
-    const toDay = value => {
-        const [year, month, day] = value.split('-').map(Number);
-        return Math.round(Date.UTC(year, month - 1, day) / 86400000);
-    };
-    return toDay(to) - toDay(from);
-}
 
 // ------------------------------------------------------------------ liberações
 const RELEASE_ACTION_LABELS = Object.freeze({

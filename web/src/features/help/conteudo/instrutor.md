@@ -348,6 +348,8 @@ A Coordenação vê os avisos e o histórico, mas não registra contato.
 
 **Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma. Com muitas avaliações, o quadro impresso sai em partes (a coluna do aluno se repete em cada uma), para todas as colunas caberem na folha. O aluno anonimizado continua no quadro com as notas que teve, sem e-mail.
 
+**Último acesso** (em **Progresso da turma** e **Sem acesso há N dias**): é a data mais recente entre o login do aluno, a última apostila que ele abriu e o uso do portal com a sessão aberta (prova, tarefa, mensagens). O número "sem acesso há 14 dias ou mais" do cartão Engajamento, no Início, é o mesmo relatório com 14 dias. Só contam os alunos ativos: quem foi desligado ou anonimizado fica de fora. Depois de religar o IClass, o uso do portal antes de desligar passa a contar pelo login daquela sessão (no máximo a **Sessão máxima** de Sistema antes, 8 horas no padrão), até o aluno usar o portal de novo.
+
 **Registros administrativos** (só o administrador): escolha o curso, a turma e o período e toque em **Abrir na Auditoria**. A Auditoria abre com esses filtros, mostrando quem mudou nota, presença, cadastro e configuração.
 
 Baixar ou imprimir fica na **Auditoria** (qual relatório, os filtros e quantas linhas, sem os dados dos alunos). Para baixar ou imprimir, o relatório tem no máximo 5.000 linhas: se passar, filtre por período ou turma. No celular, os filtros ficam em **Filtros**, cada linha vira um cartão (toque em **Ver tudo** para ver todos os dados) e os botões ficam em **Baixar**.

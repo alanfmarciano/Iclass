@@ -8,11 +8,23 @@
 // - a presença da sessão do portal (sessions[email].lastSeen, renovada a cada pedido do
 //   aluno; fica só em memória, então depois de religar o servidor volta a valer só o
 //   resto até o próximo pedido).
-// Com as sessões persistidas da fase 2, o aluno entra uma vez e usa o portal por dias sem
-// fazer login de novo: olhar só o login o punha como "sem acesso" enquanto o Dashboard
-// dizia que ele acessou.
+// A presença só acrescenta horas, nunca dias: toda sessão de aluno nasce de um login
+// (student.js e setupMode.js gravam lastLoginAt na mesma hora) e vale no máximo a
+// "Sessão máxima" de Sistema (8 h por padrão, até 24 h; isSessionExpired), e a retomada
+// depois de religar descarta a sessão vencida. Então, depois de religar, o último acesso
+// de quem só usou o portal (prova, tarefa, mensagens) volta a ser o login daquela
+// sessão, no máximo a Sessão máxima antes do uso real; nada grava a presença no
+// cadastro a cada pedido (seria uma gravação do banco por aluno por pedido).
+//
+// Só contam alunos ativos (studentCountsForAccess): o cadastro desligado (Inativo,
+// Transferido...) ou anonimizado não entra, e não pode entrar no portal. O Dashboard e
+// o relatório "Sem acesso há N dias" usam também a mesma conta de dias
+// (daysWithoutAccess): dias de calendário da escola entre a data do último acesso e
+// hoje, no fuso da escola.
 const { studentSessionByEmail } = require('./authSessions.js');
 const { sessionLastSeen } = require('./studentSessions.js');
+const schoolTime = require('./schoolTime.js');
+const { isAnonymizedStudent, isClosedStudentStatus } = require('./students.js');
 
 function lower(value) {
     return String(value === undefined || value === null ? '' : value).trim().toLowerCase();
@@ -52,4 +64,30 @@ function studentLastAccessMs(memory, student, { index = null } = {}) {
     return last > 0 ? last : null;
 }
 
-module.exports = { moduleAccessIndex, studentLastAccessMs, toMs };
+// O aluno entra na conta de "sem acesso"? Só o cadastro ativo (a mesma regra do filtro
+// "ativos" dos relatórios, utils/reports.js): desligado ou anonimizado fica de fora.
+function studentCountsForAccess(student) {
+    return !!student && !isClosedStudentStatus(student.status) && !isAnonymizedStudent(student);
+}
+
+// Dias de calendário da escola entre duas datas 'AAAA-MM-DD' (to - from).
+function dayDiff(from, to) {
+    const toDay = value => {
+        const [year, month, day] = String(value).split('-').map(Number);
+        return Math.round(Date.UTC(year, month - 1, day) / 86400000);
+    };
+    return toDay(to) - toDay(from);
+}
+
+// { lastDate: 'AAAA-MM-DD' | null, days: número | null } do aluno: a data (no fuso da
+// escola) do último acesso e quantos dias se passaram até hoje; null nos dois se nunca
+// entrou. hoje: 'AAAA-MM-DD' (padrão: hoje no fuso da escola); fuso: o da escola.
+function daysWithoutAccess(memory, student, { index = null, hoje = null, fuso = undefined, now = Date.now() } = {}) {
+    const last = studentLastAccessMs(memory, student, { index });
+    const lastDate = last ? schoolTime.schoolDateOf(last, fuso) : null;
+    if (!lastDate) return { lastDate: null, days: null };
+    const today = hoje || schoolTime.schoolDateOf(now, fuso);
+    return { lastDate, days: Math.max(0, dayDiff(lastDate, today)) };
+}
+
+module.exports = { dayDiff, daysWithoutAccess, moduleAccessIndex, studentCountsForAccess, studentLastAccessMs, toMs };
