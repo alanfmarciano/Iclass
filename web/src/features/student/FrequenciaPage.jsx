@@ -33,6 +33,10 @@ export function remainingText(value) {
   return `Pode faltar mais ${plural(value, 'aula', 'aulas')}`
 }
 
+// Dia marcado só pela presença automática (a hora em que entrou no IClass): conta como no
+// boletim, mas ainda não é a chamada do professor.
+export const AUTOMATIC_NOTE = 'Marcada pela hora em que você entrou no IClass. O professor ainda confere na chamada e pode corrigir.'
+
 function statusText(aula) {
   if (aula.status === 'justificada') return aula.contaComoFalta ? 'justificada (conta como falta)' : 'abonada'
   return 'falta'
@@ -102,6 +106,7 @@ export default function FrequenciaPage() {
                 {data.aulas ? `${plural(data.presencas || 0, 'presença', 'presenças')} e ${plural(data.faltasTotal || 0, 'falta', 'faltas')} em ${plural(data.aulas, 'aula', 'aulas')} lançadas.` : 'Nenhuma aula lançada ainda.'}
                 {data.justificadas ? ` ${plural(data.justificadas, 'falta abonada não conta', 'faltas abonadas não contam')}.` : ''}
               </p>
+              {data.faltasAutomaticas > 0 && <p className="mt-1 text-sm text-muted">{data.faltasAutomaticas === 1 ? '1 falta foi marcada' : `${data.faltasAutomaticas} faltas foram marcadas`} pela hora do seu acesso e ainda {data.faltasAutomaticas === 1 ? 'espera' : 'esperam'} a chamada do professor.</p>}
               {remaining && <p className="mt-1 text-sm font-medium text-text">{remaining} no período letivo.</p>}
               {limite !== null && data.limiteOrigem === 'turma' && <p className="mt-1 text-sm text-muted">O mínimo de {limite}% é o aviso da sua turma. A escola confirma o que vale para aprovação.</p>}
             </CardBody>
@@ -125,8 +130,12 @@ export default function FrequenciaPage() {
                     <li key={dia.date} className="py-3 first:pt-0 last:pb-0">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong className="text-[15px] capitalize text-text">{dayLabel(dia.date)}</strong>
-                        {dia.justificativa && <Badge tone={dia.justificativa.abonado ? 'success' : 'warning'}>{dia.justificativa.tipoRotulo}{dia.justificativa.abonado ? ' · abonada' : ''}</Badge>}
+                        <span className="flex flex-wrap gap-1.5">
+                          {dia.automatica && <Badge tone="info">Pelo seu acesso</Badge>}
+                          {dia.justificativa && <Badge tone={dia.justificativa.abonado ? 'success' : 'warning'}>{dia.justificativa.tipoRotulo}{dia.justificativa.abonado ? ' · abonada' : ''}</Badge>}
+                        </span>
                       </div>
+                      {dia.automatica && <p className="mt-1 text-sm text-muted">{AUTOMATIC_NOTE}</p>}
                       <ul className="mt-1 space-y-0.5 text-sm text-muted">
                         {dia.aulas.map((aula) => <li key={aula.ordem}>{aula.ordem}ª aula · {aula.disciplina}: {statusText(aula)}</li>)}
                       </ul>

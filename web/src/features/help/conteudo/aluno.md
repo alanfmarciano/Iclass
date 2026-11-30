@@ -182,6 +182,8 @@ No **Início**, toque no cartão **Frequência** para abrir a página com as sua
 - cada disciplina com as presenças, as faltas e, quando a escola cadastrou as aulas previstas, quantas faltas você ainda pode ter;
 - os dias com falta do último ano, com a aula e a disciplina. Falta **abonada** (atestado aceito pela escola) não conta; falta justificada sem abono continua contando.
 
+Quando a escola usa a presença automática, entrar no IClass depois do começo de uma aula marca falta nela até o professor fazer a chamada. Esses dias aparecem com **Pelo seu acesso**: o professor ainda confere na chamada e pode corrigir.
+
 Achou uma falta errada? Fale com o professor da disciplina ou com a secretaria: só eles corrigem a chamada.
 
 ## Certificados {#certificados}
@@ -194,7 +196,7 @@ Qualquer pessoa confere o certificado pelo código, na página **Validar certifi
 
 Em **Minha conta** você vê o seu nome, e-mail, matrícula e turma (para corrigir, fale com o professor ou a secretaria) e troca a senha.
 
-- **Telefones**: você mesmo atualiza o seu telefone e o do seu responsável, com DDD, e toca em **Salvar telefones**. A mudança fica registrada no histórico do seu cadastro (aparece em Meus dados). Se você é menor de idade, o telefone do responsável não pode ficar em branco quando é o único contato dele.
+- **Telefones**: você mesmo atualiza o seu telefone e o do seu responsável, com DDD (só números, espaço, parênteses, hífen ou +), e toca em **Salvar telefones**. A mudança fica registrada no histórico do seu cadastro (aparece em Meus dados). Se você é menor de idade, o telefone do responsável não pode ficar em branco quando é o único contato dele.
 - **Imprimir meu boletim**: as notas já publicadas e a frequência da turma aberta, para imprimir ou salvar como PDF. É uma cópia para você acompanhar; o boletim oficial, assinado, é o da secretaria.
 
 ## Meus dados {#meus-dados}

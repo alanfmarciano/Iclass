@@ -397,6 +397,11 @@ function buildStudentAttendance(memory, { email, course = null, cls = null, hoje
         const tipo = just && attendanceUtil.JUST_TIPOS.includes(String(just.tipo)) ? String(just.tipo) : (just ? 'outro' : null);
         faltas.push({
             date,
+            // Falta da presença automática pelo acesso (origem 'login'): a hora do acesso
+            // marcou as aulas que já tinham começado, e a chamada do professor ainda não
+            // veio (quando vem, o registro 'chamada' toma o lugar dele no dedupeByDate). Ela
+            // conta como no boletim, mas a tela diz que o professor ainda confere.
+            automatica: rec.origin === 'login',
             aulas,
             justificativa: just && aulas.some(aula => aula.status === 'justificada')
                 ? { tipo, tipoRotulo: JUSTIFICATION_LABELS[tipo] || JUSTIFICATION_LABELS.outro, abonado: just.abonado === true }
@@ -404,6 +409,18 @@ function buildStudentAttendance(memory, { email, course = null, cls = null, hoje
         });
     });
     faltas.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+
+    // Aulas que contam como falta só pela presença automática do acesso (sem a chamada do
+    // professor), em todo o período: a tela avisa que podem mudar.
+    let faltasAutomaticas = 0;
+    records.forEach(rec => {
+        if (!rec || rec.origin !== 'login' || attendanceUtil.isIgnoredNonSchoolRecord(rec)) return;
+        const just = rec.justificativa && typeof rec.justificativa === 'object' ? rec.justificativa : null;
+        attendanceUtil.recordAulas(rec).forEach(aula => {
+            const status = String((aula && aula.status) || '').toLowerCase();
+            if (status === 'falta' || (status === 'justificada' && attendanceUtil.aulaCountsAsFalta(aula, just))) faltasAutomaticas += 1;
+        });
+    });
 
     const config = attendanceUtil.effectiveAttendanceConfig(cls);
     const limite = allowance.frequenciaMinima !== null && allowance.frequenciaMinima !== undefined ? allowance.frequenciaMinima : config.limiarRiscoPct;
@@ -419,12 +436,15 @@ function buildStudentAttendance(memory, { email, course = null, cls = null, hoje
         presencas: stats.presentes,
         faltasTotal: stats.faltasContam,
         justificadas: totalAbonadas,
+        faltasAutomaticas,
         aulasPrevistas: allowance.aulasPrevistas,
         faltasPermitidasRestantes: allowance.faltasPermitidasRestantes,
         periodoLetivo: allowance.periodoLetivo,
         porDisciplina,
         faltas,
         faltasDesde: desde || null,
+        // Fuso da escola para a data do rodapé do boletim impresso (printDocument, C5 do P4).
+        fuso: settingsUtil.getSettings().timezone || null,
     };
 }
 

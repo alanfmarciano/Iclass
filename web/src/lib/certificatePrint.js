@@ -241,7 +241,8 @@ export function certificatePrintOptions(documentos, { displayName = '', fuso, ge
     escola: { nome: first.certificado?.escola || '', logoUrl: first.modelo?.logoUrl || '' },
     displayName: displayName || first.certificado?.escola || '',
     rodapeEsquerda: '',
-    fuso,
+    // Rodapé no fuso da escola (C5 do P4): o documento do servidor traz settings.timezone.
+    fuso: fuso || first.fuso || undefined,
     geradoEm,
     estilo: certificateCss(orientacao),
     folhas: list.map((documento) => ({

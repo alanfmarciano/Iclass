@@ -29,7 +29,8 @@ function itemNote(item, etapaNome) {
 }
 
 // aluno: { nome, matricula, email (já pronto para mostrar: 'sem e-mail' no aluno sem e-mail) };
-// curso: nome do curso; identidade: { escola, displayName, fuso } (escola de schoolFromBranding).
+// curso: nome do curso; identidade: { escola, displayName, fuso? } (escola de schoolFromBranding;
+// sem fuso, vale o da escola que vem em frequencia.fuso).
 export function boletimAlunoDocument({ resumo, frequencia, aluno = {}, curso = '', identidade = {}, geradoEm } = {}) {
   const summary = resumo || {}
   const attendance = frequencia || {}
@@ -128,6 +129,7 @@ export function boletimAlunoDocument({ resumo, frequencia, aluno = {}, curso = '
       ['Frequência geral', pct(attendance.frequencia)],
       ['Faltas (aulas)', count(attendance.faltasTotal ?? 0)],
       ...(attendance.justificadas ? [['Faltas abonadas (não contam)', count(attendance.justificadas)]] : []),
+      ...(attendance.faltasAutomaticas ? [['Faltas pela hora do acesso (o professor ainda confere na chamada)', count(attendance.faltasAutomaticas)]] : []),
       ...(attendance.aulasPrevistas !== null && attendance.aulasPrevistas !== undefined ? [['Aulas previstas no período', count(attendance.aulasPrevistas)]] : []),
       ...(attendance.limiteOrigem === 'criterios' && attendance.limite !== null && attendance.limite !== undefined ? [['Frequência mínima', `${attendance.limite}%`]] : []),
       ...(attendance.faltasPermitidasRestantes !== null && attendance.faltasPermitidasRestantes !== undefined ? [['Faltas que ainda pode ter', count(attendance.faltasPermitidasRestantes)]] : []),
@@ -161,7 +163,9 @@ export function boletimAlunoDocument({ resumo, frequencia, aluno = {}, curso = '
     subtitulo: [curso, turma ? `Turma ${turma}` : '', periodo?.nome || ''].filter(Boolean).join(' · '),
     escola,
     displayName: identidade.displayName || escola.nome || '',
-    fuso: identidade.fuso,
+    // Rodapé no fuso da escola (C5 do P4): o que a tela passar ou o que o servidor manda
+    // com a frequência (GET /api/student/attendance); nunca o fuso do navegador.
+    fuso: identidade.fuso || attendance.fuso || summary.fuso || undefined,
     geradoEm,
     rodapeEsquerda: [escola.nome, curso].filter(Boolean).join(' · '),
     estilo: trustedHtml('.nota-baixa{color:#cf3943}'),

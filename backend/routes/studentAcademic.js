@@ -29,7 +29,7 @@
 // - POST /api/student/profile (B18 / P4-S13, FUN-17; padrão da pergunta P-B4): o aluno muda
 //   só o telefone dele e o do responsável (phone, guardianPhone); o resto do corpo é
 //   ignorado (nome, e-mail e turma continuam com a escola). Telefone conferido por
-//   isValidPhone; cadastro encerrado ou anonimizado é recusado (403 profile_locked). Cada
+//   isValidPhone (8 a 13 dígitos) e só com dígitos e pontuação de telefone; cadastro encerrado ou anonimizado é recusado (403 profile_locked). Cada
 //   campo que mudou vira uma entrada student_self_updated na auditoria (recordStudentAudit,
 //   ator o aluno), que aparece no histórico de Meus dados. Gravação só de students e
 //   auditLogs. Fora da prévia (grava).
@@ -153,6 +153,13 @@ const PROFILE_SCHEMA = body({
 
 const isPlainObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 
+// O aluno digita só o número: dígitos e a pontuação de telefone (espaço, parênteses, hífen,
+// ponto, barra e o + do código do país). isValidPhone conta só os dígitos (é a regra do
+// painel, que aceita o que já está gravado); aqui o texto livre ('liga pra mim 1234-5678')
+// não entra no cadastro. Vazio continua valendo (apagar o telefone).
+const PHONE_CHARS = /^[0-9\s()+\-./]*$/;
+const isStudentPhone = value => PHONE_CHARS.test(String(value || '')) && isValidPhone(value);
+
 router.post('/api/student/profile', validateStudentSession, PROFILE_SCHEMA, async (req, res) => {
     const student = req.studentAccount;
     if (!student || req.preview) return res.status(403).json({ success: false, code: 'preview_read_only', error: 'Na pré-visualização nada é gravado.' });
@@ -166,10 +173,10 @@ router.post('/api/student/profile', validateStudentSession, PROFILE_SCHEMA, asyn
     if (!Object.keys(wants).length) {
         return res.status(400).json({ success: false, error: 'Informe o telefone ou o telefone do responsável.' });
     }
-    if (wants.phone !== undefined && !isValidPhone(wants.phone)) {
+    if (wants.phone !== undefined && !isStudentPhone(wants.phone)) {
         return res.status(400).json({ success: false, field: 'phone', error: 'Telefone em formato inválido. Use DDD e número, por exemplo (81) 99999-0000.' });
     }
-    if (wants.guardianPhone !== undefined && !isValidPhone(wants.guardianPhone)) {
+    if (wants.guardianPhone !== undefined && !isStudentPhone(wants.guardianPhone)) {
         return res.status(400).json({ success: false, field: 'guardianPhone', error: 'Telefone do responsável em formato inválido. Use DDD e número, por exemplo (81) 99999-0000.' });
     }
     const changes = [];

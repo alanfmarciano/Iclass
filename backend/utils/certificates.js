@@ -125,6 +125,10 @@ function lazySettings() {
     return require('./settings.js');
 }
 
+function schoolTimeZone() {
+    try { return lazySettings().getSettings().timezone || null; } catch (error) { return null; }
+}
+
 function schoolToday() {
     try { return lazySettings().today(); } catch (error) { return new Date().toISOString().slice(0, 10); }
 }
@@ -841,6 +845,9 @@ function certificateDocument(memory, cert, { address = null } = {}) {
         validacao: validation,
         qr,
         qrSvg: qr ? qrSvg(qr.rows) : null,
+        // Fuso da escola (settings.timezone) para a data do rodapé "Gerado por ... em"
+        // (printDocument, C5 do P4): a impressão não usa o fuso do navegador.
+        fuso: schoolTimeZone(),
     };
 }
 

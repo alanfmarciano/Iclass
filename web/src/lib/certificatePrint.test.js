@@ -129,6 +129,13 @@ describe('[UC-CERT-006] certificado impresso: texto, escape, QR e "ou digite" s�
     expect(printCertificates([], win)).toBe(false)
   })
 
+  // Ajuste 1 do B18: o rodapé saía no fuso do navegador (nenhuma tela passava o fuso).
+  it('rodapé no fuso da escola que vem com o documento do servidor', () => {
+    const geradoEm = Date.UTC(2026, 10, 30, 14, 14)
+    expect(certificatesHtml([{ ...documento(), fuso: 'America/Sao_Paulo' }], { displayName: 'IClass', geradoEm })).toContain('Gerado por IClass em 30/11/2026 às 11:14')
+    expect(certificatesHtml([{ ...documento(), fuso: 'America/Manaus' }], { displayName: 'IClass', geradoEm, fuso: 'America/Sao_Paulo' })).toContain('em 30/11/2026 às 11:14')
+  })
+
   it('prévia da Identidade: aluno de exemplo, texto montado, QR de exemplo e avisos', () => {
     const sample = sampleCertificateDocument({ texto: 'Certificamos que {nome}, em {cidade}. {xpto}', escola: 'Escola Modelo', hoje: '2026-11-30' })
     expect(sample.modelo.texto).toBe('Certificamos que Maria Exemplo da Silva, em . {xpto}')

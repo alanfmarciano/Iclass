@@ -74,4 +74,24 @@ describe('[UC-CONTA-004] boletim impresso pelo aluno', () => {
     expect(html).toContain('Nenhuma aula lançada.')
     expect(html).not.toContain('Frequência mínima')
   })
+
+  // Ajuste 1 do B18: o rodapé saía no fuso do navegador (identidade sem fuso).
+  it('rodapé "Gerado por ... em" no fuso da escola que vem com a frequência, não no do navegador', () => {
+    const html = boletimAlunoHtml({
+      resumo: RESUMO,
+      frequencia: { ...FREQUENCIA, fuso: 'America/Sao_Paulo' },
+      aluno: { nome: 'Ana' },
+      identidade: { escola: { nome: 'Escola Azul' }, displayName: 'Escola Azul' },
+      geradoEm: Date.UTC(2026, 10, 30, 14, 14),
+    })
+    expect(html).toContain('Gerado por Escola Azul em 30/11/2026 às 11:14')
+    const outro = boletimAlunoHtml({ resumo: RESUMO, frequencia: { ...FREQUENCIA, fuso: 'America/Manaus' }, aluno: { nome: 'Ana' }, identidade: { displayName: 'X', fuso: 'America/Sao_Paulo' }, geradoEm: Date.UTC(2026, 10, 30, 14, 14) })
+    expect(outro).toContain('em 30/11/2026 às 11:14')
+  })
+
+  it('faltas só pela hora do acesso aparecem à parte, como ainda sem a chamada do professor', () => {
+    const html = boletimAlunoHtml({ resumo: RESUMO, frequencia: { ...FREQUENCIA, faltasAutomaticas: 2 }, aluno: { nome: 'Ana' } })
+    expect(html).toContain('Faltas pela hora do acesso (o professor ainda confere na chamada)')
+    expect(boletimAlunoHtml({ resumo: RESUMO, frequencia: FREQUENCIA, aluno: { nome: 'Ana' } })).not.toContain('hora do acesso')
+  })
 })

@@ -13,7 +13,7 @@ vi.mock('../../hooks/useApi', () => ({
   },
 }))
 
-import FrequenciaPage, { dayLabel, remainingText } from './FrequenciaPage'
+import FrequenciaPage, { AUTOMATIC_NOTE, dayLabel, remainingText } from './FrequenciaPage'
 
 const DATA = {
   frequencia: 72,
@@ -66,6 +66,24 @@ describe('[UC-CONTA-004] Frequência do aluno', () => {
     expect(screen.getByText('1ª aula · Redes: justificada (conta como falta)')).toBeInTheDocument()
     expect(screen.getByText('Atestado · abonada')).toBeInTheDocument()
     expect(screen.getByText('Justificativa do responsável')).toBeInTheDocument()
+  })
+
+  // Ajuste 1 do B18: a falta criada pela hora do acesso aparecia igual à da chamada.
+  it('falta só pela hora do acesso: avisa que o professor ainda confere na chamada', () => {
+    mocks.data = {
+      ...DATA,
+      faltasAutomaticas: 2,
+      faltas: [
+        { date: '2026-03-13', automatica: true, aulas: [{ ordem: 1, disciplinaId: 'LOG', disciplina: 'Lógica', status: 'falta', contaComoFalta: true }, { ordem: 2, disciplinaId: 'RED', disciplina: 'Redes', status: 'falta', contaComoFalta: true }], justificativa: null },
+        ...DATA.faltas.map((dia) => ({ ...dia, automatica: false })),
+      ],
+    }
+    render(<MemoryRouter><FrequenciaPage /></MemoryRouter>)
+    expect(screen.getByText('2 faltas foram marcadas pela hora do seu acesso e ainda esperam a chamada do professor.')).toBeInTheDocument()
+    expect(screen.getAllByText('Pelo seu acesso')).toHaveLength(1)
+    const dia = screen.getByText('1ª aula · Lógica: falta').closest('li').parentElement.closest('li')
+    expect(dia).toHaveTextContent(AUTOMATIC_NOTE)
+    expect(screen.getAllByText(AUTOMATIC_NOTE)).toHaveLength(1)
   })
 
   it('sem critérios, explica que o mínimo é o aviso da turma; sem faltas, diz isso', () => {

@@ -619,6 +619,9 @@ test('[UC-CERT-005] documento: fotografia, modelo guardado, validação pelo end
     assert.equal(res.body.modelo.logoUrl, '/uploads/logo-cert.png');
     assert.equal(res.body.modelo.assinaturaUrl, '/uploads/assinatura.png');
     assert.equal(res.body.modelo.modeloAtualDiferente, false);
+    // B18 ajuste 1: o fuso da escola vai com o documento, para o rodapé "Gerado por ... em"
+    // não sair no fuso do navegador (printDocument, C5 do P4).
+    assert.equal(res.body.fuso, 'America/Sao_Paulo');
     assert.equal(res.body.validacao.codigo, issued.body.certificado.codigo);
     assert.equal(res.body.validacao.texto, 'Confira na rede da escola ou com a secretaria.');
     assert.equal(res.body.validacao.nomeUrl, null, 'iclass.local só com o mDNS ativo');

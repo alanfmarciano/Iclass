@@ -10,6 +10,10 @@
 //   recusado, cadastro encerrado recusado, menor sem telefone do responsável recusado,
 //   auditoria student_self_updated (ator o aluno) na mesma gravação, histórico de Meus
 //   dados, e Minha conta lê os telefones em GET /api/student/account.
+// Ajuste 1: a falta só da presença automática do acesso (origem 'login', sem a chamada do
+//   professor) vem marcada (automatica, faltasAutomaticas) e some quando a chamada chega; a
+//   resposta leva o fuso da escola (rodapé do boletim impresso); telefone com texto livre
+//   ('liga pra mim 12345678') é recusado.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -288,4 +292,51 @@ test('[UC-CONTA-003] telefone recusado: formato, tamanho, vazio, cadastro encerr
     assert.equal(student(DORA).guardianPhone, '(81) 96666-2222');
 
     assert.equal(audits('student_self_updated').length, 1, 'só a troca aceita vai para a auditoria');
+});
+
+test('[UC-CONTA-003] falta só pela hora do acesso: marcada como automática até a chamada do professor, e o fuso da escola vai junto', async () => {
+    // Ana entrou às 10:20 de ontem: o acesso marcou falta nas duas aulas que já tinham começado.
+    db.memory.attendance.push({
+        id: 'l1', studentEmail: ANA, studentClass: '1AUT', courseId: COURSE, date: daysAgo(1), origin: 'login', source: 'login',
+        horaAcesso: '10:20', ip: '10.0.0.9', userAgent: 'Celular', justificativa: null, markedBy: null, timestamp: Date.now(),
+        aulas: [{ ordem: 1, disciplinaId: 'LOG', inicio: '07:30', status: 'falta', hora: '10:20' }, { ordem: 2, disciplinaId: 'RED', inicio: '08:20', status: 'falta', hora: '10:20' }],
+    });
+    const res = await asStudent(ANA, request(app).get(ATT));
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.body.fuso, 'America/Sao_Paulo', 'o fuso da escola, para o rodapé do boletim impresso');
+    assert.equal(res.body.faltasTotal, 6, 'conta como no boletim do painel');
+    assert.equal(res.body.faltasAutomaticas, 2);
+    const [ontem, ...antes] = res.body.faltas;
+    assert.equal(ontem.date, daysAgo(1));
+    assert.equal(ontem.automatica, true, 'o dia diz que foi só pela hora do acesso');
+    antes.forEach(dia => assert.equal(dia.automatica, false, `${dia.date} veio da chamada ou da marcação do professor`));
+    assert.ok(!JSON.stringify(res.body).includes('10.0.0.9'), 'o IP do acesso não vai para o aluno');
+    const report = await asAdmin(request(app).get(`/api/admin/student/report?email=${encodeURIComponent(ANA)}&courseId=${COURSE}&studentClass=1AUT`));
+    assert.equal(report.body.attendance.frequency, res.body.frequencia, 'a mesma frequência do boletim');
+
+    // O professor fez a chamada do dia (Ana estava na 2ª aula): a chamada toma o lugar do acesso.
+    db.memory.attendance.push(call('c1', ANA, daysAgo(1), [{ ordem: 1, disciplinaId: 'LOG', status: 'falta' }, { ordem: 2, disciplinaId: 'RED', status: 'presente' }]));
+    const after = await asStudent(ANA, request(app).get(ATT));
+    assert.equal(after.body.faltasAutomaticas, 0);
+    assert.equal(after.body.faltasTotal, 5);
+    assert.equal(after.body.faltas[0].automatica, false);
+    assert.deepEqual(after.body.faltas[0].aulas.map(a => a.disciplina), ['Lógica']);
+});
+
+test('[UC-CONTA-003] telefone com texto livre é recusado; pontuação de telefone e código do país passam', async () => {
+    for (const value of ['liga pra mim 12345678 <script>', '(81) 99999-0000 ramal 2', 'tel: 81999990000']) {
+        const res = await asStudent(ANA, request(app).post('/api/student/profile')).send({ phone: value });
+        assert.equal(res.status, 400, value);
+        assert.equal(res.body.field, 'phone');
+        const guardian = await asStudent(ANA, request(app).post('/api/student/profile')).send({ guardianPhone: value });
+        assert.equal(guardian.status, 400, value);
+        assert.equal(guardian.body.field, 'guardianPhone');
+    }
+    assert.equal(student(ANA).phone, '(81) 98888-0000');
+    assert.equal(audits('student_self_updated').length, 0);
+    for (const value of ['+55 (81) 99999-0000', '81.3222.1000', '81 99999 0000']) {
+        const res = await asStudent(ANA, request(app).post('/api/student/profile')).send({ phone: value });
+        assert.equal(res.status, 200, `${value}: ${res.text}`);
+        assert.equal(student(ANA).phone, value);
+    }
 });
