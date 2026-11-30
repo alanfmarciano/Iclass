@@ -245,7 +245,7 @@ const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminDiaryRouter } = require('./adminDiary.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
-const { body, either, int, list, num, shape, str } = require('../utils/inputSchema.js');
+const { body, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
@@ -2753,15 +2753,28 @@ const ATT_ORIGIN_LABEL = { chamada: 'Chamada', manual: 'Manual', login: 'Automá
 // linhas daquele curso (registro antigo sem curso continua entrando, como na chamada);
 // sem courseId (tela antiga), a turma precisa ser a única com esse nome, senão 400
 // course_required: antes, a turma homônima de outro curso entrava na planilha. from e to
-// ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas.
+// ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas; data que não
+// existe (2026-11-31) responde 400 com o campo, em vez de exportar o histórico inteiro.
+// Parâmetros conferidos por inputSchema (tipo e tamanho; repetido na URL vira lista e é
+// recusado).
+const ATTENDANCE_EXPORT_QUERY = query({
+    studentClass: str({ max: 100, label: 'turma' }),
+    courseId: str({ max: 100, label: 'curso' }),
+    from: str({ max: 10, label: 'início do período' }),
+    to: str({ max: 10, label: 'fim do período' }),
+});
 router.get('/api/admin/attendance/export', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
-        const className = String(req.query.studentClass || '').trim();
+        const params = ATTENDANCE_EXPORT_QUERY.check(req, res);
+        if (!params) return undefined;
+        const className = params.studentClass || '';
         if (!className) return res.status(400).json({ error: 'Turma é obrigatória.' });
-        const from = isValidIsoDate(req.query.from) ? req.query.from : null;
-        const to = isValidIsoDate(req.query.to) ? req.query.to : null;
+        const from = params.from || null;
+        const to = params.to || null;
+        if (from && !isValidIsoDate(from)) return res.status(400).json({ success: false, error: 'O início do período não é uma data válida. Use uma data real no formato AAAA-MM-DD.', field: 'from' });
+        if (to && !isValidIsoDate(to)) return res.status(400).json({ success: false, error: 'O fim do período não é uma data válida. Use uma data real no formato AAAA-MM-DD.', field: 'to' });
         if (from && to && from > to) return res.status(400).json({ error: 'O início do período é depois do fim.', field: 'from' });
-        let courseId = String(req.query.courseId || '').trim();
+        let courseId = params.courseId || '';
         const sameName = (db.memory.classes || []).filter(c => c && c.name === className);
         if (courseId) {
             if (!sameName.some(c => String(c.courseId || '') === courseId)) return res.status(404).json({ error: 'Turma não encontrada neste curso.', field: 'courseId' });

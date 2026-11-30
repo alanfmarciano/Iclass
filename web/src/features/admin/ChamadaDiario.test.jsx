@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ChamadaDiario } from './ChamadaDiario'
+import { ChamadaDiario, resetChamadaDiarioState } from './ChamadaDiario'
 
 // Conteúdo das aulas na Chamada (fase 3, B11 / P4-S7, FUN-09): um cartão por aula,
 // autosave com a versão lida, conflito de versão (409 diary_changed), só consulta e turma
@@ -28,6 +28,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  resetChamadaDiarioState()
   vi.clearAllMocks()
   vi.useRealTimers()
 })
@@ -155,5 +156,131 @@ describe('Conteúdo das aulas na Chamada', () => {
     const { container } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(3))
     expect(container).toBeEmptyDOMElement()
+  })
+
+  // --- trocar de data ou sair da Chamada com gravação em curso (rodada de ajuste do B11) ---
+  // Antes: a gravação pendente esperava a que estava em curso, mas a tela já tinha trocado
+  // de data, e ela nunca era enviada; o texto se perdia sem aviso.
+  function slowPost() {
+    const calls = []
+    mocks.post.mockImplementation((url, body) => new Promise((resolve, reject) => { calls.push({ body, resolve, reject }) }))
+    return calls
+  }
+
+  it('[UC-DIARIO-001] trocar a data com uma gravação em curso: o texto escrito durante ela vai logo depois, com a versão nova', async () => {
+    const calls = slowPost()
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    vi.useFakeTimers()
+    fireEvent.change(conteudos()[1], { target: { value: 'Primeira parte' } })
+    await act(async () => { vi.advanceTimersByTime(2100) })
+    expect(calls).toHaveLength(1)
+    expect(screen.getByText('Salvando…')).toBeInTheDocument()
+    fireEvent.change(conteudos()[1], { target: { value: 'Primeira parte e segunda parte' } })
+    vi.useRealTimers()
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-11" />)
+    await waitFor(() => expect(mocks.get).toHaveBeenLastCalledWith(expect.stringContaining('date=2026-11-11')))
+    expect(calls).toHaveLength(1)
+    await act(async () => { calls[0].resolve({ success: true, changed: true, diario: diario({ versao: 1 }) }) })
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1].body).toEqual({
+      courseId: 'curso1', studentClass: '1DES', date: '2026-11-10', versao: 1,
+      aulas: [{ ordem: 2, conteudo: 'Primeira parte e segunda parte', atividade: '' }],
+    })
+    await act(async () => { calls[1].resolve({ success: true, changed: true, diario: diario({ versao: 2 }) }) })
+  })
+
+  it('[UC-DIARIO-001] sair da Chamada (o bloco desmonta) e voltar logo: a leitura espera a gravação terminar', async () => {
+    const calls = slowPost()
+    const first = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    vi.useFakeTimers()
+    fireEvent.change(conteudos()[0], { target: { value: 'Parte 1' } })
+    await act(async () => { vi.advanceTimersByTime(2100) })
+    fireEvent.change(conteudos()[0], { target: { value: 'Parte 1 e parte 2' } })
+    vi.useRealTimers()
+    first.unmount()
+    mocks.get.mockClear()
+    const salvo = diario({ versao: 2, aulas: diario().aulas.map((a) => (a.ordem === 1 ? { ...a, conteudo: 'Parte 1 e parte 2' } : a)) })
+    mocks.get.mockImplementation(async () => ({ success: true, diario: salvo, limites }))
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(mocks.get).not.toHaveBeenCalled()
+    await act(async () => { calls[0].resolve({ success: true, changed: true, diario: diario({ versao: 1 }) }) })
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1].body).toEqual(expect.objectContaining({ versao: 1, aulas: [{ ordem: 1, conteudo: 'Parte 1 e parte 2', atividade: '' }] }))
+    expect(mocks.get).not.toHaveBeenCalled()
+    await act(async () => { calls[1].resolve({ success: true, changed: true, diario: salvo }) })
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(conteudos()[0]).toHaveValue('Parte 1 e parte 2'))
+  })
+
+  it('[UC-DIARIO-001] a gravação de quem saiu falhou (rede): o texto volta para os campos com o aviso e "Tentar salvar de novo"', async () => {
+    const calls = slowPost()
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Texto que não pode sumir' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-11" />)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    await act(async () => { calls[0].reject(Object.assign(new Error('Sem conexão com o servidor.'), { status: 0 })) })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await waitFor(() => expect(conteudos()[0]).toHaveValue('Texto que não pode sumir'))
+    expect(screen.getByText(/não foi salvo quando você saiu dele\. Ele voltou para os campos abaixo: confira e salve\./)).toBeInTheDocument()
+    expect(screen.getByText(/Não salvo: Sem conexão com o servidor\./)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar de novo' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1].body).toEqual(expect.objectContaining({ date: '2026-11-10', versao: null, aulas: [{ ordem: 1, conteudo: 'Texto que não pode sumir', atividade: '' }] }))
+    await act(async () => { calls[1].resolve({ success: true, changed: true, diario: diario({ versao: 1 }) }) })
+    expect(await screen.findByText(/Salvo às/)).toBeInTheDocument()
+    expect(screen.queryByText(/não foi salvo quando você saiu dele/)).not.toBeInTheDocument()
+  })
+
+  it('[UC-DIARIO-001] a gravação de quem saiu deu 409 (outra aba): na volta, o texto aparece com a pergunta, com a versão de agora', async () => {
+    const atual = diario({ versao: 3, atualizadoPor: 'admin@x.local', atualizadoEm: Date.UTC(2026, 10, 10, 13, 5), aulas: diario().aulas.map((a) => (a.ordem === 1 ? { ...a, conteudo: 'Texto da outra aba' } : a)) })
+    mocks.post.mockRejectedValueOnce(conflict409(atual)).mockResolvedValueOnce({ success: true, changed: true, diario: { ...atual, versao: 4 } })
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Meu texto' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-11" />)
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    mocks.get.mockImplementation(async (url) => ({ success: true, diario: url.includes('2026-11-10') ? atual : diario({ date: '2026-11-11' }), limites }))
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    expect(await screen.findByText(/foi alterado em outra aba ou por outra pessoa \(admin@x\.local/)).toBeInTheDocument()
+    expect(screen.getByText(/Ele voltou para os campos abaixo: escolha o que fazer com ele\./)).toBeInTheDocument()
+    expect(conteudos()[0]).toHaveValue('Meu texto')
+    fireEvent.click(screen.getByRole('button', { name: 'Gravar o meu texto por cima' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2))
+    expect(mocks.post).toHaveBeenLastCalledWith('/api/admin/attendance/diary', expect.objectContaining({ versao: 3, aulas: [{ ordem: 1, conteudo: 'Meu texto', atividade: '' }] }))
+  })
+
+  it('[UC-DIARIO-001] fechar ou recarregar a aba com texto por salvar: o navegador pergunta e o texto vai com keepalive', async () => {
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: diario({ versao: 1 }) })
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    const quiet = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(quiet)
+    expect(quiet.defaultPrevented).toBe(false)
+    fireEvent.change(conteudos()[0], { target: { value: 'Quase perdido' } })
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ aulas: [{ ordem: 1, conteudo: 'Quase perdido', atividade: '' }] }), { keepalive: true })
+    await waitFor(() => expect(screen.getByText(/Salvo às/)).toBeInTheDocument())
+    const after = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(after)
+    expect(after.defaultPrevented).toBe(false)
+  })
+
+  it('[UC-DIARIO-001] reposição num dia sem aula ("mesmo assim"): a leitura e a gravação dizem mesmoAssim', async () => {
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: diario({ versao: 1 }) })
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" mesmoAssim />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    expect(mocks.get).toHaveBeenCalledWith('/api/admin/attendance/diary?courseId=curso1&studentClass=1DES&date=2026-11-10&mesmoAssim=1')
+    vi.useFakeTimers()
+    fireEvent.change(conteudos()[0], { target: { value: 'Reposição' } })
+    await act(async () => { vi.advanceTimersByTime(2100) })
+    vi.useRealTimers()
+    expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ mesmoAssim: true, aulas: [{ ordem: 1, conteudo: 'Reposição', atividade: '' }] }))
   })
 })

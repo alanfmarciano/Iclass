@@ -1,11 +1,17 @@
 // ---------------------------------------------------------------------------
 // Diário de classe pelo painel (fase 3, B11 / P4-S7, FUN-09; D3 e D4 do P4).
 //
-// GET  /api/admin/attendance/diary?courseId&studentClass&date   o diário do dia: uma aula
-//      por aula da grade da semana (vazia sem conteúdo) e as gravadas fora da grade, com a
-//      versão, quem registrou e quem alterou, a turma encerrada e o dia sem aula.
-// POST /api/admin/attendance/diary  { courseId, studentClass, date, versao, aulas: [{ ordem,
-//      disciplinaId?, conteudo?, atividade?, observacao? }] }  grava (junta) as aulas do dia.
+// GET  /api/admin/attendance/diary?courseId&studentClass&date[&mesmoAssim=1]   o diário do
+//      dia: uma aula por aula da grade do dia (vazia sem conteúdo) e as gravadas fora da
+//      grade, com a versão, quem registrou e quem alterou, a turma encerrada e o dia sem aula.
+// POST /api/admin/attendance/diary  { courseId, studentClass, date, versao, mesmoAssim?,
+//      aulas: [{ ordem, disciplinaId?, conteudo?, atividade?, observacao? }] }  grava
+//      (junta) as aulas do dia.
+//
+// Grade do dia (contrato C8 do P4): academicCalendar.lessonsForDate, vazia em dia não
+// letivo e fora do período letivo; nesses dias, a grade da semana só com mesmoAssim (a
+// chamada feita "mesmo assim", reposição) ou com chamada já lançada na data, como a
+// Chamada. Sem isso, escrever conteúdo no feriado responde 400 no_lesson_day.
 //
 // Regras:
 // - Permissão 'page.students' no guarda (a regra /attendance(/.*) de adminPermissions.js já
@@ -34,7 +40,7 @@ const { recordAudit } = require('../utils/audit.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
 const { assertClassOpen, isValidDate } = require('../utils/academicCalendar.js');
 const diary = require('../utils/classDiary.js');
-const { body, int, list, query, shape, str } = require('../utils/inputSchema.js');
+const { body, bool, int, list, oneOf, query, shape, str } = require('../utils/inputSchema.js');
 
 const { DIARY_LIMITS } = diary;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -46,9 +52,10 @@ const CLASS_FIELDS = {
 };
 
 const SCHEMAS = Object.freeze({
-    day: query(CLASS_FIELDS),
+    day: query({ ...CLASS_FIELDS, mesmoAssim: oneOf(['', '0', '1', 'true', 'false'], { label: 'mesmo assim' }) }),
     save: body({
         ...CLASS_FIELDS,
+        mesmoAssim: bool({ nullable: true, label: 'mesmo assim' }),
         versao: int({ min: 0, nullable: true, label: 'versão do diário' }),
         aulas: list(shape({
             ordem: int({ min: 1, max: DIARY_LIMITS.maxOrdem, required: true, label: 'aula' }),
@@ -89,8 +96,8 @@ function invalidDate(res) {
     return sendFailure(res, { status: 400, error: 'Data inválida. Informe uma data real no formato AAAA-MM-DD.', field: 'date' });
 }
 
-function view(found, date) {
-    return diary.diaryDayView(db.memory, { cls: found.cls, course: found.course, date });
+function view(found, date, mesmoAssim = false) {
+    return diary.diaryDayView(db.memory, { cls: found.cls, course: found.course, date, mesmoAssim });
 }
 
 function createAdminDiaryRouter() {
@@ -103,7 +110,8 @@ function createAdminDiaryRouter() {
         if (!found) return undefined;
         if (!isValidDate(params.date)) return invalidDate(res);
         res.set('Cache-Control', 'no-store');
-        return res.json({ success: true, diario: view(found, params.date), limites: DIARY_LIMITS });
+        const mesmoAssim = params.mesmoAssim === '1' || params.mesmoAssim === 'true';
+        return res.json({ success: true, diario: view(found, params.date, mesmoAssim), limites: DIARY_LIMITS });
     }));
 
     router.post('/api/admin/attendance/diary', SCHEMAS.save, (req, res) => validateAdmin(req, res, async (config, account) => {
@@ -113,6 +121,7 @@ function createAdminDiaryRouter() {
         // Turma encerrada não recebe diário (o GET continua mostrando o que foi gravado).
         if (!assertClassOpen(found.cls, { res })) return undefined;
         const date = req.body.date;
+        const mesmoAssim = req.body.mesmoAssim === true;
         const before = diary.findDiary(db.memory, { courseId: found.cls.courseId, studentClass: found.cls.name, date });
         const snapshot = before ? JSON.parse(JSON.stringify(before)) : null;
         const now = Date.now();
@@ -123,12 +132,13 @@ function createAdminDiaryRouter() {
             date,
             versao: req.body.versao,
             aulas: req.body.aulas,
+            mesmoAssim,
         }, { actor, now });
         if (!result.ok) {
-            if (result.code === 'diary_changed') result.atual = view(found, date);
+            if (result.code === 'diary_changed') result.atual = view(found, date, mesmoAssim);
             return sendFailure(res, result);
         }
-        if (!result.changed) return res.json({ success: true, changed: false, diario: view(found, date) });
+        if (!result.changed) return res.json({ success: true, changed: false, diario: view(found, date, mesmoAssim) });
         const record = result.record;
         let entry = null;
         if (result.audit) {
@@ -165,7 +175,7 @@ function createAdminDiaryRouter() {
             if (at >= 0) audits.splice(at, 1);
             throw error;
         }
-        return res.json({ success: true, changed: true, diario: view(found, date) });
+        return res.json({ success: true, changed: true, diario: view(found, date, mesmoAssim) });
     }));
 
     return router;

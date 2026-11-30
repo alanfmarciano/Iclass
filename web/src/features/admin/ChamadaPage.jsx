@@ -355,10 +355,11 @@ export default function ChamadaPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       <PageHeader title="Chamada" subtitle={`Presença por aula · ${courseName || activeCourseId} · ${className}`}>
-        {className && roster.length > 0 && grade.length > 0 && (
+        {/* Exportar é por período: aparece também em dia sem aula (sábado, feriado). */}
+        {className && roster.length > 0 && (
           <div className="flex gap-2">
             <Button size="sm" variant="secondary" icon={Download} onClick={() => setExportRange(monthRange(date))}>Exportar CSV</Button>
-            {!readOnly && <Button size="sm" icon={ClipboardCheck} loading={saving} onClick={abrirConclusao}>Concluir chamada</Button>}
+            {!readOnly && grade.length > 0 && <Button size="sm" icon={ClipboardCheck} loading={saving} onClick={abrirConclusao}>Concluir chamada</Button>}
           </div>
         )}
       </PageHeader>
@@ -624,7 +625,7 @@ export default function ChamadaPage() {
               </fieldset>
 
               {/* Conteúdo das aulas: o diário de classe do dia (B11, FUN-09) */}
-              <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} />
+              <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} mesmoAssim={!!semAula && mesmoAssim} />
 
               {/* Ajuda de teclado */}
               {!readOnly && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted px-1">

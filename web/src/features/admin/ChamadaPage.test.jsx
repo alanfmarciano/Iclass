@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChamadaPage from './ChamadaPage'
+import { resetChamadaDiarioState } from './ChamadaDiario'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), auth: undefined }))
 vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
@@ -35,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  resetChamadaDiarioState()
   vi.clearAllMocks()
   mocks.auth = undefined
 })
@@ -112,7 +114,9 @@ describe('Chamada em dia não letivo', () => {
     expect(await screen.findByText(/chamada lançada mesmo assim, que conta na frequência/)).toBeInTheDocument()
     expect(screen.queryByText('Não há aula neste dia: Proclamação da República')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Concluir chamada' })).toBeInTheDocument()
-    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringContaining('mesmoAssim=1'))
+    // O roster não pediu o "mesmo assim" (o servidor entrou nele sozinho); o conteúdo das
+    // aulas, sim, segue a chamada da reposição.
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/roster\?.*mesmoAssim=1/))
   })
 
   it('[UC-PRESENCA-005] "Tentar novamente" depois de um erro não pede a grade "mesmo assim" sem o professor escolher', async () => {
@@ -129,6 +133,22 @@ describe('Chamada em dia não letivo', () => {
     const rosterCalls = mocks.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/admin/attendance/roster'))
     expect(rosterCalls.length).toBeGreaterThanOrEqual(2)
     rosterCalls.forEach((url) => expect(url).not.toContain('mesmoAssim=1'))
+  })
+
+  it('[UC-DIARIO-003] feriado: Exportar CSV (por período) aparece mesmo sem aula; no "mesmo assim" o conteúdo das aulas pede a grade da reposição', async () => {
+    const user = userEvent.setup()
+    mocks.get.mockImplementation(async (url) => {
+      if (!url.startsWith('/api/admin/attendance/roster')) return {}
+      const forcado = url.includes('mesmoAssim=1')
+      return { ...rosterWith([aluno('ana@x.local')]), aulas: forcado ? aulas : [], aulasGrade: aulas, naoLetivo: feriado, foraDoPeriodo: false, mesmoAssim: forcado }
+    })
+    render(<ChamadaPage />)
+    expect(await screen.findByText('Não há aula neste dia: Proclamação da República')).toBeInTheDocument()
+    // Antes o botão só aparecia em dia com grade: num sábado ou feriado não dava para exportar o mês.
+    expect(screen.getByRole('button', { name: 'Exportar CSV' })).toBeInTheDocument()
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary'))
+    await user.click(screen.getByRole('button', { name: 'Fazer a chamada mesmo assim' }))
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?.*&mesmoAssim=1$/)))
   })
 
   it('[UC-PRESENCA-005] dia não letivo sem grade no dia da semana não oferece "mesmo assim"', async () => {

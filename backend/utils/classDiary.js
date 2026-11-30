@@ -22,10 +22,14 @@
 // - Aula sem conteúdo nenhum (conteúdo, atividade e observação vazios) não é guardada; o
 //   documento do dia nunca é apagado pela tela (guarda legal): esvaziado, fica com
 //   aulas [] e a versão sobe. Turma excluída mantém o diário.
-// - A aula escrita precisa estar na grade da semana da turma naquela data
-//   (academicCalendar.weeklyLessons, a mesma grade da chamada feita "mesmo assim") ou já
-//   ter conteúdo gravado (a grade mudou depois); a disciplina vem da grade, depois do que
-//   já estava gravado e só então do pedido.
+// - A aula escrita precisa estar na grade do dia (diaryGrade: academicCalendar.lessonsForDate,
+//   contrato C8 do P4) ou já ter conteúdo gravado (a grade mudou depois, ou o dia virou
+//   feriado depois); a disciplina vem da grade, depois do que já estava gravado e só então
+//   do pedido. Em dia não letivo ou fora do período letivo a grade do dia é vazia: o
+//   conteúdo só entra na reposição, com a grade da semana, quando o pedido diz mesmoAssim
+//   (a chamada feita "mesmo assim") ou a turma já tem chamada lançada na data, igual à
+//   Chamada (chamadaNoDia do roster). Assim o conteúdo num feriado sem chamada não vira
+//   "aula dada" (D5 do P4).
 // - Pedido que não muda nada não grava nem sobe a versão (o autosave da tela regrava o
 //   mesmo texto).
 // - Auditoria (D4): a primeira gravação do dia vira diary_saved; depois, a mudança feita
@@ -133,13 +137,41 @@ function findDiary(memory, { courseId, studentClass, date }) {
     return found;
 }
 
-// A grade da semana da turma na data, com o nome da disciplina do curso.
-function gradeLessons(cls, course, date) {
+// A turma tem chamada lançada nesta data (a chamada ou a marcação individual; a presença
+// automática do acesso do aluno não conta)? É a reposição que já aconteceu, como o
+// chamadaNoDia do roster da Chamada.
+function hasClassCallOnDate(memory, cls, date) {
+    if (!cls) return false;
+    const name = text(cls.name);
+    const courseId = text(cls.courseId);
+    return (memory && Array.isArray(memory.attendance) ? memory.attendance : []).some(record => record
+        && typeof record === 'object'
+        && text(record.date) === date
+        && text(record.studentClass) === name
+        && (!text(record.courseId) || text(record.courseId) === courseId)
+        && record.origin !== 'login');
+}
+
+// A grade do dia para o diário (contrato C8 do P4): as aulas de
+// academicCalendar.lessonsForDate (dayStatus(...).aulas), vazias em dia não letivo e fora
+// do período letivo. Nesses dias a grade da semana só vale na reposição: o pedido com
+// mesmoAssim ou a chamada já lançada na data. Devolve { day, semAula, mesmoAssim, aulas }
+// (mesmoAssim: o dia sem aula está com a grade da reposição).
+function diaryGrade(memory, cls, date, { mesmoAssim = false } = {}) {
+    if (!cls) return { day: { naoLetivo: null, foraDoPeriodo: false }, semAula: false, mesmoAssim: false, aulas: [] };
+    const day = academicCalendar.dayStatus(memory, cls, date);
+    const semAula = !!(day.naoLetivo || day.foraDoPeriodo);
+    const reposicao = semAula && (mesmoAssim === true || hasClassCallOnDate(memory, cls, date));
+    return { day, semAula, mesmoAssim: reposicao, aulas: semAula ? (reposicao ? day.aulasGrade : []) : day.aulas };
+}
+
+// A grade do dia (diaryGrade), com o nome da disciplina do curso.
+function gradeLessons(memory, cls, course, date, options = {}) {
     const names = new Map(((course && Array.isArray(course.disciplinas)) ? course.disciplinas : [])
         .filter(item => item && item.id !== undefined).map(item => [String(item.id), text(item.nome)]));
     const seen = new Set();
     const out = [];
-    academicCalendar.weeklyLessons(cls, date).forEach(raw => {
+    diaryGrade(memory, cls, date, options).aulas.forEach(raw => {
         const ordem = validOrdem(raw && raw.ordem);
         if (!ordem || seen.has(ordem)) return;
         seen.add(ordem);
@@ -149,14 +181,16 @@ function gradeLessons(cls, course, date) {
     return out.sort((a, b) => a.ordem - b.ordem);
 }
 
-// O diário do dia para a tela: uma aula por aula da grade da semana (vazia quando não há
+// O diário do dia para a tela: uma aula por aula da grade do dia (vazia quando não há
 // conteúdo) e as aulas gravadas que saíram da grade (naGrade: false), em ordem; com a
-// versão (null sem documento), quem registrou e quem alterou por último, e o porquê de
-// não haver aula no calendário (naoLetivo, foraDoPeriodo), como a chamada.
-function diaryDayView(memory, { cls, course, date }) {
+// versão (null sem documento), quem registrou e quem alterou por último, o porquê de
+// não haver aula no calendário (naoLetivo, foraDoPeriodo) e se o dia sem aula está com a
+// grade da reposição (mesmoAssim), como a chamada.
+function diaryDayView(memory, { cls, course, date, mesmoAssim = false }) {
     const record = cls ? findDiary(memory, { courseId: cls.courseId, studentClass: cls.name, date }) : null;
     const stored = new Map(storedLessons(record).map(lesson => [lesson.ordem, lesson]));
-    const grade = cls ? gradeLessons(cls, course, date) : [];
+    const dayGrade = diaryGrade(memory, cls, date, { mesmoAssim });
+    const grade = cls ? gradeLessons(memory, cls, course, date, { mesmoAssim }) : [];
     const names = new Map(((course && Array.isArray(course.disciplinas)) ? course.disciplinas : [])
         .filter(item => item && item.id !== undefined).map(item => [String(item.id), text(item.nome)]));
     const aulas = grade.map(lesson => {
@@ -183,7 +217,7 @@ function diaryDayView(memory, { cls, course, date }) {
         });
     });
     aulas.sort((a, b) => a.ordem - b.ordem);
-    const day = cls ? academicCalendar.dayStatus(memory, cls, date) : { naoLetivo: null, foraDoPeriodo: false };
+    const day = dayGrade.day;
     return {
         courseId: cls ? String(cls.courseId || '') : '',
         studentClass: cls ? String(cls.name || '') : '',
@@ -196,6 +230,7 @@ function diaryDayView(memory, { cls, course, date }) {
         encerrada: !!(cls && academicCalendar.isClassClosed(cls)),
         naoLetivo: day.naoLetivo || null,
         foraDoPeriodo: !!day.foraDoPeriodo,
+        mesmoAssim: dayGrade.mesmoAssim,
         aulas,
     };
 }
@@ -207,8 +242,9 @@ function fail(status, error, extra = {}) {
 // Junta as aulas do pedido (já conferidas pelo schema da rota: ordem 1..12, textos dentro
 // do limite) com as gravadas. Devolve { ok, aulas } (as que ficam, só com conteúdo, em
 // ordem) ou { ok: false, status: 400, error, field }.
-function mergeDiaryLessons(memory, { cls, course, date, record, input }) {
-    const grade = new Map(gradeLessons(cls, course, date).map(lesson => [lesson.ordem, lesson]));
+function mergeDiaryLessons(memory, { cls, course, date, record, input, mesmoAssim = false }) {
+    const dayGrade = diaryGrade(memory, cls, date, { mesmoAssim });
+    const grade = new Map(gradeLessons(memory, cls, course, date, { mesmoAssim }).map(lesson => [lesson.ordem, lesson]));
     const current = new Map(storedLessons(record).map(lesson => [lesson.ordem, lesson]));
     const seen = new Set();
     const list = Array.isArray(input) ? input : [];
@@ -224,6 +260,10 @@ function mergeDiaryLessons(memory, { cls, course, date, record, input }) {
         if (!fromGrade && !saved) {
             // Aula fora da grade, sem nada gravado: só se o pedido não escreve nada nela.
             if (TEXT_FIELDS.some(name => typeof raw[name] === 'string' && raw[name].trim())) {
+                if (dayGrade.semAula && !dayGrade.mesmoAssim) {
+                    const motivo = dayGrade.day.naoLetivo ? `dia não letivo: ${dayGrade.day.naoLetivo.nome}` : 'fora do período letivo da turma';
+                    return fail(400, `Não há aula neste dia no calendário da turma (${motivo}). Se houve aula (reposição), faça a chamada mesmo assim e escreva o conteúdo depois.`, { field: 'date', code: 'no_lesson_day' });
+                }
                 return fail(400, `A ${ordem}ª aula não está na grade da turma neste dia.`, { field, code: 'lesson_not_in_grade' });
             }
             continue;
@@ -286,7 +326,7 @@ function shouldAuditDiaryChange(record, actorEmail, now = Date.now()) {
 //   documento e sem conteúdo);
 // - { ok: true, changed: true, record, created, audit: null | { action, ordens, antes,
 //   depois } } (a rota grava a auditoria com isso, na mesma gravação).
-function saveDiaryDay(memory, { cls, course, date, versao, aulas }, { actor, now = Date.now() } = {}) {
+function saveDiaryDay(memory, { cls, course, date, versao, aulas, mesmoAssim = false }, { actor, now = Date.now() } = {}) {
     if (!cls) return fail(404, 'Turma não encontrada.', { field: 'studentClass' });
     if (!academicCalendar.isValidDate(date)) return fail(400, 'Data inválida. Informe uma data real no formato AAAA-MM-DD.', { field: 'date' });
     const record = findDiary(memory, { courseId: cls.courseId, studentClass: cls.name, date });
@@ -295,7 +335,7 @@ function saveDiaryDay(memory, { cls, course, date, versao, aulas }, { actor, now
     if (sent !== current) {
         return fail(409, 'O diário deste dia foi alterado em outra aba ou por outra pessoa. Veja a versão salva antes de gravar de novo.', { code: 'diary_changed' });
     }
-    const merged = mergeDiaryLessons(memory, { cls, course, date, record, input: aulas });
+    const merged = mergeDiaryLessons(memory, { cls, course, date, record, input: aulas, mesmoAssim });
     if (!merged.ok) return merged;
     const before = storedLessons(record);
     const diff = changedLessons(before, merged.aulas);
@@ -342,6 +382,8 @@ module.exports = {
     storedLessons,
     diaryVersion,
     findDiary,
+    hasClassCallOnDate,
+    diaryGrade,
     gradeLessons,
     diaryDayView,
     mergeDiaryLessons,

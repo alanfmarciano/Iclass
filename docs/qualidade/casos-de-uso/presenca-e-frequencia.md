@@ -43,6 +43,9 @@
 2. Em cada cartão (Aula 1 · 07:30 · Redes), escreve o **Conteúdo ministrado** e, se quiser, a **Atividade**.
 3. O sistema salva sozinho 2 s depois da última tecla ("Salvo às 10:42"), só as aulas que mudaram, com a versão que a tela leu.
 4. Se outra aba ou outra pessoa gravou antes, o sistema não sobrescreve: a tela mostra o aviso e deixa escolher entre **Ver a versão salva** e **Gravar o meu texto por cima**.
+5. Se o instrutor troca de data ou sai da Chamada com texto por salvar (mesmo com uma gravação ainda em andamento), o texto é gravado logo depois; se a gravação falhar, ele volta para os campos, com um aviso, quando o dia é aberto de novo. Fechar ou recarregar a aba com texto por salvar faz o navegador perguntar antes.
+
+**Fluxo alternativo (dia sem aula):** num feriado ou fora do período letivo, o bloco só aparece depois de **Fazer a chamada mesmo assim** (reposição); sem a reposição, o servidor recusa o conteúdo ("Não há aula neste dia no calendário da turma...").
 
 **Resultado esperado:** o diário do dia volta igual ao reabrir a data; a primeira gravação fica na Auditoria como "Diário da aula registrado" e a mudança feita por outra pessoa, ou mais de 24 h depois, como "Diário da aula alterado", com o antes e o depois. O diário nunca é apagado pela tela.
 
@@ -55,8 +58,8 @@
 1. Na **Chamada**, o instrutor toca em **Exportar CSV**.
 2. Escolhe o período (o padrão é o mês da data da chamada) e toca em **Baixar CSV**.
 
-**Resultado esperado:** a planilha traz só as datas do período e só a turma daquele curso (a turma com o mesmo nome em outro curso fica de fora).
+**Resultado esperado:** a planilha traz só as datas do período e só a turma daquele curso (a turma com o mesmo nome em outro curso fica de fora). O botão aparece também em dia sem aula; data que não existe é recusada, sem baixar o histórico inteiro.
 
 ## UC-DIARIO-004 — O diário no backup
 
-**Resultado esperado:** o diário de classe entra no backup e volta ao restaurar; restaurar um backup de antes desta função mantém o diário atual.
+**Resultado esperado:** o diário de classe entra no backup e volta ao restaurar; restaurar um backup de antes desta função (como o dos dados do 281029f, a versão do Alan) mantém o diário atual, pela tela Sistema e pela backup-cli (o "restaurar" do launcher).
