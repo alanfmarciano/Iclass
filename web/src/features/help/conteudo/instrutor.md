@@ -325,11 +325,15 @@ O IClass monta a mensagem para o responsável do aluno, mas **não manda nada so
 
 A Coordenação vê os avisos e o histórico, mas não registra contato.
 
-<!-- P5 (B20) escreve aqui: comunicado impresso da turma e "Marcar como entregues". -->
+**Comunicado da turma impresso.** Na **Chamada**, com a turma aberta, toque em **Comunicado aos responsáveis**. Escolha o motivo (faltas, acompanhamento ou reunião) e o período; o padrão é o mês da data aberta. Com **Só alunos com falta no período** ligado, entram só os alunos que faltaram. A lista mostra quem vai receber; desmarque quem não deve ir. Os alunos maiores de idade ficam de fora, a menos que você ligue **Incluir maiores de idade** (só se eles autorizaram). Toque em **Imprimir**: sai uma folha por aluno, com o cabeçalho da escola, a mensagem e o canhoto "Recebi o comunicado..." para o responsável assinar e devolver.
+
+**Marcar como entregues.** Depois de entregar as folhas, toque em **Marcar como entregues**, escolha como entregou (a folha impressa ou pessoalmente) e toque em **Registrar a entrega**. Cada aluno da lista ganha um contato no **Histórico de contatos**, como se você tivesse marcado um por um. Se a lista tem maior de idade, a tela pede a marca de que eles autorizaram o contato; sem ela, eles ficam de fora e a tela diz quem e por quê. A Coordenação imprime, mas não registra a entrega.
+
+**Quem ainda falta avisar.** Em **Relatórios**, o relatório **Responsáveis a avisar** lista os alunos com faltas no período (escolha o mínimo em **Faltas no período**), com o responsável, o telefone, a frequência e quando o responsável foi avisado. Quem ainda não foi avisado vem primeiro. Com a turma escolhida, o botão **Comunicado aos responsáveis** abre o mesmo comunicado com os filtros do relatório.
 
 ## Relatórios {#relatorios}
 
-**Relatórios** (no menu, em Gestão) junta as listas que a escola pede: lista de alunos da turma com coluna para assinatura, frequência por disciplina e período, alunos abaixo da frequência mínima, notas da turma, progresso da turma, alunos sem acesso há alguns dias, liberações de material e os boletins da turma. Você só vê as turmas da sua conta.
+**Relatórios** (no menu, em Gestão) junta as listas que a escola pede: lista de alunos da turma com coluna para assinatura, frequência por disciplina e período, alunos abaixo da frequência mínima, notas da turma, progresso da turma, alunos sem acesso há alguns dias, liberações de material, responsáveis a avisar e os boletins da turma. Você só vê as turmas da sua conta.
 
 1. Toque no cartão do relatório.
 2. Escolha os filtros. Os que dizem "(opcional)" podem ficar em branco. No **Período**, use os atalhos ("Este mês", a etapa do período letivo, "Ano") ou escolha as datas; sem datas, vale o mês de hoje (até 400 dias).

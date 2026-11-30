@@ -6,10 +6,16 @@
 //      (&reuniaoData&reuniaoHora&reuniaoLocal)    aviso de um aluno, com o texto pronto,
 //                                                  os links e os 3 últimos contatos
 // GET  /api/admin/guardian-notices/class?courseId&studentClass&motivo&de&ate
-//      &somente=faltosos|todos&maiores=0|1        avisos da turma (até 200 alunos)
+//      &somente=faltosos|todos&maiores=0|1&minFaltas&groupId
+//                                                  avisos da turma (até 200 alunos): a
+//                                                  faixa da Chamada e o comunicado em lote
+//                                                  impresso (B20), com o mínimo de faltas e
+//                                                  o grupo do relatório 'Responsáveis a
+//                                                  avisar'
 // POST /api/admin/guardian-contacts               "Marcar como avisado" (um aluno)
 // POST /api/admin/guardian-contacts/batch         comunicado entregue em lote (impresso
-//                                                  ou pessoalmente; a tela é do B20)
+//                                                  ou pessoalmente; "Marcar como entregues"
+//                                                  do comunicado aos responsáveis, B20)
 // GET  /api/admin/guardian-contacts?courseId&studentClass&email&de&ate
 //                                                  histórico (do mais antigo ao mais novo)
 // GET  /api/admin/guardian-contacts?email          histórico do aluno em todas as turmas
@@ -40,11 +46,13 @@ const { adminCanAccessClass, adminCanAccessStudent, filterStudentsForAdmin, find
 const { outOfScopeMessage } = require('../utils/adminRoles.js');
 const { canReadStudentGrades } = require('../utils/adminPermissions.js');
 const { recordAudit } = require('../utils/audit.js');
+const { findGroup, groupMemberEmails, isGroupArchived } = require('../utils/classGroups.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
 const notices = require('../utils/guardianNotice.js');
 const settingsUtil = require('../utils/settings.js');
 const { normalizeEmail, studentInClass, isAnonymizedStudent } = require('../utils/students.js');
-const { body, bool, list, oneOf, query, str } = require('../utils/inputSchema.js');
+const { body, bool, int, list, oneOf, query, str } = require('../utils/inputSchema.js');
+const { REPORT_LIMITS } = require('../utils/reports.js');
 
 const { LIMITS } = notices;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -81,6 +89,9 @@ const SCHEMAS = Object.freeze({
         ...MEETING_FIELDS,
         somente: oneOf(['faltosos', 'todos'], { label: 'quem entra' }),
         maiores: oneOf(FLAG_VALUES, { label: 'maiores de idade' }),
+        // O mesmo mínimo do relatório 'Responsáveis a avisar' (B20): só com somente=faltosos.
+        minFaltas: int({ min: REPORT_LIMITS.faltasMin, max: REPORT_LIMITS.faltasMax, coerce: true, label: 'mínimo de faltas' }),
+        groupId: str({ max: 80, label: 'grupo' }),
     }),
     // Turma ou só o aluno (as duas coisas juntas também): conferido na rota.
     history: query({
@@ -215,11 +226,26 @@ function createAdminGuardiansRouter() {
         if (!period.ok) return sendFailure(res, period);
         const meeting = notices.resolveMeeting({ data: q.reuniaoData, hora: q.reuniaoHora, local: q.reuniaoLocal });
         if (!meeting.ok) return sendFailure(res, meeting);
+        // Grupo (contrato C3 do P5): só os membros matriculados, por groupMemberEmails; o
+        // grupo precisa ser desta turma e estar ativo.
+        let students = filterStudentsForAdmin(db.memory.students || [], account);
+        let grupo = null;
+        if (q.groupId) {
+            const group = findGroup(db.memory, q.groupId);
+            if (!group || isGroupArchived(group)) return sendFailure(res, { status: 404, error: 'Grupo não encontrado.', field: 'groupId' });
+            if (String(group.courseId || '') !== String(found.cls.courseId) || String(group.studentClass || '') !== found.cls.name) {
+                return sendFailure(res, { status: 400, error: 'O grupo escolhido é de outra turma.', field: 'groupId', code: 'group_other_class' });
+            }
+            const members = new Set(groupMemberEmails(db.memory, group, { cls: found.cls }).map(normalizeEmail));
+            students = students.filter(item => item && members.has(normalizeEmail(item.email)));
+            grupo = { id: String(group.id), nome: String(group.nome || '') };
+        }
         const result = notices.buildClassGuardianNotices(db.memory, {
             ...noticeOptions(q, account, found, period, meeting),
-            students: filterStudentsForAdmin(db.memory.students || [], account),
+            students,
             somente: q.somente || 'faltosos',
             maiores: flag(q.maiores),
+            minFaltas: Number.isInteger(q.minFaltas) ? q.minFaltas : 1,
         });
         if (!result.ok) return sendFailure(res, result);
         res.set('Cache-Control', 'no-store');
@@ -228,6 +254,7 @@ function createAdminGuardiansRouter() {
             turma: { courseId: String(found.cls.courseId), studentClass: found.cls.name, curso: found.course.name || '' },
             periodo: { de: period.de, ate: period.ate },
             motivo: q.motivo || 'faltas',
+            ...(grupo ? { grupo } : {}),
             linksExternos: settingsUtil.getSettings().comunicacao.linksExternos,
             avisos: result.avisos,
             resumo: result.resumo,

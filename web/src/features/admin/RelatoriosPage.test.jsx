@@ -22,6 +22,7 @@ vi.mock('../../components/ui/HelpLink', () => ({ HelpLink: () => null }))
 vi.mock('../../lib/printDocument', async (importOriginal) => ({ ...(await importOriginal()), openPrintWindow: () => mocks.win }))
 vi.mock('./boletimPrint', () => ({ printBoletins: mocks.printBoletins }))
 vi.mock('./relatorios/reportView', async (importOriginal) => ({ ...(await importOriginal()), printReport: mocks.printReport }))
+vi.mock('../../context/ToastProvider', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }))
 
 const CATALOG = {
   success: true,
@@ -349,5 +350,80 @@ describe('[UC-RELATORIO-001] atalho "Registros administrativos" (só o administr
   it('auditPath: turma só com o curso; sem filtros, a Auditoria inteira', () => {
     expect(auditPath({ courseId: '', studentClass: '1A', from: '', to: '' })).toBe('/auditoria')
     expect(auditPath({ courseId: 'INF', studentClass: '', from: '2026-11-01', to: '' })).toBe('/auditoria?courseId=INF&from=2026-11-01')
+  })
+})
+
+describe('[UC-RESPONSAVEL-005] Responsáveis a avisar (B20)', () => {
+  const GUARDIAN = { id: 'responsaveis-a-avisar', titulo: 'Responsáveis a avisar', descricao: 'Alunos com faltas no período.', filtros: ['curso', 'turma', 'grupo', 'periodo', 'faltas'], obrigatorios: ['curso'], formatos: ['tela', 'csv', 'xlsx', 'imprimir'] }
+  function guardianReport(path) {
+    const params = new URLSearchParams(path.split('?')[1])
+    return {
+      success: true,
+      relatorio: {
+        id: GUARDIAN.id,
+        titulo: GUARDIAN.titulo,
+        filtros: { courseId: params.get('courseId'), ...(params.get('studentClass') ? { studentClass: params.get('studentClass') } : {}), ...(params.get('groupId') ? { groupId: params.get('groupId') } : {}), from: params.get('from') || '2026-11-01', to: params.get('to') || '2026-11-30', minFaltas: Number(params.get('minFaltas') || 1) },
+        filtrosAplicados: [],
+        colunas: [
+          { id: 'turma', rotulo: 'Turma', tipo: 'texto' },
+          { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
+          { id: 'telefone', rotulo: 'Telefone do responsável', tipo: 'texto' },
+          { id: 'faltas', rotulo: 'Faltas no período', tipo: 'numero' },
+          { id: 'avisadoEm', rotulo: 'Avisado das faltas em', tipo: 'dataHora' },
+        ],
+        linhas: [{ turma: '1A', aluno: 'Ana Souza', telefone: '(11) 98888-1100', faltas: 3, avisadoEm: null }],
+        total: 1,
+        offset: 0,
+        limit: 100,
+        resumo: { alunos: 1, aAvisar: 1, avisados: 0, semContato: 0, maiores: 0 },
+        avisos: [],
+      },
+    }
+  }
+
+  beforeEach(() => {
+    mocks.auth = { accountRole: 'professor', effectivePermissions: ['reports.view', 'page.students'] }
+    mocks.get.mockImplementation(async (path) => {
+      if (path === '/api/admin/reports') return { ...CATALOG, relatorios: [...CATALOG.relatorios, GUARDIAN] }
+      if (path.startsWith('/api/admin/reports/filter-options')) return OPTIONS
+      if (path.startsWith('/api/admin/reports/responsaveis-a-avisar')) return guardianReport(path)
+      if (path.startsWith('/api/admin/guardian-notices/class')) return { success: true, avisos: [], resumo: {} }
+      throw new Error(`rota inesperada ${path}`)
+    })
+  })
+
+  it('"Faltas no período (mínimo)" vai na consulta; com a turma, "Comunicado aos responsáveis" abre a prévia com o período, o mínimo e o grupo da tabela', async () => {
+    const user = userEvent.setup()
+    mocks.workspace = { courseId: 'INF', className: '1A' }
+    renderPage('/relatorios?r=responsaveis-a-avisar')
+    await screen.findByRole('table')
+    const resumo = screen.getByLabelText('Resumo')
+    expect(within(resumo).getByText('Ainda sem aviso')).toBeTruthy()
+    await user.type(screen.getByLabelText('Faltas no período (mínimo)'), '3')
+    await user.selectOptions(screen.getByLabelText('Grupo (opcional)'), 'grp_1')
+    await user.click(screen.getByRole('button', { name: 'Ver relatório' }))
+    await waitFor(() => expect(reportCalls('responsaveis-a-avisar').at(-1)).toContain('minFaltas=3'))
+    expect(reportCalls('responsaveis-a-avisar').at(-1)).toContain('groupId=grp_1')
+    expect(reportQuery(GUARDIAN, { courseId: 'INF', minFaltas: '2', dias: '9' }).toString()).toBe('courseId=INF&minFaltas=2')
+    await user.click(screen.getByRole('button', { name: 'Comunicado aos responsáveis' }))
+    expect(await screen.findByRole('dialog', { name: 'Comunicado aos responsáveis' })).toBeTruthy()
+    await waitFor(() => expect(mocks.get.mock.calls.some(([path]) => path.startsWith('/api/admin/guardian-notices/class'))).toBe(true))
+    const url = mocks.get.mock.calls.map(([path]) => path).find((path) => path.startsWith('/api/admin/guardian-notices/class'))
+    const params = new URLSearchParams(url.split('?')[1])
+    expect(params.get('courseId')).toBe('INF')
+    expect(params.get('studentClass')).toBe('1A')
+    expect(params.get('de')).toBe('2026-11-01')
+    expect(params.get('ate')).toBe('2026-11-30')
+    expect(params.get('minFaltas')).toBe('3')
+    expect(params.get('groupId')).toBe('grp_1')
+    expect(screen.getByText(/grupo Equipe Azul/)).toBeTruthy()
+  })
+
+  it('sem turma na tabela, o comunicado pede a turma', async () => {
+    mocks.workspace = { courseId: 'INF', className: '' }
+    renderPage('/relatorios?r=responsaveis-a-avisar')
+    await screen.findByRole('table')
+    expect(screen.getByText(/Para imprimir o comunicado aos responsáveis/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Comunicado aos responsáveis' })).toBe(null)
   })
 })

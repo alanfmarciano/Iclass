@@ -693,3 +693,176 @@ test('[UC-RESPONSAVEL-003] aluno que saiu da turma: o histórico dela continua (
     const caio = await as('admin', request(app).get(`/api/admin/guardian-contacts?courseId=${COURSE}&studentClass=${OTHER}&email=${encodeURIComponent(CAIO)}`));
     assert.equal(caio.status, 404);
 });
+
+// ---------------------------------------------------------------------------
+// [UC-RESPONSAVEL-005] comunicado em lote e relatório 'Responsáveis a avisar' (B20 / P5-S9)
+// ---------------------------------------------------------------------------
+
+const MARCO = 'from=2026-03-01&to=2026-03-31';
+
+function report(who, query) {
+    return as(who, request(app).get(`/api/admin/reports/responsaveis-a-avisar?courseId=${COURSE}&${query}`));
+}
+
+function seedGroup() {
+    db.memory.classGroups = [{
+        id: 'grp_1_abcdef', schemaVersion: 1, courseId: COURSE, studentClass: CLASS, nome: 'Laboratório A', conjunto: 'Laboratório', tipo: 'subturma',
+        membros: [{ email: BRUNO, studentId: null, adicionadoEm: 1, adicionadoPor: 'prof@resp.local' }],
+        criadoEm: 1, criadoPor: 'prof@resp.local', atualizadoEm: 1, atualizadoPor: 'prof@resp.local', arquivadoEm: null,
+    }, {
+        id: 'grp_2_abcdef', schemaVersion: 1, courseId: COURSE, studentClass: OTHER, nome: 'Outra turma', conjunto: 'Grupos', tipo: 'equipe',
+        membros: [{ email: DAVI, studentId: null, adicionadoEm: 1, adicionadoPor: 'prof2@resp.local' }],
+        criadoEm: 1, criadoPor: 'prof2@resp.local', atualizadoEm: 1, atualizadoPor: 'prof2@resp.local', arquivadoEm: null,
+    }];
+}
+
+test('[UC-RESPONSAVEL-005] relatório: no catálogo de quem tem reports.view e page.students; colunas, faltas e frequência iguais às do aviso; quem não foi avisado vem primeiro', async () => {
+    const reports = require('../../backend/utils/reports.js');
+    assert.equal(reports.findReport('responsaveis-a-avisar').permissao, 'page.students');
+    for (const who of ['admin', 'prof', 'coord']) {
+        const catalog = await as(who, request(app).get('/api/admin/reports'));
+        assert.equal(catalog.status, 200, who);
+        const entry = catalog.body.relatorios.find(item => item.id === 'responsaveis-a-avisar');
+        assert.ok(entry, `${who} vê o relatório`);
+        assert.deepEqual(entry.filtros, ['curso', 'turma', 'grupo', 'periodo', 'faltas']);
+        assert.deepEqual(entry.obrigatorios, ['curso']);
+    }
+    // O Professor auxiliar não tem reports.view.
+    assert.equal((await report('monitor', `studentClass=${CLASS}&${MARCO}`)).status, 403);
+
+    const res = await report('prof', `studentClass=${CLASS}&${MARCO}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const rel = res.body.relatorio;
+    assert.deepEqual(rel.colunas.map(column => column.id), ['turma', 'aluno', 'matricula', 'responsavel', 'telefone', 'faltas', 'aulas', 'frequencia', 'avisadoEm', 'canal', 'observacao']);
+    assert.deepEqual(rel.colunas.find(column => column.id === 'avisadoEm').tipo, 'dataHora');
+    // Caio não faltou; Davi é de outra turma. Ana e Bruno têm 2 faltas cada: sem aviso
+    // nenhum, a ordem é por turma e nome.
+    assert.deepEqual(rel.linhas.map(row => row.aluno), ['Ana Souza', 'Bruno Lima']);
+    for (const email of [ANA, BRUNO]) {
+        const aviso = (await notice('prof', email, '&motivo=faltas&de=2026-03-01&ate=2026-03-31')).body.aviso;
+        const row = rel.linhas.find(item => item.aluno === aviso.aluno.nomeExibido);
+        assert.equal(row.faltas, aviso.resumo.faltasNoPeriodo, email);
+        assert.equal(row.aulas, aviso.resumo.aulasNoPeriodo, email);
+        assert.equal(row.frequencia, aviso.resumo.frequenciaPct, email);
+    }
+    const ana = rel.linhas[0];
+    assert.equal(ana.responsavel, 'Maria Souza (Mãe)');
+    assert.equal(ana.telefone, '(11) 98888-1100');
+    assert.equal(ana.matricula, 'M-001');
+    assert.equal(ana.avisadoEm, null);
+    assert.equal(ana.observacao, '');
+    assert.match(rel.linhas[1].observacao, /Maior de idade/);
+    assert.deepEqual(rel.resumo, { alunos: 2, aAvisar: 2, avisados: 0, semContato: 0, maiores: 1 });
+    assert.ok(rel.avisos.some(text => /maior de idade/.test(text)));
+    assert.ok(rel.filtrosAplicados.some(item => item.id === 'faltas' && item.valor === '1 falta ou mais'));
+    // Sem telefone nem e-mail: aparece na observação e no resumo.
+    db.memory.students.find(item => item.email === ANA).guardian = { name: 'Maria Souza', parentesco: 'Mãe' };
+    const noContact = (await report('prof', `studentClass=${CLASS}&${MARCO}`)).body.relatorio;
+    assert.match(noContact.linhas.find(row => row.aluno === 'Ana Souza').observacao, /Sem telefone nem e-mail/);
+    assert.equal(noContact.resumo.semContato, 1);
+
+    // Ana avisada das faltas (contato sobre faltas que cruza o período): vai para o fim,
+    // com a data e o canal; um contato de reunião não conta.
+    seed();
+    assert.equal((await record({ email: BRUNO, motivo: 'reuniao', canal: 'telefone', de: '2026-03-02', ate: '2026-03-02', autorizadoPeloAluno: true })).status, 201);
+    assert.equal((await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02' })).status, 201);
+    const after = (await report('prof', `studentClass=${CLASS}&${MARCO}`)).body.relatorio;
+    assert.deepEqual(after.linhas.map(row => row.aluno), ['Bruno Lima', 'Ana Souza']);
+    const avisada = after.linhas[1];
+    assert.match(avisada.avisadoEm, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    assert.equal(avisada.canal, 'WhatsApp');
+    assert.equal(after.linhas[0].avisadoEm, null, 'o contato de reunião não marca o Bruno');
+    assert.deepEqual(after.resumo, { alunos: 2, aAvisar: 1, avisados: 1, semContato: 0, maiores: 1 });
+});
+
+test('[UC-RESPONSAVEL-005] relatório: mínimo de faltas, grupo, escopo e período; CSV com o cabeçalho da tela; cadastro encerrado fora', async () => {
+    // Bruno tem 2 faltas num dia; Ana, 1 em 02/03 e 1 no registro antigo de 04/03.
+    const min2 = (await report('prof', `studentClass=${CLASS}&${MARCO}&minFaltas=2`)).body.relatorio;
+    assert.deepEqual(min2.linhas.map(row => row.aluno), ['Ana Souza', 'Bruno Lima']);
+    const min3 = (await report('prof', `studentClass=${CLASS}&${MARCO}&minFaltas=3`)).body.relatorio;
+    assert.deepEqual(min3.linhas, []);
+    assert.deepEqual(min3.avisos, ['Nenhum aluno com 3 faltas ou mais no período.']);
+    const onlyDay = (await report('prof', `studentClass=${CLASS}&from=2026-03-04&to=2026-03-04`)).body.relatorio;
+    assert.deepEqual(onlyDay.linhas.map(row => row.aluno), ['Ana Souza']);
+    // Fora da faixa: 400 do inputSchema com o campo.
+    const bad = await report('prof', `studentClass=${CLASS}&${MARCO}&minFaltas=0`);
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.field, 'minFaltas');
+    // Grupo: só os membros; grupo de outra turma 400.
+    seedGroup();
+    const group = (await report('prof', `studentClass=${CLASS}&groupId=grp_1_abcdef&${MARCO}`)).body.relatorio;
+    assert.deepEqual(group.linhas.map(row => row.aluno), ['Bruno Lima']);
+    const otherGroup = await report('admin', `studentClass=${CLASS}&groupId=grp_2_abcdef&${MARCO}`);
+    assert.equal(otherGroup.status, 400);
+    assert.equal(otherGroup.body.code, 'group_other_class');
+    // Escopo: o professor da 1B não tira o relatório da 1A; sem turma, só as dele.
+    assert.equal((await report('prof2', `studentClass=${CLASS}&${MARCO}`)).status, 403);
+    db.memory.attendance.push(day(DAVI, '2026-03-02', 'chamada', [['RED', 'falta']], { studentClass: OTHER }));
+    const prof2All = (await report('prof2', MARCO)).body.relatorio;
+    assert.deepEqual(prof2All.linhas.map(row => `${row.turma}:${row.aluno}`), [`${OTHER}:Davi Reis`]);
+    const adminAll = (await report('admin', MARCO)).body.relatorio;
+    assert.deepEqual(adminAll.linhas.map(row => `${row.turma}:${row.aluno}`), [`${CLASS}:Ana Souza`, `${CLASS}:Bruno Lima`, `${OTHER}:Davi Reis`]);
+    // Cadastro encerrado fica fora (o anonimizado também: alunosDaTurma 'ativos').
+    db.memory.students.find(item => item.email === BRUNO).status = 'Inativo';
+    const closed = (await report('prof', `studentClass=${CLASS}&${MARCO}`)).body.relatorio;
+    assert.deepEqual(closed.linhas.map(row => row.aluno), ['Ana Souza']);
+    // CSV e XLSX: o mesmo cabeçalho; baixar grava report_exported sem e-mail nem telefone.
+    const csv = await report('prof', `studentClass=${CLASS}&${MARCO}&format=csv`);
+    assert.equal(csv.status, 200);
+    const lines = csv.text.replace(/^﻿/, '').trim().split('\r\n');
+    assert.equal(lines[0], 'Turma;Aluno;Matrícula;Responsável;Telefone do responsável;Faltas no período;Aulas no período;Frequência geral (%);Avisado das faltas em;Como foi avisado;Observação');
+    assert.match(lines[1], /^1A;Ana Souza;M-001;Maria Souza \(Mãe\);/);
+    const exported = audits('report_exported').at(-1);
+    assert.equal(exported.details.reportId, 'responsaveis-a-avisar');
+    assert.equal(exported.details.filtros.minFaltas, 1);
+    assert.equal(JSON.stringify(exported.details).includes('98888'), false);
+    assert.equal(JSON.stringify(exported.details).includes(ANA), false);
+});
+
+test('[UC-RESPONSAVEL-005] comunicado da turma: mínimo de faltas e grupo no aviso da turma; sem eles, igual ao de antes', async () => {
+    const base = `/api/admin/guardian-notices/class?${Q}&de=2026-03-01&ate=2026-03-31&maiores=1`;
+    const all = await as('prof', request(app).get(base));
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    assert.deepEqual(all.body.avisos.map(item => item.aluno.email), [ANA, BRUNO]);
+    const min1 = await as('prof', request(app).get(`${base}&minFaltas=1`));
+    assert.deepEqual(min1.body.avisos.map(item => item.aluno.email), [ANA, BRUNO], 'minFaltas=1 é o padrão');
+    // Só 02/03: Ana 1 falta, Bruno 2.
+    const day2 = `/api/admin/guardian-notices/class?${Q}&de=2026-03-02&ate=2026-03-02&maiores=1`;
+    assert.deepEqual((await as('prof', request(app).get(`${day2}&minFaltas=2`))).body.avisos.map(item => item.aluno.email), [BRUNO]);
+    // Com somente=todos o mínimo não vale (reunião ou acompanhamento da turma inteira).
+    assert.deepEqual((await as('prof', request(app).get(`${day2}&minFaltas=2&somente=todos`))).body.avisos.map(item => item.aluno.email), [ANA, BRUNO, CAIO]);
+    seedGroup();
+    const group = await as('prof', request(app).get(`${base}&groupId=grp_1_abcdef`));
+    assert.equal(group.status, 200);
+    assert.deepEqual(group.body.avisos.map(item => item.aluno.email), [BRUNO]);
+    assert.deepEqual(group.body.grupo, { id: 'grp_1_abcdef', nome: 'Laboratório A' });
+    const other = await as('admin', request(app).get(`${base}&groupId=grp_2_abcdef`));
+    assert.equal(other.status, 400);
+    assert.equal(other.body.code, 'group_other_class');
+    assert.equal((await as('prof', request(app).get(`${base}&groupId=grp_nao_existe`))).status, 404);
+    db.memory.classGroups[0].arquivadoEm = Date.now();
+    assert.equal((await as('prof', request(app).get(`${base}&groupId=grp_1_abcdef`))).status, 404, 'grupo arquivado');
+    assert.equal((await as('prof', request(app).get(`${base}&minFaltas=abc`))).status, 400);
+});
+
+test('[UC-RESPONSAVEL-005] "Marcar como entregues": um contato impresso por aluno do comunicado, com o lote; o relatório passa a mostrar avisado', async () => {
+    const res = await as('prof', request(app).post('/api/admin/guardian-contacts/batch')).send({
+        courseId: COURSE, studentClass: CLASS, emails: [ANA, BRUNO], autorizados: [], motivo: 'faltas', canal: 'impresso', de: '2026-03-01', ate: '2026-03-31',
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.registrados, 1);
+    assert.deepEqual(res.body.ignorados, [{ email: BRUNO, motivo: 'maior_de_idade' }]);
+    const row = db.memory.guardianContacts[0];
+    assert.equal(row.canal, 'impresso');
+    assert.equal(row.motivo, 'faltas');
+    assert.deepEqual(row.periodo, { de: '2026-03-01', ate: '2026-03-31' });
+    assert.equal(row.lote, res.body.lote);
+    assert.equal(row.resumo.faltasNoPeriodo, 2);
+    const rel = (await report('prof', `studentClass=${CLASS}&${MARCO}`)).body.relatorio;
+    assert.equal(rel.linhas.find(item => item.aluno === 'Ana Souza').canal, 'Bilhete impresso');
+    assert.equal(rel.linhas.find(item => item.aluno === 'Bruno Lima').avisadoEm, null);
+    // O aviso da turma marca quem já recebeu o comunicado das faltas.
+    const cls = await as('prof', request(app).get(`/api/admin/guardian-notices/class?${Q}&de=2026-03-01&ate=2026-03-31&maiores=1`));
+    assert.equal(cls.body.avisos.find(item => item.aluno.email === ANA).ultimoContatoNoPeriodo.canal, 'impresso');
+    assert.equal(cls.body.avisos.find(item => item.aluno.email === BRUNO).ultimoContatoNoPeriodo, null);
+});

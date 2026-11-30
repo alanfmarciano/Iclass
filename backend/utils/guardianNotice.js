@@ -30,6 +30,11 @@
 //
 // Ciclo de vida do aluno: handler 'guardianContacts' em utils/studentDataHandlers.js
 // (troca de e-mail, anonimizar, apagar de vez, mesclar, religar, contar e Meus dados).
+//
+// Comunicado em lote e relatório (B20 / P5-S9, D6 do P5): o comunicado impresso da turma
+// usa o aviso da turma (buildClassGuardianNotices, com o mínimo de faltas) e o "Marcar
+// como entregues" grava pelo lote (recordGuardianContactsBatch); o relatório
+// 'responsaveis-a-avisar' entra no motor do P4 (registerReport, no fim deste arquivo).
 // ---------------------------------------------------------------------------
 const crypto = require('crypto');
 const attendanceUtil = require('./attendance.js');
@@ -631,11 +636,21 @@ function classNoticeStudents(students, cls) {
         && !isAnonymizedStudent(student));
 }
 
-// Aviso da turma: options como buildGuardianNotice e { students (no escopo), somente:
-// 'faltosos' | 'todos', maiores (incluir os maiores de idade) }. Devolve { ok, avisos,
-// resumo } ou a recusa 400 too_many_students acima de 200 alunos.
+// O aluno entra na lista de quem faltou: alguma falta no período e, com o mínimo
+// (minFaltas, o filtro 'Faltas no período' do relatório e do comunicado), pelo menos
+// esse número de faltas (aulas). A conta é a do aviso (o registro que vale no dia).
+function meetsAbsenceMinimum(summary, minFaltas = 1) {
+    const min = Number.isInteger(minFaltas) && minFaltas > 1 ? minFaltas : 1;
+    if (!summary || !list(summary.faltas).length) return false;
+    return min === 1 || (Number(summary.resumo && summary.resumo.faltasNoPeriodo) || 0) >= min;
+}
+
+// Aviso da turma: options como buildGuardianNotice e { students (no escopo; com o grupo,
+// só os membros), somente: 'faltosos' | 'todos', minFaltas (com 'faltosos'; padrão 1),
+// maiores (incluir os maiores de idade) }. Devolve { ok, avisos, resumo } ou a recusa 400
+// too_many_students acima de 200 alunos.
 function buildClassGuardianNotices(memory, options = {}) {
-    const { cls, students, somente = 'faltosos', maiores = false } = options;
+    const { cls, students, somente = 'faltosos', maiores = false, minFaltas = 1 } = options;
     const today = options.today || settingsUtil.today();
     const attendanceIndex = classAttendanceByEmail(memory, { courseId: cls.courseId, studentClass: cls.name });
     const linksExternos = externalLinksEnabled();
@@ -650,7 +665,7 @@ function buildClassGuardianNotices(memory, options = {}) {
         const own = attendanceIndex.get(normalizeEmail(student.email)) || { records: [] };
         if (somente === 'faltosos') {
             const summary = attendanceSummary(own.records, { de: options.de, ate: options.ate, course: options.course });
-            if (!summary.faltas.length) continue;
+            if (!meetsAbsenceMinimum(summary, minFaltas)) continue;
         }
         if (adult) adults += 1;
         if (adult && !maiores) { adultsLeftOut += 1; continue; }
@@ -937,8 +952,100 @@ registerStudentDataHandler({
     ],
 });
 
+// ------------------------------------------------------------ relatório (B20 / P5-S9)
+// 'Responsáveis a avisar' na central de relatórios (motor do P4, contrato C3 do P5): os
+// alunos ativos com faltas no período (no mínimo 'minFaltas' aulas), com o responsável, o
+// telefone dele, as faltas e a frequência pela mesma conta do aviso (attendanceSummary) e o
+// último aviso das faltas cujo período cruza o do relatório (lastContactInPeriod, o mesmo
+// "avisado" da Chamada). Quem ainda não foi avisado vem primeiro. O telefone do responsável
+// é dado pessoal: além de reports.view, o relatório pede page.students (a permissão do
+// aviso e da ficha do aluno).
+const GUARDIAN_REPORT_ID = 'responsaveis-a-avisar';
+
+function guardianReportLine(guardian) {
+    if (!guardian.nome) return '';
+    return guardian.parentesco ? `${guardian.nome} (${guardian.parentesco})` : guardian.nome;
+}
+
+function contactWhen(ms, fuso) {
+    const { localParts } = require('./schoolTime.js');
+    const parts = localParts(ms, fuso);
+    return parts ? `${parts.date}T${parts.time}` : null;
+}
+
+function buildGuardiansToNotifyReport(memory, account, ctx) {
+    const { de, ate } = ctx.periodo;
+    const minFaltas = Number.isInteger(ctx.minFaltas) ? ctx.minFaltas : 1;
+    const today = ctx.hoje || settingsUtil.today();
+    const linhas = [];
+    let maiores = 0;
+    let semContato = 0;
+    let avisados = 0;
+    ctx.turmas.forEach(cls => {
+        const course = list(memory.courses).find(item => item && String(item.id) === String(cls.courseId)) || null;
+        const index = classAttendanceByEmail(memory, { courseId: cls.courseId, studentClass: cls.name });
+        ctx.alunosDaTurma(cls, { situacao: 'ativos' }).forEach(student => {
+            const email = normalizeEmail(student.email);
+            const own = index.get(email) || { records: [] };
+            const summary = attendanceSummary(own.records, { de, ate, course });
+            if (!meetsAbsenceMinimum(summary, minFaltas)) return;
+            const guardian = guardianContactOf(student);
+            const adult = isAdultStudent(student, today);
+            const last = lastContactInPeriod(memory, email, { courseId: cls.courseId, studentClass: cls.name, de, ate, motivo: 'faltas' });
+            const notes = [];
+            if (adult) { maiores += 1; notes.push('Maior de idade: só com a autorização do aluno'); }
+            if (!guardian.temContato) { semContato += 1; notes.push('Sem telefone nem e-mail do responsável'); }
+            if (last) avisados += 1;
+            linhas.push({
+                turma: cls.name,
+                aluno: displayName(student) || publicStudentEmail(student),
+                matricula: cleanLine(student.matricula, 60),
+                responsavel: guardianReportLine(guardian),
+                telefone: guardian.telefone,
+                faltas: summary.resumo.faltasNoPeriodo,
+                aulas: summary.resumo.aulasNoPeriodo,
+                frequencia: summary.resumo.frequenciaPct,
+                avisadoEm: last && last.registradoEm ? contactWhen(last.registradoEm, ctx.fuso) : null,
+                canal: last ? CHANNEL_LABELS[last.canal] || '' : '',
+                observacao: notes.join('; '),
+                _avisado: !!last,
+            });
+        });
+    });
+    const { compareText } = require('./textSearch.js');
+    linhas.sort((a, b) => (a._avisado === b._avisado ? 0 : (a._avisado ? 1 : -1))
+        || b.faltas - a.faltas || compareText(a.turma, b.turma) || compareText(a.aluno, b.aluno));
+    const avisos = [];
+    if (!linhas.length) {
+        avisos.push(`Nenhum aluno com ${plural(minFaltas, 'falta', 'faltas')} ou mais no período.`);
+    } else {
+        if (maiores) avisos.push(`${plural(maiores, 'aluno é maior de idade', 'alunos são maiores de idade')}: fale com o responsável só se o aluno autorizar. O comunicado impresso da turma deixa os maiores de fora, a não ser que você os inclua.`);
+        if (semContato) avisos.push(`${plural(semContato, 'aluno não tem', 'alunos não têm')} telefone nem e-mail do responsável no cadastro: use o comunicado impresso ou complete o cadastro.`);
+    }
+    return {
+        colunas: [
+            { id: 'turma', rotulo: 'Turma', tipo: 'texto' },
+            { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
+            { id: 'matricula', rotulo: 'Matrícula', tipo: 'texto' },
+            { id: 'responsavel', rotulo: 'Responsável', tipo: 'texto' },
+            { id: 'telefone', rotulo: 'Telefone do responsável', tipo: 'texto' },
+            { id: 'faltas', rotulo: 'Faltas no período', tipo: 'numero' },
+            { id: 'aulas', rotulo: 'Aulas no período', tipo: 'numero' },
+            { id: 'frequencia', rotulo: 'Frequência geral (%)', tipo: 'pct' },
+            { id: 'avisadoEm', rotulo: 'Avisado das faltas em', tipo: 'dataHora' },
+            { id: 'canal', rotulo: 'Como foi avisado', tipo: 'texto' },
+            { id: 'observacao', rotulo: 'Observação', tipo: 'texto' },
+        ],
+        linhas: linhas.map(({ _avisado, ...row }) => row),
+        resumo: { alunos: linhas.length, aAvisar: linhas.length - avisados, avisados, semContato, maiores },
+        avisos,
+    };
+}
+
+
 module.exports = {
     SCHEMA_VERSION,
+    GUARDIAN_REPORT_ID,
     NOTICE_REASONS,
     CONTACT_REASONS,
     CHANNELS,
@@ -958,6 +1065,8 @@ module.exports = {
     attendanceSummary,
     buildGuardianNotice,
     buildClassGuardianNotices,
+    buildGuardiansToNotifyReport,
+    meetsAbsenceMinimum,
     classNoticeStudents,
     recordGuardianContact,
     recordGuardianContactsBatch,
@@ -970,3 +1079,14 @@ module.exports = {
     scrubEmails,
     schoolWithArticle,
 };
+
+// O relatório entra no motor depois do module.exports (como os da primeira leva em
+// reports.js): quem carregar este módulo no meio de um ciclo já recebe as exportações.
+require('./reports.js').registerReport({
+    id: GUARDIAN_REPORT_ID,
+    titulo: 'Responsáveis a avisar',
+    descricao: 'Alunos com faltas no período, com o contato do responsável, a frequência e quando o responsável foi avisado das faltas.',
+    permissao: 'page.students',
+    filtros: { curso: 'obrigatorio', turma: 'opcional', grupo: 'opcional', periodo: 'opcional', faltas: 'opcional' },
+    build: buildGuardiansToNotifyReport,
+});

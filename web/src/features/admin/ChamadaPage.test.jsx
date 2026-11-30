@@ -566,3 +566,36 @@ describe('Avisar o responsável depois de concluir (B19, FUN-11)', () => {
     expect(within(anaRow).getByText('ana')).toBeInTheDocument()
   })
 })
+
+describe('Comunicado aos responsáveis (B20, FUN-11)', () => {
+  it('[UC-RESPONSAVEL-005] "Comunicado aos responsáveis" abre a prévia do mês da data escolhida, só com quem faltou e sem os maiores', async () => {
+    const avisos = [
+      { aluno: { email: 'ana@x.local', nomeExibido: 'ana', maiorDeIdade: false }, turma: { courseId: 'curso1', studentClass: '1DES' }, responsavel: { nome: 'Mãe da Ana', temContato: true }, motivo: 'faltas', resumo: { faltasNoPeriodo: 3, frequenciaPct: 70 }, texto: 'Olá.', avisos: [], periodo: { de: '2026-10-01', ate: '2026-10-31' } },
+    ]
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return rosterWith([aluno('ana@x.local')])
+      if (url.startsWith('/api/admin/guardian-notices/class')) return { success: true, avisos, resumo: { maioresForaDaLista: 0 } }
+      return {}
+    })
+    render(<ChamadaPage />)
+    await screen.findAllByRole('radiogroup')
+    fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-10-19' } })
+    await screen.findAllByRole('radiogroup')
+    fireEvent.click(screen.getByRole('button', { name: 'Comunicado aos responsáveis' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Comunicado aos responsáveis' })
+    expect(await within(dialog).findByText('1 folha')).toBeInTheDocument()
+    const url = mocks.get.mock.calls.map(([value]) => value).filter((value) => value.startsWith('/api/admin/guardian-notices/class')).at(-1)
+    const params = new URLSearchParams(url.split('?')[1])
+    expect(params.get('courseId')).toBe('curso1')
+    expect(params.get('studentClass')).toBe('1DES')
+    expect(params.get('de')).toBe('2026-10-01')
+    expect(params.get('ate')).toBe('2026-10-31')
+    expect(params.get('somente')).toBe('faltosos')
+    expect(params.get('maiores')).toBe('0')
+    expect(within(dialog).getByRole('button', { name: 'Imprimir (1 folha)' })).toBeEnabled()
+    // Atalhos de teclado da Chamada ficam parados com o diálogo aberto ('f' não marca falta).
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.body, { key: 'f' })
+    expect(screen.getAllByRole('radio', { name: 'Falta' })[0]).toHaveAttribute('aria-checked', 'false')
+  })
+})

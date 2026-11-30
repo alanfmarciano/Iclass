@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Filter, Printer, ScrollText, Search } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Filter, Mail, Printer, ScrollText, Search } from 'lucide-react'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -12,12 +12,13 @@ import { PageState } from '../../components/ui/PageState'
 import { useApi } from '../../hooks/useApi'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { useAuth } from '../../context/AuthProvider'
-import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { api, downloadFile } from '../../lib/api'
 import { openPrintWindow } from '../../lib/printDocument'
 import { printBoletins } from './boletimPrint'
 import { ExportActions } from './relatorios/ExportActions'
 import { cardFields, formatCell, isNumericColumn, printReport, resumoItems } from './relatorios/reportView'
+import { GuardianLetterDialog } from './GuardianLetterDialog'
 
 // Central de relatórios (fase 3, B14 / P4-S10; FUN-12 e FUN-06, D6 e D7 do P4).
 //
@@ -32,6 +33,9 @@ import { cardFields, formatCell, isNumericColumn, printReport, resumoItems } fro
 // Para o administrador, "Registros administrativos" é um atalho (D7 do P4): escolhe o
 // curso, a turma e o período e abre a Auditoria com esses filtros.
 // Tudo que é nota, frequência e data vem pronto do servidor; a tela só formata.
+// "Responsáveis a avisar" (B20 / P5-S9) tem o filtro "Faltas no período (mínimo)" e, com
+// a turma escolhida, o botão "Comunicado aos responsáveis" (o mesmo da Chamada, com o
+// período, o mínimo de faltas e o grupo da tabela).
 //
 // No celular (abaixo de 768 px): os filtros num acordeão "Filtros (N)", a tabela vira uma
 // lista de cartões (a primeira coluna como título, até 4 pares e "Ver tudo") e os botões
@@ -40,7 +44,9 @@ import { cardFields, formatCell, isNumericColumn, printReport, resumoItems } fro
 const PAGE_SIZE = 100
 const MAX_CARD_PAIRS = 4
 const FORMAT_LABELS = { tela: 'Tela', csv: 'CSV', xlsx: 'Excel', imprimir: 'Imprimir', auditoria: 'Abre a Auditoria' }
-const EMPTY_FILTERS = { courseId: '', studentClass: '', groupId: '', aluno: '', from: '', to: '', dias: '', disciplinaId: '', situacao: '' }
+const EMPTY_FILTERS = { courseId: '', studentClass: '', groupId: '', aluno: '', from: '', to: '', dias: '', minFaltas: '', disciplinaId: '', situacao: '' }
+// O relatório que tem o comunicado impresso da turma (B20).
+export const GUARDIAN_REPORT_ID = 'responsaveis-a-avisar'
 
 // Atalho "Registros administrativos" (D7 do P4, só o administrador, audit.view): não é um
 // relatório do servidor (o id é reservado em backend/utils/reports.js); abre a Auditoria,
@@ -106,6 +112,7 @@ export function reportQuery(report, filters) {
     if (filters.to) params.set('to', filters.to)
   }
   if (accepts.has('dias') && filters.dias) params.set('dias', String(filters.dias))
+  if (accepts.has('faltas') && filters.minFaltas) params.set('minFaltas', String(filters.minFaltas))
   if (accepts.has('disciplina') && filters.disciplinaId) params.set('disciplinaId', filters.disciplinaId)
   if (accepts.has('situacao') && filters.situacao) params.set('situacao', filters.situacao)
   return params
@@ -129,6 +136,7 @@ function filledCount(report, filters) {
   if (accepts.has('aluno') && filters.aluno) count += 1
   if (accepts.has('periodo') && (filters.from || filters.to)) count += 1
   if (accepts.has('dias') && filters.dias) count += 1
+  if (accepts.has('faltas') && filters.minFaltas) count += 1
   if (accepts.has('disciplina') && filters.disciplinaId) count += 1
   if (accepts.has('situacao') && filters.situacao) count += 1
   return count
@@ -139,7 +147,7 @@ function fileBase(report) {
 }
 
 // Campo do servidor (field) -> campo da tela.
-const FIELD_OF = { courseId: 'courseId', studentClass: 'studentClass', groupId: 'groupId', studentId: 'aluno', studentEmail: 'aluno', from: 'from', to: 'to', dias: 'dias', disciplinaId: 'disciplinaId', situacao: 'situacao' }
+const FIELD_OF = { courseId: 'courseId', studentClass: 'studentClass', groupId: 'groupId', studentId: 'aluno', studentEmail: 'aluno', from: 'from', to: 'to', dias: 'dias', minFaltas: 'minFaltas', disciplinaId: 'disciplinaId', situacao: 'situacao' }
 
 function errorOf(e) {
   const field = e?.data?.field ? FIELD_OF[e.data.field] || null : null
@@ -241,6 +249,10 @@ function ReportFilters({ report, filters, setFilters, options, optionsLoading, f
           {accepts.has('dias') && (
             <Input label="Sem acesso há (dias)" type="number" inputMode="numeric" min={1} max={365} placeholder="7" value={filters.dias} error={err('dias')}
               helper="De 1 a 365. Vazio: 7 dias." onChange={(e) => set({ dias: e.target.value })} />
+          )}
+          {accepts.has('faltas') && (
+            <Input label="Faltas no período (mínimo)" type="number" inputMode="numeric" min={1} max={999} placeholder="1" value={filters.minFaltas} error={err('minFaltas')}
+              helper="Faltas são aulas. Vazio: 1 falta." onChange={(e) => set({ minFaltas: e.target.value })} />
           )}
         </div>
         {accepts.has('periodo') && (
@@ -382,6 +394,36 @@ function ReportResult({ result, onPage, paging }) {
   )
 }
 
+// "Responsáveis a avisar" (B20): o comunicado impresso da turma da tabela, com o período,
+// o mínimo de faltas e o grupo dela (os filtros que o servidor aplicou).
+function GuardianLetterAction({ result, options, auth, open, setOpen }) {
+  const filtros = result?.filtros || {}
+  if (!filtros.studentClass) {
+    return <p className="text-xs text-muted">Para imprimir o comunicado aos responsáveis (uma folha por aluno), escolha a turma e toque em "Ver relatório".</p>
+  }
+  const readOnly = !canWriteAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_STUDENTS)
+  const curso = (options?.cursos || []).find((item) => item.id === filtros.courseId)
+  const grupo = filtros.groupId ? (options?.grupos || []).find((item) => item.id === filtros.groupId) : null
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-sm text-muted">Uma folha por aluno com a mensagem pronta e o canhoto para o responsável assinar; depois, registre a entrega.</p>
+      <Button size="sm" variant="secondary" icon={Mail} className="h-11 w-full sm:h-8 sm:w-auto" onClick={() => setOpen(true)}>Comunicado aos responsáveis</Button>
+      <GuardianLetterDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        courseId={filtros.courseId}
+        studentClass={filtros.studentClass}
+        courseName={curso?.nome || ''}
+        initial={{ de: filtros.from, ate: filtros.to, motivo: 'faltas' }}
+        minFaltas={filtros.minFaltas || 1}
+        groupId={filtros.groupId || ''}
+        groupName={grupo?.nome || ''}
+        readOnly={readOnly}
+      />
+    </div>
+  )
+}
+
 function ReportView({ report, onBack }) {
   const { courseId: workspaceCourse, className: workspaceClass } = useAdminWorkspace()
   const accepts = new Set(report.filtros || [])
@@ -405,6 +447,9 @@ function ReportView({ report, onBack }) {
   const [notice, setNotice] = useState('')
   const isBoletins = report.tipo === 'boletins'
   const isAuditShortcut = report.tipo === 'auditoria'
+  const isGuardianReport = report.id === GUARDIAN_REPORT_ID
+  const [letterOpen, setLetterOpen] = useState(false)
+  const { auth } = useAuth()
   const navigate = useNavigate()
   const autoRan = useRef(false)
 
@@ -549,6 +594,9 @@ function ReportView({ report, onBack }) {
       ) : result ? (
         <>
           {tableChanged && <p className="text-xs text-warning" role="status">Os filtros mudaram: toque em "Ver relatório" para atualizar a tabela antes de baixar ou imprimir.</p>}
+          {isGuardianReport && (
+            <GuardianLetterAction result={result} options={options.data} auth={auth} open={letterOpen} setOpen={setLetterOpen} />
+          )}
           <ReportResult result={result} paging={busy === 'page'} onPage={(offset) => load(appliedFilters || filters, offset)} />
         </>
       ) : busy !== 'run' && (

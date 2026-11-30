@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import {
   ClipboardCheck, Download, Check, X, Clock, LogOut, FileText, Paperclip, Users,
-  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, UserCheck, CalendarOff, BookOpen,
+  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, UserCheck, CalendarOff, BookOpen, Printer,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
@@ -18,6 +18,7 @@ import { ChamadaDiario } from './ChamadaDiario'
 import { openPrintWindow } from '../../lib/printDocument'
 import { printDiario } from './diarioPrint'
 import { ChamadaGuardianBand } from './GuardianNoticePanel'
+import { GuardianLetterDialog, monthOf } from './GuardianLetterDialog'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -168,6 +169,11 @@ export default function ChamadaPage() {
   // disciplina ('' = todas, uma folha por disciplina).
   const [diarioMes, setDiarioMes] = useState(null)
   const [disciplinas, setDisciplinas] = useState([])
+  // Comunicado aos responsáveis em lote, impresso (B20 / P5-S9, FUN-11): o período
+  // começa no mês da data escolhida. Registrar a entrega atualiza a faixa e o "avisado".
+  const [comunicado, setComunicado] = useState(null)
+  const [guardianRefresh, setGuardianRefresh] = useState(0)
+  const guardianBandKey = useMemo(() => ({ roster, n: guardianRefresh }), [roster, guardianRefresh])
   const toast = useToast()
   const listRef = useRef(null)
   const autosaveRef = useRef(null)
@@ -346,7 +352,7 @@ export default function ChamadaPage() {
     function onKey(e) {
       if (e.target.matches('input, textarea, select')) return
       if (modal) { if (e.key === 'Escape') setModal(null); return }
-      if (exportRange || diarioMes) return
+      if (exportRange || diarioMes || comunicado) return
       const k = e.key.toLowerCase()
       if (k === 'arrowdown') { e.preventDefault(); setFocusIdx((i) => Math.min(visible.length - 1, i + 1)) }
       else if (k === 'arrowup') { e.preventDefault(); setFocusIdx((i) => Math.max(0, i - 1)) }
@@ -365,7 +371,7 @@ export default function ChamadaPage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [visible, focusIdx, ui, modal, exportRange, diarioMes, setStatus, patch])
+  }, [visible, focusIdx, ui, modal, exportRange, diarioMes, comunicado, setStatus, patch])
 
   useEffect(() => {
     if (focusIdx < 0 || !listRef.current) return
@@ -399,6 +405,7 @@ export default function ChamadaPage() {
           <div className="flex flex-wrap gap-2">
             {roster.length > 0 && <Button size="sm" variant="secondary" icon={Download} onClick={() => setExportRange(monthRange(date))}>Exportar CSV</Button>}
             <Button size="sm" variant="secondary" icon={BookOpen} onClick={() => setDiarioMes({ month: (date || '').slice(0, 7), disciplinaId: '' })}>Diário do mês</Button>
+            {roster.length > 0 && <Button size="sm" variant="secondary" icon={Printer} onClick={() => setComunicado({ ...monthOf(date), motivo: 'faltas' })}>Comunicado aos responsáveis</Button>}
             {!readOnly && roster.length > 0 && grade.length > 0 && <Button size="sm" icon={ClipboardCheck} loading={saving} onClick={abrirConclusao}>Concluir chamada</Button>}
           </div>
         )}
@@ -466,7 +473,7 @@ export default function ChamadaPage() {
               {/* Chamada concluída com falta (B19 / P5-S8, FUN-11): quantos faltaram e o
                   atalho para avisar os responsáveis. Some sem falta no dia. */}
               {loadedKey === viewKey && roster.some((s) => s.concluida) && (
-                <ChamadaGuardianBand courseId={activeCourseId} studentClass={className} date={date} refreshKey={roster} readOnly={readOnly}
+                <ChamadaGuardianBand courseId={activeCourseId} studentClass={className} date={date} refreshKey={guardianBandKey} readOnly={readOnly}
                   onNotified={(byEmail) => setGuardianNotified({ key: viewKey, byEmail })} />
               )}
               {/* Barra de progresso + autosave */}
@@ -754,6 +761,18 @@ export default function ChamadaPage() {
           </label>
         </div>
       </ConfirmDialog>
+
+      {/* Comunicado aos responsáveis: uma folha por aluno e "Marcar como entregues" */}
+      <GuardianLetterDialog
+        open={!!comunicado}
+        onClose={() => setComunicado(null)}
+        courseId={activeCourseId}
+        studentClass={className}
+        courseName={courseName}
+        initial={comunicado}
+        readOnly={readOnly}
+        onChanged={() => setGuardianRefresh((n) => n + 1)}
+      />
 
       {/* Desfazer ação em massa */}
       {undoSnap && (

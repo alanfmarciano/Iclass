@@ -5,7 +5,7 @@
 // - id: 'minusculas-com-hifen' (é o caminho GET /api/admin/reports/:id);
 // - permissao: além de reports.view (guarda de /api/admin), a permissão própria do
 //   relatório (texto ou lista, qualquer uma basta); null = só reports.view;
-// - filtros: { curso, turma, aluno, grupo, periodo, dias, disciplina, situacao } com
+// - filtros: { curso, turma, aluno, grupo, periodo, dias, faltas, disciplina, situacao } com
 //   'obrigatorio' ou 'opcional' (o que não está na lista é ignorado);
 // - build(memory, conta, filtros) devolve { colunas: [{ id, rotulo, tipo }], linhas: [{ id
 //   da coluna: valor cru }], resumo?, avisos? }. Valores crus: nota de 0 a 10 (número), pct
@@ -23,12 +23,13 @@
 // os matriculados e ativos do grupo, e a turma do grupo vira a turma do relatório.
 //
 // Limites: período de até 400 dias (padrão: o mês de hoje, no fuso da escola); 'dias' de
-// 1 a 365 (padrão 7); página da tela de 1 a 500 linhas (padrão 100); CSV, XLSX e
+// 1 a 365 (padrão 7); 'faltas' (mínimo de faltas no período, minFaltas) de 1 a 999
+// (padrão 1); página da tela de 1 a 500 linhas (padrão 100); CSV, XLSX e
 // impressão até 5.000 linhas (acima: 400 too_many_rows, "Filtre por período ou turma").
 //
 // Os relatórios da primeira leva estão em utils/reportDefinitions.js. Outros grupos
-// acrescentam os seus (entregas pendentes do C23, responsáveis a avisar do B20) com
-// registerReport no próprio módulo.
+// acrescentam os seus (entregas pendentes do C23; 'responsaveis-a-avisar' do B20, em
+// utils/guardianNotice.js) com registerReport no próprio módulo.
 const { adminCanAccessClass, adminCanAccessCourse, adminCanAccessStudent, filterStudentsForAdmin, findClassByNameAndCourse } = require('../middlewares.js');
 const { canAccessAdminPermission } = require('./adminPermissions.js');
 const { outOfScopeMessage } = require('./adminRoles.js');
@@ -47,6 +48,9 @@ const REPORT_LIMITS = Object.freeze({
     diasMin: 1,
     diasMax: 365,
     diasPadrao: 7,
+    faltasMin: 1,
+    faltasMax: 999,
+    faltasPadrao: 1,
     paginaPadrao: 100,
     paginaMax: 500,
     exportMax: 5000,
@@ -65,6 +69,8 @@ const FILTER_DEFS = Object.freeze({
     aluno: { rotulo: 'Aluno', params: ['studentId', 'studentEmail'] },
     periodo: { rotulo: 'Período', params: ['from', 'to'] },
     dias: { rotulo: 'Dias sem acesso', params: ['dias'] },
+    // Mínimo de faltas (aulas) no período: 'Responsáveis a avisar' (B20 / P5-S9).
+    faltas: { rotulo: 'Faltas no período', params: ['minFaltas'] },
     disciplina: { rotulo: 'Disciplina', params: ['disciplinaId'] },
     situacao: { rotulo: 'Situação', params: ['situacao'] },
 });
@@ -87,6 +93,7 @@ const REPORT_QUERY_SCHEMA = query({
     from: str({ max: 10, pattern: DATE_PATTERN, label: 'data inicial' }),
     to: str({ max: 10, pattern: DATE_PATTERN, label: 'data final' }),
     dias: int({ min: REPORT_LIMITS.diasMin, max: REPORT_LIMITS.diasMax, coerce: true, label: 'dias sem acesso' }),
+    minFaltas: int({ min: REPORT_LIMITS.faltasMin, max: REPORT_LIMITS.faltasMax, coerce: true, label: 'mínimo de faltas' }),
     disciplinaId: str({ max: 60, label: 'disciplina' }),
     situacao: oneOf(Object.keys(SITUACOES), { label: 'situação' }),
     format: oneOf(['json', 'csv', 'xlsx'], { label: 'formato' }),
@@ -300,6 +307,12 @@ function resolveContext(memory, account, report, params, { hoje, now, fuso }) {
         applied.dias = dias;
     }
 
+    let minFaltas = null;
+    if (accepts('faltas')) {
+        minFaltas = Number.isInteger(params.minFaltas) ? params.minFaltas : REPORT_LIMITS.faltasPadrao;
+        applied.minFaltas = minFaltas;
+    }
+
     // Turmas do relatório: a escolhida (ou a do grupo); sem turma, as do curso que a conta
     // vê; sem curso nem turma, todas as que ela vê.
     const turmas = turma
@@ -348,6 +361,7 @@ function resolveContext(memory, account, report, params, { hoje, now, fuso }) {
     if (aluno) filtrosAplicados.push({ id: 'aluno', rotulo: FILTER_DEFS.aluno.rotulo, valor: displayName(aluno) || maskPlaceholderEmails(emailOf(aluno)) });
     if (periodo) filtrosAplicados.push({ id: 'periodo', rotulo: FILTER_DEFS.periodo.rotulo, valor: `${formatDateBR(periodo.de)} a ${formatDateBR(periodo.ate)}` });
     if (dias !== null) filtrosAplicados.push({ id: 'dias', rotulo: FILTER_DEFS.dias.rotulo, valor: `${dias} ${dias === 1 ? 'dia' : 'dias'} ou mais` });
+    if (minFaltas !== null) filtrosAplicados.push({ id: 'faltas', rotulo: FILTER_DEFS.faltas.rotulo, valor: `${minFaltas} ${minFaltas === 1 ? 'falta' : 'faltas'} ou mais` });
     if (disciplina) filtrosAplicados.push({ id: 'disciplina', rotulo: FILTER_DEFS.disciplina.rotulo, valor: disciplina.nome });
     if (situacao) filtrosAplicados.push({ id: 'situacao', rotulo: FILTER_DEFS.situacao.rotulo, valor: SITUACOES[situacao] });
 
@@ -361,6 +375,7 @@ function resolveContext(memory, account, report, params, { hoje, now, fuso }) {
             aluno,
             periodo,
             dias,
+            minFaltas,
             disciplina,
             situacao,
             hoje,

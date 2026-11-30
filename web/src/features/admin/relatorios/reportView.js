@@ -62,6 +62,11 @@ const RESUMO_LABELS = {
   eventos: ['Liberações e bloqueios no período', 'numero'],
   itens: ['Materiais', 'numero'],
   liberadosAgora: ['Liberados agora', 'numero'],
+  // Responsáveis a avisar (B20)
+  aAvisar: ['Ainda sem aviso', 'numero'],
+  avisados: ['Já avisados', 'numero'],
+  semContato: ['Sem contato do responsável', 'numero'],
+  maiores: ['Maiores de idade', 'numero'],
 }
 
 function humanizeKey(key) {

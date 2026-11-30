@@ -152,8 +152,10 @@ test.after(async () => {
 test('[UC-RELATORIO-001] catálogo: os relatórios da primeira leva para quem tem reports.view, com filtros e formatos; o Professor auxiliar fica de fora', async () => {
     const res = await as('admin', '/api/admin/reports');
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    // Os boletins da turma (B14) vêm no fim do catálogo, só para imprimir.
-    assert.deepEqual(res.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'report-cards']);
+    // Os boletins da turma (B14) vêm no fim do catálogo, só para imprimir. 'Responsáveis a
+    // avisar' (B20) entra pelo próprio módulo (utils/guardianNotice.js), depois da primeira
+    // leva.
+    assert.deepEqual(res.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'report-cards']);
     const freq = res.body.relatorios.find(item => item.id === 'frequencia-turma');
     assert.equal(freq.titulo, 'Frequência por disciplina e período');
     assert.deepEqual(freq.obrigatorios, ['curso']);
@@ -165,7 +167,7 @@ test('[UC-RELATORIO-001] catálogo: os relatórios da primeira leva para quem te
     for (const who of ['professor', 'secretaria', 'coordenacao']) {
         const list = await as(who, '/api/admin/reports');
         assert.equal(list.status, 200, who);
-        assert.deepEqual(list.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'report-cards'], who);
+        assert.deepEqual(list.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'report-cards'], who);
     }
     // Professor auxiliar: sem reports.view (o papel não lê nota).
     assert.equal((await as('monitor', '/api/admin/reports')).status, 403);
@@ -705,7 +707,8 @@ test('[UC-RELATORIO-001] cada relatório da primeira leva roda com o seed de dem
     assert.ok(token, 'login do administrador do seed');
     const { courseId, className } = seeded.body.exam;
     const query = `courseId=${courseId}&studentClass=${encodeURIComponent(className)}&from=2026-01-01&to=2026-12-31`;
-    for (const id of FIRST_WAVE_IDS) {
+    // 'Responsáveis a avisar' (B20, registrado por utils/guardianNotice.js) roda igual.
+    for (const id of [...FIRST_WAVE_IDS, 'responsaveis-a-avisar']) {
         const screen = await request(app).get(`/api/admin/reports/${id}?${query}`).set('x-admin-session', token);
         assert.equal(screen.status, 200, `${id}: ${JSON.stringify(screen.body)}`);
         const header = screen.body.relatorio.colunas.map(column => column.rotulo);
