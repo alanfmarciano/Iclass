@@ -5,9 +5,16 @@
 //   makeBackup do admin.js na G3-S8b). O formato do nome não muda: o carimbo é o mesmo
 //   de backupStore.js (ISO com ":" e "." trocados por "-") e a retenção continua a do
 //   pruneEditBackups (as 30 mais recentes de cada chave).
-// - Só as apostilas (.md.bak) têm lista, leitura e restauração. A lista pega só a chave
+// - Só as apostilas (.md.bak) têm lista, leitura e restauração (D12). Avaliações e
+//   gabaritos ficam de fora em qualquer grafia (isRestrictedContentKey, a mesma regra do
+//   GET /:key.md): o PUT do material grava .md.bak de 'Avaliacao_*', mas ler ou restaurar
+//   esse texto mostraria o gabarito e mexeria em prova já aplicada. A lista pega só a chave
 //   exata: 'Apostila_FUTEC_1' não pega os .bak de 'Apostila_FUTEC_1_JOYA' (a cópia de uma
 //   turma), porque o resto do nome precisa ser exatamente "_<carimbo>.md.bak".
+// - O .bak novo é sempre o mais novo da sua chave: o carimbo é o de agora ou, se já houver
+//   .bak com carimbo à frente do relógio (relógio que estava adiantado e foi corrigido),
+//   1 ms depois do mais novo. Sem isso a retenção das 30 apagaria na hora o .bak que acabou
+//   de ser gravado, e a restauração não daria para desfazer.
 // - Restaurar é uma edição normal: grava antes o .bak do texto atual (então dá para
 //   desfazer a restauração) e depois escreve a versão escolhida sem tokens de sessão nos
 //   links de arquivo (stripFileAccessTokens, como o PUT da apostila). Ler uma versão passa
@@ -19,8 +26,8 @@
 //   apostila que não existe), para a rota responder com sendRouteError.
 //
 // Pastas: as de runtimePaths, lidas a cada chamada; os testes passam backupsDir e
-// contentDir. Este módulo só carrega database.js (por contentMedia.js) quando lê ou
-// restaura sem um `sanitize` próprio.
+// contentDir. Este módulo só carrega database.js (por contentAccess.js e contentMedia.js)
+// quando é chamado para listar, ler ou restaurar, nunca ao ser importado.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -33,11 +40,16 @@ const STAMP_SOURCE = '\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z';
 const STAMP = new RegExp(`^${STAMP_SOURCE}$`);
 // Chave de apostila: a mesma regra do PUT /api/admin/material/:key e de SAFE_CONTENT_KEY.
 const MATERIAL_KEY = /^[a-zA-Z0-9_-]+$/;
-// Teto da chave pelo nome do .bak, não por um número arbitrário: '<chave>_<carimbo>.json.bak'
-// precisa caber nos 255 bytes de um nome de arquivo (24 do carimbo, 1 do '_', 9 de
-// '.json.bak'). Assim toda chave que o makeBackup antigo conseguia gravar continua valendo
-// (as cópias de turma, '<chave>__turma_<sufixo>', passam de 200).
-const KEY_MAX_BYTES = 255 - 1 - 24 - '.json.bak'.length;
+// Teto da chave pelo nome do .bak, não por um número arbitrário: '<chave>_<carimbo><ext>.bak'
+// precisa caber nos 255 bytes de um nome de arquivo (24 do carimbo, 1 do '_', 7 de '.md.bak'
+// ou 9 de '.json.bak'). Assim toda chave que o makeBackup antigo conseguia gravar continua
+// valendo: até 223 bytes na apostila e 221 na avaliação (as cópias de turma,
+// '<chave>__turma_<sufixo>', passam de 200).
+function keyMaxBytes(ext) {
+    return 255 - 1 - 24 - `${ext}.bak`.length;
+}
+const KEY_MAX_BYTES = keyMaxBytes('.md');
+const JSON_KEY_MAX_BYTES = keyMaxBytes('.json');
 // Nomes que nunca viram chave (defesa extra para quem usar a chave num objeto).
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 // Caracteres que não podem estar num nome de arquivo (Windows incluído).
@@ -82,20 +94,31 @@ function isVersionId(id) {
 
 // --- chaves ----------------------------------------------------------------------------
 
-// Chave de apostila válida (string). Recusa com status 400.
+// Avaliação ou gabarito (Avaliacao_*, Gabarito_*, em qualquer grafia): a regra é a de
+// contentAccess.js, carregado só aqui porque ele carrega database.js.
+function isRestrictedKey(key) {
+    return require('./contentAccess.js').isRestrictedContentKey(key);
+}
+
+// Chave de apostila com versões (string). Recusa com status 400 a chave inválida e a de
+// avaliação ou gabarito (D12: versões só das apostilas).
 function assertMaterialKey(key) {
     const value = typeof key === 'string' ? key : '';
     if (!value || value.length > KEY_MAX_BYTES || !MATERIAL_KEY.test(value) || RESERVED_KEYS.has(value)) {
         throw refusal('Chave de material inválida.', 400, 'INVALID_KEY');
     }
+    if (isRestrictedKey(value)) {
+        throw refusal('Avaliações e gabaritos não têm versões por aqui: só as apostilas.', 400, 'RESTRICTED_KEY');
+    }
     return value;
 }
 
 // Chave do .bak de uma edição (apostila ou avaliação): vira parte do nome do arquivo, então
-// não pode ter separador de pasta, caractere proibido no Windows nem ser "." ou "..".
-function assertBackupKey(key) {
+// não pode ter separador de pasta, caractere proibido no Windows nem ser "." ou "..". O
+// teto depende da extensão ('.md' ou '.json').
+function assertBackupKey(key, ext) {
     const value = typeof key === 'string' ? key : '';
-    if (!value || Buffer.byteLength(value, 'utf8') > KEY_MAX_BYTES || value === '.' || value === '..' || UNSAFE_FILE_CHARS.test(value) || RESERVED_KEYS.has(value)) {
+    if (!value || Buffer.byteLength(value, 'utf8') > keyMaxBytes(ext) || value === '.' || value === '..' || UNSAFE_FILE_CHARS.test(value) || RESERVED_KEYS.has(value)) {
         throw refusal('Chave de material inválida.', 400, 'INVALID_KEY');
     }
     return value;
@@ -118,11 +141,30 @@ function fileInside(dir, name) {
 
 // --- gravar o .bak de uma edição --------------------------------------------------------
 
-// Cria o arquivo com um carimbo que ainda não existe ('wx': nunca sobrescreve outro .bak).
-// Duas gravações no mesmo milissegundo ganham carimbos seguidos (+1 ms), sem perder a
-// primeira. Devolve { id, nome, arquivo }.
+// Maior carimbo (em ms) entre os .bak da chave exata com esta extensão, ou null. Os nomes
+// são os mesmos que a retenção agrupa ('<chave>_<carimbo><ext>.bak').
+function newestStampMs(dir, key, ext) {
+    const prefix = `${key}_`;
+    const suffix = `${ext}.bak`;
+    let newest = null;
+    readNames(dir).forEach(name => {
+        if (!name.startsWith(prefix) || !name.endsWith(suffix)) return;
+        const id = name.slice(prefix.length, name.length - suffix.length);
+        if (!isVersionId(id)) return;
+        const ms = stampToMs(id);
+        if (newest === null || ms > newest) newest = ms;
+    });
+    return newest;
+}
+
+// Cria o arquivo com um carimbo que ainda não existe ('wx': nunca sobrescreve outro .bak),
+// nunca anterior ao mais novo da chave (ver o começo do arquivo). Duas gravações no mesmo
+// milissegundo ganham carimbos seguidos (+1 ms), sem perder a primeira. Devolve
+// { id, nome, arquivo }.
 function writeUniqueBackup(dir, key, ext, content, nowMs) {
     let ms = Number.isFinite(nowMs) ? Math.floor(nowMs) : Date.now();
+    const newest = newestStampMs(dir, key, ext);
+    if (newest !== null && newest >= ms) ms = newest + 1;
     for (let attempt = 0; attempt < STAMP_ATTEMPTS; attempt += 1, ms += 1) {
         const id = stampOf(ms);
         const nome = `${key}_${id}${ext}.bak`;
@@ -152,16 +194,22 @@ function writeUniqueBackup(dir, key, ext, content, nowMs) {
 // Guarda o texto anterior de uma apostila (isJson false, .md.bak) ou avaliação (isJson
 // true, .json.bak) e aplica a retenção das 30 mais recentes por chave. O terceiro
 // parâmetro aceita o booleano do antigo makeBackup(key, content, isJson) ou
-// { isJson, backupsDir, now }. Devolve { id, nome, arquivo, tamanho }.
+// { isJson, backupsDir, now }. Devolve { id, nome, arquivo, tamanho }. Se a retenção
+// tirar o .bak recém-gravado (só com nomes fora do padrão na pasta), recusa com 500: quem
+// chama não pode seguir achando que o texto anterior ficou guardado.
 function saveEditBackup(key, content, options = {}) {
     const opts = typeof options === 'boolean' ? { isJson: options } : (options || {});
-    const safeKey = assertBackupKey(key);
+    const ext = opts.isJson ? '.json' : '.md';
+    const safeKey = assertBackupKey(key, ext);
     const dir = backupsDirOf(opts);
     fs.mkdirSync(dir, { recursive: true });
     const text = typeof content === 'string' ? content : String(content === undefined || content === null ? '' : content);
-    const saved = writeUniqueBackup(dir, safeKey, opts.isJson ? '.json' : '.md', text, opts.now);
-    // A retenção nunca derruba a gravação: o .bak novo já está no disco.
+    const saved = writeUniqueBackup(dir, safeKey, ext, text, opts.now);
+    // Um erro da retenção não derruba a gravação: o .bak novo já está no disco.
     try { pruneEditBackups(dir); } catch (error) { /* fica para a próxima gravação */ }
+    if (!fs.existsSync(saved.arquivo)) {
+        throw refusal('Não foi possível guardar a cópia da versão anterior.', 500, 'BACKUP_NOT_KEPT');
+    }
     return { ...saved, tamanho: Buffer.byteLength(text, 'utf8') };
 }
 
@@ -317,6 +365,7 @@ function restoreVersion(key, id, options = {}) {
 }
 
 module.exports = {
+    JSON_KEY_MAX_BYTES,
     KEY_MAX_BYTES,
     MAX_VERSIONS,
     assertMaterialKey,

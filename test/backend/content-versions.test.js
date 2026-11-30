@@ -128,16 +128,27 @@ test('[UC-CONTEUDO-006] saveEditBackup recusa chave que vira caminho e não grav
     fs.rmSync(spaced.arquivo);
 
     // Cópia de turma de uma chave longa ('<chave de 200>__turma_<sufixo>'): o makeBackup antigo
-    // gravava, então continua gravando, listando e restaurando (.json.bak no maior caso).
-    const longKey = `${'A'.repeat(200)}__turma_${'b'.repeat(versions.KEY_MAX_BYTES - 208)}`;
-    assert.equal(longKey.length, versions.KEY_MAX_BYTES);
-    const saved = versions.saveEditBackup(longKey, '{}', { backupsDir: dirs.backupsDir, isJson: true, now: BASE });
+    // gravava, então continua gravando, listando e restaurando. O teto é o do nome do .bak:
+    // 221 bytes na avaliação (.json.bak) e 223 na apostila (.md.bak).
+    assert.equal(versions.JSON_KEY_MAX_BYTES, 221);
+    assert.equal(versions.KEY_MAX_BYTES, 223);
+    const jsonKey = `${'A'.repeat(200)}__turma_${'b'.repeat(versions.JSON_KEY_MAX_BYTES - 208)}`;
+    const saved = versions.saveEditBackup(jsonKey, '{}', { backupsDir: dirs.backupsDir, isJson: true, now: BASE });
     assert.equal(Buffer.byteLength(saved.nome), 255);
-    versions.saveEditBackup(longKey, '# longa', { backupsDir: dirs.backupsDir, now: BASE });
+    assert.throws(() => versions.saveEditBackup(`${jsonKey}c`, '{}', { backupsDir: dirs.backupsDir, isJson: true, now: BASE }), error => error.status === 400);
+    const longKey = `${'A'.repeat(200)}__turma_${'b'.repeat(versions.KEY_MAX_BYTES - 208)}`;
+    assert.equal(longKey.length, 223);
+    const savedMd = versions.saveEditBackup(longKey, '# longa', { backupsDir: dirs.backupsDir, now: BASE });
+    assert.equal(Buffer.byteLength(savedMd.nome), 255);
     assert.deepEqual(versions.listVersions(longKey, dirs).map(item => item.id), [stamp(BASE)]);
     fs.writeFileSync(path.join(dirs.contentDir, `${longKey}.md`), 'atual', 'utf8');
     versions.restoreVersion(longKey, stamp(BASE), { ...dirs, now: BASE + MINUTE, sanitize: noSanitize });
     assert.equal(fs.readFileSync(path.join(dirs.contentDir, `${longKey}.md`), 'utf8'), '# longa');
+    assert.equal(versions.readVersion(longKey, stamp(BASE + MINUTE), { ...dirs, sanitize: noSanitize }).markdown, 'atual');
+    // .md.bak de 223 bytes que o makeBackup antigo deixou no disco: aparece na lista.
+    const oldKey = 'L'.repeat(223);
+    writeOldBak(dirs.backupsDir, oldKey, BASE, '# antiga longa');
+    assert.deepEqual(versions.listVersions(oldKey, dirs).map(item => item.id), [stamp(BASE)]);
 });
 
 test('[UC-CONTEUDO-006] listVersions lista só a chave exata, a mais nova primeiro, no máximo 30', () => {
@@ -337,4 +348,71 @@ test('[UC-CONTEUDO-006] sem sanitize próprio, a restauração tira o token de s
     writeOldBak(dirs.backupsDir, 'Apostila_Imagem', BASE, '![diagrama](/uploads/diagrama.png?access=token-do-professor&v=2)\n');
     versions.restoreVersion('Apostila_Imagem', stamp(BASE), { ...dirs, now: BASE + MINUTE, ownHosts: ['127.0.0.1:3000'] });
     assert.equal(fs.readFileSync(path.join(dirs.contentDir, 'Apostila_Imagem.md'), 'utf8'), '![diagrama](/uploads/diagrama.png?v=2)\n');
+});
+
+test('[UC-CONTEUDO-006] avaliações e gabaritos não têm versões: lista, leitura e restauração recusam em qualquer grafia', () => {
+    const dirs = freshDirs();
+    // O PUT do material grava .md.bak de uma avaliação (o makeBackup não distingue): o .bak
+    // continua sendo gravado, mas não sai nem volta por aqui (D12; o GET /:key.md dá 403).
+    const evaluationKeys = ['Avaliacao_FECOP_1', 'AVALIACAO_FECOP_1', 'avaliacao_fecop_1', 'Gabarito_FUTEC_2', 'GABARITO_x', 'Avaliacao_FECOP_1_JOYA'];
+    for (const key of evaluationKeys) {
+        const content = `# 📝 Avaliação ${key}\n\nGabarito: B`;
+        const saved = versions.saveEditBackup(key, content, { backupsDir: dirs.backupsDir, now: BASE });
+        assert.equal(fs.readFileSync(saved.arquivo, 'utf8'), content, 'o .bak da edição continua sendo gravado');
+        fs.writeFileSync(path.join(dirs.contentDir, `${key}.md`), 'atual da avaliação', 'utf8');
+        assert.throws(() => versions.listVersions(key, dirs), error => error.status === 400 && error.code === 'RESTRICTED_KEY', `lista ${key}`);
+        assert.throws(() => versions.readVersion(key, saved.id, { ...dirs, sanitize: noSanitize }), error => error.status === 400 && error.code === 'RESTRICTED_KEY', `lê ${key}`);
+        assert.throws(() => versions.restoreVersion(key, saved.id, { ...dirs, now: BASE + MINUTE, sanitize: noSanitize }), error => error.status === 400 && error.code === 'RESTRICTED_KEY', `restaura ${key}`);
+        assert.equal(fs.readFileSync(path.join(dirs.contentDir, `${key}.md`), 'utf8'), 'atual da avaliação', 'nada sobrescrito');
+    }
+    // Só o .bak de cada gravação acima: a recusa da restauração não gravou o .bak da atual.
+    assert.equal(bakNames(dirs.backupsDir).length, evaluationKeys.length);
+    // Uma apostila com 'avaliacao' no meio do nome continua com versões.
+    writeOldBak(dirs.backupsDir, 'Apostila_avaliacao_diagnostica', BASE, '# Apostila');
+    assert.deepEqual(versions.listVersions('Apostila_avaliacao_diagnostica', dirs).map(item => item.id), [stamp(BASE)]);
+});
+
+test('[UC-CONTEUDO-006] relógio atrasado em relação aos .bak guardados: o .bak da atual fica e a restauração pode ser desfeita', () => {
+    const dirs = freshDirs();
+    const current = path.join(dirs.contentDir, 'Apostila_Relogio.md');
+    fs.writeFileSync(current, 'TEXTO ATUAL IMPORTANTE', 'utf8');
+    // 30 .bak de quando o relógio estava adiantado (2027); agora o relógio voltou para 2026.
+    const FUTURE = Date.UTC(2027, 0, 1, 0, 0, 0, 0);
+    for (let i = 0; i < 30; i += 1) writeOldBak(dirs.backupsDir, 'Apostila_Relogio', FUTURE + i * MINUTE, `futura ${i}`);
+    const now = Date.UTC(2026, 10, 30, 0, 0, 0, 0);
+
+    const result = versions.restoreVersion('Apostila_Relogio', stamp(FUTURE + 5 * MINUTE), { ...dirs, now, sanitize: noSanitize });
+    assert.equal(fs.readFileSync(current, 'utf8'), 'futura 5');
+    // O .bak da atual ganha carimbo depois do mais novo e sobrevive à retenção.
+    assert.equal(result.backupDaAtual, stamp(FUTURE + 29 * MINUTE + 1));
+    assert.equal(result.antes.carimbo, result.backupDaAtual);
+    const list = versions.listVersions('Apostila_Relogio', dirs);
+    assert.equal(list.length, 30, 'a retenção continua em 30');
+    assert.equal(list[0].id, result.backupDaAtual);
+    assert.equal(versions.readVersion('Apostila_Relogio', result.backupDaAtual, { ...dirs, sanitize: noSanitize }).markdown, 'TEXTO ATUAL IMPORTANTE');
+    // Desfazer devolve o texto atual.
+    versions.restoreVersion('Apostila_Relogio', result.backupDaAtual, { ...dirs, now: now + MINUTE, sanitize: noSanitize });
+    assert.equal(fs.readFileSync(current, 'utf8'), 'TEXTO ATUAL IMPORTANTE');
+
+    // O mesmo vale para o .bak de uma edição comum (o PUT, depois da G3-S8b) e para a outra
+    // extensão, que tem a sua própria contagem: o .json.bak usa o relógio.
+    const edit = versions.saveEditBackup('Apostila_Relogio', 'texto antes do PUT', { backupsDir: dirs.backupsDir, now });
+    assert.ok(edit.id > result.backupDaAtual);
+    assert.ok(fs.existsSync(edit.arquivo));
+    const json = versions.saveEditBackup('Apostila_Relogio', '{}', { backupsDir: dirs.backupsDir, isJson: true, now });
+    assert.equal(json.id, stamp(now));
+});
+
+test('[UC-CONTEUDO-006] se a retenção tirar o .bak recém-gravado, a restauração recusa sem sobrescrever a apostila', () => {
+    const dirs = freshDirs();
+    const current = path.join(dirs.contentDir, 'Apostila_Estranha.md');
+    fs.writeFileSync(current, 'texto atual', 'utf8');
+    writeOldBak(dirs.backupsDir, 'Apostila_Estranha', BASE, 'versão boa');
+    // 30 nomes no padrão da retenção, mas com data que não existe (fora da lista e do
+    // cálculo do carimbo) e que ficam à frente de qualquer carimbo real na ordenação.
+    for (let i = 0; i < 30; i += 1) {
+        fs.writeFileSync(path.join(dirs.backupsDir, `Apostila_Estranha_9999-99-${String(i).padStart(2, '0')}T00-00-00-000Z.md.bak`), 'lixo');
+    }
+    assert.throws(() => versions.restoreVersion('Apostila_Estranha', stamp(BASE), { ...dirs, now: BASE + MINUTE, sanitize: noSanitize }), error => error.status === 500 && error.code === 'BACKUP_NOT_KEPT');
+    assert.equal(fs.readFileSync(current, 'utf8'), 'texto atual', 'a apostila não foi sobrescrita');
 });
