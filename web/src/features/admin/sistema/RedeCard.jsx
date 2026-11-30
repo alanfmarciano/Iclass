@@ -12,13 +12,16 @@ import { api } from '../../../lib/api'
 import { useToast } from '../../../context/ToastProvider'
 import { ADMIN_ACCESS_MODES, ADMIN_ACCESS_OPTIONS, adminAccessLabel, CERTIFICATE_GUIDE_PATH, secureAdminLoginUrl } from '../../../lib/adminAccess'
 import { ConexaoSeguraSection } from './ConexaoSeguraSection'
+import { NomeNaRedeSection } from './NomeNaRedeSection'
 
 // Cartão Rede da tela Sistema (H6): endereço para os alunos, com o QR code (H6a, OPS-10),
 // os outros adaptadores desta máquina e, para quem gerencia o sistema, onde o painel do
 // professor abre (settings.network.adminAccess, SEG-03, H6b). Só o administrador troca a
 // regra; o professor vê qual vale. A opção da conexão segura ('rede') fica desligada
 // enquanto o https não funcionar neste IClass, e a seção "Conexão segura" (H6c, só para o
-// administrador) mostra o certificado e liga o https para os alunos.
+// administrador) mostra o certificado e liga o https para os alunos. "Nome na rede"
+// (A21c, mDNS): o estado do nome fixo (iclass.local) para todos; o administrador troca o
+// nome e liga ou desliga o anúncio.
 
 // GET /api/admin/network-info: { recommended, addresses: [{ name, address, kind, recommended,
 // url }] }. A versão anterior devolvia só [{ name, address }]: sem url, mostra o IP.
@@ -125,6 +128,9 @@ export function RedeCard({ canManage = false, isAdmin = false }) {
               <div className="min-w-0 space-y-1.5">
                 <p className="text-xs font-semibold uppercase text-muted">Para os alunos</p>
                 <p className="font-mono text-lg font-bold text-text break-all" data-testid="student-url">{studentUrl}</p>
+                {room.data?.nameUrl && room.data?.mdnsState === 'ativo' && (
+                  <p className="text-sm text-muted break-all" data-testid="student-name-url">ou digite <span className="font-mono text-text">{room.data.nameUrl}</span></p>
+                )}
                 {adapters.recommended.name && <p className="text-xs text-muted">Adaptador: {adapters.recommended.name}. Digite com o número da porta depois dos dois-pontos.</p>}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Button size="sm" variant="secondary" icon={Copy} onClick={() => copy(studentUrl, { success: 'Endereço copiado', label: 'Endereço da sala' })}>Copiar endereço</Button>
@@ -152,6 +158,13 @@ export function RedeCard({ canManage = false, isAdmin = false }) {
           )}
         </div>
 
+        <NomeNaRedeSection
+          name={net?.hostname && typeof net.hostname === 'object' ? net.hostname : null}
+          settings={canManage && isAdmin ? settings.data : null}
+          port={net?.port}
+          canEdit={canManage && isAdmin && !!settings.data?.hostname}
+          onSaved={reloadAfterSecureChange}
+        />
         {canManage && current && (
           <div className="border-t border-border pt-4 space-y-3" data-testid="admin-access-settings">
             <div>

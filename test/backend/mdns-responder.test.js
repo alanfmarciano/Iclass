@@ -1,0 +1,477 @@
+// Nome fixo na rede da sala (fase 3, A21c / P6-S8, D19; OPS-10): o responder mDNS do
+// IClass (backend/utils/mdnsResponder.js), sem pacote novo. Antes não havia nada: o aluno
+// só tinha o IP, que muda de uma aula para outra, e o https (H6c) dependia do IP.
+// Tudo aqui roda no loopback, com a porta UDP 0 (sorteada) no lugar da 5353 e um "grupo"
+// que é uma porta local de teste (o multicast de verdade é conferido ao vivo).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const dgram = require('node:dgram');
+
+const mdns = require('../../backend/utils/mdnsResponder.js');
+
+const { TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_NSEC, buildPacket, parsePacket } = mdns;
+const IFACES = [{ address: '192.168.0.10', netmask: '255.255.255.0' }];
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Um socket de teste: guarda o que recebe e pode responder.
+async function peer({ onPacket } = {}) {
+    const socket = dgram.createSocket('udp4');
+    const received = [];
+    socket.on('message', (buf, rinfo) => {
+        let packet = null;
+        try { packet = parsePacket(buf); } catch (e) { packet = null; }
+        received.push({ buf, rinfo, packet });
+        if (onPacket && packet) onPacket(packet, rinfo, socket);
+    });
+    await new Promise(resolve => socket.bind(0, '127.0.0.1', resolve));
+    return {
+        socket,
+        received,
+        port: socket.address().port,
+        send: (buf, port) => new Promise(resolve => socket.send(buf, port, '127.0.0.1', () => resolve())),
+        close: () => new Promise(resolve => socket.close(resolve)),
+    };
+}
+
+async function waitFor(check, ms = 2000) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+        const value = check();
+        if (value) return value;
+        await sleep(10);
+    }
+    return check();
+}
+
+function responderFor(sink, extra = {}) {
+    return mdns.createMdnsResponder({
+        hostname: 'iclass',
+        port: 0,
+        interfaces: () => IFACES,
+        joinMulticast: false,
+        multicastAddress: '127.0.0.1',
+        multicastPort: sink.port,
+        probeIntervalMs: 15,
+        announceIntervalMs: 15,
+        tiebreakRetryMs: 30,
+        ...extra,
+    });
+}
+
+test('[UC-REDE-006] pacote DNS: montagem com nomes comprimidos e leitura de volta', () => {
+    const buf = buildPacket({
+        id: 0x1234,
+        flags: 0x8400,
+        questions: [{ name: 'iclass.local', type: TYPE_A }],
+        answers: [{ name: 'iclass.local', type: TYPE_A, ttl: 120, cacheFlush: true, address: '192.168.0.10' }],
+        additionals: [{ name: 'iclass.local', type: TYPE_NSEC, ttl: 120, cacheFlush: true, types: [TYPE_A] }],
+    });
+    // O nome aparece uma vez por extenso; depois, ponteiro (0xC0 0x0C, o offset 12).
+    assert.equal(buf.indexOf(Buffer.from('iclass')), 13);
+    assert.equal(buf.indexOf(Buffer.from('iclass'), 14), buf.lastIndexOf(Buffer.from('iclass')), 'só o NSEC repete o nome (sem compressão nos dados)');
+    assert.ok(buf.includes(Buffer.from([0xc0, 0x0c])));
+    const packet = parsePacket(buf);
+    assert.equal(packet.id, 0x1234);
+    assert.equal(packet.response, true);
+    assert.deepEqual(packet.questions, [{ name: 'iclass.local', type: TYPE_A, qclass: 1, unicast: false }]);
+    assert.equal(packet.answers[0].address, '192.168.0.10');
+    assert.equal(packet.answers[0].ttl, 120);
+    assert.equal(packet.answers[0].cacheFlush, true);
+    // NSEC: próximo nome = o próprio, janela 0 com só o tipo A (bit 1).
+    const nsec = packet.additionals[0];
+    assert.equal(nsec.type, TYPE_NSEC);
+    assert.deepEqual([...nsec.data.subarray(-3)], [0, 1, 0x40]);
+});
+
+test('[UC-REDE-006] pacote malformado (ponteiro em laço, rótulo além do fim) é recusado sem travar', () => {
+    const loop = Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 12, 0, 1, 0, 1]);
+    assert.throws(() => parsePacket(loop));
+    const short = Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 20, 0x61]);
+    assert.throws(() => parsePacket(short));
+    assert.throws(() => parsePacket(Buffer.alloc(4)));
+});
+
+test('[UC-REDE-006] nome na rede: formato aceito e o que a pessoa digita', () => {
+    assert.equal(mdns.normalizeHostnameInput('sala3'), 'sala3');
+    assert.equal(mdns.normalizeHostnameInput(' Sala3 '), 'sala3');
+    assert.equal(mdns.normalizeHostnameInput('sala3.local'), 'sala3');
+    assert.equal(mdns.normalizeHostnameInput('Sala 3'), null);
+    assert.equal(mdns.normalizeHostnameInput('sala_3'), null);
+    assert.equal(mdns.normalizeHostnameInput('salão'), null);
+    assert.equal(mdns.normalizeHostnameInput('-sala'), null);
+    assert.equal(mdns.normalizeHostnameInput('localhost'), null);
+    assert.equal(mdns.normalizeHostnameInput('a'.repeat(33)), null);
+    assert.equal(mdns.normalizeHostnameInput('a'.repeat(32)), 'a'.repeat(32));
+    assert.equal(mdns.sameSubnet('192.168.0.10', '192.168.0.77', '255.255.255.0'), true);
+    assert.equal(mdns.sameSubnet('192.168.0.10', '192.168.1.77', '255.255.255.0'), false);
+    assert.equal(mdns.sameSubnet('10.1.2.3', '10.9.9.9', '255.0.0.0'), true);
+});
+
+test('[UC-REDE-006] pergunta unicast legada no loopback: resposta A com o mesmo ID, a pergunta repetida e TTL ≤ 10', async () => {
+    const sink = await peer();
+    const responder = responderFor(sink);
+    const final = await responder.start();
+    assert.equal(final.estado, 'ativo');
+    assert.equal(final.emUso, 'iclass');
+    const client = await peer();
+    try {
+        await client.send(buildPacket({ id: 0xbeef, questions: [{ name: 'IClass.Local', type: TYPE_A }] }), final.porta);
+        const reply = await waitFor(() => client.received[0]);
+        assert.ok(reply, 'respondeu');
+        const packet = reply.packet;
+        assert.equal(packet.id, 0xbeef);
+        assert.equal(packet.response, true);
+        assert.equal(packet.questions[0].name.toLowerCase(), 'iclass.local');
+        assert.equal(packet.answers.length, 1);
+        assert.equal(packet.answers[0].type, TYPE_A);
+        // Quem perguntou (127.0.0.1) não está na sub-rede do adaptador: vale o adaptador.
+        assert.equal(packet.answers[0].address, '192.168.0.10');
+        assert.ok(packet.answers[0].ttl <= 10);
+        assert.equal(packet.answers[0].cacheFlush, false, 'unicast legado sem o bit de cache-flush');
+
+        // Outro nome, outro tipo de registro ou outra classe: nenhuma resposta.
+        await client.send(buildPacket({ id: 2, questions: [{ name: 'outro.local', type: TYPE_A }] }), final.porta);
+        await client.send(buildPacket({ id: 3, questions: [{ name: 'iclass.local', type: 16 }] }), final.porta);
+        await client.send(Buffer.from('lixo que não é DNS'), final.porta);
+        await sleep(120);
+        assert.equal(client.received.length, 1);
+
+        // AAAA: a negativa NSEC (só há A), com o A junto.
+        await client.send(buildPacket({ id: 4, questions: [{ name: 'iclass.local', type: TYPE_AAAA }] }), final.porta);
+        const aaaa = await waitFor(() => client.received[1]);
+        assert.equal(aaaa.packet.id, 4);
+        assert.equal(aaaa.packet.answers[0].type, TYPE_NSEC);
+        assert.equal(aaaa.packet.additionals[0].address, '192.168.0.10');
+    } finally {
+        await responder.stop();
+        await client.close();
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] pergunta mDNS de verdade: QU responde direto e sem QU responde no grupo, com TTL 120', async () => {
+    const sink = await peer();
+    const client = await peer();
+    const responder = responderFor(sink, { standardPort: client.port });
+    try {
+        const started = await responder.start();
+        assert.equal(started.estado, 'ativo');
+        await waitFor(() => sink.received.filter(item => item.packet && item.packet.response).length >= 2);
+        const before = sink.received.length;
+        await client.send(buildPacket({ questions: [{ name: 'iclass.local', type: TYPE_ANY, unicast: true }] }), started.porta);
+        const direct = await waitFor(() => client.received[0]);
+        assert.equal(direct.packet.id, 0);
+        assert.equal(direct.packet.answers[0].address, '192.168.0.10');
+        assert.equal(direct.packet.answers[0].ttl, 120);
+        assert.equal(direct.packet.answers[0].cacheFlush, true);
+        assert.equal(direct.packet.questions.length, 0);
+
+        await client.send(buildPacket({ questions: [{ name: 'iclass.local', type: TYPE_A }] }), started.porta);
+        const group = await waitFor(() => sink.received.slice(before).find(item => item.packet && item.packet.response));
+        assert.ok(group, 'resposta no grupo');
+        assert.equal(group.packet.answers[0].address, '192.168.0.10');
+        assert.equal(client.received.length, 1, 'sem QU, nada direto');
+
+        // Quem já tem o A com mais da metade do TTL não recebe de novo (RFC 6762 §7.1).
+        const count = sink.received.length;
+        await client.send(buildPacket({
+            questions: [{ name: 'iclass.local', type: TYPE_A }],
+            answers: [{ name: 'iclass.local', type: TYPE_A, ttl: 100, address: '192.168.0.10' }],
+        }), started.porta);
+        await sleep(120);
+        assert.equal(sink.received.length, count);
+    } finally {
+        await responder.stop();
+        await client.close();
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] sondagem: 3 perguntas antes de anunciar e anúncio com o IP de cada adaptador', async () => {
+    const sink = await peer();
+    const responder = responderFor(sink);
+    try {
+        const started = await responder.start();
+        assert.equal(started.estado, 'ativo');
+        const probes = sink.received.filter(item => item.packet && !item.packet.response);
+        assert.equal(probes.length, 3);
+        probes.forEach(({ packet }) => {
+            assert.equal(packet.questions[0].name, 'iclass.local');
+            assert.equal(packet.questions[0].type, TYPE_ANY);
+            assert.equal(packet.questions[0].unicast, true);
+            assert.equal(packet.authorities[0].address, '192.168.0.10');
+        });
+        const announces = await waitFor(() => {
+            const list = sink.received.filter(item => item.packet && item.packet.response);
+            return list.length >= 2 ? list : null;
+        });
+        assert.equal(announces[0].packet.answers[0].ttl, 120);
+        assert.equal(announces[0].packet.answers[0].address, '192.168.0.10');
+    } finally {
+        await responder.stop();
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] outro computador responde pelo nome durante a sondagem: usa iclass-2 e registra o conflito', async () => {
+    // O "outro computador" responde por iclass.local (com o IP dele), não por iclass-2.
+    const sink = await peer({
+        onPacket(packet, rinfo, socket) {
+            if (packet.response || !packet.questions.some(q => q.name.toLowerCase() === 'iclass.local')) return;
+            const reply = buildPacket({ flags: 0x8400, answers: [{ name: 'iclass.local', type: TYPE_A, ttl: 120, cacheFlush: true, address: '192.168.0.99' }] });
+            socket.send(reply, rinfo.port, '127.0.0.1');
+        },
+    });
+    const conflicts = [];
+    const states = [];
+    const responder = responderFor(sink, { onConflict: info => conflicts.push(info), onState: s => states.push(s.estado) });
+    try {
+        const started = await responder.start();
+        assert.equal(started.estado, 'ativo');
+        assert.equal(started.emUso, 'iclass-2');
+        assert.deepEqual(started.conflitoCom, { nome: 'iclass', ip: '192.168.0.99' });
+        assert.deepEqual(conflicts, [{ pedido: 'iclass', emUso: 'iclass-2', ip: '192.168.0.99' }]);
+        assert.deepEqual(states, ['sondando', 'ativo']);
+        // Responde por iclass-2.local, não por iclass.local.
+        const client = await peer();
+        await client.send(buildPacket({ id: 7, questions: [{ name: 'iclass.local', type: TYPE_A }] }), started.porta);
+        await client.send(buildPacket({ id: 8, questions: [{ name: 'iclass-2.local', type: TYPE_A }] }), started.porta);
+        const reply = await waitFor(() => client.received[0]);
+        await sleep(80);
+        assert.equal(client.received.length, 1);
+        assert.equal(reply.packet.id, 8);
+        await client.close();
+    } finally {
+        await responder.stop();
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] todos os nomes de iclass a iclass-9 em uso: estado "conflito", sem responder por nenhum', async () => {
+    const sink = await peer({
+        onPacket(packet, rinfo, socket) {
+            if (packet.response) return;
+            const name = packet.questions[0] && packet.questions[0].name;
+            if (!name) return;
+            socket.send(buildPacket({ flags: 0x8400, answers: [{ name, type: TYPE_A, ttl: 120, address: '192.168.0.50' }] }), rinfo.port, '127.0.0.1');
+        },
+    });
+    const conflicts = [];
+    const responder = responderFor(sink, { onConflict: info => conflicts.push(info) });
+    try {
+        const started = await responder.start();
+        assert.equal(started.estado, 'conflito');
+        assert.equal(started.emUso, null);
+        assert.equal(started.conflitoCom.nome, 'iclass');
+        const asked = new Set(sink.received.filter(item => item.packet && !item.packet.response).map(item => item.packet.questions[0].name));
+        assert.deepEqual([...asked], ['iclass.local', ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `iclass-${n}.local`)]);
+        assert.deepEqual(conflicts, [{ pedido: 'iclass', emUso: null, ip: '192.168.0.50' }]);
+    } finally {
+        await responder.stop();
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] despedida (TTL 0) de quem sai não conta como nome em uso; desempate de duas sondagens', async () => {
+    let mode = 'goodbye';
+    const sink = await peer({
+        onPacket(packet, rinfo, socket) {
+            if (packet.response || !packet.questions.some(q => q.name === 'iclass.local')) return;
+            if (mode === 'goodbye') {
+                socket.send(buildPacket({ flags: 0x8400, answers: [{ name: 'iclass.local', type: TYPE_A, ttl: 0, address: '192.168.0.99' }] }), rinfo.port, '127.0.0.1');
+            } else if (mode === 'tiebreak') {
+                // Outro computador sondando o mesmo nome agora, com um IP "maior": ele ganha
+                // o desempate, e este espera e sonda de novo (uma vez só, aqui).
+                mode = 'quiet';
+                socket.send(buildPacket({
+                    questions: [{ name: 'iclass.local', type: TYPE_ANY, unicast: true }],
+                    authorities: [{ name: 'iclass.local', type: TYPE_A, ttl: 120, address: '192.168.0.200' }],
+                }), rinfo.port, '127.0.0.1');
+            }
+        },
+    });
+    try {
+        const first = responderFor(sink);
+        const one = await first.start();
+        assert.equal(one.emUso, 'iclass', 'despedida não é uso');
+        await first.stop();
+
+        mode = 'tiebreak';
+        const second = responderFor(sink);
+        const begin = Date.now();
+        const two = await second.start();
+        assert.equal(two.emUso, 'iclass');
+        assert.ok(Date.now() - begin >= 30, 'esperou para sondar de novo');
+        const probes = sink.received.filter(item => item.packet && !item.packet.response && item.packet.questions[0].name === 'iclass.local');
+        assert.ok(probes.length >= 6, `sondou de novo (${probes.length})`);
+        await second.stop();
+    } finally {
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] porta UDP ocupada: estado "indisponivel", sem exceção', async () => {
+    const holder = dgram.createSocket('udp4');
+    await new Promise(resolve => holder.bind(0, resolve));
+    const busyPort = holder.address().port;
+    const states = [];
+    const responder = mdns.createMdnsResponder({
+        hostname: 'iclass',
+        port: busyPort,
+        interfaces: () => IFACES,
+        joinMulticast: false,
+        // Sem reuseAddr, como o mDNS do Windows ou outro programa que prende a porta.
+        createSocket: () => dgram.createSocket({ type: 'udp4' }),
+        onState: s => states.push(s.estado),
+    });
+    try {
+        const result = await responder.start();
+        assert.equal(result.estado, 'indisponivel');
+        assert.equal(result.erro, 'EADDRINUSE');
+        assert.deepEqual(states, ['indisponivel']);
+        const stopped = await responder.stop();
+        assert.equal(stopped.estado, 'desligado');
+    } finally {
+        await new Promise(resolve => holder.close(resolve));
+    }
+});
+
+test('[UC-REDE-006] ao parar, manda a despedida com TTL 0', async () => {
+    const sink = await peer();
+    const responder = responderFor(sink);
+    try {
+        await responder.start();
+        await sleep(60);
+        const before = sink.received.length;
+        const stopped = await responder.stop();
+        assert.equal(stopped.estado, 'desligado');
+        const goodbye = await waitFor(() => sink.received.slice(before).find(item => item.packet && item.packet.response));
+        assert.ok(goodbye, 'despedida enviada');
+        assert.equal(goodbye.packet.answers[0].name, 'iclass.local');
+        assert.equal(goodbye.packet.answers[0].ttl, 0);
+    } finally {
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] parar no meio da sondagem não deixa nada pendurado', async () => {
+    const sink = await peer();
+    const responder = responderFor(sink, { probeIntervalMs: 500 });
+    try {
+        const starting = responder.start();
+        await sleep(50);
+        const stopped = await responder.stop();
+        assert.equal(stopped.estado, 'desligado');
+        const result = await Promise.race([starting, sleep(1500).then(() => 'pendurado')]);
+        assert.notEqual(result, 'pendurado');
+    } finally {
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] serviço: sem start fica desligado; start, troca de nome e desligar; modo teste não liga', async () => {
+    const service = mdns.createService();
+    const sink = await peer();
+    try {
+        assert.equal(service.status().estado, 'desligado');
+        assert.equal(service.status().desligadoPor, 'nao-iniciado');
+        // Sem start (testes com createApp, scripts): reconfigure só guarda.
+        const kept = await service.reconfigure({ hostname: 'sala3', enabled: true });
+        assert.equal(kept.configurado, 'sala3');
+        assert.equal(kept.estado, 'desligado');
+
+        const options = { port: 0, interfaces: () => IFACES, joinMulticast: false, multicastAddress: '127.0.0.1', multicastPort: sink.port, probeIntervalMs: 10, announceIntervalMs: 10 };
+        const states = [];
+        const on = await service.start({ hostname: 'iclass', enabled: true, ...options, onState: s => states.push(`${s.estado}:${s.emUso || ''}`) });
+        assert.equal(on.estado, 'ativo');
+        assert.equal(on.emUso, 'iclass');
+        assert.equal(on.mdns, true);
+        assert.equal(on.desligadoPor, null);
+
+        const renamed = await service.reconfigure({ hostname: 'sala3', enabled: true });
+        assert.equal(renamed.estado, 'ativo');
+        assert.equal(renamed.emUso, 'sala3');
+        assert.equal(renamed.configurado, 'sala3');
+        // O de antes se despediu (TTL 0 de iclass.local) antes de o novo sondar.
+        const goodbye = sink.received.find(item => item.packet && item.packet.response && item.packet.answers.some(a => a.name === 'iclass.local' && a.ttl === 0));
+        assert.ok(goodbye, 'despedida do nome antigo');
+        // Repetir a mesma configuração não reinicia.
+        const count = states.length;
+        await service.reconfigure({ hostname: 'sala3', enabled: true });
+        assert.equal(states.length, count);
+
+        const off = await service.reconfigure({ hostname: 'sala3', enabled: false });
+        assert.equal(off.estado, 'desligado');
+        assert.equal(off.desligadoPor, 'configuracao');
+        assert.equal(mdns.nameUrlFor(off, 3000), null);
+        assert.deepEqual(states.filter(s => s.startsWith('ativo')), ['ativo:iclass', 'ativo:sala3']);
+
+        await service.stop();
+        const test = await service.start({ hostname: 'iclass', enabled: true, disabledBy: 'modo-teste', ...options });
+        assert.equal(test.estado, 'desligado');
+        assert.equal(test.desligadoPor, 'modo-teste');
+        await service.stop();
+        assert.equal(service.status().desligadoPor, 'nao-iniciado');
+    } finally {
+        await service.stop();
+        await sink.close();
+    }
+});
+
+test('[UC-REDE-006] endereço pelo nome só com o estado ativo', () => {
+    assert.equal(mdns.nameUrlFor({ estado: 'ativo', emUso: 'iclass' }, 3000), 'http://iclass.local:3000');
+    assert.equal(mdns.nameUrlFor({ estado: 'ativo', emUso: 'sala3' }, 3000, 'https'), 'https://sala3.local:3000');
+    ['sondando', 'conflito', 'indisponivel', 'desligado'].forEach(estado => {
+        assert.equal(mdns.nameUrlFor({ estado, emUso: 'iclass' }, 3000), null, estado);
+    });
+});
+
+// Servidor de verdade (fixtures/server-main-child.js) com o nome ligado: o banner mostra o
+// nome, o certificado ganha <nome>.local, e o desligar (SIGTERM) manda a despedida (TTL 0)
+// sem tirar o nome do certificado. Antes, o desligar refazia o certificado sem o nome (e o
+// boot seguinte o refazia de novo com ele) e imprimia "Nome na rede desligado".
+test('[UC-REDE-006] servidor de verdade: nome no banner e no certificado; o desligar se despede sem refazer o certificado', { timeout: 60000 }, async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { X509Certificate } = require('node:crypto');
+    const proc = require('./fixtures/server-process.js');
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-mdns-server-'));
+    const interfacesFile = path.join(dataDir, 'interfaces.json');
+    fs.writeFileSync(interfacesFile, JSON.stringify({
+        'Wi-Fi': [{ address: '192.168.0.10', netmask: '255.255.255.0', family: 'IPv4', mac: '00:11:22:33:44:55', internal: false, cidr: '192.168.0.10/24' }],
+    }));
+    const sink = await peer();
+    const port = await proc.freePort();
+    const server = proc.launch(require('node:path').join(__dirname, 'fixtures', 'server-main-child.js'), {
+        dataDir,
+        port,
+        env: { ICLASS_MDNS: '1', ICLASS_MDNS_PORT: '0', ICLASS_TEST_INTERFACES_FILE: interfacesFile, ICLASS_TEST_MDNS_SINK: `127.0.0.1:${sink.port}` },
+    });
+    const certNames = () => new X509Certificate(fs.readFileSync(path.join(dataDir, 'tls', 'servidor.crt.pem'))).subjectAltName;
+    try {
+        await proc.waitForHealth(server.base, { exited: server.exited });
+        await proc.waitFor(() => /Nome na rede: .*iclass\.local:\d+.*\(ativo\)/.test(server.output()), { what: 'linha do nome no banner' });
+        assert.match(server.output(), new RegExp(`Nome na rede: .*http://iclass\\.local:${port}`));
+        assert.match(certNames(), /DNS:iclass\.local/);
+        const announced = sink.received.some(({ packet }) => packet && packet.response
+            && packet.answers.some(answer => answer.name === 'iclass.local' && answer.type === TYPE_A && answer.ttl > 0 && answer.address === '192.168.0.10'));
+        assert.ok(announced, 'anunciou iclass.local com o IP do adaptador');
+        const before = sink.received.length;
+
+        server.child.kill('SIGTERM');
+        const exit = await server.exited;
+        assert.equal(exit.code, 0, server.output());
+        const goodbye = sink.received.slice(before).some(({ packet }) => packet && packet.response
+            && packet.answers.some(answer => answer.name === 'iclass.local' && answer.ttl === 0));
+        assert.ok(goodbye, 'despedida com TTL 0 ao desligar');
+        assert.match(certNames(), /DNS:iclass\.local/, 'o certificado continua com o nome para o próximo boot');
+        const afterStop = server.output().split('Desligando o servidor')[1] || '';
+        assert.doesNotMatch(afterStop, /Certificado do servidor refeito|Nome na rede desligado/, afterStop);
+    } finally {
+        if (server.child.exitCode === null) server.child.kill('SIGKILL');
+        await server.exited;
+        await sink.close();
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+});

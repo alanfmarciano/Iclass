@@ -43,7 +43,12 @@ export function RoomAddressContent({ data, qrSize = 240, large = false, onCopy }
         >
           <UrlWithBreaks url={data.studentUrl} />
         </p>
-        {data.nameUrl && <p className={large ? 'text-xl text-muted' : 'text-sm text-muted'}>ou digite <span className="font-mono text-text">{data.nameUrl}</span></p>}
+        {/* Nome na rede (fase 3, A21c): só com o mDNS ativo; o QR continua com o IP. */}
+        {data.nameUrl && (data.mdnsState === undefined || data.mdnsState === 'ativo') && (
+          <p className={`[overflow-wrap:anywhere] ${large ? 'text-xl text-muted' : 'text-sm text-muted'}`} data-testid="room-address-name">
+            ou digite <span className="font-mono text-text"><UrlWithBreaks url={data.nameUrl} /></span>
+          </p>
+        )}
         <p className={large ? 'text-base text-muted' : 'text-xs text-muted'}>Ou aponte a câmera do celular para o QR code. O celular precisa estar no mesmo Wi-Fi deste computador.</p>
         {onCopy && (
           <div className={`flex flex-wrap gap-2 pt-1 ${large ? 'justify-center md:justify-start' : 'justify-center'}`}>

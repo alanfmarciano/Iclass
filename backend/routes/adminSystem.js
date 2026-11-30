@@ -33,6 +33,14 @@ const WIZARD_SCHEMA = body({
     aceitarLicenca: bool({ nullable: true, label: 'aceite da licença' }),
 });
 const EXAMPLE_COURSE_SCHEMA = body({ schoolId: str({ max: 100, nullable: true, label: 'escola' }) });
+// Sistema → Rede (A21c / P6-S8): o nome na rede e se ele é anunciado (mDNS). Tipo e tamanho
+// aqui; o formato do nome (minúsculas, números e hífen) a rota confere com a mensagem dela.
+// adminAccess e studentsHttps continuam com as mensagens de antes (conferidas na rota).
+const NETWORK_SETTINGS_SCHEMA = body({
+    hostname: str({ max: 80, label: 'nome na rede' }),
+    mdns: bool({ label: 'anunciar o nome na rede' }),
+});
+const mdns = require('../utils/mdnsResponder.js');
 const { isFullAdmin } = require('../utils/adminRoles.js');
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const serverLifecycle = require('../utils/serverLifecycle.js');
@@ -361,10 +369,29 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
         };
     }
 
+    // Nome na rede (A21c / P6-S8, D19): o estado do mDNS (utils/mdnsResponder.js) e o
+    // endereço pelo nome, só com o estado 'ativo'. https quando os alunos entram pela
+    // conexão segura e o certificado do servidor já tem o nome; senão http (por http, a
+    // política leva ao https certo).
+    function nameStatus(port) {
+        const current = mdns.service.status();
+        const fqdn = current.emUso ? `${current.emUso}.local` : null;
+        const scheme = fqdn && studentsHttpsEnabled() && secureConnection.coversName(fqdn) ? 'https' : 'http';
+        return {
+            configurado: current.configurado,
+            emUso: current.emUso,
+            estado: current.estado,
+            conflitoCom: current.conflitoCom,
+            mdns: current.mdns,
+            desligadoPor: current.desligadoPor,
+            nameUrl: mdns.nameUrlFor(current, port, scheme),
+        };
+    }
+
     // Cartão Rede da tela Sistema (H6a, OPS-10): todos os adaptadores, cada um com o
     // endereço completo (esquema, IP e porta) e o tipo ('rede', 'virtual', 'link-local'),
-    // e o recomendado para os alunos; a conexão segura (H6c) em https. hostname (nome
-    // fixo, H6d) já vem no formato final, desligado nesta versão.
+    // e o recomendado para os alunos; a conexão segura (H6c) em https; hostname: o nome
+    // na rede (A21c), com o estado do mDNS.
     router.get('/api/admin/network-info', (req, res) => {
         validateAdmin(req, res, () => {
             const snapshot = studentAddresses(req);
@@ -372,7 +399,7 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                 port: snapshot.port,
                 recommended: snapshot.recommended,
                 addresses: snapshot.addresses,
-                hostname: null,
+                hostname: nameStatus(snapshot.port),
                 https: httpsPayload(snapshot.port),
                 adminAccess: settingsUtil.networkSettings().adminAccess,
             });
@@ -394,14 +421,18 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             const recommended = snapshot.recommended;
             const studentUrl = recommended ? recommended.url : null;
             const qr = studentUrl ? qrFor(studentUrl) : null;
+            // O QR continua com o IP (funciona em qualquer celular); o nome é só o "ou
+            // digite", e só quando o mDNS está ativo (A21c, contrato C8 do P6).
+            const name = nameStatus(snapshot.port);
             res.json({
                 success: true,
                 studentUrl,
                 port: snapshot.port,
                 adapter: recommended ? { name: recommended.name, address: recommended.address, kind: recommended.kind } : null,
-                nameUrl: null,
-                hostnameInUse: null,
-                mdnsState: 'desligado',
+                nameUrl: name.nameUrl,
+                hostnameInUse: name.emUso,
+                mdnsState: name.estado,
+                conflictWith: name.conflitoCom,
                 studentsHttps: snapshot.scheme === 'https',
                 qr: qr ? { version: qr.version, size: qr.size, rows: qr.rows } : null,
             });
@@ -910,8 +941,14 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     function networkSettingsPayload(req) {
         const connection = connectionInfo(req);
         const network = networkHttpsStatus();
+        const stored = settingsUtil.networkSettings();
+        const name = nameStatus(listeningPort(req));
         return {
-            ...settingsUtil.networkSettings(),
+            ...stored,
+            // Nome na rede (A21c): o configurado, o em uso, o estado do mDNS e com quem
+            // conflitou; mdns diz se o nome é anunciado.
+            hostname: { configurado: stored.hostname, emUso: name.emUso, estado: name.estado, conflitoCom: name.conflitoCom, desligadoPor: name.desligadoPor, nameUrl: name.nameUrl },
+            mdns: stored.mdns,
             modes: settingsUtil.ADMIN_ACCESS_MODES,
             httpsAvailable: httpsAvailable(),
             // Serve aos outros aparelhos (o IP recomendado está no certificado)? É o que
@@ -944,11 +981,26 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             if (!isFullAdmin(account)) {
                 return res.status(403).json({ error: 'Só o administrador pode mudar as configurações de rede.' });
             }
+            if (!NETWORK_SETTINGS_SCHEMA.check(req, res)) return;
             const body = req.body || {};
             const hasAccess = body.adminAccess !== undefined;
             const hasStudents = body.studentsHttps !== undefined;
-            if (!hasAccess && !hasStudents) {
+            const hasHostname = body.hostname !== undefined;
+            const hasMdns = body.mdns !== undefined;
+            if (!hasAccess && !hasStudents && !hasHostname && !hasMdns) {
                 return res.status(400).json({ success: false, error: 'Escolha onde o painel do professor pode abrir.', field: 'adminAccess' });
+            }
+            // Nome na rede (A21c): 'Sala3' e 'sala3.local' viram 'sala3'; espaço, acento,
+            // sublinhado e 'localhost' são recusados sem gravar nada.
+            let hostname = null;
+            if (hasHostname) {
+                if (String(body.hostname).trim().toLowerCase().replace(/\.local$/, '') === 'localhost') {
+                    return res.status(400).json({ success: false, error: 'O nome "localhost" é reservado deste computador. Escolha outro, como sala3.', field: 'hostname' });
+                }
+                hostname = mdns.normalizeHostnameInput(body.hostname);
+                if (!hostname) {
+                    return res.status(400).json({ success: false, error: 'Use só letras minúsculas sem acento, números e hífen, como sala3 (até 32 caracteres, sem hífen no começo nem no fim).', field: 'hostname' });
+                }
             }
             if (hasAccess && (typeof body.adminAccess !== 'string' || !settingsUtil.ADMIN_ACCESS_MODES.includes(body.adminAccess))) {
                 return res.status(400).json({ success: false, error: 'Escolha onde o painel do professor pode abrir.', field: 'adminAccess' });
@@ -960,6 +1012,8 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             const after = {
                 adminAccess: hasAccess ? body.adminAccess : before.adminAccess,
                 studentsHttps: hasStudents ? body.studentsHttps : before.studentsHttps,
+                hostname: hasHostname ? hostname : before.hostname,
+                mdns: hasMdns ? body.mdns : before.mdns,
             };
             // 'rede' e os alunos pelo https só com a conexão segura funcionando para os
             // outros aparelhos: o certificado existe E tem o IP recomendado. Com a rede da
@@ -1000,7 +1054,7 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                     });
                 }
             }
-            const changes = ['adminAccess', 'studentsHttps'].filter(key => before[key] !== after[key]);
+            const changes = ['adminAccess', 'studentsHttps', 'hostname', 'mdns'].filter(key => before[key] !== after[key]);
             if (!changes.length) {
                 return res.json({ success: true, unchanged: true, network: networkSettingsPayload(req) });
             }
@@ -1026,6 +1080,15 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                 });
             });
             await db.save();
+            // Nome ou mDNS trocados: só o responder reinicia (o de antes se despede, o novo
+            // sonda o nome novo) e o certificado do servidor é refeito com o nome em uso
+            // (pelo ouvinte do startServer). Espera a sondagem (até 1,5 s) para a resposta
+            // já trazer o estado novo.
+            if (changes.includes('hostname') || changes.includes('mdns')) {
+                try {
+                    await mdns.service.reconfigure({ hostname: after.hostname, enabled: after.mdns });
+                } catch (error) { /* o estado novo aparece na próxima leitura */ }
+            }
             res.json({ success: true, network: networkSettingsPayload(req) });
         });
     });

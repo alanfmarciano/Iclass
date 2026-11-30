@@ -112,11 +112,20 @@ function readAdapters(now = Date.now()) {
             const key = `${name}|${address}`;
             if (seen.has(key)) return;
             seen.add(key);
-            list.push({ name: String(name), address, kind: classifyAdapter(name, address), private: isPrivateIpv4(address) });
+            // netmask: para o nome na rede (utils/mdnsResponder.js) responder com o IP da
+            // mesma sub-rede de quem perguntou; ausente no arquivo de teste, vale /24.
+            const netmask = ipv4Octets(entry.netmask) ? String(entry.netmask) : '255.255.255.0';
+            list.push({ name: String(name), address, kind: classifyAdapter(name, address), private: isPrivateIpv4(address), netmask });
         });
     });
     cache = { at: now, list };
     return list;
+}
+
+// Os adaptadores de agora (cache de 2 s), na ordem do sistema, com a máscara:
+// [{ name, address, kind, private, netmask }] (o mDNS, A21c, entra no grupo por eles).
+function currentAdapters() {
+    return readAdapters(Date.now()).map(item => ({ ...item }));
 }
 
 // 192.168.x primeiro, sem mudar a ordem do sistema entre os demais.
@@ -202,11 +211,30 @@ const PANEL_LINES = {
     rede: port => `Painel do professor: neste computador (http://localhost:${port}) e na rede só pelo endereço seguro.`,
 };
 
+// Linha do nome na rede (A21c, mDNS) conforme o estado do responder
+// (utils/mdnsResponder.js service.status() mais url: o endereço pelo nome). Desligado: sem
+// linha.
+function nameLine(name, link) {
+    if (!name || !name.estado || name.estado === 'desligado') return null;
+    const base = `${name.configurado || 'iclass'}.local`;
+    if (name.estado === 'ativo' && name.url) {
+        const taken = name.conflitoCom && name.conflitoCom.nome
+            ? ` O nome ${name.conflitoCom.nome}.local está em uso por outro computador${name.conflitoCom.ip ? ` (${name.conflitoCom.ip})` : ''}.`
+            : '';
+        return `Nome na rede: ${link(name.url)}  (ativo).${taken} Nem todo celular reconhece o nome; o QR code com o IP funciona sempre.`;
+    }
+    if (name.estado === 'sondando') return `Nome na rede: conferindo se ${base} está livre na rede...`;
+    if (name.estado === 'conflito') return `⚠️ Nome na rede: ${base} e as variações até ${name.configurado || 'iclass'}-9 já estão em uso por outros computadores. Troque o nome em Sistema → Rede; o endereço com o IP continua valendo.`;
+    if (name.estado === 'indisponivel') return '⚠️ Nome na rede indisponível neste computador (a porta UDP 5353 está ocupada ou bloqueada). Use o endereço com o IP ou o QR code.';
+    return null;
+}
+
 // Linhas do banner do console (o printBanner do server.js, H3c, chama esta função). link
 // recebe a url e devolve o texto clicável (OSC 8) ou a própria url. secure (H6c):
 // { available, studentsHttps, error, ips } da conexão segura (ips: os IPs do certificado
-// do servidor); sem ele, a linha não sai.
-function consoleLines({ port, scheme = 'http', adminAccess = 'rede-sem-https', secure = null, link = url => url, now } = {}) {
+// do servidor); sem ele, a linha não sai. name (A21c): o estado do nome na rede (mDNS);
+// sem ele (ou desligado), nem a linha nem a UDP 5353 no lembrete do firewall.
+function consoleLines({ port, scheme = 'http', adminAccess = 'rede-sem-https', secure = null, name = null, link = url => url, now } = {}) {
     const httpsIps = secure && secure.available && Array.isArray(secure.ips) ? secure.ips : undefined;
     const snapshot = networkAddresses({ port, scheme, httpsIps, now });
     const lines = [];
@@ -238,8 +266,12 @@ function consoleLines({ port, scheme = 'http', adminAccess = 'rede-sem-https', s
     } else if (secure) {
         lines.push(`⚠️ ${secure.error || 'Conexão segura indisponível.'}`);
     }
+    const nameText = nameLine(name, link);
+    if (nameText) lines.push(nameText);
     lines.push((PANEL_LINES[adminAccess] || PANEL_LINES['rede-sem-https'])(snapshot.port));
-    lines.push(`⚠️ IMPORTANTE: se os alunos não conseguirem abrir, libere a porta TCP ${snapshot.port} no Firewall do Windows.`);
+    lines.push(nameText
+        ? `⚠️ IMPORTANTE: se os alunos não conseguirem abrir, libere a porta TCP ${snapshot.port} no Firewall do Windows (e a UDP 5353, do nome na rede).`
+        : `⚠️ IMPORTANTE: se os alunos não conseguirem abrir, libere a porta TCP ${snapshot.port} no Firewall do Windows.`);
     return lines;
 }
 
@@ -305,7 +337,9 @@ module.exports = {
     classifyAdapter,
     consoleLines,
     createAddressWatcher,
+    currentAdapters,
     isPrivateIpv4,
+    nameLine,
     networkAddresses,
     secureAddressStatus,
     setInterfaceProvider,

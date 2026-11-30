@@ -88,3 +88,35 @@ describe('[UC-REDE-002] Endereço da sala', () => {
     expect(screen.getByRole('link', { name: /Voltar ao painel/ })).toHaveAttribute('href', '/')
   })
 })
+
+// Fase 3, A21c (P6-S8, contrato C8): "ou digite <nome>" só com o mDNS ativo; o QR continua
+// com o IP. Antes o campo nameUrl existia, mas sempre null.
+describe('[UC-REDE-006] Endereço da sala com o nome na rede', () => {
+  it('mostra "ou digite" com o nome só no estado ativo; o QR continua com o IP', async () => {
+    mocks.apiData['/api/admin/room-address'] = { ...ROOM, nameUrl: 'http://iclass.local:3000', hostnameInUse: 'iclass', mdnsState: 'ativo' }
+    const user = userEvent.setup()
+    render(<MemoryRouter><RoomAddressButton /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Endereço da sala' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByTestId('room-address-name')).toHaveTextContent('ou digite http://iclass.local:3000')
+    expect(within(dialog).getByRole('img', { name: 'QR code do endereço http://192.168.0.10:3000' })).toBeInTheDocument()
+  })
+
+  it('sem o estado ativo (sondando, conflito, indisponível, desligado) não promete o nome', async () => {
+    for (const mdnsState of ['sondando', 'conflito', 'indisponivel', 'desligado']) {
+      mocks.apiData['/api/admin/room-address'] = { ...ROOM, nameUrl: 'http://iclass.local:3000', mdnsState }
+      const user = userEvent.setup()
+      render(<MemoryRouter><RoomAddressButton /></MemoryRouter>)
+      await user.click(screen.getByRole('button', { name: 'Endereço da sala' }))
+      await screen.findByRole('dialog')
+      expect(screen.queryByTestId('room-address-name'), mdnsState).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('a página /endereco (projetada no quadro) também mostra o nome ativo', async () => {
+    mocks.apiData['/api/admin/room-address'] = { ...ROOM, nameUrl: 'http://sala3.local:3000', mdnsState: 'ativo' }
+    render(<MemoryRouter><EnderecoSalaPage /></MemoryRouter>)
+    expect(await screen.findByTestId('room-address-name')).toHaveTextContent('ou digite http://sala3.local:3000')
+  })
+})

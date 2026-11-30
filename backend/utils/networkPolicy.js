@@ -145,14 +145,23 @@ function networkHttpsStatus() {
     return secureAddressStatus(recommended, secureConnection.serverIps());
 }
 
+// O nome na rede que este IClass anuncia agora ('iclass.local'), ou '' (mDNS desligado,
+// sondando, em conflito ou indisponível).
+function localNameInUse() {
+    const { service } = require('./mdnsResponder.js');
+    const current = service.status();
+    return current.estado === 'ativo' && current.emUso ? `${current.emUso}.local` : '';
+}
+
 function isIpv4Text(value) {
     return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value);
 }
 
 // Endereço seguro para quem pergunta: 'https://<host>:<porta>', sempre com um host que
 // está no certificado do servidor:
-// 1. o do cabeçalho Host, quando é 'localhost' ou um IPv4 desta máquina que está no
-//    certificado (um Host forjado como 'evil.com' não vira link);
+// 1. o do cabeçalho Host, quando é 'localhost', um IPv4 desta máquina que está no
+//    certificado ou o nome na rede em uso ('iclass.local', A21c) que está no certificado
+//    (um Host forjado como 'evil.com' não vira link);
 // 2. o IP recomendado para os alunos, quando está no certificado;
 // 3. neste computador, https://localhost.
 // null quando não há conexão segura, ou quando ela não serve a este aparelho (IP
@@ -165,6 +174,9 @@ function httpsUrlFor(req, options = {}) {
     const host = hostHeaderName(req);
     if (host === 'localhost') return `https://localhost:${port}`;
     if (isIpv4Text(host) && secureConnection.coversIp(host) && (host.startsWith('127.') || localAddresses().has(host))) {
+        return `https://${host}:${port}`;
+    }
+    if (host.endsWith('.local') && host === localNameInUse() && secureConnection.coversName(host)) {
         return `https://${host}:${port}`;
     }
     const network = networkHttpsStatus();

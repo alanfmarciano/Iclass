@@ -13,7 +13,7 @@ const DEFAULTS = Object.freeze({
     attendance: { autoOnLogin: true, windowStart: '', windowEnd: '' },
     trash: { retentionDays: 0 },
     maintenance: { enabled: false, message: 'Sistema em manutenção. Tente novamente em instantes.' },
-    network: { adminAccess: 'rede-sem-https', studentsHttps: false },
+    network: { adminAccess: 'rede-sem-https', studentsHttps: false, hostname: 'iclass', mdns: true },
     backup: { destino: '', guardarExterno: 14 },
     retention: { proctoringDays: 0, loginLogsDays: 0, reviewedAt: null, reviewedBy: null },
     entregas: { maxMbPorArquivo: 20, maxMbPorEnvio: 50, discoLivreMinimoMb: 2048 },
@@ -54,9 +54,25 @@ function storedSettings() {
     return s && typeof s === 'object' ? s : {};
 }
 
+// Nome na rede (settings.network.hostname e mdns, fase 3, A21c / P6-S8, D19): o nome que o
+// IClass anuncia por mDNS ('iclass' → iclass.local) e se anuncia. Banco de antes desta
+// versão (sem os campos) ou nome fora do formato (utils/mdnsResponder.js
+// HOSTNAME_PATTERN): 'iclass' e ligado. Só false desliga. Gravados só por POST
+// /api/admin/network-settings; a restauração de um backup mantém os de agora (o bloco
+// network inteiro fica, gancho 'networkSettings').
+function normalizeHostname(value) {
+    const { isValidHostname } = require('./mdnsResponder.js');
+    return isValidHostname(value) ? value : DEFAULTS.network.hostname;
+}
+
 function networkSettings(stored = storedSettings()) {
     const network = stored.network && typeof stored.network === 'object' ? stored.network : {};
-    return { adminAccess: normalizeAdminAccess(network.adminAccess), studentsHttps: network.studentsHttps === true };
+    return {
+        adminAccess: normalizeAdminAccess(network.adminAccess),
+        studentsHttps: network.studentsHttps === true,
+        hostname: normalizeHostname(network.hostname),
+        mdns: network.mdns !== false,
+    };
 }
 
 // Destino externo do backup (settings.backup, H4b, OPS-03): a pasta fora do computador

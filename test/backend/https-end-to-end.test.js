@@ -457,3 +457,73 @@ test('[UC-REDE-005] a lista de páginas do painel bate com as rotas do instrutor
     assert.ok(paths.length > 10);
     assert.deepEqual([...ADMIN_PANEL_PAGES].sort(), [...new Set(paths)].sort());
 });
+
+// Nome na rede (fase 3, A21c / P6-S8, D19): com o mDNS ativo, o certificado do servidor
+// ganha '<nome>.local' no SAN (trocado a quente, a CA é a mesma) e o https pelo nome vale
+// mesmo quando o IP muda; o aluno que chega pelo nome continua no nome. Antes o
+// certificado só tinha os IPs, e https://iclass.local dava erro de certificado.
+test('[UC-REDE-006] nome na rede no certificado: https://iclass.local valida, o aluno fica no nome e o endereço da sala usa https com o nome', async () => {
+    const dgram = require('node:dgram');
+    const mdns = require('../../backend/utils/mdnsResponder.js');
+    const sink = dgram.createSocket('udp4');
+    await new Promise(resolve => sink.bind(0, '127.0.0.1', resolve));
+    const addresses = [{ name: 'Wi-Fi', address: '192.168.0.10', kind: 'rede' }];
+    const byName = (port, { pathName = '/api/connection', servername = 'iclass.local', host = `iclass.local:${port}` } = {}) => new Promise((resolve, reject) => {
+        const req = https.request({ host: '127.0.0.1', port, path: pathName, servername, agent: false, ca: material.ca.certPem, headers: { host } }, res => {
+            res.resume();
+            res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
+        });
+        req.on('error', reject);
+        req.end();
+    });
+    try {
+        // Sem o nome no certificado, o https pelo nome é recusado pelo aparelho.
+        await assert.rejects(byName(local.port), /iclass\.local/);
+
+        await mdns.service.start({
+            hostname: 'iclass', enabled: true, port: 0,
+            interfaces: () => [{ address: '192.168.0.10', netmask: '255.255.255.0' }],
+            joinMulticast: false, multicastAddress: '127.0.0.1', multicastPort: sink.address().port, probeIntervalMs: 10, announceIntervalMs: 10,
+        });
+        assert.equal(mdns.service.status().estado, 'ativo');
+        const renewed = secureConnection.syncLocalName('iclass', { addresses });
+        assert.ok(renewed, 'certificado do servidor refeito com o nome');
+        assert.deepEqual(renewed.server.names, ['iclass.local', 'localhost']);
+        assert.equal(renewed.ca.fingerprintSha256, material.ca.fingerprintSha256, 'a CA é a mesma: nada a instalar de novo nos aparelhos');
+        assert.equal(secureConnection.syncLocalName('iclass', { addresses }), null, 'o mesmo nome não refaz');
+        // O vigia de rede (IP novo) refaz com os IPs e mantém o nome.
+        const moved = secureConnection.refresh({ addresses: [{ name: 'Wi-Fi', address: '192.168.0.11', kind: 'rede' }] });
+        assert.deepEqual(moved.server.names, ['iclass.local', 'localhost']);
+        const current = secureConnection.refresh({ addresses });
+        [local, remote].forEach(item => item.server.updateTls(current));
+
+        const ok = await byName(local.port);
+        assert.equal(ok.status, 200);
+
+        // Alunos pelo https: quem abre http://iclass.local:porta vai para https://iclass.local:porta.
+        seed({ studentsHttps: true });
+        const redirected = await send('http', remote.port, { path: '/aluno', headers: { host: `iclass.local:${remote.port}` } });
+        assert.equal(redirected.status, 302);
+        assert.equal(redirected.headers.location, `https://iclass.local:${remote.port}/aluno`);
+        // Outro nome .local (que não é o deste IClass) não vira link: vale o IP.
+        const other = await send('http', remote.port, { path: '/aluno', headers: { host: `outro.local:${remote.port}` } });
+        assert.equal(other.headers.location, `https://192.168.0.10:${remote.port}/aluno`);
+        const token = createAdminSession(db.memory, ADMIN.email);
+        const room = await send('http', local.port, { path: '/api/admin/room-address', headers: { 'x-admin-session': token } });
+        assert.equal(room.body.nameUrl, `https://iclass.local:${local.port}`);
+        assert.equal(room.body.studentUrl, `https://192.168.0.10:${local.port}`, 'o QR continua com o IP');
+
+        // No boot seguinte, o certificado da execução anterior mantém o nome até o mDNS
+        // responder (sem refazer a cada boot).
+        const reboot = secureConnection.prepare({ dir: path.join(runtimePaths.DATA_DIR, 'tls'), addresses, keepLocalNames: true });
+        assert.deepEqual(reboot.server.names, ['iclass.local', 'localhost']);
+        assert.equal(reboot.changed.server, false);
+        // mDNS desligado: o nome sai do certificado.
+        const without = secureConnection.syncLocalName(null, { addresses });
+        assert.deepEqual(without.server.names, ['localhost']);
+    } finally {
+        await mdns.service.stop();
+        mdns.service.resetForTests();
+        await new Promise(resolve => sink.close(resolve));
+    }
+});

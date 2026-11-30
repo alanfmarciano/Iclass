@@ -635,6 +635,8 @@ function createLauncher(options = {}) {
         out(`${instance.demo ? 'Demonstração ligada' : 'IClass ligado'}: ${localUrl(port)}`);
         if (status && status.enderecoAlunos) out(`Endereço para os alunos: ${status.enderecoAlunos}`);
         else if (status && status.pronto && !instance.demo) out('Endereço para os alunos: este computador não está em nenhuma rede agora (ligue o Wi-Fi ou o cabo).');
+        // Nome na rede (A21c): só quando o mDNS está ativo (o servidor diz).
+        if (status && status.enderecoAlunos && status.enderecoNome) out(`Ou digite: ${status.enderecoNome}`);
     }
 
     // Espera o servidor desta pasta ficar pronto. child (fora do Windows): o supervisor, com
@@ -742,6 +744,7 @@ function createLauncher(options = {}) {
         if (found.state === 'ligado') {
             out(`O ${instance.demo ? 'servidor da demonstração' : 'IClass'} já está ligado: ${localUrl(found.port)}`);
             if (found.status && found.status.enderecoAlunos) out(`Endereço para os alunos: ${found.status.enderecoAlunos}`);
+            if (found.status && found.status.enderecoAlunos && found.status.enderecoNome) out(`Ou digite: ${found.status.enderecoNome}`);
             if (abrirNavegador) openBrowser(localUrl(found.port, caminho));
             return { code: EXIT.OK, already: true, port: found.port };
         }
@@ -1035,6 +1038,7 @@ function createLauncher(options = {}) {
             const status = found.status || {};
             const lines = [`${name} ligad${suffix} em ${localUrl(found.port)}${status.versao ? ` (versão ${status.versao})` : ''}.`];
             if (status.enderecoAlunos) lines.push(`Endereço para os alunos: ${status.enderecoAlunos}`);
+            if (status.enderecoAlunos && status.enderecoNome) lines.push(`Ou digite: ${status.enderecoNome}`);
             if (Number.isInteger(status.provasEmAndamento)) lines.push(status.provasEmAndamento ? examsSentence(status.provas) : 'Nenhuma prova em andamento.');
             else if (found.status) lines.push('Não deu para conferir as provas em andamento agora.');
             if (Number.isInteger(status.alunosConectados)) lines.push(`Alunos conectados agora: ${status.alunosConectados}.`);
