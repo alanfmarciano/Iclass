@@ -340,7 +340,7 @@ const PHASE3_ACTIONS = {
     account: ['account_profile_updated', 'account_sessions_ended', 'setup_admin_created'],
     security: ['account_password_reset', 'bootstrap_credential_removed'],
     privacy: ['conversation_read_by_admin'],
-    system: ['app_updated', 'eula_accepted', 'setup_completed', 'setup_checklist_dismissed', 'mdns_name_conflict'],
+    system: ['app_updated', 'eula_accepted', 'setup_completed', 'setup_checklist_dismissed', 'setup_checklist_restored', 'mdns_name_conflict'],
 };
 
 test('[UC-AUDITORIA-001] fase 3: toda ação nova tem rótulo em português e cai na categoria do plano', () => {

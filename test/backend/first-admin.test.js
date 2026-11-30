@@ -81,7 +81,7 @@ test('[UC-PRIMEIROUSO-002] POST /api/setup/first-admin cria o administrador, apa
     assert.equal(res.body.name, 'Maria Diretora');
     assert.equal(res.body.role, 'admin');
     assert.equal(res.body.mustChangePassword, false);
-    assert.equal(res.body.redirect, '/');
+    assert.equal(res.body.redirect, '/bem-vindo', 'o primeiro acesso segue para o assistente (A21)');
     assert.ok(Array.isArray(res.body.effectivePermissions) && res.body.effectivePermissions.length > 0, 'mesmos campos do admin-login');
     assert.match(res.body.sessionToken, /\S{20,}/);
 

@@ -16,6 +16,7 @@ import { RiskList } from './dashboard/RiskList'
 import { DisciplineFrequency } from './dashboard/DisciplineFrequency'
 import { WeekAgenda } from './dashboard/WeekAgenda'
 import { DataQualityNote } from './dashboard/DataQualityNote'
+import { PrimeirosPassosCard } from './dashboard/PrimeirosPassosCard'
 import { csvCell } from '../../lib/csv'
 import { displayEmail, studentRouteKey } from '../../lib/studentProfile'
 import { snoozedWith } from './dashboard/snooze'
@@ -175,6 +176,10 @@ export default function DashboardPage() {
         <Button variant="secondary" icon={Download} onClick={exportCsv}>Exportar</Button>
         {canChamada && <Button icon={ClipboardCheck} onClick={() => nav('/chamada')}>{chamadaLabel}</Button>}
       </PageHeader>
+
+      {/* Primeiros passos (A21): só o administrador de uma instalação nova, acima da fila,
+          enquanto houver item pendente; leva ao assistente se ele ainda não foi feito. */}
+      <PrimeirosPassosCard redirectWhenPending />
 
       {/* AGORA — some numa linha fora de horário, devolvendo o espaço à fila. */}
       <section aria-label="Agora">

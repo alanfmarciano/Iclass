@@ -378,8 +378,8 @@ function createSetupModeRouter(options = {}) {
         const sessionToken = issueAdminSession(email);
         recordLoginLog(db.memory, { email, role: 'admin', status: 'success', req });
         await db.save({ only: ['admins', 'config', 'auditLogs', 'authSessions', 'loginLogs'] });
-        // A tela segue para o painel (o assistente /bem-vindo é do A21).
-        res.json({ success: true, ...adminSessionPayload(account, sessionToken), redirect: '/' });
+        // A tela segue para o assistente de primeiro uso (A21 / P6-S7, D17 do P6).
+        res.json({ success: true, ...adminSessionPayload(account, sessionToken), redirect: '/bem-vindo' });
     });
 
     return router;

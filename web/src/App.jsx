@@ -70,6 +70,9 @@ const AjudaAlunoPage = lazyPage(() => import('./features/help/AjudaAlunoPage'))
 // Pública (sem login), só funciona no computador do IClass: o primeiro acesso de uma
 // instalação nova cria o administrador (fase 3, A20 / P6-S6, OPS-09).
 const PrimeiroAcessoPage = lazyPage(() => import('./features/PrimeiroAcessoPage'))
+// Assistente de primeiro uso (fase 3, A21 / P6-S7, UXI-04): tela cheia, fora do menu, só
+// do administrador pleno; o painel leva para cá enquanto ele não foi concluído nem pulado.
+const BemVindoPage = lazyPage(() => import('./features/admin/BemVindoPage'))
 // Aluno
 const InicioPage = lazyPage(() => import('./features/student/InicioPage'))
 const ModulosPage = lazyPage(() => import('./features/student/ModulosPage'))
@@ -171,6 +174,9 @@ export default function App() {
         {/* Ajuda do painel: toda conta do painel vê (sem permissão própria). */}
         <Route path="ajuda" element={<AjudaPage />} />
       </Route>
+
+      {/* Assistente de primeiro uso (A21): tela cheia, sem o menu do painel. */}
+      <Route path="/bem-vindo" element={<RequireRole role="admin"><RequireAdministrator><BemVindoPage /></RequireAdministrator></RequireRole>} />
 
       {/* Endereço da sala para projetar no quadro (H6a): tela cheia, sem o menu do painel. */}
       <Route path="/endereco" element={<RequireRole role="admin"><RequireAdminPath path="/endereco"><EnderecoSalaPage /></RequireAdminPath></RequireRole>} />

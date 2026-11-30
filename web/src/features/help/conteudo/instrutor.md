@@ -16,7 +16,16 @@ Regras para escrever aqui (contrato C4 do P6, fase 3):
 
 ## Primeiros passos {#primeiros-passos}
 
-<!-- P6 (A21, assistente e cartão Primeiros passos) escreve aqui. -->
+No IClass instalado do zero, depois de criar a conta de administrador, abre o assistente **Bem-vindo ao IClass**, em quatro passos:
+
+1. **Sua instituição**: o nome, a sigla e a logo, que aparecem na entrada dos alunos e nos documentos impressos.
+2. **Primeiro curso e turma**: o nome do curso, a turma e o período. A turma nasce fechada para autocadastro; marque **Deixar alunos se cadastrarem sozinhos** só se quiser.
+3. **Alunos e professores**: atalhos para cadastrar os alunos e criar as contas dos professores.
+4. **Sala e segurança**: o endereço da sala com o QR code, e os atalhos para escolher onde guardar a cópia do backup e publicar os Termos.
+
+Em cada passo há **Voltar**, **Pular este passo** e **Continuar**; **Pular o assistente** encerra de vez. Se você sair por um atalho, abra o endereço `/bem-vindo` de novo para continuar de onde parou.
+
+No Dashboard, o cartão **Primeiros passos** mostra o que ainda falta (o nome da instituição, o curso, a turma, os alunos, o primeiro material, o destino do backup, os Termos e a rede da sala), com um botão que abre a tela certa. Cada item fica marcado sozinho quando a coisa é feita. **Ocultar** tira o cartão (logo depois aparece **Mostrar de novo**, se foi sem querer); quando tudo estiver feito, ele some. O assistente e o cartão só aparecem para o administrador e só numa instalação nova: quem já usava o IClass não vê nenhum dos dois.
 
 ## Dashboard {#dashboard}
 

@@ -872,3 +872,21 @@ test('[UC-MENSAGEM-002] mensagens: encerrar, reabrir e a leitura pela administra
     assert.equal(opened.details.conversationId, id);
     assert.equal((await admin(request(app).get(`/api/admin/conversations/${id}/messages`))).status, 200);
 });
+
+// Primeiros passos e assistente (fase 3, A21 / P6-S7): concluir, ocultar e mostrar de novo
+// ficam na trilha de sistema, uma vez cada; repetir e recusar não gravam. O curso de
+// exemplo (example_course_loaded) tem a conferência em setup-checklist.test.js.
+test('[UC-PRIMEIROUSO-004] assistente e Primeiros passos: concluir, ocultar e mostrar ficam na trilha; repetir e recusar não', async () => {
+    db.memory.config = { ...(db.memory.config || {}), settings: { setup: { origem: 'instalacao-nova', administradorEm: 1 } } };
+    assert.equal((await professor(request(app).post('/api/admin/setup/wizard')).send({ acao: 'concluir' })).status, 403);
+    assert.equal(entries('setup_completed').length, 0);
+    for (const acao of ['concluir', 'concluir', 'ocultar-primeiros-passos', 'ocultar-primeiros-passos', 'mostrar-primeiros-passos']) {
+        assert.equal((await admin(request(app).post('/api/admin/setup/wizard')).send({ acao, passosFeitos: ['curso'] })).status, 200, acao);
+    }
+    for (const action of ['setup_completed', 'setup_checklist_dismissed', 'setup_checklist_restored']) {
+        assert.equal(entries(action).length, 1, action);
+        assert.equal(last(action).category, 'system', action);
+        assert.equal(last(action).actor, 'admin@cobertura.local', action);
+    }
+    assert.deepEqual(last('setup_completed').details, { passosFeitos: ['curso'], pulado: false });
+});

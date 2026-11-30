@@ -284,6 +284,8 @@ const ACTION_LABELS = Object.freeze({
     eula_accepted: 'Licença de uso do IClass aceita',
     setup_completed: 'Configuração inicial concluída',
     setup_checklist_dismissed: 'Primeiros passos ocultados',
+    // A21: o administrador desfez o "Ocultar" dos Primeiros passos.
+    setup_checklist_restored: 'Primeiros passos mostrados de novo',
     mdns_name_conflict: 'Nome na rede em uso por outro computador',
 });
 
@@ -344,6 +346,7 @@ const ACTION_CATEGORIES = Object.freeze({
     eula_accepted: 'system',
     setup_completed: 'system',
     setup_checklist_dismissed: 'system',
+    setup_checklist_restored: 'system',
     mdns_name_conflict: 'system',
 });
 

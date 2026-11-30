@@ -3229,11 +3229,16 @@ router.post('/api/admin/class/create', (req, res) => {
         const term = resolveClassTermInput(db.memory, matchedAdmin, course, req.body.periodoLetivoId);
         if (!term.ok) return res.status(term.status).json({ success: false, error: term.error, field: term.field, ...(term.code ? { code: term.code } : {}) });
 
+        // Autocadastro: aberto como sempre; o assistente de primeiro uso (A21) cria a turma
+        // já fechada (registrationEnabled false), sem a janela em que ela ficaria aberta.
+        if (req.body.registrationEnabled !== undefined && typeof req.body.registrationEnabled !== 'boolean') {
+            return res.status(400).json({ success: false, error: 'O campo "autocadastro" está em formato inválido.', field: 'registrationEnabled' });
+        }
         const newClass = {
             name: className,
             period: normalizedPeriod,
             courseId: courseId,
-            registrationEnabled: true,
+            registrationEnabled: req.body.registrationEnabled !== false,
             examConfigs: {},
             releasedItems: defaultReleasedItems,
             attendanceConfig,

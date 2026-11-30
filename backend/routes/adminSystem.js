@@ -21,7 +21,16 @@ const {
     sendRouteError,
 } = require('../middlewares.js');
 const settingsUtil = require('../utils/settings.js');
-const { shape, int } = require('../utils/inputSchema.js');
+const { body, list, oneOf, shape, int, str } = require('../utils/inputSchema.js');
+const setupChecklist = require('../utils/setupChecklist.js');
+const setupState = require('../utils/setupState.js');
+
+// Assistente de primeiro uso (A21): a ação e os passos que a pessoa fez (no máximo 4).
+const WIZARD_SCHEMA = body({
+    acao: oneOf(['concluir', 'pular', 'ocultar-primeiros-passos', 'mostrar-primeiros-passos'], { label: 'ação' }),
+    passosFeitos: list(oneOf(setupChecklist.WIZARD_STEPS, { label: 'passo' }), { max: setupChecklist.WIZARD_STEPS.length, label: 'passos feitos' }),
+});
+const EXAMPLE_COURSE_SCHEMA = body({ schoolId: str({ max: 100, nullable: true, label: 'escola' }) });
 const { isFullAdmin } = require('../utils/adminRoles.js');
 const serverLifecycle = require('../utils/serverLifecycle.js');
 const { connectionInfo, httpsAvailable, networkHttpsStatus, studentsHttpsEnabled } = require('../utils/networkPolicy.js');
@@ -382,6 +391,128 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
         validateAdmin(req, res, (config, matchedAdmin) => {
             res.set('Cache-Control', 'no-store');
             res.json({ success: true, ...systemAbout(matchedAdmin) });
+        });
+    });
+
+    // --- Primeiros passos, assistente e curso de exemplo (A21 / P6-S7: UXI-04, OPS-09) ----
+
+    // GET /api/admin/setup/checklist (page.dashboard no guarda): o cartão "Primeiros passos"
+    // e se o assistente /bem-vindo ainda está pendente. Só o administrador pleno recebe os
+    // itens (utils/setupChecklist.js).
+    router.get('/api/admin/setup/checklist', (req, res) => {
+        validateAdmin(req, res, (config, matchedAdmin) => {
+            const fullAdmin = isFullAdmin(matchedAdmin);
+            res.set('Cache-Control', 'no-store');
+            res.json({
+                success: true,
+                ...setupChecklist.setupChecklist(db.memory, {
+                    fullAdmin,
+                    network: fullAdmin ? studentAddresses(req) : null,
+                    exampleAvailable: fullAdmin && setupChecklist.exampleCourseAvailable(),
+                }),
+            });
+        });
+    });
+
+    // POST /api/admin/setup/wizard (system.manage no guarda + administrador pleno aqui):
+    // conclui ou pula o assistente, oculta ou mostra de novo os Primeiros passos. Grava
+    // settings.setup (seção protegida) com a auditoria na mesma gravação; repetir a ação
+    // não muda nada nem audita de novo.
+    router.post('/api/admin/setup/wizard', (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            if (!isFullAdmin(matchedAdmin)) return res.status(403).json({ success: false, error: 'Só o administrador pode mudar a configuração inicial.' });
+            if (!WIZARD_SCHEMA.check(req, res)) return;
+            const acao = req.body.acao;
+            if (!acao) return res.status(400).json({ success: false, error: 'Informe a ação.', field: 'acao' });
+            const result = setupChecklist.applyWizardAction(db.memory, acao, { passosFeitos: Array.isArray(req.body.passosFeitos) ? req.body.passosFeitos : [] });
+            if (result.changed) {
+                recordAudit(db.memory, { req, actor: matchedAdmin, action: result.action, category: 'system', details: result.details });
+                await db.save({ only: ['config', 'auditLogs'] });
+            }
+            res.json({ success: true, alterado: result.changed, setup: setupState.setupSettings(db.memory) });
+        });
+    });
+
+    // POST /api/admin/setup/example-course (course.manage no guarda + administrador pleno
+    // aqui): carrega o curso de exemplo pela importação do pacote de curso (P4-S14), com o
+    // código curso_exemplo (ou curso_exemplo_2...), sem turmas e sem nada liberado. Sem o
+    // pacote nesta instalação (a pergunta P-F3 ainda sem "sim"), 404. Um carregamento por
+    // vez; a gravação é uma só, com a auditoria (example_course_loaded); se falhar, o curso
+    // e os arquivos novos saem.
+    let loadingExample = false;
+    router.post('/api/admin/setup/example-course', (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            if (!isFullAdmin(matchedAdmin)) return res.status(403).json({ success: false, error: 'Só o administrador pode carregar o curso de exemplo.' });
+            if (!EXAMPLE_COURSE_SCHEMA.check(req, res)) return;
+            const file = setupChecklist.exampleCourseFile();
+            if (!setupChecklist.exampleCourseAvailable(file)) {
+                return res.status(404).json({ success: false, error: 'O curso de exemplo não está disponível nesta instalação.', code: 'example_course_unavailable' });
+            }
+            const schools = (db.memory.schools || []).filter(Boolean);
+            const requestedSchool = typeof req.body.schoolId === 'string' ? req.body.schoolId.trim() : '';
+            if (requestedSchool && !schools.some(school => String(school.id) === requestedSchool)) {
+                return res.status(400).json({ success: false, error: 'Escola não encontrada.', field: 'schoolId' });
+            }
+            const schoolId = requestedSchool || String((schools[0] || {}).id || 'escola_default');
+            if (loadingExample) return res.status(409).json({ success: false, error: 'O curso de exemplo já está sendo carregado. Aguarde um instante.', code: 'example_course_busy' });
+            loadingExample = true;
+            try {
+                const coursePackage = require('../utils/coursePackage.js');
+                const { studentBelongsToClass } = require('../middlewares.js');
+                let preview;
+                try {
+                    preview = await coursePackage.previewCoursePackage({ path: file }, { memory: db.memory, studentBelongsToClass });
+                } catch (error) {
+                    if (error instanceof coursePackage.CoursePackageError) {
+                        // Falha prevista (o arquivo da instalação não abre): 503 com o texto
+                        // próprio e o código do pedido, e a causa no crash.log.
+                        return sendHandledFailure(error, req, res, 'O pacote do curso de exemplo desta instalação está danificado; nada foi gravado. Reinstale esta versão do IClass.');
+                    }
+                    throw error;
+                }
+                const newName = String(preview.resumo.nome || 'Curso de exemplo').trim().slice(0, 120) || 'Curso de exemplo';
+                let result = null;
+                for (const newId of setupChecklist.exampleCourseIds()) {
+                    try {
+                        result = await coursePackage.importCoursePackage({ path: file }, {
+                            memory: db.memory,
+                            newId,
+                            newName,
+                            schoolId,
+                            incluirTurmasModelo: false,
+                            actorEmail: matchedAdmin.email || 'Administrador',
+                            expectedSha256: preview.sha256,
+                            studentBelongsToClass,
+                        });
+                        break;
+                    } catch (error) {
+                        if (error instanceof coursePackage.CoursePackageError && error.code === 'course_exists') continue;
+                        if (error instanceof coursePackage.CoursePackageError) return res.status(error.status || 400).json(error.toResponse());
+                        throw error;
+                    }
+                }
+                if (!result) return res.status(409).json({ success: false, error: 'Já existem vários cursos de exemplo. Exclua um deles antes de carregar outro.', code: 'course_exists' });
+                const entry = recordAudit(db.memory, {
+                    req,
+                    actor: matchedAdmin,
+                    action: 'example_course_loaded',
+                    category: 'academic',
+                    courseId: result.course.id,
+                    details: { contagens: result.contagens, schoolId, sha256: result.sha256 },
+                });
+                try {
+                    await db.save({ only: ['courses', 'classes', 'evaluations', 'library', 'questionBank', 'auditLogs'] });
+                } catch (error) {
+                    result.undo();
+                    const audits = Array.isArray(db.memory.auditLogs) ? db.memory.auditLogs : [];
+                    const at = audits.indexOf(entry);
+                    if (at >= 0) audits.splice(at, 1);
+                    return sendInternalError(error, req, res, 'Falha ao gravar o curso de exemplo.');
+                }
+                res.json({ success: true, courseId: result.course.id, nome: result.course.name, contagens: result.contagens });
+            } finally {
+                loadingExample = false;
+            }
         });
     });
 
