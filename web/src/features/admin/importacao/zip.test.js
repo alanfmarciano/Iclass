@@ -11,13 +11,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import nodeCrypto from 'node:crypto'
+import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import zlib from 'node:zlib'
+import { fileURLToPath } from 'node:url'
 import { ZIP_READ_LIMITS, ZipError, canReadCompressedZip, isSystemPath, normalizeZipPath, openZip, problemMessage } from './zipReader'
 import { BLOCKED_UPLOAD_EXTENSIONS, PACKAGE_UPLOAD_EXTENSIONS, buildCoursePackageZip, buildZip, buildZipBlob, checkWritePath, crc32, extensionOf, signatureMatches } from './zipWriter'
 import { bytesOf, createSha256, hasSubtleDigest, sha256Hex, sha256HexSync } from './sha256'
 
 const require = createRequire(import.meta.url)
+const here = nodePath.dirname(fileURLToPath(import.meta.url))
 const zipInspect = require('../../../../../backend/utils/zipInspect.js')
 
 afterEach(() => {
@@ -192,7 +195,7 @@ async function expectZipError(promise, code) {
   return caught
 }
 
-describe('[UC-PACOTE-005] zipReader: ZIP de UC lido no navegador', () => {
+describe('[UC-PACOTE-005] zipReader: ZIP do material lido no navegador', () => {
   it('lê o ZIP do Info-ZIP (deflate com descritor de dados, pastas e nomes UTF-8 sem o sinal)', async () => {
     const zip = await openZip(fromBase64(INFOZIP_STREAM))
     expect(zip.entries.map((entry) => `${entry.path}${entry.isDirectory ? '/' : ''}`)).toEqual([
@@ -314,6 +317,28 @@ describe('[UC-PACOTE-005] zipReader: ZIP de UC lido no navegador', () => {
     expect((await openZip(four, { maxEntries: 4 })).files).toHaveLength(4)
   })
 
+  it('contador no máximo (0xFFFF) sem registro ZIP64 cai no limite de entradas, não em "não é um ZIP"', async () => {
+    // Programa que grava 65.535 entradas (ou mais, sem saber contar) sem ZIP64: o resto do
+    // registro do fim é válido, então a mensagem certa é a de arquivos demais.
+    const saturated = rawZip([{ name: 'a.md', data: 'a' }, { name: 'b.md', data: 'b' }], { end: { count: 0xffff } })
+    const error = await expectZipError(openZip(saturated), 'too_many_entries')
+    expect(error.message).toBe('O ZIP tem arquivos demais (65.535; o limite é 20.000).')
+    // Com tamanho ou posição do índice no máximo e sem o registro ZIP64, não dá para achar o
+    // índice: continua "não é um ZIP".
+    const lost = rawZip([{ name: 'a.md', data: 'a' }]).slice()
+    new DataView(lost.buffer).setUint32(lost.length - 22 + 12, 0xffffffff, true)
+    await expectZipError(openZip(lost), 'not_zip')
+  })
+
+  it('textos para a tela usam termos genéricos: nada do perfil de uma escola (UC, SENAI, FICHA_UC)', () => {
+    // O IClass é para qualquer escola (decisões do coordenador, 30/11): o ZipError leva o
+    // texto pronto para a tela, e o nome do perfil só aparece no próprio perfil.
+    for (const file of ['zipReader.js', 'zipWriter.js', 'sha256.js']) {
+      const source = nodeFs.readFileSync(nodePath.join(here, file), 'utf8')
+      expect(source, file).not.toMatch(/\bUC\b|SENAI|FICHA_UC|Learn4us/i)
+    }
+  })
+
   it('recusa caminho repetido e índice corrompido', async () => {
     await expectZipError(openZip(rawZip([{ name: 'SA1/a.md', data: '1' }, { name: 'SA1\\a.md', data: '2' }])), 'duplicate_path')
     const bytes = rawZip([{ name: 'a.md', data: 'a' }, { name: 'b.md', data: 'b' }])
@@ -326,7 +351,7 @@ describe('[UC-PACOTE-005] zipReader: ZIP de UC lido no navegador', () => {
   it('não é ZIP: texto, PDF, vazio, ZIP dividido e entrada de tipo errado', async () => {
     for (const input of [new Uint8Array(0), Buffer.from('%PDF-1.4 qualquer coisa que não é zip, com bastante texto'), Buffer.from('PK\x03\x04 texto que começa com PK e não é ZIP de verdade'), nodeCrypto.randomBytes(300)]) {
       const error = await expectZipError(openZip(new Uint8Array(input)), 'not_zip')
-      expect(error.message).toBe('Este arquivo não é um ZIP que o IClass consiga ler. Escolha o .zip da pasta de UC ou a própria pasta.')
+      expect(error.message).toBe('Este arquivo não é um ZIP que o IClass consiga ler. Escolha o .zip da pasta do material ou a própria pasta.')
     }
     await expectZipError(openZip(42), 'not_zip')
     await expectZipError(openZip(rawZip([{ name: 'a.md', data: 'a' }], { end: { disk: 1, directoryDisk: 1 } })), 'split')
@@ -421,7 +446,7 @@ describe('[UC-PACOTE-005] zipReader: ZIP de UC lido no navegador', () => {
     const without = await openZip(bytes)
     expect(text(await without.read('guardado.md'))).toBe('sem compressão')
     const error = await expectZipError(without.read('comprimido.md'), 'no_deflate')
-    expect(error.message).toBe('Este navegador não descompacta ZIP. Escolha a pasta da UC (descompactada) ou atualize o navegador.')
+    expect(error.message).toBe('Este navegador não descompacta ZIP. Escolha a pasta do material (descompactada) ou atualize o navegador.')
     vi.unstubAllGlobals()
 
     const Real = globalThis.DecompressionStream

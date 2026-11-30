@@ -1,7 +1,7 @@
 // sha256 no navegador do professor (fase 4, AG1 / G3-L1a; D14 e D16 do desenho G3).
 //
-// A importação de material de fora confere o manifesto da pasta ou do ZIP de UC (sha256
-// por arquivo) e monta o pacote iclass-curso v1, que leva o sha256 de cada arquivo no
+// A importação de material de fora confere o manifesto da pasta ou do ZIP do material
+// (sha256 por arquivo) e monta o pacote iclass-curso v1, que leva o sha256 de cada arquivo no
 // manifest.json (o servidor confere de novo, backend/utils/coursePackage.js).
 //
 // crypto.subtle só existe em "contexto seguro" (https ou localhost). Na sala, o professor

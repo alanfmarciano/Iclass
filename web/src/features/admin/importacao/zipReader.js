@@ -1,6 +1,7 @@
 // Leitura de ZIP no navegador do professor (fase 4, AG1 / G3-L1a; D13 e D14 do desenho
-// G3). A importação de material de fora recebe a pasta de UC escolhida como pasta ou como
-// ZIP; o ZIP é lido aqui, sem pacote npm e sem mandar nada ao servidor antes da hora.
+// G3). A importação de material de fora recebe a pasta do material escolhida como pasta ou
+// como ZIP (o perfil de leitura da escola diz como ela se organiza); o ZIP é lido aqui,
+// sem pacote npm e sem mandar nada ao servidor antes da hora.
 //
 // - Ao abrir (openZip), só o diretório central (o índice no fim do ZIP) é lido; cada
 //   arquivo é lido quando pedido (zip.read), em pedaços do File (Blob.slice), sem carregar
@@ -29,8 +30,8 @@ import { crc32, formatMb, ZipError } from './zipWriter.js'
 export { ZipError }
 
 export const ZIP_READ_LIMITS = Object.freeze({
-  // Entradas do ZIP de UC (pastas contam). Acima das 5000 do pacote de curso porque a UC
-  // pode trazer simuladores com muitos arquivos, que não entram no pacote e só aparecem no
+  // Entradas do ZIP do material (pastas contam). Acima das 5000 do pacote de curso porque
+  // o material pode trazer simuladores com muitos arquivos, que não entram no pacote e só aparecem no
   // relatório; o pacote montado continua com o teto do servidor (COURSE_PACKAGE_LIMITS).
   maxEntries: 20000,
   maxEntryBytes: 200 * 1024 * 1024, // um arquivo descompactado (PACKAGE_LIMITS.maxEntryBytes)
@@ -60,10 +61,10 @@ const DOS_DIRECTORY = 0x10
 // Bytes 0x80 a 0xFF da página de código 850 (MS-DOS Latin-1, a do Windows em português).
 const CP850 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´­±‗¾¶§÷¸°¨·¹³²■ '
 
-const NOT_ZIP = 'Este arquivo não é um ZIP que o IClass consiga ler. Escolha o .zip da pasta de UC ou a própria pasta.'
+const NOT_ZIP = 'Este arquivo não é um ZIP que o IClass consiga ler. Escolha o .zip da pasta do material ou a própria pasta.'
 const CORRUPT_INDEX = 'O índice do ZIP está corrompido ou incompleto. Compacte a pasta de novo ou escolha a própria pasta.'
 const SPLIT = 'O ZIP está dividido em partes (.z01, .z02...). Junte as partes num ZIP só ou escolha a pasta.'
-const NO_DEFLATE = 'Este navegador não descompacta ZIP. Escolha a pasta da UC (descompactada) ou atualize o navegador.'
+const NO_DEFLATE = 'Este navegador não descompacta ZIP. Escolha a pasta do material (descompactada) ou atualize o navegador.'
 const UNREADABLE = 'Não foi possível ler o arquivo escolhido. Escolha o arquivo de novo.'
 
 const utf8 = new TextDecoder('utf-8')
@@ -296,8 +297,11 @@ async function findEnd(source, tail, tailStart, exactEnd) {
     }
     if (record.count === 0xffff || record.directorySize === 0xffffffff || record.directoryOffset === 0xffffffff) {
       const zip64 = await readZip64End(source, view, index, tailStart)
-      if (!zip64) continue
-      record = zip64
+      if (zip64) record = zip64
+      else if (record.directorySize === 0xffffffff || record.directoryOffset === 0xffffffff) continue
+      // Só o contador no máximo e sem registro ZIP64: 65.535 entradas, ou mais que o
+      // programa que gravou não soube contar. Segue com 65.535, e o limite de entradas
+      // recusa com a mensagem certa (too_many_entries) em vez de "não é um ZIP".
     }
     if (record.disk !== 0 || record.directoryDisk !== 0) {
       // Última parte de um ZIP dividido (.z01, .z02... e o .zip): o registro termina no fim.

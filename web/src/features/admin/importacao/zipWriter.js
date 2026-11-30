@@ -1,8 +1,8 @@
 // ZIP sem compressão escrito no navegador do professor (fase 4, AG1 / G3-L1a; D14 do
 // desenho G3 e contrato C-G3-8 do plano).
 //
-// A importação de material de fora lê a pasta ou o ZIP de UC no navegador, converte o
-// material e monta um pacote iclass-curso v1 (.iclass-curso.zip), o mesmo formato do
+// A importação de material de fora lê a pasta ou o ZIP do material no navegador,
+// converte o material e monta um pacote iclass-curso v1 (.iclass-curso.zip), o mesmo formato do
 // "Exportar curso". Nenhum formato novo: o servidor confere o pacote inteiro (caminhos,
 // tamanhos, sha256 e assinatura de cada arquivo) e importa tudo ou nada pelas rotas que já
 // existem (POST /api/admin/course-packages/preview e /import).
