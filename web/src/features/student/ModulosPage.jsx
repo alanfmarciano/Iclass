@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ArrowUp, BookOpen, CheckCircle2, Highlighter, History, Lock, MessageSquare, NotebookPen, Printer, Reply, Save, Search, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowUp, BookOpen, CheckCircle2, Highlighter, History, Lock, MessageSquare, NotebookPen, Printer, Reply, Search, Trash2, X } from 'lucide-react'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -16,7 +16,7 @@ import { useStudent } from './useStudent'
 import { usePreview } from '../../hooks/usePreview'
 import { PREVIEW_DISABLED_TEXT } from '../../lib/previewSession'
 import { PreviewDisabledNote } from './PreviewBanner'
-import { ANNOTATION_NOTE_MAX_CHARS, FORUM_TEXT_MAX_CHARS, NOTE_COUNTER_FROM, NOTE_MAX_CHARS, SHORT_TEXT_COUNTER_FROM } from '../../lib/textLimits'
+import { ANNOTATION_NOTE_MAX_CHARS, FORUM_TEXT_MAX_CHARS, SHORT_TEXT_COUNTER_FROM } from '../../lib/textLimits'
 import { normalizeUnit, readerModules, unitKey, useCourseContent } from './useCourseContent'
 import { PARAGRAPH_PARAM, SEARCH_PARAM, SECTION_PARAM, UNIT_PARAM, isParagraphId } from './unitLinks'
 import { MARK_CURRENT_CLASS, firstMarkFrom, markTerm, sectionHeading, unmarkTerm } from './busca/contentText'
@@ -25,6 +25,7 @@ import { useBranding } from '../../context/BrandingProvider'
 import { schoolFromBranding } from '../../lib/printDocument'
 import SumarioUnidade from './leitor/SumarioUnidade'
 import NavegacaoUnidades, { PosicaoUnidade, unitNeighbors } from './leitor/NavegacaoUnidades'
+import NotaDaUnidade from './leitor/NotaDaUnidade'
 import {
   annotationIdForNew,
   clearReadingPosition,
@@ -102,7 +103,6 @@ export default function ModulosPage() {
   const [highlightCount, setHighlightCount] = useState(null)
   const openKeyRef = useRef('')
   const [html, setHtml] = useState('')
-  const [note, setNote] = useState('')
   const [comments, setComments] = useState([])
   const [commentText, setCommentText] = useState('')
   const [replyDrafts, setReplyDrafts] = useState({})
@@ -126,7 +126,6 @@ export default function ModulosPage() {
   const readerTopRef = useRef(null)
   const positionRef = useRef(null)
   const [deleteTarget, setDeleteTarget] = useState(null)
-  const [saving, setSaving] = useState(false)
 
   const completed = (progress.data && progress.data.completedUnits) || {}
   const modules = readerModules(courseData, released)
@@ -170,7 +169,8 @@ export default function ModulosPage() {
     // impressão (ApostilaImpressao) usa este mesmo HTML.
     setHtml(markdownToHtml(text || '', { leitor: true }))
     if (!preview) api.post('/api/student/track-access', { email, key: unit.key, moduleKey: unit.moduleKey || '', courseId }).catch(() => {})
-    await Promise.all([loadNote(unit.key), loadComments(unit.key), loadAnnotations(unit.key)])
+    // O caderno da unidade (NotaDaUnidade) lê a nota dele sozinho.
+    await Promise.all([loadComments(unit.key), loadAnnotations(unit.key)])
   }
 
   // Abrir pelo clique muda o endereço (o voltar do navegador volta para a lista); o efeito
@@ -226,17 +226,6 @@ export default function ModulosPage() {
     }
     return () => unmarkTerm(marks)
   }, [html, highlightTerm, highlightSection])
-
-  async function loadNote(key) {
-    try { setNote((await api.post('/api/student/notes/get', { email, moduleKey: key })).note || '') } catch { setNote('') }
-  }
-
-  async function saveNote() {
-    if (!openUnit || preview) return
-    setSaving(true)
-    try { await api.post('/api/student/notes/save', { email, moduleKey: openUnit.key, note }); toast.success('Caderno salvo') }
-    catch (e) { toast.error(e.message) } finally { setSaving(false) }
-  }
 
   async function markDone(done) {
     if (!openUnit || preview) return
@@ -588,10 +577,9 @@ export default function ModulosPage() {
 
         <div className="space-y-4">
           <SumarioUnidade html={html} articleRef={articleRef} variant="computador" />
-          <Card>
-            <CardHeader title="Caderno desta unidade" action={<Button size="sm" icon={Save} loading={saving} disabled={!!preview} title={preview ? PREVIEW_DISABLED_TEXT : undefined} onClick={saveNote}>Salvar</Button>} />
-            <CardBody><Textarea id="unit-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={NOTE_MAX_CHARS} counterFrom={NOTE_COUNTER_FROM} className="min-h-[180px]" placeholder="Suas anotações..." /><PreviewDisabledNote className="mt-2" /></CardBody>
-          </Card>
+          {/* Caderno da unidade que se salva sozinho (fase 4, AG4; UXA-18): uma nota por
+              unidade (key), presa à unidade em que foi digitada. */}
+          <NotaDaUnidade key={openUnit.key} unitKey={openUnit.key} email={email} preview={!!preview} />
           <Card>
             <CardHeader title="Fórum da unidade" />
             <CardBody className="space-y-3">

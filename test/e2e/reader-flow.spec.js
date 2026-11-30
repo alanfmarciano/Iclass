@@ -7,7 +7,10 @@
 // - as listas têm marcador (disc, circle dentro de outra lista, decimal);
 // - axe sem violação no leitor, no tema claro e no escuro;
 // - anotar um parágrafo, recarregar e ver o destaque; postar uma dúvida no fórum da
-//   unidade e vê-la ali e em "Dúvidas" (antes as duas chamadas iam sem a sessão: 401/400).
+//   unidade e vê-la ali e em "Dúvidas" (antes as duas chamadas iam sem a sessão: 401/400);
+// - o caderno da unidade e o Caderno salvam sozinhos (AG4, UXA-18): digitar, sair logo e
+//   voltar, e o texto continua lá; com a rede caída, o diálogo "Você tem anotações não
+//   salvas" pergunta antes de sair.
 const { test, expect } = require('@playwright/test');
 const { auditarTemas, esperarSemViolacoes, descreverResultado } = require('./support/acessibilidade');
 
@@ -68,8 +71,8 @@ async function gravarApostila(request) {
 }
 
 // Login pelo formulário: o acesso rápido refaz a semente.
-async function entrarComoAluno(browser) {
-    const context = await browser.newContext(MOBILE);
+async function entrarComoAluno(browser, options = MOBILE) {
+    const context = await browser.newContext(options);
     const page = await context.newPage();
     await page.goto('/login');
     await page.getByLabel('E-mail ou matrícula').fill('aluno@teste.local');
@@ -212,6 +215,117 @@ test('[UC-LEITOR-003] anotação volta depois de recarregar e a dúvida aparece 
         await expect(page.getByText(duvida)).toBeVisible();
 
         expect(recusas, 'anotações e fórum sem 4xx').toEqual([]);
+    } finally {
+        await context.close();
+    }
+});
+
+// Fase 4, AG4 (G3-S3; UXA-18, D6 do G3, contrato M-GUARDA): antes, o caderno da unidade e o
+// Caderno só gravavam pelo botão "Salvar", e sair da tela perdia o texto sem aviso.
+async function campoPronto(page, campo) {
+    await expect(campo).toBeVisible({ timeout: 15000 });
+    await expect(campo).toBeEnabled({ timeout: 15000 });
+}
+
+test('[UC-CADERNO-003] caderno da unidade no celular: digitar, sair logo e voltar; com a rede caída, o diálogo pergunta antes de sair', async ({ browser, request }) => {
+    test.setTimeout(120000);
+    await gravarApostila(request);
+    const { context, page } = await entrarComoAluno(browser);
+    try {
+        await abrirUnidade(page);
+        const nota = page.getByRole('textbox', { name: 'Caderno desta unidade' });
+        await campoPronto(page, nota);
+        await expect(page.getByText('Salvo sozinho enquanto você escreve.')).toBeVisible();
+
+        // Digitar e sair do leitor na hora, antes da pausa de 1,5 s: grava antes de sair.
+        await nota.fill('Revisar o comando tracert antes da prova.');
+        await page.getByRole('button', { name: 'Voltar aos módulos' }).click();
+        await expect(page).toHaveURL(/\/aluno\/modulos$/);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await abrirUnidade(page);
+        await campoPronto(page, nota);
+        await expect(nota).toHaveValue('Revisar o comando tracert antes da prova.');
+
+        // Salva sozinho na pausa: "Salvo às" e o texto volta depois de recarregar.
+        await nota.fill('Revisar o comando tracert antes da prova.\nE o ipconfig /all.');
+        await expect(page.getByText(/^Salvo às \d{2}:\d{2}\.$/)).toBeVisible({ timeout: 10000 });
+        await page.reload();
+        await campoPronto(page, nota);
+        await expect(nota).toHaveValue('Revisar o comando tracert antes da prova.\nE o ipconfig /all.');
+
+        // Rede caída: o erro aparece com "Tentar de novo" e sair pergunta.
+        await page.route('**/api/student/notes/save', (route) => route.abort('failed'));
+        await nota.fill('Texto escrito com a Wi-Fi caída.');
+        await expect(page.getByText(/Não foi possível salvar: sem conexão com o servidor/)).toBeVisible({ timeout: 10000 });
+        await page.getByRole('button', { name: 'Voltar aos módulos' }).click();
+        const dialogo = page.getByRole('dialog', { name: 'Você tem anotações não salvas' });
+        await expect(dialogo).toBeVisible();
+        await expect(dialogo.getByRole('button', { name: 'Continuar aqui' })).toBeFocused();
+        // O diálogo cabe nos 375 px (os três botões quebram linha) e passa no axe.
+        const larguras = await page.evaluate(() => {
+            const caixa = document.querySelector('[role="dialog"]');
+            return { dialogo: caixa.scrollWidth - caixa.clientWidth, pagina: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+        });
+        expect(larguras).toEqual({ dialogo: 0, pagina: 0 });
+        // O diálogo é fixo na tela: sem aumentar a altura da janela (expandir), senão o axe
+        // não mede o contraste do que fica sob a camada escura.
+        for (const resultado of await auditarTemas(page, 'Diálogo de anotações não salvas 375 px', { incluir: ['[role="dialog"]'], expandir: false })) {
+            esperarSemViolacoes(resultado);
+        }
+        await dialogo.getByRole('button', { name: 'Continuar aqui' }).click();
+        await expect(dialogo).toBeHidden();
+        await expect(page).toHaveURL(new RegExp(`unidade=${UNIT}`));
+        await expect(nota).toHaveValue('Texto escrito com a Wi-Fi caída.');
+
+        // A rede voltou: "Tentar de novo" grava, e sair passa direto.
+        await page.unroute('**/api/student/notes/save');
+        await page.getByRole('button', { name: 'Tentar de novo' }).click();
+        await expect(page.getByText(/^Salvo às \d{2}:\d{2}\.$/)).toBeVisible({ timeout: 10000 });
+        await page.getByRole('button', { name: 'Voltar aos módulos' }).click();
+        await expect(page).toHaveURL(/\/aluno\/modulos$/);
+        await abrirUnidade(page);
+        await campoPronto(page, nota);
+        await expect(nota).toHaveValue('Texto escrito com a Wi-Fi caída.');
+    } finally {
+        await context.close();
+    }
+});
+
+test('[UC-CADERNO-003] Caderno no computador: digitar, ir para a Início logo depois e voltar; esconder a aba grava na hora', async ({ browser }) => {
+    test.setTimeout(90000);
+    const { context, page } = await entrarComoAluno(browser, { viewport: { width: 1280, height: 900 } });
+    try {
+        await page.goto('/aluno/caderno');
+        const campo = page.getByRole('textbox', { name: 'Minhas anotações' });
+        await campoPronto(page, campo);
+
+        await campo.fill('Trazer o pen drive na sexta.');
+        await page.getByRole('link', { name: 'Início' }).first().click();
+        await expect(page).toHaveURL(/\/aluno$/);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await page.getByRole('link', { name: 'Caderno' }).first().click();
+        await campoPronto(page, campo);
+        await expect(campo).toHaveValue('Trazer o pen drive na sexta.');
+
+        // Aba escondida (o celular troca de aplicativo): grava antes da pausa de 1,5 s.
+        await campo.fill('Trazer o pen drive na sexta e o caderno.');
+        const gravou = page.waitForRequest((pedido) => pedido.url().endsWith('/api/student/notes/save'), { timeout: 1000 });
+        await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+        const pedido = await gravou;
+        expect(JSON.parse(pedido.postData())).toMatchObject({ moduleKey: 'geral', note: 'Trazer o pen drive na sexta e o caderno.' });
+        const resposta = await pedido.response();
+        expect(resposta && resposta.ok()).toBeTruthy();
+
+        // Axe no cartão da nota geral (indicador, "Salvar agora" e o campo), nos dois temas. O
+        // resto do Caderno tem dívida de contraste anterior (o módulo em text-subtle em "Minhas
+        // notas por unidade"), que é do F2a.
+        await expect(page.getByText(/^Salvo às \d{2}:\d{2}\.$/)).toBeVisible();
+        for (const resultado of await auditarTemas(page, 'Caderno 1280 px', { incluir: ['[data-testid="caderno-geral"]'] })) {
+            esperarSemViolacoes(resultado);
+        }
     } finally {
         await context.close();
     }

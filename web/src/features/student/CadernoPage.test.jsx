@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Fase 2, H9b (ENG-03): o caderno tem o mesmo teto do servidor (50.000 caracteres por
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const apiPost = vi.hoisted(() => vi.fn())
 const apiGet = vi.hoisted(() => vi.fn())
 const printMocks = vi.hoisted(() => ({ open: vi.fn(), print: vi.fn() }))
-vi.mock('../../lib/api', () => ({ api: { get: apiGet, post: apiPost } }))
+vi.mock('../../lib/api', () => ({ api: { get: apiGet, post: apiPost }, hasActiveSession: () => true }))
 vi.mock('./useStudent', () => ({ useStudent: () => ({ email: 'ana@escola.local', name: 'Ana', displayName: 'Ana Souza', courseId: 'DES', studentClass: '1DES', courses: [{ id: 'DES', name: 'Desenvolvimento de Sistemas' }] }) }))
 vi.mock('../../context/ToastProvider', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }) }))
 vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ branding: { displayName: 'Escola Técnica Azul', schoolName: 'Escola Técnica Azul' } }) }))
@@ -16,7 +16,7 @@ vi.mock('../../lib/printDocument', async (importOriginal) => {
   return { ...actual, openPrintWindow: printMocks.open, printDocument: printMocks.print }
 })
 
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom'
 import CadernoPageComponent from './CadernoPage'
 import { Textarea, formatCharCount } from '../../components/ui/Textarea'
 import { notebookFileName, notebookPrintOptions, notebookSections, notebookText } from './cadernoExport'
@@ -219,5 +219,115 @@ describe('[UC-CADERNO-004] Caderno do aluno: destaque leva ao parágrafo da apos
     expect(screen.getByRole('link', { name: 'Abrir o parágrafo na apostila' })).not.toHaveClass('text-primary')
     expect(screen.getByText('“Trecho antigo”').closest('a')).toBeNull()
     expect(screen.getByText('“De antes”').closest('a')).toBeNull()
+  })
+})
+
+// Fase 4, AG4 (G3-S3; UXA-18, D6 do G3, contratos C-G3-3 e M-GUARDA): a nota geral só
+// gravava pelo botão "Salvar", e trocar de menu descartava o texto sem aviso. Agora grava
+// 1,5 s depois da última tecla, mostra "Salvo às", tem "Salvar agora" e, ao sair com algo
+// pendente, grava antes (e pergunta se não der).
+function renderComRotas() {
+  const router = createMemoryRouter([
+    { path: '/aluno/caderno', element: <><CadernoPageComponent /><Link to="/aluno/inicio">Ir para a Início</Link></> },
+    { path: '/aluno/inicio', element: <p>Página inicial</p> },
+  ], { initialEntries: ['/aluno/caderno'] })
+  return render(<RouterProvider router={router} />)
+}
+
+function saveCalls() {
+  return apiPost.mock.calls.filter(([url]) => url === '/api/student/notes/save')
+}
+
+describe('[UC-CADERNO-003] Caderno do aluno: salva sozinho e avisa ao sair', () => {
+  it('grava 1,5 s depois da última tecla na chave geral, com o prazo do salvamento automático, e mostra "Salvo às" no fuso da escola', async () => {
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: 'Estudar' } : { success: true }))
+    const { container } = render(<CadernoPage />)
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field.value).toBe('Estudar'))
+    expect(field).not.toBeDisabled()
+    await screen.findByText('Nenhuma nota de unidade ainda.', { exact: false })
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T17:32:00Z'))
+    try {
+      fireEvent.change(field, { target: { value: 'Estudar redes' } })
+      expect(screen.getByText('Salvando…')).toBeInTheDocument()
+      act(() => { vi.advanceTimersByTime(1499) })
+      expect(saveCalls()).toHaveLength(0)
+      act(() => { vi.advanceTimersByTime(1) })
+      await act(async () => {})
+      expect(saveCalls()).toEqual([['/api/student/notes/save', { email: 'ana@escola.local', moduleKey: 'geral', note: 'Estudar redes' }, { timeoutMs: 15000 }]])
+      expect(screen.getByText('Salvo às 14:32.')).toBeInTheDocument()
+      expect(screen.getByText('Salvo às 14:32.').closest('[role="status"]')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('"Salvar agora" grava na hora; a falha mostra o erro com "Tentar de novo", e o texto continua no campo', async () => {
+    const offline = Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true })
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = render(<CadernoPage />)
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    apiPost.mockImplementation(async (url) => {
+      if (url === '/api/student/notes/get') return { note: '' }
+      throw offline
+    })
+    fireEvent.change(field, { target: { value: 'Prova na sexta' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar agora' }))
+    expect(await screen.findByText(/Não foi possível salvar: sem conexão com o servidor/)).toBeInTheDocument()
+    expect(field.value).toBe('Prova na sexta')
+    expect(saveCalls()).toHaveLength(1)
+
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    expect(await screen.findByText(/^Salvo às \d{2}:\d{2}\.$/)).toBeInTheDocument()
+    expect(saveCalls()).toHaveLength(2)
+    expect(saveCalls()[1][1]).toEqual({ email: 'ana@escola.local', moduleKey: 'geral', note: 'Prova na sexta' })
+  })
+
+  it('a leitura que falha não deixa escrever por cima da nota guardada: campo travado, erro e "Tentar de novo"', async () => {
+    apiPost.mockRejectedValueOnce(Object.assign(new Error('Sem conexão com o servidor do IClass'), { status: 0, network: true }))
+    const { container } = render(<CadernoPage />)
+    expect(await screen.findByText(/Não foi possível abrir o caderno: Sem conexão com o servidor do IClass\./)).toBeInTheDocument()
+    expect(container.querySelector('#nb')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Salvar agora' })).toBeDisabled()
+    apiPost.mockResolvedValueOnce({ note: 'nota guardada' })
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    await waitFor(() => expect(container.querySelector('#nb').value).toBe('nota guardada'))
+    expect(container.querySelector('#nb')).not.toBeDisabled()
+    expect(saveCalls()).toHaveLength(0)
+  })
+
+  it('sair pelo menu com texto pendente grava antes e segue, sem diálogo', async () => {
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Digitei e saí logo' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Ir para a Início' }))
+    expect(await screen.findByText('Página inicial')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(saveCalls()[0][1]).toEqual({ email: 'ana@escola.local', moduleKey: 'geral', note: 'Digitei e saí logo' })
+  })
+
+  it('sair com o servidor fora do ar: o diálogo "Você tem anotações não salvas" pergunta; "Continuar aqui" fica com o texto', async () => {
+    apiPost.mockImplementation(async (url) => {
+      if (url === '/api/student/notes/get') return { note: '' }
+      throw Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true })
+    })
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Texto que não pode sumir' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Ir para a Início' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Não foi possível salvar. Confira a conexão e tente de novo.')
+    expect(within(dialog).getByRole('button', { name: 'Salvar e sair' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Sair sem salvar' })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText('Página inicial')).toBeNull()
+    expect(container.querySelector('#nb').value).toBe('Texto que não pode sumir')
   })
 })

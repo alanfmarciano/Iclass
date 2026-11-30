@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, RouterProvider, createMemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ModulosPage from './ModulosPage'
 import { clearCourseContentCache } from './useCourseContent'
@@ -10,7 +10,7 @@ import { unitHref } from './unitLinks'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), released: {} }))
 
-vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
+vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post }, hasActiveSession: () => true }))
 vi.mock('./useStudent', () => ({ useStudent: () => ({ email: 'ana@x.local', name: 'Ana', studentClass: '1DES', courseId: 'DES' }) }))
 vi.mock('../../hooks/useApi', () => ({
   useApi: () => ({ data: { releasedItems: mocks.released, completedUnits: {} }, loading: false, error: null, refetch: vi.fn() }),
@@ -32,12 +32,13 @@ function LocationProbe() {
   return <p data-testid="local">{`${location.pathname}${location.search}`}</p>
 }
 
+// Roteador de dados, como o do portal (createBrowserRouter no main.jsx): a guarda de saída
+// do caderno da unidade (useBlocker, fase 4, AG4) só funciona com ele.
 function renderAt(path) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes><Route path="/aluno/modulos" element={<><ModulosPage /><LocationProbe /></>} /></Routes>
-    </MemoryRouter>,
-  )
+  const router = createMemoryRouter([
+    { path: '/aluno/modulos', element: <><ModulosPage /><LocationProbe /></> },
+  ], { initialEntries: [path] })
+  return render(<RouterProvider router={router} />)
 }
 
 // O texto da unidade aparece no mesmo commit em que o leitor abre, mas os efeitos desse
@@ -583,5 +584,101 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     expect(await screen.findByText('A rede local liga os computadores.')).toBeInTheDocument()
     expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
     act(() => { window.dispatchEvent(new Event('scroll')) })
+  })
+})
+
+// Fase 4, AG4 (G3-S3; UXA-18, D6 do G3, contrato M-GUARDA): o "Caderno desta unidade" só
+// gravava pelo botão "Salvar", e a nota era uma só para o leitor inteiro: trocar de unidade
+// descartava o texto (ou, salvando depois da troca, gravava na unidade errada). Agora a nota
+// é da unidade em que foi digitada (NotaDaUnidade com key), grava sozinha e a troca de
+// unidade grava antes.
+describe('[UC-CADERNO-003] Módulos do aluno · caderno da unidade salva sozinho', () => {
+  const NOTES = { Apostila_DES_1: 'nota guardada da unidade 1', Apostila_DES_2: 'nota guardada da unidade 2' }
+  const notesSaved = () => mocks.post.mock.calls.filter(([url]) => url === '/api/student/notes/save')
+
+  beforeEach(() => {
+    mocks.post.mockImplementation(async (url, body) => {
+      if (url === '/api/student/notes/get') return { note: NOTES[body.moduleKey] || '' }
+      return { success: true }
+    })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  async function openUnitNote(path, text) {
+    renderAt(path)
+    const field = await screen.findByRole('textbox', { name: 'Caderno desta unidade' })
+    await waitFor(() => expect(field).toHaveValue(text))
+    return field
+  }
+
+  it('a nota digitada na unidade A e trocada para B antes de 1,5 s grava em A, nunca em B, e B mostra a nota dela', async () => {
+    const field = await openUnitNote('/aluno/modulos?unidade=Apostila_DES_1', 'nota guardada da unidade 1')
+    vi.useFakeTimers()
+    fireEvent.change(field, { target: { value: 'nota guardada da unidade 1 + revisar' } })
+    act(() => { vi.advanceTimersByTime(500) })
+    expect(notesSaved()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('link', { name: 'Próxima: Redes locais' }))
+    await act(async () => {})
+    await act(async () => {})
+    expect(notesSaved()).toEqual([['/api/student/notes/save', { email: 'ana@x.local', moduleKey: 'Apostila_DES_1', note: 'nota guardada da unidade 1 + revisar' }, { timeoutMs: 15000 }]])
+    vi.useRealTimers()
+    expect(await screen.findByText('A rede local liga os computadores.')).toBeInTheDocument()
+    const fieldB = screen.getByRole('textbox', { name: 'Caderno desta unidade' })
+    await waitFor(() => expect(fieldB).toHaveValue('nota guardada da unidade 2'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // A nota lida de B não volta ao servidor e nada de A é gravado em B.
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0) }) })
+    expect(notesSaved().filter(([, body]) => body.moduleKey === 'Apostila_DES_2')).toEqual([])
+    expect(notesSaved()).toHaveLength(1)
+  })
+
+  it('sem a guarda (troca de unidade fora do roteador de dados), a nota que sai da tela vai com keepalive para a unidade em que foi digitada', async () => {
+    render(<MemoryRouter initialEntries={['/aluno/modulos?unidade=Apostila_DES_1']}><ModulosPage /></MemoryRouter>)
+    const field = await screen.findByRole('textbox', { name: 'Caderno desta unidade' })
+    await waitFor(() => expect(field).toHaveValue('nota guardada da unidade 1'))
+    fireEvent.change(field, { target: { value: 'escrevi e troquei' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Próxima: Redes locais' }))
+    expect(await screen.findByText('A rede local liga os computadores.')).toBeInTheDocument()
+    expect(notesSaved()[0]).toEqual(['/api/student/notes/save', { email: 'ana@x.local', moduleKey: 'Apostila_DES_1', note: 'escrevi e troquei' }, { keepalive: true }])
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Caderno desta unidade' })).toHaveValue('nota guardada da unidade 2'))
+    expect(notesSaved().some(([, body]) => body.moduleKey === 'Apostila_DES_2')).toBe(false)
+  })
+
+  it('grava sozinho 1,5 s depois da última tecla e mostra "Salvo às"; "Salvar agora" grava na hora', async () => {
+    const field = await openUnitNote('/aluno/modulos?unidade=Apostila_DES_2', 'nota guardada da unidade 2')
+    expect(screen.getByText('Salvo sozinho enquanto você escreve.').closest('[role="status"]')).toBeTruthy()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T17:32:00Z'))
+    fireEvent.change(field, { target: { value: 'endereços IP' } })
+    expect(screen.getByText('Salvando…')).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(1500) })
+    await act(async () => {})
+    expect(notesSaved()).toHaveLength(1)
+    expect(notesSaved()[0][1]).toEqual({ email: 'ana@x.local', moduleKey: 'Apostila_DES_2', note: 'endereços IP' })
+    expect(screen.getByText(/^Salvo às \d{2}:\d{2}\.$/)).toBeInTheDocument()
+
+    fireEvent.change(field, { target: { value: 'endereços IP e máscara' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar agora' }))
+    await act(async () => {})
+    expect(notesSaved()).toHaveLength(2)
+    expect(notesSaved()[1][1].note).toBe('endereços IP e máscara')
+  })
+
+  it('voltar aos módulos com o servidor fora do ar: o diálogo pergunta e "Continuar aqui" mantém a unidade e o texto', async () => {
+    const field = await openUnitNote('/aluno/modulos?unidade=Apostila_DES_1', 'nota guardada da unidade 1')
+    mocks.post.mockImplementation(async (url, body) => {
+      if (url === '/api/student/notes/get') return { note: NOTES[body.moduleKey] || '' }
+      if (url === '/api/student/notes/save') throw Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true })
+      return { success: true }
+    })
+    fireEvent.change(field, { target: { value: 'não pode sumir' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar aos módulos' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByTestId('local').textContent).toBe('/aluno/modulos?unidade=Apostila_DES_1')
+    expect(screen.getByRole('textbox', { name: 'Caderno desta unidade' })).toHaveValue('não pode sumir')
+    expect(screen.getByText(/Não foi possível salvar: sem conexão com o servidor/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument()
   })
 })
