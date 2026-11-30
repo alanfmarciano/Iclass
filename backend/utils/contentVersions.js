@@ -10,18 +10,22 @@
 //   turma), porque o resto do nome precisa ser exatamente "_<carimbo>.md.bak".
 // - Restaurar é uma edição normal: grava antes o .bak do texto atual (então dá para
 //   desfazer a restauração) e depois escreve a versão escolhida sem tokens de sessão nos
-//   links de arquivo (stripFileAccessTokens, como o PUT da apostila).
+//   links de arquivo (stripFileAccessTokens, como o PUT da apostila). Ler uma versão passa
+//   pela mesma limpeza: um .bak de antes do UXA-X2 pode ter ?access=<sessão> nos links, e
+//   quem abre a versão não pode ver a sessão de outro instrutor.
+// - A versão só é achada pelo nome exato do arquivo (mesma grafia da lista): no Windows o
+//   disco não diferencia maiúsculas, mas 'apostila_x' não abre as versões de 'Apostila_X'.
 // - Recusas saem como Error com status (400 chave ou versão inválida, 404 versão ou
 //   apostila que não existe), para a rota responder com sendRouteError.
 //
 // Pastas: as de runtimePaths, lidas a cada chamada; os testes passam backupsDir e
-// contentDir. Este módulo só carrega database.js (por contentMedia.js) quando restaura
-// sem um `sanitize` próprio.
+// contentDir. Este módulo só carrega database.js (por contentMedia.js) quando lê ou
+// restaura sem um `sanitize` próprio.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const runtimePaths = require('../runtimePaths.js');
-const { resolveInside } = require('./safePath.js');
+const { assertInside } = require('./safePath.js');
 const { EDIT_BACKUPS_KEPT, pruneEditBackups } = require('./backupStore.js');
 
 // Mesmo carimbo de backupStore.js (copiado, sem editar aquele arquivo).
@@ -68,8 +72,12 @@ function stampToMs(stamp) {
     return Number.isFinite(ms) ? ms : null;
 }
 
+// Carimbo de uma data que existe: o Date.parse aceita 2026-02-30 (vira 2 de março), então
+// o carimbo precisa voltar igual quando refeito a partir dos milissegundos.
 function isVersionId(id) {
-    return typeof id === 'string' && STAMP.test(id) && stampToMs(id) !== null;
+    if (typeof id !== 'string' || !STAMP.test(id)) return false;
+    const ms = stampToMs(id);
+    return ms !== null && stampOf(ms) === id;
 }
 
 // --- chaves ----------------------------------------------------------------------------
@@ -102,6 +110,12 @@ function versionFileName(key, id) {
     return `${key}_${id}.md.bak`;
 }
 
+// Caminho de um nome dentro da pasta, sem mexer no nome (o resolveInside apara espaços do
+// começo, e o makeBackup antigo gravava a chave como veio, por path.join).
+function fileInside(dir, name) {
+    return assertInside(dir, path.join(dir, name));
+}
+
 // --- gravar o .bak de uma edição --------------------------------------------------------
 
 // Cria o arquivo com um carimbo que ainda não existe ('wx': nunca sobrescreve outro .bak).
@@ -112,7 +126,7 @@ function writeUniqueBackup(dir, key, ext, content, nowMs) {
     for (let attempt = 0; attempt < STAMP_ATTEMPTS; attempt += 1, ms += 1) {
         const id = stampOf(ms);
         const nome = `${key}_${id}${ext}.bak`;
-        const arquivo = resolveInside(dir, nome);
+        const arquivo = fileInside(dir, nome);
         let fd;
         try {
             fd = fs.openSync(arquivo, 'wx');
@@ -160,7 +174,7 @@ function readNames(dir) {
 // Arquivo comum (não pasta nem atalho) dentro da pasta de backups, ou null.
 function regularFile(dir, name) {
     let file;
-    try { file = resolveInside(dir, name); } catch (error) { return null; }
+    try { file = fileInside(dir, name); } catch (error) { return null; }
     try {
         const stat = fs.lstatSync(file);
         return stat.isFile() ? { file, stat } : null;
@@ -194,13 +208,36 @@ function findVersionFile(key, id, options) {
     const safeKey = assertMaterialKey(key);
     const safeId = assertVersionId(id);
     const dir = backupsDirOf(options);
-    const found = regularFile(dir, versionFileName(safeKey, safeId));
+    const name = versionFileName(safeKey, safeId);
+    // Nome exato na pasta: num disco que não diferencia maiúsculas (Windows), o lstat acharia
+    // o .bak de outra grafia da chave, que a lista não mostra.
+    const found = readNames(dir).includes(name) ? regularFile(dir, name) : null;
     if (!found) throw refusal('Versão não encontrada.', 404, 'VERSION_NOT_FOUND');
     return { key: safeKey, id: safeId, ...found };
 }
 
+// --- limpeza dos links -----------------------------------------------------------------
+
+function defaultSanitize(ownHosts) {
+    // Carregado só aqui: contentMedia.js depende de database.js (sessões vivas do instrutor).
+    const { stripFileAccessTokens } = require('./contentMedia.js');
+    return text => stripFileAccessTokens(text, { ownHosts });
+}
+
+// Aplica o `sanitize` das opções (padrão stripFileAccessTokens com options.ownHosts). Um
+// sanitize que não devolve texto é erro do programa: recusa antes de gravar qualquer coisa,
+// em vez de escrever "undefined" na apostila.
+function sanitizeText(text, options) {
+    const sanitize = typeof options.sanitize === 'function' ? options.sanitize : defaultSanitize(options.ownHosts || []);
+    const cleaned = sanitize(text);
+    if (typeof cleaned !== 'string') throw refusal('Falha ao limpar os links da versão.', 500, 'SANITIZE_FAILED');
+    return cleaned;
+}
+
 // Texto de uma versão: { id, criadoEm, tamanho, markdown }. O markdown vem sem o BOM do
-// começo (para mostrar); a restauração grava o arquivo como foi guardado.
+// começo e sem a sessão do instrutor nos links de arquivo (mesma limpeza da restauração;
+// opções ownHosts e sanitize como em restoreVersion). tamanho é o do arquivo guardado,
+// igual ao da lista.
 function readVersion(key, id, options = {}) {
     const found = findVersionFile(key, id, options);
     const raw = fs.readFileSync(found.file, 'utf8');
@@ -208,17 +245,11 @@ function readVersion(key, id, options = {}) {
         id: found.id,
         criadoEm: stampToMs(found.id),
         tamanho: found.stat.size,
-        markdown: raw.replace(/^﻿+/, ''),
+        markdown: sanitizeText(raw.replace(/^\uFEFF+/, ''), options),
     };
 }
 
 // --- restaurar -------------------------------------------------------------------------
-
-function defaultSanitize(ownHosts) {
-    // Carregado só aqui: contentMedia.js depende de database.js (sessões vivas do instrutor).
-    const { stripFileAccessTokens } = require('./contentMedia.js');
-    return text => stripFileAccessTokens(text, { ownHosts });
-}
 
 // Grava o texto num .tmp ao lado e troca pelo nome final: uma queda no meio não deixa a
 // apostila cortada. Se a troca for recusada (arquivo aberto por outro programa no
@@ -243,12 +274,15 @@ function writeContentFile(filePath, text) {
 // com o nome do próprio servidor), sanitize (texto => texto; padrão stripFileAccessTokens),
 // allowMissingCurrent (restaurar quando o .md atual sumiu; padrão false = 404),
 // backupsDir, contentDir, now.
-// Devolve { success, key, restaurada, backupDaAtual, antes: { tamanho }, depois: { carimbo,
-// tamanho } }; backupDaAtual é null só quando não havia texto atual.
+// Devolve { success, key, restaurada, backupDaAtual, antes: { carimbo, tamanho }, depois:
+// { carimbo, tamanho } } (o que a auditoria content_material_restored registra, D12):
+// antes.carimbo é o do .bak que guardou o texto atual (= backupDaAtual) e depois.carimbo o
+// da versão restaurada. backupDaAtual e antes.carimbo são null só quando não havia texto
+// atual.
 function restoreVersion(key, id, options = {}) {
     const found = findVersionFile(key, id, options);
     const contentDir = contentDirOf(options);
-    const filePath = resolveInside(contentDir, `${found.key}.md`);
+    const filePath = fileInside(contentDir, `${found.key}.md`);
     // Lida antes do .bak da atual: a retenção desse .bak pode tirar justamente a versão
     // mais antiga, que é a que está sendo restaurada.
     const versionText = fs.readFileSync(found.file, 'utf8');
@@ -263,8 +297,7 @@ function restoreVersion(key, id, options = {}) {
         if (!options.allowMissingCurrent) throw refusal('Apostila não encontrada.', 404, 'MATERIAL_NOT_FOUND');
     }
 
-    const sanitize = typeof options.sanitize === 'function' ? options.sanitize : defaultSanitize(options.ownHosts || []);
-    const restoredText = String(sanitize(versionText));
+    const restoredText = sanitizeText(versionText, options);
 
     let backupDaAtual = null;
     if (currentText !== null) {
@@ -278,7 +311,7 @@ function restoreVersion(key, id, options = {}) {
         key: found.key,
         restaurada: found.id,
         backupDaAtual,
-        antes: { tamanho: currentText === null ? 0 : Buffer.byteLength(currentText, 'utf8') },
+        antes: { carimbo: backupDaAtual, tamanho: currentText === null ? 0 : Buffer.byteLength(currentText, 'utf8') },
         depois: { carimbo: found.id, tamanho: Buffer.byteLength(restoredText, 'utf8') },
     };
 }

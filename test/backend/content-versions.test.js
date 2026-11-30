@@ -50,7 +50,30 @@ function bakNames(dir) {
 
 const noSanitize = text => text;
 
-test.after(() => {
+// Disco que não diferencia maiúsculas (NTFS do Windows), simulado no Linux: lstat e leitura
+// de um caminho que não existe acham o arquivo de outra grafia na mesma pasta. A listagem
+// da pasta (readdir) continua dando os nomes reais, como no Windows.
+function withCaseInsensitiveDisk(fn) {
+    const original = { lstatSync: fs.lstatSync, statSync: fs.statSync, readFileSync: fs.readFileSync };
+    const real = target => {
+        if (typeof target !== 'string' || fs.existsSync(target)) return target;
+        const dir = path.dirname(target);
+        let names = [];
+        try { names = fs.readdirSync(dir); } catch (error) { return target; }
+        const match = names.find(name => name.toLowerCase() === path.basename(target).toLowerCase());
+        return match ? path.join(dir, match) : target;
+    };
+    fs.lstatSync = (target, ...rest) => original.lstatSync.call(fs, real(target), ...rest);
+    fs.statSync = (target, ...rest) => original.statSync.call(fs, real(target), ...rest);
+    fs.readFileSync = (target, ...rest) => original.readFileSync.call(fs, real(target), ...rest);
+    try { return fn(); } finally { Object.assign(fs, original); }
+}
+
+test.after(async () => {
+    // A limpeza padrão dos links carrega database.js (sessões do instrutor): fecha para o
+    // processo terminar.
+    const dbPath = require.resolve('../../backend/database.js');
+    if (require.cache[dbPath]) await require(dbPath).close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
@@ -95,6 +118,14 @@ test('[UC-CONTEUDO-006] saveEditBackup recusa chave que vira caminho e não grav
     assert.throws(() => versions.saveEditBackup('ç'.repeat(versions.KEY_MAX_BYTES), 'x', { backupsDir: dirs.backupsDir }), error => error.status === 400, 'o teto é em bytes');
     assert.deepEqual(fs.readdirSync(dirs.backupsDir), []);
     assert.equal(fs.existsSync(path.join(path.dirname(dirs.backupsDir), 'fora')), false);
+
+    // Chave com espaço no começo (uma avaliação antiga): grava com o nome que o makeBackup
+    // antigo gravava (path.join não apara) e o nome devolvido é o do arquivo no disco.
+    const spaced = versions.saveEditBackup(' Avaliacao_X', '{}', { backupsDir: dirs.backupsDir, isJson: true, now: BASE });
+    assert.equal(spaced.nome, ` Avaliacao_X_${stamp(BASE)}.json.bak`);
+    assert.equal(path.basename(spaced.arquivo), spaced.nome);
+    assert.deepEqual(fs.readdirSync(dirs.backupsDir), [spaced.nome]);
+    fs.rmSync(spaced.arquivo);
 
     // Cópia de turma de uma chave longa ('<chave de 200>__turma_<sufixo>'): o makeBackup antigo
     // gravava, então continua gravando, listando e restaurando (.json.bak no maior caso).
@@ -155,9 +186,16 @@ test('[UC-CONTEUDO-006] chave e versão inválidas dão 400; versão que não ex
         assert.throws(() => versions.readVersion(key, stamp(BASE), dirs), error => error.status === 400, `lê ${String(key)}`);
         assert.throws(() => versions.restoreVersion(key, stamp(BASE), { ...dirs, sanitize: noSanitize }), error => error.status === 400, `restaura ${String(key)}`);
     }
-    for (const id of ['', '2026-11-30', '../Apostila_B_2026', `${stamp(BASE)}.md.bak`, '2026-13-45T99-99-99-999Z', 123]) {
-        assert.throws(() => versions.readVersion('Apostila_A', id, dirs), error => error.status === 400 && /Versão inválida/.test(error.message), `versão ${String(id)}`);
+    // Inclui datas que não existem e que o Date.parse aceitaria (30/02 viraria 2 de março).
+    writeOldBak(dirs.backupsDir, 'Apostila_A', Date.UTC(2026, 2, 2), 'texto de 2 de março');
+    for (const id of ['', '2026-11-30', '../Apostila_B_2026', `${stamp(BASE)}.md.bak`, '2026-13-45T99-99-99-999Z', '2026-02-30T00-00-00-000Z', '2026-04-31T12-00-00-000Z', '2025-02-29T00-00-00-000Z', 123]) {
+        assert.equal(versions.isVersionId(id), false, `isVersionId ${String(id)}`);
+        assert.throws(() => versions.readVersion('Apostila_A', id, { ...dirs, sanitize: noSanitize }), error => error.status === 400 && /Versão inválida/.test(error.message), `versão ${String(id)}`);
     }
+    assert.equal(versions.isVersionId('2028-02-29T00-00-00-000Z'), true, 'ano bissexto');
+    // Arquivo com carimbo de data impossível no disco: fora da lista.
+    fs.writeFileSync(path.join(dirs.backupsDir, 'Apostila_A_2026-02-30T00-00-00-000Z.md.bak'), 'x');
+    assert.deepEqual(versions.listVersions('Apostila_A', dirs).map(item => item.id), [stamp(BASE), stamp(Date.UTC(2026, 2, 2))]);
     // Carimbo válido que não existe, ou que existe só em outra chave.
     assert.throws(() => versions.readVersion('Apostila_A', stamp(BASE + 9 * MINUTE), dirs), error => error.status === 404 && /não encontrada/.test(error.message));
     assert.throws(() => versions.readVersion('Apostila_A', stamp(BASE + MINUTE), dirs), error => error.status === 404);
@@ -167,11 +205,44 @@ test('[UC-CONTEUDO-006] chave e versão inválidas dão 400; versão que não ex
 test('[UC-CONTEUDO-006] readVersion devolve o texto da versão (sem o BOM do começo)', () => {
     const dirs = freshDirs();
     writeOldBak(dirs.backupsDir, 'Apostila_FECOP_5', BASE, '﻿# Tabela\n\n| a | b |\n|---|---|\n| 1 | 2 |\n');
-    const version = versions.readVersion('Apostila_FECOP_5', stamp(BASE), dirs);
+    const version = versions.readVersion('Apostila_FECOP_5', stamp(BASE), { ...dirs, sanitize: noSanitize });
     assert.equal(version.id, stamp(BASE));
     assert.equal(version.criadoEm, BASE);
     assert.equal(version.markdown, '# Tabela\n\n| a | b |\n|---|---|\n| 1 | 2 |\n');
     assert.equal(version.tamanho, fs.statSync(path.join(dirs.backupsDir, `Apostila_FECOP_5_${stamp(BASE)}.md.bak`)).size);
+});
+
+test('[UC-CONTEUDO-006] readVersion tira a sessão do instrutor dos links de arquivo de um .bak antigo', () => {
+    const dirs = freshDirs();
+    // .bak de antes do UXA-X2: o editor gravava ?access=<sessão> no link da imagem.
+    const old = '# Diagrama\n\n![a](/uploads/a.png?access=token-antigo&v=2)\n![b](http://192.168.0.10:3000/imagens/b.png?access=tok)\n![c](uploads/c.png?access=tok)\n[externo](https://drive.example.com/uploads/doc.pdf?access=publico)\n';
+    const name = writeOldBak(dirs.backupsDir, 'Apostila_Links', BASE, old);
+    const version = versions.readVersion('Apostila_Links', stamp(BASE), { ...dirs, ownHosts: ['iclass.local:3000'] });
+    assert.equal(version.markdown, '# Diagrama\n\n![a](/uploads/a.png?v=2)\n![b](http://192.168.0.10:3000/imagens/b.png)\n![c](uploads/c.png)\n[externo](https://drive.example.com/uploads/doc.pdf?access=publico)\n');
+    assert.doesNotMatch(version.markdown, /token-antigo|access=tok/);
+    // O arquivo guardado não muda (só a cópia mostrada sai limpa); o tamanho é o do arquivo.
+    assert.equal(fs.readFileSync(path.join(dirs.backupsDir, name), 'utf8'), old);
+    assert.equal(version.tamanho, Buffer.byteLength(old, 'utf8'));
+    // Um sanitize próprio substitui o padrão; um que não devolve texto é recusado.
+    assert.equal(versions.readVersion('Apostila_Links', stamp(BASE), { ...dirs, sanitize: text => text.toUpperCase() }).markdown, old.toUpperCase());
+    assert.throws(() => versions.readVersion('Apostila_Links', stamp(BASE), { ...dirs, sanitize: () => undefined }), error => error.status === 500);
+});
+
+test('[UC-CONTEUDO-006] versão só pela grafia exata da chave, também em disco que não diferencia maiúsculas', () => {
+    const dirs = freshDirs();
+    writeOldBak(dirs.backupsDir, 'Apostila_FUTEC_2', BASE, '# Versão guardada\n');
+    fs.writeFileSync(path.join(dirs.contentDir, 'Apostila_FUTEC_2.md'), 'atual', 'utf8');
+    withCaseInsensitiveDisk(() => {
+        // A simulação funciona: o lstat acha o arquivo por outra grafia.
+        assert.ok(fs.lstatSync(path.join(dirs.backupsDir, `apostila_futec_2_${stamp(BASE)}.md.bak`)).isFile());
+        assert.deepEqual(versions.listVersions('apostila_futec_2', dirs), []);
+        assert.throws(() => versions.readVersion('apostila_futec_2', stamp(BASE), { ...dirs, sanitize: noSanitize }), error => error.status === 404);
+        assert.throws(() => versions.restoreVersion('APOSTILA_FUTEC_2', stamp(BASE), { ...dirs, sanitize: noSanitize, now: BASE + MINUTE }), error => error.status === 404);
+        // A grafia da lista continua abrindo.
+        assert.equal(versions.readVersion('Apostila_FUTEC_2', stamp(BASE), { ...dirs, sanitize: noSanitize }).markdown, '# Versão guardada\n');
+    });
+    assert.equal(fs.readFileSync(path.join(dirs.contentDir, 'Apostila_FUTEC_2.md'), 'utf8'), 'atual');
+    assert.deepEqual(bakNames(dirs.backupsDir), [`Apostila_FUTEC_2_${stamp(BASE)}.md.bak`]);
 });
 
 test('[UC-CONTEUDO-006] restoreVersion grava antes o .bak da atual, escreve a versão e pode ser desfeita', () => {
@@ -192,7 +263,7 @@ test('[UC-CONTEUDO-006] restoreVersion grava antes o .bak da atual, escreve a ve
         key: 'Apostila_FUTEC_4',
         restaurada: stamp(BASE),
         backupDaAtual: stamp(BASE + 10 * MINUTE),
-        antes: { tamanho: Buffer.byteLength('# Texto atual, sobrescrito por engano\n', 'utf8') },
+        antes: { carimbo: stamp(BASE + 10 * MINUTE), tamanho: Buffer.byteLength('# Texto atual, sobrescrito por engano\n', 'utf8') },
         depois: { carimbo: stamp(BASE), tamanho: Buffer.byteLength('# Texto bom de ontem (limpo)\n\n```python\nprint(1)\n```\n', 'utf8') },
     });
     assert.deepEqual(seen, ['# Texto bom de ontem\n\n```python\nprint(1)\n```\n'], 'o texto gravado passa pela limpeza dos links');
@@ -200,7 +271,7 @@ test('[UC-CONTEUDO-006] restoreVersion grava antes o .bak da atual, escreve a ve
     // O texto que estava antes virou a versão mais nova da lista; a versão restaurada continua lá.
     const list = versions.listVersions('Apostila_FUTEC_4', dirs);
     assert.deepEqual(list.map(item => item.id), [stamp(BASE + 10 * MINUTE), stamp(BASE)]);
-    assert.equal(versions.readVersion('Apostila_FUTEC_4', result.backupDaAtual, dirs).markdown, '# Texto atual, sobrescrito por engano\n');
+    assert.equal(versions.readVersion('Apostila_FUTEC_4', result.antes.carimbo, { ...dirs, sanitize: noSanitize }).markdown, '# Texto atual, sobrescrito por engano\n');
     // A cópia da turma não foi tocada nem entrou na lista; não sobrou .tmp na pasta de conteúdo.
     assert.equal(fs.readFileSync(path.join(dirs.backupsDir, `Apostila_FUTEC_4_JOYA_${stamp(BASE)}.md.bak`), 'utf8'), '# Cópia da turma\n');
     assert.deepEqual(fs.readdirSync(dirs.contentDir), ['Apostila_FUTEC_4.md']);
@@ -209,7 +280,22 @@ test('[UC-CONTEUDO-006] restoreVersion grava antes o .bak da atual, escreve a ve
     const undo = versions.restoreVersion('Apostila_FUTEC_4', result.backupDaAtual, { ...dirs, now: BASE + 11 * MINUTE, sanitize: noSanitize });
     assert.equal(fs.readFileSync(current, 'utf8'), '# Texto atual, sobrescrito por engano\n');
     assert.equal(undo.backupDaAtual, stamp(BASE + 11 * MINUTE));
-    assert.equal(versions.readVersion('Apostila_FUTEC_4', undo.backupDaAtual, dirs).markdown, '# Texto bom de ontem (limpo)\n\n```python\nprint(1)\n```\n');
+    assert.equal(versions.readVersion('Apostila_FUTEC_4', undo.backupDaAtual, { ...dirs, sanitize: noSanitize }).markdown, '# Texto bom de ontem (limpo)\n\n```python\nprint(1)\n```\n');
+    assert.deepEqual(undo.antes, { carimbo: undo.backupDaAtual, tamanho: Buffer.byteLength('# Texto bom de ontem (limpo)\n\n```python\nprint(1)\n```\n', 'utf8') });
+    assert.deepEqual(undo.depois, { carimbo: result.antes.carimbo, tamanho: Buffer.byteLength('# Texto atual, sobrescrito por engano\n', 'utf8') });
+});
+
+test('[UC-CONTEUDO-006] restaurar com sanitize que não devolve texto: recusa sem gravar nada', () => {
+    const dirs = freshDirs();
+    const current = path.join(dirs.contentDir, 'Apostila_Nit.md');
+    fs.writeFileSync(current, '# Atual\n', 'utf8');
+    writeOldBak(dirs.backupsDir, 'Apostila_Nit', BASE, '# Antiga\n');
+    for (const sanitize of [() => undefined, () => null, () => 42]) {
+        assert.throws(() => versions.restoreVersion('Apostila_Nit', stamp(BASE), { ...dirs, now: BASE + MINUTE, sanitize }), error => error.status === 500);
+    }
+    assert.equal(fs.readFileSync(current, 'utf8'), '# Atual\n');
+    assert.deepEqual(bakNames(dirs.backupsDir), [`Apostila_Nit_${stamp(BASE)}.md.bak`]);
+    assert.deepEqual(fs.readdirSync(dirs.contentDir), ['Apostila_Nit.md']);
 });
 
 test('[UC-CONTEUDO-006] restaurar a versão mais antiga com 30 guardadas: a versão é lida antes da retenção', () => {
@@ -222,7 +308,7 @@ test('[UC-CONTEUDO-006] restaurar a versão mais antiga com 30 guardadas: a vers
     const list = versions.listVersions('Apostila_Cheia', dirs);
     assert.equal(list.length, 30, 'a retenção continua em 30');
     assert.equal(list[0].id, result.backupDaAtual);
-    assert.equal(versions.readVersion('Apostila_Cheia', result.backupDaAtual, dirs).markdown, 'atual');
+    assert.equal(versions.readVersion('Apostila_Cheia', result.backupDaAtual, { ...dirs, sanitize: noSanitize }).markdown, 'atual');
 });
 
 test('[UC-CONTEUDO-006] restaurar sem a apostila atual: 404 sem gravar nada, ou cria com allowMissingCurrent', () => {
@@ -234,7 +320,7 @@ test('[UC-CONTEUDO-006] restaurar sem a apostila atual: 404 sem gravar nada, ou 
 
     const result = versions.restoreVersion('Apostila_Sumiu', stamp(BASE), { ...dirs, sanitize: noSanitize, allowMissingCurrent: true });
     assert.equal(result.backupDaAtual, null);
-    assert.equal(result.antes.tamanho, 0);
+    assert.deepEqual(result.antes, { carimbo: null, tamanho: 0 });
     assert.equal(fs.readFileSync(path.join(dirs.contentDir, 'Apostila_Sumiu.md'), 'utf8'), '# Recuperada\n');
 
     // Pasta no lugar do .md: recusa clara, nada sobrescrito.
@@ -244,13 +330,11 @@ test('[UC-CONTEUDO-006] restaurar sem a apostila atual: 404 sem gravar nada, ou 
     assert.ok(fs.statSync(path.join(dirs.contentDir, 'Apostila_Pasta.md')).isDirectory());
 });
 
-test('[UC-CONTEUDO-006] sem sanitize próprio, a restauração tira o token de sessão dos links de arquivo', async () => {
+test('[UC-CONTEUDO-006] sem sanitize próprio, a restauração tira o token de sessão dos links de arquivo', () => {
     const dirs = freshDirs();
     fs.writeFileSync(path.join(dirs.contentDir, 'Apostila_Imagem.md'), 'atual', 'utf8');
     // .bak de antes do UXA-X2: o link da imagem saiu do editor com ?access=<token>.
     writeOldBak(dirs.backupsDir, 'Apostila_Imagem', BASE, '![diagrama](/uploads/diagrama.png?access=token-do-professor&v=2)\n');
     versions.restoreVersion('Apostila_Imagem', stamp(BASE), { ...dirs, now: BASE + MINUTE, ownHosts: ['127.0.0.1:3000'] });
     assert.equal(fs.readFileSync(path.join(dirs.contentDir, 'Apostila_Imagem.md'), 'utf8'), '![diagrama](/uploads/diagrama.png?v=2)\n');
-    // A limpeza carregou database.js (sessões do instrutor); fecha para o processo terminar.
-    await require('../../backend/database.js').close();
 });
