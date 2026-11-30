@@ -957,9 +957,10 @@ function refreshSecureConnection(server, addresses, reason, refreshFn = () => se
 
 // Nome na rede (A21c / P6-S8, D19): o responder mDNS (utils/mdnsResponder.js) anuncia
 // '<nome>.local' (settings.network.hostname, padrão iclass) com o IP de cada adaptador.
-// Desligado em TEST_MODE (demonstração e testes), a não ser com ICLASS_MDNS=1; a porta UDP
-// é a 5353 (ICLASS_MDNS_PORT troca, para testes e conferência ao vivo). A falha de abrir a
-// porta deixa o estado 'indisponivel' e o servidor segue (o QR com o IP continua valendo).
+// Desligado em TEST_MODE, com ICLASS_MDNS=0 e nos testes (node --test), a não ser com
+// ICLASS_MDNS=1; a porta UDP é a 5353 (ICLASS_MDNS_PORT troca, para testes e conferência
+// ao vivo). A falha de abrir a porta deixa o estado 'indisponivel' e o servidor segue (o
+// QR com o IP continua valendo).
 // Cada mudança de estado:
 // - certificado do servidor com o nome em uso (ativo) ou sem nome (desligado, conflito,
 //   indisponível), trocado a quente; durante a sondagem fica o de antes;
@@ -972,8 +973,10 @@ let lastNameConsoleKey = null;
 let lastNameConflictAuditAt = 0;
 let nameServiceStopping = false;
 
+// TEST_MODE, ICLASS_MDNS=0 e o `node --test` desligam; ICLASS_MDNS=1 liga (regras em
+// mdns.disabledByEnvironment).
 function mdnsDisabledBy() {
-    return process.env.TEST_MODE === '1' && process.env.ICLASS_MDNS !== '1' ? 'modo-teste' : null;
+    return mdns.disabledByEnvironment(process.env);
 }
 
 function mdnsPort() {

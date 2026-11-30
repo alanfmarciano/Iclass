@@ -44,7 +44,8 @@ function folders(dir) {
 }
 
 function cliEnv(dir, port) {
-    const env = { ...process.env, ICLASS_DATA_DIR: dir.dataDir, ...folders(dir), TEST_MODE: '0', PORT: String(port) };
+    // ICLASS_MDNS=0: sem anunciar iclass.local na rede de quem roda os testes (mDNS, A21c).
+    const env = { ...process.env, ICLASS_DATA_DIR: dir.dataDir, ...folders(dir), TEST_MODE: '0', PORT: String(port), ICLASS_MDNS: '0' };
     ['NODE_TEST_CONTEXT', 'ICLASS_VERIFY_SAVES', 'ICLASS_ATUALIZAR_SEM_BACKUP', 'ICLASS_TEST_MIGRATIONS', 'ICLASS_TEST_FREE_BYTES',
         'ICLASS_BOOTSTRAP_ADMIN_PASSWORD', 'ICLASS_ADMIN_SETUP_MODE', 'ICLASS_ADMIN_SETUP_TOKEN', 'ICLASS_TEST_REMOTE_IPS'].forEach(key => delete env[key]);
     return env;

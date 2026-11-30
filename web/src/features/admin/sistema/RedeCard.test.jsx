@@ -1,7 +1,7 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RedeCard, networkAdapters } from './RedeCard'
+import { RedeCard, networkAdapters, namePollMs } from './RedeCard'
 import { NO_NETWORK_TEXT } from '../RoomAddress'
 
 // Fase 2, H6b (SEG-03): cartão Rede da tela Sistema. Mostra os endereços e, para quem
@@ -372,6 +372,65 @@ describe('[UC-REDE-006] Sistema → Rede: nome na rede (mDNS)', () => {
     await user.type(field, 'sala4')
     await user.click(screen.getByRole('button', { name: 'Salvar nome na rede' }))
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Use só letras minúsculas sem acento, números e hífen, como sala3.'))
+  })
+
+  // Antes, a seção ficava em "Conferindo se lab1.local está livre na rede..." até recarregar
+  // a página quando a sondagem passava de 1,5 s (4 nomes ocupados, como lab1 a lab1-4 numa
+  // escola com vários laboratórios), e o "ou digite" não voltava.
+  it('sondando: pergunta de novo até o nome sair da sondagem e então mostra o nome final e o "ou digite"', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.refetch.mockResolvedValue(true)
+      withName(name({ configurado: 'lab1', estado: 'sondando', emUso: null, nameUrl: null }))
+      const { rerender } = render(<RedeCard canManage isAdmin />)
+      expect(screen.getByTestId('network-name-state')).toHaveTextContent('Conferindo se lab1.local está livre na rede...')
+      expect(screen.queryByTestId('student-name-url')).toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/network-info', true, expect.objectContaining({ background: true }))
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/network-settings', true, expect.objectContaining({ background: true }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(mocks.refetch.mock.calls.filter(([path]) => path === '/api/admin/network-info').length).toBe(2)
+
+      // O servidor terminou a sondagem com lab1-5: a próxima resposta já traz o nome final.
+      withName(name({ configurado: 'lab1', emUso: 'lab1-5', nameUrl: 'http://lab1-5.local:3000', conflitoCom: { nome: 'lab1-4', ip: '192.168.0.24' } }))
+      mocks.refetch.mockClear()
+      rerender(<RedeCard canManage isAdmin />)
+      expect(screen.getByTestId('network-name-state')).toHaveTextContent('Em uso por outro computador (192.168.0.24): usando lab1-5.local. Os aparelhos podem digitar lab1-5.local:3000.')
+      expect(screen.getByTestId('student-name-url')).toHaveTextContent('ou digite http://lab1-5.local:3000')
+      // O endereço da sala busca de novo uma vez; depois disso, mais nenhuma pergunta.
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/room-address', true)
+      mocks.refetch.mockClear()
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+      expect(mocks.refetch).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ritmo da nova pergunta: sondando 1,5 s, porta presa no ritmo do vigia (30 s), os outros estados nenhum', async () => {
+    expect(namePollMs('sondando')).toBe(1500)
+    expect(namePollMs('indisponivel')).toBe(30000)
+    for (const state of ['ativo', 'conflito', 'desligado', null, undefined]) expect(namePollMs(state)).toBe(0)
+    vi.useFakeTimers()
+    try {
+      mocks.refetch.mockResolvedValue(true)
+      // Professor (sem network-settings): a porta presa no boot que o vigia liberou.
+      withName(name({ estado: 'indisponivel', emUso: null, nameUrl: null }))
+      render(<RedeCard canManage={false} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(29000) })
+      expect(mocks.refetch).not.toHaveBeenCalled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/network-info', true, expect.objectContaining({ background: true }))
+      expect(mocks.refetch).not.toHaveBeenCalledWith('/api/admin/network-settings', true, expect.anything())
+      cleanup()
+      mocks.refetch.mockClear()
+      withName(name())
+      render(<RedeCard canManage isAdmin />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+      expect(mocks.refetch).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('professor vê o estado do nome, sem campo para trocar; servidor anterior (sem o bloco) não mostra a seção', () => {

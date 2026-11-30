@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Copy, ExternalLink, MonitorSmartphone, Save, Wifi, WifiOff } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../../components/ui/Card'
 import { Button } from '../../../components/ui/Button'
@@ -7,6 +7,7 @@ import { Modal } from '../../../components/ui/Modal'
 import { QrCode } from '../../../components/ui/QrCode'
 import { useCopyText } from '../../../components/ui/ManualCopyModal'
 import { useApi } from '../../../hooks/useApi'
+import { usePolling } from '../../../hooks/usePolling'
 import { NO_NETWORK_TEXT, ROOM_ADDRESS_PATH } from '../RoomAddress'
 import { api } from '../../../lib/api'
 import { useToast } from '../../../context/ToastProvider'
@@ -37,6 +38,19 @@ export function networkAdapters(net) {
     network: others.filter((item) => !item.kind || item.kind === 'rede'),
     hidden: others.filter((item) => item.kind === 'virtual' || item.kind === 'link-local'),
   }
+}
+
+// Nome na rede que ainda vai mudar sozinho: durante a sondagem (o POST espera até 1,5 s e
+// pode voltar 'sondando' quando vários nomes estão ocupados, como lab1 a lab1-4 numa escola
+// com vários laboratórios) a tela pergunta de novo a cada 1,5 s; 'indisponivel' (a porta
+// UDP 5353 presa) pergunta no ritmo do vigia do servidor (30 s), que liga o nome quando a
+// porta fica livre. Antes, a seção ficava em "Conferindo se ... está livre" até recarregar.
+export const NAME_PROBE_POLL_MS = 1500
+export const NAME_RETRY_POLL_MS = 30000
+export function namePollMs(state) {
+  if (state === 'sondando') return NAME_PROBE_POLL_MS
+  if (state === 'indisponivel') return NAME_RETRY_POLL_MS
+  return 0
 }
 
 const KIND_LABELS = { virtual: 'virtual', 'link-local': 'sem endereço da rede' }
@@ -81,6 +95,25 @@ export function RedeCard({ canManage = false, isAdmin = false }) {
   const plainElsewhere = elsewhere && settings.data?.secure !== true
   const secureLogin = secureAdminLoginUrl(settings.data?.httpsUrl)
   const changed = !!choice && choice !== current
+  const nameInfo = net?.hostname && typeof net.hostname === 'object' ? net.hostname : null
+  const nameState = (canManage && settings.data?.hostname?.estado) || nameInfo?.estado || null
+  const pollMs = namePollMs(nameState)
+  usePolling(async (requestOptions) => {
+    const results = await Promise.all([
+      netApi.refetch(true, requestOptions),
+      canManage ? settings.refetch(true, requestOptions) : true,
+    ])
+    return results.every(Boolean)
+  }, { intervalMs: pollMs, enabled: pollMs > 0, immediate: false })
+  // O nome saiu da sondagem (ou da porta presa): o endereço da sala busca de novo para o
+  // "ou digite" aparecer (ou sumir) com o nome que ficou.
+  const lastNameState = useRef(nameState)
+  useEffect(() => {
+    const before = lastNameState.current
+    lastNameState.current = nameState
+    if (before && before !== nameState && namePollMs(before) > 0) room.refetch(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nameState])
 
   async function save() {
     setBusy(true)
@@ -159,7 +192,7 @@ export function RedeCard({ canManage = false, isAdmin = false }) {
         </div>
 
         <NomeNaRedeSection
-          name={net?.hostname && typeof net.hostname === 'object' ? net.hostname : null}
+          name={nameInfo}
           settings={canManage && isAdmin ? settings.data : null}
           port={net?.port}
           canEdit={canManage && isAdmin && !!settings.data?.hostname}

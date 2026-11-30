@@ -33,8 +33,10 @@ test.after(() => {
 });
 
 // Ambiente da escola: sem as variáveis de pasta e sem o TEST_MODE (instalação de verdade).
+// A única diferença é ICLASS_MDNS=0: o servidor do pacote não anuncia iclass.local na rede
+// de quem roda os testes (mDNS, A21c).
 function schoolEnv(port) {
-    const env = { ...process.env, PORT: String(port) };
+    const env = { ...process.env, PORT: String(port), ICLASS_MDNS: '0' };
     ['ICLASS_DATA_DIR', 'ICLASS_CONTENT_DIR', 'ICLASS_ARCHIVE_DIR', 'TEST_MODE', 'NODE_TEST_CONTEXT', 'ICLASS_SUPERVISED',
         'ICLASS_ADMIN_SETUP_MODE', 'ICLASS_ADMIN_SETUP_TOKEN', 'ICLASS_RESTARTED', 'NODE_OPTIONS'].forEach(name => { delete env[name]; });
     return env;

@@ -50,6 +50,8 @@ function envFor(dataDir, testMode) {
         ICLASS_ARCHIVE_DIR: path.join(path.dirname(dataDir), 'arquivados'),
         TEST_MODE: testMode,
         PORT: '1',
+        // Sem anunciar iclass.local na rede de quem roda os testes (mDNS, A21c).
+        ICLASS_MDNS: '0',
     };
     ['NODE_TEST_CONTEXT', 'ICLASS_VERIFY_SAVES', 'ICLASS_ATUALIZAR_SEM_BACKUP', 'ICLASS_TEST_MIGRATIONS', 'ICLASS_TEST_FREE_BYTES',
         'ICLASS_BOOTSTRAP_ADMIN_PASSWORD', 'ICLASS_ADMIN_SETUP_MODE', 'ICLASS_ADMIN_SETUP_TOKEN', 'ICLASS_TEST_REMOTE_IPS'].forEach(key => delete env[key]);

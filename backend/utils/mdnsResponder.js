@@ -492,8 +492,14 @@ function createMdnsResponder(options = {}) {
                 joined.delete(address);
             }
         }
+        // Em toda volta, pede a entrada no grupo de novo por TODOS os adaptadores, também os
+        // que já estavam em `joined`: o Wi-Fi que cai e volta com o mesmo IP entre duas
+        // voltas do vigia (menos de 30 s) tira o socket do grupo sem o IP sumir da lista,
+        // e só olhar os adaptadores novos deixava as perguntas no grupo (QM, as dos
+        // celulares) sem resposta até mudar o IP ou reiniciar. Se o socket continua no
+        // grupo, o sistema recusa com EADDRINUSE e nada muda. Outro erro não tira o
+        // adaptador de `joined` (o código de "já no grupo" pode ser outro em outro sistema).
         for (const address of wanted) {
-            if (joined.has(address)) continue;
             try {
                 socket.addMembership(multicastAddress, address);
                 joined.add(address);
@@ -852,6 +858,23 @@ function createMdnsResponder(options = {}) {
     };
 }
 
+// Quem desliga o anúncio pelo ambiente do processo (o startServer passa como disabledBy).
+// - ICLASS_MDNS=1 liga sempre (o teste do servidor de verdade e a conferência ao vivo,
+//   com ICLASS_MDNS_PORT numa porta só deles);
+// - TEST_MODE=1 (demonstração e testes de ponta a ponta), ICLASS_MDNS=0 (os testes que
+//   sobem o servidor de verdade, sem TEST_MODE) e NODE_TEST_CONTEXT (processo filho do
+//   `node --test`, a rede de segurança para o teste que esquecer o ICLASS_MDNS=0):
+//   desligado ('modo-teste'). Sem isso, cada teste com TEST_MODE=0 abria a UDP 5353 de
+//   verdade, anunciava iclass.local com o IP da máquina na rede de quem roda os testes e,
+//   morto sem a despedida, deixava o nome no cache dos aparelhos por 2 min.
+// Na escola nenhuma dessas variáveis existe: o anúncio segue settings.network.mdns.
+function disabledByEnvironment(env = process.env) {
+    const flag = String(env.ICLASS_MDNS || '');
+    if (flag === '1') return null;
+    if (flag === '0' || env.TEST_MODE === '1' || (env.NODE_TEST_CONTEXT && String(env.NODE_TEST_CONTEXT) !== '')) return 'modo-teste';
+    return null;
+}
+
 // ---- Serviço do servidor -----------------------------------------------------------------
 // Um responder por processo. O startServer liga (start) com o settings.network de agora;
 // a rota POST /api/admin/network-settings reconfigura (o responder anterior se despede e
@@ -1002,6 +1025,7 @@ module.exports = {
     buildPacket,
     createMdnsResponder,
     createService,
+    disabledByEnvironment,
     isValidHostname,
     nameUrlFor,
     normalizeHostnameInput,

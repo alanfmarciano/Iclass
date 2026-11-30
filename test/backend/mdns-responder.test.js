@@ -645,3 +645,105 @@ test('[UC-REDE-006] porta UDP que fica livre: o vigia liga o nome sem reiniciar'
     await sleep(30);
     assert.equal(attempts, before);
 });
+
+// O vigia de 30 s pede a entrada no grupo de novo por TODOS os adaptadores. Antes, só os
+// adaptadores novos: o Wi-Fi que cai e volta com o mesmo IP entre duas voltas tira o
+// socket do grupo sem o IP sumir da lista, e as perguntas no grupo (QM, as dos celulares)
+// ficavam sem resposta até mudar o IP ou reiniciar o IClass.
+test('[UC-REDE-006] Wi-Fi que cai e volta com o mesmo IP: o vigia entra no grupo de novo', async () => {
+    const memberships = new Set();
+    const adds = [];
+    const fake = fakeSocketFactory();
+    const create = () => {
+        const socket = fake.create();
+        socket.addMembership = (group, address) => {
+            adds.push(address);
+            const key = `${group}|${address}`;
+            if (memberships.has(key)) {
+                const error = new Error('addMembership EADDRINUSE');
+                error.code = 'EADDRINUSE';
+                throw error;
+            }
+            memberships.add(key);
+        };
+        socket.dropMembership = (group, address) => { memberships.delete(`${group}|${address}`); };
+        return socket;
+    };
+    const responder = mdns.createMdnsResponder({
+        hostname: 'iclass',
+        interfaces: () => [{ address: '192.168.0.10', netmask: '255.255.255.0' }],
+        joinMulticast: true,
+        createSocket: create,
+        probeIntervalMs: 5,
+        announceIntervalMs: 5,
+    });
+    const keepAlive = setInterval(() => {}, 1000);
+    try {
+        assert.equal((await responder.start()).estado, 'ativo');
+        assert.deepEqual([...memberships], ['224.0.0.251|192.168.0.10']);
+        // Ainda no grupo: o vigia pede de novo, o sistema diz EADDRINUSE e nada muda.
+        responder.refreshMemberships();
+        assert.deepEqual([...memberships], ['224.0.0.251|192.168.0.10']);
+        assert.equal(responder.status().estado, 'ativo');
+        // O Wi-Fi caiu e voltou com o mesmo IP: o sistema tirou o socket do grupo.
+        memberships.clear();
+        const before = adds.length;
+        responder.refreshMemberships();
+        assert.equal(adds.length, before + 1, 'pediu a entrada no grupo de novo');
+        assert.deepEqual([...memberships], ['224.0.0.251|192.168.0.10'], 'de volta no grupo sem mudar o IP');
+        assert.equal(responder.status().estado, 'ativo');
+    } finally {
+        await responder.stop();
+        clearInterval(keepAlive);
+    }
+});
+
+// Quem desliga o anúncio pelo ambiente. Antes, só o TEST_MODE=1: os testes que sobem o
+// servidor de verdade sem TEST_MODE abriam a UDP 5353 real e anunciavam iclass.local com
+// o IP da máquina na rede de quem roda os testes (e, mortos sem a despedida, deixavam o
+// nome no cache dos aparelhos por 2 min).
+test('[UC-REDE-006] ambiente: TEST_MODE, ICLASS_MDNS=0 e o node --test desligam o anúncio; ICLASS_MDNS=1 liga', () => {
+    const off = mdns.disabledByEnvironment;
+    assert.equal(off({}), null, 'na escola: segue settings.network.mdns');
+    assert.equal(off({ TEST_MODE: '0' }), null);
+    assert.equal(off({ TEST_MODE: '1' }), 'modo-teste');
+    assert.equal(off({ ICLASS_MDNS: '0' }), 'modo-teste');
+    assert.equal(off({ TEST_MODE: '0', ICLASS_MDNS: '0' }), 'modo-teste');
+    assert.equal(off({ TEST_MODE: '0', NODE_TEST_CONTEXT: 'child-v8' }), 'modo-teste');
+    assert.equal(off({ TEST_MODE: '1', ICLASS_MDNS: '1' }), null);
+    assert.equal(off({ NODE_TEST_CONTEXT: 'child-v8', ICLASS_MDNS: '1' }), null);
+    // O ambiente dos servidores de teste já sai com o nome desligado.
+    const proc = require('./fixtures/server-process.js');
+    assert.equal(proc.processEnv('/tmp/x', 1).ICLASS_MDNS, '0');
+    assert.equal(off(proc.processEnv('/tmp/x', 1, { TEST_MODE: '0' })), 'modo-teste');
+    assert.equal(proc.processEnv('/tmp/x', 1, { ICLASS_MDNS: '1' }).ICLASS_MDNS, '1');
+});
+
+// Servidor de verdade sem TEST_MODE, como nos testes de instalação limpa e de licença:
+// nem a linha "Nome na rede" nem a UDP 5353 no lembrete do firewall (o anúncio não liga).
+// Uma vez pelo ambiente dos testes (ICLASS_MDNS=0) e uma pela rede de segurança do
+// node --test (sem ICLASS_MDNS, com NODE_TEST_CONTEXT).
+test('[UC-REDE-006] servidor de verdade nos testes (TEST_MODE=0) não anuncia o nome na rede', { timeout: 120000 }, async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const proc = require('./fixtures/server-process.js');
+    const child = path.join(__dirname, 'fixtures', 'server-main-child.js');
+    for (const env of [{ TEST_MODE: '0' }, { TEST_MODE: '0', ICLASS_MDNS: undefined, NODE_TEST_CONTEXT: 'child-v8' }]) {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-mdns-off-'));
+        const server = proc.launch(child, {
+            dataDir: path.join(root, 'data'),
+            port: await proc.freePort(),
+            env: { ...env, ICLASS_CONTENT_DIR: path.join(root, 'content'), ICLASS_ARCHIVE_DIR: path.join(root, 'arquivados') },
+        });
+        try {
+            await proc.waitForHealth(server.base, { exited: server.exited, timeoutMs: 60000 });
+            await proc.waitFor(() => /Para os alunos/.test(server.output()), { what: 'banner' });
+            assert.doesNotMatch(server.output(), /Nome na rede|UDP 5353|iclass\.local/, JSON.stringify(env));
+        } finally {
+            server.child.kill('SIGTERM');
+            await server.exited;
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    }
+});

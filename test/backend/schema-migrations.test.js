@@ -73,6 +73,8 @@ function childEnv(dataDir, extra = {}) {
         ICLASS_ARCHIVE_DIR: path.join(path.dirname(dataDir), 'arquivados'),
         TEST_MODE: '1',
         PORT: '1',
+        // O boot sem TEST_MODE não anuncia iclass.local na rede de quem roda os testes (A21c).
+        ICLASS_MDNS: '0',
     };
     delete env.NODE_TEST_CONTEXT;
     delete env.ICLASS_VERIFY_SAVES;
