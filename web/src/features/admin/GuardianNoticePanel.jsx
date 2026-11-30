@@ -174,7 +174,8 @@ function NoticeWarnings({ notice }) {
 // Um contato do histórico. corrected: o contato que este corrige (quando está na lista);
 // correction: { courseId, studentClass, email, onRecorded } liga o "Corrigir" (sem ele, ou
 // com readOnly, só leitura).
-function ContactLine({ contato, corrected = null, correction = null, readOnly = false }) {
+// correctedBy: a correção mais nova deste contato (ele deixa de valer, D4).
+function ContactLine({ contato, corrected = null, correctedBy = null, correction = null, readOnly = false }) {
   const [fixing, setFixing] = useState(false)
   const canFix = !!correction && !readOnly && !!contato.id
   return (
@@ -184,6 +185,7 @@ function ContactLine({ contato, corrected = null, correction = null, readOnly = 
         {contato.periodo?.de ? <span className="text-muted"> · {periodText(contato.periodo)}</span> : null}
         {contato.corrige ? <span className="text-muted"> · {corrected ? `corrige o registro de ${fmtDateTime(corrected.registradoEm)}` : 'corrige um registro anterior'}</span> : null}
         {contato.lote ? <span className="text-muted"> · comunicado da turma</span> : null}
+        {correctedBy ? <span className="text-muted"> · corrigido em {fmtDateTime(correctedBy.registradoEm)}</span> : null}
       </span>
       <span className="flex items-center gap-2 text-xs text-subtle">
         {fmtDateTime(contato.registradoEm)}{contato.registradoPorNome ? ` · ${contato.registradoPorNome}` : ''}
@@ -278,10 +280,17 @@ export function ContactCorrectionForm({ contato, courseId, studentClass, email, 
 // Lista de contatos (mais novo primeiro, como o servidor manda) com o "Corrigir".
 function ContactList({ rows, correction = null, readOnly = false }) {
   const byId = new Map(list(rows).filter((row) => row?.id).map((row) => [row.id, row]))
+  const correctedBy = new Map()
+  list(rows).forEach((row) => {
+    if (!row?.corrige) return
+    const known = correctedBy.get(row.corrige)
+    if (!known || (row.registradoEm || 0) > (known.registradoEm || 0)) correctedBy.set(row.corrige, row)
+  })
   return (
     <ul className="divide-y divide-border">
       {list(rows).map((contato) => (
-        <ContactLine key={contato.id} contato={contato} corrected={contato.corrige ? byId.get(contato.corrige) || null : null} correction={correction} readOnly={readOnly} />
+        <ContactLine key={contato.id} contato={contato} corrected={contato.corrige ? byId.get(contato.corrige) || null : null}
+          correctedBy={correctedBy.get(contato.id) || null} correction={correction} readOnly={readOnly} />
       ))}
     </ul>
   )

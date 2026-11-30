@@ -603,3 +603,93 @@ test('[UC-RESPONSAVEL-001] assinatura com o artigo do nome da escola; frequênci
     const all = await notice('prof', ANA, '&motivo=boletim&de=2026-03-01&ate=2026-03-31');
     assert.ok(all.body.aviso.frequencia.totalAulas > 2);
 });
+
+// ---------------------------------------------------------------------------
+// B19 ajuste 2: correção tira o "avisado", anonimizar com responsável trocado e
+// histórico da turma de onde o aluno saiu
+// ---------------------------------------------------------------------------
+
+test('[UC-RESPONSAVEL-003] contato corrigido deixa de contar: correção para "outro assunto" tira o "avisado"; a que troca o canal mantém (pela correção)', async () => {
+    const day = '&de=2026-03-02&ate=2026-03-02&somente=faltosos&maiores=1';
+    const classNotice = async () => {
+        const res = await as('prof', request(app).get(`/api/admin/guardian-notices/class?${Q}${day}`));
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        return res.body.avisos.find(item => item.aluno.email === ANA).ultimoContatoNoPeriodo;
+    };
+    const first = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02' });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.equal((await classNotice()).id, first.body.contato.id);
+    // Corrigir só o canal: continua avisado, agora pela correção (telefone).
+    const channel = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', de: '2026-03-02', ate: '2026-03-02', corrige: first.body.contato.id, observacao: 'Foi por telefone.' });
+    assert.equal(channel.status, 201, JSON.stringify(channel.body));
+    let last = await classNotice();
+    assert.equal(last.id, channel.body.contato.id);
+    assert.equal(last.canal, 'telefone');
+    // Corrigir a correção para "outro assunto": ninguém avisou das faltas, o "avisado" sai.
+    const other = await record({ email: ANA, motivo: 'outro', canal: 'telefone', de: '2026-03-02', ate: '2026-03-02', corrige: channel.body.contato.id, observacao: 'Marquei a aluna errada; não houve aviso de falta.' });
+    assert.equal(other.status, 201, JSON.stringify(other.body));
+    assert.equal(await classNotice(), null);
+    const single = await notice('prof', ANA, '&motivo=faltas&de=2026-03-02&ate=2026-03-02');
+    assert.equal(single.body.aviso.ultimoContatoNoPeriodo, null);
+    assert.equal(db.memory.guardianContacts.length, 3, 'nenhuma linha apagada');
+    assert.deepEqual([...notices.correctedContactIds(db.memory)].sort(), [first.body.contato.id, channel.body.contato.id].sort());
+    // A correção é da mesma turma do contato corrigido.
+    db.memory.students.find(item => item.email === ANA).classes.push({ name: OTHER, courseId: COURSE });
+    const cross = await record({ email: ANA, studentClass: OTHER, motivo: 'outro', canal: 'telefone', corrige: first.body.contato.id }, 'admin');
+    assert.equal(cross.status, 400, JSON.stringify(cross.body));
+    assert.equal(cross.body.code, 'contact_not_found');
+});
+
+test('[UC-RESPONSAVEL-004] anonimizar depois de trocar o responsável: sai o nome guardado no contato e qualquer e-mail da observação', async () => {
+    const ana = db.memory.students.find(item => item.email === ANA);
+    ana.guardian = { name: 'Maria Oliveira', parentesco: 'Mãe', phone: '(11) 98888-1100' };
+    const res = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', observacao: 'Maria Oliveira atendeu e pediu para escrever para tio.carlos@gmail.com. Dona MARIA confirmou.' });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(db.memory.guardianContacts[0].responsavel.nome, 'Maria Oliveira');
+    ana.guardian = { name: 'Pedro Lima', parentesco: 'Pai', phone: '(11) 97777-2200' };
+    ana.status = 'Transferido';
+    const anonymized = await as('admin', request(app).post('/api/admin/students/anonymize')).send({ email: ANA, confirm: 'ANONIMIZAR', reason: 'Pedido da família' });
+    assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));
+    const row = db.memory.guardianContacts.find(item => item.id === res.body.contato.id);
+    ['Maria', 'MARIA', 'Oliveira', 'tio.carlos', 'gmail', '@'].forEach(secret => {
+        assert.equal(row.observacao.includes(secret), false, `${secret} em "${row.observacao}"`);
+    });
+    assert.equal(row.observacao, 'responsável atendeu e pediu para escrever para [e-mail]. Dona responsável confirmou.');
+    assert.equal(notices.scrubEmails('nota 7,5 às 10h; site escola.local'), 'nota 7,5 às 10h; site escola.local', 'o que não é e-mail fica');
+});
+
+test('[UC-RESPONSAVEL-003] aluno que saiu da turma: o histórico dela continua (pela turma e pela ficha) e a correção vale; contato novo não', async () => {
+    const first = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02' });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    db.memory.students.find(item => item.email === ANA).classes = [{ name: OTHER, courseId: COURSE }];
+    const email = encodeURIComponent(ANA);
+    const history = await as('admin', request(app).get(`/api/admin/guardian-contacts?${Q}&email=${email}`));
+    assert.equal(history.status, 200, JSON.stringify(history.body));
+    assert.deepEqual(history.body.contatos.map(item => item.id), [first.body.contato.id]);
+    // Pelo aluno só: a turma de onde saiu, marcada como não matriculado.
+    const all = await as('admin', request(app).get(`/api/admin/guardian-contacts?email=${email}`));
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    assert.deepEqual(all.body.turmas, [{ courseId: COURSE, studentClass: CLASS, curso: 'Informática', matriculado: false, contatos: 1 }]);
+    assert.equal(all.body.contatos.length, 1);
+    // Corrigir o contato da turma antiga vale; contato novo nela, não.
+    const fix = await record({ email: ANA, motivo: 'outro', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02', corrige: first.body.contato.id, observacao: 'Era outra aluna.' }, 'admin');
+    assert.equal(fix.status, 201, JSON.stringify(fix.body));
+    const fresh = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp' }, 'admin');
+    assert.equal(fresh.status, 404);
+    assert.equal(fresh.body.code, 'student_not_found');
+    // Escopo: o professor da turma nova não vê a turma antiga; o da antiga não vê mais a aluna.
+    const prof2 = await as('prof2', request(app).get(`/api/admin/guardian-contacts?email=${email}`));
+    assert.equal(prof2.status, 200, JSON.stringify(prof2.body));
+    assert.deepEqual(prof2.body.turmas, []);
+    assert.deepEqual(prof2.body.contatos, []);
+    const prof = await as('prof', request(app).get(`/api/admin/guardian-contacts?email=${email}`));
+    assert.equal(prof.status, 403);
+    // Sem turma e sem aluno: 400; aluno que não existe: 404.
+    const none = await as('admin', request(app).get('/api/admin/guardian-contacts'));
+    assert.equal(none.status, 400);
+    const ghost = await as('admin', request(app).get('/api/admin/guardian-contacts?email=ninguem%40resp.local'));
+    assert.equal(ghost.status, 404);
+    // Aluno da turma que nunca teve contato nela: continua 404.
+    const caio = await as('admin', request(app).get(`/api/admin/guardian-contacts?courseId=${COURSE}&studentClass=${OTHER}&email=${encodeURIComponent(CAIO)}`));
+    assert.equal(caio.status, 404);
+});

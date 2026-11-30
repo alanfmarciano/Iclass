@@ -12,13 +12,18 @@
 //                                                  ou pessoalmente; a tela é do B20)
 // GET  /api/admin/guardian-contacts?courseId&studentClass&email&de&ate
 //                                                  histórico (do mais antigo ao mais novo)
+// GET  /api/admin/guardian-contacts?email          histórico do aluno em todas as turmas
+//                                                  do escopo, com a lista das turmas
+//                                                  (a ficha acha a turma de onde ele saiu)
 //
 // Regras:
 // - Permissão 'page.students' no guarda (adminPermissions.js, regras /guardian-notices e
 //   /guardian-contacts). A coordenação (só consulta) lê os avisos e o histórico; o POST
 //   dela recebe 403 read_only_account no guarda. Escopo: a turma da query ou do corpo no
 //   guarda e de novo aqui; o aluno (email) no guarda (findScopedStudentEmail) e aqui
-//   precisa estar na turma.
+//   precisa estar na turma. Exceções (D4, a prova de que a escola avisou não some): o
+//   histórico e a correção ('corrige' de um contato dele nesta turma) valem também para
+//   o aluno que saiu da turma.
 // - O IClass não manda nada (D1): o servidor só monta o texto e os links; quem clica abre
 //   o aplicativo do próprio aparelho. Links só com settings.comunicacao.linksExternos.
 // - Notas só pelo boletim (buildStudentReport) e só para quem lê nota
@@ -77,8 +82,10 @@ const SCHEMAS = Object.freeze({
         somente: oneOf(['faltosos', 'todos'], { label: 'quem entra' }),
         maiores: oneOf(FLAG_VALUES, { label: 'maiores de idade' }),
     }),
+    // Turma ou só o aluno (as duas coisas juntas também): conferido na rota.
     history: query({
-        ...CLASS_FIELDS,
+        courseId: str({ max: 100, label: 'curso' }),
+        studentClass: str({ max: 100, label: 'turma' }),
         email: str({ max: EMAIL_MAX, label: 'aluno' }),
         ...PERIOD_FIELDS,
     }),
@@ -131,15 +138,26 @@ function scopedClass(res, account, courseIdValue, studentClassValue) {
     return { cls, course };
 }
 
-// Aluno do pedido: cadastrado, matriculado na turma e no escopo da conta.
-function scopedStudent(res, account, cls, emailValue) {
+// Contatos (linhas cruas) do aluno numa turma.
+function contactsOf(email, courseId, studentClass) {
+    const mail = normalizeEmail(email);
+    return (Array.isArray(db.memory.guardianContacts) ? db.memory.guardianContacts : [])
+        .filter(row => row && typeof row === 'object'
+            && normalizeEmail(row.studentEmail) === mail
+            && String(row.courseId || '') === String(courseId)
+            && String(row.studentClass || '') === String(studentClass));
+}
+
+// Aluno do pedido: cadastrado, matriculado na turma e no escopo da conta. formerOk(aluno)
+// aceita também quem saiu da turma (histórico e correção).
+function scopedStudent(res, account, cls, emailValue, formerOk = null) {
     const email = normalizeEmail(emailValue);
     const student = email ? (db.memory.students || []).find(item => item && normalizeEmail(item.email) === email) : null;
     if (student && !adminCanAccessStudent(account, student)) {
         sendFailure(res, { status: 403, error: outOfScopeMessage(account, 'O aluno solicitado'), field: 'email' });
         return null;
     }
-    if (!student || !studentInClass(student, cls.name, cls.courseId)) {
+    if (!student || (!studentInClass(student, cls.name, cls.courseId) && !(formerOk && formerOk(student)))) {
         sendFailure(res, { status: 404, error: 'Aluno não encontrado nesta turma.', field: 'email', code: 'student_not_found' });
         return null;
     }
@@ -220,18 +238,56 @@ function createAdminGuardiansRouter() {
     router.get('/api/admin/guardian-contacts', (req, res) => validateAdmin(req, res, (config, account) => {
         const q = SCHEMAS.history.check(req, res);
         if (!q) return undefined;
-        const found = scopedClass(res, account, q.courseId, q.studentClass);
-        if (!found) return undefined;
-        let email = '';
-        if (q.email) {
-            const student = scopedStudent(res, account, found.cls, q.email);
-            if (!student) return undefined;
-            email = normalizeEmail(student.email);
-        }
         let period = null;
         if (q.de || q.ate) {
             period = notices.resolvePeriod({ de: q.de, ate: q.ate });
             if (!period.ok) return sendFailure(res, period);
+        }
+        const inPeriod = row => !period || (row.periodo.de && row.periodo.ate && row.periodo.de <= period.ate && row.periodo.ate >= period.de);
+        // Só o aluno: o histórico dele em todas as turmas que a conta enxerga (as de agora
+        // e as de onde ele saiu), com a lista das turmas para a ficha.
+        if (!q.courseId && !q.studentClass) {
+            if (!q.email) return sendFailure(res, { status: 400, error: 'Informe a turma ou o aluno.', field: 'studentClass' });
+            const email = normalizeEmail(q.email);
+            const student = (db.memory.students || []).find(item => item && normalizeEmail(item.email) === email);
+            if (!student) return sendFailure(res, { status: 404, error: 'Aluno não encontrado.', field: 'email', code: 'student_not_found' });
+            if (!adminCanAccessStudent(account, student)) return sendFailure(res, { status: 403, error: outOfScopeMessage(account, 'O aluno solicitado'), field: 'email' });
+            const turmas = new Map();
+            const rows = (Array.isArray(db.memory.guardianContacts) ? db.memory.guardianContacts : [])
+                .filter(row => row && typeof row === 'object' && normalizeEmail(row.studentEmail) === email)
+                .filter(row => {
+                    const key = `${row.courseId || ''}::${row.studentClass || ''}`;
+                    if (!turmas.has(key)) {
+                        const cls = findClassByNameAndCourse(db.memory.classes || [], String(row.studentClass || ''), String(row.courseId || ''));
+                        const course = cls ? (db.memory.courses || []).find(item => item && String(item.id) === String(cls.courseId)) : null;
+                        const open = !!cls && !!course && !isCourseDeleted(course) && adminCanAccessClass(account, cls.name, cls.courseId);
+                        turmas.set(key, open ? {
+                            courseId: String(cls.courseId),
+                            studentClass: cls.name,
+                            curso: course.name || '',
+                            matriculado: studentInClass(student, cls.name, cls.courseId),
+                            contatos: 0,
+                        } : null);
+                    }
+                    const turma = turmas.get(key);
+                    if (turma) turma.contatos += 1;
+                    return !!turma;
+                })
+                .map(row => notices.contactView(db.memory, row))
+                .filter(inPeriod)
+                .sort((a, b) => a.registradoEm - b.registradoEm);
+            res.set('Cache-Control', 'no-store');
+            return res.json({ success: true, contatos: rows, turmas: [...turmas.values()].filter(Boolean) });
+        }
+        const found = scopedClass(res, account, q.courseId, q.studentClass);
+        if (!found) return undefined;
+        let email = '';
+        if (q.email) {
+            // Quem saiu da turma continua com o histórico dela (D4).
+            const student = scopedStudent(res, account, found.cls, q.email,
+                former => contactsOf(former.email, found.cls.courseId, found.cls.name).length > 0);
+            if (!student) return undefined;
+            email = normalizeEmail(student.email);
         }
         // Só os alunos que a conta enxerga (o histórico da turma inteira também).
         const visible = new Set(filterStudentsForAdmin(db.memory.students || [], account).map(item => normalizeEmail(item.email)));
@@ -242,7 +298,7 @@ function createAdminGuardiansRouter() {
                 && (!email || normalizeEmail(row.studentEmail) === email)
                 && visible.has(normalizeEmail(row.studentEmail)))
             .map(row => notices.contactView(db.memory, row))
-            .filter(row => !period || (row.periodo.de && row.periodo.ate && row.periodo.de <= period.ate && row.periodo.ate >= period.de))
+            .filter(inPeriod)
             .sort((a, b) => a.registradoEm - b.registradoEm);
         res.set('Cache-Control', 'no-store');
         return res.json({ success: true, contatos: rows });
@@ -251,7 +307,10 @@ function createAdminGuardiansRouter() {
     router.post('/api/admin/guardian-contacts', SCHEMAS.record, (req, res) => validateAdmin(req, res, async (config, account) => {
         const found = scopedClass(res, account, req.body.courseId, req.body.studentClass);
         if (!found) return undefined;
-        const student = scopedStudent(res, account, found.cls, req.body.email);
+        // Corrigir um contato desta turma vale também depois que o aluno saiu dela (D4).
+        const corrige = typeof req.body.corrige === 'string' ? req.body.corrige : '';
+        const student = scopedStudent(res, account, found.cls, req.body.email,
+            former => !!corrige && contactsOf(former.email, found.cls.courseId, found.cls.name).some(row => String(row.id) === corrige));
         if (!student) return undefined;
         const result = notices.recordGuardianContact(db.memory, student, {
             cls: found.cls,

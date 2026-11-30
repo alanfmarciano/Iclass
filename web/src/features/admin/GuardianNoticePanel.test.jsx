@@ -201,6 +201,9 @@ describe('B19 ajuste 1: correção, avisado, cadastro e período', () => {
     expect(screen.queryByRole('button', { name: /Corrigir/ })).not.toBeInTheDocument()
     const items = screen.getAllByRole('listitem')
     expect(items[0].textContent).toMatch(/^Telefone/)
+    // O registro de antes diz que foi corrigido (deixa de valer, D4).
+    expect(items[1].textContent).toMatch(/corrigido em 03\/03\/2026/)
+    expect(items[0].textContent).not.toMatch(/corrigido em/)
     unmount()
 
     const err = Object.assign(new Error('Marque que o aluno autorizou o contato.'), { status: 400, data: { code: 'consent_required' } })

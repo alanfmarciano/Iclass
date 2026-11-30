@@ -496,11 +496,25 @@ function studentContacts(memory, email, { courseId, studentClass } = {}) {
         .sort((a, b) => (msOrNull(b.registradoEm) ?? 0) - (msOrNull(a.registradoEm) ?? 0));
 }
 
+// Ids dos contatos que um registro mais novo corrigiu (D4: o engano não se apaga, mas
+// deixa de valer; vale a correção, com o canal e o motivo dela).
+function correctedContactIds(memory) {
+    const ids = new Set();
+    contactList(memory).forEach(row => {
+        if (typeof row.corrige === 'string' && row.corrige) ids.add(row.corrige);
+    });
+    return ids;
+}
+
 // O contato mais recente do mesmo motivo cujo período cruza o pedido (a Chamada mostra
 // "avisado" ao lado de quem faltou). Só conta o contato sobre o mesmo assunto: um
 // boletim ou uma convocação para reunião não diz ao responsável que o aluno faltou.
+// Contato corrigido por outro não conta: a correção para "outro assunto" tira o
+// "avisado"; a que só troca o canal continua marcando (pela própria correção).
 function lastContactInPeriod(memory, email, { courseId, studentClass, de, ate, motivo = null }) {
+    const corrected = correctedContactIds(memory);
     const found = studentContacts(memory, email, { courseId, studentClass }).find(row => {
+        if (corrected.has(String(row.id || ''))) return false;
         const read = readContact(row);
         if (motivo && read.motivo !== motivo) return false;
         if (!read.periodo.de || !read.periodo.ate) return false;
@@ -679,7 +693,9 @@ function recordGuardianContact(memory, student, { cls, course = null, actor, inp
     let corrige = null;
     if (input.corrige !== undefined && input.corrige !== null && input.corrige !== '') {
         const target = contactList(memory).find(row => String(row.id) === String(input.corrige));
-        if (!target || normalizeEmail(target.studentEmail) !== email) {
+        // A correção é do mesmo aluno e da mesma turma do contato corrigido.
+        if (!target || normalizeEmail(target.studentEmail) !== email
+            || String(target.courseId || '') !== String(cls.courseId || '') || String(target.studentClass || '') !== String(cls.name || '')) {
             return failure(400, 'O contato a corrigir não é deste aluno.', { field: 'corrige', code: 'contact_not_found' });
         }
         corrige = String(target.id);
@@ -785,12 +801,22 @@ function textEmail(value) {
     return mail.includes('@') ? mail : '';
 }
 
+// E-mail escrito na observação (qualquer um, não só os do cadastro): ao anonimizar sai
+// como sai todo telefone (o texto pode trazer o e-mail de outro parente).
+const EMAIL_IN_TEXT = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+function scrubEmails(text) {
+    return String(text || '').replace(EMAIL_IN_TEXT, '[e-mail]');
+}
+
 // Limpa a observação ao anonimizar (LGPD): sai o que identifica o aluno (nome, nome social,
-// e-mails, matrícula) e o responsável (nome, e-mail), e todo telefone. Ordem: telefones;
-// nome completo, e-mails e matrícula do aluno ('aluno'); nome completo e e-mail do
-// responsável ('responsável'); partes do nome do aluno ('aluno': o sobrenome que os dois
-// têm vira 'aluno'); partes do nome do responsável ('responsável').
-function scrubberFor(aluno) {
+// e-mails, matrícula) e o responsável (nome, e-mail), todo telefone e todo e-mail.
+// guardianNames: os nomes do responsável que os contatos guardaram (o cadastro pode ter
+// trocado de responsável depois do contato; o nome de antes também sai). Ordem:
+// telefones; nome completo, e-mails e matrícula do aluno ('aluno'); nomes completos e
+// e-mails do responsável ('responsável'); qualquer outro e-mail ('[e-mail]'); partes do
+// nome do aluno ('aluno': o sobrenome que os dois têm vira 'aluno'); partes dos nomes do
+// responsável ('responsável').
+function scrubberFor(aluno, { guardianNames = [] } = {}) {
     const { scrubReason } = require('./studentLifecycle.js');
     const student = isObject(aluno && aluno.student) ? aluno.student : {};
     const names = [student.name, student.nomeSocial].map(value => cleanLine(value, 200)).filter(Boolean);
@@ -799,13 +825,14 @@ function scrubberFor(aluno) {
     const emails = [...new Set([...(aluno.emails || []), aluno.email, textEmail(student.email)].filter(Boolean))];
     // O responsável é dado pessoal de outra pessoa: nome e e-mail saem também.
     const guardianInfo = isObject(student.guardian) ? student.guardian : {};
-    const guardian = cleanLine(guardianInfo.name, 200);
-    const guardianParts = guardian ? guardian.split(/\s+/).filter(word => word.length >= 3) : [];
+    const guardians = [...new Set([guardianInfo.name, ...list(guardianNames)].map(value => cleanLine(value, 200)).filter(Boolean))];
+    const guardianParts = [...new Set(guardians.flatMap(name => name.split(/\s+/)).filter(word => word.length >= 3))];
     const guardianEmails = [textEmail(guardianInfo.email), textEmail(student.guardianEmail)].filter(Boolean);
     return text => {
         let out = scrubPhones(text);
         out = scrubReason(out, { emails, names, matriculas, replacement: 'aluno', foldAccents: true });
-        out = scrubReason(out, { emails: guardianEmails, names: [guardian].filter(Boolean), replacement: 'responsável', foldAccents: true });
+        out = scrubReason(out, { emails: guardianEmails, names: guardians, replacement: 'responsável', foldAccents: true });
+        out = scrubEmails(out);
         out = scrubReason(out, { names: parts, replacement: 'aluno', foldAccents: true });
         out = scrubReason(out, { names: guardianParts, replacement: 'responsável', foldAccents: true });
         return out;
@@ -854,13 +881,15 @@ registerStudentDataHandler({
     },
     // Anonimizar: o contato fica (a escola provou que avisou), com o pseudônimo no lugar
     // do aluno, sem o nome do responsável e com a observação sem o nome, os e-mails e a
-    // matrícula do aluno, sem o nome e o e-mail do responsável e sem telefone nenhum
-    // (scrubberFor). O resumo (números) fica.
+    // matrícula do aluno, sem o nome (o do cadastro e os que os contatos guardaram) e o
+    // e-mail do responsável e sem telefone nem e-mail nenhum (scrubberFor). O resumo
+    // (números) fica.
     anonymize(memory, aluno, pseudonimo) {
         const email = normalizeEmail(pseudonimo && pseudonimo.email);
         const mine = contactList(memory).filter(ownedBy(aluno));
         if (!mine.length) return;
-        const scrub = scrubberFor(aluno);
+        // Os nomes do responsável guardados nos contatos entram na limpeza antes de sair.
+        const scrub = scrubberFor(aluno, { guardianNames: mine.map(row => readContact(row).responsavel.nome) });
         mine.forEach(row => {
             row.studentEmail = email || normalizeEmail(row.studentEmail);
             row.studentId = null;
@@ -936,6 +965,8 @@ module.exports = {
     contactView,
     studentContacts,
     lastContactInPeriod,
+    correctedContactIds,
     scrubPhones,
+    scrubEmails,
     schoolWithArticle,
 };

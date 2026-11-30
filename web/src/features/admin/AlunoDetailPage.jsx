@@ -104,6 +104,9 @@ export default function AlunoDetailPage() {
   const [guardianVersion, setGuardianVersion] = useState(0)
   const [historyClass, setHistoryClass] = useState('')
   const [courseNames, setCourseNames] = useState({})
+  // Turmas com contatos registrados (GET /guardian-contacts?email): a de onde o aluno saiu
+  // continua no seletor do histórico (D4: a prova de que a escola avisou não some).
+  const [contactClasses, setContactClasses] = useState([])
   // Boletim do curso/turma ativos (UXI-X1, FUN-X1). Aluno em vários cursos e fora
   // do curso ativo: o professor escolhe a matrícula.
   async function openBoletim(context) {
@@ -257,7 +260,24 @@ export default function AlunoDetailPage() {
   }, [guardianCourseIds])
   const canNotifyGuardian = !!student && !isAnonymizedStatus(student.status) && guardianClasses.length > 0
   const guardianReadOnly = !canWriteAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_STUDENTS)
-  const historyTarget = guardianClasses.find((item) => `${item.courseId}::${item.studentClass}` === historyClass) || guardianClasses[0] || null
+  const studentEmail = student?.email || ''
+  useEffect(() => {
+    if (!studentEmail) { setContactClasses([]); return undefined }
+    let alive = true
+    api.get(`/api/admin/guardian-contacts?${new URLSearchParams({ email: studentEmail })}`)
+      .then((res) => { if (alive) setContactClasses(Array.isArray(res?.turmas) ? res.turmas.filter((item) => item && item.courseId && item.studentClass) : []) })
+      .catch(() => { if (alive) setContactClasses([]) })
+    return () => { alive = false }
+  }, [studentEmail, guardianVersion])
+  // Histórico: as turmas de agora e, depois, as de onde o aluno saiu com contato registrado.
+  const historyClasses = useMemo(() => {
+    const keys = new Set(guardianClasses.map((item) => `${item.courseId}::${item.studentClass}`))
+    const former = contactClasses
+      .filter((item) => !keys.has(`${item.courseId}::${item.studentClass}`))
+      .map((item) => ({ courseId: item.courseId, studentClass: item.studentClass, label: `${item.studentClass} · ${item.curso || courseNames[item.courseId] || item.courseId} (saiu da turma)`, former: true }))
+    return [...guardianClasses, ...former]
+  }, [guardianClasses, contactClasses, courseNames])
+  const historyTarget = historyClasses.find((item) => `${item.courseId}::${item.studentClass}` === historyClass) || historyClasses[0] || null
 
   const tabs = [
     { id: 'geral', label: 'Visão geral' },
@@ -385,13 +405,14 @@ export default function AlunoDetailPage() {
                       <div className="mt-4 border-t border-border/50 pt-3">
                         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                           <p className="text-xs font-semibold uppercase tracking-wide text-subtle">Histórico de contatos</p>
-                          {guardianClasses.length > 1 && (
+                          {historyClasses.length > 1 && (
                             <select aria-label="Turma do histórico de contatos" value={`${historyTarget.courseId}::${historyTarget.studentClass}`} onChange={(e) => setHistoryClass(e.target.value)}
-                              className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-text">
-                              {guardianClasses.map((item) => <option key={`${item.courseId}::${item.studentClass}`} value={`${item.courseId}::${item.studentClass}`}>{item.label}</option>)}
+                              className="h-8 max-w-full rounded-md border border-border bg-surface px-2 text-xs text-text">
+                              {historyClasses.map((item) => <option key={`${item.courseId}::${item.studentClass}`} value={`${item.courseId}::${item.studentClass}`}>{item.label}</option>)}
                             </select>
                           )}
                         </div>
+                        {historyTarget.former && <p className="mb-1 text-xs text-muted">O aluno não está mais nesta turma; o histórico continua aqui.</p>}
                         <GuardianContactsHistory courseId={historyTarget.courseId} studentClass={historyTarget.studentClass} email={email} refreshKey={guardianVersion} readOnly={guardianReadOnly} />
                       </div>
                     )}
