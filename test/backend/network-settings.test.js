@@ -62,7 +62,8 @@ test('[UC-REDE-001] GET network-settings: padrão do banco antigo, modos e se a 
         studentsHttps: false,
         // Nome na rede (fase 3, A21c): banco antigo vale 'iclass' com o mDNS ligado; sem o
         // startServer (aqui), o responder não está ligado.
-        hostname: { configurado: 'iclass', emUso: null, estado: 'desligado', conflitoCom: null, desligadoPor: 'nao-iniciado', nameUrl: null },
+        // conflictWith repete conflitoCom com o nome do room-address (ajuste 1 da A21c).
+        hostname: { configurado: 'iclass', emUso: null, estado: 'desligado', conflitoCom: null, conflictWith: null, desligadoPor: 'nao-iniciado', nameUrl: null },
         mdns: true,
         modes: ['rede-sem-https', 'local', 'rede'],
         httpsAvailable: false,
@@ -219,9 +220,19 @@ db.init().then(async () => { process.stdout.write('@@' + JSON.stringify(settings
 // ---- Nome na rede (fase 3, A21c / P6-S8, D19): settings.network.hostname e mdns ----------
 const dgram = require('node:dgram');
 const mdns = require('../../backend/utils/mdnsResponder.js');
+const { roomAddress } = require('../../backend/routes/adminSystem.js');
 
-async function nameService() {
+// takenBy: IP de um "outro computador" que responde por iclass.local durante a sondagem.
+async function nameService({ takenBy = null } = {}) {
     const sink = dgram.createSocket('udp4');
+    if (takenBy) {
+        sink.on('message', (buf, rinfo) => {
+            let packet;
+            try { packet = mdns.parsePacket(buf); } catch (e) { return; }
+            if (packet.response || !packet.questions.some(q => q.name.toLowerCase() === 'iclass.local')) return;
+            sink.send(mdns.buildPacket({ flags: 0x8400, answers: [{ name: 'iclass.local', type: mdns.TYPE_A, ttl: 120, address: takenBy }] }), rinfo.port, '127.0.0.1');
+        });
+    }
     await new Promise(resolve => sink.bind(0, '127.0.0.1', resolve));
     await mdns.service.start({
         hostname: settingsUtil.networkSettings().hostname,
@@ -318,6 +329,22 @@ test('[UC-REDE-006] administrador troca o nome: grava, audita antes e depois, re
         const info = await asAdmin(request(app).get('/api/admin/network-info')).expect(200);
         assert.equal(info.body.hostname.emUso, 'sala3');
         assert.equal(info.body.hostname.nameUrl, `http://sala3.local:${info.body.port}`);
+        // network-info traz os mesmos campos do room-address no nível de cima (contrato da
+        // rota no P6; antes só o objeto hostname, com as chaves em português).
+        assert.equal(info.body.nameUrl, `http://sala3.local:${info.body.port}`);
+        assert.equal(info.body.hostnameInUse, 'sala3');
+        assert.equal(info.body.mdnsState, 'ativo');
+        assert.equal(info.body.conflictWith, null);
+        assert.equal(info.body.hostname.conflictWith, null);
+        // roomAddress() fora do router (o certificado, B16/B17, contrato C8 do P6): o
+        // mesmo nome e estado do room-address, com o QR continuando no IP.
+        const direct = roomAddress({}, { port: 4321 });
+        assert.equal(direct.nameUrl, 'http://sala3.local:4321');
+        assert.equal(direct.hostnameInUse, 'sala3');
+        assert.equal(direct.mdnsState, 'ativo');
+        assert.equal(direct.conflictWith, null);
+        assert.equal(direct.port, 4321);
+        assert.ok(!/\.local/.test(direct.studentUrl || ''), 'studentUrl (o QR) continua com o IP');
 
         // Mesmo nome de novo: nada muda.
         const again = await asAdmin(request(app).post('/api/admin/network-settings')).send({ hostname: 'sala3' }).expect(200);
@@ -334,10 +361,42 @@ test('[UC-REDE-006] administrador troca o nome: grava, audita antes e depois, re
         const roomOff = await asAdmin(request(app).get('/api/admin/room-address')).expect(200);
         assert.equal(roomOff.body.nameUrl, null);
         assert.equal(roomOff.body.mdnsState, 'desligado');
+        const infoOff = await asAdmin(request(app).get('/api/admin/network-info')).expect(200);
+        assert.equal(infoOff.body.nameUrl, null);
+        assert.equal(infoOff.body.hostnameInUse, null);
+        assert.equal(infoOff.body.mdnsState, 'desligado');
+        const directOff = roomAddress({}, { port: 4321 });
+        assert.equal(directOff.nameUrl, null);
+        assert.equal(directOff.mdnsState, 'desligado');
 
         // Ligar de novo volta ao nome gravado.
         const on = await asAdmin(request(app).post('/api/admin/network-settings')).send({ mdns: true }).expect(200);
         assert.equal(on.body.network.hostname.emUso, 'sala3');
+    } finally {
+        await stop();
+    }
+});
+
+test('[UC-REDE-006] nome em uso por outro computador: room-address, network-info e roomAddress() trazem o nome usado e com quem conflitou', async () => {
+    seed({ network: { adminAccess: 'local' } });
+    const stop = await nameService({ takenBy: '192.168.0.99' });
+    try {
+        const expected = { nome: 'iclass', ip: '192.168.0.99' };
+        const room = await asAdmin(request(app).get('/api/admin/room-address')).expect(200);
+        assert.equal(room.body.mdnsState, 'ativo');
+        assert.equal(room.body.hostnameInUse, 'iclass-2');
+        assert.equal(room.body.nameUrl, `http://iclass-2.local:${room.body.port}`);
+        assert.deepEqual(room.body.conflictWith, expected);
+        const info = await asAdmin(request(app).get('/api/admin/network-info')).expect(200);
+        assert.equal(info.body.hostnameInUse, 'iclass-2');
+        assert.deepEqual(info.body.conflictWith, expected);
+        assert.deepEqual(info.body.hostname.conflictWith, expected);
+        assert.deepEqual(info.body.hostname.conflitoCom, expected);
+        const settings = await asAdmin(request(app).get('/api/admin/network-settings')).expect(200);
+        assert.deepEqual(settings.body.hostname.conflictWith, expected);
+        const direct = roomAddress({}, { port: 4321 });
+        assert.equal(direct.nameUrl, 'http://iclass-2.local:4321');
+        assert.deepEqual(direct.conflictWith, expected);
     } finally {
         await stop();
     }

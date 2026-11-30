@@ -25,7 +25,7 @@ const { serveBuildAssets, sendAssetNotFound, setNoStore } = require('./utils/sta
 const serverLifecycle = require('./utils/serverLifecycle.js');
 const { keepAwake } = require('./utils/keepAwake.js');
 const { SYNCED_FOLDER_WARNING } = require('./utils/syncedFolder.js');
-const { createNetworkPolicy, networkHttpsStatus, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
+const { createNetworkPolicy, networkHttpsStatus, studentNameUrl, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
 const { consoleLines, createAddressWatcher, networkAddresses, WATCH_INTERVAL_MS: NETWORK_WATCH_INTERVAL_MS } = require('./utils/networkAddresses.js');
 const { createDualServer } = require('./utils/dualListener.js');
 const secureConnection = require('./utils/secureConnection.js');
@@ -992,10 +992,7 @@ function mdnsTestSink() {
 }
 
 function nameForConsole(port) {
-    const current = mdns.service.status();
-    const fqdn = current.emUso ? `${current.emUso}.local` : null;
-    const scheme = fqdn && studentsHttpsEnabled() && secureConnection.coversName(fqdn) ? 'https' : 'http';
-    return { ...current, url: mdns.nameUrlFor(current, port, scheme) };
+    return { ...mdns.service.status(), url: studentNameUrl(port) };
 }
 
 function syncCertificateName(server, current) {

@@ -25,7 +25,11 @@
 // conflitoCom). Todos ocupados: estado 'conflito'. Ao parar, manda a despedida (TTL 0)
 // para os aparelhos esquecerem o nome na hora. Porta ocupada ou bloqueada (o mDNS do
 // próprio Windows, o Bonjour, o Chrome sem reuseAddr, o firewall): estado 'indisponivel'
-// e o servidor segue normalmente (o QR code e o IP continuam valendo).
+// e o servidor segue normalmente (o QR code e o IP continuam valendo); o vigia de 30 s
+// tenta abrir a porta de novo e, livre, liga o nome sem reiniciar.
+// Só responde a quem está na rede da sala (sub-rede de um adaptador do nome, link-local ou
+// este computador; RFC 6762 §11), e resposta pelo nome com um IP deste computador não é
+// conflito (registro idêntico, RFC 6762 §9: o mDNS do próprio Windows chamado ICLASS).
 //
 // Estados: 'desligado' | 'sondando' | 'ativo' | 'conflito' | 'indisponivel'.
 //
@@ -33,6 +37,7 @@
 // createMdnsResponder é um responder só, usado pelo serviço e pelos testes.
 // ---------------------------------------------------------------------------
 const dgram = require('dgram');
+const os = require('os');
 
 const MDNS_ADDRESS = '224.0.0.251';
 const MDNS_PORT = 5353;
@@ -311,6 +316,30 @@ function defaultInterfaces() {
         .map(item => ({ address: item.address, netmask: item.netmask || '255.255.255.0' }));
 }
 
+// Todos os IPv4 deste computador (qualquer adaptador, o loopback e o virtual também): uma
+// resposta que aponta o nome para um deles descreve este computador, não outro.
+function defaultLocalAddresses() {
+    const out = [];
+    try {
+        Object.values(os.networkInterfaces() || {}).forEach(list => (list || []).forEach(item => {
+            if (item && (item.family === 'IPv4' || item.family === 4) && item.address) out.push(item.address);
+        }));
+    } catch (error) { /* sem a lista: só os adaptadores do nome e o 127.0.0.1 */ }
+    return out;
+}
+
+// Origem de quem pode perguntar (RFC 6762 §11): este computador (127.x ou um IP dele), o
+// link-local (169.254/16, que é sempre da mesma rede) ou a sub-rede de um adaptador onde o
+// nome vale. Pergunta de outra rede (pela VPN, roteada da rede da secretaria) fica sem
+// resposta: o nome é só da sala.
+function isOnLinkSource(source, adapters, localSet) {
+    const value = ipv4Number(source);
+    if (value === null) return false;
+    if (String(source).startsWith('127.') || localSet.has(source)) return true;
+    if (sameSubnet(source, '169.254.0.0', '255.255.0.0')) return true;
+    return adapters.some(item => sameSubnet(item.address, source, item.netmask));
+}
+
 function compareRecordSets(ours, theirs) {
     // RFC 6762 §8.2.1: compara registro a registro (classe, tipo, dados) nas listas
     // ordenadas; quem tem mais registros, depois dos iguais, ganha.
@@ -339,7 +368,8 @@ function compareRecordSets(ours, theirs) {
 // - probeIntervalMs, announceIntervalMs: tempos (os testes encurtam);
 // - onState(status): cada mudança de estado; onConflict({ pedido, emUso, ip }): uma vez
 //   por sondagem que achou o nome em uso;
-// - createSocket(): o socket (padrão dgram udp4 com reuseAddr).
+// - createSocket(): o socket (padrão dgram udp4 com reuseAddr);
+// - localAddresses(): os IPv4 deste computador (padrão: os de os.networkInterfaces()).
 function createMdnsResponder(options = {}) {
     const configured = isValidHostname(options.hostname) ? options.hostname : DEFAULT_HOSTNAME;
     const bindPort = options.port === undefined ? MDNS_PORT : Number(options.port);
@@ -353,6 +383,7 @@ function createMdnsResponder(options = {}) {
     const announceIntervalMs = options.announceIntervalMs === undefined ? ANNOUNCE_INTERVAL_MS : Math.max(1, Number(options.announceIntervalMs));
     const tiebreakRetryMs = options.tiebreakRetryMs === undefined ? TIEBREAK_RETRY_MS : Math.max(1, Number(options.tiebreakRetryMs));
     const interfacesOf = typeof options.interfaces === 'function' ? options.interfaces : defaultInterfaces;
+    const localAddressesOf = typeof options.localAddresses === 'function' ? options.localAddresses : defaultLocalAddresses;
     const onState = typeof options.onState === 'function' ? options.onState : () => {};
     const onConflict = typeof options.onConflict === 'function' ? options.onConflict : () => {};
     const createSocket = typeof options.createSocket === 'function'
@@ -374,6 +405,7 @@ function createMdnsResponder(options = {}) {
     const joined = new Set();
     let sendChain = Promise.resolve();
     let lastInterfacesKey = null;
+    let rebinding = false;
 
     function status() {
         return {
@@ -487,6 +519,25 @@ function createMdnsResponder(options = {}) {
         return `${name}.local`;
     }
 
+    // Os IPv4 deste computador: os adaptadores do nome, os outros (virtual, loopback) e o
+    // 127.0.0.1.
+    function localSet() {
+        const set = new Set(['127.0.0.1']);
+        interfaces().forEach(item => set.add(item.address));
+        try { (localAddressesOf() || []).forEach(address => { if (ipv4Number(address) !== null) set.add(address); }); } catch (error) { /* só os de cima */ }
+        return set;
+    }
+
+    // Resposta pelo nome que aponta para um IP deste computador: é este mesmo computador
+    // (o nome do Windows igual ao do IClass, respondido pelo mDNS do próprio Windows; um
+    // segundo IClass na mesma máquina). Registro idêntico não é conflito (RFC 6762 §8.2 e
+    // §9): sem isso, um Windows chamado ICLASS levaria o IClass para iclass-2 sem motivo.
+    function describesThisComputer(packet, target) {
+        const own = localSet();
+        return [...packet.answers, ...packet.additionals].some(record => sameName(record.name, target)
+            && record.type === TYPE_A && own.has(record.address));
+    }
+
     function probeRecords(name) {
         const list = interfaces();
         const addresses = list.length ? list.map(item => item.address) : ['127.0.0.1'];
@@ -497,7 +548,9 @@ function createMdnsResponder(options = {}) {
         if (!probing) return;
         const target = fqdn(probing.name);
         if (packet.response) {
-            // TTL 0 é despedida (o nome está ficando livre), não uso.
+            // TTL 0 é despedida (o nome está ficando livre), não uso. Resposta que aponta o
+            // nome para este computador também não é outro computador usando o nome.
+            if (describesThisComputer(packet, target)) return;
             const claim = [...packet.answers, ...packet.additionals].find(record => sameName(record.name, target)
                 && record.type !== TYPE_NSEC && record.ttl > 0);
             if (claim) {
@@ -520,6 +573,8 @@ function createMdnsResponder(options = {}) {
             && (question.qclass === CLASS_IN || question.qclass === TYPE_ANY)
             && (question.type === TYPE_A || question.type === TYPE_ANY || question.type === TYPE_AAAA));
         if (!relevant.length) return;
+        // Só quem está na rede da sala (ou neste computador) recebe o IP (RFC 6762 §11).
+        if (!isOnLinkSource(rinfo.address, interfaces(), localSet())) return;
         const address = addressFor(rinfo.address);
         const legacy = rinfo.port !== standardPort;
         const wantsA = relevant.some(question => question.type === TYPE_A || question.type === TYPE_ANY);
@@ -550,7 +605,7 @@ function createMdnsResponder(options = {}) {
         const target = fqdn(inUse);
         const claim = [...packet.answers, ...packet.additionals].find(record => sameName(record.name, target)
             && record.type === TYPE_A && record.ttl > 0);
-        if (!claim) return;
+        if (!claim || describesThisComputer(packet, target)) return;
         runProbing().catch(() => {});
     }
 
@@ -637,35 +692,43 @@ function createMdnsResponder(options = {}) {
         return new Promise(resolve => {
             let settled = false;
             const done = ok => { if (!settled) { settled = true; resolve(ok); } };
+            // s: este socket (parar no meio do bind troca o socket para null).
+            let s;
             try {
-                socket = createSocket();
+                s = createSocket();
+                socket = s;
             } catch (error) {
                 lastError = error && error.code ? error.code : 'erro';
                 socket = null;
                 return done(false);
             }
-            socket.on('error', error => {
+            s.on('error', error => {
                 lastError = error && error.code ? error.code : 'erro';
                 if (!settled) {
-                    try { socket.close(); } catch (e) { /* já fechado */ }
-                    socket = null;
+                    try { s.close(); } catch (e) { /* já fechado */ }
+                    if (socket === s) socket = null;
                     return done(false);
                 }
                 // Erro depois de ligado (envio para um adaptador que sumiu): segue.
             });
-            socket.on('message', onMessage);
+            s.on('close', () => done(false));
+            s.on('message', onMessage);
             try {
-                socket.bind({ port: bindPort, exclusive: false }, () => {
+                s.bind({ port: bindPort, exclusive: false }, () => {
                     try {
-                        socket.setMulticastTTL(255);
-                        socket.setMulticastLoopback(true);
+                        s.setMulticastTTL(255);
+                        s.setMulticastLoopback(true);
                     } catch (error) { /* opção indisponível: segue */ }
-                    boundPort = socket.address().port;
+                    try {
+                        boundPort = s.address().port;
+                    } catch (error) {
+                        return done(false); // fechado no meio (parar)
+                    }
                     done(true);
                 });
             } catch (error) {
                 lastError = error && error.code ? error.code : 'erro';
-                socket = null;
+                if (socket === s) socket = null;
                 done(false);
             }
         });
@@ -681,6 +744,11 @@ function createMdnsResponder(options = {}) {
             setState('indisponivel');
             return status();
         }
+        return afterBind();
+    }
+
+    // Porta aberta: entra no grupo e sonda.
+    function afterBind() {
         lastInterfacesKey = interfacesKey();
         if (joinMulticast) {
             const { joined: count, total } = refreshMemberships();
@@ -701,7 +769,11 @@ function createMdnsResponder(options = {}) {
     // voltou) e, se os IPs mudaram, sonda de novo (o nome pode estar com outro computador
     // na rede nova). Entrada no grupo que voltou a funcionar tira o 'indisponivel'.
     function networkChanged() {
-        if (!socket || stopped) return;
+        if (stopped) return;
+        if (!socket) {
+            if (state === 'indisponivel') retryBind().catch(() => {});
+            return;
+        }
         const key = interfacesKey();
         const before = lastInterfacesKey;
         lastInterfacesKey = key;
@@ -711,6 +783,31 @@ function createMdnsResponder(options = {}) {
             return;
         }
         if (before !== key && (state === 'ativo' || state === 'conflito')) runProbing().catch(() => {});
+    }
+
+    // A porta 5353 estava ocupada (o Bonjour ou outro programa sem reuseAddr) e o vigia
+    // tenta de novo a cada volta: a porta que ficou livre liga o nome sem reiniciar o
+    // IClass. Enquanto continuar ocupada, o estado fica 'indisponivel', sem nova mensagem.
+    async function retryBind() {
+        if (rebinding || socket || stopped) return status();
+        rebinding = true;
+        try {
+            const gen = generation;
+            const ok = await bind();
+            if (stopped || gen !== generation) {
+                if (ok && socket) {
+                    const closing = socket;
+                    socket = null;
+                    try { closing.close(); } catch (error) { /* já fechado */ }
+                }
+                return status();
+            }
+            if (!ok) return status();
+            lastError = null;
+            return await afterBind();
+        } finally {
+            rebinding = false;
+        }
     }
 
     // Desliga: despedida (TTL 0) se o nome estava anunciado, sai do grupo e fecha a porta.

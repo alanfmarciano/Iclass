@@ -44,7 +44,7 @@ const mdns = require('../utils/mdnsResponder.js');
 const { isFullAdmin } = require('../utils/adminRoles.js');
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const serverLifecycle = require('../utils/serverLifecycle.js');
-const { connectionInfo, httpsAvailable, networkHttpsStatus, studentsHttpsEnabled } = require('../utils/networkPolicy.js');
+const { connectionInfo, httpsAvailable, networkHttpsStatus, studentNameUrl, studentsHttpsEnabled } = require('../utils/networkPolicy.js');
 const secureConnection = require('../utils/secureConnection.js');
 const { networkAddresses } = require('../utils/networkAddresses.js');
 const { encodeQr } = require('../utils/qrCode.js');
@@ -325,27 +325,74 @@ function settingsChanges(before, after) {
         .map(key => ({ key, before: flatBefore[key] === undefined ? null : flatBefore[key], after: flatAfter[key] === undefined ? null : flatAfter[key] }));
 }
 
+// Porta que os alunos usam: a do servidor que está escutando (startServer guarda em
+// app.set('serverInstance')); sem ele (testes com supertest), a configurada.
+function listeningPortOf(req, port) {
+    const server = req && req.app && req.app.get('serverInstance');
+    const address = server && typeof server.address === 'function' ? server.address() : null;
+    return address && typeof address === 'object' && address.port ? address.port : Number(port) || 3000;
+}
+
+// Endereços desta máquina (utils/networkAddresses.js, relidos a cada 2 s), com o
+// esquema que os alunos usam: http enquanto a conexão segura para os alunos estiver
+// desligada (studentsHttps, padrão), https quando ligada (H6c), e só nos endereços que
+// estão no certificado (um adaptador virtual continua em http).
+function studentAddressesOf(req, port) {
+    return networkAddresses({
+        port: listeningPortOf(req, port),
+        scheme: studentsHttpsEnabled() ? 'https' : 'http',
+        httpsIps: secureConnection.serverIps(),
+    });
+}
+
+// Nome na rede (A21c / P6-S8, D19): o estado do mDNS (utils/mdnsResponder.js) e o
+// endereço pelo nome, só com o estado 'ativo'. https quando os alunos entram pela
+// conexão segura e o certificado do servidor já tem o nome; senão http (por http, a
+// política leva ao https certo). Fora do router para o roomAddress() (certificado,
+// contrato C8 do P6) e as rotas usarem a mesma fonte.
+function nameStatus(port) {
+    const current = mdns.service.status();
+    return {
+        configurado: current.configurado,
+        emUso: current.emUso,
+        estado: current.estado,
+        conflitoCom: current.conflitoCom,
+        mdns: current.mdns,
+        desligadoPor: current.desligadoPor,
+        nameUrl: studentNameUrl(port),
+    };
+}
+
+// Endereço da sala (H6a, OPS-10) fora do router, para quem mais imprime o endereço dos
+// alunos: o QR e a validação do certificado (B16 / P4-S11, contrato C10 do P4) usam a
+// mesma fonte do QR da sala. nameUrl, hostnameInUse, mdnsState e conflictWith são do
+// nome fixo na rede (A21c, mDNS; contrato C8 do P6): nameUrl só com mdnsState 'ativo'
+// (senão null), e o QR continua com o IP (studentUrl).
+function roomAddress(req, { port = process.env.PORT || 3000 } = {}) {
+    const snapshot = studentAddressesOf(req, port);
+    const recommended = snapshot.recommended;
+    const name = nameStatus(snapshot.port);
+    return {
+        studentUrl: recommended ? recommended.url : null,
+        port: snapshot.port,
+        adapter: recommended ? { name: recommended.name, address: recommended.address, kind: recommended.kind } : null,
+        nameUrl: name.nameUrl,
+        hostnameInUse: name.emUso,
+        mdnsState: name.estado,
+        conflictWith: name.conflitoCom,
+        studentsHttps: snapshot.scheme === 'https',
+    };
+}
+
 function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     const router = express.Router();
 
-    // Porta que os alunos usam: a do servidor que está escutando (startServer guarda em
-    // app.set('serverInstance')); sem ele (testes com supertest), a configurada.
     function listeningPort(req) {
-        const server = req.app && req.app.get('serverInstance');
-        const address = server && typeof server.address === 'function' ? server.address() : null;
-        return address && typeof address === 'object' && address.port ? address.port : Number(port) || 3000;
+        return listeningPortOf(req, port);
     }
 
-    // Endereços desta máquina (utils/networkAddresses.js, relidos a cada 2 s), com o
-    // esquema que os alunos usam: http enquanto a conexão segura para os alunos estiver
-    // desligada (studentsHttps, padrão), https quando ligada (H6c), e só nos endereços que
-    // estão no certificado (um adaptador virtual continua em http).
     function studentAddresses(req) {
-        return networkAddresses({
-            port: listeningPort(req),
-            scheme: studentsHttpsEnabled() ? 'https' : 'http',
-            httpsIps: secureConnection.serverIps(),
-        });
+        return studentAddressesOf(req, port);
     }
 
     // Conexão segura (H6c) para a tela: se funciona (ou o motivo), se serve aos outros
@@ -369,25 +416,6 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
         };
     }
 
-    // Nome na rede (A21c / P6-S8, D19): o estado do mDNS (utils/mdnsResponder.js) e o
-    // endereço pelo nome, só com o estado 'ativo'. https quando os alunos entram pela
-    // conexão segura e o certificado do servidor já tem o nome; senão http (por http, a
-    // política leva ao https certo).
-    function nameStatus(port) {
-        const current = mdns.service.status();
-        const fqdn = current.emUso ? `${current.emUso}.local` : null;
-        const scheme = fqdn && studentsHttpsEnabled() && secureConnection.coversName(fqdn) ? 'https' : 'http';
-        return {
-            configurado: current.configurado,
-            emUso: current.emUso,
-            estado: current.estado,
-            conflitoCom: current.conflitoCom,
-            mdns: current.mdns,
-            desligadoPor: current.desligadoPor,
-            nameUrl: mdns.nameUrlFor(current, port, scheme),
-        };
-    }
-
     // Cartão Rede da tela Sistema (H6a, OPS-10): todos os adaptadores, cada um com o
     // endereço completo (esquema, IP e porta) e o tipo ('rede', 'virtual', 'link-local'),
     // e o recomendado para os alunos; a conexão segura (H6c) em https; hostname: o nome
@@ -395,11 +423,19 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     router.get('/api/admin/network-info', (req, res) => {
         validateAdmin(req, res, () => {
             const snapshot = studentAddresses(req);
+            const name = nameStatus(snapshot.port);
             res.json({
                 port: snapshot.port,
                 recommended: snapshot.recommended,
                 addresses: snapshot.addresses,
-                hostname: nameStatus(snapshot.port),
+                // Os mesmos campos do room-address (contrato da rota no P6), no nível de
+                // cima; hostname traz o detalhe para o cartão (com conflictWith também em
+                // inglês, como no room-address).
+                nameUrl: name.nameUrl,
+                hostnameInUse: name.emUso,
+                mdnsState: name.estado,
+                conflictWith: name.conflitoCom,
+                hostname: { ...name, conflictWith: name.conflitoCom },
                 https: httpsPayload(snapshot.port),
                 adminAccess: settingsUtil.networkSettings().adminAccess,
             });
@@ -417,23 +453,13 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     }
     router.get('/api/admin/room-address', (req, res) => {
         validateAdmin(req, res, () => {
-            const snapshot = studentAddresses(req);
-            const recommended = snapshot.recommended;
-            const studentUrl = recommended ? recommended.url : null;
-            const qr = studentUrl ? qrFor(studentUrl) : null;
             // O QR continua com o IP (funciona em qualquer celular); o nome é só o "ou
             // digite", e só quando o mDNS está ativo (A21c, contrato C8 do P6).
-            const name = nameStatus(snapshot.port);
+            const address = roomAddress(req, { port });
+            const qr = address.studentUrl ? qrFor(address.studentUrl) : null;
             res.json({
                 success: true,
-                studentUrl,
-                port: snapshot.port,
-                adapter: recommended ? { name: recommended.name, address: recommended.address, kind: recommended.kind } : null,
-                nameUrl: name.nameUrl,
-                hostnameInUse: name.emUso,
-                mdnsState: name.estado,
-                conflictWith: name.conflitoCom,
-                studentsHttps: snapshot.scheme === 'https',
+                ...address,
                 qr: qr ? { version: qr.version, size: qr.size, rows: qr.rows } : null,
             });
         });
@@ -946,8 +972,9 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
         return {
             ...stored,
             // Nome na rede (A21c): o configurado, o em uso, o estado do mDNS e com quem
-            // conflitou; mdns diz se o nome é anunciado.
-            hostname: { configurado: stored.hostname, emUso: name.emUso, estado: name.estado, conflitoCom: name.conflitoCom, desligadoPor: name.desligadoPor, nameUrl: name.nameUrl },
+            // conflitou (conflitoCom, e conflictWith como no room-address); mdns diz se o
+            // nome é anunciado.
+            hostname: { configurado: stored.hostname, emUso: name.emUso, estado: name.estado, conflitoCom: name.conflitoCom, conflictWith: name.conflitoCom, desligadoPor: name.desligadoPor, nameUrl: name.nameUrl },
             mdns: stored.mdns,
             modes: settingsUtil.ADMIN_ACCESS_MODES,
             httpsAvailable: httpsAvailable(),
@@ -1153,4 +1180,4 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     return router;
 }
 
-module.exports = { createAdminSystemRouter, systemAbout };
+module.exports = { createAdminSystemRouter, systemAbout, roomAddress };

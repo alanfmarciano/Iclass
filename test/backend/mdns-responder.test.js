@@ -475,3 +475,173 @@ test('[UC-REDE-006] servidor de verdade: nome no banner e no certificado; o desl
         fs.rmSync(dataDir, { recursive: true, force: true });
     }
 });
+
+// ---- Ajuste 1 da A21c ----------------------------------------------------------------------
+
+// Resposta pelo nome que aponta para um IP deste computador não é "outro computador": é o
+// mDNS do próprio Windows respondendo pelo nome do computador (um Windows chamado ICLASS)
+// ou um segundo IClass na mesma máquina. Registro idêntico não é conflito (RFC 6762 §8.2 e
+// §9). Antes, o IClass ia sem motivo para iclass-2 com conflitoCom.ip = o próprio IP.
+test('[UC-REDE-006] resposta pelo nome com o IP deste computador não é conflito (na sondagem e depois)', async () => {
+    const own = ['192.168.0.10', '10.8.0.2'];
+    for (const address of own) {
+        let replyWith = address;
+        const sink = await peer({
+            onPacket(packet, rinfo, socket) {
+                if (packet.response || !packet.questions.some(q => q.name.toLowerCase() === 'iclass.local')) return;
+                socket.send(buildPacket({ flags: 0x8400, answers: [
+                    { name: 'ICLASS.local', type: TYPE_A, ttl: 120, cacheFlush: true, address: replyWith },
+                ] }), rinfo.port, '127.0.0.1');
+            },
+        });
+        const conflicts = [];
+        const states = [];
+        // 192.168.0.10 é o adaptador do nome; 10.8.0.2, outro adaptador deste computador
+        // (a VPN), que não anuncia o nome mas continua sendo este computador.
+        const responder = responderFor(sink, {
+            localAddresses: () => ['127.0.0.1', '10.8.0.2'],
+            onConflict: info => conflicts.push(info),
+            onState: s => states.push(s.estado),
+        });
+        try {
+            const started = await responder.start();
+            assert.equal(started.estado, 'ativo', address);
+            assert.equal(started.emUso, 'iclass', address);
+            assert.equal(started.conflitoCom, null, address);
+            assert.deepEqual(conflicts, [], address);
+
+            // Já ativo: a mesma resposta (este computador) não faz sondar de novo...
+            const client = await peer();
+            await client.send(buildPacket({ flags: 0x8400, answers: [{ name: 'iclass.local', type: TYPE_A, ttl: 120, address }] }), started.porta);
+            await sleep(120);
+            assert.deepEqual(states, ['sondando', 'ativo'], address);
+            // ...e a de outro IP faz (outro computador ligou com o mesmo nome): sonda de
+            // novo e, como ele agora responde por iclass.local, fica com iclass-2.
+            replyWith = '192.168.0.99';
+            await client.send(buildPacket({ flags: 0x8400, answers: [{ name: 'iclass.local', type: TYPE_A, ttl: 120, address: '192.168.0.99' }] }), started.porta);
+            const moved = await waitFor(() => responder.status().emUso === 'iclass-2' && responder.status());
+            assert.ok(moved, `sondou de novo (${address})`);
+            assert.deepEqual(moved.conflitoCom, { nome: 'iclass', ip: '192.168.0.99' });
+            await client.close();
+        } finally {
+            await responder.stop();
+            await sink.close();
+        }
+    }
+});
+
+// Socket de mentira: deixa o teste entregar perguntas com qualquer IP de origem (no
+// loopback, a origem é sempre 127.0.0.1) e guarda o que o responder mandaria.
+function fakeSocketFactory() {
+    const sent = [];
+    const handlers = {};
+    let instance = null;
+    const create = () => {
+        instance = {
+            on(event, fn) { (handlers[event] = handlers[event] || []).push(fn); return instance; },
+            bind(opts, cb) { setImmediate(cb); },
+            address() { return { address: '0.0.0.0', port: 5353 }; },
+            setMulticastTTL() {}, setMulticastLoopback() {}, setMulticastInterface() {},
+            addMembership() {}, dropMembership() {},
+            send(buf, offset, length, port, address, cb) {
+                let packet = null;
+                try { packet = parsePacket(buf); } catch (e) { packet = null; }
+                sent.push({ packet, port, address });
+                setImmediate(() => cb && cb(null));
+            },
+            close(cb) { (handlers.close || []).forEach(fn => fn()); if (cb) setImmediate(cb); },
+        };
+        return instance;
+    };
+    const deliver = (buf, rinfo) => (handlers.message || []).forEach(fn => fn(buf, { family: 'IPv4', size: buf.length, ...rinfo }));
+    return { create, sent, deliver };
+}
+
+// RFC 6762 §11: só quem está na rede da sala recebe o IP. Antes, uma pergunta direta que
+// chegava pela VPN (rede da secretaria) recebia o IP do primeiro adaptador.
+test('[UC-REDE-006] pergunta de fora da rede da sala (VPN, outra sub-rede) fica sem resposta', async () => {
+    const fake = fakeSocketFactory();
+    const responder = mdns.createMdnsResponder({
+        hostname: 'iclass',
+        interfaces: () => [{ address: '192.168.0.10', netmask: '255.255.255.0' }],
+        localAddresses: () => ['127.0.0.1', '192.168.0.10', '10.8.0.2'],
+        joinMulticast: false,
+        createSocket: fake.create,
+        probeIntervalMs: 5,
+        announceIntervalMs: 5,
+    });
+    // As esperas do responder não seguram o processo (unref) e o socket é de mentira:
+    // este timer mantém o teste vivo até o fim.
+    const keepAlive = setInterval(() => {}, 1000);
+    try {
+        const started = await responder.start();
+        assert.equal(started.estado, 'ativo');
+        await sleep(40);
+        const ask = (id, address) => {
+            const before = fake.sent.length;
+            fake.deliver(buildPacket({ id, questions: [{ name: 'iclass.local', type: TYPE_A }] }), { address, port: 40000 });
+            return sleep(20).then(() => fake.sent.slice(before).filter(item => item.packet && item.packet.id === id));
+        };
+        // Celular no Wi-Fi da sala: o IP do Wi-Fi.
+        const lan = await ask(11, '192.168.0.57');
+        assert.equal(lan.length, 1);
+        assert.equal(lan[0].address, '192.168.0.57');
+        assert.equal(lan[0].packet.answers[0].address, '192.168.0.10');
+        // Este computador (127.x ou um IP dele) e o link-local também recebem.
+        assert.equal((await ask(12, '127.0.0.1')).length, 1);
+        assert.equal((await ask(13, '10.8.0.2')).length, 1);
+        assert.equal((await ask(14, '169.254.20.30')).length, 1);
+        // Da rede da secretaria pela VPN ou de outra sub-rede: nada.
+        assert.equal((await ask(15, '10.8.0.77')).length, 0);
+        assert.equal((await ask(16, '192.168.1.57')).length, 0);
+        assert.equal((await ask(17, '200.160.2.3')).length, 0);
+    } finally {
+        await responder.stop();
+        clearInterval(keepAlive);
+    }
+});
+
+// O vigia de 30 s (refreshMemberships) tenta abrir a porta de novo quando ela estava
+// ocupada: a porta que ficou livre liga o nome sem reiniciar o IClass. Antes, só a falha
+// de entrar no grupo era tentada de novo; com a porta presa no boot, o nome só voltava
+// reiniciando o servidor.
+test('[UC-REDE-006] porta UDP que fica livre: o vigia liga o nome sem reiniciar', async () => {
+    const sink = await peer();
+    const holder = dgram.createSocket('udp4');
+    await new Promise(resolve => holder.bind(0, '0.0.0.0', resolve));
+    const busyPort = holder.address().port;
+    const states = [];
+    let attempts = 0;
+    const responder = responderFor(sink, {
+        port: busyPort,
+        createSocket: () => { attempts += 1; return dgram.createSocket({ type: 'udp4' }); },
+        onState: s => states.push(s.estado),
+    });
+    try {
+        assert.equal((await responder.start()).estado, 'indisponivel');
+        // Continua ocupada: tenta, fica 'indisponivel' sem nova mudança de estado.
+        responder.refreshMemberships();
+        await waitFor(() => attempts >= 2);
+        await sleep(40);
+        assert.equal(responder.status().estado, 'indisponivel');
+        assert.deepEqual(states, ['indisponivel']);
+        // Livre: a próxima volta do vigia abre a porta, sonda e anuncia.
+        await new Promise(resolve => holder.close(resolve));
+        responder.refreshMemberships();
+        const active = await waitFor(() => responder.status().estado === 'ativo' && responder.status());
+        assert.ok(active, 'ligou depois que a porta ficou livre');
+        assert.equal(active.emUso, 'iclass');
+        assert.equal(active.porta, busyPort);
+        assert.equal(active.erro, null);
+        assert.deepEqual(states, ['indisponivel', 'sondando', 'ativo']);
+    } finally {
+        await responder.stop();
+        try { holder.close(); } catch (e) { /* já fechado */ }
+        await sink.close();
+    }
+    // Parado, o vigia não abre a porta de novo.
+    const before = attempts;
+    responder.refreshMemberships();
+    await sleep(30);
+    assert.equal(attempts, before);
+});

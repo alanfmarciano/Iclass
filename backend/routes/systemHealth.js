@@ -225,7 +225,7 @@ function controlStatusBody(req, { ready = serverLifecycle.bootState().ready } = 
         provas,
         alunosConectados: connectedStudents(db.memory),
         enderecoAlunos: port ? studentAddress(port) : null,
-        // Nome na rede (A21c): 'http://iclass.local:3000' com o mDNS ativo; senão null.
+        // Nome na rede (A21c): 'http(s)://iclass.local:3000' com o mDNS ativo; senão null.
         enderecoNome: port ? nameAddress(port) : null,
         comProblemas: serverLifecycle.degradedState() ? true : false,
         // Pedido ao Windows para o computador não dormir durante a prova (A17, D13).
@@ -235,8 +235,9 @@ function controlStatusBody(req, { ready = serverLifecycle.bootState().ready } = 
 
 function nameAddress(port) {
     try {
-        const mdns = require('../utils/mdnsResponder.js');
-        return mdns.nameUrlFor(mdns.service.status(), port);
+        // O mesmo esquema do endereço da sala (https com os alunos na conexão segura e o
+        // nome no certificado).
+        return require('../utils/networkPolicy.js').studentNameUrl(port);
     } catch (e) {
         return null;
     }

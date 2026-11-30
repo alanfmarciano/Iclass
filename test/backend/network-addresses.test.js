@@ -151,7 +151,12 @@ test('[UC-REDE-002] GET /api/admin/network-info: objeto com o recomendado e a ur
     assert.equal(res.body.https.url, null);
     // Nome na rede (A21c): antes reservado (null); agora o estado do mDNS, desligado sem o
     // startServer.
-    assert.deepEqual(res.body.hostname, { configurado: 'iclass', emUso: null, estado: 'desligado', conflitoCom: null, mdns: true, desligadoPor: 'nao-iniciado', nameUrl: null });
+    // Ajuste 1: os campos do room-address também no nível de cima, e conflictWith no objeto.
+    assert.deepEqual(res.body.hostname, { configurado: 'iclass', emUso: null, estado: 'desligado', conflitoCom: null, conflictWith: null, mdns: true, desligadoPor: 'nao-iniciado', nameUrl: null });
+    assert.equal(res.body.nameUrl, null);
+    assert.equal(res.body.hostnameInUse, null);
+    assert.equal(res.body.mdnsState, 'desligado');
+    assert.equal(res.body.conflictWith, null);
     assert.equal(res.body.adminAccess, 'rede-sem-https');
     await request(app).get('/api/admin/network-info').expect(401);
 });

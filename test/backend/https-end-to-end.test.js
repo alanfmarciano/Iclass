@@ -512,6 +512,16 @@ test('[UC-REDE-006] nome na rede no certificado: https://iclass.local valida, o 
         const room = await send('http', local.port, { path: '/api/admin/room-address', headers: { 'x-admin-session': token } });
         assert.equal(room.body.nameUrl, `https://iclass.local:${local.port}`);
         assert.equal(room.body.studentUrl, `https://192.168.0.10:${local.port}`, 'o QR continua com o IP');
+        // A mesma regra no network-info, no roomAddress() do certificado e no enderecoNome
+        // do launcher (control/status). Antes o launcher mostrava sempre http.
+        const info = await send('http', local.port, { path: '/api/admin/network-info', headers: { 'x-admin-session': token } });
+        assert.equal(info.body.nameUrl, `https://iclass.local:${local.port}`);
+        assert.equal(require('../../backend/routes/adminSystem.js').roomAddress({}, { port: local.port }).nameUrl, `https://iclass.local:${local.port}`);
+        const { studentNameUrl } = require('../../backend/utils/networkPolicy.js');
+        assert.equal(studentNameUrl(local.port), `https://iclass.local:${local.port}`);
+        const { controlStatusBody } = require('../../backend/routes/systemHealth.js');
+        const controlBody = controlStatusBody({ app: { get: () => null }, socket: { localPort: local.port } }, { ready: true });
+        assert.equal(controlBody.enderecoNome, `https://iclass.local:${controlBody.porta}`);
 
         // No boot seguinte, o certificado da execução anterior mantém o nome até o mDNS
         // responder (sem refazer a cada boot).

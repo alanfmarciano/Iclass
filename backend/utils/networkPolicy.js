@@ -194,6 +194,19 @@ function studentsHttpsEnabled() {
     return settingsUtil.networkSettings().studentsHttps === true && networkHttpsStatus().usable;
 }
 
+// Endereço pelo nome na rede para os alunos (A21c / P6-S8): '<esquema>://<nome>.local:<porta>'
+// só com o mDNS ativo (null nos outros estados), com o mesmo esquema do endereço da sala:
+// https quando os alunos entram pela conexão segura e o certificado do servidor já tem o
+// nome; senão http. Uma fonte só para a tela (room-address, network-info), o console, o
+// launcher (control/status) e o certificado (roomAddress).
+function studentNameUrl(port) {
+    const mdns = require('./mdnsResponder.js');
+    const current = mdns.service.status();
+    const fqdn = current.estado === 'ativo' && current.emUso ? `${current.emUso}.local` : null;
+    const scheme = fqdn && studentsHttpsEnabled() && secureConnection.coversName(fqdn) ? 'https' : 'http';
+    return mdns.nameUrlFor(current, port, scheme);
+}
+
 // Páginas do painel do professor (as rotas do instrutor no App.jsx, fora a '/', que
 // também é a entrada dos alunos pelo QR). Um teste confere esta lista com
 // ADMIN_PATH_PERMISSIONS de web/src/lib/adminPermissions.js.
@@ -399,5 +412,6 @@ module.exports = {
     networkHttpsStatus,
     isThisComputerRequest,
     normalizeAddress,
+    studentNameUrl,
     studentsHttpsEnabled,
 };
