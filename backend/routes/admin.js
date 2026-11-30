@@ -230,6 +230,7 @@ const { createAdminMessagesRouter } = require('./adminMessages.js');
 const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminStudentImportRouter } = require('./adminStudentImport.js');
+const { createAdminGradeImportRouter } = require('./adminGradeImport.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
 const { body, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
@@ -1263,6 +1264,70 @@ router.get('/api/admin/submissions/manual-context', (req, res) => {
     });
 });
 
+// Avaliação de um lançamento de nota na turma, conferida igual no lançamento manual
+// (submissions/create) e na importação de notas por planilha (routes/adminGradeImport.js,
+// C21): a avaliação manual 'man_*' ativa da turma (B6) ou uma prova com questões que faz
+// parte do curso da turma (quando o curso tem provas na estrutura). questions: as questões
+// já carregadas (loadManualExamQuestions). Devolve { manualItem } (null para prova) ou
+// { error } (400). place: onde a turma está, na frase do erro.
+function launchExamForClass(cls, examKey, questions, { place = 'na turma do aluno' } = {}) {
+    if (isManualItemId(examKey)) {
+        const manualItem = manualItemOfClass(cls, examKey);
+        if (!manualItem) return { error: `Avaliação manual não encontrada ${place}.` };
+        if (manualItem.arquivadoEm) return { error: 'Esta avaliação manual está arquivada. Reative-a no plano de avaliação para lançar nota.' };
+        return { manualItem };
+    }
+    if (!Array.isArray(questions) || questions.length === 0) return { error: 'Avaliação não encontrada ou sem questões cadastradas.' };
+    if (cls) {
+        const course = getCourseForClass(cls);
+        const structure = effectiveStructure(course?.id || cls.courseId, cls.name)?.structure || course?.structure || [];
+        const courseHasExams = structure.some(mod => (mod.units || mod.items || []).some(unit => unit.avaliacaoKey));
+        if (courseHasExams && !isCourseExamKey(cls, examKey)) {
+            return { error: `Esta prova não faz parte do curso da turma${place === 'na turma do aluno' ? ' do aluno' : ''}.` };
+        }
+    }
+    return { manualItem: null };
+}
+
+// Entregas que o aluno já tem nesta avaliação, no curso (o grupo das tentativas do
+// lançamento manual: registro antigo sem curso entra junto).
+function previousLaunchAttempts(submissions, studentEmail, examKey, courseId) {
+    const email = String(studentEmail || '').trim().toLowerCase();
+    return (Array.isArray(submissions) ? submissions : []).filter(item =>
+        item.student?.email?.toLowerCase() === email &&
+        item.examKey === examKey &&
+        (!item.student?.courseId || !courseId || String(item.student.courseId) === String(courseId))
+    );
+}
+
+// Registro de uma nota lançada pelo professor (lançamento manual e importação de notas):
+// tentativa seguinte do grupo, a regra de cálculo que o grupo já tem (Melhor nota por
+// padrão), considerada e ainda não publicada. extra: campos do cartão-resposta e da
+// importação.
+function newLaunchedSubmission({ previousAttempts = [], student, examKey, score, correctCount = null, totalCount = null, gradedAnswers = [], extra = {}, type, entryMode, launchedBy }) {
+    const previousPolicy = [...previousAttempts].reverse().find(item => item.aggregationPolicy)?.aggregationPolicy || 'highest';
+    return {
+        id: 'sub_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9),
+        student,
+        examKey,
+        score,
+        correctCount,
+        totalCount,
+        gradedAnswers,
+        ...extra,
+        type,
+        entryMode,
+        launchedBy,
+        // Maior número + 1 (contar as tentativas repetia o número depois de uma exclusão).
+        attemptNumber: Math.max(previousAttempts.length, ...previousAttempts.map(item => Number(item.attemptNumber) || 0)) + 1,
+        resultStatus: 'considered',
+        aggregationPolicy: previousPolicy,
+        selectedForResult: false,
+        gradePublished: false,
+        timestamp: new Date().toISOString()
+    };
+}
+
 // Criar/Lançar registro de submissão manualmente pelo administrador.
 // Modo rápido: nota de 0 a 10 (aceita vírgula) e/ou acertos e total; sem nota,
 // ela é calculada pelos acertos. Modo cartão-resposta: corrige as letras marcadas
@@ -1327,21 +1392,14 @@ router.post('/api/admin/submissions/create', (req, res) => {
         const cls = findClassByNameAndCourse(classes, studentClass, studentCourseId) || classes.find(c => c.name === studentClass);
         // Turma encerrada não recebe lançamento (sem efeito até o B10).
         if (!assertClassOpen(cls, { res })) return;
-        let manualItem = null;
-        if (isManualItem) {
-            manualItem = manualItemOfClass(cls, examKey);
-            if (!manualItem) return res.status(400).json({ error: 'Avaliação manual não encontrada na turma do aluno.' });
-            if (manualItem.arquivadoEm) return res.status(400).json({ error: 'Esta avaliação manual está arquivada. Reative-a no plano de avaliação para lançar nota.' });
+        // A mesma conferência da importação de notas (routes/adminGradeImport.js).
+        const launchExam = launchExamForClass(cls, examKey, questions);
+        if (launchExam.error) return res.status(400).json({ error: launchExam.error });
+        const manualItem = launchExam.manualItem;
+        if (manualItem) {
             const hasAnswers = answers && typeof answers === 'object' && !Array.isArray(answers) && Object.values(answers).some(letter => !isEmptyInput(letter));
             if (hasAnswers || body.mode === 'card' || !isEmptyInput(body.correctCount) || !isEmptyInput(body.totalCount)) {
                 return res.status(400).json({ error: 'Avaliação manual recebe só a nota.' });
-            }
-        } else if (cls) {
-            const course = getCourseForClass(cls);
-            const structure = effectiveStructure(course?.id || cls.courseId, cls.name)?.structure || course?.structure || [];
-            const courseHasExams = structure.some(mod => (mod.units || mod.items || []).some(unit => unit.avaliacaoKey));
-            if (courseHasExams && !isCourseExamKey(cls, examKey)) {
-                return res.status(400).json({ error: 'Esta prova não faz parte do curso da turma do aluno.' });
             }
         }
         const { availableQuestions, defaultTotal: totalCount } = manualExamTotals(cls, examKey, questions);
@@ -1486,40 +1544,28 @@ router.post('/api/admin/submissions/create', (req, res) => {
         };
 
         const submissions = readJSON(DB_SUBMISSIONS_FILE);
-        const previousAttempts = submissions.filter(item =>
-            item.student?.email?.toLowerCase() === studentEmail &&
-            item.examKey === examKey &&
-            (!item.student?.courseId || !studentCourseId || String(item.student.courseId) === String(studentCourseId))
-        );
-        const previousPolicy = [...previousAttempts].reverse().find(item => item.aggregationPolicy)?.aggregationPolicy || 'highest';
-
-        const submissionObj = {
-            id: 'sub_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9),
+        const submissionObj = newLaunchedSubmission({
+            previousAttempts: previousLaunchAttempts(submissions, studentEmail, examKey, studentCourseId),
             student: normalizedStudent,
             examKey,
             score: finalScore,
             correctCount: finalCorrectCount,
             totalCount: finalTotalCount,
             gradedAnswers,
-            ...(printedDetails ? {
-                pointsEarned: printedDetails.pointsEarned,
-                pointsPossible: printedDetails.pointsPossible,
-                examSnapshot: printedDetails.examSnapshot,
-                answersOnPaper: true,
-                ...(printedDetails.pendingCount > 0 ? { correcao: newCorrection() } : {}),
-            } : {}),
+            extra: {
+                ...(printedDetails ? {
+                    pointsEarned: printedDetails.pointsEarned,
+                    pointsPossible: printedDetails.pointsPossible,
+                    examSnapshot: printedDetails.examSnapshot,
+                    answersOnPaper: true,
+                    ...(printedDetails.pendingCount > 0 ? { correcao: newCorrection() } : {}),
+                } : {}),
+                ...(ignoredQuestionNumbers.length ? { ignoredQuestionNumbers } : {}),
+            },
             type: manualItem ? 'manual' : type,
             entryMode,
             launchedBy: matchedAdmin?.email || 'admin',
-            ...(ignoredQuestionNumbers.length ? { ignoredQuestionNumbers } : {}),
-            // Maior número + 1 (contar as tentativas repetia o número depois de uma exclusão).
-            attemptNumber: Math.max(previousAttempts.length, ...previousAttempts.map(item => Number(item.attemptNumber) || 0)) + 1,
-            resultStatus: 'considered',
-            aggregationPolicy: previousPolicy,
-            selectedForResult: false,
-            gradePublished: false,
-            timestamp: new Date().toISOString()
-        };
+        });
 
         submissions.push(submissionObj);
         const ignoredNote = ignoredQuestionNumbers.length
@@ -4011,6 +4057,13 @@ router.use(createAdminQuestionBankRouter());
 router.use(createAdminAssignmentsRouter());
 // Importar alunos por planilha (C20 / P4-S6): modelo, simular e confirmar.
 router.use(createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestError }));
+// Importar notas de uma avaliação por planilha (C21 / P4-S15): lista da turma, simular e
+// confirmar, com a mesma conferência e o mesmo registro do lançamento manual.
+router.use(createAdminGradeImportRouter({
+    uploadErrorMessage,
+    isUploadRequestError,
+    gradeLaunch: { loadExamQuestions: loadManualExamQuestions, launchExamForClass, previousLaunchAttempts, newLaunchedSubmission },
+}));
 // Pacote de curso (P4-S14): exportar e importar entre instalações.
 router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
 router.use(createAdminGroupsRouter());

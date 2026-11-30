@@ -436,7 +436,7 @@ describe('Resultados · Coordenação (só consulta)', () => {
     })
     renderPage()
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/api/admin/gradebook?courseId=DES&studentClass=1DES'))
-    for (const name of ['Lançar nota', 'Publicar notas', 'Ocultar notas', 'Notas excluídas']) {
+    for (const name of ['Lançar nota', 'Importar notas', 'Publicar notas', 'Ocultar notas', 'Notas excluídas']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
     expect(screen.getByRole('button', { name: 'Exportar planilha (CSV)' })).toBeInTheDocument()
@@ -780,6 +780,32 @@ describe('Resultados · critérios do curso (B9)', () => {
     // Avaliação da turma não pede questões, histórico nem totais da prova.
     const gets = mocks.get.mock.calls.map(([path]) => path)
     expect(gets.some((path) => path.includes('examKey=man_1') || path.includes('/evaluation/man_1'))).toBe(false)
+  })
+
+  it('[UC-IMPORT-004] "Importar notas" abre o assistente com as provas do curso e as avaliações da turma; pelo lançamento manual, já com a avaliação escolhida', async () => {
+    const user = userEvent.setup()
+    mocks.plan = {
+      ativo: true, etapas: [], modulos: [], tipos: [], avisos: [], itens: [], podeAlterar: true,
+      manuais: [{ id: 'man_1', titulo: 'Seminário de redes', tipo: 'seminario', tipoRotulo: 'Seminário', arquivado: false }],
+    }
+    renderPage()
+    await waitFor(() => expect(mocks.get.mock.calls.some(([path]) => path.includes('/structure'))).toBe(true))
+    await user.click(screen.getByRole('button', { name: 'Importar notas' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Importar notas por planilha' })
+    expect(within(dialog).getByText(/Desenvolvimento · Turma 1DES/)).toBeInTheDocument()
+    const select = within(dialog).getByLabelText('Avaliação')
+    expect(within(select).getByRole('option', { name: 'Módulo 1 - Prova 2' })).toBeInTheDocument()
+    expect(within(select).getByRole('option', { name: 'Seminário - Seminário de redes' })).toBeInTheDocument()
+    expect(select).toHaveValue('')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
+
+    await user.click(screen.getByRole('button', { name: 'Lançar nota' }))
+    const manual = await screen.findByRole('dialog', { name: 'Lançamento manual' })
+    await user.selectOptions(within(manual).getByLabelText('Prova ou avaliação'), 'man_1')
+    await user.click(within(manual).getByRole('button', { name: 'Importar notas' }))
+    dialog = await screen.findByRole('dialog', { name: 'Importar notas por planilha' })
+    expect(within(dialog).getByLabelText('Avaliação')).toHaveValue('man_1')
+    expect(screen.queryByRole('dialog', { name: 'Lançamento manual' })).not.toBeInTheDocument()
   })
 
   it('[UC-NOTAS-008] a aba "Plano de avaliação" mostra o plano da turma', async () => {

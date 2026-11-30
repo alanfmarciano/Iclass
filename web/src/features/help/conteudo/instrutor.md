@@ -362,7 +362,14 @@ Para cadastrar uma turma inteira de uma vez, use **Importar planilha** em **Alun
 
 A importação nunca muda o cadastro de quem já existe (nome, telefone e e-mail ficam como estão). Se o arquivo, as colunas, as opções ou o cadastro mudarem entre a conferência e a importação (por exemplo, alguém cadastrou um dos alunos ou reabriu uma turma), o IClass pede para conferir de novo. Voltar ao passo 1 e conferir de novo mantém as colunas que você escolheu.
 
-<!-- P4 (C21) escreve aqui: importar notas por planilha. -->
+**Importar notas.** Para lançar de uma vez as notas de uma prova em papel ou de uma avaliação da turma (trabalho, seminário, prática), use **Importar notas** em **Resultados** (ou o link **Importar notas** dentro de **Lançar nota**).
+
+1. **Arquivo.** Escolha a avaliação e se a planilha usa notas de 0 a 10 (como 7,5) ou de 0 a 100. Para não digitar nomes, baixe a **lista da turma** (CSV ou Excel), preencha a coluna **Nota** e envie de volta; serve também outra planilha, desde que tenha a matrícula ou o e-mail de cada aluno. Deixe a nota em branco para quem faltou.
+2. **Colunas.** Confira qual coluna é a Nota, a Matrícula, o E-mail e o Nome.
+3. **Conferir.** O IClass mostra a nota que vai para cada aluno e cada erro com o número da linha (por exemplo, "A nota 11 passa de 10" ou "não está matriculado na turma"). Se o nome na planilha não for o do aluno daquela matrícula, a linha fica de fora: a nota nunca vai para outra pessoa.
+4. **Pronto.** As notas entram em revisão, como no lançamento manual: publique em **Publicar notas**. Se ligou **Publicar as notas para os alunos**, eles já veem.
+
+Quem já tem nota na avaliação fica como está. Para lançar por cima (uma segunda chance, por exemplo), ligue **Lançar como nova tentativa para quem já tem nota**: vale a regra das tentativas da avaliação (Melhor nota, se você não mudou).
 
 ## Diretório de alunos {#diretorio}
 

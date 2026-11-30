@@ -99,6 +99,9 @@ const ROTAS_QUE_GRAVAM = [
     ['adminGrading.js', 'POST', '/api/admin/grading/manual-items/update'],
     ['adminGrading.js', 'POST', '/api/admin/grading/manual-items/archive'],
     ['adminGrading.js', 'POST', '/api/admin/grading/manual-items/restore'],
+    // Importar notas por planilha (fase 3, C21 / P4-S15): uma nota por linha, como o
+    // lançamento manual; turma encerrada recusa a confirmação com 409 class_closed.
+    ['adminGradeImport.js', 'POST', '/api/admin/submissions/import'],
 ];
 
 // Rotas que gravam entregas ou presença e não passam pelo portão, com o motivo.

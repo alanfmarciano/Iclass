@@ -238,6 +238,15 @@ Antes, toda questão era "uma correta" (2 a 8 alternativas, `correctAnswer` com 
 - Nenhuma migração: aplicação sem os campos é regular, da turma inteira e sem exceções (leitura com padrão). As preparadas desta versão em diante gravam os três campos. Voltar para o 281029f pelo backup `pre-atualizacao` não tem problema; abrir o banco novo no 281029f faria a segunda chamada aparecer para a turma inteira.
 - **Ciclo de vida do aluno** (handler `examParticipation` em `utils/studentDataHandlers.js`): troca de e-mail renomeia a lista e as exceções; anonimizar e apagar de vez tiram o aluno das duas; mesclar passa o que era do que sai para o que fica; Meus dados ganha a seção "Participação e exceções em provas" (o administrador vê também quem concedeu e quando).
 
+## Notas importadas por planilha (fase 3, C21 / P4-S15)
+
+Campos novos em `submissions`, opcionais e só de registro (nenhuma migração; entrega sem eles é a de sempre):
+
+- **`importSha256`**: o sha256 da planilha de onde a nota veio (`POST /api/admin/submissions/import`), o mesmo da entrada `grade_imported` da auditoria.
+- **`importLine`**: o número da linha da planilha.
+- O resto é a entrega do lançamento rápido de sempre: `type` `manual` (avaliação da turma `man_*`) ou `impressa` (prova), `entryMode: 'quick'`, `correctCount`/`totalCount` null, `gradedAnswers: []`, `launchedBy`, `attemptNumber` seguinte do grupo, `aggregationPolicy` do grupo, `resultStatus: 'considered'` e `gradePublished` (com `gradePublishedAt`/`gradePublishedBy` quando a importação já publica).
+- Abrir o banco numa versão anterior ignora os dois campos; a nota aparece como qualquer lançamento manual.
+
 ## Alunos importados por planilha (fase 3, C20 / P4-S6)
 
 Campos novos em `students`, opcionais e só de registro (nenhuma migração; cadastro sem eles é o de sempre):

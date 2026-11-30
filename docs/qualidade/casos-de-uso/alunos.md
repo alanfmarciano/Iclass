@@ -33,3 +33,19 @@ A importação confirma exatamente o arquivo, as colunas e as opções conferido
 - Teste: `student-import.test.js`
 
 O professor importa só para as turmas dele (o aluno de outra turma que aparece na planilha fica de fora), a secretaria para as turmas das escolas dela, e a coordenação e o professor auxiliar não importam.
+
+## UC-IMPORT-004 — Importar as notas de uma avaliação por planilha
+
+- Estado: automatizado
+- Tela: `/resultados` (Importar notas)
+- Teste: `grade-import.test.js`, `GradeImportWizard.test.jsx`, `ResultadosPage.test.jsx`
+
+O professor corrigiu a prova em papel (ou o trabalho, o seminário) fora do sistema. Em Resultados, ele baixa a lista da turma, preenche a coluna Nota no Excel, escolhe a avaliação e envia. O IClass acha cada aluno pela matrícula ou pelo e-mail e mostra, sem gravar, a nota que será lançada para quem, quem fica de fora (sem nota, ou já com nota nesta avaliação) e cada erro com o número da linha. Ao confirmar, cada nota entra como no lançamento manual (em revisão, ou já publicada se ele escolheu) e fica na Auditoria.
+
+## UC-IMPORT-005 — Importação de notas segura e com escopo
+
+- Estado: automatizado
+- Tela: `/resultados` (Importar notas)
+- Teste: `grade-import.test.js`, `GradeImportWizard.test.jsx`
+
+A importação confirma exatamente o que foi conferido (arquivo, avaliação, escala, colunas, opções e as notas da turma; se algo mudou, pede para conferir de novo), nunca dá a nota a outra pessoa por matrícula digitada errado, nunca muda nota que já existe, não lança em turma encerrada e, se a gravação falhar, nada fica pela metade. O professor importa só nas turmas dele; a coordenação e o professor auxiliar não importam.

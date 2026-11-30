@@ -52,7 +52,6 @@ const FIELDS = Object.freeze([
     { id: 'birthDate', rotulo: 'Data de nascimento', sinonimos: ['data de nascimento', 'nascimento', 'data nascimento', 'data de nasc', 'data nasc', 'dt nascimento', 'dt nasc', 'nasc'] },
     { id: 'turma', rotulo: 'Turma', sinonimos: ['turma', 'classe', 'sala', 'turma do aluno'] },
 ]);
-const FIELD_IDS = new Set(FIELDS.map(field => field.id));
 
 // Modelo para baixar (GET /students/import/template): o cabeçalho e uma linha de exemplo.
 // A linha de exemplo é reconhecida pelo e-mail e nunca é importada (quem esquece de
@@ -76,31 +75,36 @@ function normalizeHeader(text) {
         .replace(/\be mail\b/g, 'email');
 }
 
-const SYNONYM_INDEX = (() => {
+// Índice sinônimo -> campo de uma lista de campos (esta, ou a da importação de notas em
+// gradeImport.js, que usa as mesmas regras de mapeamento).
+const SYNONYM_INDEXES = new WeakMap();
+function synonymIndex(fields) {
+    if (SYNONYM_INDEXES.has(fields)) return SYNONYM_INDEXES.get(fields);
     const index = new Map();
-    FIELDS.forEach(field => {
-        [field.id, field.rotulo, ...field.sinonimos].forEach(name => {
+    fields.forEach(field => {
+        [field.id, field.rotulo, ...(field.sinonimos || [])].forEach(name => {
             const key = normalizeHeader(name);
             if (key && !index.has(key)) index.set(key, field.id);
         });
     });
+    SYNONYM_INDEXES.set(fields, index);
     return index;
-})();
+}
 
 // Campo sugerido para um cabeçalho, ou '' (não importar).
-function suggestField(header) {
+function suggestField(header, fields = FIELDS) {
     const key = normalizeHeader(header);
     if (!key) return '';
-    return SYNONYM_INDEX.get(key) || '';
+    return synonymIndex(fields).get(key) || '';
 }
 
 // Mapeamento sugerido pelo cabeçalho: { '<índice da coluna>': campo }. Um campo vai para
 // uma coluna só (a primeira que casa).
-function suggestMapping(cabecalho) {
+function suggestMapping(cabecalho, fields = FIELDS) {
     const used = new Set();
     const mapping = {};
     (Array.isArray(cabecalho) ? cabecalho : []).forEach((header, index) => {
-        const field = suggestField(header);
+        const field = suggestField(header, fields);
         if (field && !used.has(field)) {
             used.add(field);
             mapping[String(index)] = field;
@@ -113,7 +117,7 @@ function suggestMapping(cabecalho) {
 
 // Mapeamento enviado pela tela (texto JSON ou objeto) => { ok, mapping } ou { ok: false,
 // error }. Coluna fora do arquivo, campo desconhecido ou campo em duas colunas é recusado.
-function parseMapping(raw, totalColunas) {
+function parseMapping(raw, totalColunas, fields = FIELDS) {
     let value = raw;
     if (value === undefined || value === null || value === '') return { ok: true, mapping: null };
     if (typeof value === 'string') {
@@ -127,9 +131,9 @@ function parseMapping(raw, totalColunas) {
             return { ok: false, error: 'O mapeamento cita uma coluna que não está no arquivo. Envie o arquivo de novo.' };
         }
         const field = fieldRaw === null || fieldRaw === undefined ? '' : String(fieldRaw);
-        if (field && !FIELD_IDS.has(field)) return { ok: false, error: `Campo desconhecido no mapeamento: ${field.slice(0, 40)}.` };
+        if (field && !fields.some(item => item.id === field)) return { ok: false, error: `Campo desconhecido no mapeamento: ${field.slice(0, 40)}.` };
         if (field && used.has(field)) {
-            const rotulo = FIELDS.find(item => item.id === field).rotulo;
+            const rotulo = fields.find(item => item.id === field).rotulo;
             return { ok: false, error: `O campo "${rotulo}" foi escolhido em duas colunas. Escolha uma só.` };
         }
         if (field) used.set(field, key);
@@ -457,6 +461,8 @@ module.exports = {
     mappingProblems,
     parseBirthDateCell,
     sameStudentName,
+    matriculaKey,
+    nameTokens,
     analyzeImport,
     writePlan,
     publicRow,
