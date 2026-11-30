@@ -223,7 +223,7 @@ export default function GradeImportWizard({ open, onClose, onImported, courseId 
           </div>
           <Switch checked={novaTentativa} onChange={changeChoice(setNovaTentativa)} label="Lançar como nova tentativa para quem já tem nota" />
           <p className="text-xs text-muted">{novaTentativa
-            ? 'Quem já tem nota nesta avaliação ganha outra tentativa, e vale a regra das tentativas da avaliação (Melhor nota, se ninguém mudou).'
+            ? 'Quem já tem nota nesta avaliação ganha outra tentativa, e vale a regra das tentativas da avaliação (Melhor nota, se ninguém mudou). A nota de uma prova aplicada no sistema fica na coluna dela no quadro: a importada entra na coluna do lançamento manual.'
             : 'Quem já tem nota nesta avaliação fica como está: a linha é ignorada.'}</p>
           <Switch checked={publicar} onChange={changeChoice(setPublicar)} label="Publicar as notas para os alunos" />
           <p className="text-xs text-muted">{publicar

@@ -60,6 +60,7 @@ const { LIMITES, TabularFileError, XLSX_CONTENT_TYPE, buildXlsx, parseTabularFil
 const {
     MANUAL_TYPE_LABELS,
     buildCsv,
+    createResolvedGroupKey,
     describeSubmissionGrade,
     examTitle,
     recordGradeAudit,
@@ -252,6 +253,8 @@ function createAdminGradeImportRouter({ uploadErrorMessage, isUploadRequestError
                 cls: target.cls,
                 novaTentativa: options.novaTentativa,
                 previousAttempts: previousFor(target),
+                // Registro antigo sem curso ou turma completado como no quadro da turma.
+                resolveSubmission: createResolvedGroupKey({ students: db.memory.students || [], classes: db.memory.classes || [] }).resolved,
                 canAccessStudent: student => adminCanAccessStudent(account, student),
             });
         return { table, mapping, suggested, problems, analysis, options };
@@ -390,7 +393,10 @@ function createAdminGradeImportRouter({ uploadErrorMessage, isUploadRequestError
                 const student = row.aluno;
                 const email = String(student.email || '').trim().toLowerCase();
                 const submission = gradeLaunch.newLaunchedSubmission({
-                    previousAttempts: gradeLaunch.previousLaunchAttempts(submissions, email, target.examKey, cls.courseId),
+                    // O grupo do lançamento manual no quadro da turma (sem as entregas de uma
+                    // aplicação da prova no sistema, que têm coluna própria): número da
+                    // tentativa e regra vêm dele.
+                    previousAttempts: row.anteriores || [],
                     student: { name: student.name, email, studentClass: cls.name, courseId: cls.courseId || null },
                     examKey: target.examKey,
                     score: row.nota,

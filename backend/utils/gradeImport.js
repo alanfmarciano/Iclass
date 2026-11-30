@@ -24,14 +24,22 @@
 //   (sameClassmateName): matrícula digitada errado não dá a nota a outra pessoa.
 // - Mesmo aluno em duas linhas: erro na segunda.
 // - Quem já tem nota nesta avaliação fica como está (a linha é ignorada, com a nota que já
-//   existe), a não ser com "Lançar como nova tentativa para quem já tem nota": aí entra
-//   como tentativa seguinte, e vale a regra das tentativas da avaliação (Melhor nota, por
-//   padrão), como no lançamento manual. Nenhuma nota existente é mudada pela importação.
-//   "Já tem nota" segue a regra da nota (submissionAttempts.calculateAttemptResult): a
-//   tentativa arquivada, a anulada que fica fora da conta (integridade 'desconsiderar' ou
-//   resultStatus 'invalidated') não contam, e a nota da importação entra como tentativa
-//   seguinte sem pedir nada; a anulada com 'zero' conta 0 e a que espera correção não
-//   tem nota ainda: as duas ficam como estão, com a mensagem dizendo o que são.
+//   existe), a não ser com "Lançar como nova tentativa para quem já tem nota". Nenhuma nota
+//   existente é mudada pela importação.
+//   "Já tem nota" segue o quadro da turma (gradebook): as entregas do aluno nesta avaliação,
+//   nesta turma e neste curso (registro antigo sem curso ou turma completado pelo cadastro,
+//   como no quadro), em grupos de tentativas (submissionAttempts.attemptGroupKey): o do
+//   lançamento manual (sem aplicação), que é o grupo onde a nota importada entra, e um por
+//   aplicação da prova no sistema. A nota de cada grupo é a da regra da nota
+//   (calculateAttemptResult, a única): arquivada e anulada com 'desconsiderar' não contam,
+//   a nota inválida (vazia ou fora de 0 a 100) não é nota; a anulada com 'zero' conta 0 e
+//   a que espera correção ainda não tem nota, e as duas seguram a linha, com a mensagem
+//   dizendo o que são. Sem nada que conte, a nota entra como a tentativa seguinte do
+//   grupo do lançamento manual sem pedir nada.
+//   Com "nova tentativa": no grupo do lançamento manual vale a regra das tentativas da
+//   avaliação (Melhor nota, por padrão), como no "Lançar nota"; a nota de uma aplicação no
+//   sistema fica na coluna dela no quadro e a importada entra na coluna "lançamento
+//   manual": uma não substitui a outra, e a mensagem diz isso.
 // - Aluno que saiu da turma (situação Inativo, Transferido ou Evadido no cadastro) não
 //   entra na lista para preencher e a linha dele fica de fora: a nota de quem saiu, se
 //   for o caso, é lançada pelo "Lançar nota", um aluno por vez.
@@ -39,7 +47,7 @@
 const crypto = require('node:crypto');
 const { normalizeEmail, isValidEmail, isAnonymizedStudent, studentClassEntries } = require('./students.js');
 const { matriculaKey, nameTokens, sameStudentName } = require('./studentImport.js');
-const { calculateAttemptResult, integrityDecision, isArchived } = require('./submissionAttempts.js');
+const { calculateAttemptResult, integrityDecision } = require('./submissionAttempts.js');
 
 const SCALES = Object.freeze(['0-10', '0-100']);
 const SCALE_MAX = Object.freeze({ '0-10': 10, '0-100': 100 });
@@ -163,30 +171,22 @@ function hasLeftClass(student) {
     return !!student && LEFT_CLASS_KEYS.has(foldText(student.status));
 }
 
-// A entrega fica fora da conta da nota e não conta como "já tem nota": arquivada, anulada
-// por integridade com 'desconsiderar' ou marcada 'invalidated' (descartada).
-function outOfResult(submission) {
-    return isArchived(submission)
-        || submission.resultStatus === 'invalidated'
-        || integrityDecision(submission) === 'desconsiderar';
-}
-
-// O que o aluno já tem nesta avaliação, pela regra da nota (as entregas que contam).
-// Devolve null sem nenhuma que conte, ou { nota (0 a 100 ou null), texto, policy }:
-// texto completa "Já tem ..." ("nota 8,5", "nota 0,0 (tentativa anulada por integridade)",
-// "entrega aguardando correção").
-function existingResult(considered) {
-    if (!considered.length) return null;
-    const group = calculateAttemptResult(considered);
+// O que o aluno já tem num grupo de tentativas, pela regra da nota (calculateAttemptResult
+// com todas as entregas do grupo: ela mesma deixa de fora a arquivada e a anulada com
+// 'desconsiderar'). Devolve null sem entrega, ou { conta, nota (0 a 100 ou null), texto,
+// policy }: conta diz se o grupo segura a linha (tem nota ou espera correção); texto
+// completa "Já tem ..." ("nota 8,5", "nota 0,0 (tentativa anulada por integridade, conta
+// zero)", "entrega aguardando correção (ainda sem nota)").
+function existingResult(attempts) {
+    if (!attempts.length) return null;
+    const group = calculateAttemptResult(attempts);
     const policy = group.policy || 'highest';
     if (group.score === null || group.score === undefined) {
-        return {
-            nota: null,
-            policy,
-            texto: group.aguardandoCorrecao ? 'entrega aguardando correção (ainda sem nota)' : 'entrega sem nota válida',
-        };
+        return group.aguardandoCorrecao
+            ? { conta: true, nota: null, policy, texto: 'entrega aguardando correção (ainda sem nota)' }
+            : { conta: false, nota: null, policy, texto: '' };
     }
-    const contributing = considered.filter(item => group.contributingIds.includes(String(item.id)));
+    const contributing = attempts.filter(item => group.contributingIds.includes(String(item.id)));
     const zeroed = contributing.length > 0 && contributing.every(item => integrityDecision(item) === 'zero');
     const unpublished = contributing.length > 0 && contributing.every(item => item.gradePublished !== true);
     const notes = [];
@@ -194,10 +194,43 @@ function existingResult(considered) {
     else if (unpublished) notes.push('ainda não publicada');
     if (group.aguardandoCorrecao) notes.push('outra entrega aguardando correção');
     return {
+        conta: true,
         nota: group.score,
         policy,
         texto: `nota ${gradeText(group.score)}${notes.length ? ` (${notes.join('; ')})` : ''}`,
     };
+}
+
+// Registro antigo sem curso ou sem turma, quando a rota não manda o resolvedor do quadro
+// (testes das regras): fica com os da turma escolhida.
+function fillFromClass(cls) {
+    return submission => {
+        const student = (submission && submission.student) || {};
+        if (student.courseId && student.studentClass) return submission;
+        return { ...submission, student: { ...student, courseId: student.courseId || (cls && cls.courseId) || null, studentClass: student.studentClass || (cls && cls.name) || '' } };
+    };
+}
+
+// As entregas do aluno nesta avaliação como o quadro da turma as agrupa: { manual: as do
+// grupo do lançamento manual (sem aplicação; é onde a nota importada entra), aplicacoes:
+// [as de cada aplicação da prova no sistema] }. Entrega de outra turma ou de outro curso
+// (depois de completar o registro antigo) está em outro quadro e fica de fora.
+function boardGroups(previous, cls, resolveSubmission) {
+    const courseId = String((cls && cls.courseId) || '');
+    const className = String((cls && cls.name) || '');
+    const manual = [];
+    const aplicacoes = new Map();
+    previous.forEach(item => {
+        const resolved = resolveSubmission(item) || item;
+        const student = (resolved && resolved.student) || {};
+        if (String(student.studentClass || '') !== className) return;
+        if (courseId && String(student.courseId || '') !== courseId) return;
+        const applicationId = resolved.applicationId ? String(resolved.applicationId) : '';
+        if (!applicationId) { manual.push(item); return; }
+        if (!aplicacoes.has(applicationId)) aplicacoes.set(applicationId, []);
+        aplicacoes.get(applicationId).push(item);
+    });
+    return { manual, aplicacoes: [...aplicacoes.values()] };
 }
 
 // Confere as linhas e diz o que a importação faria com cada uma.
@@ -205,16 +238,21 @@ function existingResult(considered) {
 //   linhas: [{ numero, valores }] (de parseTabularFile), mapping, escala,
 //   students: a lista de agora, cls: a turma escolhida (registro de memory.classes),
 //   novaTentativa: lançar como nova tentativa para quem já tem nota,
-//   previousAttempts(aluno): as entregas que o aluno já tem nesta avaliação (o mesmo grupo
-//     do lançamento manual), canAccessStudent(aluno): escopo da conta }
+//   previousAttempts(aluno): as entregas que o aluno já tem nesta avaliação no curso
+//     (previousLaunchAttempts do lançamento manual), resolveSubmission(entrega): cópia com
+//     curso e turma completados como no quadro (gradebook.createResolvedGroupKey),
+//     canAccessStudent(aluno): escopo da conta }
 // Devolve { linhas: [{ n, dados, acao: 'lancar'|'ignorar'|'erro', mensagens, nota?,
-// tentativa?, notaAnterior?, cadastro?, aluno? }], resumo }. `aluno` é o cadastro achado e
-// só vai para a rota, nunca para a resposta; `cadastro` ({ nome }) é o nome dele.
+// tentativa?, notaAnterior?, cadastro?, aluno?, anteriores? }], resumo }. `aluno` (o cadastro
+// achado) e `anteriores` (as entregas do grupo do lançamento manual, de onde a nova entrega
+// tira o número da tentativa e a regra) só vão para a rota, nunca para a resposta;
+// `cadastro` ({ nome }) é o nome dele.
 function analyzeGradeImport(options) {
     const {
         linhas = [], mapping = {}, escala = '0-10', students = [], cls = null, novaTentativa = false,
-        previousAttempts = () => [], canAccessStudent = () => true,
+        previousAttempts = () => [], resolveSubmission = null, canAccessStudent = () => true,
     } = options || {};
+    const resolve = typeof resolveSubmission === 'function' ? resolveSubmission : fillFromClass(cls);
     const { byEmail, byMatricula } = studentIndexes(students);
     const seenStudent = new Map();
     const hasNameColumn = Object.values(mapping || {}).includes('name');
@@ -289,25 +327,39 @@ function analyzeGradeImport(options) {
         }
 
         const previous = (previousAttempts(student) || []).filter(Boolean);
-        const considered = previous.filter(item => !outOfResult(item));
-        const existing = existingResult(considered);
-        if (existing && !novaTentativa) {
+        const groups = boardGroups(previous, cls, resolve);
+        const manualResult = existingResult(groups.manual);
+        const holdsManual = !!(manualResult && manualResult.conta);
+        const appResults = groups.aplicacoes.map(existingResult).filter(item => item && item.conta);
+        if ((holdsManual || appResults.length) && !novaTentativa) {
+            const parts = [
+                ...(holdsManual ? [manualResult.texto] : []),
+                ...appResults.map(item => `${item.texto} na prova aplicada no sistema`),
+            ];
             row.acao = 'ignorar';
-            row.notaAnterior = existing.nota;
-            row.mensagens.push(`Já tem ${existing.texto} nesta avaliação: fica como está. Para lançar esta nota também, marque "Lançar como nova tentativa".`);
+            row.notaAnterior = holdsManual ? manualResult.nota : appResults[0].nota;
+            row.mensagens.push(`Já tem ${parts.join(' e ')} nesta avaliação: fica como está. Para lançar esta nota também, marque "Lançar como nova tentativa".`);
             continue;
         }
         row.acao = 'lancar';
         row.aluno = student;
-        row.tentativa = Math.max(previous.length, ...previous.map(item => Number(item.attemptNumber) || 0)) + 1;
+        row.anteriores = groups.manual;
+        row.tentativa = Math.max(groups.manual.length, ...groups.manual.map(item => Number(item.attemptNumber) || 0)) + 1;
         row.mensagens.push(`Nota ${gradeText(grade.score)}.`);
         if (grade.rounded) row.mensagens.push(`A nota da planilha (${notaText.slice(0, 20)}) é gravada com uma casa: ${gradeText(grade.score)}.`);
-        if (existing) {
-            row.notaAnterior = existing.nota;
-            row.mensagens.push(`Já tem ${existing.texto}: entra como tentativa ${row.tentativa} (regra da avaliação: ${POLICY_LABELS[existing.policy] || POLICY_LABELS.highest}).`);
-        } else if (previous.length) {
-            row.mensagens.push(`As entregas anteriores estão arquivadas ou anuladas fora da conta: entra como tentativa ${row.tentativa}.`);
+        if (holdsManual) {
+            row.notaAnterior = manualResult.nota;
+            row.mensagens.push(`Já tem ${manualResult.texto}${appResults.length ? ' no lançamento manual' : ''}: entra como tentativa ${row.tentativa} (regra da avaliação: ${POLICY_LABELS[manualResult.policy] || POLICY_LABELS.highest}).`);
+        } else if (groups.manual.length) {
+            row.mensagens.push(`As entregas anteriores do lançamento manual não têm nota que conte (arquivadas, anuladas fora da conta ou sem nota válida): entra como tentativa ${row.tentativa}.`);
         }
+        if (groups.aplicacoes.length > appResults.length) {
+            row.mensagens.push('A entrega da prova aplicada no sistema não tem nota que conte (anulada fora da conta, arquivada ou sem nota válida): esta entra na coluna do lançamento manual.');
+        }
+        appResults.forEach(item => {
+            if (row.notaAnterior === undefined) row.notaAnterior = item.nota;
+            row.mensagens.push(`Já tem ${item.texto} na prova aplicada no sistema: essa nota fica na coluna da aplicação no quadro e esta entra numa coluna à parte (lançamento manual); uma não substitui a outra. Se a nota da aplicação não deve contar, anule aquela entrega com "Desconsiderar" antes de importar.`);
+        });
         if (fromEmail && hasNameColumn && name && !sameClassmateName(name, student)) row.mensagens.push(`O nome na planilha (${name.slice(0, 80)}) é diferente do cadastro (${recordName}).`);
         if (fromEmail && matKey && matriculaKey(student.matricula) !== matKey) row.mensagens.push(`A matrícula na planilha (${matricula.slice(0, 40)}) é diferente da do cadastro${student.matricula ? ` (${String(student.matricula).slice(0, 40)})` : ''}: valeu o e-mail.`);
         if (student.status && student.status !== 'Ativo') row.mensagens.push(`Situação no cadastro: ${student.status}.`);

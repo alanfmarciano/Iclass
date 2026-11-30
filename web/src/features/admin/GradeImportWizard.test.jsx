@@ -86,6 +86,8 @@ describe('[UC-IMPORT-004] assistente de importação de notas', () => {
     expect(dialog().getByLabelText('Avaliação')).toHaveValue('Prova_1')
     await userEvent.selectOptions(dialog().getByLabelText('Notas da planilha'), '0-100')
     await userEvent.click(dialog().getByRole('switch', { name: 'Lançar como nova tentativa para quem já tem nota' }))
+    // Ajuste 2 do C21: a nota da prova aplicada no sistema não é trocada pela importada.
+    expect(dialog().getByText(/fica na coluna dela no quadro: a importada entra na coluna do lançamento manual/)).toBeInTheDocument()
     await userEvent.click(dialog().getByRole('switch', { name: 'Publicar as notas para os alunos' }))
     expect(dialog().getByText('Os alunos veem as notas assim que forem lançadas.')).toBeInTheDocument()
     await userEvent.upload(dialog().getByLabelText('Planilha das notas'), new File(['RA;Nota\nM-1;75\n'], 'notas.csv', { type: 'text/csv' }))

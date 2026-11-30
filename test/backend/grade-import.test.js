@@ -289,11 +289,22 @@ test('[UC-IMPORT-004] já tem nota segue a regra da nota: anulada fora da conta 
     }).linhas[0];
     const sub = (fields) => ({ id: `s${Math.random()}`, score: 0, attemptNumber: 1, timestamp: 1, ...fields });
 
-    const invalidated = run([sub({ resultStatus: 'invalidated' })]);
-    assert.equal(invalidated.acao, 'lancar');
-    assert.equal(invalidated.tentativa, 2);
-    assert.match(invalidated.mensagens.join(' '), /anuladas fora da conta: entra como tentativa 2/);
-    assert.doesNotMatch(invalidated.mensagens.join(' '), /Já tem nota/);
+    // Ajuste 2: resultStatus 'invalidated' não tira a entrega da conta na regra da nota
+    // (calculateAttemptResult, contrato C1 do P3): o quadro mostra a nota dela, e a
+    // importação também diz que já tem nota.
+    const invalidated = run([sub({ score: 90, resultStatus: 'invalidated', gradePublished: true })]);
+    assert.equal(invalidated.acao, 'ignorar');
+    assert.equal(invalidated.notaAnterior, 90);
+    assert.match(invalidated.mensagens[0], /^Já tem nota 9,0 nesta avaliação: fica como está\./);
+
+    // Ajuste 2: entrega com nota inválida (vazia ou fora de 0 a 100) não é nota pela regra
+    // (o quadro não mostra nada): não segura a linha.
+    const invalidScore = run([sub({ score: '' })]);
+    assert.equal(invalidScore.acao, 'lancar');
+    assert.equal(invalidScore.tentativa, 2);
+    assert.equal(invalidScore.notaAnterior, undefined);
+    assert.match(invalidScore.mensagens.join(' '), /não têm nota que conte \(arquivadas, anuladas fora da conta ou sem nota válida\): entra como tentativa 2/);
+    assert.doesNotMatch(invalidScore.mensagens.join(' '), /Já tem/);
 
     const discarded = run([sub({ score: 90, integrity: { decisao: 'desconsiderar', motivo: 'cola' } })]);
     assert.equal(discarded.acao, 'lancar');
@@ -334,6 +345,96 @@ test('[UC-IMPORT-004] já tem nota segue a regra da nota: anulada fora da conta 
     ]);
     assert.equal(average.notaAnterior, 70);
     assert.match(average.mensagens[0], /Já tem nota 7,0 nesta avaliação/);
+});
+
+// Ajuste 2: "já tem nota" e a mensagem da nova tentativa juntavam a entrega de uma
+// aplicação da prova no sistema com as do lançamento manual. O quadro (attemptGroupKey)
+// põe cada aplicação numa coluna e o lançamento manual noutra: a conferência prometia
+// "entra como tentativa 2 (regra: Melhor nota)" e o quadro mantinha as duas notas.
+test('[UC-IMPORT-004] prova aplicada no sistema: segura a linha, e com "nova tentativa" a mensagem diz que a importada entra numa coluna à parte', () => {
+    const cls = { name: '1A', courseId: COURSE };
+    const student = { id: 'alu_1', name: 'Ana Souza', email: 'ana@notas.local', matricula: 'M-1', status: 'Ativo', classes: [{ name: '1A', courseId: COURSE }] };
+    const run = (previous, extra = {}) => rules.analyzeGradeImport({
+        linhas: [{ numero: 2, valores: ['M-1', '7,5'] }],
+        mapping: { 0: 'matricula', 1: 'nota' },
+        students: [student],
+        cls,
+        previousAttempts: () => previous,
+        ...extra,
+    }).linhas[0];
+    const sub = (fields) => ({ id: `s${Math.random()}`, score: 80, attemptNumber: 1, gradePublished: true, timestamp: 1, student: { email: 'ana@notas.local', studentClass: '1A', courseId: COURSE }, ...fields });
+    const online = fields => sub({ applicationId: 'app_1', type: 'online', ...fields });
+
+    // Sem a opção: a nota da aplicação segura a linha, dita como da prova no sistema.
+    const held = run([online({ integrity: { decisao: 'zero', motivo: 'cola' } })]);
+    assert.equal(held.acao, 'ignorar');
+    assert.equal(held.notaAnterior, 0);
+    assert.match(held.mensagens[0], /^Já tem nota 0,0 \(tentativa anulada por integridade, conta zero\) na prova aplicada no sistema nesta avaliação: fica como está\./);
+
+    // Com a opção: tentativa 1 do lançamento manual, sem prometer a regra das tentativas.
+    const fresh = run([online({ integrity: { decisao: 'zero', motivo: 'cola' } })], { novaTentativa: true });
+    assert.equal(fresh.acao, 'lancar');
+    assert.equal(fresh.tentativa, 1);
+    assert.deepEqual(fresh.anteriores, []);
+    const text = fresh.mensagens.join(' ');
+    assert.doesNotMatch(text, /entra como tentativa|regra da avaliação/);
+    assert.match(text, /Já tem nota 0,0 \(tentativa anulada por integridade, conta zero\) na prova aplicada no sistema: essa nota fica na coluna da aplicação no quadro e esta entra numa coluna à parte \(lançamento manual\); uma não substitui a outra\. Se a nota da aplicação não deve contar, anule aquela entrega com "Desconsiderar" antes de importar\./);
+
+    // Aplicação e lançamento manual: a regra e o número da tentativa são os do grupo manual.
+    const manualPrev = sub({ score: 60, type: 'impressa', attemptNumber: 1 });
+    const both = run([online({ attemptNumber: 3 }), manualPrev], { novaTentativa: true });
+    assert.equal(both.tentativa, 2);
+    assert.equal(both.notaAnterior, 60);
+    assert.deepEqual(both.anteriores, [manualPrev]);
+    assert.match(both.mensagens.join(' '), /Já tem nota 6,0 no lançamento manual: entra como tentativa 2 \(regra da avaliação: Melhor nota\)\. Já tem nota 8,0 na prova aplicada no sistema: essa nota fica na coluna da aplicação/);
+    const bothHeld = run([online({}), manualPrev]);
+    assert.match(bothHeld.mensagens[0], /^Já tem nota 6,0 e nota 8,0 na prova aplicada no sistema nesta avaliação: fica como está\./);
+
+    // Aplicação anulada com "desconsiderar": não segura, e a mensagem diz onde a nota entra.
+    const discarded = run([online({ integrity: { decisao: 'desconsiderar', motivo: 'cola' } })]);
+    assert.equal(discarded.acao, 'lancar');
+    assert.equal(discarded.tentativa, 1);
+    assert.match(discarded.mensagens.join(' '), /A entrega da prova aplicada no sistema não tem nota que conte .*: esta entra na coluna do lançamento manual\./);
+
+    // Entrega da mesma avaliação em outra turma está no quadro dela: aqui não conta.
+    const otherClass = run([sub({ student: { email: 'ana@notas.local', studentClass: '1B', courseId: COURSE } })]);
+    assert.equal(otherClass.acao, 'lancar');
+    assert.equal(otherClass.tentativa, 1);
+    assert.doesNotMatch(otherClass.mensagens.join(' '), /Já tem|anteriores/);
+
+    // Registro antigo sem curso e sem turma: completado (aqui pela turma escolhida; na rota,
+    // pelo cadastro, como no quadro) e conta como do lançamento manual.
+    const legacy = run([{ id: 'old', score: 50, attemptNumber: 1, gradePublished: true, student: { email: 'ana@notas.local' } }]);
+    assert.equal(legacy.acao, 'ignorar');
+    assert.equal(legacy.notaAnterior, 50);
+});
+
+test('[UC-IMPORT-004] pela rota: prova aplicada no sistema anulada com zero e "nova tentativa": o quadro mostra a coluna da aplicação e a do lançamento manual, como a conferência diz', async () => {
+    db.memory.examApplications = [{ id: 'app_1', examKey: 'Prova_1', courseId: COURSE, studentClass: '1A', status: 'finished', createdAt: Date.now() - 100000, startedAt: Date.now() - 90000, finishedAt: Date.now() - 80000 }];
+    db.memory.submissions.push({
+        id: 'sub_online', applicationId: 'app_1', type: 'online', student: { name: 'Bruno Lima', email: 'bruno@notas.local', studentClass: '1A', courseId: COURSE },
+        examKey: 'Prova_1', score: 80, attemptNumber: 1, resultStatus: 'considered', aggregationPolicy: 'latest', gradePublished: true,
+        timestamp: new Date(Date.now() - 85000).toISOString(), integrity: { decisao: 'zero', motivo: 'Cola', por: 'prof@notas.local', em: Date.now() - 30000 },
+    });
+    const buffer = csv([['Matrícula', 'Nota'], ['M-2', '7,5']]);
+    const fields = { examKey: 'Prova_1', novaTentativa: 'sim' };
+    const sim = await simulate('professor', buffer, fields);
+    assert.equal(sim.status, 200, sim.body.error);
+    const row = sim.body.linhas[0];
+    assert.deepEqual([row.acao, row.tentativa, row.notaAnterior], ['lancar', 1, 0]);
+    assert.equal(row.anteriores, undefined);
+    assert.match(row.mensagens.join(' '), /na prova aplicada no sistema: essa nota fica na coluna da aplicação no quadro e esta entra numa coluna à parte \(lançamento manual\)/);
+    assert.doesNotMatch(row.mensagens.join(' '), /entra como tentativa/);
+
+    const done = await confirm('professor', buffer, fields);
+    assert.equal(done.status, 200, done.body.error);
+    const launched = subsOf('bruno@notas.local', 'Prova_1').find(item => item.id !== 'sub_online');
+    // A regra do grupo manual (Melhor nota, padrão), não a 'latest' da aplicação.
+    assert.deepEqual([launched.attemptNumber, launched.aggregationPolicy, launched.applicationId], [1, 'highest', undefined]);
+    const board = await as('professor', request(app).get(`/api/admin/gradebook?courseId=${COURSE}&studentClass=1A`));
+    assert.equal(board.status, 200);
+    const columns = board.body.columns.filter(column => /^Prova_1::/.test(column.id)).map(column => column.id);
+    assert.deepEqual(columns.sort(), ['Prova_1::application:app_1', 'Prova_1::legacy']);
 });
 
 test('[UC-IMPORT-004] pela rota: entrega anulada com "desconsiderar" não impede a nota da prova refeita, que entra como tentativa 2', async () => {
