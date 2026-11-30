@@ -120,6 +120,7 @@ const { generateTemporaryPassword, passwordPolicyRefusal, validateNewPassword } 
 const { passwordChangeRuleActive, requirePasswordChange, studentHasExamInProgress, studentHasOpenAttempt } = require('../utils/passwordChange.js');
 const { sessionEventsSummary, sharedIpSummary } = require('../utils/examSessionIntegrity.js');
 const { extractBranding, extractInstitutional, validateBrandingPatch } = require('../utils/branding.js');
+const setupChecklist = require('../utils/setupChecklist.js');
 const { VALID_POLICIES, calculateAttemptResult, effectiveScore, enrichSubmissionsWithAttemptResult, integrityDecision, isAwaitingCorrection, normalizeScore } = require('../utils/submissionAttempts.js');
 const {
     MANUAL_TYPES,
@@ -5559,6 +5560,21 @@ router.get('/api/admin/exam-analytics/:class/:examKey', (req, res) => {
 function schoolAuditView(school) {
     return { id: school.id, name: school.name || '', info: school.info || {} };
 }
+// O nome da escola salvo agora vira o "Licenciado para" da instalação nova quando ainda
+// não há (A21b ajuste 2, CRIT-12: utils/setupChecklist.js fillLicensedToFromInstitution;
+// a mesma regra de salvar o nome em Identidade). A gravação completa leva 'config' e
+// 'schemaMeta'.
+function recordSchoolLicensedToFill(req, matchedAdmin) {
+    const licenciadoPara = setupChecklist.fillLicensedToFromInstitution(db.memory);
+    if (!licenciadoPara) return;
+    recordAudit(db.memory, {
+        req,
+        actor: matchedAdmin,
+        action: 'license_holder_set',
+        category: 'system',
+        details: { licenciadoPara, origem: 'escola' },
+    });
+}
 router.get('/api/admin/schools', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => { res.json(filterSchoolsForAdmin(db.memory.schools || [], matchedAdmin)); });
 });
@@ -5583,6 +5599,7 @@ router.post('/api/admin/schools/create', ADMIN_SCHEMAS.schoolCreate, (req, res) 
             category: 'academic',
             after: schoolAuditView(school),
         });
+        recordSchoolLicensedToFill(req, matchedAdmin);
         db.save();
         res.json({ success: true, school });
     });
@@ -5614,6 +5631,7 @@ router.post('/api/admin/schools/update', ADMIN_SCHEMAS.schoolUpdate, (req, res) 
                 details: brandingKeys.length ? { brandingKeys } : undefined,
             });
         }
+        recordSchoolLicensedToFill(req, matchedAdmin);
         db.save();
         res.json({ success: true, school });
     });

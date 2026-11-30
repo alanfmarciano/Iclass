@@ -282,6 +282,8 @@ const ACTION_LABELS = Object.freeze({
     // Sistema: atualização, licença, configuração inicial e nome na rede (P6)
     app_updated: 'IClass atualizado',
     eula_accepted: 'Licença de uso do IClass aceita',
+    // A21b ajuste 2: o nome da instituição virou o "Licenciado para" fora do aceite e do assistente.
+    license_holder_set: 'Licenciado para preenchido com o nome da instituição',
     setup_completed: 'Configuração inicial concluída',
     setup_checklist_dismissed: 'Primeiros passos ocultados',
     // A21: o administrador desfez o "Ocultar" dos Primeiros passos.
@@ -344,6 +346,7 @@ const ACTION_CATEGORIES = Object.freeze({
     conversation_read_by_admin: 'privacy',
     app_updated: 'system',
     eula_accepted: 'system',
+    license_holder_set: 'system',
     setup_completed: 'system',
     setup_checklist_dismissed: 'system',
     setup_checklist_restored: 'system',

@@ -285,12 +285,9 @@ function applyWizardAction(memory, acao, { passosFeitos = [], now = Date.now(), 
         // Com o assistente já concluído, o nome da instituição que já existe vira o "Licenciado
         // para" no aceite, quando ainda não há (A21b, ajuste 1): a instalação nova levada a
         // outro computador pelo restaurar da backup-cli chega com o assistente concluído (do
-        // backup) e sem a licença, que é deste computador; sem isto o "Licenciado para" nunca
-        // mais seria preenchido. Com o assistente ainda por fazer, quem grava é o concluir ou
-        // o pular (o passo 1 ainda pode trocar o nome).
-        const licenciadoPara = state.origem === 'instalacao-nova' && state.assistenteConcluidoEm
-            ? license.setLicensedToIfMissing(memory, institutionName(memory))
-            : null;
+        // backup) e sem a licença, que é deste computador. Com o assistente ainda por fazer,
+        // quem grava é o concluir ou o pular (o passo 1 ainda pode trocar o nome).
+        const licenciadoPara = fillLicensedToFromInstitution(memory);
         return {
             changed: true,
             action: 'eula_accepted',
@@ -313,6 +310,26 @@ function applyWizardAction(memory, acao, { passosFeitos = [], now = Date.now(), 
     return { changed: false, action: null };
 }
 
+// O "Licenciado para" a partir do nome que a instituição já tem (A21b, ajustes 1 e 2:
+// CRIT-12). Só na instalação nova (setup.origem 'instalacao-nova': o banco do Alan, 'migrada',
+// nunca é tocado), com a licença já aceita, o assistente já concluído ou pulado, o campo
+// ainda vazio e a instituição com nome próprio (fora dos nomes de fábrica). Quem chama:
+// - o aceite da licença com o assistente já concluído (applyWizardAction 'aceitar-licenca');
+// - salvar o nome em Identidade (POST /api/branding) ou numa escola (Escolas: criar e
+//   editar): o assistente pulado sem nome, com o nome dado depois pelos Primeiros passos;
+// - a restauração (gancho 'protectedConfig' de database.js): a instalação nova que passou
+//   pelo /primeiro-acesso (licença aceita, sem nome) e recebeu o backup de outro computador
+//   pela backup-cli, com o assistente concluído e o nome da instituição.
+// Nunca troca um "Licenciado para" que já existe (a licença foi dada a uma instituição).
+// Grava a seção e a cópia em schemaMeta.instalacao (quem chama grava 'config' e
+// 'schemaMeta'). Devolve o nome gravado ou null.
+function fillLicensedToFromInstitution(memory) {
+    const state = setupSettings(memory);
+    if (state.origem !== 'instalacao-nova' || !state.assistenteConcluidoEm) return null;
+    if (!license.acceptedLicense(memory)) return null;
+    return license.setLicensedToIfMissing(memory, institutionName(memory));
+}
+
 // Código do curso de exemplo: curso_exemplo, curso_exemplo_2, ... (sem repetir um curso
 // existente nem um excluído que está em Cursos excluídos).
 function exampleCourseIds(max = 9) {
@@ -329,6 +346,7 @@ module.exports = {
     exampleCourseAvailable,
     exampleCourseFile,
     exampleCourseIds,
+    fillLicensedToFromInstitution,
     institutionName,
     institutionNamed,
     setupChecklist,

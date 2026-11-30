@@ -331,6 +331,131 @@ test('[UC-LICENCA-002] assistente com o nome de fábrica (passo 1 pulado): sem "
     assert.equal(license.cleanLicensedTo('x'.repeat(200)).length, license.LICENSED_TO_MAX);
 });
 
+// A21b ajuste 2: o assistente pulado sem nome, com o nome dado depois pelos Primeiros
+// passos (Identidade ou Escolas). Antes, o item "escola" ficava feito e o "Licenciado
+// para" ficava "Não informado" para sempre (só concluir, pular e aceitar gravavam).
+test('[UC-LICENCA-002] assistente pulado sem nome: o nome dado depois em Identidade ou numa escola vira o "Licenciado para", uma vez', async () => {
+    let token = seedOldPathAdmin();
+    let asAdmin = req => req.set('x-admin-session', token);
+    await asAdmin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'aceitar-licenca', aceitarLicenca: true }).expect(200);
+    // Antes de concluir ou pular, o nome salvo em Identidade (o passo 1) não grava: quem
+    // grava é o concluir.
+    await asAdmin(request(app).post('/api/branding')).send({ displayName: 'Nome Provisório' }).expect(200);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, undefined);
+    await asAdmin(request(app).post('/api/branding')).send({ displayName: 'Minha instituição' }).expect(200);
+    await asAdmin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'pular' }).expect(200);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, undefined);
+    const before = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(before.body.itens.find(item => item.id === 'escola').feito, false);
+
+    await asAdmin(request(app).post('/api/branding')).send({ displayName: 'Colégio Beta' }).expect(200);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, 'Colégio Beta');
+    assert.equal(db.memory.schemaMeta.instalacao.licenciadoPara, 'Colégio Beta');
+    assert.equal(audits('license_holder_set').length, 1);
+    assert.equal(audits('license_holder_set')[0].category, 'system');
+    assert.equal(audits('license_holder_set')[0].actor, ADMIN);
+    assert.deepEqual(audits('license_holder_set')[0].details, { licenciadoPara: 'Colégio Beta', origem: 'identidade' });
+    await db.flush();
+    const stored = (await db.readStoredData()).memory;
+    assert.equal(stored.config.settings.install.licenciadoPara, 'Colégio Beta');
+    assert.equal(stored.schemaMeta.instalacao.licenciadoPara, 'Colégio Beta', 'a cópia vai junto (senão o boot seguinte a apagava)');
+    const about = await asAdmin(request(app).get('/api/admin/system/about')).expect(200);
+    assert.equal(about.body.instalacao.licenciadoPara, 'Colégio Beta');
+
+    // Renomear depois não troca a licença nem audita de novo.
+    await asAdmin(request(app).post('/api/branding')).send({ displayName: 'Colégio Beta Novo' }).expect(200);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, 'Colégio Beta');
+    assert.equal(audits('license_holder_set').length, 1);
+
+    // O nome dado numa escola (Escolas: editar) vale do mesmo jeito.
+    token = seedOldPathAdmin();
+    asAdmin = req => req.set('x-admin-session', token);
+    await asAdmin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'aceitar-licenca', aceitarLicenca: true }).expect(200);
+    await asAdmin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'pular' }).expect(200);
+    await asAdmin(request(app).post('/api/admin/schools/update')).send({ id: 'escola_default', name: 'Escola Gama' }).expect(200);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, 'Escola Gama');
+    assert.deepEqual(audits('license_holder_set')[0].details, { licenciadoPara: 'Escola Gama', origem: 'escola' });
+
+    // Sem a licença aceita (assistente concluído pelo backup), salvar o nome não grava: o
+    // aceite é que grava.
+    token = seedOldPathAdmin();
+    db.memory.config.settings.setup.assistenteConcluidoEm = 2000;
+    await request(app).post('/api/branding').set('x-admin-session', token).send({ displayName: 'Colégio Beta' }).expect(200);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, undefined);
+    assert.equal(audits('license_holder_set').length, 0);
+
+    // O banco que já estava em uso (origem 'migrada', como o do Alan) nunca é tocado.
+    token = seedOldPathAdmin();
+    db.memory.config.settings.setup = { origem: 'migrada', administradorEm: 1, assistenteConcluidoEm: 1 };
+    db.memory.config.settings.install.licenca = { versao: '1', aceitaEm: 5, aceitaPor: ADMIN };
+    await request(app).post('/api/branding').set('x-admin-session', token).send({ displayName: 'Escola do Alan' }).expect(200);
+    await request(app).post('/api/admin/schools/create').set('x-admin-session', token).send({ name: 'Escola Nova' }).expect(200);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, undefined);
+    assert.equal(audits('license_holder_set').length, 0);
+    assert.equal(setupChecklist.fillLicensedToFromInstitution(db.memory), null);
+});
+
+// A21b ajuste 2: o launcher abre o /primeiro-acesso depois de instalar; o administrador
+// cria a conta com o aceite (sem nome ainda) e depois restaura o backup do computador
+// antigo, que traz o assistente concluído e o nome da instituição. Antes o "Licenciado
+// para" ficava "Não informado" para sempre (a licença já estava aceita e o assistente
+// concluído: nada mais gravava).
+test('[UC-LICENCA-002] instalação que já aceitou a licença recebe o backup do outro computador: o nome do backup vira o "Licenciado para"', async () => {
+    const token = seedOldPathAdmin();
+    const install = db.memory.config.settings.install;
+    install.licenca = { versao: '1', aceitaEm: 5, aceitaPor: ADMIN };
+    license.mirrorLicenseFields(db.memory);
+    const backupFrom = ({ setup, name }) => ({
+        type: 'iclass-backup-data',
+        version: '3.0',
+        exportedAt: new Date().toISOString(),
+        data: {
+            courses: [], classes: [], students: [],
+            schools: [{ id: 'escola_default', name: 'Minha instituição', info: {}, branding: {} }],
+            branding: { id: 'default', displayName: name, primaryColor: '#2563eb' },
+            admins: structuredClone(db.memory.admins),
+            config: { releasedItems: {}, settings: { setup, install: { id: 'outro', criadaEm: 1, licenciadoPara: name, licenca: { versao: '1', aceitaEm: 1, aceitaPor: 'outro@x.com' } } } },
+            schemaMeta: structuredClone(db.memory.schemaMeta),
+        },
+    });
+    const restore = (session, backup) => request(app).post('/api/admin/backup/restore').set('x-admin-session', session)
+        .field('confirm', 'RESTAURAR').field('acceptLegacy', '1')
+        .attach('file', Buffer.from(JSON.stringify(backup)), 'backup.json');
+    const res = await restore(token, backupFrom({ setup: { origem: 'instalacao-nova', administradorEm: 1, assistenteConcluidoEm: 3000 }, name: 'Escola Técnica Alfa' }));
+    assert.equal(res.status, 200, res.text);
+    assert.equal(db.memory.config.settings.install.id, INSTALL_ID, 'a identidade é desta instalação');
+    assert.deepEqual(db.memory.config.settings.install.licenca, { versao: '1', aceitaEm: 5, aceitaPor: ADMIN }, 'a licença é a deste computador');
+    assert.equal(db.memory.config.settings.install.licenciadoPara, 'Escola Técnica Alfa');
+    assert.equal(db.memory.schemaMeta.instalacao.licenciadoPara, 'Escola Técnica Alfa');
+    const filled = audits('license_holder_set');
+    assert.equal(filled.length, 1);
+    assert.equal(filled[0].actor, 'sistema');
+    assert.deepEqual(filled[0].details, { licenciadoPara: 'Escola Técnica Alfa', origem: 'restauracao' });
+    await db.flush();
+    const stored = (await db.readStoredData()).memory;
+    assert.equal(stored.config.settings.install.licenciadoPara, 'Escola Técnica Alfa');
+    assert.equal(stored.schemaMeta.instalacao.licenciadoPara, 'Escola Técnica Alfa');
+    // A normalização do boot seguinte não apaga (a cópia foi junto).
+    assert.equal(NORMALIZATION.run(stored, { origem: 'boot', now: Date.now() }), false);
+
+    // Restaurar outro backup depois não troca o "Licenciado para".
+    const session = createAdminSession(db.memory, ADMIN);
+    const again = await restore(session, backupFrom({ setup: { origem: 'instalacao-nova', administradorEm: 1, assistenteConcluidoEm: 3000 }, name: 'Outra Escola' }));
+    assert.equal(again.status, 200, again.text);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, 'Escola Técnica Alfa');
+
+    // Backup de um IClass em uso (origem 'migrada'): a instalação vira 'migrada' e o
+    // "Licenciado para" não é preenchido com o nome de lá.
+    const other = seedOldPathAdmin();
+    db.memory.config.settings.install.licenca = { versao: '1', aceitaEm: 5, aceitaPor: ADMIN };
+    license.mirrorLicenseFields(db.memory);
+    const migrated = await restore(other, backupFrom({ setup: { origem: 'migrada', administradorEm: 1, assistenteConcluidoEm: 1 }, name: 'Escola do Alan' }));
+    assert.equal(migrated.status, 200, migrated.text);
+    assert.equal(db.memory.config.settings.setup.origem, 'migrada');
+    assert.equal(db.memory.config.settings.install.licenciadoPara, undefined);
+    assert.equal(audits('license_holder_set').length, 0);
+});
+
 test('[UC-LICENCA-002] a licença é desta instalação: restaurar o backup de outro computador não a troca', async () => {
     const token = seedOldPathAdmin();
     const install = db.memory.config.settings.install;

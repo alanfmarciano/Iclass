@@ -10,6 +10,8 @@
 // [UC-LICENCA-002] com o servidor de verdade (TEST_MODE=0) e a backup-cli: o checklist dá
 // licencaPendente (o painel leva ao aceite), o Sobre dá licencaPendente ao administrador e
 // o aceite grava a licença deste computador e o "Licenciado para" com o nome da instituição.
+// Ajuste 2: o computador que passou pelo /primeiro-acesso (licença aceita, sem nome) antes
+// de restaurar recebe o nome da instituição do backup como "Licenciado para".
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -140,5 +142,43 @@ test('[UC-LICENCA-002] instalação nova restaurada noutro computador pela backu
     const aboutRestart = await proc.call(server.base, '/api/admin/system/about', { headers: { 'x-admin-session': relogin.body.sessionToken } });
     assert.equal(aboutRestart.body.instalacao.licenciadoPara, 'Escola Técnica Alfa');
     assert.equal(aboutRestart.body.instalacao.licenca.versao, '1');
+    await stopServer(server);
+
+    // Computador C (ajuste 2): o caminho normal do launcher. Ele abre o /primeiro-acesso
+    // depois de instalar; o administrador cria a conta com o aceite (sem o nome da
+    // instituição ainda) e só depois restaura o backup do computador A. Antes o "Licenciado
+    // para" ficava "Não informado" para sempre: a licença já aceita e o assistente concluído
+    // (do backup) não deixavam nada mais gravar o nome.
+    const c = newInstall('computador-c');
+    const portC = await proc.freePort();
+    server = await startServer(c, portC);
+    const first = await proc.call(server.base, '/api/setup/first-admin', {
+        method: 'POST', headers: { Origin: server.base }, body: { nome: 'Bia Secretária', email: 'bia@escola.edu.br', senha: 'girassol-verde-2026', aceitarLicenca: true },
+    });
+    assert.equal(first.status, 200, first.text);
+    const aboutC0 = await proc.call(server.base, '/api/admin/system/about', { headers: { 'x-admin-session': first.body.sessionToken } });
+    assert.equal(aboutC0.body.instalacao.licenciadoPara, null);
+    const installC = aboutC0.body.instalacao.id;
+    await stopServer(server);
+    runCli(c, portC, ['restaurar', path.join(saida, zip), '--sim']);
+
+    server = await startServer(c, portC);
+    const loginC = await proc.call(server.base, '/api/session/admin-login', { method: 'POST', body: { email: ADMIN.email, password: ADMIN.senha } });
+    assert.equal(loginC.status, 200, loginC.text);
+    const asC = { 'x-admin-session': loginC.body.sessionToken, Origin: server.base };
+    const checkC = await proc.call(server.base, '/api/admin/setup/checklist', { headers: asC });
+    assert.equal(checkC.body.licencaPendente, false, 'a licença deste computador já foi aceita no primeiro acesso');
+    assert.equal(checkC.body.assistentePendente, false);
+    const aboutC = await proc.call(server.base, '/api/admin/system/about', { headers: asC });
+    assert.equal(aboutC.body.instalacao.id, installC, 'a identidade é deste computador');
+    assert.equal(aboutC.body.instalacao.licenca.aceitaPor, 'bia@escola.edu.br');
+    assert.equal(aboutC.body.instalacao.licenciadoPara, 'Escola Técnica Alfa', 'o nome que veio com o backup vira o "Licenciado para"');
+    await stopServer(server);
+
+    // Vale depois de reiniciar (a cópia em schemaMeta foi junto na restauração).
+    server = await startServer(c, portC);
+    const reloginC = await proc.call(server.base, '/api/session/admin-login', { method: 'POST', body: { email: ADMIN.email, password: ADMIN.senha } });
+    const aboutCRestart = await proc.call(server.base, '/api/admin/system/about', { headers: { 'x-admin-session': reloginC.body.sessionToken } });
+    assert.equal(aboutCRestart.body.instalacao.licenciadoPara, 'Escola Técnica Alfa');
     await stopServer(server);
 });

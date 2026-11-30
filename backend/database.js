@@ -570,6 +570,19 @@ function keepProtectedConfig(memory, context = {}) {
         settings.setup = setupState.mergeRestoredSetup(structuredClone(previous.setup), restoredSetup);
     }
     setupState.markSetupOfExistingData(memory, { now: Date.now() });
+    // O "Licenciado para" da instalação nova que já aceitou a licença e recebeu o assistente
+    // concluído com o nome da instituição (A21b ajuste 2, CRIT-12): o /primeiro-acesso que o
+    // launcher abre grava o aceite sem nome e, depois, a backup-cli traz o backup do
+    // computador antigo. Só quando ainda não há (utils/setupChecklist.js).
+    const licenciadoPara = require('./utils/setupChecklist.js').fillLicensedToFromInstitution(memory);
+    if (licenciadoPara) {
+        require('./utils/audit.js').recordAudit(memory, {
+            actor: 'sistema',
+            action: 'license_holder_set',
+            category: 'system',
+            details: { licenciadoPara, origem: 'restauracao' },
+        });
+    }
     if ((typeof config.examAnswerSecret !== 'string' || config.examAnswerSecret.length < 32)
         && typeof previous.examAnswerSecret === 'string' && previous.examAnswerSecret.length >= 32) {
         config.examAnswerSecret = previous.examAnswerSecret;
