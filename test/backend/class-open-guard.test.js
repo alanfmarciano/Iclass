@@ -422,6 +422,27 @@ const PERCURSO = {
     // antes de qualquer conferência do pedido, então a entrega da turma encerrada basta.
     'student.js POST /api/student/submissions/:id/review-request': () => ({ student: true, url: '/api/student/submissions/sub_guarda/review-request', body: { questionNumber: 1, texto: 'A questão 1 estava certa.' } }),
     'adminCorrections.js POST /api/admin/submissions/:id/review-requests/:requestId/answer': () => ({ url: '/api/admin/submissions/sub_guarda/review-requests/rev_qualquer/answer', body: { resposta: 'Revisei e mantive.' } }),
+    // Tarefa na média (C18) e importar notas (C21), juntados com o percurso do B10 na J3.
+    'adminAssignments.js POST /api/admin/assignments/:id/update': ctx => ({ url: `/api/admin/assignments/${ctx.taskId}/update`, body: { countsInAverage: false, reason: 'não conta mais' } }),
+    'adminAssignments.js POST /api/admin/assignments/:id/archive': ctx => ({ url: `/api/admin/assignments/${ctx.taskId}/archive`, body: { reason: 'tarefa cancelada' } }),
+    'adminAssignments.js POST /api/admin/assignments/:id/unarchive': ctx => ({ url: `/api/admin/assignments/${ctx.archivedTaskId}/unarchive`, body: { reason: 'volta a valer' } }),
+    'adminAssignments.js POST /api/admin/assignments/:id/publish': ctx => ({ url: `/api/admin/assignments/${ctx.draftTaskId}/publish`, body: { reason: 'volta a valer' } }),
+    // Dois passos, como a tela: a simulação passa (avisa turmaEncerrada) e a confirmação dá 409.
+    'adminGradeImport.js POST /api/admin/submissions/import': () => ({
+        run: async ({ app: server, headers: auth }) => {
+            const sheet = Buffer.from(`E-mail;Nota\r\n${ANA};7\r\n`, 'utf8');
+            const fields = { courseId: 'DES', studentClass: '1DES', examKey: 'man_ativa' };
+            const post = extra => {
+                let req = request(server).post('/api/admin/submissions/import').set(auth);
+                Object.entries({ ...fields, ...extra }).forEach(([key, value]) => { req = req.field(key, value); });
+                return req.attach('arquivo', sheet, 'notas.csv');
+            };
+            const sim = await post({ modo: 'simular' });
+            assert.equal(sim.status, 200, JSON.stringify(sim.body));
+            assert.equal(sim.body.turmaEncerrada, true);
+            return post({ modo: 'confirmar', sha256: sim.body.sha256, conferencia: sim.body.conferencia });
+        },
+    }),
 };
 
 function seedWalk() {
@@ -457,9 +478,19 @@ function seedWalk() {
         courseId: 'DES', studentClass: '1DES', title: 'Relatório', response: { files: false, text: true, link: false },
         dueAt: now + 3 * 86400000, status: 'publicada',
     }, { actor: ADM, now: now - 86400000 });
-    db.memory.assignments = [task];
+    // Tarefa arquivada que já foi publicada (reativar volta publicada) e rascunho que já foi
+    // publicado (publicar de novo): as duas voltam para a média (C18).
+    const archivedTask = { ...assignments.newAssignmentRecord({
+        courseId: 'DES', studentClass: '1DES', title: 'Arquivada', response: { files: false, text: true, link: false },
+        dueAt: now + 3 * 86400000, status: 'publicada',
+    }, { actor: ADM, now: now - 86400000 }), status: 'arquivada', archivedAt: now - 3600000, archivedBy: ADM };
+    const draftTask = { ...assignments.newAssignmentRecord({
+        courseId: 'DES', studentClass: '1DES', title: 'Rascunho já publicado', response: { files: false, text: true, link: false },
+        dueAt: now + 3 * 86400000, status: 'publicada',
+    }, { actor: ADM, now: now - 86400000 }), status: 'rascunho' };
+    db.memory.assignments = [task, archivedTask, draftTask];
     db.memory.assignmentSubmissions = [];
-    return { taskId: task.id, tomorrow: new Date(now + 86400000 + 3 * 3600000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) };
+    return { taskId: task.id, archivedTaskId: archivedTask.id, draftTaskId: draftTask.id, tomorrow: new Date(now + 86400000 + 3 * 3600000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) };
 }
 
 const closeRecord = () => ({ schemaVersion: 1, situacao: 'encerrada', em: Date.now() - 1000, por: ADM, criterios: { curso: null, turma: JSON.parse(JSON.stringify(db.memory.classes[0].avaliacao)), disciplinas: [] }, historico: [{ acao: 'encerrada', em: Date.now() - 1000, por: ADM }] });
@@ -483,6 +514,7 @@ test('[UC-CURSO-003] turma encerrada: toda rota de ROTAS_QUE_GRAVAM responde 409
         avaliacao: db.memory.classes[0].avaliacao,
         nonSchoolDays: db.memory.nonSchoolDays.filter(day => day.escopo !== 'instituicao'),
         assignmentSubmissions: db.memory.assignmentSubmissions,
+        assignments: db.memory.assignments,
         classDiary: db.memory.classDiary || [],
         apps: db.memory.examApplications.map(item => [item.id, item.status, item.globalTimeAdjustment || 0]),
         states: db.memory.studentExamState,
@@ -494,9 +526,14 @@ test('[UC-CURSO-003] turma encerrada: toda rota de ROTAS_QUE_GRAVAM responde 409
     assert.deepEqual(Object.keys(PERCURSO).filter(key => !keys.includes(key)), [], 'passo do percurso sem rota na lista');
     for (const key of keys) {
         const step = PERCURSO[key](ctx);
-        let req = request(app).post(step.url);
-        req = step.student ? req.set('x-session-token', studentToken) : req.set(headers);
-        const res = step.multipart ? await req.field('text', 'minha resposta') : await req.send(step.body);
+        let res;
+        if (step.run) {
+            res = await step.run({ app, headers });
+        } else {
+            let req = request(app).post(step.url);
+            req = step.student ? req.set('x-session-token', studentToken) : req.set(headers);
+            res = step.multipart ? await req.field('text', 'minha resposta') : await req.send(step.body);
+        }
         if (step.expect === 'passa') {
             assert.equal(res.status, 200, `${key}: ${JSON.stringify(res.body)}`);
             continue;
