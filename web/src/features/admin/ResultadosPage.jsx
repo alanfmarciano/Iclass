@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, PenLine, ArrowRight, BarChart3, BookOpen, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardList, Download, Eye, EyeOff, FilePlus2, FileStack, History, Info, Layers3, Loader2, RotateCcw, Table2, Target, Trash2, TrendingUp, Users } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, PenLine, ArrowRight, BarChart3, BookOpen, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardList, Download, Eye, EyeOff, FilePlus2, FileSpreadsheet, FileStack, History, Info, Layers3, Loader2, RotateCcw, Table2, Target, Trash2, TrendingUp, Users, XCircle } from 'lucide-react'
 import '../../styles/resultados-board.css'
 import { DataTable } from '../../components/ui/Table'
 import { Badge } from '../../components/ui/Badge'
@@ -28,6 +28,7 @@ import { reviewLettersNote } from './reviewLetters'
 import { ReviewQuestionCard } from './ReviewQuestionCard'
 import { answerStatus, studentAnswerText } from '../exam/answerView'
 import { GradeReasonDialog, isReasonRequiredError } from './GradeReasonDialog'
+import GradeImportWizard from './GradeImportWizard'
 import { displayEmail, isStudentIdParam, studentRouteKey } from '../../lib/studentProfile'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission } from '../../lib/adminPermissions'
@@ -332,6 +333,9 @@ export default function ResultadosPage() {
   // Confirmação com motivo (publicar, ocultar e composição da nota): { title, description,
   // note, confirmLabel, danger, reason, onConfirm }.
   const [reasonAsk, setReasonAsk] = useState(null)
+  // Importar notas por planilha (C21): aberto pelo botão da página ou pelo lançamento
+  // manual (com a avaliação já escolhida).
+  const [gradeImport, setGradeImport] = useState(null)
   const toast = useToast()
 
   const courseClasses = useMemo(() => (classes || []).filter((c) => c.courseId === activeCourseId && c.name === activeClassName), [classes, activeCourseId, activeClassName])
@@ -559,6 +563,17 @@ export default function ResultadosPage() {
     .filter((key) => !manualKeys.has(key) && !String(key).startsWith('man_'))
     .map((key) => ({ key, label: key }))
   const exams = [...(examsFromStructure.length > 0 ? examsFromStructure : fallbackExams), ...manualItems]
+  // As mesmas avaliações para a importação de notas, pela estrutura do curso da turma (o
+  // lançamento manual carrega a dele só quando abre).
+  const importExams = [
+    ...(() => {
+      const fromCourse = (courseStructure || []).flatMap((mod) => (mod.units || mod.items || [])
+        .filter((unit) => unit.avaliacaoKey)
+        .map((unit) => ({ key: unit.avaliacaoKey, label: `${mod.name || mod.title || mod.id} - ${unit.name || unit.title || unit.avaliacaoKey}` })))
+      return fromCourse.length > 0 ? fromCourse : fallbackExams
+    })(),
+    ...manualItems,
+  ]
   const isManualItem = String(manual.examKey || '').startsWith('man_')
   const normalizedEval = useMemo(() => evaluation ? normalizeEvaluation(evaluation) : null, [evaluation])
   const manualQuestionCount = manualContext?.questionCount || normalizedEval?.questions?.length || null
@@ -1022,6 +1037,7 @@ export default function ResultadosPage() {
         {canWrite && <Button variant="secondary" icon={EyeOff} onClick={() => publishGrades(filteredRows.filter((row) => row.gradePublished === true), false)}>Ocultar notas</Button>}
         <Button variant="secondary" icon={Download} onClick={exportGradebook}>Exportar planilha (CSV)</Button>
         {canWrite && <Button variant="secondary" icon={Trash2} onClick={() => setDeletedOpen(true)}>Notas excluídas</Button>}
+        {canWrite && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setGradeImport({ examKey: '' })}>Importar notas</Button>}
         {canWrite && <Button icon={FilePlus2} onClick={openManual}>Lançar nota</Button>}
       </PageHeader>
 
@@ -1469,9 +1485,18 @@ export default function ResultadosPage() {
               </div>
             </div>
           )}
+          {manual.mode === 'quick' && (
+            <p className="text-xs text-subtle">
+              Notas da turma inteira numa planilha?{' '}
+              <button type="button" className="text-primary underline underline-offset-2"
+                onClick={() => { setManualOpen(false); setGradeImport({ examKey: manual.examKey || '' }) }}>Importar notas</button>
+            </p>
+          )}
           <p className="text-xs text-subtle">{courseClasses.length} turmas no curso ativo. {selectedClass ? `Curso: ${selectedClass.courseId}.` : ''}</p>
         </div>
       </Modal>
+      <GradeImportWizard open={!!gradeImport} onClose={() => setGradeImport(null)} onImported={() => refetch()}
+        courseId={activeCourseId} studentClass={activeClassName} courseName={courseName || ''} exams={importExams} examKey={gradeImport?.examKey || ''} />
 
       <GradeReasonDialog open={!!del} onClose={() => setDel(null)} onConfirm={remove} danger confirmLabel="Excluir registro"
         title="Excluir esta entrega?" description={`${del?.studentName || displayEmail(del?.studentEmail || del?.student?.email)} - ${del?.examKey} · nota ${fmtGrade(del?.score)}.`}

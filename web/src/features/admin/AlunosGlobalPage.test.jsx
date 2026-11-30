@@ -85,3 +85,28 @@ describe('[UC-IDENT-002] Diretório: aviso de matrícula repetida e aluno sem e-
     expect(screen.queryByText('Bruno Sem Email')).toBeNull()
   })
 })
+
+// Fase 3, C20 (P4-S6, FUN-08): Importar planilha no Diretório, com students.import.
+describe('[UC-IMPORT-001] Diretório: Importar planilha', () => {
+  afterEach(() => { mocks.auth = {} })
+
+  it('o administrador abre o assistente, que pede o curso e a turma', async () => {
+    renderPage()
+    await userEvent.click(screen.getByRole('button', { name: 'Importar planilha' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Importar alunos por planilha' }))
+    expect(dialog.getByLabelText('Curso')).toBeTruthy()
+    expect(dialog.getByLabelText('Turma de destino')).toBeTruthy()
+  })
+
+  it('a Coordenação e o Professor auxiliar não veem Importar planilha', () => {
+    for (const auth of [
+      { accountRole: 'coordenacao', readOnly: true, effectivePermissions: ['page.dashboard', 'page.classes', 'page.students', 'reports.view'] },
+      { accountRole: 'monitor', effectivePermissions: ['page.dashboard', 'page.classes', 'page.students', 'page.monitor'] },
+    ]) {
+      cleanup()
+      mocks.auth = auth
+      renderPage()
+      expect(screen.queryByRole('button', { name: 'Importar planilha' })).toBeNull()
+    }
+  })
+})

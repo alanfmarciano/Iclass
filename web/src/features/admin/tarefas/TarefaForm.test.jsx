@@ -137,7 +137,10 @@ describe('Nova tarefa', () => {
     await user.click(screen.getByLabelText('Aceitar com desconto na nota'))
     await user.clear(screen.getByLabelText('Desconto máximo (%)'))
     await user.type(screen.getByLabelText('Desconto máximo (%)'), '30')
+    // C18 / P1-j: o texto ao lado diz o que a escolha faz com a nota.
+    expect(screen.getByLabelText('Conta na média')).toHaveAccessibleDescription(/entra na média do aluno como uma avaliação de peso 1/)
     await user.click(screen.getByLabelText('Conta na média'))
+    expect(screen.getByLabelText('Conta na média')).toHaveAccessibleDescription('A nota devolvida aparece no quadro de notas, mas não entra na média.')
     await user.click(screen.getByRole('button', { name: 'Publicar' }))
     await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
     expect(mocks.post).toHaveBeenCalledWith('/api/admin/assignments', {
@@ -252,6 +255,34 @@ describe('Editar tarefa', () => {
     expect(screen.queryByLabelText('Motivo da mudança de prazo')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/assignments/asg_1_aaaaaa/update', { dueDate: '2026-12-08', dueTime: '23:00' }))
+  })
+
+  // C18, rodada 1: com nota devolvida, "Conta na média" muda a média que o aluno já viu.
+  it('[UC-TAREFAS-002] tirar da média a tarefa com nota devolvida pede o motivo ao lado de "Conta na média" e o manda junto', async () => {
+    const user = userEvent.setup()
+    mocks.assignment = { ...SAVED, deadlineReasonRequired: true, averageReasonRequired: true }
+    renderAt('/tarefas/asg_1_aaaaaa/editar')
+    expect(screen.queryByLabelText('Motivo da mudança na média')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Conta na média' }))
+    expect(screen.getByLabelText('Motivo da mudança na média')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Motivo da mudança de prazo')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Motivo da mudança na média')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getAllByText(/Para tirar a tarefa da média ou pôr de volta, informe o motivo/).length).toBeGreaterThan(0)
+    await user.type(screen.getByLabelText('Motivo da mudança na média'), 'Tarefa opcional')
+    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/assignments/asg_1_aaaaaa/update', { countsInAverage: false, reason: 'Tarefa opcional' }))
+  })
+
+  it('[UC-TAREFAS-002] sem nota devolvida (averageReasonRequired false), "Conta na média" muda sem motivo', async () => {
+    const user = userEvent.setup()
+    mocks.assignment = { ...SAVED, deadlineReasonRequired: true, averageReasonRequired: false }
+    renderAt('/tarefas/asg_1_aaaaaa/editar')
+    await user.click(screen.getByRole('checkbox', { name: 'Conta na média' }))
+    expect(screen.queryByLabelText('Motivo da mudança na média')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/assignments/asg_1_aaaaaa/update', { countsInAverage: false }))
   })
 
   it('no celular as listas de módulo e unidade, as abas Escrever/Prévia e a ajuda são alvos de toque de 44 px', () => {

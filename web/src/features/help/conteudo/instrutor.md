@@ -86,7 +86,7 @@ Na numérica e na resposta curta, **Mandar para mim quando a resposta não bater
 
 **Como montar.** Na prova online, o cartão **Montagem** tem **Como montar**. Com **Versões (máx. 4)**, todos recebem as mesmas questões; cada versão (de A a D) muda a ordem das questões e das alternativas. Com **Sorteio por aluno**, cada aluno recebe questões sorteadas da montagem, sem repetir: crie um grupo para cada parte da prova (por exemplo, **Quantidade** 2 com **Dificuldade** Fácil e outro grupo com 1 Difícil) e, se quiser, filtre por **Origem** (escritas na prova ou vindas do banco), **Categoria do banco** e **Etiqueta**. Embaixo de cada grupo aparece quantas questões combinam com o filtro; uma questão que serve para dois grupos fica no primeiro. No sorteio, a montagem é a prova inteira, menos as questões que você tirou da prévia com **Remover**. O sorteio é feito quando o aluno começa a prova: recarregar a página ou trocar a versão dele no Monitor não muda as questões que ele tirou. **Aplicar prova novamente** também tem **Como montar**, com as questões daquela configuração. A prova online é montada pelo IClass a partir da prova gravada, e a impressa é conferida com ela antes de ir para o histórico: se a prova foi editada em outra aba, recarregue a página e monte de novo.
 
-**Para quem é a aplicação.** No cartão **Para quem**, escolha **Turma inteira** (o normal), **Segunda chamada**, **Escolher alunos** ou **Recuperação**. A nota da segunda chamada conta como a da prova regular; a da recuperação entra como recuperação, pela regra dos critérios de avaliação do curso (sem critérios, como mais uma nota). Na segunda chamada, o IClass já marca quem ainda não fez a prova regular; quem já fez aparece com a etiqueta **Já fez**. Numa nova segunda chamada, quem já entregou a anterior continua marcado e aparece com **Fez a segunda chamada**: desmarque se ele não precisa fazer de novo. Só os alunos marcados veem a prova e conseguem começar. Depois de preparar, o botão **Alunos desta aplicação** muda a lista enquanto a aplicação não terminar.
+**Para quem é a aplicação.** No cartão **Para quem**, escolha **Turma inteira** (o normal), **Segunda chamada**, **Escolher alunos**, **Recuperação** ou, se a turma tem grupos, **Um grupo** (os alunos do grupo escolhido, como ele está na hora de preparar). A nota da segunda chamada conta como a da prova regular; a da recuperação entra como recuperação, pela regra dos critérios de avaliação do curso (sem critérios, como mais uma nota). Na segunda chamada, o IClass já marca quem ainda não fez a prova regular; quem já fez aparece com a etiqueta **Já fez**. Numa nova segunda chamada, quem já entregou a anterior continua marcado e aparece com **Fez a segunda chamada**: desmarque se ele não precisa fazer de novo. Só os alunos marcados veem a prova e conseguem começar. Depois de preparar, o botão **Alunos desta aplicação** muda a lista enquanto a aplicação não terminar.
 
 **Exceção por aluno.** Em **Exceção por aluno**, dê até 5 tentativas extras para um aluno ou, com o cronômetro **Quando cada aluno iniciar**, um prazo **Pode começar até** só para ele. Escreva o motivo: ele fica na Auditoria. O aluno vê o limite dele no cartão da prova e, nas instruções da prova, o limite e o prazo. Quem já começou antes do prazo continua a prova depois dele. Para tirar só o prazo e manter as tentativas extras, use **Tirar o prazo**.
 
@@ -162,6 +162,8 @@ Tarefa é um trabalho com prazo que o aluno entrega pelo IClass: um arquivo (PDF
 **Baixar entregas (ZIP).** Baixa os arquivos da turma num ZIP, uma pasta por aluno, só a última versão ou todas. Serve para corrigir no computador ou guardar.
 
 **Copiar para outra turma.** Cria a mesma tarefa como rascunho noutra turma sua, com o prazo que você escolher (ou sem prazo). As entregas não vão junto.
+
+**A nota na média.** A nota devolvida aparece no quadro de notas de **Resultados** como uma coluna **Tarefa: título**, logo depois das provas do módulo da tarefa, e entra na média do aluno como uma avaliação de peso 1. A correção salva e ainda não devolvida aparece só para você. Desmarque **Conta na média** no formulário da tarefa para a nota aparecer sem entrar na média. Com os critérios de avaliação do curso ligados, a tarefa aparece no **Plano de avaliação** da turma, onde você escolhe a etapa e o peso; desmarcar **Conta na média** marca **Não conta** no plano, e o contrário também vale. Arquivar a tarefa tira as notas dela da média até reativar. Depois que alguma nota foi devolvida, arquivar, reativar e mudar **Conta na média** pedem um motivo, que fica na Auditoria: os alunos já viram a média com aquela nota.
 
 A Coordenação vê as entregas, abre os arquivos e baixa o ZIP, mas não corrige.
 
@@ -273,6 +275,8 @@ Clique no nome para abrir a ficha completa do aluno, com as notas, a frequência
 
 <!-- P4 escreve aqui: cadastro, matrícula, login por matrícula e aluno sem e-mail. -->
 
+**Ações em lote.** Na lista de alunos da turma, marque os alunos (ou **Selecionar todos**) e use a barra que aparece (no celular, ela fica no rodapé da tela): **Matricular em outra turma** (eles continuam nesta), **Mudar situação** ou **Exportar** (planilha só com os marcados). Quem só consulta, como a coordenação, também pode marcar e exportar. Para trazer uma turma inteira de uma planilha, veja **Importar alunos**.
+
 ## Grupos {#grupos}
 
 Grupo é uma parte da turma: uma equipe de trabalho ou uma subturma (a metade que vai ao laboratório, por exemplo). Abra em **Turmas** (botão **Grupos** na turma) ou em **Alunos** (botão **Grupos** no topo).
@@ -289,7 +293,12 @@ Grupo é uma parte da turma: uma equipe de trabalho ou uma subturma (a metade qu
 
 **O que o aluno vê.** Na **Início** do portal, o aluno vê o cartão **Meus grupos** com o nome dos grupos dele e dos colegas (só o nome; e-mail e telefone não aparecem). Criar, mudar, arquivar e sortear grupos ficam na **Auditoria**. A Coordenação vê os grupos sem poder mudar.
 
-<!-- P5 (C19) escreve aqui: grupos em avisos, liberação e provas. -->
+**Usar o grupo no dia a dia.** Com grupos na turma, quatro telas oferecem o grupo:
+
+- **Avisos** e **Calendário**: em "Destino", **Um grupo da turma** manda o aviso ou o evento só para os alunos do grupo. O aluno vê o selo "Para o grupo Laboratório A". Quem entra no grupo depois passa a ver; quem sai deixa de ver. Arquivar o grupo esconde os avisos dele dos alunos (na sua lista eles continuam, com "(arquivado)").
+- **Materiais**: na apostila ou no gabarito ainda bloqueado para a turma, **Liberar para um grupo** libera o item só para aquele grupo, e a linha mostra "Liberado para Laboratório A" (o **x** tira). O aluno vê o item se a turma liberou, se um grupo dele liberou ou se você liberou só para ele. A prova online não se libera assim: use o "Para quem" ao preparar. Ao aplicar a prova de novo, o gabarito volta a ficar bloqueado para a turma e para os grupos.
+- **Chamada**: em "Chamada de", escolha o grupo para ver, salvar e exportar só os alunos dele (útil quando metade da turma está no laboratório). **Toda a turma** volta ao normal. Enquanto faltar a chamada de algum aluno, o Dashboard lembra: "Chamada de hoje feita só para parte da turma".
+- **Provas**: no "Para quem" da preparação, **Um grupo** marca os alunos do grupo como ele está agora. Quem entrar no grupo depois não entra nessa aplicação, e quem sair continua nela. Em **Alunos desta aplicação**, a lista da preparação aparece para marcar e desmarcar (com a prova em andamento, só marcar), com o aviso de quem saiu do grupo e o botão **Acrescentar à lista** para quem entrou depois.
 
 ## Ver como aluno {#ver-como-aluno}
 
@@ -475,7 +484,23 @@ O IClass emite o certificado de conclusão do curso, imprime (ou salva em PDF) e
 
 ## Importar alunos {#importar-alunos}
 
-<!-- P4 (C20 e C21) escreve aqui: importar alunos e notas por planilha. -->
+Para cadastrar uma turma inteira de uma vez, use **Importar planilha** em **Alunos** (a turma aberta no topo) ou no **Diretório de alunos** (lá você escolhe o curso e a turma). Quem pode: o professor, para as turmas dele, a secretaria e o administrador.
+
+1. **Arquivo.** Envie a planilha em CSV ou Excel (.xlsx), até 2 MB e 500 alunos, com o cabeçalho na primeira linha. Serve a planilha da secretaria; se preferir, baixe o **modelo** (CSV ou Excel) e preencha. A linha de exemplo do modelo nunca é importada. Deixe ligado **Matricular na turma quem já está cadastrado** para que o aluno que já tem cadastro só entre na turma.
+2. **Colunas.** O IClass reconhece as colunas pelo título (Nome, E-mail, RA ou Matrícula, Celular, Nascimento...). Confira o campo de cada coluna e troque se precisar; a coluna marcada **Não importar** fica de fora. Se algum aluno não tem e-mail, ligue **Esta planilha tem alunos sem e-mail**: ele precisa da matrícula, que vira o login dele.
+3. **Conferir.** Antes de gravar, o IClass mostra quantos alunos serão criados, quantos já estão cadastrados, quantas linhas ficam de fora e cada erro com o número da linha (por exemplo, "Linha 14: E-mail inválido."). Quem já tem cadastro aparece com o nome que está no cadastro: confira se é a pessoa certa. Se a linha só tem a matrícula, o nome da planilha precisa ser o do cadastro: o nome inteiro, ou o primeiro nome e mais um ("Ana Souza" para Ana Paula de Souza). Nome de outra pessoa, ou uma palavra só ("Silva"), fica com erro: matrícula digitada errado não põe outro aluno na turma. As linhas com erro não entram: corrija a planilha e importe de novo, se quiser; quem já entrou aparece como já cadastrado. Com prova em andamento na turma (aberta e dentro do horário dela, ou até 4 horas depois do início quando a prova não tem cronômetro), a importação espera a prova terminar. Turma encerrada não recebe aluno novo: reabra a turma em **Turmas** antes.
+4. **Pronto.** Enquanto grava, uma barra mostra o andamento (uma turma de 40 leva poucos segundos; 500 alunos, uns 15 segundos): não feche a janela. Os alunos novos nascem ativos, com senha temporária, e trocam a senha no primeiro acesso. **As senhas aparecem só nesta hora:** use **Imprimir senhas** (uma tira por aluno, para recortar e entregar) ou anote antes de sair. Se uma tira se perder, use **Redefinir senha** na lista de alunos. **Baixar lista** baixa quem foi criado ou matriculado, sem as senhas.
+
+A importação nunca muda o cadastro de quem já existe (nome, telefone e e-mail ficam como estão). Se o arquivo, as colunas, as opções ou o cadastro mudarem entre a conferência e a importação (por exemplo, alguém cadastrou um dos alunos ou reabriu uma turma), o IClass pede para conferir de novo. Voltar ao passo 1 e conferir de novo mantém as colunas que você escolheu.
+
+**Importar notas.** Para lançar de uma vez as notas de uma prova em papel ou de uma avaliação da turma (trabalho, seminário, prática), use **Importar notas** em **Resultados** (ou o link **Importar notas** dentro de **Lançar nota**).
+
+1. **Arquivo.** Escolha a avaliação e se a planilha usa notas de 0 a 10 (como 7,5) ou de 0 a 100. Para não digitar nomes, baixe a **lista da turma** (CSV ou Excel), preencha a coluna **Nota** e envie de volta; serve também outra planilha, desde que tenha a matrícula ou o e-mail de cada aluno. Deixe a nota em branco para quem faltou.
+2. **Colunas.** Confira qual coluna é a Nota, a Matrícula, o E-mail e o Nome.
+3. **Conferir.** O IClass mostra a nota que vai para cada aluno e cada erro com o número da linha (por exemplo, "A nota 11 passa de 10" ou "não está matriculado na turma"). Se o nome na planilha não for o do aluno daquela matrícula, a linha fica de fora: a nota nunca vai para outra pessoa.
+4. **Pronto.** As notas entram em revisão, como no lançamento manual: publique em **Publicar notas**. Se ligou **Publicar as notas para os alunos**, eles já veem.
+
+Quem já tem nota na avaliação fica como está (a conferência diz qual: a nota, a tentativa anulada que conta zero ou a entrega que ainda espera correção). Quem teve a tentativa anulada sem contar recebe a nota da planilha normalmente, como tentativa seguinte. Aluno que saiu da turma (Inativo, Transferido ou Evadido) não aparece na lista da turma e a linha dele fica de fora: se precisar, lance a nota dele pelo **Lançar nota**. Para lançar por cima (uma segunda chance, por exemplo), ligue **Lançar como nova tentativa para quem já tem nota**: vale a regra das tentativas da avaliação (Melhor nota, se você não mudou). A nota de uma prova aplicada no sistema não é trocada pela da planilha: o quadro mostra as duas, cada uma na sua coluna. Se a nota da prova no sistema não deve contar (cola, por exemplo), anule aquela entrega com **Desconsiderar** antes de importar.
 
 ## Diretório de alunos {#diretorio}
 

@@ -26,6 +26,7 @@ const { dict, either, int, list, oneOf, shape, str } = require('./inputSchema.js
 const { registerStudentDataHandler } = require('./studentDataHandlers.js');
 const { displayName, normalizeEmail, studentInClass } = require('./students.js');
 const { compareText } = require('./textSearch.js');
+const classGroups = require('./classGroups.js');
 
 const APPLICATION_PURPOSES = Object.freeze(['regular', 'segunda_chamada', 'recuperacao']);
 const PURPOSE_LABELS = Object.freeze({
@@ -282,6 +283,8 @@ const emailField = (label = 'aluno', options = {}) => str({ max: 254, pattern: S
 
 const AUDIENCE_INPUT_FIELDS = Object.freeze({
     finalidade: oneOf(APPLICATION_PURPOSES, { nullable: true, label: 'finalidade' }),
+    // "Para quem: um grupo" (P5-S5, contrato C2 do P5): o id de um grupo ativo da turma.
+    groupId: str({ max: 100, nullable: true, label: 'grupo' }),
     participants: list(emailField(), { max: MAX_PARTICIPANTS, nullable: true, label: 'alunos' }),
     studentOverrides: dict(OVERRIDE_INPUT, { maxKeys: MAX_PARTICIPANTS, keyMax: 254, nullable: true, label: 'exceções por aluno' }),
 });
@@ -304,8 +307,9 @@ function parseDeadline(raw) {
 
 // Confere e normaliza o "Para quem" e as exceções que o professor mandou (preparar a
 // aplicação ou a rota de participantes). input: { finalidade?, participants?,
-// studentOverrides? } (ausente = mantém o que a aplicação tem; na preparação, o padrão).
-// Devolve { ok: true, value: { finalidade, participants, studentOverrides } } ou
+// studentOverrides?, groupId? } (ausente = mantém o que a aplicação tem; na preparação, o
+// padrão).
+// Devolve { ok: true, value: { finalidade, participants, studentOverrides, groupId } } ou
 // { ok: false, error, field }. Regras:
 // - participants: null (turma inteira) ou lista de 1 a 500 e-mails de alunos ativos da
 //   turma; com a aplicação em andamento, só dá para acrescentar;
@@ -350,6 +354,37 @@ function parseApplicationAudience(memory, input = {}, {
             if (source.participants.some(item => typeof item !== 'string')) return fail('A lista de alunos está em formato inválido.', 'participants');
             participants = [...new Set(source.participants.map(normalizeEmail).filter(Boolean))];
         }
+    }
+    // "Para quem: um grupo" (P5-S5, contrato C2 do P5, D18): a lista é a dos membros do
+    // grupo que estão na turma agora (groupMemberEmails), congelada na aplicação; groupId
+    // fica só como rótulo. Mudar o grupo depois não muda quem pode fazer. Os membros só são
+    // lidos quando o grupo é escolhido: na preparação ou quando a rota de participantes
+    // recebe um grupo diferente do da aplicação. Com o mesmo grupo da aplicação (o modal
+    // "Alunos desta aplicação" salvando uma exceção, por exemplo), vale a lista congelada,
+    // ou a que veio no pedido (o professor acrescenta quem entrou no grupo depois, como em
+    // "Escolher alunos"), e o rótulo fica, mesmo com o grupo já arquivado. Uma lista própria
+    // (participants sem groupId) ou a turma inteira tiram o rótulo. Só a finalidade regular
+    // é por grupo: a segunda chamada vem de quem não fez e a recuperação de quem o professor
+    // marca.
+    let groupId = application && typeof application.groupId === 'string' && application.groupId ? application.groupId : null;
+    if (source.groupId !== undefined && source.groupId !== null && source.groupId !== '') {
+        if (typeof source.groupId !== 'string') return fail('Grupo inválido.', 'groupId');
+        if (finalidade === 'segunda_chamada') return fail('A segunda chamada não é feita por grupo: ela já vem com quem não fez a prova, e você desmarca ou marca quem precisar. Para aplicar só a um grupo, escolha "Um grupo" em Para quem.', 'groupId');
+        if (finalidade === 'recuperacao') return fail('A recuperação não é feita por grupo: marque os alunos que fazem a recuperação. Para aplicar só a um grupo, escolha "Um grupo" em Para quem.', 'groupId');
+        const requestedGroup = source.groupId.trim();
+        if (application && groupId && requestedGroup === groupId) {
+            // O mesmo grupo: a lista não é refeita pelos membros de agora.
+            if (participants === null) participants = previousList;
+        } else {
+            const group = classGroups.activeGroupInClass(memory, cls, requestedGroup);
+            if (!group) return fail('Grupo não encontrado nesta turma (ele pode ter sido arquivado).', 'groupId');
+            const members = classGroups.groupMemberEmails(memory, group, { cls });
+            if (!members.length) return fail('Este grupo não tem alunos ativos na turma.', 'groupId');
+            participants = members;
+            groupId = String(group.id);
+        }
+    } else if (source.groupId === null || source.groupId === '' || source.participants !== undefined) {
+        groupId = null;
     }
     // Segunda chamada sem lista: a lista é a de quem ainda não fez a prova.
     if (finalidade === 'segunda_chamada' && participants === null) {
@@ -429,7 +464,8 @@ function parseApplicationAudience(memory, input = {}, {
         // Exceção de quem saiu da lista não vale mais.
         studentOverrides = Object.fromEntries(Object.entries(studentOverrides).filter(([email]) => participants.includes(normalizeEmail(email))));
     }
-    return { ok: true, value: { finalidade, participants, studentOverrides } };
+    if (participants === null || finalidade !== 'regular') groupId = null;
+    return { ok: true, value: { finalidade, participants, studentOverrides, groupId } };
 }
 
 // O que mudou nas exceções (para a auditoria, um registro por aluno): [{ email, antes, depois }].

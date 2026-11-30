@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { UserPlus, Download, X } from 'lucide-react'
+import { UserPlus, Download, FileSpreadsheet, X } from 'lucide-react'
 import { DataTable } from '../../components/ui/Table'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -16,6 +16,7 @@ import { displayEmail, isPlaceholderEmail } from '../../lib/studentProfile'
 import { ANONYMIZED_STATUS, sameStatus } from './studentDeletion'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission } from '../../lib/adminPermissions'
+import StudentImportWizard from './StudentImportWizard'
 
 const STATUS_TONE = { Ativo: 'success', Inativo: 'neutral', Bloqueado: 'danger', 'Concluído': 'success', Transferido: 'warning', Evadido: 'warning', [ANONYMIZED_STATUS]: 'neutral' }
 // Situações que se aplicam pelo lote "Alterar situação" (Anonimizado não: só em Cadastros
@@ -147,6 +148,9 @@ export default function AlunosGlobalPage() {
   // consulta (Coordenação, Professor auxiliar) vê a lista e a ficha, sem essas ações.
   const auth = useAuth()?.auth || {}
   const canEditStudent = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_EDIT)
+  // Importar planilha (C20 / P4-S6): students.import; o assistente pede o curso e a turma.
+  const canImport = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_IMPORT)
+  const [importOpen, setImportOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState([])
   const [bulkOpen, setBulkOpen] = useState(null) // 'turma' | 'situacao'
   const [bulkValue, setBulkValue] = useState('')
@@ -254,6 +258,7 @@ export default function AlunosGlobalPage() {
     <div className="max-w-6xl mx-auto space-y-6">
       <PageHeader title="Alunos" subtitle="Todos os alunos da instituição — matricule em qualquer curso ou escola">
         <Button variant="secondary" icon={Download} onClick={exportCsv}>Exportar</Button>
+        {canImport && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importar planilha</Button>}
         {canEditStudent && <Button icon={UserPlus} onClick={() => nav('/diretorio/novo')}>Novo aluno</Button>}
       </PageHeader>
 
@@ -352,6 +357,9 @@ export default function AlunosGlobalPage() {
         )}
         {bulkMsg && !bulkMsg.ok && <p className="mt-3 text-sm text-danger">{bulkMsg.text}</p>}
       </Modal>
+
+      <StudentImportWizard open={importOpen} onClose={() => setImportOpen(false)} onImported={() => refetch()}
+        courseId={curso} studentClass={curso ? turma : ''} classes={classes || []} courses={courses || []} lockDestination={false} />
     </div>
   )
 }

@@ -453,3 +453,150 @@ describe('[UC-PROVA-007] Como montar na preparação', () => {
     expect(within(group).getByLabelText('Dificuldade').className).toContain('min-h-[44px]')
   })
 })
+
+// "Para quem: um grupo" (fase 3, C19 / P5-S5, D18): a lista é a do grupo ao preparar.
+describe('[UC-PROVA-006] [UC-GRUPO-003] Para quem: um grupo', () => {
+  const WITH_GROUPS = {
+    ...CANDIDATES,
+    grupos: [
+      { id: 'grp_a', nome: 'Laboratório A', conjunto: 'Laboratório', tipo: 'laboratorio', membros: ['alice@x.local', 'bruno@x.local'], quantidade: 2 },
+      { id: 'grp_b', nome: 'Laboratório B', conjunto: 'Laboratório', tipo: 'laboratorio', membros: ['carla@x.local'], quantidade: 1 },
+    ],
+  }
+
+  it('turma sem grupos não oferece "Um grupo"', () => {
+    render(<Harness />)
+    expect(screen.queryByRole('radio', { name: 'Um grupo' })).not.toBeInTheDocument()
+  })
+
+  it('escolher o grupo marca os membros e manda o grupo junto; sem grupo não deixa preparar', () => {
+    let latest = null
+    render(<Harness candidates={WITH_GROUPS} onValue={(next) => { latest = next }} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Um grupo' }))
+    expect(screen.getByText('Só os alunos do grupo escolhido, como ele está agora. Quem entrar no grupo depois não entra nesta aplicação.')).toBeInTheDocument()
+    expect(audienceProblem(latest)).toBe('Escolha o grupo desta aplicação.')
+    fireEvent.change(screen.getByLabelText('Grupo'), { target: { value: 'grp_a' } })
+    expect(screen.getByRole('option', { name: 'Laboratório · Laboratório A (2 alunos)' })).toBeInTheDocument()
+    expect(screen.getByTestId('audience-group')).toHaveTextContent('Alice Souza, Bruno Lima')
+    expect(audienceProblem(latest)).toBeNull()
+    expect(payload()).toEqual({ finalidade: 'regular', participants: ['alice@x.local', 'bruno@x.local'], groupId: 'grp_a' })
+    // Sem a lista de marcar: quem faz é o grupo.
+    expect(screen.queryByTestId('audience-list')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Grupo'), { target: { value: 'grp_b' } })
+    expect(payload()).toEqual({ finalidade: 'regular', participants: ['carla@x.local'], groupId: 'grp_b' })
+    // Voltar para a turma inteira tira o grupo do pedido.
+    fireEvent.click(screen.getByRole('radio', { name: 'Turma inteira' }))
+    expect(payload()).toEqual({ finalidade: 'regular', participants: null })
+  })
+
+  it('aplicação preparada para um grupo abre como "Um grupo"; com o grupo arquivado, continua "Um grupo" com a lista congelada', async () => {
+    mocks.get.mockResolvedValueOnce({
+      ...WITH_GROUPS,
+      application: { id: 'app_g', status: 'prepared', timerMode: 'per_attempt', finalidade: 'regular', participants: ['carla@x.local'], groupId: 'grp_b', grupo: { id: 'grp_b', nome: 'Laboratório B', conjunto: 'Laboratório', arquivado: false } },
+    })
+    mocks.post.mockResolvedValue({ success: true, application: { id: 'app_g' } })
+    const toast = { success: vi.fn(), error: vi.fn() }
+    render(<ApplicationAudienceModal open application={{ id: 'app_g', status: 'prepared' }} onClose={vi.fn()} toast={toast} />)
+    expect(await screen.findByRole('radio', { name: 'Um grupo' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByLabelText('Grupo')).toHaveValue('grp_b')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled())
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({ finalidade: 'regular', participants: ['carla@x.local'], groupId: 'grp_b' })
+    cleanup()
+
+    mocks.get.mockResolvedValueOnce({
+      ...CANDIDATES,
+      grupos: [],
+      application: { id: 'app_h', status: 'prepared', timerMode: 'per_attempt', finalidade: 'regular', participants: ['carla@x.local'], groupId: 'grp_velho', grupo: { id: 'grp_velho', nome: 'Antigo', conjunto: '', arquivado: true } },
+    })
+    render(<ApplicationAudienceModal open application={{ id: 'app_h', status: 'prepared' }} onClose={vi.fn()} toast={toast} />)
+    // Rodada de ajuste 2 do C19: o rótulo do grupo arquivado fica (antes virava "Escolher
+    // alunos" e o salvar tirava o grupo da aplicação).
+    expect(await screen.findByRole('radio', { name: 'Um grupo' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByLabelText('Grupo')).toHaveValue('grp_velho')
+    expect(screen.getByRole('option', { name: 'Antigo (arquivado)' })).toBeInTheDocument()
+    expect(screen.getByText('Este grupo foi arquivado; a lista desta aplicação continua a mesma.')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Carla Dias' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Alice Souza' })).not.toBeChecked()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2))
+    expect(mocks.post.mock.calls[1][1]).toMatchObject({ finalidade: 'regular', participants: ['carla@x.local'], groupId: 'grp_velho' })
+  })
+
+  // Rodada de ajuste 2 do C19 (D18, lista congelada): o modal de uma aplicação de grupo
+  // mostra a lista da preparação, não a do grupo de agora. Antes ele mandava groupId e o
+  // servidor trocava a lista pelos membros atuais ao salvar uma exceção; e não havia como
+  // acrescentar quem entrou no grupo depois (a lista de marcar ficava escondida).
+  it('modal de aplicação de grupo: lista congelada com quem saiu, "Acrescentar à lista" para quem entrou e exceção sem mudar a lista', async () => {
+    const changed = {
+      ...CANDIDATES,
+      grupos: [{ id: 'grp_a', nome: 'Laboratório A', conjunto: 'Laboratório', tipo: 'subturma', membros: ['alice@x.local', 'carla@x.local'], quantidade: 2 }],
+      application: { id: 'app_f', status: 'prepared', timerMode: 'per_attempt', finalidade: 'regular', participants: ['alice@x.local', 'bruno@x.local'], groupId: 'grp_a', grupo: { id: 'grp_a', nome: 'Laboratório A', conjunto: 'Laboratório', arquivado: false } },
+    }
+    mocks.get.mockResolvedValueOnce(changed)
+    mocks.post.mockResolvedValue({ success: true, application: { id: 'app_f' } })
+    const toast = { success: vi.fn(), error: vi.fn() }
+    render(<ApplicationAudienceModal open application={{ id: 'app_f', status: 'prepared' }} onClose={vi.fn()} toast={toast} />)
+    expect(await screen.findByRole('radio', { name: 'Um grupo' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('A lista é a do grupo quando a aplicação foi preparada. Mudar o grupo depois não muda esta lista: marque ou desmarque aqui quem precisar.')).toBeInTheDocument()
+    expect(screen.getByTestId('audience-list')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Alice Souza' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Bruno Lima' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Carla Dias' })).not.toBeChecked()
+    const frozen = screen.getByTestId('audience-group-frozen')
+    expect(frozen).toHaveTextContent('Entraram no grupo depois da preparação: Carla Dias.')
+    expect(frozen).toHaveTextContent('Saíram do grupo depois e continuam na lista: Bruno Lima. Desmarque quem não deve fazer.')
+
+    // Só uma exceção para a Alice: a lista vai como estava.
+    fireEvent.change(screen.getByLabelText('Aluno'), { target: { value: 'alice@x.local' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    expect(mocks.post.mock.calls[0][1]).toEqual({
+      finalidade: 'regular', participants: ['alice@x.local', 'bruno@x.local'], groupId: 'grp_a',
+      studentOverrides: { 'alice@x.local': { extraAttempts: 1, prazoAte: null, motivo: '' } },
+    })
+    cleanup()
+
+    // Acrescentar quem entrou no grupo depois.
+    mocks.get.mockResolvedValueOnce(changed)
+    render(<ApplicationAudienceModal open application={{ id: 'app_f', status: 'prepared' }} onClose={vi.fn()} toast={toast} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Acrescentar à lista' }))
+    expect(screen.getByRole('checkbox', { name: 'Carla Dias' })).toBeChecked()
+    expect(screen.queryByText(/Entraram no grupo depois/)).not.toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2))
+    expect(mocks.post.mock.calls[1][1]).toEqual({ finalidade: 'regular', participants: ['alice@x.local', 'bruno@x.local', 'carla@x.local'], groupId: 'grp_a' })
+    cleanup()
+
+    // Prova em andamento: quem está na lista não sai; a frase não pede para desmarcar.
+    mocks.get.mockResolvedValueOnce({ ...changed, application: { ...changed.application, status: 'running' } })
+    render(<ApplicationAudienceModal open application={{ id: 'app_f', status: 'running' }} onClose={vi.fn()} toast={toast} />)
+    expect(await screen.findByRole('checkbox', { name: 'Bruno Lima' })).toBeDisabled()
+    expect(screen.getByTestId('audience-group-frozen')).toHaveTextContent('Saíram do grupo depois e continuam na lista: Bruno Lima.')
+    expect(screen.getByTestId('audience-group-frozen')).not.toHaveTextContent('Desmarque')
+  })
+
+  it('no modal, trocar de grupo pega os membros de agora e voltar ao grupo da aplicação devolve a lista congelada', async () => {
+    mocks.get.mockResolvedValueOnce({
+      ...CANDIDATES,
+      grupos: [
+        { id: 'grp_a', nome: 'Laboratório A', conjunto: 'Laboratório', tipo: 'subturma', membros: ['alice@x.local', 'carla@x.local'], quantidade: 2 },
+        { id: 'grp_b', nome: 'Laboratório B', conjunto: 'Laboratório', tipo: 'subturma', membros: ['bruno@x.local'], quantidade: 1 },
+      ],
+      application: { id: 'app_k', status: 'prepared', timerMode: 'per_attempt', finalidade: 'regular', participants: ['alice@x.local', 'bruno@x.local'], groupId: 'grp_a', grupo: { id: 'grp_a', nome: 'Laboratório A', conjunto: 'Laboratório', arquivado: false } },
+    })
+    mocks.post.mockResolvedValue({ success: true, application: { id: 'app_k' } })
+    render(<ApplicationAudienceModal open application={{ id: 'app_k', status: 'prepared' }} onClose={vi.fn()} toast={{ success: vi.fn(), error: vi.fn() }} />)
+    await screen.findByRole('radio', { name: 'Um grupo' })
+    fireEvent.change(screen.getByLabelText('Grupo'), { target: { value: 'grp_b' } })
+    expect(screen.queryByTestId('audience-list')).not.toBeInTheDocument()
+    expect(screen.getByTestId('audience-group')).toHaveTextContent('Bruno Lima')
+    fireEvent.change(screen.getByLabelText('Grupo'), { target: { value: 'grp_a' } })
+    expect(screen.getByRole('checkbox', { name: 'Bruno Lima' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Carla Dias' })).not.toBeChecked()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled())
+    expect(mocks.post.mock.calls[0][1]).toEqual({ finalidade: 'regular', participants: ['alice@x.local', 'bruno@x.local'], groupId: 'grp_a' })
+  })
+})

@@ -116,6 +116,9 @@ const {
 const ANONYMIZED_EDIT_REFUSAL = 'Este cadastro foi anonimizado e não pode ser alterado.';
 const ANONYMIZED_STATUS_REFUSAL = 'A situação Anonimizado só é aplicada em Cadastros encerrados.';
 const { recordAudit, auditTimestamp, normalizeAuditEntry, auditEntryWithoutSecrets } = require('../utils/audit.js');
+// Grupos da turma (P5-S5): aviso e evento com destino 'grupo' e a chamada por grupo
+// (contrato "classGroups": grupos só por utils/classGroups.js).
+const groupRules = require('../utils/classGroups.js');
 const { generateTemporaryPassword, passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const { passwordChangeRuleActive, requirePasswordChange, studentHasExamInProgress, studentHasOpenAttempt } = require('../utils/passwordChange.js');
 const { sessionEventsSummary, sharedIpSummary } = require('../utils/examSessionIntegrity.js');
@@ -258,8 +261,10 @@ const { createAdminDiaryRouter } = require('./adminDiary.js');
 // Certificado no servidor (B16 / P4-S11): rotas novas e o emissor das rotas antigas.
 const certificateRoutes = require('./adminCertificates.js');
 const { certificateRecordWithoutInternalText } = require('../utils/certificates.js');
+const { createAdminStudentImportRouter } = require('./adminStudentImport.js');
+const { createAdminGradeImportRouter } = require('./adminGradeImport.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
-const { body, bool, either, int, list, num, shape, str } = require('../utils/inputSchema.js');
+const { body, bool, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
@@ -1308,6 +1313,70 @@ router.get('/api/admin/submissions/manual-context', (req, res) => {
     });
 });
 
+// Avaliação de um lançamento de nota na turma, conferida igual no lançamento manual
+// (submissions/create) e na importação de notas por planilha (routes/adminGradeImport.js,
+// C21): a avaliação manual 'man_*' ativa da turma (B6) ou uma prova com questões que faz
+// parte do curso da turma (quando o curso tem provas na estrutura). questions: as questões
+// já carregadas (loadManualExamQuestions). Devolve { manualItem } (null para prova) ou
+// { error } (400). place: onde a turma está, na frase do erro.
+function launchExamForClass(cls, examKey, questions, { place = 'na turma do aluno' } = {}) {
+    if (isManualItemId(examKey)) {
+        const manualItem = manualItemOfClass(cls, examKey);
+        if (!manualItem) return { error: `Avaliação manual não encontrada ${place}.` };
+        if (manualItem.arquivadoEm) return { error: 'Esta avaliação manual está arquivada. Reative-a no plano de avaliação para lançar nota.' };
+        return { manualItem };
+    }
+    if (!Array.isArray(questions) || questions.length === 0) return { error: 'Avaliação não encontrada ou sem questões cadastradas.' };
+    if (cls) {
+        const course = getCourseForClass(cls);
+        const structure = effectiveStructure(course?.id || cls.courseId, cls.name)?.structure || course?.structure || [];
+        const courseHasExams = structure.some(mod => (mod.units || mod.items || []).some(unit => unit.avaliacaoKey));
+        if (courseHasExams && !isCourseExamKey(cls, examKey)) {
+            return { error: `Esta prova não faz parte do curso da turma${place === 'na turma do aluno' ? ' do aluno' : ''}.` };
+        }
+    }
+    return { manualItem: null };
+}
+
+// Entregas que o aluno já tem nesta avaliação, no curso (o grupo das tentativas do
+// lançamento manual: registro antigo sem curso entra junto).
+function previousLaunchAttempts(submissions, studentEmail, examKey, courseId) {
+    const email = String(studentEmail || '').trim().toLowerCase();
+    return (Array.isArray(submissions) ? submissions : []).filter(item =>
+        item.student?.email?.toLowerCase() === email &&
+        item.examKey === examKey &&
+        (!item.student?.courseId || !courseId || String(item.student.courseId) === String(courseId))
+    );
+}
+
+// Registro de uma nota lançada pelo professor (lançamento manual e importação de notas):
+// tentativa seguinte do grupo, a regra de cálculo que o grupo já tem (Melhor nota por
+// padrão), considerada e ainda não publicada. extra: campos do cartão-resposta e da
+// importação.
+function newLaunchedSubmission({ previousAttempts = [], student, examKey, score, correctCount = null, totalCount = null, gradedAnswers = [], extra = {}, type, entryMode, launchedBy }) {
+    const previousPolicy = [...previousAttempts].reverse().find(item => item.aggregationPolicy)?.aggregationPolicy || 'highest';
+    return {
+        id: 'sub_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9),
+        student,
+        examKey,
+        score,
+        correctCount,
+        totalCount,
+        gradedAnswers,
+        ...extra,
+        type,
+        entryMode,
+        launchedBy,
+        // Maior número + 1 (contar as tentativas repetia o número depois de uma exclusão).
+        attemptNumber: Math.max(previousAttempts.length, ...previousAttempts.map(item => Number(item.attemptNumber) || 0)) + 1,
+        resultStatus: 'considered',
+        aggregationPolicy: previousPolicy,
+        selectedForResult: false,
+        gradePublished: false,
+        timestamp: new Date().toISOString()
+    };
+}
+
 // Criar/Lançar registro de submissão manualmente pelo administrador.
 // Modo rápido: nota de 0 a 10 (aceita vírgula) e/ou acertos e total; sem nota,
 // ela é calculada pelos acertos. Modo cartão-resposta: corrige as letras marcadas
@@ -1372,21 +1441,14 @@ router.post('/api/admin/submissions/create', (req, res) => {
         const cls = findClassByNameAndCourse(classes, studentClass, studentCourseId) || classes.find(c => c.name === studentClass);
         // Turma encerrada não recebe lançamento.
         if (!assertClassOpen(cls, { res })) return;
-        let manualItem = null;
-        if (isManualItem) {
-            manualItem = manualItemOfClass(cls, examKey);
-            if (!manualItem) return res.status(400).json({ error: 'Avaliação manual não encontrada na turma do aluno.' });
-            if (manualItem.arquivadoEm) return res.status(400).json({ error: 'Esta avaliação manual está arquivada. Reative-a no plano de avaliação para lançar nota.' });
+        // A mesma conferência da importação de notas (routes/adminGradeImport.js).
+        const launchExam = launchExamForClass(cls, examKey, questions);
+        if (launchExam.error) return res.status(400).json({ error: launchExam.error });
+        const manualItem = launchExam.manualItem;
+        if (manualItem) {
             const hasAnswers = answers && typeof answers === 'object' && !Array.isArray(answers) && Object.values(answers).some(letter => !isEmptyInput(letter));
             if (hasAnswers || body.mode === 'card' || !isEmptyInput(body.correctCount) || !isEmptyInput(body.totalCount)) {
                 return res.status(400).json({ error: 'Avaliação manual recebe só a nota.' });
-            }
-        } else if (cls) {
-            const course = getCourseForClass(cls);
-            const structure = effectiveStructure(course?.id || cls.courseId, cls.name)?.structure || course?.structure || [];
-            const courseHasExams = structure.some(mod => (mod.units || mod.items || []).some(unit => unit.avaliacaoKey));
-            if (courseHasExams && !isCourseExamKey(cls, examKey)) {
-                return res.status(400).json({ error: 'Esta prova não faz parte do curso da turma do aluno.' });
             }
         }
         const { availableQuestions, defaultTotal: totalCount } = manualExamTotals(cls, examKey, questions);
@@ -1531,40 +1593,28 @@ router.post('/api/admin/submissions/create', (req, res) => {
         };
 
         const submissions = readJSON(DB_SUBMISSIONS_FILE);
-        const previousAttempts = submissions.filter(item =>
-            item.student?.email?.toLowerCase() === studentEmail &&
-            item.examKey === examKey &&
-            (!item.student?.courseId || !studentCourseId || String(item.student.courseId) === String(studentCourseId))
-        );
-        const previousPolicy = [...previousAttempts].reverse().find(item => item.aggregationPolicy)?.aggregationPolicy || 'highest';
-
-        const submissionObj = {
-            id: 'sub_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9),
+        const submissionObj = newLaunchedSubmission({
+            previousAttempts: previousLaunchAttempts(submissions, studentEmail, examKey, studentCourseId),
             student: normalizedStudent,
             examKey,
             score: finalScore,
             correctCount: finalCorrectCount,
             totalCount: finalTotalCount,
             gradedAnswers,
-            ...(printedDetails ? {
-                pointsEarned: printedDetails.pointsEarned,
-                pointsPossible: printedDetails.pointsPossible,
-                examSnapshot: printedDetails.examSnapshot,
-                answersOnPaper: true,
-                ...(printedDetails.pendingCount > 0 ? { correcao: newCorrection() } : {}),
-            } : {}),
+            extra: {
+                ...(printedDetails ? {
+                    pointsEarned: printedDetails.pointsEarned,
+                    pointsPossible: printedDetails.pointsPossible,
+                    examSnapshot: printedDetails.examSnapshot,
+                    answersOnPaper: true,
+                    ...(printedDetails.pendingCount > 0 ? { correcao: newCorrection() } : {}),
+                } : {}),
+                ...(ignoredQuestionNumbers.length ? { ignoredQuestionNumbers } : {}),
+            },
             type: manualItem ? 'manual' : type,
             entryMode,
             launchedBy: matchedAdmin?.email || 'admin',
-            ...(ignoredQuestionNumbers.length ? { ignoredQuestionNumbers } : {}),
-            // Maior número + 1 (contar as tentativas repetia o número depois de uma exclusão).
-            attemptNumber: Math.max(previousAttempts.length, ...previousAttempts.map(item => Number(item.attemptNumber) || 0)) + 1,
-            resultStatus: 'considered',
-            aggregationPolicy: previousPolicy,
-            selectedForResult: false,
-            gradePublished: false,
-            timestamp: new Date().toISOString()
-        };
+        });
 
         submissions.push(submissionObj);
         const ignoredNote = ignoredQuestionNumbers.length
@@ -2575,6 +2625,24 @@ function _gradeAulasForRoster(gradeAulas, course) {
     }));
 }
 
+// Chamada por grupo (P5-S5, D18): groupId vazio é a turma inteira, como sempre. Com o id
+// de um grupo ativo da turma, a chamada mostra, grava e exporta só os membros dele (os que
+// ainda estão na turma, com o cadastro encerrado também, que a chamada mostra nas datas em
+// que ele tem registro). Devolve { members: Set | null, group } ou { status, error, code }.
+// Tipo e tamanho do groupId (inputSchema): um objeto ou uma lista (?groupId=a&groupId=b)
+// recebe 400 com o campo, em vez de virar texto e cair num 404 enganoso.
+const ATTENDANCE_GROUP_QUERY = query({ groupId: adminIdField('grupo') });
+const ATTENDANCE_GROUP_BODY = body({ groupId: adminIdField('grupo') });
+
+function _attendanceGroupFilter(groupId, courseId, className) {
+    const id = String(groupId || '').trim();
+    if (!id) return { members: null, group: null };
+    const cls = { courseId: String(courseId || ''), studentClass: String(className || '') };
+    const group = cls.courseId ? groupRules.activeGroupInClass(db.memory, cls, id) : null;
+    if (!group) return { status: 404, error: 'Grupo não encontrado nesta turma (ele pode ter sido arquivado).', code: 'group_not_found' };
+    return { group, members: new Set(groupRules.groupMemberEmails(db.memory, group, { cls, includeClosed: true })) };
+}
+
 // Roster da chamada: grade do dia + aulas já marcadas por aluno.
 // Dia não letivo e fora do período letivo da turma (FUN-15): naoLetivo ({ id, nome,
 // tipo, tipoRotulo, inicio, fim, escopo }) ou foraDoPeriodo vêm preenchidos, a grade da
@@ -2586,12 +2654,17 @@ function _gradeAulasForRoster(gradeAulas, course) {
 // tela de dia sem aula. Só a presença automática do login não conta (não é lançamento).
 router.get('/api/admin/attendance/roster', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        const checkedQuery = ATTENDANCE_GROUP_QUERY.check(req, res);
+        if (!checkedQuery) return;
         const className = String(req.query.studentClass || '').trim();
         const courseId = String(req.query.courseId || '').trim();
         const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : settingsUtil.today();
         if (!className) return res.status(400).json({ error: 'Turma é obrigatória.' });
         const cls = findClassByNameAndCourse(db.memory.classes || [], className, courseId)
             || (db.memory.classes || []).find(c => c.name === className);
+        const groupCourseId = courseId || (cls && cls.courseId) || '';
+        const groupFilter = _attendanceGroupFilter(checkedQuery.groupId, groupCourseId, className);
+        if (groupFilter.error) return res.status(groupFilter.status).json({ error: groupFilter.error, code: groupFilter.code });
         const course = (db.memory.courses || []).find(c => String(c.id) === courseId);
         const cfg = attendanceUtil.effectiveAttendanceConfig(cls);
         const mesmoAssim = ['1', 'true', 'sim'].includes(String(req.query.mesmoAssim || '').trim().toLowerCase());
@@ -2600,7 +2673,8 @@ router.get('/api/admin/attendance/roster', (req, res) => {
         const semAulaNoCalendario = !!(dia.naoLetivo || dia.foraDoPeriodo);
         const timezone = settingsUtil.getSettings().timezone;
         const sinceOf = _closedSinceResolver();
-        const alunosDaTurma = filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)), matchedAdmin)
+        const alunosDaTurma = filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)
+            && (!groupFilter.members || groupFilter.members.has(String(s.email || '').toLowerCase()))), matchedAdmin)
             .map(s => ({ s, recs: _rosterDayRecords((s.email || '').toLowerCase(), date, className, courseId) }));
         const chamadaNoDia = semAulaNoCalendario && alunosDaTurma.some(({ recs }) => recs.some(rec => rec && rec.origin !== 'login'));
         const comGrade = !semAulaNoCalendario || mesmoAssim || chamadaNoDia;
@@ -2666,6 +2740,10 @@ router.get('/api/admin/attendance/roster', (req, res) => {
             periodoLetivo: dia.periodo,
             mesmoAssim: semAulaNoCalendario && comGrade,
             chamadaNoDia,
+            // Grupo da chamada (null = turma inteira) e os grupos ativos da turma para o
+            // seletor "Toda a turma | grupo" (P5-S5).
+            grupo: groupFilter.group ? groupRules.groupLabel(db.memory, groupFilter.group.id) : null,
+            grupos: groupCourseId ? groupRules.groupOptionsForClass(db.memory, { courseId: groupCourseId, studentClass: className }).map(({ membros, ...group }) => group) : [],
             roster,
         });
     });
@@ -2684,6 +2762,7 @@ router.get('/api/admin/attendance/roster', (req, res) => {
 // regrava o aluno sem mudar nada não apagar a origem da situação.
 router.post('/api/admin/attendance/bulk', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ATTENDANCE_GROUP_BODY.check(req, res)) return;
         const className = String(req.body.studentClass || '').trim();
         const courseId = String(req.body.courseId || '').trim();
         const date = isValidIsoDate(req.body.date) ? req.body.date : null;
@@ -2694,6 +2773,10 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
         if (!className || !courseId || !date || !entries) return res.status(400).json({ error: 'Curso, turma, data e lançamentos são obrigatórios.' });
         // Turma encerrada não recebe chamada.
         if (!assertClassOpen(findClassByNameAndCourse(db.memory.classes || [], className, courseId), { res })) return;
+        // Chamada de um grupo (P5-S5): só os membros são gravados; quem não é do grupo
+        // fica como estava (conta em skipped).
+        const groupFilter = _attendanceGroupFilter(req.body.groupId, courseId, className);
+        if (groupFilter.error) return res.status(groupFilter.status).json({ error: groupFilter.error, code: groupFilter.code });
         if (!Array.isArray(db.memory.attendance)) db.memory.attendance = [];
         const now = Date.now();
         const markedBy = (matchedAdmin && matchedAdmin.email) || 'admin';
@@ -2704,11 +2787,13 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
         const studentsByEmail = new Map();
         (db.memory.students || []).forEach(s => { if (s && s.email) studentsByEmail.set(String(s.email).toLowerCase(), s); });
         const pending = new Map();
+        const outsideGroup = new Set();
         entries.forEach(entry => {
             const email = String(entry && entry.email || '').trim().toLowerCase();
             if (!email) return;
             const student = studentsByEmail.get(email);
             if (!student || !_studentInClass(student, className, courseId)) return;
+            if (groupFilter.members && !groupFilter.members.has(email)) { outsideGroup.add(email); return; }
             pending.delete(email);
             pending.set(email, { entry, student });
         });
@@ -2730,7 +2815,7 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
 
         const added = [];
         let saved = 0;
-        let skipped = 0;
+        let skipped = outsideGroup.size;
         pending.forEach(({ entry, student }, email) => {
             // Cadastro encerrado que a chamada desta data não mostra (página aberta antes
             // do desligamento) não ganha registro novo. Sem registro na data, também não
@@ -2754,6 +2839,9 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
                 observacao,
                 markedBy,
                 timestamp: now,
+                // Chamada de um grupo (P5-S5): marca o registro, para o "Precisa de você" só
+                // dar a chamada do dia como concluída quando a turma toda foi coberta.
+                ...(groupFilter.group ? { grupoId: String(groupFilter.group.id) } : {}),
                 ...attendanceUtil.attendanceCarryOver(previous, { concluida, now }),
             };
             const prev = attendanceUtil.effectiveDayRecord(previous);
@@ -2771,7 +2859,7 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
         });
         db.memory.attendance = kept.concat(added);
         db.save();
-        res.json({ success: true, saved, skipped, concluida });
+        res.json({ success: true, saved, skipped, concluida, ...(groupFilter.group ? { groupId: groupFilter.group.id, foraDoGrupo: outsideGroup.size } : {}) });
     });
 });
 
@@ -2786,6 +2874,8 @@ const ATT_ORIGIN_LABEL = { chamada: 'Chamada', manual: 'Manual', login: 'Automá
 // ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas.
 router.get('/api/admin/attendance/export', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        const checkedQuery = ATTENDANCE_GROUP_QUERY.check(req, res);
+        if (!checkedQuery) return;
         const className = String(req.query.studentClass || '').trim();
         if (!className) return res.status(400).json({ error: 'Turma é obrigatória.' });
         const from = isValidIsoDate(req.query.from) ? req.query.from : null;
@@ -2800,7 +2890,15 @@ router.get('/api/admin/attendance/export', (req, res) => {
         } else if (sameName.length === 1) {
             courseId = String(sameName[0].courseId || '');
         }
-        const emailsInScope = new Set(filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)), matchedAdmin).map(s => (s.email || '').toLowerCase()));
+        // Exportar a chamada de um grupo (P5-S5): só as linhas dos membros. O grupo é da
+        // turma do curso informado (ou da única turma com esse nome, resolvida acima).
+        let groupFilter = { members: null, group: null };
+        if (String(checkedQuery.groupId || '').trim()) {
+            groupFilter = _attendanceGroupFilter(checkedQuery.groupId, courseId, className);
+            if (groupFilter.error) return res.status(groupFilter.status).json({ error: groupFilter.error, code: groupFilter.code });
+        }
+        const emailsInScope = new Set(filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)), matchedAdmin).map(s => (s.email || '').toLowerCase())
+            .filter(email => !groupFilter.members || groupFilter.members.has(email)));
         const nameByEmail = {};
         (db.memory.students || []).forEach(s => { if (s.email) nameByEmail[s.email.toLowerCase()] = (s.nomeSocial && s.nomeSocial.trim()) || s.name || ''; });
         // Nome de disciplina por curso.
@@ -2839,7 +2937,8 @@ router.get('/api/admin/attendance/export', (req, res) => {
         });
         const csv = buildCsv(lines);
         res.set('Content-Type', 'text/csv; charset=utf-8');
-        res.set('Content-Disposition', `attachment; filename="presenca_${className.replace(/[^a-z0-9]/gi, '_')}.csv"`);
+        const groupSuffix = groupFilter.group ? `_${String(groupFilter.group.nome || 'grupo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '_')}` : '';
+        res.set('Content-Disposition', `attachment; filename="presenca_${className.replace(/[^a-z0-9]/gi, '_')}${groupSuffix}.csv"`);
         res.send(csv);
     });
 });
@@ -2847,7 +2946,44 @@ router.get('/api/admin/attendance/export', (req, res) => {
 
 
 // ===================== AVISOS / COMUNICADOS =====================
-const ANN_TARGETS = ['todos', 'curso', 'turma', 'aluno'];
+// 'grupo' (P5-S5, D18): targetValue é o id de um grupo ativo da turma (courseId e
+// studentClass obrigatórios); o aviso chega só aos membros atuais do grupo e deixa de
+// valer quando ele é arquivado.
+const ANN_TARGETS = ['todos', 'curso', 'turma', 'aluno', 'grupo'];
+// Destino de aviso e de evento do calendário (inputSchema): texto, com o tamanho do maior
+// valor que cabe (e-mail do aluno, 254; id do grupo, nome da turma). Antes o destino ia
+// por String(): um objeto virava '[object Object]' e uma lista de um item passava como o id.
+const announcementTargetFields = () => ({
+    target: adminTextField(20, 'destino'),
+    targetValue: adminTextField(254, 'destino'),
+    courseId: adminIdField('curso'),
+    studentClass: adminTextField(200, 'turma'),
+});
+const ANNOUNCEMENT_TARGET_SCHEMA = body(announcementTargetFields());
+
+// Confere o destino 'grupo' de um aviso ou evento: o grupo precisa ser da turma
+// informada e estar ativo; na edição, o mesmo grupo de antes passa mesmo arquivado (o
+// professor corrige o texto de um aviso antigo). Devolve { groupId } ou { error }.
+function _groupTarget(matchedAdmin, { groupId, courseId, studentClass, keepGroupId = null }) {
+    const id = String(groupId || '').trim();
+    const course = String(courseId || '').trim();
+    const className = String(studentClass || '').trim();
+    if (!id) return { status: 400, error: 'Escolha o grupo.' };
+    if (!course || !className) return { status: 400, error: 'Escolha a turma do grupo.' };
+    if (!adminCanAccessClass(matchedAdmin, className, course)) return { status: 403, error: 'Turma fora do seu escopo.' };
+    const cls = { courseId: course, studentClass: className };
+    const group = groupRules.activeGroupInClass(db.memory, cls, id);
+    if (group) return { groupId: String(group.id) };
+    const kept = keepGroupId && id === String(keepGroupId) ? groupRules.findGroup(db.memory, id) : null;
+    if (kept && String(kept.courseId || '') === course && String(kept.studentClass || '') === className) return { groupId: id };
+    return { status: 400, error: 'Grupo não encontrado nesta turma (ele pode ter sido arquivado).' };
+}
+
+// Aviso ou evento como o painel lê: com o grupo do destino (nome, conjunto, arquivado).
+function _withGroupLabel(item) {
+    if (!item || item.target !== 'grupo') return item;
+    return { ...item, grupo: groupRules.groupLabel(db.memory, item.targetValue) };
+}
 
 function _annProfessorScope(matchedAdmin) {
     const assignments = (matchedAdmin.assignedClasses || []).filter(item => item && typeof item === 'object');
@@ -2864,6 +3000,7 @@ function _annInScope(a, matchedAdmin) {
         const student = (db.memory.students || []).find(item => String(item.email || '').toLowerCase() === String(a.targetValue || '').toLowerCase());
         return !!student && adminCanAccessStudent(matchedAdmin, student);
     }
+    if (a.target === 'grupo') return !!a.studentClass && adminCanAccessClass(matchedAdmin, a.studentClass, a.courseId);
     return false;
 }
 
@@ -2887,6 +3024,7 @@ router.get('/api/admin/announcements', (req, res) => {
                 if (a.target === 'todos') return true;
                 if (a.target === 'curso') return String(a.courseId || a.targetValue) === courseId;
                 if (a.target === 'turma') return String(a.courseId || '') === courseId && String(a.targetValue || '') === studentClass;
+                if (a.target === 'grupo') return String(a.courseId || '') === courseId && String(a.studentClass || '') === studentClass;
                 if (a.target === 'aluno') {
                     if (a.courseId || a.studentClass) return String(a.courseId || '') === courseId && String(a.studentClass || '') === studentClass;
                     const student = (db.memory.students || []).find(item => String(item.email || '').toLowerCase() === String(a.targetValue || '').toLowerCase());
@@ -2896,12 +3034,13 @@ router.get('/api/admin/announcements', (req, res) => {
             });
         }
         list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
-        res.json(list.map(a => ({ ...a, readCount: (a.readBy || []).length, canEdit: _annCanChange(a, matchedAdmin) })));
+        res.json(list.map(a => ({ ..._withGroupLabel(a), readCount: (a.readBy || []).length, canEdit: _annCanChange(a, matchedAdmin) })));
     });
 });
 
 router.post('/api/admin/announcements', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const { title, message, target, targetValue, courseId, studentClass, priority, pinned, expiresAt } = req.body || {};
         if (!title || !message) return res.status(400).json({ error: 'Título e mensagem são obrigatórios.' });
         const tgt = ANN_TARGETS.includes(target) ? target : 'turma';
@@ -2918,6 +3057,10 @@ router.post('/api/admin/announcements', (req, res) => {
             if (!student) return res.status(400).json({ error: 'Nenhum aluno cadastrado com esse e-mail.' });
             if (!studentClass || !studentBelongsToClass(student, studentClass, courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
         }
+        if (tgt === 'grupo') {
+            const checked = _groupTarget(matchedAdmin, { groupId: targetValue, courseId, studentClass });
+            if (checked.error) return res.status(checked.status).json({ error: checked.error, field: 'targetValue' });
+        }
         if (!Array.isArray(db.memory.announcements)) db.memory.announcements = [];
         const ann = {
             id: 'ann_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -2926,7 +3069,7 @@ router.post('/api/admin/announcements', (req, res) => {
             target: tgt,
             targetValue: tgt === 'todos' ? '' : String(targetValue || '').trim(),
             courseId: tgt === 'todos' ? null : String(courseId || (tgt === 'curso' ? targetValue : '')).trim(),
-            studentClass: tgt === 'turma' ? String(targetValue || '').trim() : tgt === 'aluno' ? String(studentClass || '').trim() : '',
+            studentClass: tgt === 'turma' ? String(targetValue || '').trim() : (tgt === 'aluno' || tgt === 'grupo') ? String(studentClass || '').trim() : '',
             priority: priority === 'alta' ? 'alta' : 'normal',
             pinned: !!pinned,
             expiresAt: (expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) ? expiresAt : null,
@@ -2937,12 +3080,13 @@ router.post('/api/admin/announcements', (req, res) => {
         };
         db.memory.announcements.push(ann);
         db.save();
-        res.json({ success: true, announcement: ann });
+        res.json({ success: true, announcement: _withGroupLabel(ann) });
     });
 });
 
 router.post('/api/admin/announcements/update', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const { id, title, message, target, targetValue, courseId, studentClass, priority, pinned, expiresAt } = req.body || {};
         const ann = (db.memory.announcements || []).find(a => a.id === id);
         if (!ann) return res.status(404).json({ error: 'Aviso não encontrado.' });
@@ -2961,18 +3105,27 @@ router.post('/api/admin/announcements/update', (req, res) => {
             if (!student) return res.status(400).json({ error: 'Nenhum aluno cadastrado com esse e-mail.' });
             if (!studentClass || !studentBelongsToClass(student, studentClass, courseId || ann.courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
         }
+        if (tgt === 'grupo') {
+            const checked = _groupTarget(matchedAdmin, {
+                groupId: targetValue !== undefined ? targetValue : ann.targetValue,
+                courseId: courseId || ann.courseId,
+                studentClass: studentClass || ann.studentClass,
+                keepGroupId: ann.target === 'grupo' ? ann.targetValue : null,
+            });
+            if (checked.error) return res.status(checked.status).json({ error: checked.error, field: 'targetValue' });
+        }
         if (title !== undefined) ann.title = String(title).slice(0, 200);
         if (message !== undefined) ann.message = String(message).slice(0, 5000);
         ann.target = tgt;
         ann.targetValue = tgt === 'todos' ? '' : String(targetValue !== undefined ? targetValue : ann.targetValue || '').trim();
         ann.courseId = tgt === 'todos' ? null : String(courseId || ann.courseId || (tgt === 'curso' ? ann.targetValue : '')).trim();
-        ann.studentClass = tgt === 'turma' ? ann.targetValue : tgt === 'aluno' ? String(studentClass || ann.studentClass || '').trim() : '';
+        ann.studentClass = tgt === 'turma' ? ann.targetValue : (tgt === 'aluno' || tgt === 'grupo') ? String(studentClass || ann.studentClass || '').trim() : '';
         if (priority !== undefined) ann.priority = priority === 'alta' ? 'alta' : 'normal';
         if (pinned !== undefined) ann.pinned = !!pinned;
         if (expiresAt !== undefined) ann.expiresAt = (expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) ? expiresAt : null;
         ann.updatedAt = Date.now();
         db.save();
-        res.json({ success: true, announcement: ann });
+        res.json({ success: true, announcement: _withGroupLabel(ann) });
     });
 });
 
@@ -3019,6 +3172,28 @@ function _calendarTargetAllowed(matchedAdmin, target, targetValue, courseId) {
     return adminCanAccessClass(matchedAdmin, targetValue, courseId);
 }
 
+// Destino do evento do calendário: 'curso', 'turma' ou 'grupo' (P5-S5; targetValue = id
+// do grupo e studentClass a turma dele). Devolve { target, targetValue, studentClass } ou
+// { status, error }. item: o evento que está sendo editado (o grupo dele passa mesmo
+// arquivado).
+function _calendarTarget(matchedAdmin, body, courseId, item = null) {
+    const target = body.target === 'turma' ? 'turma' : body.target === 'grupo' ? 'grupo' : 'curso';
+    if (target === 'grupo') {
+        const studentClass = String(body.studentClass || (item && item.studentClass) || '').trim();
+        const checked = _groupTarget(matchedAdmin, {
+            groupId: body.targetValue,
+            courseId,
+            studentClass,
+            keepGroupId: item && item.target === 'grupo' ? item.targetValue : null,
+        });
+        if (checked.error) return checked;
+        return { target, targetValue: checked.groupId, studentClass };
+    }
+    const targetValue = target === 'curso' ? courseId : String(body.targetValue || '').trim();
+    if (targetValue && !_calendarTargetAllowed(matchedAdmin, target, targetValue, courseId)) return { status: 403, error: 'Destino fora do seu escopo.' };
+    return { target, targetValue, studentClass: target === 'turma' ? targetValue : '' };
+}
+
 router.get('/api/admin/announcements/calendar', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const courseId = String(req.query.courseId || '').trim();
@@ -3027,7 +3202,9 @@ router.get('/api/admin/announcements/calendar', (req, res) => {
             .filter(item => item.kind === 'calendar'
                 && _annInScope(item, matchedAdmin)
                 && (!courseId || item.courseId === courseId)
-                && (!studentClass || item.target === 'curso' || item.targetValue === studentClass))
+                && (!studentClass || item.target === 'curso'
+                    || (item.target === 'grupo' ? item.studentClass === studentClass : item.targetValue === studentClass)))
+            .map(_withGroupLabel)
             // Dias não letivos que valem para o curso e a turma (FUN-15), como itens só de
             // leitura (kind 'nonSchoolDay', readOnly): mudam pela rota deles, não por aqui.
             .concat(courseId ? nonSchoolDayCalendarItems(db.memory, { courseId, studentClass }) : [])
@@ -3038,16 +3215,20 @@ router.get('/api/admin/announcements/calendar', (req, res) => {
 
 router.post('/api/admin/announcements/calendar', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const body = req.body || {};
         const title = String(body.title || '').trim();
         const eventDate = String(body.eventDate || '');
         const courseId = String(body.courseId || '').trim();
-        const target = body.target === 'turma' ? 'turma' : 'curso';
-        const targetValue = target === 'curso' ? courseId : String(body.targetValue || '').trim();
-        if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !courseId || !targetValue) {
+        const isGroup = body.target === 'grupo';
+        const plainTarget = body.target === 'turma' ? 'turma' : 'curso';
+        const plainValue = plainTarget === 'curso' ? courseId : String(body.targetValue || '').trim();
+        if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !courseId || (!isGroup && !plainValue)) {
             return res.status(400).json({ error: 'Título, data, curso e destino são obrigatórios.' });
         }
-        if (!_calendarTargetAllowed(matchedAdmin, target, targetValue, courseId)) return res.status(403).json({ error: 'Destino fora do seu escopo.' });
+        const destination = _calendarTarget(matchedAdmin, body, courseId);
+        if (destination.error) return res.status(destination.status).json({ error: destination.error, field: 'targetValue' });
+        const { target, targetValue } = destination;
         if (!Array.isArray(db.memory.announcements)) db.memory.announcements = [];
         const item = {
             id: 'cal_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -3061,6 +3242,7 @@ router.post('/api/admin/announcements/calendar', (req, res) => {
             target,
             targetValue,
             courseId,
+            ...(target === 'grupo' ? { studentClass: destination.studentClass } : {}),
             author: matchedAdmin?.email || 'admin',
             authorName: matchedAdmin?.name || '',
             createdAt: Date.now(),
@@ -3068,23 +3250,26 @@ router.post('/api/admin/announcements/calendar', (req, res) => {
         };
         db.memory.announcements.push(item);
         db.save();
-        res.json({ success: true, event: item });
+        res.json({ success: true, event: _withGroupLabel(item) });
     });
 });
 
 router.post('/api/admin/announcements/calendar/update', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const body = req.body || {};
         const item = (db.memory.announcements || []).find(entry => entry.id === body.id && entry.kind === 'calendar');
         if (!item) return res.status(404).json({ error: 'Evento não encontrado.' });
         if (!_annInScope(item, matchedAdmin)) return res.status(403).json({ error: 'Evento fora do seu escopo.' });
-        const target = body.target === 'turma' ? 'turma' : 'curso';
         const courseId = String(body.courseId || item.courseId || '').trim();
-        const targetValue = target === 'curso' ? courseId : String(body.targetValue || '').trim();
-        if (!_calendarTargetAllowed(matchedAdmin, target, targetValue, courseId)) return res.status(403).json({ error: 'Destino fora do seu escopo.' });
-        if (!String(body.title || '').trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate || '') || !courseId || !targetValue) {
+        const isGroup = body.target === 'grupo';
+        const plainValue = body.target === 'turma' ? String(body.targetValue || '').trim() : courseId;
+        if (!String(body.title || '').trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate || '') || !courseId || (!isGroup && !plainValue)) {
             return res.status(400).json({ error: 'Título, data, curso e destino são obrigatórios.' });
         }
+        const destination = _calendarTarget(matchedAdmin, body, courseId, item);
+        if (destination.error) return res.status(destination.status).json({ error: destination.error, field: 'targetValue' });
+        const { target, targetValue } = destination;
         item.title = String(body.title).trim().slice(0, 200);
         item.message = String(body.description || '').slice(0, 5000);
         item.eventDate = body.eventDate;
@@ -3094,9 +3279,11 @@ router.post('/api/admin/announcements/calendar/update', (req, res) => {
         item.target = target;
         item.targetValue = targetValue;
         item.courseId = courseId;
+        if (target === 'grupo') item.studentClass = destination.studentClass;
+        else delete item.studentClass;
         item.updatedAt = Date.now();
         db.save();
-        res.json({ success: true, event: item });
+        res.json({ success: true, event: _withGroupLabel(item) });
     });
 });
 
@@ -3113,7 +3300,7 @@ router.post('/api/admin/announcements/calendar/delete', (req, res) => {
             action: 'calendar_event_deleted',
             category: 'academic',
             courseId: item.courseId || undefined,
-            studentClass: item.target === 'turma' && item.targetValue ? item.targetValue : undefined,
+            studentClass: item.target === 'turma' && item.targetValue ? item.targetValue : (item.target === 'grupo' && item.studentClass ? item.studentClass : undefined),
             details: { deleted: deletedItemCopy(item) },
         });
         db.save();
@@ -3951,6 +4138,15 @@ router.use(createAdminQuestionBankRouter());
 router.use(createAdminAssignmentsRouter());
 // Diário de classe (P4-S7): conteúdo de cada aula do dia, na Chamada.
 router.use(createAdminDiaryRouter());
+// Importar alunos por planilha (C20 / P4-S6): modelo, simular e confirmar.
+router.use(createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestError }));
+// Importar notas de uma avaliação por planilha (C21 / P4-S15): lista da turma, simular e
+// confirmar, com a mesma conferência e o mesmo registro do lançamento manual.
+router.use(createAdminGradeImportRouter({
+    uploadErrorMessage,
+    isUploadRequestError,
+    gradeLaunch: { loadExamQuestions: loadManualExamQuestions, launchExamForClass, previousLaunchAttempts, newLaunchedSubmission },
+}));
 // Pacote de curso (P4-S14): exportar e importar entre instalações.
 router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
 router.use(createAdminGroupsRouter());
