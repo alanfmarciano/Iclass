@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { htmlToMarkdown, markdownToHtml, shiftHeadingLevels, stripFileAccess } from './contentMarkdown'
+import { headingSlug, htmlToMarkdown, markdownToHtml, shiftHeadingLevels, stripFileAccess } from './contentMarkdown'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -194,5 +194,57 @@ describe('[UC-LEITOR-002] conteudo.css: listas com marcador, palavra longa quebr
     expect(css).toMatch(/\.tabela-rolagem:focus-visible/)
     const print = css.slice(css.indexOf('@media print'))
     expect(print).toMatch(/\.tabela-rolagem \{[^}]*overflow: visible/)
+  })
+})
+
+// Fase 4, AG3 (G3-S2; UXA-11, D2 do G3, contrato C-G3-1): os títulos da apostila não
+// tinham id (headingsWithId=0), e o leitor não tinha sumário nem como voltar a uma seção.
+describe('[UC-LEITOR-001] títulos com id sec-<slug> no modo leitor', () => {
+  it('h1 a h4 ganham id sem acento e sem emoji, com -2 na repetição; h5 e h6 não', () => {
+    const root = parse(markdownToHtml([
+      '# Objetivos de aprendizagem 🎯', '', 'Texto.', '',
+      '## Objetivos de Aprendizagem', '', '### Ação e reação', '', '#### Já é', '', '##### Nota', '', '## 🎯', '',
+      '## Configuração do `ipconfig`',
+    ].join('\n'), { leitor: true }))
+    expect(Array.from(root.querySelectorAll('h1, h2, h3, h4')).map((h) => h.id)).toEqual([
+      'sec-objetivos-de-aprendizagem',
+      'sec-objetivos-de-aprendizagem-2',
+      'sec-acao-e-reacao',
+      'sec-ja-e',
+      'sec-secao',
+      'sec-configuracao-do-ipconfig',
+    ])
+    expect(root.querySelector('h5').hasAttribute('id')).toBe(false)
+  })
+
+  it('o modo padrão (ajuda, termos, tarefas, editor) e a questão não ganham id', () => {
+    expect(parse(markdownToHtml('# Objetivos\n\n## Passo')).querySelectorAll('[id]')).toHaveLength(0)
+    expect(parse(markdownToHtml('# Objetivos', { question: true })).querySelectorAll('[id]')).toHaveLength(0)
+  })
+
+  it('id que o HTML cru já trazia no título é trocado e o link interno do texto segue o título', () => {
+    const root = parse(markdownToHtml('<h2 id="topo">Começo</h2>\n\n<div id="sec-intro">caixa</div>\n\n## Intro\n\n[voltar](#topo) [fora](#outro)', { leitor: true }))
+    expect(root.querySelector('h2').id).toBe('sec-comeco')
+    // O id da caixa já existia: o título repete com -2.
+    expect(root.querySelectorAll('h2')[1].id).toBe('sec-intro-2')
+    expect(root.querySelector('div#sec-intro')).not.toBeNull()
+    const links = root.querySelectorAll('a')
+    expect(links[0].getAttribute('href')).toBe('#sec-comeco')
+    expect(links[1].getAttribute('href')).toBe('#outro')
+  })
+
+  it('a contagem de parágrafos (p, li e blockquote) das anotações não muda', () => {
+    const markdown = '# A\n\nUm.\n\n- dois\n- três\n\n> quatro\n\n## B\n\nCinco.'
+    const leitor = parse(markdownToHtml(markdown, { leitor: true }))
+    const padrao = parse(markdownToHtml(markdown))
+    const texts = (root) => Array.from(root.querySelectorAll('p, li, blockquote')).map((node) => node.textContent.trim())
+    expect(texts(leitor)).toEqual(texts(padrao))
+  })
+
+  it('headingSlug: limite de tamanho, só letras, números e "-"', () => {
+    expect(headingSlug('  Introdução às Redes (TCP/IP)  ')).toBe('introducao-as-redes-tcp-ip')
+    expect(headingSlug('')).toBe('secao')
+    expect(headingSlug('a'.repeat(80))).toHaveLength(60)
+    expect(headingSlug(`${'a'.repeat(59)} b`)).toBe('a'.repeat(59))
   })
 })

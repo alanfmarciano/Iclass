@@ -190,3 +190,31 @@ describe('[UC-CADERNO-002] Caderno do aluno: notas por unidade, imprimir e baixa
     expect(empty.secoes).toEqual([{ texto: 'O caderno ainda está vazio.' }])
   })
 })
+
+// Fase 4, AG3 (G3-S2; UXA-18, D7 do G3, contrato C-G3-4): o destaque do Caderno levava só
+// à unidade (unitHref(chave)); agora leva ao parágrafo, e o leitor acha o trecho mesmo
+// com a apostila editada.
+describe('[UC-CADERNO-004] Caderno do aluno: destaque leva ao parágrafo da apostila', () => {
+  it('o trecho é um link para ?unidade=<chave>&paragrafo=pN; o título continua levando à unidade', async () => {
+    apiGet.mockResolvedValue(NOTEBOOK)
+    render(<CadernoPage />)
+    expect(await screen.findByRole('link', { name: 'Redes <locais>' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1')
+    expect(screen.getByRole('link', { name: '“A rede liga <b>computadores</b>”' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1&paragrafo=p2')
+    expect(screen.getByRole('link', { name: '“Cabo par trançado”' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_3&paragrafo=p1')
+  })
+
+  it('destaque só com nota ganha "Abrir o parágrafo na apostila"; id de formato antigo e "Anotações anteriores" ficam sem link', async () => {
+    apiGet.mockResolvedValue({
+      ...NOTEBOOK,
+      unidades: [{ chave: 'Apostila_DES_1', titulo: 'Redes', modulo: 'Fundamentos', nota: '', destaques: [
+        { paragrafo: 'p5', trecho: '', nota: 'só a nota' },
+        { paragrafo: 'geral', trecho: 'Trecho antigo', nota: '' },
+      ] }],
+      anteriores: { nota: '', destaques: [{ paragrafo: 'p1', trecho: 'De antes', nota: '' }] },
+    })
+    render(<CadernoPage />)
+    expect(await screen.findByRole('link', { name: 'Abrir o parágrafo na apostila' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1&paragrafo=p5')
+    expect(screen.getByText('“Trecho antigo”').closest('a')).toBeNull()
+    expect(screen.getByText('“De antes”').closest('a')).toBeNull()
+  })
+})

@@ -15,13 +15,14 @@ import { useBranding } from '../../context/BrandingProvider'
 import { NOTE_COUNTER_FROM, NOTE_MAX_CHARS } from '../../lib/textLimits'
 import { openPrintWindow, printDocument, schoolFromBranding } from '../../lib/printDocument'
 import { notebookFileName, notebookPrintOptions, notebookSections, notebookText } from './cadernoExport'
-import { unitHref } from './unitLinks'
+import { isParagraphId, unitHref } from './unitLinks'
 
 // Caderno do aluno. A nota geral continua editável aqui; "Minhas notas por unidade"
 // (fase 3, C17 / P5-S3; UXA-14, D25 do P5) mostra a nota de cada unidade e os destaques
 // de parágrafo, com o título da unidade, e o aluno leva tudo: "Imprimir caderno" (folha
 // da escola, printDocument) e "Baixar caderno (.txt)" (arquivo gerado no aparelho, sem
-// internet). A nota de cada unidade continua sendo escrita no leitor da apostila.
+// internet). A nota de cada unidade continua sendo escrita no leitor da apostila. Cada
+// destaque é um link até o parágrafo dele na apostila (fase 4, AG3).
 export default function CadernoPage() {
   const { email, displayName, name, courseId, studentClass, courses } = useStudent()
   const [note, setNote] = useState('')
@@ -134,12 +135,22 @@ export default function CadernoPage() {
                 {unit.nota && <p className="whitespace-pre-wrap break-words text-sm text-text">{unit.nota}</p>}
                 {unit.destaques.length > 0 && (
                   <ul className="space-y-2">
-                    {unit.destaques.map((item, i) => (
-                      <li key={`${item.paragrafo || i}`} className="border-l-2 border-warning pl-3 text-sm">
-                        {item.trecho && <p className="break-words italic text-muted">“{item.trecho}”</p>}
-                        {item.nota && <p className="whitespace-pre-wrap break-words text-text">{item.nota}</p>}
-                      </li>
-                    ))}
+                    {unit.destaques.map((item, i) => {
+                      // O destaque leva ao parágrafo da apostila (fase 4, AG3; UXA-18, D7 do G3):
+                      // ?paragrafo=pN, e o leitor acha o trecho mesmo se a apostila mudou.
+                      const href = key && isParagraphId(item.paragrafo) ? unitHref(key, { paragrafo: item.paragrafo }) : ''
+                      return (
+                        <li key={`${item.paragrafo || i}`} className="border-l-2 border-warning pl-3 text-sm">
+                          {item.trecho && (
+                            <p className="break-words italic text-muted">
+                              {href ? <Link to={href} className="underline decoration-dotted underline-offset-2 hover:text-text">“{item.trecho}”</Link> : <>“{item.trecho}”</>}
+                            </p>
+                          )}
+                          {item.nota && <p className="whitespace-pre-wrap break-words text-text">{item.nota}</p>}
+                          {href && !item.trecho && <Link to={href} className="text-xs text-primary underline">Abrir o parágrafo na apostila</Link>}
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
               </section>

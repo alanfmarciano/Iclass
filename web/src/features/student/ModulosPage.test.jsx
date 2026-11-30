@@ -1,9 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ModulosPage from './ModulosPage'
 import { clearCourseContentCache } from './useCourseContent'
 import { eagerImagesHtml, printSheetHtml, startsWithTitle } from './ApostilaImpressao'
+import { unitNeighbors } from './leitor/NavegacaoUnidades'
+import { loadReadingPosition, saveReadingPosition } from './leitor/readingPosition'
+import { unitHref } from './unitLinks'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), released: {} }))
 
@@ -273,5 +276,225 @@ describe('[UC-LEITOR-002] Módulos do aluno · apostila no modo leitor', () => {
       .toBe('<div class="tabela-rolagem" role="region" aria-label="Tabela 1: A"><table><tbody><tr><td>1</td></tr></tbody></table></div><pre><code>x</code></pre><img src="/imagens/x.png" alt="">')
     expect(printSheetHtml('')).toBe('')
     expect(printSheetHtml(null)).toBe('')
+  })
+})
+
+// Fase 4, AG3 (G3-S2; UXA-11, D4 do G3): o leitor não tinha sumário, nem "Unidade X de Y",
+// nem Anterior/Próxima; para ir à unidade seguinte o aluno voltava à lista.
+describe('[UC-LEITOR-001] Módulos do aluno · sumário e Anterior/Próxima', () => {
+  const original = courseData.Apostila_DES_2
+  afterEach(() => { courseData.Apostila_DES_2 = original })
+
+  it('"Nesta unidade" lista os h2 e h3; o clique rola até o título e põe o foco nele, sem mudar o endereço', async () => {
+    courseData.Apostila_DES_2 = '# Redes locais\n\nComeço.\n\n## Endereços\n\nTexto.\n\n### Máscara\n\nMais.\n\n## Roteamento 🚦\n\nFim.'
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    expect(await screen.findByText('Começo.')).toBeInTheDocument()
+    // No celular um <details>, no computador um cartão (o CSS mostra só um dos dois).
+    const mobile = screen.getByTestId('sumario-celular')
+    expect(mobile.tagName).toBe('DETAILS')
+    expect(mobile.open).toBe(false)
+    const desktop = screen.getByTestId('sumario-computador')
+    const nav = within(desktop).getByRole('navigation', { name: 'Nesta unidade' })
+    expect(within(nav).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Endereços', '#sec-enderecos'],
+      ['Máscara', '#sec-mascara'],
+      ['Roteamento 🚦', '#sec-roteamento'],
+    ])
+    Element.prototype.scrollIntoView.mockClear()
+    fireEvent.click(within(nav).getByRole('link', { name: 'Máscara' }))
+    const heading = screen.getByRole('heading', { name: 'Máscara' })
+    expect(heading.id).toBe('sec-mascara')
+    expect(document.activeElement).toBe(heading)
+    expect(heading).toHaveAttribute('tabindex', '-1')
+    expect(Element.prototype.scrollIntoView.mock.contexts).toContain(heading)
+    expect(screen.getByTestId('local').textContent).toBe('/aluno/modulos?unidade=Apostila_DES_2')
+    // O mesmo pelo <details> do celular.
+    fireEvent.click(within(mobile).getByRole('link', { name: 'Endereços' }))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Endereços' }))
+  })
+
+  it('com menos de 3 títulos não há sumário', async () => {
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    expect(await screen.findByText('A rede local liga os computadores.')).toBeInTheDocument()
+    expect(screen.queryByTestId('sumario-celular')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('sumario-computador')).not.toBeInTheDocument()
+  })
+
+  it('"Unidade 1 de 3 · Módulo 1" e Próxima leva à próxima liberada; na última liberada, a bloqueada fica desativada', async () => {
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    expect(await screen.findByText('Texto da apostila.')).toBeInTheDocument()
+    expect(screen.getByTestId('posicao-unidade')).toHaveTextContent('Unidade 1 de 3 · Módulo 1')
+    expect(screen.queryByRole('link', { name: /^Anterior/ })).not.toBeInTheDocument()
+    const next = screen.getByRole('link', { name: 'Próxima: Redes locais' })
+    expect(next).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_2')
+
+    fireEvent.click(next)
+    expect(await screen.findByText('A rede local liga os computadores.')).toBeInTheDocument()
+    expect(screen.getByTestId('local').textContent).toBe('/aluno/modulos?unidade=Apostila_DES_2')
+    const position = screen.getByTestId('posicao-unidade')
+    expect(position).toHaveTextContent('Unidade 2 de 3 · Módulo 1')
+    // Trocou de unidade pelo botão do fim: o foco volta ao topo do leitor.
+    await waitFor(() => expect(document.activeElement).toBe(position))
+    expect(screen.getByRole('link', { name: 'Anterior: Introdução' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1')
+    const blocked = screen.getByRole('button', { name: 'Próxima: Bloqueada, bloqueada pelo instrutor' })
+    expect(blocked).toBeDisabled()
+    expect(blocked).toHaveTextContent('Bloqueada pelo instrutor')
+  })
+
+  it('a unidade bloqueada no meio é pulada: Próxima vai para a liberada depois dela', async () => {
+    mocks.released = { Apostila_DES_1: true, Apostila_DES_2: false, Apostila_DES_3: true }
+    courseData.Apostila_DES_3 = '# Três\n\nTerceira apostila.'
+    try {
+      renderAt('/aluno/modulos?unidade=Apostila_DES_3')
+      expect(await screen.findByText('Terceira apostila.')).toBeInTheDocument()
+      expect(screen.getByTestId('posicao-unidade')).toHaveTextContent('Unidade 3 de 3')
+      expect(screen.getByRole('link', { name: 'Anterior: Introdução' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: /^Próxima/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Próxima/ })).not.toBeInTheDocument()
+    } finally {
+      delete courseData.Apostila_DES_3
+    }
+  })
+
+  it('unitNeighbors: pula as bloqueadas, chave repetida e unidade fora da lista', () => {
+    const units = [{ key: 'A', title: 'A' }, { key: 'B', title: 'B' }, { key: 'C', title: 'C' }, { key: 'D', title: 'D' }]
+    expect(unitNeighbors(units, { A: true, B: false, C: true, D: false }, 'A')).toMatchObject({ position: 1, total: 4, previous: null, next: { key: 'C' }, nextBlocked: null })
+    expect(unitNeighbors(units, { A: true, B: false, C: true, D: false }, 'C')).toMatchObject({ position: 3, previous: { key: 'A' }, next: null, nextBlocked: { key: 'D' } })
+    // A apostila repetida na estrutura conta uma vez: da D não se volta para a A.
+    const repeated = [...units, { key: 'A', title: 'A de novo' }]
+    expect(unitNeighbors(repeated, { A: true, B: true, C: true, D: true }, 'D')).toMatchObject({ position: 4, total: 4, next: null, nextBlocked: null })
+    expect(unitNeighbors(repeated, { A: true, B: true, C: true, D: true }, 'A')).toMatchObject({ position: 1, next: { key: 'B' } })
+    expect(unitNeighbors(units, {}, 'Z')).toMatchObject({ position: 0, previous: null, next: null })
+  })
+})
+
+// Fase 4, AG3 (G3-S2; UXA-11 e UXA-18, D5 e D7 do G3, contratos C-G3-4 e C-G3-5): a posição
+// de leitura não era guardada e o destaque do Caderno levava só à unidade, não ao
+// parágrafo; com a apostila editada, a anotação caía no parágrafo errado.
+describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até o parágrafo', () => {
+  const original = courseData.Apostila_DES_2
+  const EDITED = '# Começo\n\nParágrafo novo do professor.\n\nA rede local liga os computadores.\n\n## Endereços\n\nCada máquina da Rede tem um endereço IP.'
+  afterEach(() => {
+    courseData.Apostila_DES_2 = original
+    localStorage.clear()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  function annotationsAre(map) {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => (url.startsWith('/api/student/annotations') ? { annotations: map } : base(url, options)))
+  }
+
+  it('unitHref leva &paragrafo=pN só com um id pN válido, junto dos parâmetros de antes', () => {
+    expect(unitHref('Apostila_DES_2', { paragrafo: 'p12' })).toBe('/aluno/modulos?unidade=Apostila_DES_2&paragrafo=p12')
+    expect(unitHref('Apostila_DES_2', { busca: 'rede', secao: 2, paragrafo: 'p3' })).toBe('/aluno/modulos?unidade=Apostila_DES_2&busca=rede&secao=2&paragrafo=p3')
+    expect(unitHref('Apostila_DES_2', { paragrafo: 'geral' })).toBe('/aluno/modulos?unidade=Apostila_DES_2')
+    expect(unitHref('Apostila_DES_2', { paragrafo: 'p0' })).toBe('/aluno/modulos?unidade=Apostila_DES_2')
+    expect(unitHref('Apostila_DES_2')).toBe('/aluno/modulos?unidade=Apostila_DES_2')
+  })
+
+  it('?paragrafo=p2 rola até o parágrafo, põe o foco nele e marca por 2 s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2&paragrafo=p2')
+    const paragraph = await screen.findByText(/Cada máquina da/)
+    await waitFor(() => expect(paragraph).toHaveClass('ring-2'))
+    expect(document.activeElement).toBe(paragraph)
+    expect(Element.prototype.scrollIntoView.mock.contexts).toContain(paragraph)
+    expect(screen.queryByText(/Continuando de onde você parou/)).not.toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(paragraph).not.toHaveClass('ring-2')
+  })
+
+  it('apostila editada: a anotação do p1 aparece no parágrafo que começa com o trecho, e o link do Caderno leva até ele', async () => {
+    courseData.Apostila_DES_2 = EDITED
+    annotationsAre({ p1: { highlightedText: 'A rede local liga os computadores.', note: 'cai na prova' } })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2&paragrafo=p1')
+    const moved = await screen.findByText('A rede local liga os computadores.')
+    await waitFor(() => expect(moved).toHaveClass('ring-2'))
+    expect(moved).toHaveClass('bg-warning/10')
+    const nowFirst = screen.getByText('Parágrafo novo do professor.')
+    expect(nowFirst).not.toHaveClass('bg-warning/10')
+    expect(screen.queryByText(/Trecho anotado não está mais/)).not.toBeInTheDocument()
+
+    // Clicar no parágrafo deslocado edita a mesma anotação (p1), sem regravar nada antes.
+    fireEvent.click(moved)
+    const field = await screen.findByDisplayValue('cai na prova')
+    fireEvent.change(field, { target: { value: 'cai na prova!' } })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/student/annotation', expect.objectContaining({ key: 'Apostila_DES_2', paragraphId: 'p1', note: 'cai na prova!' })))
+  })
+
+  it('anotação nova no parágrafo cujo pN guarda a anotação deslocada vai para um id livre (a antiga não some)', async () => {
+    courseData.Apostila_DES_2 = EDITED
+    annotationsAre({ p1: { highlightedText: 'A rede local liga os computadores.', note: 'cai na prova' } })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    const moved = await screen.findByText('A rede local liga os computadores.')
+    await waitFor(() => expect(moved).toHaveClass('bg-warning/10'))
+    fireEvent.click(screen.getByText('Parágrafo novo do professor.'))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'nova' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/student/annotation', expect.objectContaining({ paragraphId: 'p4', highlightedText: 'Parágrafo novo do professor.', note: 'nova' })))
+    expect(mocks.post.mock.calls.some(([url, body]) => url === '/api/student/annotation' && body.paragraphId === 'p1')).toBe(false)
+  })
+
+  it('trecho que saiu da apostila: o link avisa "não está mais nesta versão" e o leitor diz que a anotação continua no Caderno', async () => {
+    annotationsAre({ p2: { highlightedText: 'Texto que o professor apagou.', note: 'x' } })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2&paragrafo=p2')
+    expect(await screen.findByText(/Trecho anotado não está mais nesta versão da apostila/)).toBeInTheDocument()
+    expect(screen.getByText(/1 anotação sua não aparece nesta versão da apostila/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Caderno' })).toHaveAttribute('href', '/aluno/caderno')
+    expect(document.querySelectorAll('article .ring-2')).toHaveLength(0)
+  })
+
+  it('volta ao parágrafo onde o aluno parou neste aparelho; "Voltar ao início" apaga a posição', async () => {
+    saveReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }, { paragrafo: 'p2', trecho: 'Cada máquina', secao: 'sec-enderecos' })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    expect(await screen.findByText('Continuando de onde você parou.')).toBeInTheDocument()
+    const paragraph = screen.getByText(/Cada máquina da/)
+    expect(Element.prototype.scrollIntoView.mock.contexts).toContain(paragraph)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar ao início' }))
+    expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
+    expect(loadReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('posicao-unidade'))
+  })
+
+  it('sem posição guardada o leitor começa do topo; ?busca= e ?paragrafo= não retomam a posição', async () => {
+    saveReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }, { paragrafo: 'p2', trecho: 'Cada máquina' })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    expect(await screen.findByText('Texto da apostila.')).toBeInTheDocument()
+    expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
+    cleanup()
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2&busca=rede')
+    expect(await screen.findByText(/Destacando “rede”/)).toBeInTheDocument()
+    expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
+  })
+
+  it('a rolagem grava a posição depois de parar (400 ms); localStorage que lança não quebra o leitor', async () => {
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    const paragraph = await screen.findByText(/Cada máquina da/)
+    // Relógio falso só depois de abrir: a espera de 400 ms é contada só pelo teste.
+    vi.useFakeTimers()
+    const article = paragraph.closest('article')
+    Array.from(article.querySelectorAll('p, h1, h2')).forEach((el) => {
+      const top = el === paragraph ? 10 : el.tagName === 'H2' ? -60 : -300
+      el.getBoundingClientRect = () => ({ top, bottom: top + 40, left: 0, right: 0, width: 0, height: 40 })
+    })
+    act(() => { document.querySelector('main, body').dispatchEvent(new Event('scroll')) })
+    act(() => { vi.advanceTimersByTime(399) })
+    expect(loadReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' })).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(loadReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' })).toMatchObject({ paragrafo: 'p2', secao: 'sec-enderecos' })
+    cleanup()
+    vi.useRealTimers()
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('SecurityError') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('SecurityError') })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    expect(await screen.findByText('A rede local liga os computadores.')).toBeInTheDocument()
+    expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
+    act(() => { window.dispatchEvent(new Event('scroll')) })
   })
 })

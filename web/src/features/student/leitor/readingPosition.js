@@ -1,0 +1,236 @@
+// Posição de leitura e parágrafos do leitor do aluno (fase 4, AG3; UXA-11 e UXA-18, D5 e
+// D7 do G3, contratos C-G3-4 e C-G3-5).
+//
+// - Parágrafos: o leitor conta p, li e blockquote do <article>, na ordem do documento; o
+//   N-ésimo é o 'pN' das anotações, do link do Caderno (?paragrafo=pN) e da posição de
+//   leitura. Ninguém muda essa contagem sem migrar as anotações.
+// - Anotação fora do lugar: a apostila editada ou reimportada desloca a contagem. Cada
+//   anotação guarda o trecho do parágrafo (highlightedText); se o pN de hoje não começa
+//   com esse trecho, o leitor procura o parágrafo que começa com ele (o mais perto do
+//   lugar antigo) e mostra ali, sem regravar nada. Sem parágrafo com o trecho, a anotação
+//   fica "fora desta versão" (continua no Caderno).
+// - Posição de leitura: fica só neste aparelho (localStorage), por aluno, curso e unidade.
+//   É conveniência: localStorage que falta, está cheio ou lança (modo privado, cota,
+//   navegador travado pela escola) não quebra o leitor; a unidade em andamento continua
+//   vindo do servidor. A chave leva um resumo do e-mail, não o e-mail: no computador
+//   compartilhado do laboratório ninguém lê ali quem estudou.
+
+export const READER_PARAGRAPHS = 'p, li, blockquote'
+export const READER_HEADINGS = 'h1, h2, h3, h4'
+export const READING_POSITION_PREFIX = 'iclass-leitura:'
+// Quantas posições o aparelho guarda (todas as unidades de todos os alunos que usaram este
+// navegador); passou disso, as mais antigas saem.
+export const READING_POSITION_MAX = 200
+const TRECHO_MAX = 120
+const PARAGRAPH_ID_RE = /^p([1-9]\d{0,5})$/
+
+export function normalizeText(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim()
+}
+
+export function readerParagraphs(root) {
+  return root ? Array.from(root.querySelectorAll(READER_PARAGRAPHS)) : []
+}
+
+// 'p7' => 6 (posição na lista); outro formato => -1.
+export function paragraphIndex(id) {
+  const match = PARAGRAPH_ID_RE.exec(String(id || ''))
+  return match ? Number(match[1]) - 1 : -1
+}
+
+// O parágrafo começa com o trecho guardado? Trecho vazio (anotação antiga, sem trecho)
+// aceita o parágrafo do lugar.
+function startsWithTrecho(node, trecho) {
+  const wanted = normalizeText(trecho)
+  if (!wanted) return true
+  return normalizeText(node && node.textContent).startsWith(wanted)
+}
+
+// Parágrafo mais perto de `near` que começa com o trecho e não está em `skip`.
+function nearestWithTrecho(nodes, trecho, near, skip) {
+  const wanted = normalizeText(trecho)
+  if (!wanted) return null
+  let best = null
+  let bestDistance = Infinity
+  nodes.forEach((node, index) => {
+    if (skip && skip.has(node)) return
+    if (!normalizeText(node.textContent).startsWith(wanted)) return
+    const distance = Math.abs(index - near)
+    if (distance < bestDistance) { best = node; bestDistance = distance }
+  })
+  return best
+}
+
+// O parágrafo do id, conferido pelo trecho; se não bate, o que começa com o trecho.
+export function findParagraph(nodes, id, trecho) {
+  const index = paragraphIndex(id)
+  const node = index >= 0 ? nodes[index] : null
+  if (node && startsWithTrecho(node, trecho)) return node
+  return nearestWithTrecho(nodes, trecho, Math.max(index, 0), null)
+}
+
+// Onde cada anotação aparece. annotations: { pN: { highlightedText, note } } (GET
+// /api/student/annotations). Devolve byRecord (id => parágrafo), byNode (parágrafo => id)
+// e missing (ids sem parágrafo nesta versão). Primeiro as que estão no lugar; depois as
+// deslocadas, cada parágrafo com uma anotação só.
+export function locateAnnotations(nodes, annotations) {
+  const byRecord = new Map()
+  const byNode = new Map()
+  const missing = []
+  const source = annotations && typeof annotations === 'object' ? annotations : {}
+  const pending = []
+  Object.keys(source).forEach((id) => {
+    const record = source[id] || {}
+    const index = paragraphIndex(id)
+    const node = index >= 0 ? nodes[index] : null
+    if (node && !byNode.has(node) && startsWithTrecho(node, record.highlightedText)) {
+      byRecord.set(id, node)
+      byNode.set(node, id)
+    } else {
+      pending.push(id)
+    }
+  })
+  pending.forEach((id) => {
+    const node = nearestWithTrecho(nodes, (source[id] || {}).highlightedText, Math.max(paragraphIndex(id), 0), byNode)
+    if (node) {
+      byRecord.set(id, node)
+      byNode.set(node, id)
+    } else {
+      missing.push(id)
+    }
+  })
+  return { byRecord, byNode, missing }
+}
+
+// Id para uma anotação nova no parágrafo da posição `index`. Normalmente o pN do lugar; se
+// esse id ainda guarda uma anotação que saiu do lugar (ou que não está nesta versão),
+// gravar ali apagaria a nota antiga do aluno: a nova vai para o primeiro pN livre depois
+// do último parágrafo, e o leitor a acha pelo trecho.
+export function annotationIdForNew(index, nodeCount, annotations) {
+  const source = annotations && typeof annotations === 'object' ? annotations : {}
+  const natural = `p${index + 1}`
+  if (!Object.prototype.hasOwnProperty.call(source, natural)) return natural
+  for (let n = Math.max(nodeCount, index + 1) + 1; ; n += 1) {
+    const id = `p${n}`
+    if (!Object.prototype.hasOwnProperty.call(source, id)) return id
+  }
+}
+
+// --- Posição de leitura no aparelho -----------------------------------------------------
+
+function storage() {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null
+  } catch {
+    return null
+  }
+}
+
+// FNV-1a de 32 bits em base 36: só separa os alunos do mesmo aparelho.
+function emailDigest(email) {
+  const text = String(email || '').trim().toLowerCase()
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(36)
+}
+
+export function readingPositionKey({ email, courseId, unitKey } = {}) {
+  return `${READING_POSITION_PREFIX}${emailDigest(email)}:${String(courseId || '')}:${String(unitKey || '')}`
+}
+
+function validPosition(value) {
+  if (!value || typeof value !== 'object') return null
+  const paragrafo = paragraphIndex(value.paragrafo) >= 0 ? String(value.paragrafo) : ''
+  const secao = typeof value.secao === 'string' && /^sec-[a-z0-9-]{1,80}$/.test(value.secao) ? value.secao : ''
+  if (!paragrafo && !secao) return null
+  return {
+    paragrafo,
+    trecho: typeof value.trecho === 'string' ? value.trecho.slice(0, TRECHO_MAX) : '',
+    secao,
+    em: Number.isFinite(value.em) ? value.em : 0,
+  }
+}
+
+export function loadReadingPosition(target) {
+  const store = storage()
+  if (!store || !target || !target.unitKey) return null
+  try {
+    return validPosition(JSON.parse(store.getItem(readingPositionKey(target)) || 'null'))
+  } catch {
+    return null
+  }
+}
+
+export function clearReadingPosition(target) {
+  const store = storage()
+  if (!store || !target || !target.unitKey) return
+  try { store.removeItem(readingPositionKey(target)) } catch { /* aparelho sem localStorage */ }
+}
+
+function pruneReadingPositions(store, keep) {
+  const entries = []
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i)
+    if (!key || !key.startsWith(READING_POSITION_PREFIX) || key === keep) continue
+    let em = 0
+    try { em = Number(JSON.parse(store.getItem(key) || 'null')?.em) || 0 } catch { em = 0 }
+    entries.push({ key, em })
+  }
+  const extra = entries.length + 1 - READING_POSITION_MAX
+  if (extra <= 0) return
+  entries.sort((a, b) => a.em - b.em).slice(0, extra).forEach(({ key }) => store.removeItem(key))
+}
+
+// Grava { paragrafo, trecho, secao }; posição null (o aluno voltou ao começo) apaga.
+export function saveReadingPosition(target, position, now = Date.now()) {
+  const store = storage()
+  if (!store || !target || !target.unitKey) return false
+  const valid = validPosition(position)
+  if (!valid) { clearReadingPosition(target); return true }
+  const key = readingPositionKey(target)
+  try {
+    const isNew = store.getItem(key) === null
+    store.setItem(key, JSON.stringify({ ...valid, em: now }))
+    if (isNew) pruneReadingPositions(store, key)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Topo da área que rola o leitor (o <main> da casca do aluno, ou a janela): o que passou
+// para cima dele já foi lido.
+export function scrollAreaTop(element) {
+  if (typeof window === 'undefined' || !element) return 0
+  for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+    const overflowY = window.getComputedStyle(node).overflowY
+    if (/(auto|scroll|overlay)/.test(overflowY) && node.scrollHeight > node.clientHeight) return node.getBoundingClientRect().top
+  }
+  return 0
+}
+
+// Onde o aluno está: o primeiro parágrafo que ainda aparece abaixo do topo e o último
+// título que já passou. null no começo do texto (nada a retomar).
+export function currentReadingPosition(root, top = 0) {
+  if (!root) return null
+  const nodes = readerParagraphs(root)
+  const index = nodes.findIndex((node) => node.getBoundingClientRect().bottom > top + 1)
+  if (index <= 0) return null
+  let secao = ''
+  root.querySelectorAll(READER_HEADINGS).forEach((heading) => {
+    if (heading.id && heading.getBoundingClientRect().top <= top + 8) secao = heading.id
+  })
+  return { paragrafo: `p${index + 1}`, trecho: normalizeText(nodes[index].textContent).slice(0, TRECHO_MAX), secao }
+}
+
+// Onde retomar: o parágrafo guardado (conferido pelo trecho) ou o título da seção.
+export function readingPositionTarget(root, position) {
+  if (!root || !position) return null
+  const node = position.paragrafo ? findParagraph(readerParagraphs(root), position.paragrafo, position.trecho) : null
+  if (node) return node
+  if (!position.secao) return null
+  return Array.from(root.querySelectorAll(READER_HEADINGS)).find((heading) => heading.id === position.secao) || null
+}

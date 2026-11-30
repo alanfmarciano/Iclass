@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, Highlighter, Lock, MessageSquare, NotebookPen, Printer, Reply, Save, Search, Trash2, X } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, ArrowLeft, ArrowUp, BookOpen, CheckCircle2, Highlighter, History, Lock, MessageSquare, NotebookPen, Printer, Reply, Save, Search, Trash2, X } from 'lucide-react'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -18,11 +18,25 @@ import { PREVIEW_DISABLED_TEXT } from '../../lib/previewSession'
 import { PreviewDisabledNote } from './PreviewBanner'
 import { ANNOTATION_NOTE_MAX_CHARS, FORUM_TEXT_MAX_CHARS, NOTE_COUNTER_FROM, NOTE_MAX_CHARS, SHORT_TEXT_COUNTER_FROM } from '../../lib/textLimits'
 import { normalizeUnit, readerModules, unitKey, useCourseContent } from './useCourseContent'
-import { SEARCH_PARAM, SECTION_PARAM, UNIT_PARAM } from './unitLinks'
+import { PARAGRAPH_PARAM, SEARCH_PARAM, SECTION_PARAM, UNIT_PARAM, isParagraphId } from './unitLinks'
 import { MARK_CURRENT_CLASS, firstMarkFrom, markTerm, sectionHeading, unmarkTerm } from './busca/contentText'
 import { ApostilaPrintSheet, useApostilaPrint } from './ApostilaImpressao'
 import { useBranding } from '../../context/BrandingProvider'
 import { schoolFromBranding } from '../../lib/printDocument'
+import SumarioUnidade from './leitor/SumarioUnidade'
+import NavegacaoUnidades, { PosicaoUnidade, unitNeighbors } from './leitor/NavegacaoUnidades'
+import {
+  annotationIdForNew,
+  clearReadingPosition,
+  currentReadingPosition,
+  loadReadingPosition,
+  locateAnnotations,
+  paragraphIndex,
+  readerParagraphs,
+  readingPositionTarget,
+  saveReadingPosition,
+  scrollAreaTop,
+} from './leitor/readingPosition'
 
 // Unidade do endereço (?unidade=): a chave exata ou, se não houver, a mesma sem diferenciar
 // maiúsculas (link digitado ou copiado de outro jeito).
@@ -35,6 +49,14 @@ export function findUnitByKey(units, key) {
 function scrollToElement(element) {
   if (element && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
+
+// Parágrafo do link (?paragrafo=pN, fase 4, AG3): marcado por 2 s com um anel, e com o foco
+// nele (tabindex=-1) para o leitor de tela continuar dali.
+export const PARAGRAPH_FLASH_MS = 2000
+const PARAGRAPH_FLASH_CLASSES = ['ring-2', 'ring-warning']
+const ANNOTATED_CLASSES = ['bg-warning/10', 'rounded-md', 'px-2']
+// Espera depois da última rolagem para guardar a posição de leitura.
+export const READING_SAVE_DELAY_MS = 400
 
 function moduleUnitKeys(mod) {
   return (mod.units || mod.items || []).map(unitKey).filter(Boolean)
@@ -62,6 +84,9 @@ export default function ModulosPage() {
   const wantedUnit = searchParams.get(UNIT_PARAM) || ''
   const highlightTerm = (searchParams.get(SEARCH_PARAM) || '').trim()
   const highlightSection = searchParams.get(SECTION_PARAM) || ''
+  // ?paragrafo=pN (fase 4, AG3; contrato C-G3-4): o destaque do Caderno leva ao parágrafo.
+  const rawParagraph = searchParams.get(PARAGRAPH_PARAM) || ''
+  const paragraphParam = isParagraphId(rawParagraph) ? rawParagraph : ''
   const status = useApi(`/api/status?studentClass=${encodeURIComponent(studentClass)}&courseId=${encodeURIComponent(courseId)}&email=${encodeURIComponent(email)}`, [], { pollMs: 5000 })
   const progress = useApi(`/api/student/progress?email=${encodeURIComponent(email)}`, [email])
   const released = (status.data && status.data.releasedItems) || {}
@@ -80,6 +105,18 @@ export default function ModulosPage() {
   const [commentText, setCommentText] = useState('')
   const [replyDrafts, setReplyDrafts] = useState({})
   const [annotation, setAnnotation] = useState(null)
+  // Anotações da unidade aberta ({ key, map }); o efeito de pintura espera o HTML e as
+  // anotações da mesma unidade.
+  const [annotationState, setAnnotationState] = useState({ key: '', map: {} })
+  const [missingAnnotations, setMissingAnnotations] = useState(0)
+  const [paragraphMissing, setParagraphMissing] = useState(false)
+  const [resumed, setResumed] = useState(false)
+  const paragraphDoneRef = useRef('')
+  const restoredRef = useRef('')
+  const focusTopRef = useRef(false)
+  const flashTimerRef = useRef(null)
+  const readerTopRef = useRef(null)
+  const positionRef = useRef(null)
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [saving, setSaving] = useState(false)
 
@@ -100,9 +137,14 @@ export default function ModulosPage() {
   const course = (courseData && Array.isArray(courseData.courses) && courseData.courses[0]) || null
   const printAllowed = !course || course.permitirImpressao !== false
   const printer = useApostilaPrint({ open: !!openUnit, allowed: printAllowed })
+  // "Unidade X de Y" e Anterior/Próxima só entre as liberadas (fase 4, AG3; D4 do G3).
+  const neighbors = useMemo(() => (openUnit ? unitNeighbors(units, released, openUnit.key) : null), [openUnit, units, released])
+  const readingTarget = openUnit ? { email, courseId, unitKey: openUnit.key } : null
 
   async function openReader(unit) {
     openKeyRef.current = unit.key
+    // Voltar a esta unidade com o mesmo ?paragrafo= (voltar do navegador) marca de novo.
+    paragraphDoneRef.current = ''
     setOpenUnit(unit)
     setBlockedUnit('')
     let text = courseData[unit.key]
@@ -204,24 +246,125 @@ export default function ModulosPage() {
     try {
       // Com a sessão do aluno: sem ela a rota responde 401 e as anotações nunca aparecem (UXA-10).
       const r = await api.get(`/api/student/annotations?email=${encodeURIComponent(email)}&key=${encodeURIComponent(key)}`)
-      paintAnnotations(r.annotations || {})
+      const map = r && r.annotations && typeof r.annotations === 'object' ? r.annotations : {}
+      if (openKeyRef.current === key) setAnnotationState({ key, map })
     } catch {
-      paintAnnotations({})
+      if (openKeyRef.current === key) setAnnotationState({ key, map: {} })
     }
   }
 
-  function paintAnnotations(annotations) {
-    setTimeout(() => {
-      const nodes = articleRef.current?.querySelectorAll('p, li, blockquote') || []
-      nodes.forEach((node, index) => {
-        const id = `p${index + 1}`
-        node.dataset.paraId = id
-        node.classList.toggle('bg-warning/10', !!annotations[id])
-        node.classList.toggle('rounded-md', !!annotations[id])
-        node.classList.toggle('px-2', !!annotations[id])
-        node.onclick = () => setAnnotation({ paragraphId: id, highlightedText: node.textContent.trim(), note: annotations[id]?.note || '' })
-      })
-    }, 0)
+  // Anotações pintadas nos parágrafos (p, li e blockquote, contados como pN). A anotação
+  // cujo pN não começa mais com o trecho guardado (a apostila foi editada ou reimportada)
+  // aparece no parágrafo que começa com o trecho, sem regravar (fase 4, AG3; D7 do G3);
+  // clicar nele edita a mesma anotação. Anotação nova num parágrafo cujo pN ainda guarda
+  // uma anotação deslocada vai para um id livre (annotationIdForNew): nada do aluno some.
+  useEffect(() => {
+    const root = articleRef.current
+    if (!root || !html || !openUnit || annotationState.key !== openUnit.key) return
+    const map = annotationState.map
+    const nodes = readerParagraphs(root)
+    const { byRecord, byNode, missing } = locateAnnotations(nodes, map)
+    nodes.forEach((node, index) => {
+      node.dataset.paraId = `p${index + 1}`
+      const recordId = byNode.get(node)
+      ANNOTATED_CLASSES.forEach((name) => node.classList.toggle(name, !!recordId))
+      node.onclick = () => {
+        const annotations = map
+        // A anotação deste parágrafo (no lugar ou deslocada) ou o id de uma nova.
+        const id = recordId || annotationIdForNew(index, nodes.length, annotations)
+        setAnnotation({ paragraphId: id, highlightedText: node.textContent.trim(), note: annotations[id]?.note || '' })
+      }
+    })
+    setMissingAnnotations(missing.length)
+
+    // ?paragrafo=pN: uma vez por unidade e parágrafo (salvar outra anotação não rola de novo).
+    if (!paragraphParam) { paragraphDoneRef.current = ''; setParagraphMissing(false); return }
+    const targetKey = `${openUnit.key}|${paragraphParam}`
+    if (highlightTerm || paragraphDoneRef.current === targetKey) return
+    paragraphDoneRef.current = targetKey
+    const annotated = Object.prototype.hasOwnProperty.call(map, paragraphParam)
+    const node = annotated ? (byRecord.get(paragraphParam) || null) : (nodes[paragraphIndex(paragraphParam)] || null)
+    setParagraphMissing(annotated && !node)
+    if (node) flashParagraph(node)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [html, openUnit, annotationState, paragraphParam, highlightTerm])
+
+  function flashParagraph(node) {
+    scrollToElement(node)
+    if (!node.hasAttribute('tabindex')) node.setAttribute('tabindex', '-1')
+    try { node.focus({ preventScroll: true }) } catch { node.focus() }
+    PARAGRAPH_FLASH_CLASSES.forEach((name) => node.classList.add(name))
+    clearTimeout(flashTimerRef.current)
+    flashTimerRef.current = setTimeout(() => {
+      PARAGRAPH_FLASH_CLASSES.forEach((name) => node.classList.remove(name))
+    }, PARAGRAPH_FLASH_MS)
+  }
+  useEffect(() => () => clearTimeout(flashTimerRef.current), [])
+
+  // Posição de leitura (fase 4, AG3; D5 do G3): ao abrir a unidade sem ?busca= e sem
+  // ?paragrafo=, volta ao parágrafo (ou título) onde o aluno parou neste aparelho e avisa
+  // "Continuando de onde você parou"; sem posição guardada, o leitor começa do topo (vindo
+  // do fim de outra unidade, por exemplo). Na pré-visualização como aluno nada é guardado.
+  useEffect(() => {
+    const root = articleRef.current
+    if (!root || !html || !openUnit || restoredRef.current === openUnit.key) return
+    restoredRef.current = openUnit.key
+    setResumed(false)
+    const focusTop = focusTopRef.current
+    focusTopRef.current = false
+    if (focusTop && positionRef.current) {
+      try { positionRef.current.focus({ preventScroll: true }) } catch { positionRef.current.focus() }
+    }
+    if (highlightTerm || paragraphParam) return
+    const saved = preview ? null : loadReadingPosition({ email, courseId, unitKey: openUnit.key })
+    const target = readingPositionTarget(root, saved)
+    if (target) {
+      if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' })
+      setResumed(true)
+    } else if (readerTopRef.current && typeof readerTopRef.current.scrollIntoView === 'function') {
+      readerTopRef.current.scrollIntoView({ block: 'start' })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [html, openUnit])
+
+  useEffect(() => {
+    if (openUnit) return
+    restoredRef.current = ''
+    paragraphDoneRef.current = ''
+    setResumed(false)
+    setParagraphMissing(false)
+    setMissingAnnotations(0)
+  }, [openUnit])
+
+  // Guarda a posição depois que o aluno para de rolar (a rolagem do <main> da casca chega
+  // aqui pela captura do evento na janela).
+  useEffect(() => {
+    if (!openUnit || !html || preview || typeof window === 'undefined') return undefined
+    const target = { email, courseId, unitKey: openUnit.key }
+    let timer = null
+    const save = () => {
+      const root = articleRef.current
+      if (!root) return
+      saveReadingPosition(target, currentReadingPosition(root, scrollAreaTop(root)))
+    }
+    const onScroll = () => {
+      clearTimeout(timer)
+      timer = setTimeout(save, READING_SAVE_DELAY_MS)
+    }
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('scroll', onScroll, { capture: true })
+    }
+  }, [openUnit, html, preview, email, courseId])
+
+  function backToStart() {
+    if (readingTarget) clearReadingPosition(readingTarget)
+    setResumed(false)
+    if (readerTopRef.current && typeof readerTopRef.current.scrollIntoView === 'function') readerTopRef.current.scrollIntoView({ block: 'start' })
+    if (positionRef.current) {
+      try { positionRef.current.focus({ preventScroll: true }) } catch { positionRef.current.focus() }
+    }
   }
 
   async function saveAnnotation() {
@@ -287,7 +430,7 @@ export default function ModulosPage() {
   }
 
   if (openUnit) return (
-    <div className="max-w-6xl mx-auto space-y-4">
+    <div ref={readerTopRef} className="max-w-6xl mx-auto space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" icon={ArrowLeft} onClick={backToModules}>Voltar aos módulos</Button>
         <Badge tone={completed[openUnit.key] ? 'success' : 'neutral'}>{completed[openUnit.key] ? 'Concluída' : 'Em estudo'}</Badge>
@@ -299,6 +442,7 @@ export default function ModulosPage() {
         )}
         <PreviewDisabledNote />
       </div>
+      <PosicaoUnidade ref={positionRef} neighbors={neighbors} moduleTitle={openUnit.moduleTitle} />
       <ApostilaPrintSheet
         open={!!openUnit}
         allowed={printAllowed}
@@ -321,9 +465,26 @@ export default function ModulosPage() {
         </div>
       )}
 
+      {resumed && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-text">
+          <History size={15} aria-hidden="true" className="shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 break-words">Continuando de onde você parou.</span>
+          <Button size="sm" variant="ghost" icon={ArrowUp} onClick={backToStart}>Voltar ao início</Button>
+        </div>
+      )}
+
+      {paragraphMissing && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning bg-warning-soft px-3 py-2 text-sm text-text">
+          <AlertTriangle size={15} aria-hidden="true" className="shrink-0 text-warning" />
+          <span className="min-w-0 flex-1 break-words">Trecho anotado não está mais nesta versão da apostila. A anotação continua no Caderno.</span>
+          <Button size="sm" variant="ghost" icon={X} onClick={() => setParagraphMissing(false)}>Fechar aviso</Button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4">
-        <Card className="p-6">
-          <article ref={articleRef} className="prose-iclass cursor-text" dangerouslySetInnerHTML={{ __html: html || '<p>Conteúdo indisponível.</p>' }} />
+        <Card className="min-w-0 p-6">
+          <SumarioUnidade html={html} articleRef={articleRef} variant="celular" />
+          <article ref={articleRef} className="prose-iclass cursor-text [&_h1]:scroll-mt-4 [&_h2]:scroll-mt-4 [&_h3]:scroll-mt-4 [&_h4]:scroll-mt-4" dangerouslySetInnerHTML={{ __html: html || '<p>Conteúdo indisponível.</p>' }} />
           <div className="mt-8 pt-5 border-t border-border">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
@@ -341,10 +502,17 @@ export default function ModulosPage() {
               </Button>
             </div>
           </div>
-          <p className="mt-6 text-xs text-subtle flex items-center gap-1"><Highlighter size={14} /> Clique em um parágrafo para criar ou revisar uma anotação.</p>
+          <NavegacaoUnidades neighbors={neighbors} onNavigate={() => { focusTopRef.current = true }} />
+          <p className="mt-6 text-xs text-subtle flex items-center gap-1"><Highlighter size={14} aria-hidden="true" /> Clique em um parágrafo para criar ou revisar uma anotação.</p>
+          {missingAnnotations > 0 && (
+            <p className="mt-2 text-xs text-muted">
+              {missingAnnotations === 1 ? '1 anotação sua não aparece' : `${missingAnnotations} anotações suas não aparecem`} nesta versão da apostila (o texto mudou). {missingAnnotations === 1 ? 'Ela continua' : 'Elas continuam'} no <Link to="/aluno/caderno" className="text-primary underline">Caderno</Link>.
+            </p>
+          )}
         </Card>
 
         <div className="space-y-4">
+          <SumarioUnidade html={html} articleRef={articleRef} variant="computador" />
           <Card>
             <CardHeader title="Caderno desta unidade" action={<Button size="sm" icon={Save} loading={saving} disabled={!!preview} title={preview ? PREVIEW_DISABLED_TEXT : undefined} onClick={saveNote}>Salvar</Button>} />
             <CardBody><Textarea id="unit-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={NOTE_MAX_CHARS} counterFrom={NOTE_COUNTER_FROM} className="min-h-[180px]" placeholder="Suas anotações..." /><PreviewDisabledNote className="mt-2" /></CardBody>

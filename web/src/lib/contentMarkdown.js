@@ -94,6 +94,49 @@ function wrapTables(root) {
   })
 }
 
+// Títulos do modo leitor (fase 4, AG3; UXA-11, D2 do G3, contrato C-G3-1): h1 a h4 ganham
+// id 'sec-<slug>' (sem acento, sem emoji, só letras minúsculas, números e '-'; '-2', '-3'
+// quando o título se repete), para o sumário 'Nesta unidade' e a posição de leitura. Os
+// títulos são os mesmos que a Busca conta como seções (busca/contentText.js), na mesma
+// ordem. Um id que o HTML cru do material já trazia no título é trocado, e os links
+// internos do próprio texto (href="#antigo") passam a apontar para o id novo.
+export const HEADING_ID_PREFIX = 'sec-'
+const HEADING_SLUG_MAX = 60
+
+export function headingSlug(text) {
+  const slug = String(text || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, HEADING_SLUG_MAX)
+    .replace(/-+$/, '')
+  return slug || 'secao'
+}
+
+function addHeadingIds(root) {
+  const headings = Array.from(root.querySelectorAll('h1, h2, h3, h4'))
+  if (!headings.length) return
+  const headingSet = new Set(headings)
+  // Ids que outros elementos do texto já usam não podem repetir.
+  const taken = new Set(Array.from(root.querySelectorAll('[id]')).filter((el) => !headingSet.has(el)).map((el) => el.id))
+  const renamed = new Map()
+  headings.forEach((heading) => {
+    const base = `${HEADING_ID_PREFIX}${headingSlug(heading.textContent)}`
+    let id = base
+    for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`
+    taken.add(id)
+    const before = heading.getAttribute('id')
+    if (before && before !== id && !renamed.has(before)) renamed.set(before, id)
+    heading.setAttribute('id', id)
+  })
+  if (!renamed.size) return
+  root.querySelectorAll('a[href^="#"]').forEach((anchor) => {
+    const target = renamed.get(anchor.getAttribute('href').slice(1))
+    if (target) anchor.setAttribute('href', `#${target}`)
+  })
+}
+
 function limitLeitorAttributes(root) {
   root.querySelectorAll('[style]').forEach((el) => el.removeAttribute('style'))
   root.querySelectorAll('[class]').forEach((el) => {
@@ -141,6 +184,7 @@ function cleanGeneratedHtml(html, { leitor = false, tables = true } = {}) {
     limitLeitorAttributes(root)
     // Bloco de código largo rola por dentro; com tabindex, o teclado também rola.
     root.querySelectorAll('pre').forEach((pre) => pre.setAttribute('tabindex', '0'))
+    addHeadingIds(root)
   }
   if (tables) wrapTables(root)
 
@@ -259,9 +303,9 @@ const choiceMarked = new Marked({ gfm: true, breaks: true }, {
 // question: true usa o conversor das questões de prova (acima); com choice: true, o das
 // alternativas. Sem a opção, o Markdown padrão das apostilas, da ajuda e dos termos
 // (linha em branco separa parágrafos).
-// leitor: true (fase 4, AG2; contrato C-G3-1) é o modo do leitor do aluno e da folha de
-// impressão: além do padrão, <pre tabindex="0">, sem atributo style e só as classes da
-// lista do modo leitor. A tabela com rolagem própria (tabela-rolagem) vale em todos os
+// leitor: true (fase 4, AG2 e AG3; contrato C-G3-1) é o modo do leitor do aluno e da
+// folha de impressão: além do padrão, <pre tabindex="0">, sem atributo style, só as
+// classes da lista do modo leitor e id 'sec-<slug>' nos títulos h1 a h4. A tabela com rolagem própria (tabela-rolagem) vale em todos os
 // modos que não são de questão; a questão (question/choice) não muda.
 export function markdownToHtml(markdownText, { question = false, choice = false, leitor = false } = {}) {
   if (question === true) {
