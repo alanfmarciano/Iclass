@@ -77,3 +77,37 @@
 ## UC-DIARIO-004 — O diário no backup
 
 **Resultado esperado:** o diário de classe entra no backup e volta ao restaurar; restaurar um backup de antes desta função (como o dos dados do 281029f, a versão do Alan) mantém o diário atual, pela tela Sistema e pela backup-cli (o "restaurar" do launcher).
+
+## UC-PRESENCA-005 — Feriados, recessos e dias sem aula
+
+- Estado: automatizado
+- Atores: administrador e `classes.manage` (dias da instituição e da escola); professor (dias da turma dele); Coordenação (só consulta); aluno (vê)
+- Telas: `/calendario` (Dia não letivo, Feriados nacionais de <ano>, Baixar agenda (.ics)), `/chamada`, `/` (Dashboard), `/aluno/calendario`, Início do portal
+- APIs: `GET /api/admin/calendar/non-school-days`, `POST /api/admin/calendar/non-school-days/create|update|delete`, `GET/POST /api/admin/calendar/non-school-days/national-holidays`, `GET /api/admin/calendar/ics`, `GET /api/student/calendar.ics`
+- Testes: `academic-calendar.test.js`, `CalendarioPage.test.jsx` (painel e aluno), `ChamadaPage.test.jsx`, `MonthCalendar.test.jsx`, `InicioPage.test.jsx`, `helpDocs.test.js`, `attendance-flow.spec.js`
+
+### Dado
+Uma turma com grade de segunda a sexta.
+
+### Quando
+O administrador cadastra em **Dia não letivo** um feriado, um ponto facultativo ou um recesso de vários dias (com **Até** e **Para quem vale**: instituição, escola, curso ou turma), ou marca as caixas de **Feriados nacionais de 2027**.
+
+### Então
+- `utils/academicCalendar.js` é o único que responde "há aula nesta turma nesta data?" (`lessonsForDate`, `isNonSchoolDay`, `dayStatus`, `termForClass`).
+- A Chamada diz "Não há aula neste dia: <nome>" e oferece "Fazer a chamada mesmo assim" quando o dia da semana tem grade; a chamada do professor no feriado continua contando.
+- A presença automática do login num dia não letivo sai da frequência sem ser apagada (`naoLetivoId`), e o login no feriado não cria presença.
+- Os feriados nacionais vêm da Páscoa (Carnaval e Corpus Christi como ponto facultativo; Consciência Negra desde 2024) e entram uma vez só.
+- O calendário do painel e o do aluno mostram "Sem aula"; o Início do aluno diz "Hoje não tem aula". "Baixar agenda (.ics)" gera eventos de dia inteiro (fim exclusivo) com o mesmo UID no painel e no aluno.
+
+### Segurança e bordas
+Repetido dá 409; o erro de campo vem com `field`. A instituição só o administrador ou `classes.manage`; o professor só a turma dele; a Coordenação vê e baixa sem cadastrar. O dia de uma turma passa pelo portão da turma encerrada. Cada mudança fica na Auditoria (`non_school_day_*`, `national_holidays_added`).
+
+## UC-DASH-005 — Dashboard em dia sem aula
+
+- Estado: automatizado
+- Atores: administrador, professor
+- Tela: `/` (Dashboard)
+- APIs: `GET /api/admin/dashboard/now`, `GET /api/admin/dashboard/queue`
+- Testes: `dashboard-aggregates.test.js`, `DashboardPage.test.jsx`
+
+Num dia não letivo da turma, a fila "Precisa de você" não cobra a chamada, a faixa "Agora" diz "Hoje não tem aula: <nome> (<tipo>)" (ou que a turma está fora do período letivo) com a próxima aula, e a próxima aula pula o feriado e o recesso. "Próximos 7 dias" mostra o recesso que já começou. Feriado de outra turma não muda nada.
