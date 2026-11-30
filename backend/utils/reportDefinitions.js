@@ -87,6 +87,23 @@ function periodRecords(index, email, periodo) {
     return rows.filter(row => row && typeof row.date === 'string' && row.date >= periodo.de && row.date <= periodo.ate);
 }
 
+// Aulas com falta justificada e abonada nos registros (as que computeAttendanceStats deixa
+// de fora das aulas e das faltas), na disciplina do filtro quando houver: o aviso da
+// frequência só aparece quando alguma ficou de fora.
+function countWaivedLessons(records, disciplina) {
+    let total = 0;
+    (records || []).forEach(rec => {
+        if (!rec || attendanceUtil.isIgnoredNonSchoolRecord(rec)) return;
+        const just = rec.justificativa || null;
+        attendanceUtil.recordAulas(rec).forEach(aula => {
+            if (disciplina && text(aula.disciplinaId).toUpperCase() !== disciplina.id) return;
+            const status = text(aula.status).toLowerCase();
+            if (status === 'justificada' && !attendanceUtil.aulaCountsAsFalta(aula, just)) total += 1;
+        });
+    });
+    return total;
+}
+
 // Aviso dos encerrados que ficaram fora (filtro Situação: só os ativos).
 function closedLeftOutNotice(ctx, turmas) {
     if (ctx.situacao !== 'ativos') return null;
@@ -155,12 +172,15 @@ registerReport({
         let semDisciplina = 0;
         let semAula = 0;
         let aulas = 0;
+        let abonadas = 0;
         ctx.turmas.forEach(cls => {
             const course = courseOfClass(memory, cls, ctx);
             const names = disciplineNames(course);
             const index = classAttendanceByEmail(memory, { courseId: cls.courseId, studentClass: cls.name });
             ctx.alunosDaTurma(cls).forEach(student => {
-                const stats = attendanceUtil.computeAttendanceStats(periodRecords(index, emailOf(student), ctx.periodo));
+                const records = periodRecords(index, emailOf(student), ctx.periodo);
+                abonadas += countWaivedLessons(records, ctx.disciplina);
+                const stats = attendanceUtil.computeAttendanceStats(records);
                 const entries = Object.entries(stats.porDisciplina)
                     .filter(([id, value]) => value.total > 0 && (!ctx.disciplina || text(id).toUpperCase() === ctx.disciplina.id))
                     .map(([id, value]) => ({ id, nome: disciplineLabel(names, id), ...value }))
@@ -185,7 +205,7 @@ registerReport({
         if (semAula) avisos.push(`${plural(semAula, 'aluno não tem', 'alunos não têm')} aula lançada no período.`);
         const closed = closedLeftOutNotice(ctx, ctx.turmas);
         if (closed) avisos.push(closed);
-        avisos.push('A falta justificada e abonada não conta: fica fora das aulas e das faltas, como no boletim.');
+        if (abonadas) avisos.push(`${plural(abonadas, 'aula com falta justificada e abonada não conta: fica', 'aulas com falta justificada e abonada não contam: ficam')} fora das aulas e das faltas, como no boletim.`);
         return {
             colunas: [
                 ...STUDENT_COLUMNS,
@@ -302,6 +322,13 @@ registerReport({
         if (!gradebook.columns.length) avisos.push('Nenhuma avaliação com nota nesta turma ainda.');
         const pendentes = rows.reduce((sum, row) => sum + (Number(row.pendingCount) || 0), 0);
         if (pendentes) avisos.push(`${plural(pendentes, 'nota ainda não foi publicada', 'notas ainda não foram publicadas')} para os alunos (coluna "Notas não publicadas").`);
+        // O quadro é o mesmo do GET /api/admin/gradebook e não tem o filtro de situação: o
+        // cadastro encerrado (desligado, inativo, anonimizado) continua nele, com as notas que
+        // teve. Os outros relatórios tiram esses alunos por padrão; aqui o aviso conta quantos são.
+        const ativos = new Set(ctx.alunosDaTurma(cls, { situacao: 'ativos' }).map(emailOf));
+        const encerrados = new Set(ctx.alunosDaTurma(cls, { situacao: 'todos' }).map(emailOf).filter(email => !ativos.has(email)));
+        const encerradosNoQuadro = gradebook.rows.filter(keep).filter(row => encerrados.has(text(row.email).toLowerCase())).length;
+        if (encerradosNoQuadro) avisos.push(`${plural(encerradosNoQuadro, 'aluno com cadastro encerrado continua no quadro, com as notas que teve', 'alunos com cadastro encerrado continuam no quadro, com as notas que tiveram')}, como no Quadro de notas.`);
         return {
             colunas,
             linhas: linhas.map(values => Object.fromEntries(values.map((value, index) => [ids[index], value]))),
@@ -485,19 +512,36 @@ registerReport({
         });
         linhas.sort((a, b) => b._at - a._at);
         // Estado de hoje do que não tem histórico: liberado desde antes desta atualização
-        // (sem data inventada) ou liberado por padrão (a apostila nunca escondida).
+        // (sem data inventada) ou liberado por padrão (a apostila nunca escondida). Quando a
+        // turma guardou a última mudança do interruptor (releaseMeta { by, at, released }, que
+        // já existia antes desta atualização) e ela foi a liberação de hoje, a linha leva essa
+        // data e esse autor: são dados gravados, não inventados.
         const released = getReleasedItemsForClass(cls, '');
         const recorded = cls.releasedItems && typeof cls.releasedItems === 'object' ? cls.releasedItems : {};
+        const metaByKey = cls.releaseMeta && typeof cls.releaseMeta === 'object' ? cls.releaseMeta : {};
+        const lastChange = key => {
+            const meta = metaByKey[key];
+            if (!meta || typeof meta !== 'object' || meta.released !== true) return null;
+            const at = auditTime(meta);
+            const parts = at === null ? null : schoolTime.localParts(at, ctx.fuso);
+            if (!parts) return null;
+            const by = text(meta.by);
+            return { quando: `${parts.date}T${parts.time}`, por: adminNames.get(by.toLowerCase()) || (by.includes('@') ? publicStudentEmail(by) : by) };
+        };
         const before = [];
+        let withLastChange = 0;
         items.forEach(item => {
             if (released[item.key] !== true || withHistory.has(`${item.key}\u0000`)) return;
+            const padrao = recorded[item.key] === undefined;
+            const meta = padrao ? null : lastChange(item.key);
+            if (meta) withLastChange += 1;
             before.push({
-                quando: null,
+                quando: meta ? meta.quando : null,
                 item: item.titulo,
                 tipo: item.tipo,
-                acao: recorded[item.key] === undefined ? 'Liberado (padrão do curso)' : 'Liberado antes do histórico',
+                acao: padrao ? 'Liberado (padrão do curso)' : 'Liberado antes do histórico',
                 para: 'Turma',
-                por: '',
+                por: meta ? meta.por : '',
             });
         });
         const perStudent = cls.studentReleasedItems && typeof cls.studentReleasedItems === 'object' ? cls.studentReleasedItems : {};
@@ -511,7 +555,11 @@ registerReport({
             });
         });
         const avisos = [];
-        if (before.length) avisos.push('Liberações feitas antes desta atualização do IClass não têm data: aparecem no fim, com o estado de hoje.');
+        if (before.length) {
+            avisos.push(withLastChange
+                ? 'Liberações feitas antes desta atualização do IClass aparecem no fim, com o estado de hoje; quando o IClass guardou a última mudança da turma, a linha mostra a data e quem fez.'
+                : 'Liberações feitas antes desta atualização do IClass não têm data: aparecem no fim, com o estado de hoje.');
+        }
         if (!linhas.length) avisos.push('Nenhuma liberação ou bloqueio registrado no período.');
         const all = [...linhas.map(({ _at, ...row }) => row), ...before];
         return {

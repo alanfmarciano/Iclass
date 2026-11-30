@@ -37,7 +37,7 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06). A tela 
 2. O sistema mostra uma linha por aluno e disciplina com aulas, presenças, faltas e frequência no período.
 3. Em **Alunos abaixo da frequência mínima**, o sistema lista quem está abaixo do mínimo no geral ou em alguma disciplina, do menor para o maior.
 
-**Resultado esperado:** a frequência é a mesma do boletim do aluno (o mesmo cálculo; a falta justificada abonada fica fora das aulas e das faltas). O mínimo é a frequência mínima dos critérios de avaliação do curso; sem critérios, o limiar de risco da turma.
+**Resultado esperado:** a frequência é a mesma do boletim do aluno (o mesmo cálculo; a falta justificada abonada fica fora das aulas e das faltas, e o relatório avisa quantas aulas abonadas ficaram de fora só quando há alguma no período). O mínimo é a frequência mínima dos critérios de avaliação do curso; sem critérios, o limiar de risco da turma.
 
 ## UC-RELATORIO-003 — Ver quando o material foi liberado
 
@@ -49,7 +49,7 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06). A tela 
 2. Quando o que a turma (ou o aluno) vê muda, a Auditoria ganha "Material liberado" ou "Material escondido", com o item, para quem e quem fez. Repetir o mesmo estado não grava nada.
 3. O instrutor tira **Liberações de material** com o curso, a turma e o período.
 
-**Resultado esperado:** o relatório mostra cada liberação e cada bloqueio no período (as liberações do agendamento aparecem como "Agendamento") e, sem data, o que está liberado hoje e não tem histórico: "Liberado antes do histórico" (ou "Liberado (padrão do curso)" quando a turma nunca mexeu nas liberações). O IClass não inventa data para o que foi liberado antes desta atualização. A prova online fica de fora: ela tem o registro da aplicação.
+**Resultado esperado:** o relatório mostra cada liberação e cada bloqueio no período (as liberações do agendamento aparecem como "Agendamento") e, sem data, o que está liberado hoje e não tem histórico: "Liberado antes do histórico" (ou "Liberado (padrão do curso)" quando a turma nunca mexeu nas liberações). O IClass não inventa data para o que foi liberado antes desta atualização: a linha só mostra data e autor quando a turma já tinha guardado a última mudança do interruptor e ela foi a liberação. A prova online fica de fora: ela tem o registro da aplicação.
 
 ## UC-RELATORIO-005 — Baixar e imprimir relatório fica na Auditoria
 
@@ -63,6 +63,6 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06). A tela 
 **Fluxos alternativos:**
 
 - Só ver o relatório na tela não grava nada.
-- Se a gravação da Auditoria falhar, o arquivo não é entregue e o instrutor vê o erro.
+- Se a gravação da Auditoria falhar, o arquivo (ou a versão para imprimir) não é entregue, a entrada não fica pela metade e o instrutor vê o erro para tentar de novo.
 
 **Resultado esperado:** a entrada da Auditoria não leva as linhas do relatório nem o e-mail do aluno nos detalhes (o filtro de aluno vai pelo id). Um nome de aluno que começa com `=`, `+`, `-` ou `@` sai neutralizado no CSV, para a planilha não executar fórmula.

@@ -319,6 +319,8 @@ test('[UC-RELATORIO-002] frequência por disciplina e período bate com o boleti
     assert.deepEqual(fromReport['Redes'], [4, 3, 1, 75]);
     assert.deepEqual(fromReport['Sem disciplina'], [1, 1, 0, 100]);
     assert.ok(all.body.relatorio.avisos.some(text => /1 aula lançada sem disciplina/.test(text)));
+    // O aviso do abono só aparece quando alguma aula abonada ficou de fora.
+    assert.ok(all.body.relatorio.avisos.includes('1 aula com falta justificada e abonada não conta: fica fora das aulas e das faltas, como no boletim.'), JSON.stringify(all.body.relatorio.avisos));
     assert.ok(all.body.relatorio.avisos.some(text => /não têm aula lançada|não tem aula lançada/.test(text)), 'o aluno sem e-mail e o do nome estranho não têm aula');
 
     const march = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=2026-03-01&to=2026-03-31&disciplinaId=red`);
@@ -326,6 +328,9 @@ test('[UC-RELATORIO-002] frequência por disciplina e período bate com o boleti
         ['Ana Souza', 'Redes', 3, 1, 67],
         ['Bruno Lima', 'Redes', 3, 3, 0],
     ]);
+    assert.ok(!march.body.relatorio.avisos.some(text => /abonada/.test(text)), 'em março não há abono: sem o aviso');
+    const aprilRed = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=2026-04-01&to=2026-04-30&disciplinaId=RED`);
+    assert.ok(!aprilRed.body.relatorio.avisos.some(text => /abonada/.test(text)), 'o abono de abril é de Programação: com Redes no filtro, sem o aviso');
     assert.deepEqual(march.body.relatorio.filtrosAplicados.find(item => item.id === 'periodo').valor, '01/03/2026 a 31/03/2026');
     // Aluno pelo id; CSV com o mesmo cabeçalho e vírgula.
     const csv = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=2026-03-01&to=2026-03-31&studentId=alu_000000000000000a&format=csv`);
@@ -393,10 +398,14 @@ test('[UC-RELATORIO-001] notas da turma: o mesmo quadro (e o mesmo CSV) de GET /
     assert.equal(notaIntro.tipo, 'nota');
     assert.equal(ana[notaIntro.id], 7.5);
     assert.ok(json.body.relatorio.avisos.some(text => /1 nota ainda não foi publicada/.test(text)));
+    // Como o Quadro de notas, o cadastro encerrado (Carla, Inativo) continua, e o aviso conta.
+    assert.ok(json.body.relatorio.linhas.some(row => row.aluno === 'Carla Dias'));
+    assert.ok(json.body.relatorio.avisos.includes('1 aluno com cadastro encerrado continua no quadro, com as notas que teve, como no Quadro de notas.'), JSON.stringify(json.body.relatorio.avisos));
     // Filtro por aluno e escopo do professor (o mesmo do quadro).
     const one = await as('professor', `/api/admin/reports/notas-turma?${base}&studentEmail=bruno@rel.local`);
     assert.equal(one.status, 200);
     assert.deepEqual(one.body.relatorio.linhas.map(row => row.aluno), ['Bruno Lima']);
+    assert.ok(!one.body.relatorio.avisos.some(text => /cadastro encerrado/.test(text)), 'só o Bruno: sem o aviso');
     assert.equal((await as('professor', `/api/admin/reports/notas-turma?courseId=${COURSE}&studentClass=1B`)).status, 403);
 });
 
@@ -485,6 +494,29 @@ test('[UC-RELATORIO-003] liberar e esconder material grava content_released / co
     assert.ok(res.body.relatorio.avisos.some(text => /antes desta atualização/.test(text)));
     assert.equal(res.body.relatorio.resumo.eventos, 3);
 
+    // Liberado antes do histórico com a última mudança guardada pela turma (releaseMeta, do
+    // 281029f): a linha leva a data e o autor gravados; sem releaseMeta, continua sem data.
+    const turma1A = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE);
+    turma1A.releaseMeta = {
+        Apostila_U1: { by: 'Prof Ana', at: '2026-02-10T13:05:00.000Z', released: true },
+        // Última mudança foi esconder, mas hoje está liberado: a data não é a da liberação.
+        Gabarito_Avaliacao_U1: { by: 'admin@rel.local', at: '2026-02-11T13:05:00.000Z', released: false },
+    };
+    const withMeta = await as('admin', `/api/admin/reports/liberacoes?${base}`);
+    const metaRows = withMeta.body.relatorio.linhas.filter(row => row.acao === 'Liberado antes do histórico');
+    assert.deepEqual(metaRows.map(row => [row.item, row.tipo, row.quando, row.por]), [
+        ['Introdução', 'Apostila', '2026-02-10T10:05', 'Prof Ana'],
+        ['Introdução', 'Gabarito', null, ''],
+    ]);
+    assert.ok(withMeta.body.relatorio.avisos.some(text => /a linha mostra a data e quem fez/.test(text)));
+    turma1A.releaseMeta.Gabarito_Avaliacao_U1 = { by: 'admin@rel.local', at: '2026-02-11T13:05:00.000Z', released: true };
+    const adminMeta = await as('admin', `/api/admin/reports/liberacoes?${base}`);
+    assert.deepEqual(adminMeta.body.relatorio.linhas.filter(row => row.acao === 'Liberado antes do histórico').map(row => [row.tipo, row.quando, row.por]), [
+        ['Apostila', '2026-02-10T10:05', 'Prof Ana'],
+        ['Gabarito', '2026-02-11T10:05', 'Admin Geral'],
+    ]);
+    delete turma1A.releaseMeta;
+
     // Período antigo: só o evento de 2025 (e o estado de hoje sem data).
     const old = await as('admin', `/api/admin/reports/liberacoes?${base}&from=2025-05-01&to=2025-06-30`);
     assert.deepEqual(old.body.relatorio.linhas.filter(row => row.quando).map(row => [row.item, row.acao, row.por]), [['Lógica', 'Escondido', 'Prof Ana']]);
@@ -564,6 +596,49 @@ test('[UC-RELATORIO-005] baixar e imprimir ficam na auditoria (sem as linhas, se
     assert.equal(screen.status, 200);
     assert.equal(screen.body.relatorio.total, 5001);
     assert.equal(screen.body.relatorio.linhas.length, 100);
+});
+
+test('[UC-RELATORIO-005] falha ao gravar a auditoria: 503 que pode tentar de novo, a entrada sai da memória e o arquivo não é entregue', async () => {
+    const originalSave = db.save;
+    const attempts = [];
+    db.save = function failingSave(options) {
+        if (options && Array.isArray(options.only) && options.only.includes('auditLogs')) {
+            attempts.push(options.only);
+            const error = new Error('Não foi possível gravar os dados agora.');
+            error.code = 'ICLASS_DB_WRITE';
+            return Promise.reject(error);
+        }
+        return originalSave.call(this, options);
+    };
+    const before = db.memory.auditLogs.length;
+    const responses = [];
+    try {
+        responses.push(['csv', await as('admin', `/api/admin/reports/lista-alunos?${base}&format=csv`)]);
+        responses.push(['xlsx', await as('admin', `/api/admin/reports/lista-alunos?${base}&format=xlsx`).buffer(true).parse(binaryParser)]);
+        responses.push(['imprimir', await as('professor', `/api/admin/reports/lista-alunos?${base}&imprimir=1`)]);
+    } finally {
+        db.save = originalSave;
+    }
+    assert.equal(attempts.length, 3, 'cada pedido tentou gravar a auditoria');
+    responses.forEach(([format, raw]) => {
+        // O pedido do XLSX lê a resposta como bytes: a recusa é JSON mesmo assim.
+        const res = Buffer.isBuffer(raw.body) ? { ...raw, headers: raw.headers, status: raw.status, body: JSON.parse(raw.body.toString('utf8')) } : raw;
+        assert.equal(res.status, 503, `${format}: ${JSON.stringify(res.body)}`);
+        assert.equal(res.body.retryable, true, format);
+        assert.equal(res.body.success, false, format);
+        assert.ok(res.body.error, format);
+        assert.match(res.headers['content-type'], /application\/json/, `${format}: o arquivo não sai`);
+        assert.equal(res.headers['content-disposition'], undefined, format);
+        assert.equal(res.body.relatorio, undefined, `${format}: as linhas não saem`);
+    });
+    assert.equal(db.memory.auditLogs.length, before, 'as entradas saíram da memória');
+
+    // Sem a falha, o mesmo pedido entrega o arquivo e grava a entrada.
+    const retry = await as('admin', `/api/admin/reports/lista-alunos?${base}&format=csv`);
+    assert.equal(retry.status, 200);
+    assert.match(retry.headers['content-disposition'], /attachment/);
+    assert.equal(db.memory.auditLogs.length, before + 1);
+    assert.equal(db.memory.auditLogs[db.memory.auditLogs.length - 1].action, 'report_exported');
 });
 
 test('[UC-RELATORIO-001] cada relatório da primeira leva roda com o seed de demonstração, na tela, em CSV e em XLSX, com o mesmo cabeçalho', async () => {
