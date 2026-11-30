@@ -115,9 +115,11 @@ describe('[UC-BUSCA-003] Módulos do aluno · abrir a unidade pelo endereço', (
   it('?busca= marca o termo sem acento no texto (palavra quebrada pelo negrito também) e rola até o primeiro trecho da seção', async () => {
     renderAt('/aluno/modulos?unidade=Apostila_DES_2&busca=rede&secao=2')
     expect(await screen.findByText(/Destacando “rede” nesta unidade/)).toBeInTheDocument()
+    // O aviso aparece no commit que abre o leitor; o markTerm roda num efeito depois dele
+    // (instável com a máquina ocupada na revisão do AG3, como o teste da impressão).
+    await readerEffectsDone()
     const article = document.querySelector('article')
-    const marks = [...article.querySelectorAll('mark.busca-marca')]
-    expect(marks.map((mark) => mark.textContent)).toEqual(['rede', 'Rede', 're', 'de'])
+    await waitFor(() => expect([...article.querySelectorAll('mark.busca-marca')].map((mark) => mark.textContent)).toEqual(['rede', 'Rede', 're', 'de']))
     // Seção 2 (Endereços): o primeiro trecho dela é "Rede", não o "rede" da seção 1.
     const current = article.querySelector('mark.busca-marca-atual')
     expect(current.textContent).toBe('Rede')
@@ -305,6 +307,8 @@ describe('[UC-LEITOR-001] Módulos do aluno · sumário e Anterior/Próxima', ()
     const mobile = screen.getByTestId('sumario-celular')
     expect(mobile.tagName).toBe('DETAILS')
     expect(mobile.open).toBe(false)
+    // O <summary> leva o anel de foco da casa (regra :where(..., [tabindex]):focus-visible).
+    expect(mobile.querySelector('summary')).toHaveAttribute('tabindex', '0')
     const desktop = screen.getByTestId('sumario-computador')
     const nav = within(desktop).getByRole('navigation', { name: 'Nesta unidade' })
     expect(within(nav).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
@@ -475,6 +479,41 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
     expect(loadReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' })).toBeNull()
     expect(document.activeElement).toBe(screen.getByTestId('posicao-unidade'))
+  })
+
+  it('o aviso de retomada fica preso no topo da área que rola, o alvo desce a altura dele, e o leitor de tela ouve o aviso', async () => {
+    saveReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }, { paragrafo: 'p2', trecho: 'Cada máquina', secao: 'sec-enderecos' })
+    // O alvo é rolado com o --leitor-topo já posto (scroll-margin-top do parágrafo).
+    const offsets = []
+    Element.prototype.scrollIntoView = vi.fn(function scrollIntoView() {
+      offsets.push(this.closest('[data-testid="aviso-retomada"]') ? null : this.parentElement?.closest('.max-w-6xl')?.style.getPropertyValue('--leitor-topo'))
+    })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    const region = await screen.findByTestId('aviso-retomada')
+    // A região viva já está na página antes do texto entrar (senão o leitor de tela não anuncia).
+    expect(region).toHaveAttribute('role', 'status')
+    expect(await within(region).findByText('Continuando de onde você parou.')).toBeInTheDocument()
+    expect(region).toHaveClass('sticky', 'top-[var(--leitor-aviso-topo,0px)]')
+    const paragraph = screen.getByText(/Cada máquina da/)
+    const index = Element.prototype.scrollIntoView.mock.contexts.indexOf(paragraph)
+    expect(index).toBeGreaterThanOrEqual(0)
+    expect(offsets[index]).toMatch(/^\d+px$/)
+    expect(paragraph.closest('article').className).toContain('[&_p]:scroll-mt-[var(--leitor-topo,0px)]')
+    expect(paragraph.closest('article').className).toContain('[&_h2]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)]')
+
+    // Fechar o aviso: a posição fica guardada, o aviso solta do topo e o foco vai ao primeiro
+    // parágrafo à vista abaixo do aviso (o aluno pode ter ido a outra seção pelo sumário).
+    region.getBoundingClientRect = () => ({ top: 80, bottom: 150, left: 0, right: 0, width: 0, height: 70 })
+    const [first] = document.querySelectorAll('article p')
+    first.getBoundingClientRect = () => ({ top: 60, bottom: 140, left: 0, right: 0, width: 0, height: 80 })
+    paragraph.getBoundingClientRect = () => ({ top: 160, bottom: 260, left: 0, right: 0, width: 0, height: 100 })
+    fireEvent.click(within(region).getByRole('button', { name: 'Fechar aviso' }))
+    expect(screen.queryByText('Continuando de onde você parou.')).not.toBeInTheDocument()
+    expect(screen.getByTestId('aviso-retomada')).not.toHaveClass('sticky')
+    expect(paragraph.closest('.max-w-6xl').style.getPropertyValue('--leitor-topo')).toBe('')
+    expect(paragraph.closest('.max-w-6xl').style.getPropertyValue('--leitor-aviso-topo')).toBe('')
+    expect(document.activeElement).toBe(paragraph)
+    expect(loadReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' })).toMatchObject({ paragrafo: 'p2' })
   })
 
   it('rolar até depois do texto (Próxima, Caderno, Fórum) guarda o último parágrafo, não apaga a posição', async () => {

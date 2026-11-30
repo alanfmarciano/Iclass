@@ -12,7 +12,11 @@ import {
   readerParagraphs,
   readingPositionKey,
   readingPositionTarget,
+  STICKY_NOTICE_GAP,
   saveReadingPosition,
+  scrollAreaTop,
+  scrollParent,
+  stickyNoticeLayout,
 } from './readingPosition'
 
 // Fase 4, AG3 (G3-S2; UXA-11 e UXA-18, D5 e D7 do G3, contrato C-G3-5): a posição de
@@ -266,8 +270,70 @@ describe('[UC-LEITOR-004] retomada segue o alvo enquanto as imagens acima carreg
     expect(scroll).not.toHaveBeenCalled()
   })
 
+  it('o fim da animação de entrada de um ancestral (.app-enter) rola de novo; a de outro elemento, não', () => {
+    const enter = document.createElement('div')
+    enter.className = 'app-enter'
+    const other = document.createElement('div')
+    const root = document.createElement('article')
+    root.innerHTML = '<p>Alvo</p>'
+    enter.appendChild(root)
+    document.body.append(enter, other)
+    const scroll = vi.fn()
+    const stop = followTargetWhileImagesLoad(root, scroll)
+    other.dispatchEvent(new Event('animationend', { bubbles: true }))
+    root.querySelector('p').dispatchEvent(new Event('animationend', { bubbles: true }))
+    vi.advanceTimersByTime(20)
+    expect(scroll).not.toHaveBeenCalled()
+    enter.dispatchEvent(new Event('animationend', { bubbles: true }))
+    vi.advanceTimersByTime(20)
+    expect(scroll).toHaveBeenCalledTimes(1)
+    stop()
+    enter.dispatchEvent(new Event('animationend', { bubbles: true }))
+    vi.advanceTimersByTime(20)
+    expect(scroll).toHaveBeenCalledTimes(1)
+    enter.remove()
+    other.remove()
+  })
+
   it('sem raiz ou sem função não quebra', () => {
     expect(() => followTargetWhileImagesLoad(null, () => {})()).not.toThrow()
     expect(() => followTargetWhileImagesLoad(article('<p>x</p>'), null)()).not.toThrow()
+  })
+})
+
+describe('[UC-LEITOR-004] aviso de retomada preso no topo não cobre o alvo', () => {
+  afterEach(() => { document.body.innerHTML = '' })
+
+  // jsdom não faz layout: a área que rola e o aviso ganham medidas à mão.
+  function scroller({ padding = 27, scrolls = true } = {}) {
+    const main = document.createElement('main')
+    main.style.overflowY = 'auto'
+    main.style.paddingTop = `${padding}px`
+    Object.defineProperty(main, 'scrollHeight', { value: scrolls ? 3000 : 600 })
+    Object.defineProperty(main, 'clientHeight', { value: 600 })
+    main.getBoundingClientRect = () => ({ top: 72, bottom: 672, left: 0, right: 375, width: 375, height: 600 })
+    const notice = document.createElement('div')
+    notice.getBoundingClientRect = () => ({ top: 99, bottom: 147, left: 0, right: 375, width: 375, height: 48 })
+    const wrapper = document.createElement('div')
+    wrapper.appendChild(notice)
+    main.appendChild(wrapper)
+    document.body.appendChild(main)
+    return { main, notice }
+  }
+
+  it('o aviso sobe até a folga abaixo do topo da área (o sticky conta do padding) e o alvo desce a altura dele', () => {
+    const { main, notice } = scroller()
+    expect(scrollParent(notice)).toBe(main)
+    expect(scrollAreaTop(notice)).toBe(72)
+    // Preso a 8 px do topo do <main> (27 - 19), o aviso vai até 8 + 48; o alvo, 8 px abaixo.
+    expect(stickyNoticeLayout(notice)).toEqual({ top: STICKY_NOTICE_GAP - 27, offset: STICKY_NOTICE_GAP + 48 + STICKY_NOTICE_GAP })
+  })
+
+  it('sem área que rola (a janela rola): o aviso fica no topo e o alvo desce a altura dele e a folga; sem aviso, nada', () => {
+    const { notice } = scroller({ scrolls: false })
+    expect(scrollParent(notice)).toBeNull()
+    expect(scrollAreaTop(notice)).toBe(0)
+    expect(stickyNoticeLayout(notice)).toEqual({ top: 0, offset: 48 + STICKY_NOTICE_GAP })
+    expect(stickyNoticeLayout(null)).toEqual({ top: 0, offset: 0 })
   })
 })

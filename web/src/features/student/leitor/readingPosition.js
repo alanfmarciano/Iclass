@@ -201,15 +201,37 @@ export function saveReadingPosition(target, position, now = Date.now()) {
   }
 }
 
-// Topo da área que rola o leitor (o <main> da casca do aluno, ou a janela): o que passou
-// para cima dele já foi lido.
-export function scrollAreaTop(element) {
-  if (typeof window === 'undefined' || !element) return 0
+// A área que rola o leitor: o primeiro ancestral com rolagem vertical (o <main> da casca do
+// aluno) ou null (rola a janela).
+export function scrollParent(element) {
+  if (typeof window === 'undefined' || !element) return null
   for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
     const overflowY = window.getComputedStyle(node).overflowY
-    if (/(auto|scroll|overlay)/.test(overflowY) && node.scrollHeight > node.clientHeight) return node.getBoundingClientRect().top
+    if (/(auto|scroll|overlay)/.test(overflowY) && node.scrollHeight > node.clientHeight) return node
   }
-  return 0
+  return null
+}
+
+// Topo da área que rola o leitor: o que passou para cima dele já foi lido.
+export function scrollAreaTop(element) {
+  const parent = scrollParent(element)
+  return parent ? parent.getBoundingClientRect().top : 0
+}
+
+// Folga entre o aviso preso no topo, o topo da área que rola e o texto abaixo dele.
+export const STICKY_NOTICE_GAP = 8
+
+// Onde prender o aviso "Continuando de onde você parou" (position: sticky) e quanto ele cobre
+// do topo da área que rola. O sticky conta a partir do padding do <main> da casca (24 a
+// 34 px): `top` negativo sobe o aviso até a folga abaixo do cabeçalho, sem a faixa de texto
+// rolando por cima dele; `offset` é o scroll-margin-top do alvo da retomada (folga, altura
+// do aviso e folga), para o aviso não cobrir o parágrafo.
+export function stickyNoticeLayout(notice) {
+  if (typeof window === 'undefined' || !notice) return { top: 0, offset: 0 }
+  const parent = scrollParent(notice)
+  const padding = parent ? parseFloat(window.getComputedStyle(parent).paddingTop) || 0 : 0
+  const top = Math.min(0, STICKY_NOTICE_GAP - padding)
+  return { top, offset: Math.ceil(padding + top + notice.getBoundingClientRect().height + STICKY_NOTICE_GAP) }
 }
 
 // Onde o aluno está: o primeiro parágrafo que ainda aparece abaixo do topo e o último
@@ -247,8 +269,9 @@ const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'mousedown', '
 // As imagens da apostila são loading=lazy e chegam sem largura e altura: a que fica acima
 // do alvo e carrega depois da rolagem (Wi-Fi da sala, cache vazio) empurra o parágrafo
 // para fora da tela. Enquanto o aluno não mexe na página (roda do mouse, toque, clique,
-// tecla) e por até FOLLOW_IMAGES_MS, cada imagem que carrega (ou falha) dentro de `root`
-// chama scroll() de novo. Devolve a função que para de seguir.
+// tecla) e por até FOLLOW_IMAGES_MS, cada imagem que carrega (ou falha) dentro de `root`, e
+// o fim da animação de entrada de um ancestral dele, chama scroll() de novo. Devolve a
+// função que para de seguir.
 export function followTargetWhileImagesLoad(root, scroll, { timeoutMs = FOLLOW_IMAGES_MS } = {}) {
   if (!root || typeof scroll !== 'function' || typeof window === 'undefined') return () => {}
   let stopped = false
@@ -256,10 +279,22 @@ export function followTargetWhileImagesLoad(root, scroll, { timeoutMs = FOLLOW_I
   let timer = null
   const raf = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame.bind(window) : (fn) => setTimeout(fn, 0)
   const caf = typeof window.cancelAnimationFrame === 'function' ? window.cancelAnimationFrame.bind(window) : clearTimeout
-  const onImage = (event) => {
-    if (stopped || !event.target || event.target.tagName !== 'IMG') return
+  const again = () => {
     caf(frame)
     frame = raf(() => { if (!stopped) scroll() })
+  }
+  const onImage = (event) => {
+    if (stopped || !event.target || event.target.tagName !== 'IMG') return
+    again()
+  }
+  // A entrada da página (.app-enter: translateY de 14 px que volta a 0 em 0,6 s) desloca o
+  // texto depois da rolagem: o alvo, rolado durante a animação, terminava 11 a 14 px acima
+  // do lugar, por baixo do aviso preso no topo (revisão do AG3). Quando a animação de um
+  // ancestral do texto termina, rola de novo.
+  const onAnimationEnd = (event) => {
+    const node = event.target
+    if (stopped || !node || node === root || typeof node.contains !== 'function' || !node.contains(root)) return
+    again()
   }
   const stop = () => {
     if (stopped) return
@@ -269,10 +304,12 @@ export function followTargetWhileImagesLoad(root, scroll, { timeoutMs = FOLLOW_I
     // 'load' e 'error' não sobem: a captura no <article> pega todas as imagens dele.
     root.removeEventListener('load', onImage, true)
     root.removeEventListener('error', onImage, true)
+    window.removeEventListener('animationend', onAnimationEnd, true)
     USER_SCROLL_EVENTS.forEach((name) => window.removeEventListener(name, stop, true))
   }
   root.addEventListener('load', onImage, true)
   root.addEventListener('error', onImage, true)
+  window.addEventListener('animationend', onAnimationEnd, true)
   USER_SCROLL_EVENTS.forEach((name) => window.addEventListener(name, stop, { capture: true, passive: true }))
   timer = setTimeout(stop, timeoutMs)
   return stop

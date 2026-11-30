@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, ArrowUp, BookOpen, CheckCircle2, Highlighter, History, Lock, MessageSquare, NotebookPen, Printer, Reply, Save, Search, Trash2, X } from 'lucide-react'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
@@ -37,6 +37,7 @@ import {
   readingPositionTarget,
   saveReadingPosition,
   scrollAreaTop,
+  stickyNoticeLayout,
 } from './leitor/readingPosition'
 
 // Unidade do endereço (?unidade=): a chave exata ou, se não houver, a mesma sem diferenciar
@@ -111,7 +112,11 @@ export default function ModulosPage() {
   const [annotationState, setAnnotationState] = useState({ key: '', map: {} })
   const [missingAnnotations, setMissingAnnotations] = useState(0)
   const [paragraphMissing, setParagraphMissing] = useState(false)
-  const [resumed, setResumed] = useState(false)
+  // Chave da unidade retomada pela posição de leitura ('' = sem retomada). É a chave, e não
+  // true/false, para a retomada de outra unidade rodar de novo o efeito que rola até o alvo.
+  const [resumed, setResumed] = useState('')
+  const resumeTargetRef = useRef(null)
+  const resumeNoticeRef = useRef(null)
   const paragraphDoneRef = useRef('')
   const restoredRef = useRef('')
   const focusTopRef = useRef(false)
@@ -325,7 +330,8 @@ export default function ModulosPage() {
     if (!root || !html || !openUnit || restoredRef.current === openUnit.key) return
     restoredRef.current = openUnit.key
     stopFollowing()
-    setResumed(false)
+    resumeTargetRef.current = null
+    setResumed('')
     const focusTop = focusTopRef.current
     focusTopRef.current = false
     if (focusTop && positionRef.current) {
@@ -335,20 +341,47 @@ export default function ModulosPage() {
     const saved = preview ? null : loadReadingPosition({ email, courseId, unitKey: openUnit.key })
     const target = readingPositionTarget(root, saved)
     if (target) {
-      if (typeof target.scrollIntoView === 'function') scrollAndFollow(() => target.scrollIntoView({ block: 'start' }))
-      setResumed(true)
+      // A rolagem até o alvo fica para o efeito abaixo, depois que o aviso aparece.
+      resumeTargetRef.current = target
+      setResumed(openUnit.key)
     } else if (readerTopRef.current && typeof readerTopRef.current.scrollIntoView === 'function') {
       readerTopRef.current.scrollIntoView({ block: 'start' })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html, openUnit])
 
+  // O aviso "Continuando de onde você parou" fica preso no topo da área que rola (sticky)
+  // enquanto a retomada vale: a retomada rola até um parágrafo lá embaixo, e o aviso no
+  // começo do texto ficava fora da tela (revisão do AG3). O alvo desce a altura do aviso
+  // (--leitor-topo no scroll-margin-top dos parágrafos e títulos), para o aviso não cobrir
+  // o parágrafo nem o título do sumário. Roda antes da pintura: o aluno não vê o pulo.
+  useLayoutEffect(() => {
+    const top = readerTopRef.current
+    if (!resumed) {
+      if (top) { top.style.removeProperty('--leitor-topo'); top.style.removeProperty('--leitor-aviso-topo') }
+      return undefined
+    }
+    const measure = () => {
+      if (!top) return
+      const layout = stickyNoticeLayout(resumeNoticeRef.current)
+      top.style.setProperty('--leitor-aviso-topo', `${layout.top}px`)
+      top.style.setProperty('--leitor-topo', `${layout.offset}px`)
+    }
+    measure()
+    const target = resumeTargetRef.current
+    if (target && typeof target.scrollIntoView === 'function') scrollAndFollow(() => target.scrollIntoView({ block: 'start' }))
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumed])
+
   useEffect(() => {
     if (openUnit) return
     stopFollowing()
     restoredRef.current = ''
     paragraphDoneRef.current = ''
-    setResumed(false)
+    resumeTargetRef.current = null
+    setResumed('')
     setParagraphMissing(false)
     setMissingAnnotations(0)
   }, [openUnit])
@@ -378,11 +411,28 @@ export default function ModulosPage() {
   function backToStart() {
     stopFollowing()
     if (readingTarget) clearReadingPosition(readingTarget)
-    setResumed(false)
+    resumeTargetRef.current = null
+    setResumed('')
     if (readerTopRef.current && typeof readerTopRef.current.scrollIntoView === 'function') readerTopRef.current.scrollIntoView({ block: 'start' })
     if (positionRef.current) {
       try { positionRef.current.focus({ preventScroll: true }) } catch { positionRef.current.focus() }
     }
+  }
+
+  // Fechar o aviso de retomada: a posição continua guardada e o foco vai para o primeiro
+  // parágrafo à vista abaixo do aviso (o botão some; o leitor de tela continua dali, e não
+  // do topo nem do parágrafo retomado, se o aluno já foi a outra seção pelo sumário).
+  function dismissResumeNotice() {
+    const root = articleRef.current
+    const notice = resumeNoticeRef.current
+    const top = Math.max(root ? scrollAreaTop(root) : 0, notice ? notice.getBoundingClientRect().bottom : 0)
+    const here = root ? currentReadingPosition(root, top) : null
+    const node = (here && readerParagraphs(root)[paragraphIndex(here.paragrafo)]) || positionRef.current
+    resumeTargetRef.current = null
+    setResumed('')
+    if (!node) return
+    if (node !== positionRef.current && !node.hasAttribute('tabindex')) node.setAttribute('tabindex', '-1')
+    try { node.focus({ preventScroll: true }) } catch { node.focus() }
   }
 
   async function saveAnnotation() {
@@ -483,13 +533,20 @@ export default function ModulosPage() {
         </div>
       )}
 
-      {resumed && (
-        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-text">
-          <History size={15} aria-hidden="true" className="shrink-0 text-primary" />
-          <span className="min-w-0 flex-1 break-words">Continuando de onde você parou.</span>
-          <Button size="sm" variant="ghost" icon={ArrowUp} onClick={backToStart}>Voltar ao início</Button>
-        </div>
-      )}
+      {/* Região viva sempre na página (o leitor de tela anuncia o texto que entra nela) e
+          presa no topo da área que rola enquanto a retomada vale. */}
+      <div ref={resumeNoticeRef} role="status" data-testid="aviso-retomada" className={resumed ? 'sticky top-[var(--leitor-aviso-topo,0px)] z-20' : undefined}>
+        {resumed && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-sm text-text shadow-md">
+            <History size={15} aria-hidden="true" className="shrink-0 text-primary" />
+            <span className="min-w-0 flex-auto break-words">Continuando de onde você parou.</span>
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              <Button size="sm" variant="ghost" icon={ArrowUp} onClick={backToStart}>Voltar ao início</Button>
+              <Button size="sm" variant="ghost" icon={X} aria-label="Fechar aviso" title="Fechar aviso" onClick={dismissResumeNotice} />
+            </span>
+          </div>
+        )}
+      </div>
 
       {paragraphMissing && (
         <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning bg-warning-soft px-3 py-2 text-sm text-text">
@@ -502,7 +559,7 @@ export default function ModulosPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4">
         <Card className="min-w-0 p-6">
           <SumarioUnidade html={html} articleRef={articleRef} variant="celular" />
-          <article ref={articleRef} className="prose-iclass cursor-text [&_h1]:scroll-mt-4 [&_h2]:scroll-mt-4 [&_h3]:scroll-mt-4 [&_h4]:scroll-mt-4" dangerouslySetInnerHTML={{ __html: html || '<p>Conteúdo indisponível.</p>' }} />
+          <article ref={articleRef} className="prose-iclass cursor-text [&_h1]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h2]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h3]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h4]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_p]:scroll-mt-[var(--leitor-topo,0px)] [&_li]:scroll-mt-[var(--leitor-topo,0px)] [&_blockquote]:scroll-mt-[var(--leitor-topo,0px)]" dangerouslySetInnerHTML={{ __html: html || '<p>Conteúdo indisponível.</p>' }} />
           <div className="mt-8 pt-5 border-t border-border">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">

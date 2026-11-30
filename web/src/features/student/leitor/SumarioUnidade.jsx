@@ -58,7 +58,10 @@ export default function SumarioUnidade({ html, articleRef, variant = 'computador
   if (variant === 'celular') {
     return (
       <details className="mb-5 rounded-lg border border-border bg-surface-2 lg:hidden" data-testid="sumario-celular">
-        <summary className="flex min-h-[44px] cursor-pointer items-center gap-2 px-3 text-sm font-semibold text-text">
+        {/* tabIndex=0 (o <summary> já entra no Tab): com ele o anel de foco da casa
+            (:where(..., [tabindex]):focus-visible do index.css e do lumen.css) vale aqui
+            também, em vez do contorno fino padrão do navegador (revisão do AG3). */}
+        <summary tabIndex={0} className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg px-3 text-sm font-semibold text-text">
           <ListTree size={16} aria-hidden="true" className="shrink-0 text-primary" />
           {OUTLINE_TITLE}
         </summary>
