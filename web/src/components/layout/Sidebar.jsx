@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, MonitorPlay, ClipboardList, BarChart3, Unlock, PenLine, Users, UserCheck, KeyRound, MessagesSquare, Palette, Settings, GraduationCap, Building2, School, LayoutGrid, ClipboardCheck, Megaphone, FolderOpen, CalendarDays, Sparkles, ScrollText, ShieldCheck, QrCode, Archive, CircleHelp, FileUp, Mail } from 'lucide-react'
+import { LayoutDashboard, MonitorPlay, ClipboardList, BarChart3, Unlock, PenLine, Users, UserCheck, KeyRound, MessagesSquare, Palette, Settings, GraduationCap, Building2, School, LayoutGrid, ClipboardCheck, Megaphone, FolderOpen, CalendarDays, Sparkles, ScrollText, ShieldCheck, QrCode, Archive, CircleHelp, FileUp, Mail, FileBarChart } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPath, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
@@ -46,6 +46,10 @@ const COURSE_GROUPS = [
     // "em Comunicação", grupo que não existe neste menu: fica em Gestão, ao lado de Avisos
     // e Fórum, sem mexer na ordem que o professor já conhece.
     { to: '/mensagens', icon: Mail, text: 'Mensagens' },
+    // Relatórios (fase 3, B14 / P4-S10; FUN-12): reports.view. O desenho dizia "no grupo
+    // Alunos", que não existe neste menu: fica em Gestão, depois de Mensagens, e também no
+    // ambiente da instituição (a Secretaria e a Coordenação trabalham sem turma escolhida).
+    { to: '/relatorios', icon: FileBarChart, text: 'Relatórios' },
   ] },
   HELP_GROUP,
 ]
@@ -59,6 +63,7 @@ const INSTITUTION_GROUPS = [
     // Mensagens também sem turma escolhida (revisão do C14): "Todas as minhas turmas" e,
     // para o administrador, "Todas da escola" (AdminCourseGate INSTITUTION_PATHS).
     { to: '/mensagens', icon: Mail, text: 'Mensagens' },
+    { to: '/relatorios', icon: FileBarChart, text: 'Relatórios' },
   ] },
   { label: 'Instituição', items: [
     { to: '/escolas', icon: Building2, text: 'Escolas' },

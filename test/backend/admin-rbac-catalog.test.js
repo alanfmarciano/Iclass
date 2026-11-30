@@ -155,6 +155,7 @@ const PHASE3_ROUTES = [
     ['GET', '/reports', 'reports.view'],
     ['GET', '/reports/frequencia-turma', 'reports.view'],
     ['GET', '/reports/report-cards', 'reports.view'],
+    ['GET', '/reports/filter-options', 'reports.view'],
     ['GET', '/reports/responsaveis-a-avisar', 'reports.view'],
     ['GET', '/students/import/template', 'students.import'],
     ['POST', '/students/import', 'students.import'],

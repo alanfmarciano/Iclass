@@ -1,9 +1,12 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GradebookPanel, columnGroupOf, gradebookGroups } from './GradebookPanel'
 
-vi.mock('../../lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }))
+const apiMocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), printReport: vi.fn(() => true), win: { close: vi.fn() } }))
+vi.mock('../../lib/api', () => ({ api: { get: apiMocks.get, post: vi.fn() }, downloadFile: apiMocks.download }))
+vi.mock('../../lib/printDocument', async (importOriginal) => ({ ...(await importOriginal()), openPrintWindow: () => apiMocks.win }))
+vi.mock('./relatorios/reportView', async (importOriginal) => ({ ...(await importOriginal()), printReport: apiMocks.printReport }))
 
 afterEach(() => cleanup())
 
@@ -133,5 +136,37 @@ describe('Quadro de notas com critérios', () => {
     const data = { columns: [], rows: [{ email: 'ana@x.local', name: 'Ana', cells: {}, average: null, averageScore: null, gradedCount: 0, pendingCount: 0 }], etapas: [], avisos: [], encerramento: { encerrada: false, situacao: 'reaberta' } }
     render(<GradebookPanel courseId="DES" studentClass="1DES" gradebook={api(data)} />)
     expect(screen.queryByText(/Turma encerrada/)).not.toBeInTheDocument()
+  })
+})
+
+describe('[UC-NOTAS-007] baixar Excel e imprimir o quadro (B14)', () => {
+  it('"Baixar Excel" baixa o mesmo quadro em .xlsx; sem Relatórios não há "Imprimir quadro"', async () => {
+    const user = userEvent.setup()
+    const onExport = vi.fn()
+    render(<GradebookPanel courseId="DES" studentClass="1 DES" gradebook={api(quadroComCriterios())} onExport={onExport} />)
+    expect(screen.queryByRole('button', { name: 'Imprimir quadro' })).toBe(null)
+    await user.click(screen.getByRole('button', { name: 'Exportar planilha (CSV)' }))
+    expect(onExport).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('button', { name: 'Baixar Excel' }))
+    expect(apiMocks.download).toHaveBeenCalledWith('/api/admin/gradebook?courseId=DES&studentClass=1+DES&format=xlsx', 'planilha_notas_DES_1_DES.xlsx')
+  })
+
+  it('"Imprimir quadro" usa o relatório Notas da turma (mesmo cálculo, auditoria) na janela aberta no clique', async () => {
+    const user = userEvent.setup()
+    const payload = { success: true, relatorio: { titulo: 'Notas da turma', colunas: [], linhas: [] }, identidade: {}, fuso: 'America/Recife' }
+    apiMocks.get.mockResolvedValueOnce(payload)
+    render(<GradebookPanel courseId="DES" studentClass="1DES" gradebook={api(quadroComCriterios())} canPrint />)
+    await user.click(screen.getByRole('button', { name: 'Imprimir quadro' }))
+    await waitFor(() => expect(apiMocks.printReport).toHaveBeenCalledWith(payload, apiMocks.win))
+    expect(apiMocks.get).toHaveBeenCalledWith('/api/admin/reports/notas-turma?courseId=DES&studentClass=1DES&imprimir=1')
+  })
+
+  it('falha ao imprimir fecha a janela e mostra o erro do servidor', async () => {
+    const user = userEvent.setup()
+    apiMocks.get.mockRejectedValueOnce(new Error('Sua conta não possui permissão para este relatório.'))
+    render(<GradebookPanel courseId="DES" studentClass="1DES" gradebook={api(quadroComCriterios())} canPrint />)
+    await user.click(screen.getByRole('button', { name: 'Imprimir quadro' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Sua conta não possui permissão para este relatório.')
+    expect(apiMocks.win.close).toHaveBeenCalled()
   })
 })

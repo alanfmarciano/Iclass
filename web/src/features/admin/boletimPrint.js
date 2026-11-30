@@ -237,3 +237,38 @@ export function boletimHtml(report, identity) {
 export function printBoletim(report, identity, targetWindow) {
   return printDocument(boletimDocument(report, identity), targetWindow)
 }
+
+// Boletins da turma em lote (fase 3, B14 / P4-S10; FUN-12): uma folha por aluno no mesmo
+// documento, cada uma com o boletim de boletimDocument (os boletins vêm prontos de
+// GET /api/admin/reports/report-cards, o mesmo JSON do boletim de um aluno). O cabeçalho e o
+// rodapé são os da escola do curso (lote.identidade, lote.fuso).
+export function boletinsDocument(lote) {
+  const boletins = Array.isArray(lote?.boletins) ? lote.boletins : []
+  const identity = lote?.identidade && typeof lote.identidade === 'object'
+    ? { escola: schoolFromBranding(lote.identidade), displayName: lote.identidade.displayName, fuso: lote.fuso }
+    : { fuso: lote?.fuso }
+  const docs = boletins.map((report) => boletimDocument(report, identity))
+  const first = docs[0] || boletimDocument({ institution: '' }, identity)
+  const turma = (lote?.filtrosAplicados || []).filter((filtro) => ['curso', 'turma', 'grupo'].includes(filtro.id)).map((filtro) => filtro.valor).join(' · ')
+  return {
+    titulo: lote?.titulo || 'Boletins da turma',
+    subtitulo: turma,
+    escola: first.escola,
+    displayName: first.displayName,
+    fuso: first.fuso,
+    geradoEm: lote?.geradoEm,
+    rodapeEsquerda: first.rodapeEsquerda,
+    estilo: first.estilo,
+    folhas: docs.map((doc) => ({ titulo: doc.titulo, subtitulo: doc.subtitulo, secoes: doc.secoes })),
+  }
+}
+
+export function boletinsHtml(lote) {
+  return printDocumentHtml(boletinsDocument(lote))
+}
+
+// Abre a caixa de impressão com todos os boletins. Retorna false se o pop-up foi
+// bloqueado.
+export function printBoletins(lote, targetWindow) {
+  return printDocument(boletinsDocument(lote), targetWindow)
+}

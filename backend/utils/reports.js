@@ -71,9 +71,9 @@ const FILTER_DEFS = Object.freeze({
 const FILTER_ORDER = Object.keys(FILTER_DEFS);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const REPORT_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-// Caminhos de /api/admin/reports que não são um relatório do registro (boletins em lote do
-// B14, P4-S10): nenhum relatório pode ter esse id.
-const RESERVED_IDS = new Set(['report-cards']);
+// Caminhos de /api/admin/reports que não são um relatório do registro (boletins em lote e
+// opções dos filtros da tela, B14 / P4-S10): nenhum relatório pode ter esse id.
+const RESERVED_IDS = new Set(['report-cards', 'filter-options']);
 
 // Query de GET /api/admin/reports/:id (tipo e tamanho; as regras ficam em runReport).
 const REPORT_QUERY_SCHEMA = query({
@@ -113,6 +113,12 @@ function normalizeFilters(filtros) {
         if (value !== 'obrigatorio' && value !== 'opcional') throw new TypeError(`registerReport: valor inválido no filtro '${key}'.`);
         return { id: key, obrigatorio: value === 'obrigatorio' };
     });
+}
+
+// Definição de uma consulta que não está no registro mas usa os mesmos filtros e o mesmo
+// escopo (boletins em lote, B14): { id, titulo, filtros } no formato do registro.
+function reportFilterDefinition({ id, titulo, descricao = '', filtros }) {
+    return Object.freeze({ id: text(id), titulo: text(titulo), descricao: text(descricao), permissao: null, filtros: Object.freeze(normalizeFilters(filtros)) });
 }
 
 function registerReport(definition) {
@@ -365,6 +371,13 @@ function resolveContext(memory, account, report, params, { hoje, now, fuso }) {
     };
 }
 
+// Os filtros de uma definição (registro ou reportFilterDefinition) conferidos com o escopo
+// da conta, sem rodar o build: { ok: true, ctx } ou a falha. Os boletins em lote usam isto
+// para ter exatamente as mesmas regras de curso, turma, grupo e situação dos relatórios.
+function resolveReportFilters(memory, account, definition, params = {}, { hoje, now = Date.now(), fuso = '' } = {}) {
+    return resolveContext(memory || {}, account, definition, params || {}, { hoje, now, fuso });
+}
+
 // --------------------------------------------------------------- saída
 function cleanCell(value, type) {
     if (value === undefined || value === null) return null;
@@ -521,6 +534,8 @@ module.exports = {
     listReports,
     registerReport,
     reportAuditFields,
+    reportFilterDefinition,
+    resolveReportFilters,
     reportCsv,
     reportFileName,
     reportPayload,

@@ -152,7 +152,8 @@ test.after(async () => {
 test('[UC-RELATORIO-001] catálogo: os relatórios da primeira leva para quem tem reports.view, com filtros e formatos; o Professor auxiliar fica de fora', async () => {
     const res = await as('admin', '/api/admin/reports');
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(res.body.relatorios.map(item => item.id), FIRST_WAVE_IDS);
+    // Os boletins da turma (B14) vêm no fim do catálogo, só para imprimir.
+    assert.deepEqual(res.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'report-cards']);
     const freq = res.body.relatorios.find(item => item.id === 'frequencia-turma');
     assert.equal(freq.titulo, 'Frequência por disciplina e período');
     assert.deepEqual(freq.obrigatorios, ['curso']);
@@ -164,7 +165,7 @@ test('[UC-RELATORIO-001] catálogo: os relatórios da primeira leva para quem te
     for (const who of ['professor', 'secretaria', 'coordenacao']) {
         const list = await as(who, '/api/admin/reports');
         assert.equal(list.status, 200, who);
-        assert.deepEqual(list.body.relatorios.map(item => item.id), FIRST_WAVE_IDS, who);
+        assert.deepEqual(list.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'report-cards'], who);
     }
     // Professor auxiliar: sem reports.view (o papel não lê nota).
     assert.equal((await as('monitor', '/api/admin/reports')).status, 403);

@@ -307,7 +307,18 @@ No celular, o mês aparece como uma lista dos dias que têm evento.
 
 ## Relatórios {#relatorios}
 
-<!-- P4 (B13 e B14) escreve aqui: relatórios, impressão e boletins em lote. -->
+**Relatórios** (no menu, em Gestão) junta as listas que a escola pede: lista de alunos da turma com coluna para assinatura, frequência por disciplina e período, alunos abaixo da frequência mínima, notas da turma, progresso da turma, alunos sem acesso há alguns dias, liberações de material e os boletins da turma. Você só vê as turmas da sua conta.
+
+1. Toque no cartão do relatório.
+2. Escolha os filtros. Os que dizem "(opcional)" podem ficar em branco. No **Período**, use os atalhos ("Este mês", a etapa do período letivo, "Ano") ou escolha as datas; sem datas, vale o mês de hoje (até 400 dias).
+3. Toque em **Ver relatório**. A tabela mostra 100 linhas por vez, com o resumo em cima e os avisos (por exemplo, quantos alunos com cadastro encerrado ficaram de fora).
+4. Para levar: **Baixar CSV** ou **Baixar Excel (XLSX)** (abrem no Excel, no LibreOffice ou no Google Planilhas) ou **Imprimir / PDF** (na caixa de impressão, escolha a impressora ou "Salvar como PDF"). Eles levam os filtros da tabela que está na tela: se mudar um filtro, toque em **Ver relatório** de novo antes.
+
+**Boletins da turma**: escolha o curso, a turma e, se quiser, um grupo, e toque em **Imprimir boletins**. Sai um boletim por folha, igual ao "Boletim (PDF)" da ficha do aluno, com as notas já publicadas. Até 200 alunos por vez.
+
+**Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma.
+
+Baixar ou imprimir fica na **Auditoria** (qual relatório, os filtros e quantas linhas, sem os dados dos alunos). Para baixar ou imprimir, o relatório tem no máximo 5.000 linhas: se passar, filtre por período ou turma. No celular, os filtros ficam em **Filtros**, cada linha vira um cartão (toque em **Ver tudo** para ver todos os dados) e os botões ficam em **Baixar**.
 
 ## Cursos e turmas {#turmas}
 

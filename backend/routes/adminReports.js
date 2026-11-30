@@ -23,14 +23,29 @@
 //   número de linhas, nunca as linhas; db.save({ only: ['auditLogs'] }). Falha ao gravar
 //   tira a entrada da memória e responde o erro de gravação (o arquivo não sai sem o
 //   registro). A tela (JSON sem imprimir) não grava nada.
-// - Os boletins da turma em lote (GET /api/admin/reports/report-cards, B14 / P4-S10) entram
-//   neste router ANTES de '/api/admin/reports/:id' ('report-cards' é id reservado no motor).
+// GET /api/admin/reports/report-cards?courseId&studentClass&groupId&situacao (B14 / P4-S10)
+//      os boletins da turma em lote, para imprimir: { boletins: [o mesmo JSON de
+//      GET /api/admin/student/report, um por aluno], identidade, fuso, filtros }. Grava
+//      report_printed (reportId 'report-cards', os filtros e quantos boletins, sem as notas).
+// GET /api/admin/reports/filter-options?courseId&studentClass (B14)
+//      as opções dos filtros da tela Relatórios no escopo da conta (cursos, turmas,
+//      disciplinas, grupos, alunos e o período letivo da turma), para quem só tem
+//      reports.view (Secretaria, Coordenação) montar os filtros. Não grava nada.
+// As duas entram ANTES de '/api/admin/reports/:id' ('report-cards' e 'filter-options' são
+// ids reservados no motor).
 // ---------------------------------------------------------------------------
 const express = require('express');
 const db = require('../database.js');
 const { validateAdmin } = require('../middlewares.js');
 const { recordAudit } = require('../utils/audit.js');
 const settingsUtil = require('../utils/settings.js');
+const {
+    FILTER_OPTIONS_QUERY_SCHEMA,
+    REPORT_CARDS_CATALOG_ENTRY,
+    REPORT_CARDS_QUERY_SCHEMA,
+    buildReportCards,
+    reportFilterOptions,
+} = require('../utils/reportCards.js');
 const { reportIdentity } = require('../utils/studentReport.js');
 const { XLSX_CONTENT_TYPE } = require('../utils/tabularFile.js');
 const {
@@ -75,7 +90,9 @@ function createAdminReportsRouter() {
         res.set('Cache-Control', 'no-store');
         return res.json({
             success: true,
-            relatorios: listReports(account),
+            // Os boletins da turma (B14) entram no catálogo depois dos relatórios do
+            // registro, só para imprimir.
+            relatorios: [...listReports(account), REPORT_CARDS_CATALOG_ENTRY],
             limites: {
                 periodoMaxDias: REPORT_LIMITS.periodoMaxDias,
                 diasPadrao: REPORT_LIMITS.diasPadrao,
@@ -83,6 +100,47 @@ function createAdminReportsRouter() {
                 paginaMax: REPORT_LIMITS.paginaMax,
                 exportMax: REPORT_LIMITS.exportMax,
             },
+        });
+    }));
+
+    router.get('/api/admin/reports/filter-options', (req, res) => validateAdmin(req, res, (config, account) => {
+        const params = FILTER_OPTIONS_QUERY_SCHEMA.check(req, res);
+        if (!params) return undefined;
+        const result = reportFilterOptions(db.memory, { account, params, hoje: settingsUtil.today() });
+        if (!result.ok) return sendFailure(res, result);
+        res.set('Cache-Control', 'no-store');
+        return res.json({ success: true, ...result.opcoes });
+    }));
+
+    router.get('/api/admin/reports/report-cards', (req, res) => validateAdmin(req, res, async (config, account) => {
+        const params = REPORT_CARDS_QUERY_SCHEMA.check(req, res);
+        if (!params) return undefined;
+        const fuso = settingsUtil.getSettings().timezone;
+        const now = Date.now();
+        const run = buildReportCards(db.memory, {
+            account,
+            params,
+            hoje: settingsUtil.today(),
+            now,
+            fuso,
+            issuedBy: (account && (account.name || account.email)) || 'Instrutor',
+        });
+        if (!run.ok) return sendFailure(res, run);
+        res.set('Cache-Control', 'no-store');
+        // Turma (ou grupo) sem aluno: nada sai para imprimir, nada vai para a auditoria.
+        if (run.total > 0) await recordReportUse(req, account, run);
+        return res.json({
+            success: true,
+            id: run.report.id,
+            titulo: run.report.titulo,
+            filtros: run.ctx.filtros,
+            filtrosAplicados: run.ctx.filtrosAplicados,
+            geradoEm: now,
+            total: run.total,
+            boletins: run.boletins,
+            avisos: run.avisos,
+            identidade: reportIdentity(db.memory, run.ctx.course ? run.ctx.course.id : ''),
+            fuso,
         });
     }));
 

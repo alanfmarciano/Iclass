@@ -1,6 +1,6 @@
 # Relatórios
 
-Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06). A tela da central de relatórios chega na B14; até lá, os relatórios são tirados pela API (`GET /api/admin/reports` e `GET /api/admin/reports/:id`).
+Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06) e a tela **Relatórios** do painel (`/relatorios`, B14 / P4-S10), com os boletins da turma em lote e o Quadro de notas para imprimir e em Excel.
 
 ## UC-RELATORIO-001 — Tirar um relatório da turma na tela, em CSV, em Excel ou para imprimir
 
@@ -10,10 +10,10 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06). A tela 
 
 **Fluxo principal:**
 
-1. O instrutor abre o catálogo e vê só os relatórios que pode tirar, com os filtros de cada um (os obrigatórios marcados) e os formatos.
-2. Escolhe o relatório e os filtros: curso, turma, grupo, aluno, período (o padrão é o mês de hoje), dias sem acesso (padrão 7), disciplina e situação (só ativos, o padrão, ou todos).
-3. O sistema mostra a primeira página (100 linhas; até 500) com os filtros aplicados em português, o resumo e os avisos.
-4. Para baixar, escolhe CSV ou Excel; para imprimir, pede a versão de impressão, que vem com todas as linhas, a escola do curso e o fuso.
+1. O instrutor abre **Relatórios** no menu (dentro da turma, em Gestão; sem turma escolhida, em Gestão acadêmica) e vê, em cartões, só os relatórios que pode tirar, com uma frase e os formatos de cada um.
+2. Toca num relatório e escolhe os filtros que ele aceita: curso, turma, grupo, aluno, período (com os atalhos "Este mês", as etapas do período letivo da turma, o período letivo e "Ano"; sem datas, o mês de hoje), dias sem acesso (padrão 7), disciplina e situação (só ativos, o padrão, ou todos). As opções vêm do escopo da conta; com o curso e a turma do painel já escolhidos, o relatório abre direto na tabela.
+3. Em **Ver relatório**, o sistema mostra a primeira página (100 linhas) com os filtros aplicados em português, o resumo e os avisos; **Anterior** e **Próxima** andam pelas páginas. No celular, os filtros ficam no acordeão "Filtros (N)", cada linha vira um cartão (o aluno como título, até 4 dados e "Ver tudo") e os botões ficam no menu "Baixar".
+4. **Baixar CSV**, **Baixar Excel (XLSX)** e **Imprimir / PDF** usam os filtros da tabela que está na tela (se o instrutor mudou um filtro sem tocar em "Ver relatório", a tela avisa). A impressão sai pelo documento da escola do curso, com os filtros, o resumo, os avisos e todas as linhas, em folha deitada quando há muitas colunas ou a coluna de assinatura.
 
 **Relatórios:** lista de alunos (com a coluna de assinatura), frequência por disciplina e período, abaixo da frequência mínima, notas da turma, progresso da turma, sem acesso há N dias e liberações de material.
 
@@ -24,6 +24,9 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06). A tela 
 - Turma, grupo ou aluno fora do escopo: 403; o professor só tira relatório das turmas dele e a Secretaria só das escolas dela.
 - Mais de 5.000 linhas para baixar ou imprimir: o sistema recusa com o total e pede para filtrar por período ou turma. Na tela, a paginação continua.
 - Relatório com permissão própria que a conta não tem: não aparece no catálogo e dá 403.
+
+- Filtro obrigatório vazio: a tela diz no campo ("Escolha o curso.", "Escolha a turma.") sem chamar o servidor; a recusa do servidor com campo (período de mais de 400 dias, data que não existe) aparece no campo certo, e a sem campo (mais de 5.000 linhas) aparece embaixo dos filtros.
+- Nenhuma linha com os filtros: "Nenhuma linha com estes filtros", com o próximo passo. Conta sem nenhum relatório: a tela diz para pedir a permissão Relatórios.
 
 **Resultado esperado:** o CSV (`;`, BOM, nota com uma casa e vírgula, data DD/MM/AAAA) e o Excel têm o mesmo cabeçalho da tela; o aluno sem e-mail aparece como "sem e-mail"; as notas da turma são exatamente as do Quadro de notas e da planilha de Resultados (FUN-06).
 
@@ -50,6 +53,27 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06). A tela 
 3. O instrutor tira **Liberações de material** com o curso, a turma e o período.
 
 **Resultado esperado:** o relatório mostra cada liberação e cada bloqueio no período (as liberações do agendamento aparecem como "Agendamento") e, sem data nem autor, o que está liberado hoje e não tem histórico: "Liberado antes do histórico" (ou "Liberado (padrão do curso)" quando a turma nunca mexeu naquele item). O IClass não inventa data para o que foi liberado antes desta atualização. Numa turma criada depois da atualização não existe "antes": as apostilas que ela recebeu liberadas ao ser criada aparecem como "Liberado ao criar a turma (padrão do curso)" (ou "Liberado na turma de origem (curso duplicado)" quando ela veio do Duplicar curso), e o aviso diz a data em que a turma nasceu. A prova online fica de fora: ela tem o registro da aplicação.
+
+## UC-RELATORIO-004 — Imprimir os boletins da turma de uma vez
+
+**Ator:** quem tem a permissão de relatórios (`reports.view`): administrador, Secretaria, Coordenação e professor (só as turmas dele).
+
+**Pré-condições:** o curso e a turma estão no escopo da conta.
+
+**Fluxo principal:**
+
+1. Em **Relatórios**, o instrutor abre **Boletins da turma** e escolhe o curso, a turma e, se quiser, o grupo e a situação (só ativos, o padrão, ou todos).
+2. Toca em **Imprimir boletins**; a janela de impressão abre no toque e o sistema traz um boletim por aluno, em ordem alfabética.
+3. A caixa de impressão mostra uma folha por aluno, com o cabeçalho e o rodapé da escola do curso, as notas publicadas, a situação, a frequência por disciplina e as linhas de assinatura; o instrutor imprime ou salva em PDF.
+
+**Fluxos alternativos:**
+
+- Turma ou grupo sem aluno: a janela fecha e a tela avisa ("Nenhum aluno neste grupo."), sem imprimir e sem registro na Auditoria.
+- Mais de 200 alunos de uma vez: o sistema recusa e pede para filtrar por grupo.
+- Turma de outro professor ou escola fora do escopo: 403. O Professor auxiliar não tem Relatórios.
+- Falha ao gravar a Auditoria: nenhum boletim sai e o instrutor tenta de novo.
+
+**Resultado esperado:** cada boletim é exatamente o de **Boletim (PDF)** da ficha do aluno (a mesma conta, `buildStudentReport`); o aluno sem e-mail aparece com "sem e-mail"; a Auditoria ganha "Relatório impresso" com os filtros e quantos boletins, sem notas nem nomes.
 
 ## UC-RELATORIO-005 — Baixar e imprimir relatório fica na Auditoria
 

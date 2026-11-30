@@ -46,6 +46,8 @@ const AdminEditPage = lazyPage(() => import('./features/admin/AdminEditPage'))
 const ForumPage = lazyPage(() => import('./features/admin/ForumPage'))
 // Mensagens com os alunos (fase 3, C14 / P5-S7b; FUN-14): page.messages.
 const MensagensPage = lazyPage(() => import('./features/admin/MensagensPage'))
+// Central de relatórios (fase 3, B14 / P4-S10): reports.view.
+const RelatoriosPage = lazyPage(() => import('./features/admin/RelatoriosPage'))
 const IdentidadePage = lazyPage(() => import('./features/admin/IdentidadePage'))
 const EscolasPage = lazyPage(() => import('./features/admin/EscolasPage'))
 const EscolaEditPage = lazyPage(() => import('./features/admin/EscolaEditPage'))
@@ -155,6 +157,7 @@ export default function App() {
         <Route path="admins/:email" element={<RequireAdminPath path="/admins"><AdminEditPage /></RequireAdminPath>} />
         <Route path="forum" element={<RequireAdminPath path="/forum"><ForumPage /></RequireAdminPath>} />
         <Route path="mensagens" element={<RequireAdminPath path="/mensagens"><MensagensPage /></RequireAdminPath>} />
+        <Route path="relatorios" element={<RequireAdminPath path="/relatorios"><RelatoriosPage /></RequireAdminPath>} />
         <Route path="escolas" element={<RequireAdminPath path="/escolas"><EscolasPage /></RequireAdminPath>} />
         <Route path="escolas/:id" element={<RequireAdminPath path="/escolas"><EscolaEditPage /></RequireAdminPath>} />
         <Route path="identidade" element={<RequireAdminPath path="/identidade"><IdentidadePage /></RequireAdminPath>} />

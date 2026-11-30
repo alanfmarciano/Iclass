@@ -78,3 +78,18 @@ describe('[UC-MENSAGEM-006] menu Mensagens (fase 3, C14 / P5-S7b)', () => {
     expect(INSTITUTION_PATHS).toContain('/mensagens')
   })
 })
+
+describe('[UC-RELATORIO-001] menu Relatórios (fase 3, B14 / P4-S10)', () => {
+  it('aparece em Gestão, dentro da turma e no ambiente da instituição, para quem tem reports.view', () => {
+    const professor = { accountRole: 'professor', additionalPermissions: [] }
+    expect(menuPaths({ ...professor, activeWorkspace: { courseId: 'curso', className: '1A' } })).toContain('/relatorios')
+    expect(menuPaths({ ...professor, activeWorkspace: null })).toContain('/relatorios')
+    expect(menuPaths({ accountRole: 'secretaria', effectivePermissions: ['page.dashboard', 'page.students', 'reports.view'], activeWorkspace: null })).toContain('/relatorios')
+    expect(ADMIN_PATH_PERMISSIONS['/relatorios']).toBe('reports.view')
+    expect(INSTITUTION_PATHS).toContain('/relatorios')
+  })
+
+  it('não aparece para o Professor auxiliar (sem reports.view)', () => {
+    expect(menuPaths({ accountRole: 'monitor', effectivePermissions: ['page.dashboard', 'page.monitor', 'page.students'], activeWorkspace: { courseId: 'curso', className: '1A' } })).not.toContain('/relatorios')
+  })
+})
