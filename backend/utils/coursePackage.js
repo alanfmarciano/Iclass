@@ -306,8 +306,10 @@ function remapCourseKeys({ course = null, classes = [], newCourseId, mapKey, map
         const isAnswerKey = key => String(key).startsWith('Gabarito_');
         cloned.releasedItems = Object.fromEntries(Object.entries(sourceClass.releasedItems || {})
             .map(([key, value]) => [clonedItemKey(key), isAnswerKey(key) ? false : value]));
-        // Liberação por aluno: a cópia nasce sem alunos (a matrícula é da turma de origem),
-        // então nenhuma vem junto. Antes vinham com as chaves do curso novo e valiam para o
+        // Liberação por aluno: a cópia nasce sem alunos (a matrícula é da turma de origem;
+        // só a matrícula antiga gravada só com o nome da turma, sem curso, casa também com a
+        // turma copiada de mesmo nome, como antes, e ela também não vê o gabarito), então
+        // nenhuma vem junto. Antes vinham com as chaves do curso novo e valiam para o
         // aluno matriculado depois na cópia (inclusive o gabarito).
         cloned.studentReleasedItems = {};
         // A última mudança do interruptor (releaseMeta) das apostilas segue as chaves novas

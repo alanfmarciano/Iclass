@@ -648,6 +648,40 @@ test('remapCourseKeys: "Duplicar curso" copia arquivos, avaliações e turmas co
     assert.equal(audits('course_cloned').length, 1);
 });
 
+// J3 (parte 2): o "Duplicar curso" com o que as três trilhas juntaram. O curso copiado leva
+// os mesmos campos do pacote (avaliação, impressão da apostila e modelo de certificado), e a
+// turma copiada nasce com todo gabarito bloqueado (B13), sem as liberações por aluno e sem
+// as liberações por grupo (C19, os grupos são da turma de origem).
+test('Duplicar curso: avaliação, impressão e certificado vão; gabarito bloqueado e sem liberação por aluno ou grupo', async () => {
+    freshInstall();
+    const source = db.memory.courses.find(course => course.id === COURSE);
+    source.avaliacao = { ativo: true, mediaMinima: 60 };
+    source.permitirImpressao = false;
+    source.certificado = { cargaHoraria: 160, texto: 'Certificamos que {nome} concluiu {curso}.' };
+    const sourceClass = db.memory.classes.find(cls => cls.courseId === COURSE);
+    sourceClass.releasedItems = { ...(sourceClass.releasedItems || {}), Gabarito_Avaliacao_REDES_1: true };
+    sourceClass.studentReleasedItems = { [STUDENT]: { Gabarito_Avaliacao_REDES_2: true } };
+    sourceClass.groupReleasedItems = { grp_1_abcdef: { Gabarito_Avaliacao_REDES_2: true, Apostila_REDES_2: true } };
+    const res = await asAdmin(request(app).post(`/api/admin/courses/${COURSE}/clone`)).send({ newId: 'COPIA3', newName: 'Cópia 3' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const copy = db.memory.courses.find(course => course.id === 'COPIA3');
+    assert.deepEqual(copy.avaliacao, source.avaliacao);
+    assert.equal(copy.permitirImpressao, false);
+    assert.deepEqual(copy.certificado, source.certificado);
+    coursePackage.COURSE_PACKAGE_FIELDS.filter(field => field !== 'name' && field !== 'structure')
+        .forEach(field => assert.deepEqual(copy[field], source[field], field));
+    const clonedClass = db.memory.classes.find(cls => cls.courseId === 'COPIA3');
+    assert.equal(clonedClass.releasedItems.Gabarito_Avaliacao_REDES_1_COPIA3, false);
+    Object.entries(clonedClass.releasedItems).filter(([key]) => key.startsWith('Gabarito_'))
+        .forEach(([key, value]) => assert.equal(value, false, key));
+    assert.deepEqual(clonedClass.studentReleasedItems, {});
+    assert.equal(clonedClass.groupReleasedItems, undefined);
+    assert.equal(clonedClass.releaseBaseline.origem, 'copia');
+    // A origem continua como estava.
+    assert.equal(sourceClass.releasedItems.Gabarito_Avaliacao_REDES_1, true);
+    assert.ok(sourceClass.groupReleasedItems.grp_1_abcdef);
+});
+
 // ------------------------------------------------------------------ rodada de ajuste 1
 
 function evaluationPackage({ questions, bank = [], codigo = 'MALQ' } = {}) {
