@@ -117,7 +117,12 @@ app.use((req, res, next) => {
 app.use(compressTextResponses({ minBytes: 1024, maxBytes: 32 * 1024 * 1024, level: 6 }));
 const adminJsonParser = express.json({ limit: ADMIN_JSON_LIMIT });
 const defaultJsonParser = express.json({ limit: DEFAULT_JSON_LIMIT });
+// Primeiro acesso (A20): rota pública, até 4 KB contados no que chega (vale também para o
+// envio em pedaços, sem Content-Length), com ou sem sessão.
+const { isFirstAdminPath, FIRST_ADMIN_MAX_BODY_BYTES } = require('./routes/setupMode.js');
+const firstAdminJsonParser = express.json({ limit: FIRST_ADMIN_MAX_BODY_BYTES });
 function jsonParserFor(req) {
+    if (isFirstAdminPath(req.path)) return firstAdminJsonParser;
     if (resolveAdminSession(req)) return adminJsonParser;
     return defaultJsonParser;
 }

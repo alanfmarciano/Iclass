@@ -130,6 +130,81 @@ test('[UC-PRIMEIROUSO-002] POST /api/setup/first-admin cria o administrador, apa
     assert.equal(db.memory.admins[0].email, 'maria@escola.com.br');
 });
 
+test('[UC-PRIMEIROUSO-002] first-admin e state só valem com Host e Origin de laço de verdade (DNS rebinding)', async () => {
+    const setupMode = require('../../backend/routes/setupMode.js');
+    for (const host of ['localhost', '127.0.0.1', '127.1.2.3', '[::1]', '::1']) {
+        assert.equal(setupMode.isLoopbackHostname(host), true, host);
+    }
+    for (const host of ['127.0.0.1.attacker.example', '127.0.0.1.nip.io', 'localhost.evil.com', 'localhost.', '127.example', '10.0.0.5', '192.168.0.10', '[::2]', '', 'iclass.local']) {
+        assert.equal(setupMode.isLoopbackHostname(host), false, host);
+    }
+
+    const snapshot = () => JSON.stringify({ admins: db.memory.admins, setup: db.memory.config.settings.setup });
+    const before = snapshot();
+    // Um nome de DNS que aponta para 127.0.0.1 (o pedido chega pelo loopback): o navegador
+    // manda esse nome no Host e no Origin. Nada muda.
+    const rebinding = [
+        { Host: '127.0.0.1.attacker.example:5111', Origin: 'http://127.0.0.1.attacker.example:5111' },
+        { Host: '127.0.0.1.nip.io:5111', Origin: 'http://127.0.0.1.nip.io:5111' },
+        { Host: '127.0.0.1.nip.io:5111' },
+        { Host: 'localhost.evil.com:5111', Origin: 'http://localhost:5111' },
+        { Host: 'localhost:5111', Origin: 'http://127.0.0.1.nip.io:5111' },
+        { Host: 'localhost:5111', Origin: 'null' },
+    ];
+    for (const headers of rebinding) {
+        const res = await request(app).post('/api/setup/first-admin').set(headers).send(NEW).expect(403);
+        assert.equal(res.body.code, 'setup_other_origin', JSON.stringify(headers));
+    }
+    const state = await request(app).get('/api/setup/state').set('Host', '127.0.0.1.attacker.example:5111').expect(200);
+    assert.deepEqual(state.body, { primeiroAcesso: false, esteComputador: false });
+    assert.equal(snapshot(), before);
+    assert.equal(fs.existsSync(bootstrapFile), true);
+
+    // localhost, 127.x e [::1] continuam (com ou sem Origin).
+    const okState = await request(app).get('/api/setup/state').set('Host', '[::1]:5111').expect(200);
+    assert.deepEqual(okState.body, { primeiroAcesso: true, esteComputador: true });
+    await request(app).post('/api/setup/first-admin').set({ Host: '[::1]:5111', Origin: 'http://[::1]:5111' }).send({ ...NEW, nome: '' }).expect(400);
+    await request(app).post('/api/setup/first-admin').set({ Host: '127.0.0.2:5111' }).send({ ...NEW, nome: '' }).expect(400);
+    const created = await request(app).post('/api/setup/first-admin').set({ Host: 'LOCALHOST:5111', Origin: 'http://localhost:5111' }).send(NEW).expect(200);
+    assert.equal(created.body.email, 'maria@escola.com.br');
+});
+
+test('[UC-PRIMEIROUSO-002] first-admin: o limite de 4 KB vale também para o corpo enviado em pedaços (sem Content-Length)', async () => {
+    const http = require('node:http');
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    const { port } = server.address();
+    const send = (pathname, payload) => new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port, path: pathname, method: 'POST', headers: { 'Content-Type': 'application/json' } }, res => {
+            let text = '';
+            res.setEncoding('utf8');
+            res.on('data', chunk => { text += chunk; });
+            res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+        });
+        req.on('error', reject);
+        // Vários write() sem Content-Length: o Node manda Transfer-Encoding: chunked.
+        for (let i = 0; i < payload.length; i += 1024) req.write(payload.slice(i, i + 1024));
+        req.end();
+    });
+    try {
+        const before = JSON.stringify(db.memory.admins);
+        const payload = JSON.stringify({ ...NEW, pad: 'x'.repeat(200000) });
+        for (const pathname of ['/api/setup/first-admin', '/API/Setup/First-Admin/', '/api/setup/first-admin/']) {
+            const res = await send(pathname, payload);
+            assert.equal(res.status, 413, `${pathname}: ${res.text}`);
+            assert.match(JSON.parse(res.text).error, /grandes demais/);
+        }
+        assert.equal(JSON.stringify(db.memory.admins), before, 'nada criado');
+        assert.equal(setupState.isFirstAccessPending(db.memory), true);
+
+        // O mesmo formulário, pequeno e em pedaços, passa.
+        const ok = await send('/api/setup/first-admin', JSON.stringify(NEW));
+        assert.equal(ok.status, 200, ok.text);
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+});
+
 test('[UC-PRIMEIROUSO-002] first-admin recusa outro aparelho, outra origem e dados ruins (sem mudar nada)', async () => {
     const snapshot = () => JSON.stringify({ admins: db.memory.admins, setup: db.memory.config.settings.setup });
     const before = snapshot();
@@ -164,7 +239,7 @@ test('[UC-PRIMEIROUSO-002] first-admin recusa outro aparelho, outra origem e dad
         assert.equal(res.body.error, error, JSON.stringify(body));
     }
     const big = await request(app).post('/api/setup/first-admin').send({ ...NEW, extra: 'x'.repeat(5000) }).expect(413);
-    assert.equal(big.body.error, 'Dados enviados grandes demais.');
+    assert.equal(big.body.error, 'Os dados enviados são grandes demais.');
 
     assert.equal(snapshot(), before, 'nenhuma recusa mexe na conta nem no setup');
     assert.equal(fs.existsSync(bootstrapFile), true);

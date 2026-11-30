@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const net = require('net');
 const express = require('express');
 const db = require('../database.js');
 const { recordAudit } = require('../utils/audit.js');
@@ -29,6 +30,7 @@ function isLoopbackAddress(address) {
 // ICLASS_TEST_REMOTE_IPS contam como outro aparelho (a mesma regra de
 // utils/networkPolicy.js), para conferir a recusa numa máquina só.
 const FIRST_ADMIN_MAX_BODY_BYTES = 4 * 1024;
+const FIRST_ADMIN_PATH = '/api/setup/first-admin';
 const FIRST_ADMIN_NAME_MIN = 3;
 const FIRST_ADMIN_NAME_MAX = 80;
 const FIRST_ADMIN_SCHEMA = body({
@@ -48,6 +50,12 @@ function normalizeAddress(value) {
     return ip;
 }
 
+// O Express casa a rota sem olhar maiúsculas nem a barra final: o leitor de 4 KB do
+// server.js usa a mesma regra para não deixar passar /API/Setup/First-Admin/.
+function isFirstAdminPath(pathname) {
+    return String(pathname || '').toLowerCase().replace(/\/+$/, '') === FIRST_ADMIN_PATH;
+}
+
 function testRemoteAddresses() {
     if (process.env.TEST_MODE !== '1') return null;
     const list = String(process.env.ICLASS_TEST_REMOTE_IPS || '').split(',').map(normalizeAddress).filter(Boolean);
@@ -62,18 +70,44 @@ function isSetupComputer(req) {
     return ip === '::1' || /^127\./.test(ip);
 }
 
+// Nome de máquina que só pode ser este computador: 'localhost' ou um IP literal de laço
+// (127.0.0.0/8 ou ::1). Um nome qualquer que só COMEÇA com '127.' (127.0.0.1.site.example)
+// é de DNS e pode apontar para cá por DNS rebinding, então não conta.
+function isLoopbackHostname(hostname) {
+    const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+    if (host === 'localhost') return true;
+    const kind = net.isIP(host);
+    if (kind === 4) return host.startsWith('127.');
+    if (kind === 6) return host === '::1';
+    return false;
+}
+
 // Pedido de outra página aberta no navegador deste computador (um site qualquer mandando
-// o formulário): com Origin, só a do próprio IClass no loopback passa. O CORS já barra o
-// JSON vindo de fora; isto vale também para o envio sem pré-consulta.
+// o formulário, ou um nome de DNS que passou a apontar para 127.0.0.1): o Host tem de ser
+// localhost ou o IP de laço (o navegador manda o nome que está na barra de endereço) e,
+// com Origin, só a do próprio IClass no loopback passa. O CORS já barra o JSON vindo de
+// fora; isto vale também para o envio sem pré-consulta.
+function hostnameOf(value) {
+    try {
+        return new URL(value).hostname;
+    } catch (e) {
+        return null;
+    }
+}
+
+function isLocalHost(req) {
+    const host = req.get('host');
+    if (!host) return false;
+    const hostname = hostnameOf(`http://${host}`);
+    return hostname !== null && isLoopbackHostname(hostname);
+}
+
 function isLocalOrigin(req) {
+    if (!isLocalHost(req)) return false;
     const origin = req.get('origin');
     if (!origin) return true;
-    try {
-        const host = new URL(origin).hostname.replace(/^\[|\]$/g, '').toLowerCase();
-        return host === 'localhost' || host === '::1' || /^127\./.test(host);
-    } catch (e) {
-        return false;
-    }
+    const hostname = hostnameOf(origin);
+    return hostname !== null && isLoopbackHostname(hostname);
 }
 
 function otherDeviceMessage(req) {
@@ -276,7 +310,7 @@ function createSetupModeRouter(options = {}) {
     // primeiroAcesso: este computador pode criar o administrador agora;
     // esteComputador: o pedido veio do próprio computador do IClass.
     router.get('/api/setup/state', (req, res) => {
-        const local = isSetupComputer(req);
+        const local = isSetupComputer(req) && isLocalHost(req);
         res.json({ primeiroAcesso: local && setupState.isFirstAccessPending(db.memory), esteComputador: local });
     });
 
@@ -286,11 +320,14 @@ function createSetupModeRouter(options = {}) {
     // resposta traz a sessão do instrutor (igual ao admin-login). 403 de outro aparelho;
     // 409 quando o IClass já está configurado (ou a admin@local já foi aberta com a senha
     // temporária); 400 com o campo para o resto.
-    router.post('/api/setup/first-admin', async (req, res) => {
+    router.post(FIRST_ADMIN_PATH, async (req, res) => {
         if (!isSetupComputer(req)) return res.status(403).json({ error: otherDeviceMessage(req), code: 'setup_other_device' });
         if (!isLocalOrigin(req)) return res.status(403).json({ error: 'Pedido recusado: abra o IClass pelo endereço http://localhost neste computador.', code: 'setup_other_origin' });
-        if (Number(req.get('content-length') || 0) > FIRST_ADMIN_MAX_BODY_BYTES) {
-            return res.status(413).json({ error: 'Dados enviados grandes demais.' });
+        // O leitor de JSON desta rota já para em 4 KB, com ou sem Content-Length (server.js,
+        // firstAdminJsonParser); a conta abaixo vale para qualquer outro caminho até aqui.
+        if (Number(req.get('content-length') || 0) > FIRST_ADMIN_MAX_BODY_BYTES
+            || Buffer.byteLength(JSON.stringify(req.body || {}), 'utf8') > FIRST_ADMIN_MAX_BODY_BYTES) {
+            return res.status(413).json({ error: 'Os dados enviados são grandes demais.' });
         }
         const before = setupState.firstAccessState(db.memory);
         if (!before.pending) {
@@ -352,3 +389,6 @@ module.exports = createSetupModeRouter();
 module.exports.createSetupModeRouter = createSetupModeRouter;
 module.exports.isLoopbackAddress = isLoopbackAddress;
 module.exports.isSetupComputer = isSetupComputer;
+module.exports.isLoopbackHostname = isLoopbackHostname;
+module.exports.isFirstAdminPath = isFirstAdminPath;
+module.exports.FIRST_ADMIN_MAX_BODY_BYTES = FIRST_ADMIN_MAX_BODY_BYTES;

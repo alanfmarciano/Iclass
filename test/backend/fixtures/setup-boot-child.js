@@ -16,6 +16,7 @@ const logs = [];
 const db = require('../../../backend/database.js');
 const { prepareServer, describeBootFailure } = require('../../../backend/server.js');
 const setupState = require('../../../backend/utils/setupState.js');
+const { effectiveBrandingFor } = require('../../../backend/utils/branding.js');
 
 function finish(result, exitCode = 0) {
     process.stdout.write(`@@${JSON.stringify(result)}`);
@@ -44,6 +45,7 @@ function finish(result, exitCode = 0) {
         classes: (memory.classes || []).map(cls => cls.name),
         schools: (memory.schools || []).map(school => school.name),
         branding: memory.branding || null,
+        effectiveBranding: effectiveBrandingFor(memory).effective,
         releasedItems: memory.config ? memory.config.releasedItems : undefined,
         hasAdminPasswordInConfig: !!(memory.config && Object.prototype.hasOwnProperty.call(memory.config, 'adminPassword')),
         logs,

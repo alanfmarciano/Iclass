@@ -1056,10 +1056,13 @@ function legacyReleasedItems() {
 // a conta admin@local (com a troca obrigatória e a senha temporária no
 // bootstrap-admin.txt, até o primeiro acesso), a escola padrão "Minha instituição" e o
 // config vazio (releasedItems {}). Sem o curso legado, sem as turmas 1DES/2DES (que
-// nasciam com autocadastro aberto) e sem a identidade gravada pelo seed (a marca fica vazia
-// e vale o padrão de fábrica de utils/branding.js até a escola mudar). Também não recria o curso legado num banco em que os cursos
-// foram apagados. Com TEST_MODE=1 tudo continua como antes: o seed e os testes de ponta a
+// nasciam com autocadastro aberto) e sem a identidade de demonstração (nome "IClass" e o
+// vermelho): a marca nasce só com a cor neutra NEUTRAL_PRIMARY_COLOR (o nome segue o padrão
+// de fábrica de utils/branding.js até a escola mudar). Todo banco que já existe tem a marca
+// gravada pelo seed antigo, então a cor dele não muda. Também não recria o curso legado num
+// banco em que os cursos foram apagados. Com TEST_MODE=1 tudo continua como antes: o seed e os testes de ponta a
 // ponta dependem de curso_legacy_01 e 1DES.
+const NEUTRAL_PRIMARY_COLOR = '#2563eb';
 function populateDefaultsIfEmpty() {
     const demoSeed = process.env.TEST_MODE === '1';
     if (memoryDB.admins.length === 0) {
@@ -1114,13 +1117,10 @@ function populateDefaultsIfEmpty() {
         ];
     }
 
-    if (demoSeed && Object.keys(memoryDB.branding).length === 0) {
-        memoryDB.branding = {
-            id: 'default',
-            institutionName: 'IClass',
-            primaryColor: '#ef4444',
-            logoUrl: ''
-        };
+    if (Object.keys(memoryDB.branding || {}).length === 0) {
+        memoryDB.branding = demoSeed
+            ? { id: 'default', institutionName: 'IClass', primaryColor: '#ef4444', logoUrl: '' }
+            : { id: 'default', primaryColor: NEUTRAL_PRIMARY_COLOR };
     }
 
     // Fase I.1: garante uma escola padrão e vincula cursos sem schoolId a ela.

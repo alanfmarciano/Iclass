@@ -90,7 +90,11 @@ test('[UC-PRIMEIROUSO-001] instalação limpa: só a admin@local, a escola padr�
     assert.deepEqual(first.courses, [], 'sem o curso legado');
     assert.deepEqual(first.classes, [], 'sem as turmas 1DES/2DES de autocadastro aberto');
     assert.deepEqual(first.schools, ['Minha instituição']);
-    assert.deepEqual(first.branding, {}, 'sem a identidade gravada pelo seed (vale o padrão de fábrica do white-label)');
+    // D15: sem a identidade de demonstração (nome 'IClass' e o vermelho #ef4444); só a cor
+    // neutra, e o nome segue o padrão de fábrica do white-label.
+    assert.deepEqual(first.branding, { id: 'default', primaryColor: '#2563eb' }, 'sem a identidade de demonstração nem a cor vermelha');
+    assert.equal(first.effectiveBranding.primaryColor, '#2563eb');
+    assert.equal(first.effectiveBranding.displayName, 'IClass');
     assert.deepEqual(first.releasedItems, {});
     assert.equal(first.hasAdminPasswordInConfig, false, 'o config não guarda a senha antiga');
     assert.equal(first.bootstrapFile, true, 'a senha temporária continua no arquivo até o primeiro acesso');
@@ -105,6 +109,7 @@ test('[UC-PRIMEIROUSO-001] instalação limpa: só a admin@local, a escola padr�
     assert.deepEqual(second.courses, []);
     assert.deepEqual(second.classes, []);
     assert.deepEqual(second.setup, { origem: 'instalacao-nova' });
+    assert.deepEqual(second.branding, first.branding, 'a cor gravada no primeiro boot fica');
     assert.equal(second.firstAccess.pending, true);
     assert.equal(temporaryPassword(dir.bootstrapFile), password);
 });
@@ -115,6 +120,7 @@ test('[UC-PRIMEIROUSO-001] com TEST_MODE=1 o seed de demonstração continua (cu
     assert.ok(seeded.courses.includes('curso_legacy_01'));
     assert.deepEqual(seeded.classes.slice().sort(), ['1DES', '2DES']);
     assert.equal(seeded.branding.institutionName, 'IClass', 'a marca de demonstração continua');
+    assert.equal(seeded.branding.primaryColor, '#ef4444');
     assert.equal(seeded.setup.origem, 'migrada', 'com curso, o banco conta como em uso (o assistente não aparece no modo demonstração)');
 });
 
@@ -177,6 +183,10 @@ test('[UC-PRIMEIROUSO-003] banco da 281029f: setup migrada, o arquivo da senha i
     assert.ok(first.setup.assistenteConcluidoEm > 0, 'o assistente do A21 nunca aparece para quem já usa o IClass');
     assert.deepEqual(first.firstAccess, { pending: false, reason: 'configurado' });
     assert.ok(first.courses.length > 0, 'nada do banco some');
+    // A marca gravada pelo seed antigo fica como está (a cor neutra é só do banco vazio).
+    const storedBranding = await withDb(dir.dbFile, async ({ all }) => JSON.parse((await all("SELECT value FROM branding WHERE key = 'default'"))[0].value));
+    assert.equal(storedBranding.primaryColor, '#ef4444');
+    assert.deepEqual(first.branding, storedBranding);
     // A admin@local deste banco ainda tem a troca obrigatória: a senha do arquivo ainda vale.
     assert.equal(first.bootstrapFile, true);
     assert.deepEqual(first.bootstrapRemoved, []);
