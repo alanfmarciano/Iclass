@@ -113,10 +113,8 @@ const { extractBranding, extractInstitutional, validateBrandingPatch } = require
 const { VALID_POLICIES, calculateAttemptResult, effectiveScore, enrichSubmissionsWithAttemptResult, integrityDecision, isAwaitingCorrection, normalizeScore } = require('../utils/submissionAttempts.js');
 const {
     MANUAL_TYPES,
-    buildClassGradebook,
     buildCsv,
     MANUAL_TYPE_LABELS,
-    classGradingContext,
     consolidatedStudentAverage,
     isManualItemId,
     newManualItemId,
@@ -148,7 +146,7 @@ const {
     structureExamIndex,
 } = require('../utils/gradebook.js');
 const { XLSX_CONTENT_TYPE } = require('../utils/tabularFile.js');
-const { buildStudentReport } = require('../utils/studentReport.js');
+const { buildScopedClassGradebook, buildStudentReport } = require('../utils/studentReport.js');
 const { isStudentSessionOnline, sessionLastSeen } = require('../utils/studentSessions.js');
 const { revokeStudentSession, studentSessionByEmail } = require('../utils/authSessions.js');
 const loginGuard = require('../utils/loginGuard.js');
@@ -244,6 +242,7 @@ const { createAdminMessagesRouter } = require('./adminMessages.js');
 const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminDiaryRouter } = require('./adminDiary.js');
+const { createAdminReportsRouter } = require('./adminReports.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
 const { body, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
@@ -3939,8 +3938,8 @@ router.use(createAdminStudentRecordsRouter());
 router.use(createAdminCoursesRouter());
 // Rotas novas da fase 3 (ordem_no_createApp do plano), depois do router de cursos:
 // calendário acadêmico (P2), correção do professor (P3-S4a), banco de questões (P3-S9a),
-// tarefas com envio de arquivo (P1-b e P1-d), diário de classe (P4-S7), pacote de curso
-// (P4-S14), grupos de alunos (P5-S4), pré-visualização como aluno (P5-S6a) e conversas
+// tarefas com envio de arquivo (P1-b e P1-d), diário de classe (P4-S7), relatórios
+// (P4-S9), pacote de curso (P4-S14), grupos de alunos (P5-S4), pré-visualização como aluno (P5-S6a) e conversas
 // com os alunos (P5-S7a).
 router.use(createAdminAcademicRouter());
 router.use(createAdminCorrectionsRouter());
@@ -3948,6 +3947,8 @@ router.use(createAdminQuestionBankRouter());
 router.use(createAdminAssignmentsRouter());
 // Diário de classe (P4-S7): conteúdo de cada aula do dia, na Chamada.
 router.use(createAdminDiaryRouter());
+// Central de relatórios (P4-S9): catálogo, tela, CSV, XLSX e impressão.
+router.use(createAdminReportsRouter());
 // Pacote de curso (P4-S14): exportar e importar entre instalações.
 router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
 router.use(createAdminGroupsRouter());
@@ -5473,21 +5474,10 @@ router.get('/api/admin/gradebook', (req, res) => {
         if (!adminCanAccessClass(matchedAdmin, studentClass, courseId)) return res.status(403).json({ error: 'Turma não autorizada para esta conta.' });
 
         const course = (db.memory.courses || []).find(item => String(item.id) === courseId) || null;
-        const structure = effectiveStructure(courseId, studentClass)?.structure || course?.structure || [];
-        const submissions = scopeSubmissionsToContext(filterSubmissionsForAdmin(db.memory.submissions || [], matchedAdmin), gradeScope(courseId, studentClass));
-        const students = filterStudentsForAdmin(db.memory.students || [], matchedAdmin)
-            .filter(student => studentBelongsToClass(student, studentClass, courseId));
         // Contexto de notas da turma (B6 / P2-S3): avaliações manuais, itens dos provedores
-        // e, com os critérios do curso ligados, etapas, média final, situação e menção.
-        const grading = classGradingContext(db.memory, { course, cls, structure, hoje: settingsUtil.today() });
-        const gradebook = buildClassGradebook({
-            students,
-            submissions,
-            structure,
-            evaluations: db.memory.evaluations || {},
-            applications: db.memory.examApplications || [],
-            grading,
-        });
+        // e, com os critérios do curso ligados, etapas, média final, situação e menção. A
+        // mesma conta do relatório "Notas da turma" (B13, studentReport.js).
+        const gradebook = buildScopedClassGradebook(db.memory, { account: matchedAdmin, cls, course });
 
         const format = String(req.query.format || '').toLowerCase();
         if (format === 'csv' || format === 'xlsx') {

@@ -80,6 +80,7 @@ const examDraw = require('../utils/examDraw.js');
 // abre, fecha e libera roda no timer do servidor (server.js); aqui ficam as rotas.
 const examSchedule = require('../utils/examSchedule.js');
 const { recordAudit } = require('../utils/audit.js');
+const { recordMaterialRelease } = require('../utils/materialReleases.js');
 const { displayName, normalizeEmail, studentInClass } = require('../utils/students.js');
 const { answerIdSecret } = require('../utils/examAnswerIds.js');
 const {
@@ -2513,6 +2514,9 @@ function createAdminExamConfigRouter() {
                     });
                 }
             }
+            // O que a turma (ou o aluno) via antes: liberar ou esconder o material entra na
+            // auditoria só quando isso muda (content_released / content_hidden, B13, D8 do P4).
+            const visibleBefore = getReleasedItemsForClass(cls, normalizedStudentEmail)[itemKey] === true;
             let affectedApplication = null;
             if (normalizedStudentEmail) {
                 if (!cls.studentReleasedItems) cls.studentReleasedItems = {};
@@ -2642,6 +2646,15 @@ function createAdminExamConfigRouter() {
                     cls.releaseMeta[key] = { by: releaseActor, at, released: !!released };
                 });
             }
+            recordMaterialRelease(db.memory, {
+                req,
+                cls,
+                itemKey,
+                studentEmail: normalizedStudentEmail,
+                before: visibleBefore,
+                after: getReleasedItemsForClass(cls, normalizedStudentEmail)[itemKey] === true,
+                chaves: familyAnswerKeys,
+            });
             await persistClasses(classes);
             res.json({
                 success: true,
