@@ -112,7 +112,11 @@ test('[UC-REDE-001] "Outros aparelhos só com conexão segura" é recusado sem a
 });
 
 test('[UC-REDE-001] valor inválido é recusado sem gravar', async () => {
-    for (const body of [{}, { adminAccess: 'todos' }, { adminAccess: 1 }, { adminAccess: null }, { adminAccess: ['local'] }, { adminAccess: { local: true } }]) {
+    // Pedido vazio: a frase cita os quatro campos, sem apontar só o adminAccess (junção J3).
+    const empty = await asAdmin(request(app).post('/api/admin/network-settings')).send({});
+    assert.equal(empty.status, 400);
+    assert.deepEqual(empty.body, { success: false, error: 'Diga o que mudar na rede: onde o painel do professor abre, a conexão segura dos alunos, o nome na rede ou se o nome fica ligado.' });
+    for (const body of [{ adminAccess: 'todos' }, { adminAccess: 1 }, { adminAccess: null }, { adminAccess: ['local'] }, { adminAccess: { local: true } }]) {
         const res = await asAdmin(request(app).post('/api/admin/network-settings')).send(body);
         assert.equal(res.status, 400, JSON.stringify(body));
         assert.deepEqual(res.body, { success: false, error: 'Escolha onde o painel do professor pode abrir.', field: 'adminAccess' });

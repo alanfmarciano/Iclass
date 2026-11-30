@@ -1003,6 +1003,8 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
         validateAdmin(req, res, () => res.json(networkSettingsPayload(req)));
     });
 
+    const NETWORK_SETTINGS_EMPTY_ERROR = 'Diga o que mudar na rede: onde o painel do professor abre, a conexão segura dos alunos, o nome na rede ou se o nome fica ligado.';
+
     router.post('/api/admin/network-settings', (req, res) => {
         validateAdmin(req, res, async (config, account) => {
             if (!isFullAdmin(account)) {
@@ -1014,8 +1016,10 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             const hasStudents = body.studentsHttps !== undefined;
             const hasHostname = body.hostname !== undefined;
             const hasMdns = body.mdns !== undefined;
+            // Pedido sem nenhum dos quatro campos: a frase cita todos (junção J3, leve do A21c;
+            // antes repetia a do adminAccess, como se só ele existisse).
             if (!hasAccess && !hasStudents && !hasHostname && !hasMdns) {
-                return res.status(400).json({ success: false, error: 'Escolha onde o painel do professor pode abrir.', field: 'adminAccess' });
+                return res.status(400).json({ success: false, error: NETWORK_SETTINGS_EMPTY_ERROR });
             }
             // Nome na rede (A21c): 'Sala3' e 'sala3.local' viram 'sala3'; espaço, acento,
             // sublinhado e 'localhost' são recusados sem gravar nada.
