@@ -737,6 +737,66 @@ test('[UC-RESPONSAVEL-003] aluno que saiu da turma: a exceção é da matrícula
     assert.equal(db.memory.guardianContacts.length, 2, 'as recusas não gravaram nada');
 });
 
+test('[UC-RESPONSAVEL-003] aluno que saiu da turma e ficou sem turma, ou foi para turma de outra escola: a secretaria e a coordenação da escola antiga deixam de enxergá-lo, só o administrador vê o histórico da turma antiga', async () => {
+    db.memory.schools.push({ id: 'escola_x', name: 'Outra Escola', info: { tradeName: 'Outra Escola' }, branding: {} });
+    db.memory.courses.push({ id: 'curso_x', name: 'Mecânica', schoolId: 'escola_x', disciplinas: [], structure: [] });
+    db.memory.classes.push({ name: 'X1', courseId: 'curso_x', period: 'Noite' });
+    const pass = db.hashPassword('Senha-forte-123');
+    db.memory.admins.push(
+        { email: 'sec@resp.local', name: 'Secretaria', role: 'secretaria', password: pass, assignedSchoolIds: ['escola_r'] },
+        { email: 'secx@resp.local', name: 'Secretaria da outra escola', role: 'secretaria', password: pass, assignedSchoolIds: ['escola_x'] },
+    );
+    ['sec', 'secx'].forEach(who => { tokens[who] = createAdminSession(db.memory, `${who}@resp.local`); });
+    const first = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02' });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const bruno = await record({ email: BRUNO, motivo: 'faltas', canal: 'telefone', de: '2026-03-02', ate: '2026-03-02', autorizadoPeloAluno: true });
+    assert.equal(bruno.status, 201, JSON.stringify(bruno.body));
+    const email = encodeURIComponent(ANA);
+    const ana = db.memory.students.find(item => item.email === ANA);
+    // Enquanto a aluna está numa turma da escola, a secretaria e a coordenação dela veem.
+    ana.classes = [{ name: OTHER, courseId: COURSE }];
+    for (const who of ['sec', 'coord']) {
+        const res = await as(who, request(app).get(`/api/admin/guardian-contacts?${Q}&email=${email}`));
+        assert.equal(res.status, 200, `${who}: ${JSON.stringify(res.body)}`);
+    }
+    for (const [caso, classes] of [['sem turma', []], ['turma de outra escola', [{ name: 'X1', courseId: 'curso_x' }]]]) {
+        ana.classes = classes;
+        // Administrador: histórico pela turma, pela turma + aluna e pela aluna.
+        const whole = await as('admin', request(app).get(`/api/admin/guardian-contacts?${Q}`));
+        assert.equal(whole.status, 200, `${caso}: ${JSON.stringify(whole.body)}`);
+        assert.deepEqual(whole.body.contatos.map(item => item.id).sort(), [first.body.contato.id, bruno.body.contato.id].sort(), caso);
+        const one = await as('admin', request(app).get(`/api/admin/guardian-contacts?${Q}&email=${email}`));
+        assert.equal(one.status, 200, `${caso}: ${JSON.stringify(one.body)}`);
+        assert.deepEqual(one.body.contatos.map(item => item.id), [first.body.contato.id], caso);
+        const byEmail = await as('admin', request(app).get(`/api/admin/guardian-contacts?email=${email}`));
+        assert.equal(byEmail.status, 200, `${caso}: ${JSON.stringify(byEmail.body)}`);
+        assert.deepEqual(byEmail.body.turmas.map(item => [item.studentClass, item.matriculado]), [[CLASS, false]], caso);
+        // Secretaria e coordenação da escola antiga: a aluna saiu do escopo delas.
+        for (const who of ['sec', 'coord']) {
+            const res = await as(who, request(app).get(`/api/admin/guardian-contacts?${Q}&email=${email}`));
+            assert.equal(res.status, 403, `${caso} ${who}: ${JSON.stringify(res.body)}`);
+            const mine = await as(who, request(app).get(`/api/admin/guardian-contacts?email=${email}`));
+            assert.equal(mine.status, 403, `${caso} ${who}: ${JSON.stringify(mine.body)}`);
+            const list = await as(who, request(app).get(`/api/admin/guardian-contacts?${Q}`));
+            assert.equal(list.status, 200, `${caso} ${who}: ${JSON.stringify(list.body)}`);
+            assert.deepEqual(list.body.contatos.map(item => item.id), [bruno.body.contato.id], `${caso} ${who}: sem as linhas da aluna`);
+        }
+        const fix = await record({ email: ANA, motivo: 'outro', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02', corrige: first.body.contato.id }, 'sec');
+        assert.equal(fix.status, 403, `${caso}: ${JSON.stringify(fix.body)}`);
+    }
+    // A secretaria da escola nova enxerga a aluna, mas não a turma antiga (de outra escola).
+    const secx = await as('secx', request(app).get(`/api/admin/guardian-contacts?email=${email}`));
+    assert.equal(secx.status, 200, JSON.stringify(secx.body));
+    assert.deepEqual(secx.body.turmas, []);
+    assert.deepEqual(secx.body.contatos, []);
+    const secxOld = await as('secx', request(app).get(`/api/admin/guardian-contacts?${Q}&email=${email}`));
+    assert.equal(secxOld.status, 403, JSON.stringify(secxOld.body));
+    assert.equal(db.memory.guardianContacts.length, 2, 'as recusas não gravaram nada');
+    // A correção pelo administrador continua valendo.
+    const adminFix = await record({ email: ANA, motivo: 'outro', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02', corrige: first.body.contato.id }, 'admin');
+    assert.equal(adminFix.status, 201, JSON.stringify(adminFix.body));
+});
+
 // ---------------------------------------------------------------------------
 // [UC-RESPONSAVEL-005] comunicado em lote e relatório 'Responsáveis a avisar' (B20 / P5-S9)
 // ---------------------------------------------------------------------------

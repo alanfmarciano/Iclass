@@ -33,7 +33,11 @@
 //   continuar enxergando o aluno (adminCanAccessStudent; o administrador e a secretaria e
 //   a coordenação da escola dele). O professor enxerga só os alunos das turmas que dá
 //   agora, então o aluno que saiu da turma dele fica fora, como na ficha e na Chamada (403
-//   no guarda, e o histórico da turma inteira vem sem as linhas dele).
+//   no guarda, e o histórico da turma inteira vem sem as linhas dele). Pelo mesmo motivo,
+//   a secretaria e a coordenação só continuam vendo enquanto o aluno estiver em alguma
+//   turma da escola delas: se ele ficou sem turma nenhuma ou foi para turma de outra
+//   escola, sai do escopo delas (como em Alunos), e só o administrador vê o histórico e
+//   corrige o contato da turma antiga.
 // - O IClass não manda nada (D1): o servidor só monta o texto e os links; quem clica abre
 //   o aplicativo do próprio aparelho. Links só com settings.comunicacao.linksExternos.
 // - Notas só pelo boletim (buildStudentReport) e só para quem lê nota
