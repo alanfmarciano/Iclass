@@ -9,7 +9,7 @@
 //      (junta) as aulas do dia.
 // GET  /api/admin/attendance/diary/month?courseId&studentClass&month=AAAA-MM[&disciplinaId]
 //      o diário do mês (B12 / P4-S8): por disciplina, as aulas dadas (chamada ou conteúdo),
-//      as previstas (calendário letivo), a presença de cada aluno por aula (P, F, J), as
+//      as previstas (calendário letivo), a presença de cada aluno por aula (P, F, J, A), as
 //      faltas e a frequência no mês e o conteúdo de cada aula; com a identidade da escola
 //      do curso e o fuso, para o documento impresso (web/src/features/admin/diarioPrint.js).
 //

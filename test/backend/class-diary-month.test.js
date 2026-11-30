@@ -1,11 +1,12 @@
 // Diário de classe do mês: presença por aula e aulas previstas x dadas (fase 3, B12 /
 // P4-S8, FUN-09; D5 do P4).
-// [UC-DIARIO-002] GET /api/admin/attendance/diary/month: as marcas P/F/J de cada aluno por
+// [UC-DIARIO-002] GET /api/admin/attendance/diary/month: as marcas P/F/J/A de cada aluno por
 //   aula batem com a presença (chamada, marcação individual e acesso no mesmo dia: vale o
 //   registro do dia, effectiveDayRecord); aula dada = chamada ou conteúdo do diário (o dia
 //   só com a presença do acesso não conta); previstas pelo calendário (grade, dias não
 //   letivos e período letivo), com aviso sem período letivo; a turma homônima de outro
-//   curso fica de fora; escopo, Coordenação lendo, mês e disciplina inválidos.
+//   curso fica de fora; escopo, Coordenação lendo, mês e disciplina inválidos (o ano 0000
+//   também); a justificada abonada sai 'A' e a que conta como falta, 'J'.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -189,14 +190,15 @@ test('[UC-DIARIO-002] o mês por disciplina: aulas dadas, previstas, marcas P/F/
     assert.equal(byName(red, 'Gabriela Reis').situacao, 'Transferido');
 
     // Marcas: a chamada vale sobre o acesso e a marcação individual do mesmo dia.
-    assert.deepEqual(marks(red, 'Ana Souza'), ['P', 'J', 'J', 'P', 'P', '']);
+    // A justificada abonada sai 'A' (não conta); a não abonada, 'J' (conta como falta).
+    assert.deepEqual(marks(red, 'Ana Souza'), ['P', 'A', 'A', 'P', 'P', '']);
     assert.deepEqual(marks(red, 'Carla Dias'), ['P', 'F', 'J', '', '', '']);
     assert.deepEqual(marks(red, 'Diego Melo'), ['P', '', '', '', '', '']);
     assert.deepEqual(marks(prog, 'Ana Souza'), ['F']);
     assert.deepEqual(marks(prog, 'Carla Dias'), ['P']);
     // Justificada abonada não conta como falta nem entra no total (Ana); a não abonada conta (Carla).
-    assert.deepEqual(['presencas', 'faltas', 'justificadas', 'frequencia'].map(key => byName(red, 'Ana Souza')[key]), [3, 0, 2, 100]);
-    assert.deepEqual(['presencas', 'faltas', 'justificadas', 'frequencia'].map(key => byName(red, 'Carla Dias')[key]), [1, 2, 1, 33]);
+    assert.deepEqual(['presencas', 'faltas', 'justificadas', 'abonadas', 'frequencia'].map(key => byName(red, 'Ana Souza')[key]), [3, 0, 2, 2, 100]);
+    assert.deepEqual(['presencas', 'faltas', 'justificadas', 'abonadas', 'frequencia'].map(key => byName(red, 'Carla Dias')[key]), [1, 2, 1, 0, 33]);
     assert.equal(byName(red, 'Gabriela Reis').frequencia, null);
     assert.equal(byName(prog, 'Ana Souza').frequencia, 0);
 
@@ -235,6 +237,13 @@ test('[UC-DIARIO-002] uma disciplina só, escopo, Coordenação, mês e discipli
     assert.match(badMonth.body.error, /Mês inválido/);
     const noMonth = await month('prof', `courseId=${COURSE}&studentClass=1DES`);
     assert.equal(noMonth.status, 400);
+    // Ano 0000 (ou de dois dígitos com zeros) não é mês de aula: 400 como o mês 13.
+    for (const invalid of ['0000-01', '0099-12', '1899-12', '2026-00']) {
+        const res = await month('prof', `courseId=${COURSE}&studentClass=1DES&month=${invalid}`);
+        assert.equal(res.status, 400, invalid);
+        assert.equal(res.body.field, 'month', invalid);
+    }
+    assert.equal((await month('prof', `courseId=${COURSE}&studentClass=1DES&month=1900-01`)).status, 200);
 
     const other = await month('prof2');
     assert.equal(other.status, 403);
@@ -284,6 +293,8 @@ test('[UC-DIARIO-002] previstas dentro do período letivo, até hoje no mês de 
     // Mês inválido.
     assert.equal(diary.diaryMonthView(memory, { cls, course, month: '2026-00' }).status, 400);
     assert.deepEqual(diary.monthRange('2028-02'), { de: '2028-02-01', ate: '2028-02-29' });
+    assert.equal(diary.monthRange('0000-01'), null);
+    assert.equal(diary.monthRange('0001-02'), null);
 });
 
 test('[UC-DIARIO-002] registro antigo (sem aulas por disciplina) usa a disciplina da grade; disciplina que saiu do curso aparece pelo código', () => {

@@ -512,7 +512,7 @@ describe('Diário de classe do mês (B12, FUN-09)', () => {
       expect(await screen.findByRole('dialog')).toHaveTextContent('Diário de classe do mês')
       expect(screen.getByLabelText('Mês')).toHaveValue('2026-11')
       const select = screen.getByLabelText('Disciplina')
-      expect([...select.options].map((option) => option.textContent)).toEqual(['Todas (uma folha por disciplina)', 'Redes', 'Programação'])
+      expect([...select.options].map((option) => option.textContent)).toEqual(['Todas (cada disciplina em folha separada)', 'Redes', 'Programação'])
       await user.selectOptions(select, 'PROG')
       await user.click(screen.getByRole('button', { name: 'Abrir para imprimir' }))
       await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary/month?')))

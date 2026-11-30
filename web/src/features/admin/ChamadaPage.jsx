@@ -166,7 +166,7 @@ export default function ChamadaPage() {
   // Exportar a presença (FUN-09): o período (padrão: o mês da data escolhida) e o curso.
   const [exportRange, setExportRange] = useState(null)
   // Diário de classe do mês (B12, FUN-09): o mês (padrão: o da data escolhida) e a
-  // disciplina ('' = todas, uma folha por disciplina).
+  // disciplina ('' = todas, cada uma nas suas folhas).
   const [diarioMes, setDiarioMes] = useState(null)
   const [disciplinas, setDisciplinas] = useState([])
   // Comunicado aos responsáveis em lote, impresso (B20 / P5-S9, FUN-11): o período
@@ -754,7 +754,7 @@ export default function ChamadaPage() {
         onClose={() => setDiarioMes(null)}
         onConfirm={() => imprimirDiario(diarioMes || {})}
         title="Diário de classe do mês"
-        message={`Documento da turma ${className}${courseName ? ` (${courseName})` : ''}: presença por aula, aulas previstas e dadas e o conteúdo de cada aula, uma folha por disciplina. Abre a caixa de impressão; para PDF, escolha "Salvar como PDF".`}
+        message={`Documento da turma ${className}${courseName ? ` (${courseName})` : ''}: presença por aula, aulas previstas e dadas e o conteúdo de cada aula, cada disciplina nas suas folhas. Abre a caixa de impressão; para PDF, escolha "Salvar como PDF".`}
         confirmLabel="Abrir para imprimir"
         confirmDisabled={!MONTH_RE.test(diarioMes?.month || '')}
       >
@@ -766,7 +766,7 @@ export default function ChamadaPage() {
           <label className="flex flex-col gap-1.5 text-sm font-medium text-text">Disciplina
             <select value={diarioMes?.disciplinaId || ''} onChange={(e) => setDiarioMes((cur) => ({ ...(cur || {}), disciplinaId: e.target.value }))}
               className="h-[38px] px-3 rounded-md bg-surface border border-border text-text text-sm w-full">
-              <option value="">Todas (uma folha por disciplina)</option>
+              <option value="">Todas (cada disciplina em folha separada)</option>
               {disciplinas.filter((d) => d && d.id).map((d) => <option key={d.id} value={d.id}>{d.nome || d.id}</option>)}
             </select>
           </label>

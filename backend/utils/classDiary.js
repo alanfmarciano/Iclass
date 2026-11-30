@@ -387,15 +387,22 @@ function saveDiaryDay(memory, { cls, course, date, versao, aulas, mesmoAssim = f
 //   letivo: a grade da semana no mês, sem os dias não letivos, com aviso.
 // - Presença: para cada aluno e aula dada, a marca do registro que vale no dia (o mesmo da
 //   frequência e da Chamada: attendanceUtil.effectiveDayRecord, sem a presença do acesso
-//   em dia não letivo): 'P' presente, 'F' falta, 'J' justificada, '' sem registro naquela
-//   aula. Faltas e frequência do mês contam como computeAttendanceStats: a justificada
-//   abonada não conta como falta nem entra no total.
+//   em dia não letivo): 'P' presente, 'F' falta, 'J' justificada que conta como falta,
+//   'A' justificada abonada, '' sem registro naquela aula. Faltas e frequência do mês
+//   contam como computeAttendanceStats: a justificada abonada ('A') não conta como falta
+//   nem entra no total.
 // Quem entra na lista de alunos é decisão de quem chama (a rota: matriculados no escopo da
 // conta e quem tem registro no mês); aqui só se calcula.
 
-const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+// Ano de 1900 em diante: o ano 0000 (ou 0099) não é mês de aula, e o Date.UTC leria os
+// anos 0 a 99 como 1900 a 1999.
+const MONTH_RE = /^((?:19|[2-9]\d)\d{2})-(0[1-9]|1[0-2])$/;
 const SEM_DISCIPLINA = 'Sem disciplina';
+// 'J' é a justificada que conta como falta; a justificada abonada (o dia está abonado,
+// aulaCountsAsFalta) sai como 'A', para o diário mostrar por que a coluna Faltas soma
+// algumas justificadas e outras não.
 const MARK_BY_STATUS = Object.freeze({ presente: 'P', falta: 'F', justificada: 'J' });
+const MARK_ABONADA = 'A';
 
 // Primeiro e último dia do mês 'AAAA-MM', ou null.
 function monthRange(month) {
@@ -564,8 +571,9 @@ function diaryMonthView(memory, { cls, course, month, disciplinaId = '', student
         const status = text(aula.status).toLowerCase();
         const mark = MARK_BY_STATUS[status] || '';
         if (mark === 'P') return { mark, conta: 'presente' };
-        if (mark && attendanceUtil.aulaCountsAsFalta(aula, rec.justificativa || null)) return { mark, conta: 'falta' };
-        return { mark, conta: null };
+        if (!mark) return { mark, conta: null };
+        if (attendanceUtil.aulaCountsAsFalta(aula, rec.justificativa || null)) return { mark, conta: 'falta' };
+        return { mark: mark === 'J' ? MARK_ABONADA : mark, conta: null };
     };
 
     const out = chosen.map(id => {
@@ -576,10 +584,13 @@ function diaryMonthView(memory, { cls, course, month, disciplinaId = '', student
             let presencas = 0;
             let faltas = 0;
             let justificadas = 0;
+            let abonadas = 0;
             own.forEach(lesson => {
                 const { mark, conta } = markOf(email, lesson);
                 marcas[lessonId(lesson.date, lesson.ordem)] = mark;
-                if (mark === 'J') justificadas += 1;
+                // justificadas: todas (as que contam e as abonadas); abonadas: só as que não contam.
+                if (mark === 'J' || mark === MARK_ABONADA) justificadas += 1;
+                if (mark === MARK_ABONADA) abonadas += 1;
                 if (conta === 'presente') presencas += 1;
                 else if (conta === 'falta') faltas += 1;
             });
@@ -591,6 +602,7 @@ function diaryMonthView(memory, { cls, course, month, disciplinaId = '', student
                 presencas,
                 faltas,
                 justificadas,
+                abonadas,
                 frequencia: presencas + faltas ? Math.round((presencas / (presencas + faltas)) * 100) : null,
             };
         });

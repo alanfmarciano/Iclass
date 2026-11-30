@@ -124,7 +124,8 @@ test('[UC-DIARIO-001] conteúdo das aulas salva sozinho e volta ao reabrir a dat
 });
 
 // Diário de classe do mês (B12 / P4-S8, FUN-09): com a chamada concluída e o conteúdo da
-// aula escrito, "Diário do mês" abre o documento para imprimir, uma folha por disciplina.
+// aula escrito, "Diário do mês" abre o documento para imprimir, cada disciplina nas suas
+// folhas e cada folha numa página.
 test('[UC-DIARIO-002] Diário do mês abre o documento com a presença e o conteúdo das aulas', async ({ page }) => {
     test.setTimeout(60000);
     await loginAdminAndEnterWorkspace(page);
@@ -163,6 +164,12 @@ test('[UC-DIARIO-002] Diário do mês abre o documento com a presença e o conte
     await expect(popup.getByText(texto)).toBeVisible();
     await expect(popup.locator('table.grade').first()).toContainText('Alice Aluna');
     await expect(popup.locator('.rodape').first()).toContainText('Gerado por');
+    // A J que conta como falta e a abonada (A) se distinguem na legenda.
+    await expect(popup.locator('.obs').first()).toContainText('A = falta justificada e abonada');
+    // Cada folha cabe numa página A4 deitada (o cabeçalho da escola em cada página).
+    const folhas = await popup.locator('article.folha').count();
+    const pdf = (await popup.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1');
+    expect((pdf.match(/\/Type\s*\/Page(?!s)/g) || []).length).toBe(folhas);
     await expect(dialogo).toBeHidden();
     await popup.close();
 });
