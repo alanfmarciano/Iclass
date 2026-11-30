@@ -236,7 +236,7 @@ Registra a presença por aula. Escolha a data, marque quem veio e salve. A prese
 
 **Conteúdo das aulas.** Abaixo da lista de alunos fica o bloco **Conteúdo das aulas**, com um cartão para cada aula do dia (por exemplo, "Aula 1 · 07:30 · Redes"). Escreva o **Conteúdo ministrado** e, se quiser, a **Atividade** passada. Salva sozinho, como a chamada ("Salvo às 10:42"), e vai para o diário de classe da turma (veja Diário de classe). Não escreva dados de alunos ali: o que for de um aluno vai na observação dele, na chamada.
 
-Num feriado ou outro dia sem aula, o bloco só aparece depois de **Fazer a chamada mesmo assim** (reposição): o conteúdo de um dia sem aula conta como aula dada, por isso ele vai junto com a chamada.
+Num feriado ou outro dia sem aula, o bloco só aparece depois de **Fazer a chamada mesmo assim** (reposição): o conteúdo de um dia sem aula conta como aula dada, por isso ele vai junto com a chamada. O conteúdo que você escreveu antes de o dia virar feriado continua aparecendo abaixo do aviso, marcado "fora da grade deste dia", e pode ser corrigido.
 
 **Exportar CSV.** O botão pede o período (o padrão é o mês da data escolhida) e baixa a planilha só desta turma, deste curso, com uma linha por aula de cada aluno. Ele aparece também em dia sem aula (sábado, feriado).
 

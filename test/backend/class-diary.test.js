@@ -336,6 +336,10 @@ test('[UC-DIARIO-001] dia não letivo: a grade do dia vem do calendário (lesson
     // mesmoAssim de tipo errado: 400 do schema.
     assert.equal((await save('prof', { versao: 2, mesmoAssim: 'sim', aulas: [] })).status, 400);
     assert.equal((await read('prof', `${Q}&mesmoAssim=talvez`)).status, 400);
+    // Os mesmos valores do roster da Chamada: antes, mesmoAssim=sim dava 400 só aqui.
+    const sim = await read('prof', `${Q}&mesmoAssim=sim`);
+    assert.equal(sim.status, 200);
+    assert.equal(sim.body.diario.mesmoAssim, true);
 });
 
 test('[UC-DIARIO-001] falha ao gravar no banco desfaz a mudança na memória; a tela tenta de novo com a mesma versão', async () => {

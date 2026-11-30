@@ -146,7 +146,8 @@ describe('Chamada em dia não letivo', () => {
     expect(await screen.findByText('Não há aula neste dia: Proclamação da República')).toBeInTheDocument()
     // Antes o botão só aparecia em dia com grade: num sábado ou feriado não dava para exportar o mês.
     expect(screen.getByRole('button', { name: 'Exportar CSV' })).toBeInTheDocument()
-    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringContaining('/api/admin/attendance/diary'))
+    // No dia sem aula o bloco só lê o conteúdo já gravado (sem a grade da reposição).
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?.*mesmoAssim=1/))
     await user.click(screen.getByRole('button', { name: 'Fazer a chamada mesmo assim' }))
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?.*&mesmoAssim=1$/)))
   })
@@ -295,4 +296,112 @@ describe('Exportar a presença e o conteúdo das aulas (B11, FUN-09)', () => {
     expect(screen.getAllByLabelText('Conteúdo ministrado')).toHaveLength(2)
     expect(mocks.get).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?courseId=curso1&studentClass=1DES&date=/))
   })
+
+  // Na Chamada inteira (não só no bloco sozinho): ao trocar de data, a tela ainda tem o
+  // roster da data anterior por uma renderização. Antes, o bloco montava ali com a data
+  // nova, desmontava no "carregando" e montava de novo: a primeira montagem (já fora da
+  // tela) pegava o texto que não tinha sido salvo, e ele sumia sem aviso; e a sessão
+  // largada fazia o navegador perguntar "Sair do site?" para sempre.
+  describe('trocar de data com o conteúdo por salvar', () => {
+    const vazio = (date) => ({ ...diario, date, aulas: diario.aulas.map((a) => ({ ...a })) })
+    function rotasComData() {
+      mocks.get.mockImplementation(async (url) => {
+        if (url.startsWith('/api/admin/attendance/diary')) {
+          const date = new URL(url, 'http://x').searchParams.get('date')
+          return { success: true, diario: vazio(date), limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+        }
+        return routes(url)
+      })
+    }
+    const diaryGets = (date) => mocks.get.mock.calls.map(([u]) => u).filter((u) => u.startsWith('/api/admin/attendance/diary') && u.includes(`date=${date}`))
+    function beforeUnloadBlocked() {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    async function abrirEscrever(texto) {
+      render(<ChamadaPage />)
+      await waitFor(() => expect(screen.getByLabelText('Data')).toHaveValue('2026-11-10'))
+      const campo = (await screen.findAllByLabelText('Conteúdo ministrado'))[0]
+      fireEvent.change(campo, { target: { value: texto } })
+    }
+    async function trocarData(date) {
+      fireEvent.change(screen.getByLabelText('Data'), { target: { value: date } })
+      await waitFor(() => expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue(''))
+      await waitFor(() => expect(diaryGets(date).length).toBeGreaterThan(0))
+    }
+
+    it('[UC-DIARIO-001] sem rede: o texto que não foi salvo volta, com o aviso e "Tentar salvar de novo", e só um pedido do diário por troca de data', async () => {
+      rotasComData()
+      mocks.post.mockRejectedValue(Object.assign(new Error('Sem conexão com o servidor.'), { status: 0 }))
+      await abrirEscrever('Sem rede')
+      await trocarData('2026-11-11')
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+      fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-11-10' } })
+      expect(await screen.findByText(/O texto que você escreveu neste dia não foi salvo quando você saiu dele/)).toBeInTheDocument()
+      expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Sem rede')
+      expect(screen.getByText(/Não salvo: Sem conexão com o servidor\./)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Tentar salvar de novo' })).toBeInTheDocument()
+      // Antes saíam dois GET do diário a cada troca (o bloco montava com o roster velho).
+      expect(diaryGets('2026-11-11')).toHaveLength(1)
+      expect(diaryGets('2026-11-10')).toHaveLength(2)
+      // O texto está na tela, por salvar: fechar a aba pergunta.
+      expect(beforeUnloadBlocked()).toBe(true)
+      // Gravou: nada mais por salvar, e fechar a aba não pergunta.
+      mocks.post.mockReset()
+      mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...vazio('2026-11-10'), versao: 1 } })
+      fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar de novo' }))
+      expect(await screen.findByText(/Salvo às/)).toBeInTheDocument()
+      expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ date: '2026-11-10', aulas: [{ ordem: 1, conteudo: 'Sem rede', atividade: '' }] }))
+      expect(beforeUnloadBlocked()).toBe(false)
+    })
+
+    it('[UC-DIARIO-001] outra pessoa gravou antes (409) depois de sair: na volta o texto vem com a pergunta; ver a versão salva não deixa aviso falso ao fechar a aba', async () => {
+      rotasComData()
+      const atual = { ...vazio('2026-11-10'), versao: 3, atualizadoPor: 'outra@x.local', aulas: diario.aulas.map((a) => ({ ...a, conteudo: a.ordem === 1 ? 'Texto da outra' : '' })) }
+      mocks.post.mockRejectedValue(Object.assign(new Error('O diário deste dia foi alterado em outra aba ou por outra pessoa.'), { status: 409, data: { code: 'diary_changed', atual } }))
+      await abrirEscrever('Meu texto')
+      await trocarData('2026-11-11')
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+      // O servidor agora tem a versão da outra pessoa.
+      mocks.get.mockImplementation(async (url) => {
+        if (url.startsWith('/api/admin/attendance/diary') && url.includes('date=2026-11-10')) return { success: true, diario: atual, limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+        if (url.startsWith('/api/admin/attendance/diary')) {
+          const date = new URL(url, 'http://x').searchParams.get('date')
+          return { success: true, diario: vazio(date), limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+        }
+        return routes(url)
+      })
+      fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-11-10' } })
+      expect(await screen.findByText(/O conteúdo deste dia foi alterado em outra aba ou por outra pessoa/)).toBeInTheDocument()
+      expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Meu texto')
+      fireEvent.click(screen.getByRole('button', { name: 'Ver a versão salva' }))
+      await waitFor(() => expect(screen.getAllByLabelText('Conteúdo ministrado')[0]).toHaveValue('Texto da outra'))
+      // Antes, a sessão largada da primeira montagem ficava "por salvar" até fechar a aba.
+      expect(beforeUnloadBlocked()).toBe(false)
+    })
+  })
+
+  it('[UC-DIARIO-001] feriado cadastrado depois do conteúdo: o conteúdo gravado aparece abaixo do aviso, fora da grade, e pode ser corrigido', async () => {
+    const feriado = { id: 'nl_9', nome: 'Feriado municipal', tipo: 'feriado', tipoRotulo: 'Feriado', inicio: '2026-11-10', fim: '2026-11-10', escopo: 'turma' }
+    const gravado = { ...diario, versao: 2, naoLetivo: feriado, aulas: [{ ...diario.aulas[0], naGrade: false, conteudo: 'Antes do feriado' }] }
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return { ...rosterWith([aluno('ana@x.local')]), aulas: [], aulasGrade: aulas, naoLetivo: feriado, foraDoPeriodo: false, mesmoAssim: false }
+      if (url.startsWith('/api/admin/attendance/diary')) return { success: true, diario: gravado, limites: { conteudoMax: 2000, atividadeMax: 1000 } }
+      return routes(url)
+    })
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: { ...gravado, versao: 3 } })
+    render(<ChamadaPage />)
+    expect(await screen.findByText('Não há aula neste dia: Feriado municipal')).toBeInTheDocument()
+    // Antes, só o cartão "Não há aula": o conteúdo gravado não aparecia na Chamada.
+    const campo = await screen.findByLabelText('Conteúdo ministrado')
+    expect(campo).toHaveValue('Antes do feriado')
+    expect(screen.getByText('fora da grade deste dia')).toBeInTheDocument()
+    // O pedido do dia sem aula não pede a grade da reposição.
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/attendance\/diary\?.*mesmoAssim=1/))
+    fireEvent.change(campo, { target: { value: 'Antes do feriado (corrigido)' } })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ versao: 2, aulas: [{ ordem: 1, conteudo: 'Antes do feriado (corrigido)', atividade: '' }] })), { timeout: 4000 })
+    expect(mocks.post.mock.calls[0][1]).not.toHaveProperty('mesmoAssim')
+  })
 })
+

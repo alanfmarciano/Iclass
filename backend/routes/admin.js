@@ -2755,8 +2755,8 @@ const ATT_ORIGIN_LABEL = { chamada: 'Chamada', manual: 'Manual', login: 'Automá
 // course_required: antes, a turma homônima de outro curso entrava na planilha. from e to
 // ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas; data que não
 // existe (2026-11-31) responde 400 com o campo, em vez de exportar o histórico inteiro.
-// Parâmetros conferidos por inputSchema (tipo e tamanho; repetido na URL vira lista e é
-// recusado).
+// Parâmetros conferidos por inputSchema (tipo e tamanho; repetido na URL vale o último,
+// como diz a API.md).
 const ATTENDANCE_EXPORT_QUERY = query({
     studentClass: str({ max: 100, label: 'turma' }),
     courseId: str({ max: 100, label: 'curso' }),

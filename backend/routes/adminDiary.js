@@ -52,7 +52,7 @@ const CLASS_FIELDS = {
 };
 
 const SCHEMAS = Object.freeze({
-    day: query({ ...CLASS_FIELDS, mesmoAssim: oneOf(['', '0', '1', 'true', 'false'], { label: 'mesmo assim' }) }),
+    day: query({ ...CLASS_FIELDS, mesmoAssim: oneOf(['', '0', '1', 'true', 'false', 'sim'], { label: 'mesmo assim' }) }),
     save: body({
         ...CLASS_FIELDS,
         mesmoAssim: bool({ nullable: true, label: 'mesmo assim' }),
@@ -110,7 +110,8 @@ function createAdminDiaryRouter() {
         if (!found) return undefined;
         if (!isValidDate(params.date)) return invalidDate(res);
         res.set('Cache-Control', 'no-store');
-        const mesmoAssim = params.mesmoAssim === '1' || params.mesmoAssim === 'true';
+        // Os mesmos valores que o roster da Chamada aceita para o "mesmo assim".
+        const mesmoAssim = ['1', 'true', 'sim'].includes(params.mesmoAssim);
         return res.json({ success: true, diario: view(found, params.date, mesmoAssim), limites: DIARY_LIMITS });
     }));
 

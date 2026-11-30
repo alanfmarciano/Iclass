@@ -148,6 +148,12 @@ export default function ChamadaPage() {
   // chamada já lançada naquela data, o servidor já entra no "mesmo assim" (chamadaNoDia).
   const [semAula, setSemAula] = useState(null)
   const [mesmoAssim, setMesmoAssim] = useState(false)
+  // A turma e a data do que está na tela (o roster carregado). Logo depois de trocar de
+  // data, a tela ainda tem o roster da data anterior por uma renderização: o conteúdo das
+  // aulas só monta quando o roster é da data escolhida, para não abrir (e largar) uma
+  // sessão do diário da data nova em cima da chamada da data velha.
+  const [loadedKey, setLoadedKey] = useState(null)
+  const viewKey = `${activeCourseId || ''}::${className || ''}::${date || ''}`
   // Exportar a presença (FUN-09): o período (padrão: o mês da data escolhida) e o curso.
   const [exportRange, setExportRange] = useState(null)
   const toast = useToast()
@@ -155,7 +161,8 @@ export default function ChamadaPage() {
   const autosaveRef = useRef(null)
 
   async function load(forcar = mesmoAssim) {
-    if (!className || !date) { setRoster([]); setGrade([]); setUi({}); setSemAula(null); return }
+    if (!className || !date) { setRoster([]); setGrade([]); setUi({}); setSemAula(null); setLoadedKey(null); return }
+    const requestedKey = `${activeCourseId || ''}::${className}::${date}`
     setLoading(true); setError(null)
     try {
       const r = await api.get(`/api/admin/attendance/roster?studentClass=${encodeURIComponent(className)}&courseId=${encodeURIComponent(activeCourseId || '')}&date=${encodeURIComponent(date)}${forcar ? '&mesmoAssim=1' : ''}`)
@@ -175,6 +182,7 @@ export default function ChamadaPage() {
         }
       })
       setUi(next); setDirty(false)
+      setLoadedKey(requestedKey)
       // Registro só da presença automática (acesso do aluno) não é rascunho do professor:
       // a tela pede para conferir e concluir (CRIT-02).
       const rows = r.roster || []
@@ -381,19 +389,33 @@ export default function ChamadaPage() {
           ) : grade.length === 0 && semAula ? (
             // Dia sem aula (B3 e B7 / P2-S6, FUN-15): a faixa diz por quê, sem a grade; no
             // celular o texto quebra e o botão ocupa a largura toda.
-            <div role="status" className="space-y-3 rounded-xl border border-warning/40 bg-warning-soft p-4 sm:p-5">
-              <div className="flex items-start gap-3">
-                <CalendarOff size={20} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
-                <div className="min-w-0 space-y-1">
-                  <h3 className="text-[15px] font-semibold text-text">{semAula.naoLetivo ? `Não há aula neste dia: ${semAula.naoLetivo.nome}` : 'Fora do período letivo da turma'}</h3>
-                  <p className="text-sm text-muted">{semAulaDetalhe(semAula)}</p>
-                  <p className="text-sm text-muted">A chamada não é cobrada e a presença automática do acesso não conta na frequência.{semAula.temGrade && !readOnly ? ' Se houve aula (reposição), faça a chamada mesmo assim: ela conta normalmente.' : ''}</p>
+            <div className="space-y-4">
+              <div role="status" className="space-y-3 rounded-xl border border-warning/40 bg-warning-soft p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                  <CalendarOff size={20} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="text-[15px] font-semibold text-text">{semAula.naoLetivo ? `Não há aula neste dia: ${semAula.naoLetivo.nome}` : 'Fora do período letivo da turma'}</h3>
+                    <p className="text-sm text-muted">{semAulaDetalhe(semAula)}</p>
+                    <p className="text-sm text-muted">A chamada não é cobrada e a presença automática do acesso não conta na frequência.{semAula.temGrade && !readOnly ? ' Se houve aula (reposição), faça a chamada mesmo assim: ela conta normalmente.' : ''}</p>
+                  </div>
                 </div>
+                {semAula.temGrade && !readOnly && <Button className="w-full sm:w-auto" onClick={fazerMesmoAssim}>Fazer a chamada mesmo assim</Button>}
               </div>
-              {semAula.temGrade && !readOnly && <Button className="w-full sm:w-auto" onClick={fazerMesmoAssim}>Fazer a chamada mesmo assim</Button>}
+              {/* Conteúdo gravado antes de o dia virar dia sem aula (o feriado cadastrado
+                  depois): continua visível e alterável aqui, marcado "fora da grade deste
+                  dia". Sem conteúdo gravado, o servidor não manda aula e o bloco não aparece. */}
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} />
+              )}
             </div>
           ) : grade.length === 0 ? (
-            <div className="bg-surface border border-border rounded-xl p-6"><EmptyState icon={Clock} title="Sem aulas neste dia" description="Esta turma não tem grade horária configurada para este dia da semana. Configure a grade em Cursos e turmas, ou escolha outra data." /></div>
+            <div className="space-y-4">
+              <div className="bg-surface border border-border rounded-xl p-6"><EmptyState icon={Clock} title="Sem aulas neste dia" description="Esta turma não tem grade horária configurada para este dia da semana. Configure a grade em Cursos e turmas, ou escolha outra data." /></div>
+              {/* Conteúdo gravado antes de a grade mudar: continua visível, fora da grade. */}
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} />
+              )}
+            </div>
           ) : (
             <>
               {semAula && (
@@ -625,7 +647,9 @@ export default function ChamadaPage() {
               </fieldset>
 
               {/* Conteúdo das aulas: o diário de classe do dia (B11, FUN-09) */}
-              <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} mesmoAssim={!!semAula && mesmoAssim} />
+              {loadedKey === viewKey && (
+                <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} mesmoAssim={!!semAula && mesmoAssim} />
+              )}
 
               {/* Ajuda de teclado */}
               {!readOnly && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted px-1">

@@ -183,15 +183,20 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
   async function load(session = sessionRef.current) {
     if (!session) return
     if (!courseId || !className || !date) { setDiario(null); return }
+    // Depois de cada espera, só segue se esta sessão ainda é a data na tela deste bloco
+    // montado: a sessão de um bloco que já desmontou (a Chamada desmonta e monta o bloco
+    // de novo ao trocar de data) não pode pegar o texto guardado da data, senão ele fica
+    // numa sessão que ninguém grava nem mostra, e o bloco que ficou na tela não o acha.
+    const current = () => session.active && sessionRef.current === session
     setLoadError(null)
     try {
       // A mesma data ainda gravando (voltou logo depois de sair): espera, para não ler a
       // versão de antes da gravação.
       const inflight = pendingSaves.get(session.key)
       if (inflight) { setStatus('saving'); await inflight.catch(() => {}) }
-      if (sessionRef.current !== session) return
+      if (!current()) return
       const r = await api.get(`/api/admin/attendance/diary?courseId=${encodeURIComponent(courseId)}&studentClass=${encodeURIComponent(className)}&date=${encodeURIComponent(date)}${session.mesmoAssim ? '&mesmoAssim=1' : ''}`)
-      if (sessionRef.current !== session) return
+      if (!current()) return
       if (!r || !r.diario) { setDiario(null); setStatus(null); return }
       const base = textsOf(r.diario)
       session.versao = r.diario.versao ?? null
@@ -228,7 +233,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
       setRestored(back)
       if (r.limites) setLimites((cur) => ({ ...cur, ...r.limites }))
     } catch (e) {
-      if (sessionRef.current === session) { setDiario(null); setStatus(null); setLoadError(e) }
+      if (current()) { setDiario(null); setStatus(null); setLoadError(e) }
     }
   }
 

@@ -283,4 +283,34 @@ describe('Conteúdo das aulas na Chamada', () => {
     vi.useRealTimers()
     expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ mesmoAssim: true, aulas: [{ ordem: 1, conteudo: 'Reposição', atividade: '' }] }))
   })
+
+  it('[UC-DIARIO-001] um bloco que desmontou durante a leitura não pega o texto guardado: ele volta no bloco que ficou na tela', async () => {
+    // A Chamada monta o bloco, desmonta (carregando) e monta de novo ao trocar de data.
+    // Antes, a leitura da primeira montagem (já fora da tela) tirava o texto guardado,
+    // que sumia, e a sessão largada fazia o navegador perguntar ao fechar a aba.
+    mocks.post.mockRejectedValue(Object.assign(new Error('Sem conexão com o servidor.'), { status: 0 }))
+    const { rerender, unmount } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Não pode sumir' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-11" />)
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Volta à data: a leitura demora, e o bloco desmonta antes de ela chegar.
+    const pending = []
+    mocks.get.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await waitFor(() => expect(pending).toHaveLength(1))
+    unmount()
+    await act(async () => { pending[0]({ success: true, diario: diario(), limites }) })
+    const quiet = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(quiet)
+    expect(quiet.defaultPrevented).toBe(false)
+    // O bloco que fica na tela acha o texto.
+    mocks.get.mockImplementation(async () => ({ success: true, diario: diario(), limites }))
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-10" />)
+    await waitFor(() => expect(conteudos()[0]).toHaveValue('Não pode sumir'))
+    expect(screen.getByText(/não foi salvo quando você saiu dele/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tentar salvar de novo' })).toBeInTheDocument()
+  })
 })
+
