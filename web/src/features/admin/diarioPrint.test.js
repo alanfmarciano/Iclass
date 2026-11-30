@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AULAS_POR_FOLHA, diarioDocument, diarioHtml, monthLabel, paginar } from './diarioPrint'
+import { AULAS_POR_FOLHA, diarioDocument, diarioHtml, dividirConteudo, larguraTexto, monthLabel, paginar, quebrarLinhas } from './diarioPrint'
 
 const ATTACK = '<img src=x onerror="alert(1)">'
 
@@ -217,6 +217,96 @@ describe('[UC-DIARIO-002] diário de classe do mês (impressão)', () => {
     expect(enorme.map((folha) => folha.map((secao) => `${secao.de}-${secao.ate}`))).toEqual([['0-1'], ['1-2']])
     // Tabela vazia: uma seção com a parte fixa.
     expect(paginar([{ linhas: [], fixa: 60, montar: montar('vazia') }], 500)).toEqual([[{ nome: 'vazia', de: 0, ate: 0, pedaco: 0 }]])
+  })
+
+  // Pendência da revisão do B12: 2000 caracteres em MAIÚSCULAS numa aula, ou a escola com
+  // dados longos, faziam a folha passar de uma página (60 caracteres por linha valia só
+  // para minúsculas, e o cabeçalho e o rodapé contavam uma linha por dado).
+  it('a quebra de linha é contada pela largura das letras, por cima do que o Chromium mede (maiúsculas, minúsculas e W)', () => {
+    const UP = 'ENDEREÇAMENTO IPV4, MÁSCARAS DE SUB-REDE, CÁLCULO DE HOSTS POR SUB-REDE, VLSM, EXERCÍCIOS EM GRUPO E CORREÇÃO NO QUADRO. '
+    const low = 'Endereçamento IPv4, máscaras de sub-rede, cálculo de hosts por sub-rede, VLSM, exercícios em grupo e correção no quadro. '
+    const W = 'WWWWW MMMMM WWWW MMMM '
+    const texto = (base) => base.repeat(100).slice(0, 2000)
+    // Colunas Conteúdo (46%) e Atividade (30%) da folha de 1032 px, sem o espaçamento.
+    const conteudo = 0.46 * 1032 - 17
+    const atividade = 0.3 * 1032 - 17
+    // Linhas medidas no Chromium (Arial 12 px) para 2000 caracteres.
+    const medidas = [[UP, 34, 50], [low, 26, 42], [W, 46, 73]]
+    medidas.forEach(([base, naConteudo, naAtividade]) => {
+      expect(quebrarLinhas(texto(base), conteudo, 12).length).toBeGreaterThanOrEqual(naConteudo)
+      expect(quebrarLinhas(texto(base), atividade, 12).length).toBeGreaterThanOrEqual(naAtividade)
+    })
+    expect(larguraTexto('ENDEREÇAMENTO', 12)).toBeGreaterThan(larguraTexto('endereçamento', 12))
+    expect(larguraTexto('Ç', 12)).toBe(larguraTexto('C', 12))
+    expect(larguraTexto('ab', 12, true)).toBeGreaterThan(larguraTexto('ab', 12))
+    // A palavra maior que a linha quebra no meio; a quebra de linha só conta em parágrafo.
+    expect(quebrarLinhas('W'.repeat(200), 100, 12).length).toBeGreaterThan(1)
+    expect(quebrarLinhas('a\nb', 500, 12)).toEqual(['a b'])
+    expect(quebrarLinhas('a\n\nb', 500, 12, { preLine: true })).toEqual(['a', '', 'b'])
+  })
+
+  it('aula com conteúdo maior que a folha sai em pedaços "(continuação)", sem perder nem repetir texto', () => {
+    const data = resposta()
+    const red = data.diario.disciplinas[0]
+    const UP = 'ENDEREÇAMENTO IPV4, MÁSCARAS DE SUB-REDE, CÁLCULO DE HOSTS POR SUB-REDE, VLSM, EXERCÍCIOS EM GRUPO E CORREÇÃO NO QUADRO. '
+    const longo = UP.repeat(30).slice(0, 2000).trim()
+    const gigante = 'W'.repeat(2000)
+    red.aulas = [aula('2026-11-03', 1), aula('2026-11-05', 1)]
+    red.conteudos = [
+      { ...red.aulas[0], conteudo: longo, atividade: UP.repeat(10).slice(0, 1000).trim() },
+      { ...red.aulas[1], conteudo: gigante, atividade: '' },
+    ]
+    const doc = parse(diarioHtml(data))
+    const linhas = folhasDe(doc, 'Redes').flatMap((folha) => [...folha.querySelectorAll('table:not(.pares):not(.grade) tbody tr')].map((tr) => [...tr.cells].map((td) => td.textContent)))
+    const primeira = linhas.filter(([data]) => data === '03/11/2026')
+    const segunda = linhas.filter(([data]) => data === '05/11/2026')
+    expect(primeira.length).toBeGreaterThan(1)
+    expect(segunda.length).toBeGreaterThan(1)
+    expect(primeira.map(([, rotulo]) => rotulo)).toEqual(['1ª', ...primeira.slice(1).map(() => '1ª (continuação)')])
+    expect(primeira.map(([, , conteudo]) => conteudo).filter(Boolean).join(' ')).toBe(longo)
+    expect(primeira.map(([, , , atividade]) => atividade).filter(Boolean).join(' ')).toBe(UP.repeat(10).slice(0, 1000).trim())
+    // A palavra sem espaço quebra no meio e os pedaços, juntos, são a palavra.
+    expect(segunda.map(([, , conteudo]) => conteudo).join('')).toBe(gigante)
+    // Cada pedaço tem no máximo as linhas pedidas.
+    dividirConteudo(['03/11/2026', '1ª', longo, ''], 10).forEach(([, , conteudo]) => {
+      expect(quebrarLinhas(conteudo, 0.46 * 1032 - 17, 12).length).toBeLessThanOrEqual(10)
+    })
+    expect(dividirConteudo(['03/11/2026', '1ª', 'curto', '—'], 10)).toEqual([['03/11/2026', '1ª', 'curto', '—']])
+  })
+
+  it('escola com dados longos e rodapé que quebra linha deixam menos alunos por folha, sem perder aluno nem dado da identificação', () => {
+    const alunosNaPrimeiraGrade = (data) => {
+      const grade = folhasDe(parse(diarioHtml(data)), 'Redes').find((folha) => folha.querySelector('table.grade'))
+      return grade.querySelectorAll('table.grade tbody tr').length
+    }
+    const curta = turmaGrande(40)
+    const longa = turmaGrande(40)
+    const W = (n) => 'WMW WWMWM MWWWMW '.repeat(40).slice(0, n)
+    longa.identidade = {
+      displayName: W(150),
+      institution: { tradeName: W(120), legalName: W(150), registrationId: '62.823.257/0001-09', address: W(150), cityState: W(60), zip: '15000-000', phone: '(17) 3333-4444', email: W(80), website: W(60) },
+    }
+    longa.diario.curso.nome = W(150)
+    longa.diario.disciplinas[0].professor = W(400)
+    expect(alunosNaPrimeiraGrade(longa)).toBeLessThan(alunosNaPrimeiraGrade(curta))
+    const doc = parse(diarioHtml(longa))
+    const redes = folhasDe(doc, 'Redes')
+    const numeros = redes.flatMap((folha) => [...folha.querySelectorAll('table.grade tbody tr')].map((tr) => tr.cells[0].textContent))
+    expect(numeros).toEqual(Array.from({ length: 40 }, (_, index) => String(index + 1)))
+    const rotulos = redes.flatMap((folha) => [...folha.querySelectorAll('table.pares th')].map((th) => th.textContent))
+    expect(rotulos.filter((rotulo) => ['Curso', 'Turma', 'Disciplina', 'Professor(a)', 'Mês'].includes(rotulo))).toEqual(['Curso', 'Turma', 'Disciplina', 'Professor(a)', 'Mês'])
+    redes.forEach((folha) => expect(folha.querySelector('.rodape').textContent).toContain(`Gerado por ${W(150)}`))
+  })
+
+  it('muitos avisos continuam na folha seguinte, cada um uma vez', () => {
+    const avisos = Array.from({ length: 30 }, (_, index) => `Aviso ${index + 1}: ${'texto longo do aviso do mês '.repeat(12)}`)
+    const doc = parse(diarioHtml(resposta({ avisos })))
+    const titulos = [...doc.querySelectorAll('h2')].map((h2) => h2.textContent).filter((titulo) => titulo.startsWith('Avisos'))
+    expect(titulos[0]).toBe('Avisos')
+    expect(titulos.length).toBeGreaterThan(1)
+    expect(titulos.slice(1).every((titulo) => titulo === 'Avisos (continuação)')).toBe(true)
+    const lidos = [...doc.querySelectorAll('section')].filter((secao) => secao.querySelector('h2')?.textContent.startsWith('Avisos')).flatMap((secao) => [...secao.querySelectorAll('p')].map((p) => p.textContent))
+    expect(lidos).toEqual(avisos)
   })
 
   it('mês sem aula: uma folha com o aviso; sem identidade na resposta usa a da tela', () => {

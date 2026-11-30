@@ -261,7 +261,7 @@ O diário de classe guarda o que foi dado em cada aula da turma, dia a dia. Ele 
 - a grade dos alunos com **P** (presente), **F** (falta), **J** (falta justificada que conta como falta) e **A** (falta justificada e abonada, que não conta como falta nem entra na frequência) em cada aula, as faltas e a frequência do mês. A aula de reposição (num feriado, com a chamada feita mesmo assim) aparece com `*`;
 - o conteúdo de cada aula e as linhas de assinatura do professor e da coordenação.
 
-Turma grande, mês com muitas aulas ou conteúdo longo continuam na folha seguinte, marcada "(continuação)": cada folha cabe numa página, com o cabeçalho da escola, e a numeração dos alunos segue de uma folha para a outra.
+Turma grande, mês com muitas aulas ou conteúdo longo continuam na folha seguinte, marcada "(continuação)": cada folha cabe numa página, com o cabeçalho da escola, e a numeração dos alunos segue de uma folha para a outra. Uma aula com o conteúdo maior que uma folha inteira sai em pedaços, com "(continuação)" ao lado do número da aula. Para isso dar certo, deixe a escala da caixa de impressão em 100% (o padrão): com a escala maior, uma folha pode passar para outra página sem o cabeçalho.
 
 O dia que só tem a presença automática (o aluno entrou no IClass) sem a chamada não conta como aula dada: o diário avisa, e basta fazer a chamada daquele dia. Turma sem período letivo cadastrado conta as previstas pela grade da semana; o diário avisa. Aluno que saiu da turma no meio do mês continua na folha daquele mês, com as presenças que teve.
 
