@@ -397,6 +397,10 @@ const PERCURSO = {
     'adminGrading.js POST /api/admin/grading/manual-items/archive': () => ({ url: '/api/admin/grading/manual-items/archive', body: { courseId: 'DES', studentClass: '1DES', id: 'man_ativa', reason: 'não aconteceu' } }),
     'adminGrading.js POST /api/admin/grading/manual-items/restore': () => ({ url: '/api/admin/grading/manual-items/restore', body: { courseId: 'DES', studentClass: '1DES', id: 'man_arquivada', reason: 'aconteceu sim' } }),
     'adminDiary.js POST /api/admin/attendance/diary': () => ({ url: '/api/admin/attendance/diary', body: { courseId: 'DES', studentClass: '1DES', date: '2026-11-10', versao: null, aulas: [{ ordem: 1, conteudo: 'Revisão de laços' }] } }),
+    // Pedido de revisão da nota (A19), juntado com o percurso do B10 na J3: o portão vem
+    // antes de qualquer conferência do pedido, então a entrega da turma encerrada basta.
+    'student.js POST /api/student/submissions/:id/review-request': () => ({ student: true, url: '/api/student/submissions/sub_guarda/review-request', body: { questionNumber: 1, texto: 'A questão 1 estava certa.' } }),
+    'adminCorrections.js POST /api/admin/submissions/:id/review-requests/:requestId/answer': () => ({ url: '/api/admin/submissions/sub_guarda/review-requests/rev_qualquer/answer', body: { resposta: 'Revisei e mantive.' } }),
 };
 
 function seedWalk() {
