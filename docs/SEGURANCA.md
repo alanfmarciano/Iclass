@@ -55,6 +55,11 @@ Rede local de sala de aula: os "atacantes" plausíveis são alunos na mesma LAN 
 
 ## Histórico de correções
 
+### 2026-11-30 — autoatendimento do aluno (fase 3, B18 / P4-S13)
+
+- O aluno muda só o próprio telefone e o do responsável (`POST /api/student/profile`): o resto do corpo é ignorado, a sessão recusa o e-mail de outra pessoa, o cadastro encerrado ou anonimizado é recusado e cada troca fica na Auditoria (`student_self_updated`, ator o aluno) e no histórico de Meus dados. Os telefones continuam fora do perfil guardado no navegador (lidos na hora por `GET /api/student/account`). (FUN-17)
+- A frequência do aluno (`GET /api/student/attendance`) só sai para o aluno da turma e leva só data, aula, disciplina, situação e o tipo da justificativa com o abono: nunca a observação do professor, o texto ou o comprovante da justificativa, o IP do login nem quem marcou. (FUN-17)
+
 ### 2026-11-30 — certificado no servidor (fase 3, B16 / P4-S11)
 
 - O código do certificado era sorteado com `Math.random` e não havia como conferir um certificado. Agora o código novo é `IC-XXXX-XXXX-XXXX`, 12 caracteres Crockford base32 de `crypto.randomBytes` (60 bits): ninguém acha um certificado por tentativa. (FUN-07)

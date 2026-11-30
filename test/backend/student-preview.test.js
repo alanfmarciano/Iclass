@@ -503,6 +503,10 @@ function decisions(virtualEmail) {
         // fica fora, e a validação pública não é do portal.
         'GET /api/student/certificates': read('/api/student/certificates'),
         'GET /api/student/certificates/:id/document': 'recusada',
+        // Autoatendimento (B18 / P4-S13): a frequência é leitura (o aluno virtual não tem aula
+        // lançada); mudar o telefone grava e fica fora.
+        'GET /api/student/attendance': read(`/api/student/attendance?${Q}`),
+        'POST /api/student/profile': 'recusada',
         'GET /api/public/certificates/:codigo': 'recusada',
         'POST /api/student/login': 'recusada',
         'POST /api/student/recover': 'recusada',

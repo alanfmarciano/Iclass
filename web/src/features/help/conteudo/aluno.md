@@ -176,14 +176,25 @@ Mostra as aulas, provas, entregas e avisos do seu curso. Feriados, recessos e ou
 
 ## Frequência {#frequencia}
 
-<!-- P4 (B18) escreve aqui: faltas e frequência. -->
+No **Início**, toque no cartão **Frequência** para abrir a página com as suas faltas:
+
+- a frequência geral e o mínimo (a frequência mínima do curso ou, sem ela, o aviso da turma);
+- cada disciplina com as presenças, as faltas e, quando a escola cadastrou as aulas previstas, quantas faltas você ainda pode ter;
+- os dias com falta do último ano, com a aula e a disciplina. Falta **abonada** (atestado aceito pela escola) não conta; falta justificada sem abono continua contando.
+
+Achou uma falta errada? Fale com o professor da disciplina ou com a secretaria: só eles corrigem a chamada.
 
 ## Certificados {#certificados}
 
-<!-- P4 (B18) escreve aqui: certificados do aluno. -->
+Em **Minha conta**, a parte **Certificados** mostra os certificados de conclusão que a escola emitiu para você, com o código. **Imprimir** abre o certificado para imprimir ou, no celular, salvar como PDF. Certificado cancelado aparece como "Cancelado pela escola" e não imprime; o certificado antigo, sem documento, é pedido à secretaria (2ª via).
+
+Qualquer pessoa confere o certificado pelo código, na página **Validar certificado** (o QR impresso abre essa página).
 
 ## Minha conta {#minha-conta}
 
-<!-- P4 (B18) escreve aqui: telefone e boletim. -->
+Em **Minha conta** você vê o seu nome, e-mail, matrícula e turma (para corrigir, fale com o professor ou a secretaria) e troca a senha.
+
+- **Telefones**: você mesmo atualiza o seu telefone e o do seu responsável, com DDD, e toca em **Salvar telefones**. A mudança fica registrada no histórico do seu cadastro (aparece em Meus dados). Se você é menor de idade, o telefone do responsável não pode ficar em branco quando é o único contato dele.
+- **Imprimir meu boletim**: as notas já publicadas e a frequência da turma aberta, para imprimir ou salvar como PDF. É uma cópia para você acompanhar; o boletim oficial, assinado, é o da secretaria.
 
 ## Meus dados {#meus-dados}

@@ -109,6 +109,46 @@ function gradingFields(report) {
     };
 }
 
+// Frequência por disciplina do boletim (e do autoatendimento do aluno, B18 / P4-S13): uma
+// linha por disciplina com chamada lançada, com a carga horária, o professor, as aulas
+// previstas e as faltas que ainda pode ter; a disciplina do curso ainda sem chamada
+// lançada (começo do período) também entra, quando tem o que mostrar: carga horária ou
+// aula prevista no período. Sem nenhum dos dois (curso antigo, sem período), o boletim
+// fica como sempre foi. stats: computeAttendanceStats; allowance: attendanceAllowanceFor;
+// extraIds (só o portal do aluno): disciplinas que entram com 0 de 0 mesmo sem nada disso
+// (a que só tem falta abonada, que não conta).
+function attendanceDisciplines(course, stats, allowance, extraIds = []) {
+    const discById = {};
+    ((course && course.disciplinas) || []).forEach(d => { if (d && d.id) discById[d.id] = d; });
+    const disciplineRow = (id, value) => {
+        const disciplina = discById[id] || null;
+        return {
+            id,
+            name: (disciplina && disciplina.nome) || id || 'Sem disciplina',
+            ...value,
+            cargaHoraria: disciplina && Number.isInteger(disciplina.cargaHoraria) ? disciplina.cargaHoraria : null,
+            professor: (disciplina && disciplina.professor) || '',
+            ...allowance.disciplina(id, value.faltas),
+        };
+    };
+    const disciplines = Object.entries(stats.porDisciplina).map(([id, value]) => disciplineRow(id, value));
+    const listed = new Set(disciplines.map(item => item.id));
+    const previstas = new Set(allowance.disciplinasPrevistas);
+    ((course && course.disciplinas) || []).forEach(d => {
+        if (!d || !d.id || listed.has(d.id)) return;
+        if (!Number.isInteger(d.cargaHoraria) && !previstas.has(d.id)) return;
+        listed.add(d.id);
+        disciplines.push(disciplineRow(d.id, { presentes: 0, faltas: 0, total: 0, frequencia: null }));
+    });
+    extraIds.forEach(id => {
+        const key = String(id === undefined || id === null ? '' : id);
+        if (listed.has(key)) return;
+        listed.add(key);
+        disciplines.push(disciplineRow(key, { presentes: 0, faltas: 0, total: 0, frequencia: null }));
+    });
+    return disciplines;
+}
+
 // Boletim consolidado do aluno (provas por módulo + frequência por disciplina), pronto
 // para a tela imprimir/salvar em PDF. Só notas publicadas entram na média. As notas usam
 // a mesma consolidação da tela Resultados: cada aplicação da prova é um grupo com a regra
@@ -135,31 +175,7 @@ function buildStudentReport(memory, { student, courseId = '', studentClass = '',
     // dos critérios do curso, e contando só as faltas de dentro das datas do período (a
     // frequência mostrada continua sendo a de todas as aulas lançadas).
     const allowance = attendanceAllowanceFor(memory, { course, cls, records: attendanceRows });
-    const discById = {};
-    ((course && course.disciplinas) || []).forEach(d => { if (d && d.id) discById[d.id] = d; });
-    const disciplineRow = (id, value) => {
-        const disciplina = discById[id] || null;
-        return {
-            id,
-            name: (disciplina && disciplina.nome) || id || 'Sem disciplina',
-            ...value,
-            cargaHoraria: disciplina && Number.isInteger(disciplina.cargaHoraria) ? disciplina.cargaHoraria : null,
-            professor: (disciplina && disciplina.professor) || '',
-            ...allowance.disciplina(id, value.faltas),
-        };
-    };
-    const disciplines = Object.entries(stats.porDisciplina).map(([id, value]) => disciplineRow(id, value));
-    // Disciplina do curso ainda sem chamada lançada (começo do período) também entra, quando
-    // tem o que mostrar: carga horária ou aula prevista no período. Sem nenhum dos dois
-    // (curso antigo, sem período), o boletim fica como sempre foi.
-    const listed = new Set(disciplines.map(item => item.id));
-    const previstas = new Set(allowance.disciplinasPrevistas);
-    ((course && course.disciplinas) || []).forEach(d => {
-        if (!d || !d.id || listed.has(d.id)) return;
-        if (!Number.isInteger(d.cargaHoraria) && !previstas.has(d.id)) return;
-        listed.add(d.id);
-        disciplines.push(disciplineRow(d.id, { presentes: 0, faltas: 0, total: 0, frequencia: null }));
-    });
+    const disciplines = attendanceDisciplines(course, stats, allowance);
     const progressMap = (memory.progress && memory.progress[email]) || {};
     const unitKeys = structure.flatMap(module => (module.units || module.items || []).map(unit => unit.apostilaKey).filter(Boolean));
     const completedUnits = unitKeys.filter(key => Array.isArray(progressMap[key]) ? progressMap[key].length > 0 : !!progressMap[key]).length;
@@ -292,7 +308,129 @@ function buildStudentGradesSummary(memory, { email, course = null, cls = null, h
     };
 }
 
+
+// ------------------------------------------------------------ frequência do aluno
+// Frequência no portal do aluno (GET /api/student/attendance, B18 / P4-S13, FUN-17): a
+// mesma conta do boletim (as presenças da turma por classAttendanceByEmail, a frequência
+// de computeAttendanceStats e as faltas que ainda pode ter de attendanceAllowanceFor), sem
+// recalcular nada. Cada disciplina ganha 'justificadas' (as aulas de falta justificada com
+// abono, que não contam) e a lista de dias com falta vai até 365 dias para trás, só com a
+// data, as aulas (ordem, disciplina, situação, se conta como falta) e o tipo da
+// justificativa com o abono: nunca o texto da justificativa, o comprovante, a observação
+// do professor, o IP ou quem marcou.
+const ATTENDANCE_DAYS_BACK = 365;
+const JUSTIFICATION_LABELS = { atestado: 'Atestado', responsavel: 'Justificativa do responsável', declaracao: 'Declaração', outro: 'Outro motivo' };
+
+function ymdMinusDays(ymd, days) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    if (!match) return '';
+    const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) - days * 86400000;
+    return new Date(ms).toISOString().slice(0, 10);
+}
+
+// options: { email (o da sessão), course, cls, hoje ('AAAA-MM-DD' no fuso da escola) }.
+function buildStudentAttendance(memory, { email, course = null, cls = null, hoje = null } = {}) {
+    const mail = String(email || '').trim().toLowerCase();
+    const courseId = String((cls && cls.courseId) || (course && course.id) || '');
+    const className = cls ? String(cls.name || '') : '';
+    const today = hoje || settingsUtil.today();
+    const index = classAttendanceByEmail(memory, { courseId, studentClass: className });
+    const entry = index.get(mail) || { records: [], stats: attendanceUtil.computeAttendanceStats([]) };
+    const records = entry.records;
+    const stats = entry.stats;
+    const allowance = attendanceAllowanceFor(memory, { course, cls, records });
+    const nomes = new Map();
+
+    // Aulas justificadas com abono (fora da conta), por disciplina.
+    const abonadas = {};
+    let totalAbonadas = 0;
+    records.forEach(rec => {
+        const just = rec && rec.justificativa && typeof rec.justificativa === 'object' ? rec.justificativa : null;
+        attendanceUtil.recordAulas(rec).forEach(aula => {
+            if (String((aula && aula.status) || '').toLowerCase() !== 'justificada' || attendanceUtil.aulaCountsAsFalta(aula, just)) return;
+            const id = String((aula && aula.disciplinaId) || '');
+            abonadas[id] = (abonadas[id] || 0) + 1;
+            totalAbonadas += 1;
+        });
+    });
+
+    // Disciplina só com aula abonada (nada que conte) também aparece, com 0 de 0.
+    const rows = attendanceDisciplines(course, stats, allowance, Object.keys(abonadas));
+    rows.forEach(row => nomes.set(row.id, row.name));
+    ((course && course.disciplinas) || []).forEach(d => { if (d && d.id && !nomes.has(d.id)) nomes.set(d.id, d.nome || d.id); });
+    const disciplineName = id => nomes.get(id) || (id ? id : 'Sem disciplina');
+
+    const porDisciplina = rows.map(row => ({
+        id: row.id,
+        nome: row.name,
+        aulas: row.total,
+        presencas: row.presentes,
+        faltas: row.faltas,
+        justificadas: abonadas[row.id] || 0,
+        frequencia: row.frequencia,
+        cargaHoraria: row.cargaHoraria,
+        aulasPrevistas: row.aulasPrevistas,
+        faltasPermitidasRestantes: row.faltasPermitidasRestantes,
+    }));
+
+    const desde = ymdMinusDays(today, ATTENDANCE_DAYS_BACK);
+    const faltas = [];
+    records.forEach(rec => {
+        const date = rec && typeof rec.date === 'string' ? rec.date : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (desde && date < desde)) return;
+        const just = rec.justificativa && typeof rec.justificativa === 'object' ? rec.justificativa : null;
+        const aulas = attendanceUtil.recordAulas(rec)
+            .map(aula => ({ aula, status: String((aula && aula.status) || '').toLowerCase() }))
+            .filter(({ status }) => status === 'falta' || status === 'justificada')
+            .map(({ aula, status }) => {
+                const id = String((aula && aula.disciplinaId) || '');
+                return {
+                    ordem: Number(aula && aula.ordem) || 1,
+                    disciplinaId: id || null,
+                    disciplina: disciplineName(id),
+                    status,
+                    contaComoFalta: attendanceUtil.aulaCountsAsFalta(aula, just),
+                };
+            })
+            .sort((a, b) => a.ordem - b.ordem);
+        if (!aulas.length) return;
+        const tipo = just && attendanceUtil.JUST_TIPOS.includes(String(just.tipo)) ? String(just.tipo) : (just ? 'outro' : null);
+        faltas.push({
+            date,
+            aulas,
+            justificativa: just && aulas.some(aula => aula.status === 'justificada')
+                ? { tipo, tipoRotulo: JUSTIFICATION_LABELS[tipo] || JUSTIFICATION_LABELS.outro, abonado: just.abonado === true }
+                : null,
+        });
+    });
+    faltas.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+
+    const config = attendanceUtil.effectiveAttendanceConfig(cls);
+    const limite = allowance.frequenciaMinima !== null && allowance.frequenciaMinima !== undefined ? allowance.frequenciaMinima : config.limiarRiscoPct;
+    return {
+        courseId,
+        studentClass: className,
+        frequencia: stats.frequenciaGeral,
+        // Frequência mínima dos critérios do curso; sem critérios, o limite de risco da turma.
+        limite: Number.isFinite(Number(limite)) && limite !== null ? Number(limite) : null,
+        limiteOrigem: allowance.frequenciaMinima !== null && allowance.frequenciaMinima !== undefined ? 'criterios' : 'turma',
+        abaixoDoLimite: stats.frequenciaGeral !== null && limite !== null && Number.isFinite(Number(limite)) && stats.frequenciaGeral < Number(limite),
+        aulas: stats.totalAulas,
+        presencas: stats.presentes,
+        faltasTotal: stats.faltasContam,
+        justificadas: totalAbonadas,
+        aulasPrevistas: allowance.aulasPrevistas,
+        faltasPermitidasRestantes: allowance.faltasPermitidasRestantes,
+        periodoLetivo: allowance.periodoLetivo,
+        porDisciplina,
+        faltas,
+        faltasDesde: desde || null,
+    };
+}
+
 module.exports = {
+    attendanceDisciplines,
+    buildStudentAttendance,
     buildStudentGradesSummary,
     buildStudentReport,
     resolveReportContext,

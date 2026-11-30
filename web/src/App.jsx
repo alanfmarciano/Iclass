@@ -88,6 +88,8 @@ const CalendarioStudentPage = lazyPage(() => import('./features/student/Calendar
 const BibliotecaStudentPage = lazyPage(() => import('./features/student/BibliotecaPage'))
 const ContaStudentPage = lazyPage(() => import('./features/student/ContaPage'))
 const MeusDadosStudentPage = lazyPage(() => import('./features/student/MeusDadosPage'))
+// Frequência do aluno por disciplina, com os dias de falta (fase 3, B18 / P4-S13; FUN-17).
+const FrequenciaStudentPage = lazyPage(() => import('./features/student/FrequenciaPage'))
 
 function RequireAdminPath({ path, children }) {
   const { auth } = useAuth()
@@ -193,6 +195,7 @@ export default function App() {
         <Route path="biblioteca" element={<BibliotecaStudentPage />} />
         <Route path="conta" element={<ContaStudentPage />} />
         <Route path="meus-dados" element={<MeusDadosStudentPage />} />
+        <Route path="frequencia" element={<FrequenciaStudentPage />} />
       </Route>
 
       {/* Termos e Privacidade: abertos a qualquer um, com ou sem login (H8a-1). */}

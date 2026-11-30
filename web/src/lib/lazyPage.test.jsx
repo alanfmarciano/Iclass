@@ -338,9 +338,11 @@ describe('[UC-DESEMPENHO-001] lazyPage: telas sob demanda e recarga depois de um
     // entregas e a correção (fase 3 C8), e as Atividades do aluno, a lista e a página de
     // uma atividade (fase 3 C9), os Grupos da turma (fase 3 C12) e as duas telas de
     // Mensagens, a do painel e a do aluno (fase 3 C14), e a Busca do aluno (fase 3 C16).
-    // Mais a página pública /validar do certificado de conclusão (fase 3 B17).
-    expect(lazyScreens.length).toBe(57)
+    // Mais a página pública /validar do certificado de conclusão (fase 3 B17) e a
+    // Frequência do aluno (fase 3 B18).
+    expect(lazyScreens.length).toBe(58)
     expect(lazyScreens).toContain('./features/ValidarPage')
+    expect(lazyScreens).toContain('./features/student/FrequenciaPage')
     expect(lazyScreens).toContain('./features/student/BuscaPage')
     expect(lazyScreens).toContain('./features/admin/MensagensPage')
     expect(lazyScreens).toContain('./features/student/MensagensPage')

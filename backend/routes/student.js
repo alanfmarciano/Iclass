@@ -76,7 +76,7 @@ const { buildStudentGradesSummary } = require('../utils/studentReport.js');
 const { createStudentSession, hasSessionCredential, revokeStudentSession, pruneExpiredSessions, studentSessionByEmail } = require('../utils/authSessions.js');
 const { applicationSessionPolicy, lockedAttemptMessage, noteAttemptIp, noteSessionEnded, recordSessionReplaced, requestUserAgent } = require('../utils/examSessionIntegrity.js');
 const { attemptPasswordLogin } = require('../utils/passwordLogin.js');
-const { studentSessionProfile } = require('../utils/studentProfile.js');
+const { studentPhones, studentSessionProfile } = require('../utils/studentProfile.js');
 const studentIdentity = require('../utils/studentIdentity.js');
 const { passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const {
@@ -1150,9 +1150,14 @@ function enrollmentPayload(student) {
 
 // Dados da conta para Minha conta (H5b; SEG-16): a matrícula não vai no perfil do login
 // (utils/studentProfile.js), que fica guardado no navegador; a tela a lê aqui, na hora.
+// Desde o B18 (P4-S13, FUN-17), também os telefones do aluno e do responsável e se ele pode
+// mudá-los (POST /api/student/profile, routes/studentAcademic.js). Na prévia, o aluno
+// virtual vem sem telefone e sem poder mudar.
 router.get('/api/student/account', validateStudentSession, (req, res) => {
     const student = req.studentAccount || {};
-    res.json({ success: true, matricula: typeof student.matricula === 'string' ? student.matricula : (student.matricula == null ? '' : String(student.matricula)) });
+    const phones = req.preview ? { phone: '', guardianPhone: '', podeAlterarTelefone: false } : studentPhones(req.studentAccount || null);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, matricula: typeof student.matricula === 'string' ? student.matricula : (student.matricula == null ? '' : String(student.matricula)), ...phones });
 });
 
 router.get('/api/student/enrollments', validateStudentSession, (req, res) => {
@@ -2405,11 +2410,11 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
     const completedCount = totalUnits.filter(key => completed[key]).length;
     const availableUnits = totalUnits.filter(key => released[key] === true);
     const pendingCount = availableUnits.filter(key => !completed[key]).length;
-    const attendance = (db.memory.attendance || []).filter(item => item.studentEmail === email && (!className || !item.studentClass || item.studentClass === className));
-    // Dedup por data (chamada > manual > login) e frequência por aula, geral —
-    // mesmo motor do admin. null quando não há aulas lançadas.
-    const attendanceRows = attendanceUtil.dedupeByDate(attendance);
-    const frequency = attendanceUtil.computeAttendanceStats(attendanceRows).frequenciaGeral;
+    // Frequência geral pela mesma conta do boletim e da página Frequência (B18 / P4-S13): as
+    // presenças da turma do curso (classAttendanceByEmail: registro de outro curso não
+    // entra), dedup por data (chamada > manual > login) e frequência por aula. null quando
+    // não há aulas lançadas. O cartão do Início mostra o mesmo número da página.
+    const frequency = gradesSummary.frequencia;
 
     const unitInfo = new Map();
     structure.forEach(module => (module.units || module.items || []).forEach(unit => {
