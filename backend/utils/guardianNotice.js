@@ -800,59 +800,12 @@ function ownedBy(aluno) {
         && aluno.owns(row.studentEmail, { timestamp: msOrNull(row.registradoEm) ?? undefined }, 'renamed');
 }
 
-// Telefone escrito na observação: com ou sem +55, com ou sem DDD (entre parênteses ou
-// não), 8 ou 9 dígitos com hífen, ponto ou espaço no meio. Ao anonimizar sai qualquer
-// telefone, não só os do cadastro (a observação pode trazer o de outro parente).
-const PHONE_IN_TEXT = /(?<![\p{L}\p{N}/])(?:\+?55[\s.-]*)?(?:\(\s*\d{2}\s*\)|\d{2})?[\s.-]*\d{4,5}[\s.-]?\d{4}(?!\p{N})/gu;
-function scrubPhones(text) {
-    return String(text || '').replace(PHONE_IN_TEXT, (match) => {
-        const lead = /^[\s.-]*/.exec(match)[0];
-        return `${lead}[telefone]`;
-    });
-}
-
-function textEmail(value) {
-    const mail = typeof value === 'string' ? value.trim().toLowerCase() : '';
-    return mail.includes('@') ? mail : '';
-}
-
-// E-mail escrito na observação (qualquer um, não só os do cadastro): ao anonimizar sai
-// como sai todo telefone (o texto pode trazer o e-mail de outro parente).
-const EMAIL_IN_TEXT = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
-function scrubEmails(text) {
-    return String(text || '').replace(EMAIL_IN_TEXT, '[e-mail]');
-}
-
-// Limpa a observação ao anonimizar (LGPD): sai o que identifica o aluno (nome, nome social,
-// e-mails, matrícula) e o responsável (nome, e-mail), todo telefone e todo e-mail.
-// guardianNames: os nomes do responsável que os contatos guardaram (o cadastro pode ter
-// trocado de responsável depois do contato; o nome de antes também sai). Ordem:
-// telefones; nome completo, e-mails e matrícula do aluno ('aluno'); nomes completos e
-// e-mails do responsável ('responsável'); qualquer outro e-mail ('[e-mail]'); partes do
-// nome do aluno ('aluno': o sobrenome que os dois têm vira 'aluno'); partes dos nomes do
-// responsável ('responsável').
-function scrubberFor(aluno, { guardianNames = [] } = {}) {
-    const { scrubReason } = require('./studentLifecycle.js');
-    const student = isObject(aluno && aluno.student) ? aluno.student : {};
-    const names = [student.name, student.nomeSocial].map(value => cleanLine(value, 200)).filter(Boolean);
-    const parts = names.flatMap(name => name.split(/\s+/)).filter(word => word.length >= 3);
-    const matriculas = [student.matricula].filter(Boolean);
-    const emails = [...new Set([...(aluno.emails || []), aluno.email, textEmail(student.email)].filter(Boolean))];
-    // O responsável é dado pessoal de outra pessoa: nome e e-mail saem também.
-    const guardianInfo = isObject(student.guardian) ? student.guardian : {};
-    const guardians = [...new Set([guardianInfo.name, ...list(guardianNames)].map(value => cleanLine(value, 200)).filter(Boolean))];
-    const guardianParts = [...new Set(guardians.flatMap(name => name.split(/\s+/)).filter(word => word.length >= 3))];
-    const guardianEmails = [textEmail(guardianInfo.email), textEmail(student.guardianEmail)].filter(Boolean);
-    return text => {
-        let out = scrubPhones(text);
-        out = scrubReason(out, { emails, names, matriculas, replacement: 'aluno', foldAccents: true });
-        out = scrubReason(out, { emails: guardianEmails, names: guardians, replacement: 'responsável', foldAccents: true });
-        out = scrubEmails(out);
-        out = scrubReason(out, { names: parts, replacement: 'aluno', foldAccents: true });
-        out = scrubReason(out, { names: guardianParts, replacement: 'responsável', foldAccents: true });
-        return out;
-    };
-}
+// Observação de um contato do aluno anonimizado (LGPD): o texto livre sai inteiro, como o
+// texto do aluno nas conversas e o das entregas. O nome de um parente que nunca esteve no
+// cadastro ("a tia Joana ligou") não tem como ser achado por lista de nomes, e a
+// observação de um contato com a família é justamente onde ele aparece. A linha fica (a
+// escola provou que avisou: data, canal, motivo, período e números).
+const ANONYMIZED_OBSERVATION = '[observação removida na anonimização]';
 
 function exportRows(memory, aluno, audience) {
     return contactList(memory)
@@ -895,21 +848,18 @@ registerStudentDataHandler({
         });
     },
     // Anonimizar: o contato fica (a escola provou que avisou), com o pseudônimo no lugar
-    // do aluno, sem o nome do responsável e com a observação sem o nome, os e-mails e a
-    // matrícula do aluno, sem o nome (o do cadastro e os que os contatos guardaram) e o
-    // e-mail do responsável e sem telefone nem e-mail nenhum (scrubberFor). O resumo
-    // (números) fica.
+    // do aluno, sem o responsável (nome e parentesco) e sem a observação
+    // (ANONYMIZED_OBSERVATION no lugar do texto). O resumo (números) fica.
     anonymize(memory, aluno, pseudonimo) {
         const email = normalizeEmail(pseudonimo && pseudonimo.email);
         const mine = contactList(memory).filter(ownedBy(aluno));
         if (!mine.length) return;
-        // Os nomes do responsável guardados nos contatos entram na limpeza antes de sair.
-        const scrub = scrubberFor(aluno, { guardianNames: mine.map(row => readContact(row).responsavel.nome) });
         mine.forEach(row => {
             row.studentEmail = email || normalizeEmail(row.studentEmail);
             row.studentId = null;
             row.responsavel = { nome: '', parentesco: '' };
-            if (typeof row.observacao === 'string' && row.observacao) row.observacao = scrub(row.observacao);
+            if (typeof row.observacao === 'string' && row.observacao.trim()) row.observacao = ANONYMIZED_OBSERVATION;
+            else if (row.observacao !== undefined) row.observacao = '';
         });
     },
     // Apagar de vez: os contatos do aluno saem.
@@ -1075,8 +1025,7 @@ module.exports = {
     studentContacts,
     lastContactInPeriod,
     correctedContactIds,
-    scrubPhones,
-    scrubEmails,
+    ANONYMIZED_OBSERVATION,
     schoolWithArticle,
 };
 

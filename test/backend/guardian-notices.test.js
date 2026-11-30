@@ -470,7 +470,7 @@ test('[UC-RESPONSAVEL-004] troca de e-mail renomeia; Meus dados do aluno e da ad
     assert.equal(admin.body.contatosResponsaveis[0].id, db.memory.guardianContacts[0].id);
 });
 
-test('[UC-RESPONSAVEL-004] anonimizar: pseudônimo, responsável vazio, observação limpa; apagar de vez tira as linhas; Cadastros encerrados conta', async () => {
+test('[UC-RESPONSAVEL-004] anonimizar: pseudônimo, responsável vazio, observação removida; apagar de vez tira as linhas; Cadastros encerrados conta', async () => {
     await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', observacao: 'Maria Souza disse que Ana Souza (M-001, ana@resp.local) estava doente.' });
     await record({ email: BRUNO, motivo: 'faltas', canal: 'whatsapp', autorizadoPeloAluno: true });
     const batch = await as('prof', request(app).post('/api/admin/guardian-contacts/batch')).send({ courseId: COURSE, studentClass: CLASS, emails: [ANA, CAIO], motivo: 'reuniao', canal: 'impresso' });
@@ -495,6 +495,7 @@ test('[UC-RESPONSAVEL-004] anonimizar: pseudônimo, responsável vazio, observa�
     assert.equal(row.studentId, null);
     assert.deepEqual(row.responsavel, { nome: '', parentesco: '' });
     ['Maria', 'Souza', 'M-001', ANA].forEach(secret => assert.equal(row.observacao.includes(secret), false, secret));
+    assert.equal(row.observacao, notices.ANONYMIZED_OBSERVATION);
     assert.equal(row.resumo.faltasNoPeriodo >= 0, true, 'os números ficam');
     // Aluno anonimizado: nem aviso nem contato novo.
     const after = await record({ email: pseudonym, motivo: 'faltas', canal: 'whatsapp' }, 'admin');
@@ -543,20 +544,35 @@ test('[UC-RESPONSAVEL-004] mesclar e religar o id; backup de antes mantém os co
 // B19 ajuste 1: regressões apontadas na conferência
 // ---------------------------------------------------------------------------
 
-test('[UC-RESPONSAVEL-004] anonimizar tira da observação o telefone e o e-mail do responsável (não só o pedaço do nome)', async () => {
+test('[UC-RESPONSAVEL-004] anonimizar tira a observação inteira: nem telefone, nem e-mail, nem o nome de parente que não está no cadastro', async () => {
     db.memory.students.find(item => item.email === ANA).phone = '(11) 95555-4400';
-    const obs = 'A Maria (mãe) atendeu; -Ana disse @Ana_Souza M-001 maria@familia.local (11) 98888-1100; ligar também no 11 97777-0000 ou +55 11 95555-4400 em 30/11/2026';
+    const obs = 'A Maria (mãe) atendeu; -Ana disse @Ana_Souza M-001 maria@familia.local (11) 98888-1100; a tia Joana (joana.tia@x.com.br, 11 3333-4444) busca a Ana; ligar também no +55 11 95555-4400 em 30/11/2026';
     const res = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', observacao: obs });
     assert.equal(res.status, 201, JSON.stringify(res.body));
+    const empty = await record({ email: ANA, motivo: 'reuniao', canal: 'impresso' });
+    assert.equal(empty.status, 201, JSON.stringify(empty.body));
+    // Outro aluno: a observação dele não muda.
+    const caio = await record({ email: CAIO, motivo: 'faltas', canal: 'telefone', observacao: 'A avó Joana atendeu.' });
+    assert.equal(caio.status, 201, JSON.stringify(caio.body));
     db.memory.students.find(item => item.email === ANA).status = 'Transferido';
     const anonymized = await as('admin', request(app).post('/api/admin/students/anonymize')).send({ email: ANA, confirm: 'ANONIMIZAR', reason: 'Pedido da família' });
     assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));
     const row = db.memory.guardianContacts.find(item => item.id === res.body.contato.id);
-    ['Maria', 'maria', 'familia.local', 'Ana', 'Souza', 'M-001', '98888', '1100', '97777', '95555', '4400'].forEach(secret => {
-        assert.equal(row.observacao.includes(secret), false, `${secret} em "${row.observacao}"`);
+    assert.equal(row.observacao, '[observação removida na anonimização]');
+    assert.equal(row.motivo, 'faltas');
+    assert.equal(row.canal, 'telefone');
+    const stored = JSON.stringify(db.memory.guardianContacts.filter(item => item.id !== caio.body.contato.id));
+    ['Joana', 'joana', 'tia', 'Maria', 'familia.local', 'Ana', 'Souza', 'M-001', '98888', '3333', '95555'].forEach(secret => {
+        assert.equal(stored.includes(secret), false, `${secret} nos contatos da aluna anonimizada`);
     });
-    assert.match(row.observacao, /^A responsável \(mãe\) atendeu; -aluno disse @aluno_aluno responsável \[telefone\]; ligar também no \[telefone\] ou \[telefone\] em 30\/11\/2026$/);
-    assert.equal(notices.scrubPhones('Nota 7,5 em 2 provas no dia 30/11/2026, sala 12'), 'Nota 7,5 em 2 provas no dia 30/11/2026, sala 12', 'número que não é telefone fica');
+    // Observação vazia continua vazia (não ganha o aviso de remoção).
+    assert.equal(db.memory.guardianContacts.find(item => item.id === empty.body.contato.id).observacao, '');
+    assert.equal(db.memory.guardianContacts.find(item => item.id === caio.body.contato.id).observacao, 'A avó Joana atendeu.');
+    // O histórico do administrador mostra o contato com o aviso no lugar do texto.
+    const pseudonym = db.memory.students.find(item => item.status === 'Anonimizado').email;
+    const history = await as('admin', request(app).get(`/api/admin/guardian-contacts?email=${encodeURIComponent(pseudonym)}`));
+    assert.equal(history.status, 200, JSON.stringify(history.body));
+    assert.deepEqual(history.body.contatos.map(item => item.observacao).sort(), ['', '[observação removida na anonimização]']);
 });
 
 test('[UC-RESPONSAVEL-003] "avisado" na Chamada só conta contato sobre faltas: boletim ou reunião no mesmo período não marca o aluno', async () => {
@@ -640,7 +656,7 @@ test('[UC-RESPONSAVEL-003] contato corrigido deixa de contar: correção para "o
     assert.equal(cross.body.code, 'contact_not_found');
 });
 
-test('[UC-RESPONSAVEL-004] anonimizar depois de trocar o responsável: sai o nome guardado no contato e qualquer e-mail da observação', async () => {
+test('[UC-RESPONSAVEL-004] anonimizar depois de trocar o responsável: sai o nome guardado no contato e a observação inteira', async () => {
     const ana = db.memory.students.find(item => item.email === ANA);
     ana.guardian = { name: 'Maria Oliveira', parentesco: 'Mãe', phone: '(11) 98888-1100' };
     const res = await record({ email: ANA, motivo: 'faltas', canal: 'telefone', observacao: 'Maria Oliveira atendeu e pediu para escrever para tio.carlos@gmail.com. Dona MARIA confirmou.' });
@@ -651,11 +667,11 @@ test('[UC-RESPONSAVEL-004] anonimizar depois de trocar o responsável: sai o nom
     const anonymized = await as('admin', request(app).post('/api/admin/students/anonymize')).send({ email: ANA, confirm: 'ANONIMIZAR', reason: 'Pedido da família' });
     assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));
     const row = db.memory.guardianContacts.find(item => item.id === res.body.contato.id);
-    ['Maria', 'MARIA', 'Oliveira', 'tio.carlos', 'gmail', '@'].forEach(secret => {
-        assert.equal(row.observacao.includes(secret), false, `${secret} em "${row.observacao}"`);
+    assert.deepEqual(row.responsavel, { nome: '', parentesco: '' });
+    assert.equal(row.observacao, notices.ANONYMIZED_OBSERVATION);
+    ['Maria', 'MARIA', 'Oliveira', 'tio.carlos', 'gmail'].forEach(secret => {
+        assert.equal(JSON.stringify(row).includes(secret), false, secret);
     });
-    assert.equal(row.observacao, 'responsável atendeu e pediu para escrever para [e-mail]. Dona responsável confirmou.');
-    assert.equal(notices.scrubEmails('nota 7,5 às 10h; site escola.local'), 'nota 7,5 às 10h; site escola.local', 'o que não é e-mail fica');
 });
 
 test('[UC-RESPONSAVEL-003] aluno que saiu da turma: o histórico dela continua (pela turma e pela ficha) e a correção vale; contato novo não', async () => {
@@ -692,6 +708,33 @@ test('[UC-RESPONSAVEL-003] aluno que saiu da turma: o histórico dela continua (
     // Aluno da turma que nunca teve contato nela: continua 404.
     const caio = await as('admin', request(app).get(`/api/admin/guardian-contacts?courseId=${COURSE}&studentClass=${OTHER}&email=${encodeURIComponent(CAIO)}`));
     assert.equal(caio.status, 404);
+});
+
+test('[UC-RESPONSAVEL-003] aluno que saiu da turma: a exceção é da matrícula, não do escopo (o professor da turma antiga não enxerga mais o aluno; a coordenação da escola, sim)', async () => {
+    const first = await record({ email: ANA, motivo: 'faltas', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02' });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const bruno = await record({ email: BRUNO, motivo: 'faltas', canal: 'telefone', de: '2026-03-02', ate: '2026-03-02', autorizadoPeloAluno: true });
+    assert.equal(bruno.status, 201, JSON.stringify(bruno.body));
+    db.memory.students.find(item => item.email === ANA).classes = [{ name: OTHER, courseId: COURSE }];
+    const email = encodeURIComponent(ANA);
+    // Professor da turma antiga: a aluna está fora do escopo dele, como na ficha.
+    const ficha = await as('prof', request(app).get(`/api/admin/guardian-contacts?${Q}&email=${email}`));
+    assert.equal(ficha.status, 403, JSON.stringify(ficha.body));
+    const fix = await record({ email: ANA, motivo: 'outro', canal: 'whatsapp', de: '2026-03-02', ate: '2026-03-02', corrige: first.body.contato.id });
+    assert.equal(fix.status, 403, JSON.stringify(fix.body));
+    const whole = await as('prof', request(app).get(`/api/admin/guardian-contacts?${Q}`));
+    assert.equal(whole.status, 200, JSON.stringify(whole.body));
+    assert.deepEqual(whole.body.contatos.map(item => item.id), [bruno.body.contato.id], 'sem as linhas da aluna que saiu');
+    // Quem ainda enxerga a aluna (administrador; coordenação da escola) vê o histórico da turma antiga.
+    for (const who of ['admin', 'coord']) {
+        const res = await as(who, request(app).get(`/api/admin/guardian-contacts?${Q}`));
+        assert.equal(res.status, 200, `${who}: ${JSON.stringify(res.body)}`);
+        assert.deepEqual(res.body.contatos.map(item => item.id).sort(), [first.body.contato.id, bruno.body.contato.id].sort(), who);
+        const one = await as(who, request(app).get(`/api/admin/guardian-contacts?${Q}&email=${email}`));
+        assert.equal(one.status, 200, `${who}: ${JSON.stringify(one.body)}`);
+        assert.deepEqual(one.body.contatos.map(item => item.id), [first.body.contato.id], who);
+    }
+    assert.equal(db.memory.guardianContacts.length, 2, 'as recusas não gravaram nada');
 });
 
 // ---------------------------------------------------------------------------

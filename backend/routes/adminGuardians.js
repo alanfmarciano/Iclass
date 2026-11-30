@@ -29,7 +29,11 @@
 //   guarda e de novo aqui; o aluno (email) no guarda (findScopedStudentEmail) e aqui
 //   precisa estar na turma. Exceções (D4, a prova de que a escola avisou não some): o
 //   histórico e a correção ('corrige' de um contato dele nesta turma) valem também para
-//   o aluno que saiu da turma.
+//   o aluno que saiu da turma. A exceção é da matrícula, não do escopo: a conta precisa
+//   continuar enxergando o aluno (adminCanAccessStudent; o administrador e a secretaria e
+//   a coordenação da escola dele). O professor enxerga só os alunos das turmas que dá
+//   agora, então o aluno que saiu da turma dele fica fora, como na ficha e na Chamada (403
+//   no guarda, e o histórico da turma inteira vem sem as linhas dele).
 // - O IClass não manda nada (D1): o servidor só monta o texto e os links; quem clica abre
 //   o aplicativo do próprio aparelho. Links só com settings.comunicacao.linksExternos.
 // - Notas só pelo boletim (buildStudentReport) e só para quem lê nota
@@ -316,7 +320,8 @@ function createAdminGuardiansRouter() {
             if (!student) return undefined;
             email = normalizeEmail(student.email);
         }
-        // Só os alunos que a conta enxerga (o histórico da turma inteira também).
+        // Só os alunos que a conta enxerga (o histórico da turma inteira também): para o
+        // professor, quem saiu da turma dele não entra (escopo de turmas, ver o cabeçalho).
         const visible = new Set(filterStudentsForAdmin(db.memory.students || [], account).map(item => normalizeEmail(item.email)));
         const rows = (Array.isArray(db.memory.guardianContacts) ? db.memory.guardianContacts : [])
             .filter(row => row && typeof row === 'object'
