@@ -19,6 +19,7 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 ### Licença de uso e avisos de terceiros
 - Na instalação nova, a página **Vamos configurar o IClass** pede para ler e aceitar a licença de uso do IClass (a caixa **Li e aceito a licença de uso do IClass**, com o link para lê-la). Quem entrou pela senha temporária aceita no começo do assistente. O aceite vale uma vez, fica gravado com a versão do texto, a data e a conta, e a Auditoria registra. Quem já usa o IClass não é perguntado. (OPS-21, CRIT-12)
 - O nome da instituição informado no assistente vira o **Licenciado para** desta instalação. (CRIT-12)
+- Uma instalação nova levada para outro computador pela restauração do backup pede de novo o aceite da licença (ela é de cada computador): ao entrar no painel, o administrador vê o aceite, e o nome da instituição vira o Licenciado para. Em Sistema, Sobre o IClass, o botão **Aceitar a licença** leva ao mesmo lugar. Antes a licença ficava "Ainda não aceita" sem caminho para aceitar. (OPS-21, CRIT-12)
 - A página **Licenças do IClass** (`/licencas`, sem login, em qualquer aparelho e também no celular) mostra a licença de uso e os avisos das bibliotecas de código aberto que o IClass usa, com o botão para baixar o texto. Em Sistema, **Sobre o IClass** mostra o Licenciado para, a situação da licença (aceita em que data e por quem, ou não pedida) e o link **Licenças**. (OPS-21, CRIT-12)
 
 ### Critérios de avaliação e avaliações da turma (servidor)

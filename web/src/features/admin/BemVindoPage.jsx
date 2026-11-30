@@ -282,7 +282,12 @@ export default function BemVindoPage() {
   const exampleAvailable = checklist.data?.cursoExemplo?.disponivel === true
 
   if (checklist.data?.licencaPendente) {
-    return <LicenseGate onAccepted={() => checklist.refetch()} />
+    // Com o assistente já concluído (instalação nova restaurada noutro computador), o aceite
+    // volta ao painel; senão, o assistente segue do passo 1.
+    return <LicenseGate onAccepted={(result) => {
+      if (result?.setup?.assistenteConcluidoEm) nav('/', { replace: true })
+      else checklist.refetch()
+    }} />
   }
 
   function onContinue() {
@@ -431,8 +436,8 @@ export function LicenseGate({ onAccepted }) {
     setBusy(true)
     setError('')
     try {
-      await api.post('/api/admin/setup/wizard', { acao: 'aceitar-licenca', aceitarLicenca: true })
-      onAccepted?.()
+      const result = await api.post('/api/admin/setup/wizard', { acao: 'aceitar-licenca', aceitarLicenca: true })
+      onAccepted?.(result)
     } catch (err) {
       setError(err?.message || 'Não foi possível gravar agora. Tente de novo.')
       setBusy(false)

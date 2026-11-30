@@ -67,14 +67,15 @@ function licenseInfo({ root = runtimePaths.PROJECT_ROOT } = {}) {
 }
 
 // Avisos de terceiros: o arquivo do pacote (ou o que npm run licencas gravou); senão, na
-// pasta do git, o gerador do pacote (uma vez por processo, uns 30 ms); senão, o aviso de
-// como gerar. { texto, disponivel, origem: 'arquivo'|'gerado'|null }.
+// pasta do git, o gerador do pacote (uma vez por processo, uns 30 ms, com sucesso ou não);
+// senão, o aviso de como gerar. { texto, disponivel, origem: 'arquivo'|'gerado'|null }.
 function thirdPartyNotices({ root = runtimePaths.PROJECT_ROOT, generate = null } = {}) {
     try {
         const text = normalizeText(fs.readFileSync(path.join(root, NOTICES_FILE_NAME), 'utf8'));
         if (text.trim()) return { texto: text, disponivel: true, origem: 'arquivo' };
     } catch (err) { /* sem o arquivo: tenta gerar */ }
-    if (root === runtimePaths.PROJECT_ROOT && noticesCache) return noticesCache;
+    const cacheable = root === runtimePaths.PROJECT_ROOT && typeof generate !== 'function';
+    if (cacheable && noticesCache) return noticesCache;
     let result = { texto: NOTICES_MISSING_TEXT, disponivel: false, origem: null };
     try {
         const generator = typeof generate === 'function' ? generate : defaultNoticesGenerator(root);
@@ -83,7 +84,10 @@ function thirdPartyNotices({ root = runtimePaths.PROJECT_ROOT, generate = null }
     } catch (err) {
         result = { texto: NOTICES_MISSING_TEXT, disponivel: false, origem: null };
     }
-    if (root === runtimePaths.PROJECT_ROOT && result.disponivel) noticesCache = result;
+    // Guarda também a falha (uma vez por processo): a rota é pública e, sem a guarda, cada
+    // pedido varreria node_modules de novo. Depois do npm run licencas o arquivo gravado é
+    // lido antes do cache, então gerar o arquivo continua valendo sem reiniciar.
+    if (cacheable) noticesCache = result;
     return result;
 }
 

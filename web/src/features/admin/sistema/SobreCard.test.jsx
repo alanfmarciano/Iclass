@@ -82,6 +82,20 @@ describe('[UC-VERSAO-003] Sobre o IClass na tela Sistema', () => {
     expect(licenseText({ licencaPedida: true, licenca: null })).toMatch(/^Ainda não aceita/)
   })
 
+  it('[UC-LICENCA-002] licença pendente numa instalação nova: o administrador vê "Aceitar a licença" (leva ao aceite); as outras contas, só o aviso', () => {
+    mocks.result = { data: { ...ABOUT, instalacao: { ...ABOUT.instalacao, licencaPedida: true, licencaPendente: true, licenca: null } }, error: null, loading: false }
+    renderCard()
+    const row = screen.getByText('Licença de uso').nextSibling
+    expect(row).toHaveTextContent('Ainda não aceita.')
+    expect(row).not.toHaveTextContent('assistente de primeiro uso')
+    expect(screen.getByRole('link', { name: 'Aceitar a licença' })).toHaveAttribute('href', '/bem-vindo')
+    cleanup()
+    mocks.result = { data: { ...ABOUT, instalacao: { ...ABOUT.instalacao, licencaPedida: true, licencaPendente: false, licenca: null } }, error: null, loading: false }
+    renderCard()
+    expect(screen.getByText('Licença de uso').nextSibling).toHaveTextContent('Ainda não aceita. O IClass pede o aceite ao administrador quando ele entra no painel.')
+    expect(screen.queryByRole('link', { name: 'Aceitar a licença' })).toBeNull()
+  })
+
   it('erro do servidor aparece em português', () => {
     mocks.result = { data: null, error: { message: 'Tempo esgotado.' }, loading: false }
     renderCard()

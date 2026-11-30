@@ -227,6 +227,21 @@ describe('[UC-PRIMEIROUSO-004] assistente de primeiro uso', () => {
     expect(screen.queryByTestId('bem-vindo-licenca')).toBeNull()
   })
 
+  it('[UC-LICENCA-002] assistente já concluído e licença pendente (instalação restaurada noutro computador): o aceite volta ao painel', async () => {
+    mocks.checklist = { ...mocks.checklist, assistentePendente: false, licencaPendente: true }
+    mocks.post.mockImplementation(async (path, body) => {
+      if (path === '/api/admin/setup/wizard' && body.acao === 'aceitar-licenca') return { success: true, alterado: true, setup: { origem: 'instalacao-nova', assistenteConcluidoEm: 2000 } }
+      return { success: true }
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByTestId('bem-vindo-licenca')
+    await user.click(screen.getByRole('checkbox', { name: 'Li e aceito a licença de uso do IClass' }))
+    await user.click(screen.getByRole('button', { name: 'Aceitar e continuar' }))
+    expect(await screen.findByText('Painel aberto')).toBeInTheDocument()
+    expect(screen.queryByTestId('bem-vindo-passo')).toBeNull()
+  })
+
   it('[UC-LICENCA-002] falha ao gravar o aceite aparece e a tela continua', async () => {
     mocks.checklist = { ...mocks.checklist, licencaPendente: true }
     mocks.post.mockRejectedValue(new Error('Não foi possível gravar agora. Tente de novo em instantes.'))

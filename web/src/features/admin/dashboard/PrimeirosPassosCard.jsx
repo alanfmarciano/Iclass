@@ -16,7 +16,7 @@ import { canAccessAdminPermission, isFullAdmin } from '../../../lib/adminPermiss
 // papéis do painel veem os itens das telas que abrem, sem backup e Termos e sem
 // "Ocultar" (o servidor decide: podeOcultar). Com redirectWhenPending, leva o
 // administrador ao assistente /bem-vindo enquanto ele não foi concluído nem pulado (o
-// painel abre nele depois do primeiro acesso).
+// painel abre nele depois do primeiro acesso) ou a licença de uso não foi aceita (A21b).
 
 export const CHECKLIST_PATH = '/api/admin/setup/checklist'
 
@@ -32,7 +32,10 @@ export function PrimeirosPassosCard({ redirectWhenPending = false }) {
   if (!canSee) return null
   const data = checklist.data
   if (!data) return null
-  if (redirectWhenPending && fullAdmin && data.assistentePendente) return <Navigate to="/bem-vindo" replace />
+  // A licença pendente também leva ao /bem-vindo (A21b, ajuste 1), mesmo com o assistente
+  // concluído: a instalação nova restaurada noutro computador pela backup-cli chega assim, e
+  // o aceite não tinha outro caminho de tela.
+  if (redirectWhenPending && fullAdmin && (data.assistentePendente || data.licencaPendente)) return <Navigate to="/bem-vindo" replace />
 
   async function act(acao) {
     setBusy(true)

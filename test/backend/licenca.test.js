@@ -8,7 +8,8 @@
 // [UC-LICENCA-002] a instalação nova aceita a licença no primeiro acesso
 //   (settings.install.licenca e eula_accepted na mesma gravação; sem o aceite, 400); quem
 //   entrou pela senha temporária aceita no assistente antes de concluir; o nome da
-//   instituição do assistente vira o "Licenciado para"; a licença e o licenciadoPara
+//   instituição do assistente vira o "Licenciado para" (ou, com o assistente já concluído,
+//   o nome que a instituição já tem, no aceite); a licença e o licenciadoPara
 //   ficam desta instalação ao restaurar o backup de outro computador e voltam depois que a
 //   versão 281029f apaga a seção; o banco que já estava em uso não é perguntado.
 const test = require('node:test');
@@ -146,6 +147,29 @@ test('[UC-LICENCA-001] textos: o arquivo do pacote vale; sem ele e sem o gerador
     assert.ok(router.stack.some(layer => layer.route && layer.route.path === '/iclass-licencas.txt'));
 });
 
+test('[UC-LICENCA-001] na pasta do git, o gerador dos avisos que falha roda uma vez por processo (a rota é pública)', async () => {
+    // Antes, só o sucesso ficava guardado: com uma dependência sem o texto da licença, cada
+    // GET /iclass-licencas.txt varria node_modules de novo, sem login.
+    const generator = require(path.join(ROOT, 'scripts', 'release', 'licencas.js'));
+    const original = generator.noticesFor;
+    let calls = 0;
+    generator.noticesFor = () => { calls += 1; throw new Error('dependência sem o texto da licença'); };
+    license.resetCacheForTests();
+    try {
+        for (let i = 0; i < 3; i += 1) {
+            const res = await request(app).get('/iclass-licencas.txt').expect(200);
+            assert.match(res.text, /npm run licencas/);
+        }
+        assert.equal(calls, 1, 'o gerador rodou uma vez só');
+        // Um gerador passado de fora (testes, outra pasta) não usa nem grava o guardado.
+        assert.equal(license.thirdPartyNotices({ generate: () => 'AVISOS X\n' }).texto, 'AVISOS X\n');
+        assert.equal(calls, 1);
+    } finally {
+        generator.noticesFor = original;
+        license.resetCacheForTests();
+    }
+});
+
 test('[UC-LICENCA-001] os package.json declaram a licença (OPS-21: antes não havia o campo)', () => {
     [path.join(ROOT, 'package.json'), path.join(ROOT, 'web', 'package.json')].forEach(file => {
         assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).license, 'SEE LICENSE IN LICENSE.txt', file);
@@ -243,6 +267,48 @@ test('[UC-LICENCA-002] caminho antigo (senha temporária): o assistente pede o a
     db.memory.branding.displayName = 'Outro Nome';
     assert.equal(license.setLicensedToIfMissing(db.memory, 'Outro Nome'), null);
     assert.equal(db.memory.config.settings.install.licenciadoPara, 'Escola Técnica Centro');
+});
+
+test('[UC-LICENCA-002] assistente já concluído sem a licença (instalação restaurada noutro computador): o painel pede o aceite e o nome vira o "Licenciado para"', async () => {
+    const token = seedOldPathAdmin();
+    // Como o restaurar da backup-cli deixa: o assistente concluído veio do backup; a licença
+    // e o "Licenciado para" eram do outro computador e não vieram.
+    db.memory.config.settings.setup.assistenteConcluidoEm = 2000;
+    db.memory.branding.displayName = 'Escola Técnica Alfa';
+    const asAdmin = req => req.set('x-admin-session', token);
+    const check = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(check.body.assistentePendente, false);
+    assert.equal(check.body.licencaPendente, true);
+    const about = await asAdmin(request(app).get('/api/admin/system/about')).expect(200);
+    assert.equal(about.body.instalacao.licencaPendente, true);
+
+    const accepted = await asAdmin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'aceitar-licenca', aceitarLicenca: true }).expect(200);
+    assert.equal(accepted.body.alterado, true);
+    assert.equal(accepted.body.setup.assistenteConcluidoEm, 2000);
+    assert.equal(db.memory.config.settings.install.licenciadoPara, 'Escola Técnica Alfa');
+    assert.equal(db.memory.schemaMeta.instalacao.licenciadoPara, 'Escola Técnica Alfa');
+    assert.deepEqual(audits('eula_accepted')[0].details, { versao: '1', origem: 'assistente', licenciadoPara: 'Escola Técnica Alfa' });
+    await db.flush();
+    assert.equal((await db.readStoredData()).memory.config.settings.install.licenciadoPara, 'Escola Técnica Alfa');
+    const after = await asAdmin(request(app).get('/api/admin/setup/checklist')).expect(200);
+    assert.equal(after.body.licencaPendente, false);
+    const aboutAfter = await asAdmin(request(app).get('/api/admin/system/about')).expect(200);
+    assert.equal(aboutAfter.body.instalacao.licencaPendente, false);
+
+    // Com o assistente ainda por fazer, o aceite não grava o nome (o passo 1 ainda pode
+    // trocá-lo; quem grava é o concluir).
+    seedOldPathAdmin();
+    db.memory.branding.displayName = 'Escola Técnica Alfa';
+    assert.deepEqual(setupChecklist.applyWizardAction(db.memory, 'aceitar-licenca', { email: ADMIN }).details, { versao: '1', origem: 'assistente' });
+    assert.equal(db.memory.config.settings.install.licenciadoPara, undefined);
+
+    // Com o nome de fábrica, o aceite não inventa um "Licenciado para".
+    seedOldPathAdmin();
+    db.memory.config.settings.setup.assistenteConcluidoEm = 2000;
+    const plain = setupChecklist.applyWizardAction(db.memory, 'aceitar-licenca', { email: ADMIN });
+    assert.equal(plain.changed, true);
+    assert.deepEqual(plain.details, { versao: '1', origem: 'assistente' });
+    assert.equal(db.memory.config.settings.install.licenciadoPara, undefined);
 });
 
 test('[UC-LICENCA-002] assistente com o nome de fábrica (passo 1 pulado): sem "Licenciado para"; o banco em uso não é perguntado', async () => {

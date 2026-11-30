@@ -134,4 +134,16 @@ describe('[UC-PRIMEIROUSO-004] cartão Primeiros passos', () => {
     renderCard()
     expect(await screen.findByTestId('primeiros-passos')).toBeInTheDocument()
   })
+
+  it('[UC-LICENCA-002] com a licença pendente e o assistente já concluído (instalação restaurada noutro computador), também leva ao /bem-vindo; só o administrador pleno', async () => {
+    mocks.checklist = checklist({ assistentePendente: false, licencaPendente: true })
+    renderCard({ redirectWhenPending: true })
+    expect(await screen.findByText('Assistente aberto')).toBeInTheDocument()
+    cleanup()
+    // Outro papel do painel: o servidor não manda licencaPendente, e mesmo assim a tela não leva.
+    mocks.auth = { accountRole: 'professor', effectivePermissions: ['page.dashboard'] }
+    renderCard({ redirectWhenPending: true })
+    expect(await screen.findByTestId('primeiros-passos')).toBeInTheDocument()
+    expect(screen.queryByText('Assistente aberto')).toBeNull()
+  })
 })

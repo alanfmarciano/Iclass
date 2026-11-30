@@ -244,12 +244,16 @@ function lastUpdate(value) {
 // A licença de uso no "Sobre o IClass" (A21b / P6-S10): licencaPedida (false no banco que
 // já estava em uso, que não passa pelo aceite), o aceite gravado ({ versao, aceitaEm } e,
 // só para o administrador pleno, aceitaPor) e a versão do LICENSE.txt desta pasta.
+// licencaPendente (ajuste 1): só para o administrador pleno, a instalação nova ainda sem o
+// aceite; o cartão mostra o botão "Aceitar a licença" (leva a /bem-vindo), que é o caminho
+// da instalação nova restaurada noutro computador pela backup-cli.
 function licenseSummary(memory, account) {
     const accepted = license.acceptedLicense(memory);
     const current = license.licenseInfo();
     const setup = setupState.setupSettings(memory);
     return {
         licencaPedida: setup.origem !== 'migrada',
+        licencaPendente: isFullAdmin(account) && setup.origem === 'instalacao-nova' && license.licenseAcceptanceRequired(memory),
         licenca: accepted
             ? { versao: accepted.versao, aceitaEm: accepted.aceitaEm, ...(isFullAdmin(account) ? { aceitaPor: accepted.aceitaPor } : {}) }
             : null,

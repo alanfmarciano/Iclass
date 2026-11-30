@@ -205,8 +205,10 @@ function checklistItems(memory, { network = null } = {}) {
 // mostrar, podeOcultar, assistentePendente, licencaPendente, origem, cursoExemplo:
 // { disponivel } }. licencaPendente (A21b / P6-S10): a instalação nova ainda não aceitou
 // a licença de uso (o administrador foi criado pelo caminho antigo, com a senha temporária
-// da admin@local, sem passar pelo /primeiro-acesso); o assistente pede o aceite antes de
-// tudo. Só o administrador pleno recebe true.
+// da admin@local, sem passar pelo /primeiro-acesso, ou a instalação nova foi levada a
+// outro computador pelo restaurar da backup-cli, que traz o assistente concluído mas não a
+// licença deste computador); o painel leva o administrador a /bem-vindo, que pede o aceite
+// antes de tudo, mesmo com o assistente já concluído. Só o administrador pleno recebe true.
 // - O administrador pleno recebe os oito itens, pode ocultar o cartão e é quem passa pelo
 //   assistente e carrega o curso de exemplo.
 // - Os outros papéis do painel (professor, Coordenação, Secretaria...) recebem os itens
@@ -250,7 +252,9 @@ function setupChecklist(memory, { fullAdmin = false, canAccess = null, network =
 //   nome da instituição do passo 1 (a marca ou a escola, fora dos nomes de fábrica) vira o
 //   "Licenciado para" de settings.install quando ainda não há (A21b / P6-S10);
 // - 'aceitar-licenca' (A21b): o aceite da licença de uso, quando a instalação nova ainda não
-//   aceitou (settings.install.licenca, ação eula_accepted); email é a conta que aceita;
+//   aceitou (settings.install.licenca, ação eula_accepted); email é a conta que aceita. Com
+//   o assistente já concluído (instalação nova restaurada noutro computador), o nome da
+//   instituição já gravado vira o "Licenciado para" no aceite, quando ainda não há;
 // - 'ocultar-primeiros-passos': primeirosPassosOcultosEm quando ainda não há;
 // - 'mostrar-primeiros-passos': tira primeirosPassosOcultosEm.
 // As ações que gravam settings.install devolvem saveSchemaMeta: true (a cópia em
@@ -278,7 +282,21 @@ function applyWizardAction(memory, acao, { passosFeitos = [], now = Date.now(), 
         if (!license.licenseAcceptanceRequired(memory)) return { changed: false, action: null };
         const accepted = license.recordLicenseAcceptance(memory, { email, now });
         if (!accepted.changed) return { changed: false, action: null };
-        return { changed: true, action: 'eula_accepted', details: { versao: accepted.versao, origem: 'assistente' }, saveSchemaMeta: true };
+        // Com o assistente já concluído, o nome da instituição que já existe vira o "Licenciado
+        // para" no aceite, quando ainda não há (A21b, ajuste 1): a instalação nova levada a
+        // outro computador pelo restaurar da backup-cli chega com o assistente concluído (do
+        // backup) e sem a licença, que é deste computador; sem isto o "Licenciado para" nunca
+        // mais seria preenchido. Com o assistente ainda por fazer, quem grava é o concluir ou
+        // o pular (o passo 1 ainda pode trocar o nome).
+        const licenciadoPara = state.origem === 'instalacao-nova' && state.assistenteConcluidoEm
+            ? license.setLicensedToIfMissing(memory, institutionName(memory))
+            : null;
+        return {
+            changed: true,
+            action: 'eula_accepted',
+            details: { versao: accepted.versao, origem: 'assistente', ...(licenciadoPara ? { licenciadoPara } : {}) },
+            saveSchemaMeta: true,
+        };
     }
     if (acao === 'ocultar-primeiros-passos') {
         if (state.primeirosPassosOcultosEm) return { changed: false, action: null };

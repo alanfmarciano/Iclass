@@ -4,7 +4,9 @@
 // lugar só o que o suporte pergunta primeiro; antes a versão só aparecia no meio do
 // cartão Saúde e a barra lateral dizia "v3" fixo. As pastas do computador só aparecem
 // para o administrador (o servidor nem as manda para as outras contas). A21b: a licença
-// de uso aceita (e por quem, só para o administrador) e o link para /licencas.
+// de uso aceita (e por quem, só para o administrador) e o link para /licencas; com a
+// licença ainda não aceita numa instalação nova, o administrador vê "Aceitar a licença"
+// (leva ao aceite em /bem-vindo).
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Info, Sparkles, CircleHelp, Scale } from 'lucide-react'
@@ -80,7 +82,10 @@ export function licenseText(install) {
     return `${parts.join(' ')}${version ? ` (${version}${current})` : ''}.`
   }
   if (install && install.licencaPedida === false) return 'Não pedida: este IClass já estava em uso antes da licença de uso.'
-  return 'Ainda não aceita. O administrador aceita no assistente de primeiro uso.'
+  // O administrador recebe licencaPendente e o botão "Aceitar a licença" ao lado; as outras
+  // contas só ficam sabendo (o painel leva o administrador ao aceite quando ele entra).
+  if (install && install.licencaPendente) return 'Ainda não aceita.'
+  return 'Ainda não aceita. O IClass pede o aceite ao administrador quando ele entra no painel.'
 }
 
 // Código curto da instalação (o começo do UUID), para ditar ao suporte.
@@ -141,7 +146,15 @@ export function SobreCard() {
             <Row label="Dados na versão">{schemaText(data.esquema)}</Row>
             <Row label="Instalação">{install.id ? <><span className="font-semibold">{shortInstallId(install.id)}</span>{install.criadaEm ? ` · desde ${formatDate(install.criadaEm)}` : ''} <span className="text-subtle">({install.id})</span></> : 'Ainda sem identificação (reinicie o IClass).'}</Row>
             <Row label="Licenciado para">{install.licenciadoPara || 'Não informado'}</Row>
-            <Row label="Licença de uso">{licenseText(install)}</Row>
+            <Row label="Licença de uso">
+              {licenseText(install)}
+              {install.licencaPendente && (
+                <>
+                  {' '}
+                  <Link to="/bem-vindo" className="font-semibold text-primary underline underline-offset-2 hover:opacity-80">Aceitar a licença</Link>
+                </>
+              )}
+            </Row>
             <Row label="Modo">{MODES[data.modo] || data.modo}</Row>
             <Row label="Build">{[build.id, build.geradoEm ? `feito em ${formatDateTime(build.geradoEm)}` : ''].filter(Boolean).join(' · ') || 'sem informação'}</Row>
             <Row label="Node e sistema">{[data.node, data.plataforma].filter(Boolean).join(' · ')}</Row>
