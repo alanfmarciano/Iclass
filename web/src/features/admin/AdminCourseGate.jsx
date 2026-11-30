@@ -11,6 +11,7 @@ import { useAuth } from '../../context/AuthProvider'
 import { usePreferences } from '../../context/PreferencesProvider'
 import { isFullAdmin } from '../../lib/adminPermissions'
 import { PreviewButton } from './PreviewLauncher'
+import { PrimeirosPassosCard } from './dashboard/PrimeirosPassosCard'
 
 // Telas do ambiente da instituição: abrem sem curso escolhido. Toda tela nova do grupo
 // Instituição ou Gestão acadêmica da Sidebar entra aqui também (senão o item do menu cai
@@ -118,7 +119,7 @@ export function AdminCourseGate({ children }) {
 
   useEffect(() => {
     if (!workspace || courses.loading) return
-    if (!activeItem) clearActiveWorkspace(false)
+    if (!activeItem) clearActiveWorkspace(false, { force: true })
     else {
       const canonical = {
         courseId: activeItem.course.id,
@@ -212,6 +213,10 @@ export function AdminCourseGate({ children }) {
         <h1 className="text-[2rem] font-semibold tracking-[-0.045em] text-text">Selecione o curso e a turma</h1>
         <p className="mt-1.5 text-sm text-muted">Escolha o contexto em que você deseja trabalhar.</p>
       </div>
+
+      {/* Na entrada do painel sem turma escolhida (a instalação nova cai aqui): os Primeiros
+          passos e, enquanto o assistente não foi feito nem pulado, o próprio assistente (A21). */}
+      {pathname === '/' && <PrimeirosPassosCard redirectWhenPending />}
 
       <PageState loading={courses.loading || schools.loading} error={courses.error || schools.error} onRetry={() => { courses.refetch(); schools.refetch() }}>
         <label className="relative block max-w-xl">

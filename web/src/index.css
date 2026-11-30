@@ -114,6 +114,11 @@ button { -webkit-tap-highlight-color: transparent; }
 .prose-iclass code { background: var(--surface-2); padding: .1em .4em; border-radius: 6px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .9em; }
 .prose-iclass pre { background: var(--surface-2); padding: 1em; border-radius: 14px; overflow-x: auto; }
 .prose-iclass ul,.prose-iclass ol { margin: .6em 0; padding-left: 1.4em; }
+/* O preflight do Tailwind tira o marcador das listas: sem isto, os passos numerados da Ajuda
+   ("o passo 4 de Instalar") e as listas das apostilas apareciam sem número nem marcador. */
+.prose-iclass ul { list-style: disc; } .prose-iclass ol { list-style: decimal; }
+.prose-iclass ul ul,.prose-iclass ol ul { list-style: circle; }
+.prose-iclass li:has(> input[type="checkbox"]) { list-style: none; }
 .prose-iclass li { margin: .3em 0; }
 .prose-iclass blockquote { border-left: 3px solid var(--primary); padding-left: 1em; color: var(--text-muted); margin: 1em 0; }
 .prose-iclass table { border-collapse: collapse; width: 100%; margin: 1em 0; }

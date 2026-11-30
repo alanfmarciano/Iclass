@@ -327,6 +327,13 @@ test('[UC-PROVA-004] entrega corrigida por pontos; dissertativa aguarda; Monitor
     assert.equal(byNumber[6].studentResponse, 'Explico o handshake.');
     assert.equal(byNumber[6].pending, true);
     assert.deepEqual([byNumber[2].pointsEarned, byNumber[2].pointsPossible], [1.5, 3]);
+    // A18: em várias corretas, as duas certas aparecem marcadas como certas na revisão
+    // (antes nenhuma: só a letra única contava); numérica e resposta curta trazem o texto
+    // do gabarito.
+    assert.deepEqual(byNumber[2].alternatives.map(alternative => alternative.correct), [true, false, true, false]);
+    assert.equal(byNumber[4].answerKeyText, '3,5 (± 0,25) ms');
+    assert.equal(byNumber[5].answerKeyText, 'Máscara de sub-rede ou máscara');
+    assert.equal(byNumber[1].answerKeyText, '');
 
     const monitor = await request(app)
         .get(`/api/admin/monitor-review/${encodeURIComponent(studentClass)}/${examKey}`)
@@ -335,6 +342,7 @@ test('[UC-PROVA-004] entrega corrigida por pontos; dissertativa aguarda; Monitor
         .expect(200);
     assert.equal(monitor.body.answeredCount, 6, 'lista, número e texto contam como respondidas');
     assert.equal(monitor.body.questions.find(question => question.questionNumber === 4).answerText, '3,6 ms');
+    assert.deepEqual(monitor.body.questions.find(question => question.questionNumber === 2).alternatives.map(alternative => alternative.correct), [true, false, true, false]);
 
     // Prova em andamento no Monitor: as respostas digitadas também contam.
     const brunoState = Object.values(db.memory.studentExamState).find(state => state?.studentEmail === students.bruno.email);
@@ -357,6 +365,15 @@ test('[UC-PROVA-004] entrega corrigida por pontos; dissertativa aguarda; Monitor
     assert.equal(listed.includes('pointsEarned'), false);
     assert.equal(listed.includes('correctAnswers'), false);
     assert.equal(listed.includes('"score"'), false);
+    // A18: sem gabarito, a numérica leva a unidade e o tipo (a tabela do aluno mostra
+    // "3,6 ms", não "3,6"); nada do gabarito vem junto.
+    const anaSubmission = (Array.isArray(mine.body) ? mine.body : (mine.body.submissions || [])).find(item => Array.isArray(item.gradedAnswers) && item.gradedAnswers.some(answer => answer.questionNumber === 4));
+    assert.ok(anaSubmission, listed.slice(0, 1000));
+    const numericAnswer = anaSubmission.gradedAnswers.find(answer => answer.questionNumber === 4);
+    assert.deepEqual(numericAnswer, { questionNumber: 4, type: 'numeric', unit: 'ms', studentChoice: null, studentResponse: '3,6 ms' });
+    assert.equal(anaSubmission.gradedAnswers.find(answer => answer.questionNumber === 6).type, 'essay');
+    assert.equal(listed.includes('"tolerance"'), false);
+    assert.equal(listed.includes('3.5'), false, 'o valor do gabarito não vai');
 });
 
 test('[UC-PROVA-004] entrega de antes do A2 (sem pontos guardados) aparece na revisão como questões de 1 ponto (D1)', async () => {

@@ -17,6 +17,8 @@ const crypto = require('crypto');
 const gradingRules = require('./gradingRules.js');
 const academicCalendar = require('./academicCalendar.js');
 const attendanceUtil = require('./attendance.js');
+const { anonymizeGradedAnswers } = require('./examScoring.js');
+const { anonymizeReviewRequests } = require('./examReviewRequests.js');
 
 const GRADE_MAX = SCORE_MAX / 10;
 const MANUAL_TYPES = ['impressa', 'manual', 'online'];
@@ -1706,6 +1708,10 @@ function anonymizeDeletedCopy(copy, at, replacement = {}) {
         courseId: student.courseId || copy.courseId || null,
         studentClass: student.studentClass || copy.studentClass || '',
     };
+    // Texto livre do aluno na cópia da nota apagada (P3-S5 / A19, contrato C7 do P3): a
+    // resposta escrita e o texto do pedido de revisão saem, como na entrega viva.
+    if (Array.isArray(copy.gradedAnswers)) anonymized.gradedAnswers = anonymizeGradedAnswers(copy.gradedAnswers);
+    if (Array.isArray(copy.pedidosRevisao)) anonymized.pedidosRevisao = anonymizeReviewRequests(copy.pedidosRevisao);
     anonymized.anonymized = true;
     anonymized.anonymizedAt = at;
     return anonymized;

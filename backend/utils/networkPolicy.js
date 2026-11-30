@@ -145,14 +145,23 @@ function networkHttpsStatus() {
     return secureAddressStatus(recommended, secureConnection.serverIps());
 }
 
+// O nome na rede que este IClass anuncia agora ('iclass.local'), ou '' (mDNS desligado,
+// sondando, em conflito ou indisponível).
+function localNameInUse() {
+    const { service } = require('./mdnsResponder.js');
+    const current = service.status();
+    return current.estado === 'ativo' && current.emUso ? `${current.emUso}.local` : '';
+}
+
 function isIpv4Text(value) {
     return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value);
 }
 
 // Endereço seguro para quem pergunta: 'https://<host>:<porta>', sempre com um host que
 // está no certificado do servidor:
-// 1. o do cabeçalho Host, quando é 'localhost' ou um IPv4 desta máquina que está no
-//    certificado (um Host forjado como 'evil.com' não vira link);
+// 1. o do cabeçalho Host, quando é 'localhost', um IPv4 desta máquina que está no
+//    certificado ou o nome na rede em uso ('iclass.local', A21c) que está no certificado
+//    (um Host forjado como 'evil.com' não vira link);
 // 2. o IP recomendado para os alunos, quando está no certificado;
 // 3. neste computador, https://localhost.
 // null quando não há conexão segura, ou quando ela não serve a este aparelho (IP
@@ -165,6 +174,9 @@ function httpsUrlFor(req, options = {}) {
     const host = hostHeaderName(req);
     if (host === 'localhost') return `https://localhost:${port}`;
     if (isIpv4Text(host) && secureConnection.coversIp(host) && (host.startsWith('127.') || localAddresses().has(host))) {
+        return `https://${host}:${port}`;
+    }
+    if (host.endsWith('.local') && host === localNameInUse() && secureConnection.coversName(host)) {
         return `https://${host}:${port}`;
     }
     const network = networkHttpsStatus();
@@ -180,6 +192,19 @@ function httpsUrlFor(req, options = {}) {
 // endereço da sala e o QR (H6a, utils/networkAddresses.js) usam http://IP:porta.
 function studentsHttpsEnabled() {
     return settingsUtil.networkSettings().studentsHttps === true && networkHttpsStatus().usable;
+}
+
+// Endereço pelo nome na rede para os alunos (A21c / P6-S8): '<esquema>://<nome>.local:<porta>'
+// só com o mDNS ativo (null nos outros estados), com o mesmo esquema do endereço da sala:
+// https quando os alunos entram pela conexão segura e o certificado do servidor já tem o
+// nome; senão http. Uma fonte só para a tela (room-address, network-info), o console, o
+// launcher (control/status) e o certificado (roomAddress).
+function studentNameUrl(port) {
+    const mdns = require('./mdnsResponder.js');
+    const current = mdns.service.status();
+    const fqdn = current.estado === 'ativo' && current.emUso ? `${current.emUso}.local` : null;
+    const scheme = fqdn && studentsHttpsEnabled() && secureConnection.coversName(fqdn) ? 'https' : 'http';
+    return mdns.nameUrlFor(current, port, scheme);
 }
 
 // Páginas do painel do professor (as rotas do instrutor no App.jsx, fora a '/', que
@@ -387,5 +412,6 @@ module.exports = {
     networkHttpsStatus,
     isThisComputerRequest,
     normalizeAddress,
+    studentNameUrl,
     studentsHttpsEnabled,
 };

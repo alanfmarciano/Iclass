@@ -21,10 +21,30 @@ const {
     sendRouteError,
 } = require('../middlewares.js');
 const settingsUtil = require('../utils/settings.js');
-const { shape, int } = require('../utils/inputSchema.js');
+const { body, bool, list, oneOf, shape, int, str } = require('../utils/inputSchema.js');
+const setupChecklist = require('../utils/setupChecklist.js');
+const setupState = require('../utils/setupState.js');
+const license = require('../utils/license.js');
+
+// Assistente de primeiro uso (A21): a ação e os passos que a pessoa fez (no máximo 4).
+const WIZARD_SCHEMA = body({
+    acao: oneOf(['concluir', 'pular', 'aceitar-licenca', 'ocultar-primeiros-passos', 'mostrar-primeiros-passos'], { label: 'ação' }),
+    passosFeitos: list(oneOf(setupChecklist.WIZARD_STEPS, { label: 'passo' }), { max: setupChecklist.WIZARD_STEPS.length, label: 'passos feitos' }),
+    aceitarLicenca: bool({ nullable: true, label: 'aceite da licença' }),
+});
+const EXAMPLE_COURSE_SCHEMA = body({ schoolId: str({ max: 100, nullable: true, label: 'escola' }) });
+// Sistema → Rede (A21c / P6-S8): o nome na rede e se ele é anunciado (mDNS). Tipo e tamanho
+// aqui; o formato do nome (minúsculas, números e hífen) a rota confere com a mensagem dela.
+// adminAccess e studentsHttps continuam com as mensagens de antes (conferidas na rota).
+const NETWORK_SETTINGS_SCHEMA = body({
+    hostname: str({ max: 80, label: 'nome na rede' }),
+    mdns: bool({ label: 'anunciar o nome na rede' }),
+});
+const mdns = require('../utils/mdnsResponder.js');
 const { isFullAdmin } = require('../utils/adminRoles.js');
+const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const serverLifecycle = require('../utils/serverLifecycle.js');
-const { connectionInfo, httpsAvailable, networkHttpsStatus, studentsHttpsEnabled } = require('../utils/networkPolicy.js');
+const { connectionInfo, httpsAvailable, networkHttpsStatus, studentNameUrl, studentsHttpsEnabled } = require('../utils/networkPolicy.js');
 const secureConnection = require('../utils/secureConnection.js');
 const { networkAddresses } = require('../utils/networkAddresses.js');
 const { encodeQr } = require('../utils/qrCode.js');
@@ -229,6 +249,26 @@ function lastUpdate(value) {
     };
 }
 
+// A licença de uso no "Sobre o IClass" (A21b / P6-S10): licencaPedida (false no banco que
+// já estava em uso, que não passa pelo aceite), o aceite gravado ({ versao, aceitaEm } e,
+// só para o administrador pleno, aceitaPor) e a versão do LICENSE.txt desta pasta.
+// licencaPendente (ajuste 1): só para o administrador pleno, a instalação nova ainda sem o
+// aceite; o cartão mostra o botão "Aceitar a licença" (leva a /bem-vindo), que é o caminho
+// da instalação nova restaurada noutro computador pela backup-cli.
+function licenseSummary(memory, account) {
+    const accepted = license.acceptedLicense(memory);
+    const current = license.licenseInfo();
+    const setup = setupState.setupSettings(memory);
+    return {
+        licencaPedida: setup.origem !== 'migrada',
+        licencaPendente: isFullAdmin(account) && setup.origem === 'instalacao-nova' && license.licenseAcceptanceRequired(memory),
+        licenca: accepted
+            ? { versao: accepted.versao, aceitaEm: accepted.aceitaEm, ...(isFullAdmin(account) ? { aceitaPor: accepted.aceitaPor } : {}) }
+            : null,
+        licencaVersaoAtual: current.versao,
+    };
+}
+
 // GET /api/admin/system/about: o cartão "Sobre o IClass" da tela Sistema. Tudo o que o
 // suporte pergunta primeiro, num lugar só. As pastas do computador só para o administrador
 // pleno (contrato C2 do P4); o resto, para toda conta com page.system.
@@ -242,7 +282,7 @@ function systemAbout(account, memory = db.memory) {
         plataforma: `${os.type()} ${os.release()} (${process.arch})`,
         esquema: schemaSummary(memory && memory.schemaMeta),
         ultimaAtualizacao: lastUpdate(memory && memory.schemaMeta),
-        instalacao: install,
+        instalacao: { ...install, ...licenseSummary(memory, account) },
     };
     if (isFullAdmin(account)) {
         about.pastas = {
@@ -285,27 +325,74 @@ function settingsChanges(before, after) {
         .map(key => ({ key, before: flatBefore[key] === undefined ? null : flatBefore[key], after: flatAfter[key] === undefined ? null : flatAfter[key] }));
 }
 
+// Porta que os alunos usam: a do servidor que está escutando (startServer guarda em
+// app.set('serverInstance')); sem ele (testes com supertest), a configurada.
+function listeningPortOf(req, port) {
+    const server = req && req.app && req.app.get('serverInstance');
+    const address = server && typeof server.address === 'function' ? server.address() : null;
+    return address && typeof address === 'object' && address.port ? address.port : Number(port) || 3000;
+}
+
+// Endereços desta máquina (utils/networkAddresses.js, relidos a cada 2 s), com o
+// esquema que os alunos usam: http enquanto a conexão segura para os alunos estiver
+// desligada (studentsHttps, padrão), https quando ligada (H6c), e só nos endereços que
+// estão no certificado (um adaptador virtual continua em http).
+function studentAddressesOf(req, port) {
+    return networkAddresses({
+        port: listeningPortOf(req, port),
+        scheme: studentsHttpsEnabled() ? 'https' : 'http',
+        httpsIps: secureConnection.serverIps(),
+    });
+}
+
+// Nome na rede (A21c / P6-S8, D19): o estado do mDNS (utils/mdnsResponder.js) e o
+// endereço pelo nome, só com o estado 'ativo'. https quando os alunos entram pela
+// conexão segura e o certificado do servidor já tem o nome; senão http (por http, a
+// política leva ao https certo). Fora do router para o roomAddress() (certificado,
+// contrato C8 do P6) e as rotas usarem a mesma fonte.
+function nameStatus(port) {
+    const current = mdns.service.status();
+    return {
+        configurado: current.configurado,
+        emUso: current.emUso,
+        estado: current.estado,
+        conflitoCom: current.conflitoCom,
+        mdns: current.mdns,
+        desligadoPor: current.desligadoPor,
+        nameUrl: studentNameUrl(port),
+    };
+}
+
+// Endereço da sala (H6a, OPS-10) fora do router, para quem mais imprime o endereço dos
+// alunos: o QR e a validação do certificado (B16 / P4-S11, contrato C10 do P4) usam a
+// mesma fonte do QR da sala. nameUrl, hostnameInUse, mdnsState e conflictWith são do
+// nome fixo na rede (A21c, mDNS; contrato C8 do P6): nameUrl só com mdnsState 'ativo'
+// (senão null), e o QR continua com o IP (studentUrl).
+function roomAddress(req, { port = process.env.PORT || 3000 } = {}) {
+    const snapshot = studentAddressesOf(req, port);
+    const recommended = snapshot.recommended;
+    const name = nameStatus(snapshot.port);
+    return {
+        studentUrl: recommended ? recommended.url : null,
+        port: snapshot.port,
+        adapter: recommended ? { name: recommended.name, address: recommended.address, kind: recommended.kind } : null,
+        nameUrl: name.nameUrl,
+        hostnameInUse: name.emUso,
+        mdnsState: name.estado,
+        conflictWith: name.conflitoCom,
+        studentsHttps: snapshot.scheme === 'https',
+    };
+}
+
 function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     const router = express.Router();
 
-    // Porta que os alunos usam: a do servidor que está escutando (startServer guarda em
-    // app.set('serverInstance')); sem ele (testes com supertest), a configurada.
     function listeningPort(req) {
-        const server = req.app && req.app.get('serverInstance');
-        const address = server && typeof server.address === 'function' ? server.address() : null;
-        return address && typeof address === 'object' && address.port ? address.port : Number(port) || 3000;
+        return listeningPortOf(req, port);
     }
 
-    // Endereços desta máquina (utils/networkAddresses.js, relidos a cada 2 s), com o
-    // esquema que os alunos usam: http enquanto a conexão segura para os alunos estiver
-    // desligada (studentsHttps, padrão), https quando ligada (H6c), e só nos endereços que
-    // estão no certificado (um adaptador virtual continua em http).
     function studentAddresses(req) {
-        return networkAddresses({
-            port: listeningPort(req),
-            scheme: studentsHttpsEnabled() ? 'https' : 'http',
-            httpsIps: secureConnection.serverIps(),
-        });
+        return studentAddressesOf(req, port);
     }
 
     // Conexão segura (H6c) para a tela: se funciona (ou o motivo), se serve aos outros
@@ -331,16 +418,24 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
 
     // Cartão Rede da tela Sistema (H6a, OPS-10): todos os adaptadores, cada um com o
     // endereço completo (esquema, IP e porta) e o tipo ('rede', 'virtual', 'link-local'),
-    // e o recomendado para os alunos; a conexão segura (H6c) em https. hostname (nome
-    // fixo, H6d) já vem no formato final, desligado nesta versão.
+    // e o recomendado para os alunos; a conexão segura (H6c) em https; hostname: o nome
+    // na rede (A21c), com o estado do mDNS.
     router.get('/api/admin/network-info', (req, res) => {
         validateAdmin(req, res, () => {
             const snapshot = studentAddresses(req);
+            const name = nameStatus(snapshot.port);
             res.json({
                 port: snapshot.port,
                 recommended: snapshot.recommended,
                 addresses: snapshot.addresses,
-                hostname: null,
+                // Os mesmos campos do room-address (contrato da rota no P6), no nível de
+                // cima; hostname traz o detalhe para o cartão (com conflictWith também em
+                // inglês, como no room-address).
+                nameUrl: name.nameUrl,
+                hostnameInUse: name.emUso,
+                mdnsState: name.estado,
+                conflictWith: name.conflitoCom,
+                hostname: { ...name, conflictWith: name.conflitoCom },
                 https: httpsPayload(snapshot.port),
                 adminAccess: settingsUtil.networkSettings().adminAccess,
             });
@@ -358,19 +453,13 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     }
     router.get('/api/admin/room-address', (req, res) => {
         validateAdmin(req, res, () => {
-            const snapshot = studentAddresses(req);
-            const recommended = snapshot.recommended;
-            const studentUrl = recommended ? recommended.url : null;
-            const qr = studentUrl ? qrFor(studentUrl) : null;
+            // O QR continua com o IP (funciona em qualquer celular); o nome é só o "ou
+            // digite", e só quando o mDNS está ativo (A21c, contrato C8 do P6).
+            const address = roomAddress(req, { port });
+            const qr = address.studentUrl ? qrFor(address.studentUrl) : null;
             res.json({
                 success: true,
-                studentUrl,
-                port: snapshot.port,
-                adapter: recommended ? { name: recommended.name, address: recommended.address, kind: recommended.kind } : null,
-                nameUrl: null,
-                hostnameInUse: null,
-                mdnsState: 'desligado',
-                studentsHttps: snapshot.scheme === 'https',
+                ...address,
                 qr: qr ? { version: qr.version, size: qr.size, rows: qr.rows } : null,
             });
         });
@@ -382,6 +471,143 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
         validateAdmin(req, res, (config, matchedAdmin) => {
             res.set('Cache-Control', 'no-store');
             res.json({ success: true, ...systemAbout(matchedAdmin) });
+        });
+    });
+
+    // --- Primeiros passos, assistente e curso de exemplo (A21 / P6-S7: UXI-04, OPS-09) ----
+
+    // GET /api/admin/setup/checklist (page.dashboard no guarda): o cartão "Primeiros passos"
+    // e se o assistente /bem-vindo ainda está pendente. O administrador pleno recebe os oito
+    // itens; os outros papéis, os que não são de sistema (backup e Termos ficam de fora) e
+    // das telas que a conta abre (utils/setupChecklist.js).
+    router.get('/api/admin/setup/checklist', (req, res) => {
+        validateAdmin(req, res, (config, matchedAdmin) => {
+            const fullAdmin = isFullAdmin(matchedAdmin);
+            res.set('Cache-Control', 'no-store');
+            res.json({
+                success: true,
+                ...setupChecklist.setupChecklist(db.memory, {
+                    fullAdmin,
+                    canAccess: permission => canAccessAdminPermission(matchedAdmin, permission),
+                    network: studentAddresses(req),
+                    exampleAvailable: fullAdmin && setupChecklist.exampleCourseAvailable(),
+                }),
+            });
+        });
+    });
+
+    // POST /api/admin/setup/wizard (system.manage no guarda + administrador pleno aqui):
+    // conclui ou pula o assistente, oculta ou mostra de novo os Primeiros passos. Grava
+    // settings.setup (seção protegida) com a auditoria na mesma gravação; repetir a ação
+    // não muda nada nem audita de novo.
+    router.post('/api/admin/setup/wizard', (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            if (!isFullAdmin(matchedAdmin)) return res.status(403).json({ success: false, error: 'Só o administrador pode mudar a configuração inicial.' });
+            if (!WIZARD_SCHEMA.check(req, res)) return;
+            const acao = req.body.acao;
+            if (!acao) return res.status(400).json({ success: false, error: 'Informe a ação.', field: 'acao' });
+            // Licença de uso (A21b / P6-S10): a instalação nova que ainda não a aceitou (o
+            // administrador entrou pela senha temporária, sem o /primeiro-acesso) aceita aqui,
+            // antes de concluir ou pular o assistente.
+            const licensePending = setupState.setupSettings(db.memory).origem === 'instalacao-nova' && license.licenseAcceptanceRequired(db.memory);
+            if (acao === 'aceitar-licenca' && req.body.aceitarLicenca !== true) {
+                return res.status(400).json({ success: false, error: 'Para continuar, leia e aceite a licença de uso do IClass.', field: 'aceitarLicenca', code: 'license_not_accepted' });
+            }
+            if ((acao === 'concluir' || acao === 'pular') && licensePending && !setupState.setupSettings(db.memory).assistenteConcluidoEm) {
+                return res.status(409).json({ success: false, error: 'Antes de terminar a configuração, leia e aceite a licença de uso do IClass.', code: 'license_pending' });
+            }
+            const result = setupChecklist.applyWizardAction(db.memory, acao, {
+                passosFeitos: Array.isArray(req.body.passosFeitos) ? req.body.passosFeitos : [],
+                email: matchedAdmin.email,
+            });
+            if (result.changed) {
+                recordAudit(db.memory, { req, actor: matchedAdmin, action: result.action, category: 'system', details: result.details });
+                await db.save({ only: result.saveSchemaMeta ? ['config', 'schemaMeta', 'auditLogs'] : ['config', 'auditLogs'] });
+            }
+            res.json({ success: true, alterado: result.changed, setup: setupState.setupSettings(db.memory) });
+        });
+    });
+
+    // POST /api/admin/setup/example-course (course.manage no guarda + administrador pleno
+    // aqui): carrega o curso de exemplo pela importação do pacote de curso (P4-S14), com o
+    // código curso_exemplo (ou curso_exemplo_2...), sem turmas e sem nada liberado. Sem o
+    // pacote nesta instalação (a pergunta P-F3 ainda sem "sim"), 404. Um carregamento por
+    // vez; a gravação é uma só, com a auditoria (example_course_loaded); se falhar, o curso
+    // e os arquivos novos saem.
+    let loadingExample = false;
+    router.post('/api/admin/setup/example-course', (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            if (!isFullAdmin(matchedAdmin)) return res.status(403).json({ success: false, error: 'Só o administrador pode carregar o curso de exemplo.' });
+            if (!EXAMPLE_COURSE_SCHEMA.check(req, res)) return;
+            const file = setupChecklist.exampleCourseFile();
+            if (!setupChecklist.exampleCourseAvailable(file)) {
+                return res.status(404).json({ success: false, error: 'O curso de exemplo não está disponível nesta instalação.', code: 'example_course_unavailable' });
+            }
+            const schools = (db.memory.schools || []).filter(Boolean);
+            const requestedSchool = typeof req.body.schoolId === 'string' ? req.body.schoolId.trim() : '';
+            if (requestedSchool && !schools.some(school => String(school.id) === requestedSchool)) {
+                return res.status(400).json({ success: false, error: 'Escola não encontrada.', field: 'schoolId' });
+            }
+            const schoolId = requestedSchool || String((schools[0] || {}).id || 'escola_default');
+            if (loadingExample) return res.status(409).json({ success: false, error: 'O curso de exemplo já está sendo carregado. Aguarde um instante.', code: 'example_course_busy' });
+            loadingExample = true;
+            try {
+                const coursePackage = require('../utils/coursePackage.js');
+                const { studentBelongsToClass } = require('../middlewares.js');
+                let preview;
+                try {
+                    preview = await coursePackage.previewCoursePackage({ path: file }, { memory: db.memory, studentBelongsToClass });
+                } catch (error) {
+                    if (error instanceof coursePackage.CoursePackageError) {
+                        // Falha prevista (o arquivo da instalação não abre): 503 com o texto
+                        // próprio e o código do pedido, e a causa no crash.log.
+                        return sendHandledFailure(error, req, res, 'O pacote do curso de exemplo desta instalação está danificado; nada foi gravado. Reinstale esta versão do IClass.');
+                    }
+                    throw error;
+                }
+                const newName = String(preview.resumo.nome || 'Curso de exemplo').trim().slice(0, 120) || 'Curso de exemplo';
+                let result = null;
+                for (const newId of setupChecklist.exampleCourseIds()) {
+                    try {
+                        result = await coursePackage.importCoursePackage({ path: file }, {
+                            memory: db.memory,
+                            newId,
+                            newName,
+                            schoolId,
+                            incluirTurmasModelo: false,
+                            actorEmail: matchedAdmin.email || 'Administrador',
+                            expectedSha256: preview.sha256,
+                            studentBelongsToClass,
+                        });
+                        break;
+                    } catch (error) {
+                        if (error instanceof coursePackage.CoursePackageError && error.code === 'course_exists') continue;
+                        if (error instanceof coursePackage.CoursePackageError) return res.status(error.status || 400).json(error.toResponse());
+                        throw error;
+                    }
+                }
+                if (!result) return res.status(409).json({ success: false, error: 'Já existem vários cursos de exemplo. Exclua um deles antes de carregar outro.', code: 'course_exists' });
+                const entry = recordAudit(db.memory, {
+                    req,
+                    actor: matchedAdmin,
+                    action: 'example_course_loaded',
+                    category: 'academic',
+                    courseId: result.course.id,
+                    details: { contagens: result.contagens, schoolId, sha256: result.sha256 },
+                });
+                try {
+                    await db.save({ only: ['courses', 'classes', 'evaluations', 'library', 'questionBank', 'auditLogs'] });
+                } catch (error) {
+                    result.undo();
+                    const audits = Array.isArray(db.memory.auditLogs) ? db.memory.auditLogs : [];
+                    const at = audits.indexOf(entry);
+                    if (at >= 0) audits.splice(at, 1);
+                    return sendInternalError(error, req, res, 'Falha ao gravar o curso de exemplo.');
+                }
+                res.json({ success: true, courseId: result.course.id, nome: result.course.name, contagens: result.contagens });
+            } finally {
+                loadingExample = false;
+            }
         });
     });
 
@@ -741,8 +967,15 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     function networkSettingsPayload(req) {
         const connection = connectionInfo(req);
         const network = networkHttpsStatus();
+        const stored = settingsUtil.networkSettings();
+        const name = nameStatus(listeningPort(req));
         return {
-            ...settingsUtil.networkSettings(),
+            ...stored,
+            // Nome na rede (A21c): o configurado, o em uso, o estado do mDNS e com quem
+            // conflitou (conflitoCom, e conflictWith como no room-address); mdns diz se o
+            // nome é anunciado.
+            hostname: { configurado: stored.hostname, emUso: name.emUso, estado: name.estado, conflitoCom: name.conflitoCom, conflictWith: name.conflitoCom, desligadoPor: name.desligadoPor, nameUrl: name.nameUrl },
+            mdns: stored.mdns,
             modes: settingsUtil.ADMIN_ACCESS_MODES,
             httpsAvailable: httpsAvailable(),
             // Serve aos outros aparelhos (o IP recomendado está no certificado)? É o que
@@ -775,11 +1008,26 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             if (!isFullAdmin(account)) {
                 return res.status(403).json({ error: 'Só o administrador pode mudar as configurações de rede.' });
             }
+            if (!NETWORK_SETTINGS_SCHEMA.check(req, res)) return;
             const body = req.body || {};
             const hasAccess = body.adminAccess !== undefined;
             const hasStudents = body.studentsHttps !== undefined;
-            if (!hasAccess && !hasStudents) {
+            const hasHostname = body.hostname !== undefined;
+            const hasMdns = body.mdns !== undefined;
+            if (!hasAccess && !hasStudents && !hasHostname && !hasMdns) {
                 return res.status(400).json({ success: false, error: 'Escolha onde o painel do professor pode abrir.', field: 'adminAccess' });
+            }
+            // Nome na rede (A21c): 'Sala3' e 'sala3.local' viram 'sala3'; espaço, acento,
+            // sublinhado e 'localhost' são recusados sem gravar nada.
+            let hostname = null;
+            if (hasHostname) {
+                if (String(body.hostname).trim().toLowerCase().replace(/\.local$/, '') === 'localhost') {
+                    return res.status(400).json({ success: false, error: 'O nome "localhost" é reservado deste computador. Escolha outro, como sala3.', field: 'hostname' });
+                }
+                hostname = mdns.normalizeHostnameInput(body.hostname);
+                if (!hostname) {
+                    return res.status(400).json({ success: false, error: 'Use só letras minúsculas sem acento, números e hífen, como sala3 (até 32 caracteres, sem hífen no começo nem no fim).', field: 'hostname' });
+                }
             }
             if (hasAccess && (typeof body.adminAccess !== 'string' || !settingsUtil.ADMIN_ACCESS_MODES.includes(body.adminAccess))) {
                 return res.status(400).json({ success: false, error: 'Escolha onde o painel do professor pode abrir.', field: 'adminAccess' });
@@ -791,6 +1039,8 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             const after = {
                 adminAccess: hasAccess ? body.adminAccess : before.adminAccess,
                 studentsHttps: hasStudents ? body.studentsHttps : before.studentsHttps,
+                hostname: hasHostname ? hostname : before.hostname,
+                mdns: hasMdns ? body.mdns : before.mdns,
             };
             // 'rede' e os alunos pelo https só com a conexão segura funcionando para os
             // outros aparelhos: o certificado existe E tem o IP recomendado. Com a rede da
@@ -831,7 +1081,7 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                     });
                 }
             }
-            const changes = ['adminAccess', 'studentsHttps'].filter(key => before[key] !== after[key]);
+            const changes = ['adminAccess', 'studentsHttps', 'hostname', 'mdns'].filter(key => before[key] !== after[key]);
             if (!changes.length) {
                 return res.json({ success: true, unchanged: true, network: networkSettingsPayload(req) });
             }
@@ -857,6 +1107,15 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                 });
             });
             await db.save();
+            // Nome ou mDNS trocados: só o responder reinicia (o de antes se despede, o novo
+            // sonda o nome novo) e o certificado do servidor é refeito com o nome em uso
+            // (pelo ouvinte do startServer). Espera a sondagem (até 1,5 s) para a resposta
+            // já trazer o estado novo.
+            if (changes.includes('hostname') || changes.includes('mdns')) {
+                try {
+                    await mdns.service.reconfigure({ hostname: after.hostname, enabled: after.mdns });
+                } catch (error) { /* o estado novo aparece na próxima leitura */ }
+            }
             res.json({ success: true, network: networkSettingsPayload(req) });
         });
     });
@@ -921,4 +1180,4 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     return router;
 }
 
-module.exports = { createAdminSystemRouter, systemAbout };
+module.exports = { createAdminSystemRouter, systemAbout, roomAddress };

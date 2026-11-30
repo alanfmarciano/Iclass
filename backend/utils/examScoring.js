@@ -335,6 +335,24 @@ function answersFromGradedAnswers(gradedAnswers) {
     return answers;
 }
 
+// Anonimização do aluno (fase 3, P3-S5 / A19; modelo_de_dados.anonimizacao_e_meus_dados
+// e contrato C7 do P3): o texto livre que ele escreveu na prova (resposta curta e
+// dissertativa) sai da entrega; pontos, acerto, correção e nota ficam. A linha ganha
+// responseRemoved, para a recorreção não corrigir o texto de troca como se fosse a
+// resposta (examGrading.regradeSubmission mantém os pontos dela). Numérica e escolha não
+// são texto livre e ficam. Rodar de novo não muda nada.
+const REMOVED_RESPONSE_TEXT = '[resposta removida na anonimização]';
+
+function anonymizeGradedAnswers(gradedAnswers) {
+    if (!Array.isArray(gradedAnswers)) return gradedAnswers;
+    return gradedAnswers.map(answer => {
+        if (!answer || typeof answer !== 'object' || !TEXT_TYPES.has(answer.type)) return answer;
+        if (typeof answer.studentResponse !== 'string' || !answer.studentResponse) return answer;
+        if (answer.responseRemoved === true && answer.studentResponse === REMOVED_RESPONSE_TEXT) return answer;
+        return { ...answer, studentResponse: REMOVED_RESPONSE_TEXT, responseRemoved: true };
+    });
+}
+
 // A questão foi respondida (gradedAnswers novo ou antigo).
 function isAnswered(graded) {
     return answerFromGraded(graded) !== null;
@@ -386,6 +404,25 @@ function describeAnswer(question, gradedAnswer, { blank = '' } = {}) {
     return String(answer);
 }
 
+// Texto do gabarito das questões sem letra (A18): "3,5 (± 0,1) ms" na numérica e
+// "rede ou network" na resposta curta; vazio nos tipos com letra (o gabarito está nas
+// alternativas) e na dissertativa (a resposta esperada é só do professor, na tela
+// Corrigir). Usado pela revisão do professor (routes/admin.js) e, com o gabarito liberado,
+// pela revisão do aluno (middlewares.js sanitizeSubmissionForStudent).
+function answerKeyText(question, type = questionType(question)) {
+    const br = value => String(value).replace('.', ',');
+    if (type === 'numeric' && question?.numeric && Number.isFinite(Number(question.numeric.value))) {
+        const tolerance = Number(question.numeric.tolerance) > 0 ? ` (± ${br(Number(question.numeric.tolerance))})` : '';
+        const unit = typeof question.numeric.unit === 'string' && question.numeric.unit.trim() ? ` ${question.numeric.unit.trim()}` : '';
+        return `${br(Number(question.numeric.value))}${tolerance}${unit}`;
+    }
+    if (type === 'short_answer' && Array.isArray(question?.acceptedAnswers)) {
+        const accepted = question.acceptedAnswers.map(item => String(item || '').trim()).filter(Boolean);
+        if (accepted.length) return accepted.length === 1 ? accepted[0] : `${accepted.slice(0, -1).join(', ')} ou ${accepted[accepted.length - 1]}`;
+    }
+    return '';
+}
+
 // A entrega tem dissertativa escrita esperando o professor? (P3-S2, P-B6: o aluno vê "Sua
 // prova foi entregue. As dissertativas serão corrigidas." no fim da prova.) Só conta a
 // dissertativa, que fica pendente sempre que está respondida: a resposta curta ou
@@ -401,10 +438,13 @@ module.exports = {
     DEFAULT_POINTS,
     MAX_CHOICES,
     QUESTION_TYPES,
+    REMOVED_RESPONSE_TEXT,
     alternativeLetters,
     answerFingerprint,
     answerFromGraded,
+    answerKeyText,
     answersFromGradedAnswers,
+    anonymizeGradedAnswers,
     correctLetterFor,
     correctLettersFor,
     describeAnswer,

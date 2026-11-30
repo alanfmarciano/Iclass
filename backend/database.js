@@ -4,6 +4,7 @@ const sqlite3 = require('sqlite3').verbose();
 const crypto = require('crypto');
 const os = require('os');
 const { parseEvaluationMarkdownWithWarnings } = require('./utils/parser.js');
+const { legacyDemoStructure } = require('./utils/demoCourse.js');
 const { normalizeAdditionalPermissions } = require('./utils/adminPermissions.js');
 const { ADMIN_ROLE_IDS, roleScopeKind } = require('./utils/adminRoles.js');
 const { normalizeStoredStudentClasses } = require('./utils/students.js');
@@ -26,6 +27,7 @@ const { syncedFolderInfo } = require('./utils/syncedFolder.js');
 const { clearRevokedSessionReasons, clearSessions, persistedRevocationRows, persistedSessionRows, revokeAdminSessions, revokeStudentSession, sessionRowBelongsTo } = require('./utils/authSessions.js');
 const dbFile = require('./utils/dbFile.js');
 const schemaMigrations = require('./utils/schemaMigrations.js');
+const setupState = require('./utils/setupState.js');
 
 function legacyHashPassword(password) {
     const salt = 'senai_salt_4.0_!@#';
@@ -535,6 +537,7 @@ function currentProtectedConfig(memory = memoryDB) {
     return {
         backup: settings.backup === undefined ? undefined : structuredClone(settings.backup),
         install: settings.install && typeof settings.install === 'object' && !Array.isArray(settings.install) ? structuredClone(settings.install) : undefined,
+        setup: settings.setup && typeof settings.setup === 'object' && !Array.isArray(settings.setup) ? structuredClone(settings.setup) : undefined,
         examAnswerSecret: typeof config.examAnswerSecret === 'string' ? config.examAnswerSecret : undefined,
     };
 }
@@ -554,6 +557,32 @@ function keepProtectedConfig(memory, context = {}) {
     // migração '2026-11-p6-instalacao'), fica a que a migração acabou de dar à memória
     // restaurada: identidade nunca é apagada.
     if (previous.install !== undefined) settings.install = structuredClone(previous.install);
+    // A configuração inicial desta instalação (settings.setup, A20 / P6-S6) também fica a
+    // de agora. Depois, a mesma conferência da migração '2026-11-p6-setup-migrado': um
+    // backup em uso restaurado numa instalação nova antes do primeiro acesso deixa de pedir
+    // o primeiro acesso e o assistente (o banco agora tem cursos e contas). Sem uma de antes,
+    // fica a que a normalização deu à memória restaurada. O andamento do assistente e dos
+    // Primeiros passos vem com os dados (A21 ajuste 1): um backup de um IClass em uso
+    // restaurado numa instalação nova, depois do primeiro acesso, não leva o administrador
+    // do backup ao /bem-vindo nem mostra o cartão (setupState.mergeRestoredSetup).
+    if (previous.setup !== undefined) {
+        const restoredSetup = settings.setup && typeof settings.setup === 'object' && !Array.isArray(settings.setup) ? settings.setup : null;
+        settings.setup = setupState.mergeRestoredSetup(structuredClone(previous.setup), restoredSetup);
+    }
+    setupState.markSetupOfExistingData(memory, { now: Date.now() });
+    // O "Licenciado para" da instalação nova que já aceitou a licença e recebeu o assistente
+    // concluído com o nome da instituição (A21b ajuste 2, CRIT-12): o /primeiro-acesso que o
+    // launcher abre grava o aceite sem nome e, depois, a backup-cli traz o backup do
+    // computador antigo. Só quando ainda não há (utils/setupChecklist.js).
+    const licenciadoPara = require('./utils/setupChecklist.js').fillLicensedToFromInstitution(memory);
+    if (licenciadoPara) {
+        require('./utils/audit.js').recordAudit(memory, {
+            actor: 'sistema',
+            action: 'license_holder_set',
+            category: 'system',
+            details: { licenciadoPara, origem: 'restauracao' },
+        });
+    }
     if ((typeof config.examAnswerSecret !== 'string' || config.examAnswerSecret.length < 32)
         && typeof previous.examAnswerSecret === 'string' && previous.examAnswerSecret.length >= 32) {
         config.examAnswerSecret = previous.examAnswerSecret;
@@ -974,11 +1003,52 @@ async function loadDerivedTables() {
     }
 }
 
+// Arquivo da senha temporária da admin@local (bootstrap): só existe até o administrador de
+// verdade ser criado (A20 / P6-S6, SEG-21).
+function bootstrapCredentialFile() {
+    return path.join(DATA_DIR, setupState.BOOTSTRAP_CREDENTIAL_FILE);
+}
+
+// Apaga o bootstrap-admin.txt (A20 / P6-S6: SEG-21, D16 do P6) e registra
+// bootstrap_credential_removed na auditoria (sem gravar: quem chama grava). quando:
+// 'primeiro-acesso' (POST /api/setup/first-admin), 'troca-de-senha' (a admin@local trocou a
+// senha temporária) ou 'migracao' (boot com o arquivo sobrando de uma senha que já não
+// vale). Sem o arquivo, nada muda. Falha ao apagar não derruba quem chamou: fica no
+// crash.log e a auditoria não diz que apagou. Devolve true se apagou.
+function removeBootstrapCredential(memory = memoryDB, { quando, req, actor } = {}) {
+    const file = bootstrapCredentialFile();
+    if (!fs.existsSync(file)) return false;
+    try {
+        fs.rmSync(file, { force: true });
+    } catch (err) {
+        logError('[BANCO] apagar a senha inicial (bootstrap-admin.txt)', err);
+        return false;
+    }
+    if (fs.existsSync(file)) return false;
+    require('./utils/audit.js').recordAudit(memory, {
+        req,
+        actor: actor || 'sistema',
+        action: 'bootstrap_credential_removed',
+        category: 'security',
+        details: { quando },
+    });
+    return true;
+}
+
+// O arquivo sobrou de uma senha que já não vale? A admin@local não existe mais ou já não
+// tem a troca obrigatória (trocou a senha temporária). Conferido em todo boot: o banco da
+// versão 281029f, que nunca apagava o arquivo, e a 281029f aberta de novo depois da
+// atualização.
+function bootstrapCredentialIsStale(memory = memoryDB) {
+    const account = setupState.findBootstrapAccount(memory);
+    return !account || account.mustChangePassword !== true;
+}
+
 function bootstrapAdminPassword() {
     if (process.env.TEST_MODE === '1') return 'admin';
     const configured = String(process.env.ICLASS_BOOTSTRAP_ADMIN_PASSWORD || '').trim();
     if (configured) return configured;
-    const file = path.join(DATA_DIR, 'bootstrap-admin.txt');
+    const file = bootstrapCredentialFile();
     if (fs.existsSync(file)) {
         const match = fs.readFileSync(file, 'utf8').match(/^Senha temporária:\s*(.+)$/m);
         if (match) return match[1].trim();
@@ -989,8 +1059,32 @@ function bootstrapAdminPassword() {
     return generated;
 }
 
-// Inicializa Defaults se o banco de dados estiver vazio
+// Itens liberados do curso legado (só no modo demonstração).
+function legacyReleasedItems() {
+    const items = {};
+    ['FUTEC', 'FECOP', 'IRCOM'].forEach(m => {
+        for (let i = 1; i <= 5; i++) {
+            items[`Apostila_${m}_${i}`] = true;
+            items[`Avaliacao_${m}_${i}`] = false;
+        }
+    });
+    return items;
+}
+
+// Inicializa Defaults se o banco de dados estiver vazio.
+// Instalação limpa (A20 / P6-S6: OPS-09, UXI-04; D15 do P6): fora do TEST_MODE, só nascem
+// a conta admin@local (com a troca obrigatória e a senha temporária no
+// bootstrap-admin.txt, até o primeiro acesso), a escola padrão "Minha instituição" e o
+// config vazio (releasedItems {}). Sem o curso legado, sem as turmas 1DES/2DES (que
+// nasciam com autocadastro aberto) e sem a identidade de demonstração (nome "IClass" e o
+// vermelho): a marca nasce só com a cor neutra NEUTRAL_PRIMARY_COLOR (o nome segue o padrão
+// de fábrica de utils/branding.js até a escola mudar). Todo banco que já existe tem a marca
+// gravada pelo seed antigo, então a cor dele não muda. Também não recria o curso legado num
+// banco em que os cursos foram apagados. Com TEST_MODE=1 tudo continua como antes: o seed e os testes de ponta a
+// ponta dependem de curso_legacy_01 e 1DES.
+const NEUTRAL_PRIMARY_COLOR = '#2563eb';
 function populateDefaultsIfEmpty() {
+    const demoSeed = process.env.TEST_MODE === '1';
     if (memoryDB.admins.length === 0) {
         const initialPassword = bootstrapAdminPassword();
         memoryDB.admins = [{
@@ -1019,15 +1113,8 @@ function populateDefaultsIfEmpty() {
         saveToDisk();
     }
     
-    if (memoryDB.classes.length === 0) {
-        const defaultReleasedItems = {};
-        const modules = ['FUTEC', 'FECOP', 'IRCOM'];
-        modules.forEach(m => {
-            for (let i = 1; i <= 5; i++) {
-                defaultReleasedItems[`Apostila_${m}_${i}`] = true;
-                defaultReleasedItems[`Avaliacao_${m}_${i}`] = false;
-            }
-        });
+    if (demoSeed && memoryDB.classes.length === 0) {
+        const defaultReleasedItems = legacyReleasedItems();
         memoryDB.classes = [
             { 
                 name: '1DES', 
@@ -1050,20 +1137,17 @@ function populateDefaultsIfEmpty() {
         ];
     }
 
-    if (Object.keys(memoryDB.branding).length === 0) {
-        memoryDB.branding = {
-            id: 'default',
-            institutionName: 'IClass',
-            primaryColor: '#ef4444',
-            logoUrl: ''
-        };
+    if (Object.keys(memoryDB.branding || {}).length === 0) {
+        memoryDB.branding = demoSeed
+            ? { id: 'default', institutionName: 'IClass', primaryColor: '#ef4444', logoUrl: '' }
+            : { id: 'default', primaryColor: NEUTRAL_PRIMARY_COLOR };
     }
 
     // Fase I.1: garante uma escola padrão e vincula cursos sem schoolId a ela.
     if (!Array.isArray(memoryDB.schools) || memoryDB.schools.length === 0) {
         memoryDB.schools = [{
             id: 'escola_default',
-            name: (memoryDB.branding && memoryDB.branding.institutionName) || 'Minha Instituição',
+            name: (memoryDB.branding && memoryDB.branding.institutionName) || (demoSeed ? 'Minha Instituição' : 'Minha instituição'),
             info: {},
             branding: {},
             createdAt: Date.now()
@@ -1072,60 +1156,21 @@ function populateDefaultsIfEmpty() {
     const defaultSchoolId = (memoryDB.schools[0] && memoryDB.schools[0].id) || 'escola_default';
     (memoryDB.courses || []).forEach(c => { if (c && !c.schoolId) c.schoolId = defaultSchoolId; });
 
-    if (memoryDB.courses.length === 0) {
+    if (demoSeed && memoryDB.courses.length === 0) {
         // Migration will populate structure if it comes from legacy courseStructure
         memoryDB.courses = [
             {
                 id: 'curso_legacy_01',
                 name: 'Curso Técnico em TI (Legado)',
                 description: 'Curso original contendo os módulos FUTEC, FECOP e IRCOM.',
-                structure: memoryDB.courseStructure && memoryDB.courseStructure.length > 0 ? [...memoryDB.courseStructure] : [
-                    {
-                        id: 'FUTEC',
-                        name: 'FUTEC — Fund. de TI (80h)',
-                        units: [
-                            { id: "1", name: "Sistemas Operacionais + Dispositivos", apostilaKey: "Apostila_FUTEC_1", avaliacaoKey: "Avaliacao_FUTEC_1", files: [] },
-                            { id: "2", name: "Indústria 4.0 + Internet", apostilaKey: "Apostila_FUTEC_2", avaliacaoKey: "Avaliacao_FUTEC_2", files: [] },
-                            { id: "3", name: "Hardware + BIOS/UEFI + Periféricos", apostilaKey: "Apostila_FUTEC_3", avaliacaoKey: "Avaliacao_FUTEC_3", files: [] },
-                            { id: "4", name: "Instalação de Windows Server + KMS", apostilaKey: "Apostila_FUTEC_4", avaliacaoKey: "Avaliacao_FUTEC_4", files: [] },
-                            { id: "5", name: "CLI de Linux + Permissões + FHS", apostilaKey: "Apostila_FUTEC_5", avaliacaoKey: "Avaliacao_FUTEC_5", files: [] }
-                        ]
-                    },
-                    {
-                        id: 'FECOP',
-                        name: 'FECOP — Colab. e Prod. (120h)',
-                        units: [
-                            { id: "1", name: "Produtividade + Office 365", apostilaKey: "Apostila_FECOP_1", avaliacaoKey: "Avaliacao_FECOP_1", files: [] },
-                            { id: "2", name: "Active Directory + LDAP + Grupos/GPO", apostilaKey: "Apostila_FECOP_2", avaliacaoKey: "Avaliacao_FECOP_2", files: [] },
-                            { id: "3", name: "Serviços em Nuvem + AWS/Azure", apostilaKey: "Apostila_FECOP_3", avaliacaoKey: "Avaliacao_FECOP_3", files: [] },
-                            { id: "4", name: "Políticas Corporativas + Auditoria/Logs", apostilaKey: "Apostila_FECOP_4", avaliacaoKey: "Avaliacao_FECOP_4", files: [] },
-                            { id: "5", name: "Trabalho Remoto + VPN + Segurança", apostilaKey: "Apostila_FECOP_5", avaliacaoKey: "Avaliacao_FECOP_5", files: [] }
-                        ]
-                    },
-                    {
-                        id: 'IRCOM',
-                        name: 'IRCOM — Inst. Rec. Comp. (120h)',
-                        units: [
-                            { id: "1", name: "Planejamento de Instalação + Requisitos", apostilaKey: "Apostila_IRCOM_1", avaliacaoKey: "Avaliacao_IRCOM_1", files: [] },
-                            { id: "2", name: "CLP (PLC) + Redes Industriais", apostilaKey: "Apostila_IRCOM_2", avaliacaoKey: "Avaliacao_IRCOM_2", files: [] },
-                            { id: "3", name: "Protocolos Industriais + Modbus/OPC-UA", apostilaKey: "Apostila_IRCOM_3", avaliacaoKey: "Avaliacao_IRCOM_3", files: [] },
-                            { id: "4", name: "Comissionamento de Sistemas + Testes", apostilaKey: "Apostila_IRCOM_4", avaliacaoKey: "Avaliacao_IRCOM_4", files: [] },
-                            { id: "5", name: "Manutenção Preventiva e Corretiva", apostilaKey: "Apostila_IRCOM_5", avaliacaoKey: "Avaliacao_IRCOM_5", files: [] }
-                        ]
-                    }
-                ]
+                structure: memoryDB.courseStructure && memoryDB.courseStructure.length > 0 ? [...memoryDB.courseStructure] : legacyDemoStructure()
             }
         ];
     }
 
     const fallbackCourseId = memoryDB.courses[0] && memoryDB.courses[0].id ? memoryDB.courses[0].id : 'curso_legacy_01';
-    const fallbackReleasedItems = {};
-    ['FUTEC', 'FECOP', 'IRCOM'].forEach(m => {
-        for (let i = 1; i <= 5; i++) {
-            fallbackReleasedItems[`Apostila_${m}_${i}`] = true;
-            fallbackReleasedItems[`Avaliacao_${m}_${i}`] = false;
-        }
-    });
+    // Turma sem a lista de liberados: as unidades do curso legado só no modo demonstração.
+    const fallbackReleasedItems = demoSeed ? legacyReleasedItems() : {};
 
     memoryDB.classes.forEach(cls => {
         if (!cls.courseId) cls.courseId = fallbackCourseId;
@@ -1135,20 +1180,18 @@ function populateDefaultsIfEmpty() {
         if (typeof cls.registrationEnabled !== 'boolean') cls.registrationEnabled = true;
     });
 
-    if (!memoryDB.config || !memoryDB.config.releasedItems) {
-        const defaultReleasedItems = {};
-        const modules = ['FUTEC', 'FECOP', 'IRCOM'];
-        modules.forEach(m => {
-            for (let i = 1; i <= 5; i++) {
-                defaultReleasedItems[`Apostila_${m}_${i}`] = true;
-                defaultReleasedItems[`Avaliacao_${m}_${i}`] = false;
-            }
-        });
+    if (demoSeed && (!memoryDB.config || !memoryDB.config.releasedItems)) {
         memoryDB.config = {
             adminPassword: bootstrapAdminPassword(),
             activeExamKey: null,
-            releasedItems: defaultReleasedItems
+            releasedItems: legacyReleasedItems()
         };
+    } else if (!demoSeed) {
+        // Fora do modo demonstração, o config vazio: sem o campo adminPassword (a senha
+        // antiga do config, que ninguém lê, recriava o bootstrap-admin.txt) e sem trocar o
+        // config que já existe (as configurações de Sistema ficam).
+        if (!memoryDB.config || typeof memoryDB.config !== 'object' || Array.isArray(memoryDB.config)) memoryDB.config = { activeExamKey: null };
+        if (!memoryDB.config.releasedItems || typeof memoryDB.config.releasedItems !== 'object') memoryDB.config.releasedItems = {};
     }
 }
 
@@ -1712,6 +1755,15 @@ async function init(options = {}) {
         };
     } else {
         bootSchemaInfo = { bancoNovo: boot.bancoNovo, pendentes: plan.pending.map(row => row.id), desconhecidas: plan.unknown.slice(), aplicadasAgora: [], atualizacao: null, backup: null, restauracao: true };
+    }
+    // Senha inicial que sobrou no disco (A20 / P6-S6, SEG-21): a admin@local já trocou a
+    // senha temporária, ou não existe mais (o banco do Alan, da versão 281029f, que nunca
+    // apagava o arquivo). Conferido em todo boot, não só uma vez: a 281029f aberta de novo
+    // depois da atualização também não apaga. Entra na mesma gravação (auditoria
+    // bootstrap_credential_removed, quando 'migracao').
+    if (schemaMode === 'boot' && bootstrapCredentialIsStale(memoryDB)
+        && removeBootstrapCredential(memoryDB, { quando: 'migracao' })) {
+        needsSave = true;
     }
     if (needsSave) {
         await saveToDisk();
@@ -2323,6 +2375,10 @@ module.exports = {
     takeBootAuthSessionRows,
     // Encerra as sessões de uma conta, também as do boot ainda não retomadas.
     revokeAccountSessions,
+    // Senha inicial da admin@local no disco (A20 / P6-S6, SEG-21): o arquivo e quem o apaga
+    // (primeiro acesso e troca da senha temporária).
+    bootstrapCredentialFile,
+    removeBootstrapCredential,
     // Ganchos pós-restauração ({ name, run }) e quem os roda (utils/backup.js).
     afterRestore: AFTER_RESTORE_HOOKS,
     runAfterRestore,

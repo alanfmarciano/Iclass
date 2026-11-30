@@ -459,6 +459,11 @@ function decisions(virtualEmail) {
         'POST /api/test/seed': 'recusada',
         'POST /api/setup/quick-session': 'recusada',
         'POST /api/setup/admin-session': 'recusada',
+        // Primeiro acesso (fase 3, A20 / P6-S6): do instrutor, só no computador do IClass.
+        'GET /api/setup/state': 'recusada',
+        'POST /api/setup/first-admin': 'recusada',
+        // Licença e avisos de terceiros (fase 3, A21b / P6-S10): texto público, não é do aluno.
+        'GET /iclass-licencas.txt': 'recusada',
         'GET /api/settings/public': read('/api/settings/public'),
         'GET /api/session/status': read('/api/session/status'),
         'GET /api/connection': read('/api/connection'),
@@ -504,6 +509,8 @@ function decisions(virtualEmail) {
         'POST /api/student/change-password': 'recusada',
         'POST /api/student/exam-applications/:applicationId/start-attempt': 'recusada',
         'POST /api/student/report-question': 'recusada',
+        // Pedido de revisão da nota (fase 3, A19 / P3-S5): grava na entrega; a prévia não pede.
+        'POST /api/student/submissions/:id/review-request': 'recusada',
         'POST /api/student/submit': 'recusada',
         'POST /api/student/my-submissions': read('/api/student/my-submissions', { method: 'POST', body: { courseId: COURSE, studentClass: CLASS } }),
         'GET /api/student/progress': read(`/api/student/progress?email=${encodeURIComponent(virtualEmail)}`),

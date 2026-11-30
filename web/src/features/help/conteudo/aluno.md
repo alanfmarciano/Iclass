@@ -18,11 +18,13 @@ Regras para escrever aqui (contrato C4 do P6, fase 3):
 
 O IClass funciona pela rede Wi-Fi da sala, sem internet. Conecte o celular na mesma Wi-Fi do computador do professor e aponte a câmera para o **QR code** que o professor mostra no quadro. Se preferir, digite o endereço que aparece embaixo do QR, do jeito que está escrito, com os números e os dois-pontos (por exemplo, `http://192.168.0.10:3000`).
 
-Se a página não abrir, confira se o celular está mesmo na Wi-Fi da sala, e não nos dados móveis.
+Se o professor mostrar também um nome, como `http://iclass.local:3000`, você pode digitar o nome em vez dos números (sempre com o `:3000` no fim). Nem todo celular reconhece o nome: se não abrir, use o QR code ou o endereço com os números.
+
+Se a página não abrir, confira se o celular está mesmo na Wi-Fi da sala, e não nos dados móveis. O endereço pode mudar de uma aula para outra: use o que o professor mostrar no dia.
 
 ## Esqueci a senha {#esqueci-a-senha}
 
-Na tela de entrada, toque em **Senha**, digite o seu e-mail e toque em **Solicitar nova senha**. Depois avise o professor: ele gera uma senha temporária para você. No próximo acesso, entre com ela e escolha uma senha nova.
+Na tela de entrada, toque em **Senha**, digite o seu e-mail (ou a sua matrícula) e toque em **Solicitar nova senha**. Depois avise o professor: ele gera uma senha temporária para você. No próximo acesso, entre com ela e escolha uma senha nova.
 
 ## Troca de senha obrigatória {#troca-de-senha}
 
@@ -30,9 +32,9 @@ Quando você entra com uma senha temporária, o IClass pede uma senha nova antes
 
 ## A prova travou ou a conexão caiu {#prova-e-conexao}
 
-Se aparecer a faixa **Sem conexão com o servidor**, continue respondendo e não feche nem recarregue a página: as respostas são enviadas quando a conexão voltar. Se a faixa disser que o servidor está reiniciando, espere alguns segundos. Se nada mudar, chame o professor.
+Se aparecer a faixa **Sem conexão com o servidor**, continue respondendo e não feche nem recarregue a página: as respostas são enviadas quando a conexão voltar. Se a faixa disser que o servidor está reiniciando, espere alguns segundos. Se o computador do professor desligar ou reiniciar, a prova continua quando o IClass voltar. Se ele voltar em até 15 minutos, o tempo que ficou parado é devolvido. Se demorar mais, o tempo não volta sozinho: fale com o professor, que decide se dá mais tempo (e, se ficou desligado mais de uma hora, entre de novo com a sua senha). Se nada mudar, chame o professor.
 
-Faça a prova num aparelho só. Se você entrar com a sua conta em outro aparelho no meio da prova (ou sair da conta e entrar de novo), ela pode travar até o professor liberar, e o primeiro aparelho sai da conta. Se precisar trocar de computador no meio da prova, avise o professor: ele libera a prova no aparelho novo. Trocar de rede no mesmo aparelho (do Wi-Fi para os dados do celular) não trava a prova.
+Faça a prova num aparelho só. Se você entrar com a sua conta em outro aparelho no meio da prova (ou sair da conta e entrar de novo), ela pode travar até o professor liberar, e o primeiro aparelho sai da conta. Se precisar trocar de computador no meio da prova, avise o professor: ele libera a prova no aparelho novo. Se a Wi-Fi do celular cair e voltar no mesmo aparelho (mesmo que ele ganhe outro endereço na rede), a prova não trava por isso. Fique na Wi-Fi da sala durante toda a prova: com os dados móveis o celular não chega ao IClass, e as respostas só são enviadas quando ele voltar para a Wi-Fi.
 
 ## Aviso de conexão não segura e certificado {#conexao-segura}
 
@@ -40,9 +42,19 @@ Quando a escola usa a conexão segura (o endereço começa com `https`), o naveg
 
 ## Início {#inicio}
 
+A primeira tela do portal mostra o que merece a sua atenção hoje: **Continuar aprendendo** (a última apostila que você abriu), **Meus módulos** com o progresso, as **Últimas notas publicadas**, a **Frequência**, os **Próximos compromissos** (aulas, provas e entregas) e os **Avisos recentes**. As notas só aparecem depois que o professor publica. Em dia sem aula, aparece o motivo (feriado, recesso).
+
 **Meus grupos.** Se o professor dividiu a turma em equipes ou subturmas, a Início mostra o cartão **Meus grupos**: o nome de cada grupo seu, a que atividade ele pertence (por exemplo, "Projeto integrador") e o nome dos colegas do grupo. Sem grupo, o cartão não aparece. Grupo errado? Fale com o professor: só ele muda os grupos.
 
 ## Módulos {#modulos}
+
+Em **Módulos** ficam as apostilas liberadas para a sua turma, com o progresso de cada módulo. Toque numa unidade para ler.
+
+- **Concluir unidade** marca a unidade como lida (e conta no seu progresso). **Desmarcar** volta atrás.
+- **Caderno desta unidade**: as suas notas sobre a unidade. Toque num parágrafo para escrever uma anotação só nele. Tudo vai para o seu **Caderno**.
+- **Fórum da unidade**: escreva a sua dúvida sobre a unidade. O professor responde ali, e você acompanha em **Dúvidas**.
+
+Unidade com cadeado ainda não foi liberada pelo professor.
 
 **Imprimir ou salvar em PDF.** Com a apostila aberta, toque em **Imprimir ou salvar em PDF** (no celular, o botão da impressora ao lado de **Concluir unidade**). Abre a caixa de impressão do aparelho: escolha a impressora ou **Salvar como PDF** para levar a apostila no celular ou no pen drive. Sai só o texto da unidade, com o nome da escola e do curso; o menu, o seu caderno, as anotações e o fórum não saem. Se o botão não aparece, a escola desligou a impressão deste curso.
 
@@ -61,6 +73,8 @@ Toque na **lupa** no alto da tela (ao lado do sino) para procurar uma palavra na
 **Link de uma unidade.** Quando a apostila está aberta, o endereço da página leva direto a ela (termina em `?unidade=` e o nome da unidade). Recarregar a página ou tocar em **Voltar** do navegador mantém você na mesma unidade. Se o link for de uma unidade bloqueada para a sua turma, a tela avisa e mostra a lista de módulos.
 
 ## Biblioteca {#biblioteca}
+
+A **Biblioteca** tem os materiais de apoio que o professor publicou: arquivos (PDF, slides) e links de sites e vídeos, separados por matéria. Toque no material para ver em tela cheia. Se a prévia não abrir, use **Abrir em nova aba**.
 
 ## Provas {#provas}
 
@@ -101,11 +115,26 @@ Cada questão mostra quanto vale. Se você apagar uma resposta, a questão volta
 
 ### Prova com dissertativa
 
-Quando a prova tem questão dissertativa, a tela final diz "Sua prova foi entregue. As dissertativas serão corrigidas." A nota aparece em Provas depois que o professor corrigir e liberar.
+Quando a prova tem questão dissertativa, a tela final diz "Sua prova foi entregue. As dissertativas serão corrigidas." Até o professor corrigir, a prova aparece em Provas como **Aguardando correção do professor**, sem nota. A nota aparece depois que o professor corrigir e liberar. Se o professor anular uma tentativa, ela aparece como **Tentativa anulada: nota zero** ou **Tentativa anulada: não conta**.
+
+### Revisão da prova corrigida
+
+Toque na prova em Provas para ver o resultado. Com a nota liberada, aparecem a nota e o comentário geral do professor. Com o gabarito liberado, cada questão mostra:
+
+- a sua resposta e a resposta correta (em "Várias corretas", todas as certas ficam marcadas; na numérica e na resposta curta, o valor ou as respostas aceitas);
+- os pontos que você fez ("1,5 de 2 pontos"); em "Várias corretas", acertar parte das alternativas aparece como **Parcial**;
+- na dissertativa, o seu texto, os pontos e, quando o professor usou critérios, os pontos de cada critério; a dissertativa nunca aparece como "Errada";
+- o comentário do professor na questão e a explicação, quando houver.
+
+O botão **Baixar prova (PDF)** gera a mesma revisão para imprimir ou guardar.
 
 ### Nota alterada
 
 Se o professor descobrir, depois da prova, que a resposta certa de uma questão era outra, ele corrige o gabarito e as notas são recalculadas. Se a sua nota já tinha saído e mudou, o sino mostra **Nota alterada** com o número da questão na sua prova. A nota nova aparece em Provas.
+
+### Pedido de revisão da nota
+
+Se você acha que algo na correção está errado, abra a prova em Provas e toque em **Pedir revisão**. Escolha a questão (ou **A prova toda**), explique o que deve ser revisto e toque em **Enviar pedido**. Dá para pedir até 7 dias depois de a nota sair, na tentativa que conta no seu resultado, com um pedido aberto por vez em cada prova. O pedido fica no resultado da prova como **Aguardando o professor**. Quando o professor responder, o sino mostra **Seu pedido de revisão foi respondido** e a resposta aparece no resultado, com **a nota mudou** ou **nota mantida**. Sempre que uma nota que já saiu muda, o sino também mostra **Nota alterada**.
 
 ## Atividades {#atividades}
 
@@ -141,6 +170,10 @@ Em **Minhas anotações** você escreve o que quiser e toca em **Salvar**. As an
 **Levar o caderno.** **Imprimir caderno** abre o caderno inteiro numa folha da escola, para imprimir ou salvar em PDF (se nada abrir, permita janelas deste endereço no navegador). **Baixar caderno (.txt)** salva um arquivo de texto no aparelho, que abre em qualquer celular ou computador, sem internet. Os dois levam o que está escrito em **Minhas anotações** agora, mesmo antes de salvar.
 
 ## Dúvidas {#duvidas}
+
+Em **Dúvidas**, escolha o tópico (a unidade da apostila), escreva a sua pergunta e toque em **Enviar**. A dúvida vai para o professor, e a resposta aparece aqui, junto com as dúvidas que você fez no fórum das unidades. Enquanto ninguém respondeu, aparece "O instrutor ainda não respondeu."
+
+As perguntas marcadas como **FAQ** são as perguntas frequentes da turma: vale olhar antes de perguntar. Para falar só com o professor, sem a turma ver, use **Mensagens**.
 
 ## Mensagens {#mensagens}
 
@@ -187,3 +220,7 @@ Mostra as aulas, provas, entregas e avisos do seu curso. Feriados, recessos e ou
 <!-- P4 (B18) escreve aqui: telefone e boletim. -->
 
 ## Meus dados {#meus-dados}
+
+Em **Meus dados** você vê uma cópia dos dados pessoais que o IClass guarda sobre você. **Baixar meus dados (arquivo JSON)** salva um arquivo no aparelho, e **Ver para imprimir** abre para imprimir ou salvar em PDF. Dá para fazer até 5 cópias por hora.
+
+Algum dado errado? Fale com o professor ou com a secretaria. Para saber como a escola usa os seus dados, leia a **Política de Privacidade** (o link aparece no cadastro, na tela de entrada).

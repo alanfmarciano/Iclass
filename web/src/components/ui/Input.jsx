@@ -23,7 +23,9 @@ export function Input({ label, error, helper, id, className, maxLength, counterF
           {formatCharCount(length)} de {formatCharCount(maxLength)} caracteres
         </span>
       )}
-      {error ? <span id={helpId} role="alert" className="text-xs text-danger">{error}</span> : helper && <span id={helpId} className="text-xs text-subtle">{helper}</span>}
+      {/* A dica do campo usa text-muted: text-subtle sobre o fundo claro do cartão (--surface) fica
+          abaixo de 4,5:1 (axe color-contrast no /primeiro-acesso, fase 3, A21b). */}
+      {error ? <span id={helpId} role="alert" className="text-xs text-danger">{error}</span> : helper && <span id={helpId} className="text-xs text-muted">{helper}</span>}
     </div>
   )
 }

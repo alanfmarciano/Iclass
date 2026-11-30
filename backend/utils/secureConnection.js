@@ -23,7 +23,7 @@
 // ---------------------------------------------------------------------------
 const path = require('path');
 const runtimePaths = require('../runtimePaths.js');
-const { ensureTlsMaterial, markCaRecreated } = require('./tlsCertificates.js');
+const { currentLocalNames, ensureTlsMaterial, markCaRecreated } = require('./tlsCertificates.js');
 const { logError } = require('./errorLog.js');
 
 const UNAVAILABLE_PREFIX = 'Conexão segura indisponível';
@@ -34,6 +34,10 @@ const PUBLIC_UNAVAILABLE_TEXT = 'Conexão segura indisponível neste IClass agor
 const CA_RECREATED_NOTICE_MS = 30 * 24 * 3600 * 1000;
 
 let state = { available: false, error: null, dir: null, material: null, checkedAt: 0 };
+// Nomes '.local' do certificado do servidor (A21c): o nome na rede em uso, quando o mDNS
+// está ativo. Ficam valendo em todo refresh (o vigia de rede refaz o certificado com os
+// IPs novos sem perder o nome).
+let dnsNames = [];
 
 function defaultDir() {
     return path.join(runtimePaths.DATA_DIR, 'tls');
@@ -72,10 +76,17 @@ function fail(dir, error) {
     return null;
 }
 
-// Lê ou cria o material. Devolve { key, cert, ... } ou null (só http).
-function prepare({ dir = defaultDir(), addresses = [], now } = {}) {
+// Lê ou cria o material. Devolve { key, cert, ... } ou null (só http). keepLocalNames
+// (startServer): mantém os nomes '.local' do certificado da execução anterior até o mDNS
+// dizer qual nome está em uso (syncLocalName).
+function prepare({ dir = defaultDir(), addresses = [], now, keepLocalNames = false } = {}) {
     try {
-        return apply(dir, ensureTlsMaterial({ dir, addresses, now }));
+        dnsNames = keepLocalNames ? currentLocalNames(dir) : [];
+    } catch (error) {
+        dnsNames = [];
+    }
+    try {
+        return apply(dir, ensureTlsMaterial({ dir, addresses, dnsNames, now }));
     } catch (error) {
         return fail(dir, error);
     }
@@ -88,7 +99,7 @@ function refresh({ addresses = [], now } = {}) {
     const dir = state.dir || defaultDir();
     const wasAvailable = state.available;
     try {
-        const material = ensureTlsMaterial({ dir, addresses, now });
+        const material = ensureTlsMaterial({ dir, addresses, dnsNames, now });
         apply(dir, material);
         return (!wasAvailable || material.changed.server || material.changed.ca) ? material : null;
     } catch (error) {
@@ -99,6 +110,28 @@ function refresh({ addresses = [], now } = {}) {
         }
         return fail(dir, error);
     }
+}
+
+// Nome na rede (A21c): o certificado do servidor passa a ter '<nome>.local' (null tira o
+// nome). Só refaz quando o conjunto mudou; devolve o material para o updateTls (como o
+// refresh) ou null. Sem a conexão segura, só guarda o nome para quando ela voltar.
+function syncLocalName(name, { addresses = [], now } = {}) {
+    const wanted = name ? [`${String(name).toLowerCase()}.local`] : [];
+    const same = wanted.length === dnsNames.length && wanted.every((item, i) => item === dnsNames[i]);
+    if (same) return null;
+    dnsNames = wanted;
+    if (!state.dir && !state.available) return null;
+    return refresh({ addresses, now });
+}
+
+function localNames() {
+    return [...dnsNames];
+}
+
+// O certificado do servidor tem este nome ('iclass.local')? (o endereço pelo nome em https)
+function coversName(name) {
+    const value = String(name || '').toLowerCase();
+    return !!value && state.available && !!state.material && state.material.server.names.includes(value);
 }
 
 // A CA conhecida pelo banco (settings.network.caFingerprint, lida por quem chama depois
@@ -190,6 +223,7 @@ function caCertificateDer() {
 // Só nos testes: volta ao estado inicial (sem https).
 function resetForTests() {
     state = { available: false, error: null, dir: null, material: null, checkedAt: 0 };
+    dnsNames = [];
 }
 
 module.exports = {
@@ -199,8 +233,10 @@ module.exports = {
     UNAVAILABLE_PREFIX,
     caCertificateDer,
     coversIp,
+    coversName,
     describeError,
     isAvailable,
+    localNames,
     prepare,
     publicUnavailableText,
     reconcileKnownCa,
@@ -209,5 +245,6 @@ module.exports = {
     serverExpiresBefore,
     serverIps,
     status,
+    syncLocalName,
     unavailableText,
 };

@@ -1132,3 +1132,21 @@ test('[UC-LAUNCHER-001] servidor de verdade: control.token que sobrou e outro pr
         other.close();
     }
 });
+
+// Nome na rede (fase 3, A21c): com o mDNS ativo, o servidor manda enderecoNome na situação
+// e o launcher mostra "Ou digite" logo abaixo do endereço com o IP; sem o nome (desligado,
+// conflito, servidor anterior), nada muda.
+test('[UC-REDE-006] launcher mostra o nome na rede só quando o servidor diz que está ativo', async () => {
+    const world = createWorld({ prefix: 'nome-na-rede-' });
+    runningServer(world, { status: serverStatus({ enderecoNome: 'http://iclass.local:4321' }) });
+    await world.launcher.status();
+    assert.match(world.text(), /Endereço para os alunos: http:\/\/192\.168\.0\.10:4321\nOu digite: http:\/\/iclass\.local:4321/);
+    world.lines.length = 0;
+    await world.launcher.iniciar({ abrirNavegador: false });
+    assert.match(world.text(), /Ou digite: http:\/\/iclass\.local:4321/);
+
+    const without = createWorld({ prefix: 'nome-na-rede-sem-' });
+    runningServer(without, { status: serverStatus({ enderecoNome: null }) });
+    await without.launcher.status();
+    assert.doesNotMatch(without.text(), /Ou digite/);
+});

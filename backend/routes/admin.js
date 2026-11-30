@@ -37,7 +37,7 @@ const { importWarningsFor, parseEvaluationMarkdown, parseEvaluationMarkdownWithW
 const { gradeAttempt, correctAnswerFor, newCorrection } = require('../utils/examGrading.js');
 const { isPerStudentDraw } = require('../utils/examDraw.js');
 const { alternativeLabelsMode, seenAlternativeLetter, seenLetterFor } = require('../utils/examAnswerIds.js');
-const { DEFAULT_POINTS, describeAnswer, isAnswered, questionType } = require('../utils/examScoring.js');
+const { DEFAULT_POINTS, answerKeyText, describeAnswer, isAnswered, questionType } = require('../utils/examScoring.js');
 
 // Resposta de uma questão para a revisão do professor (contrato C3 do P3): tipo, texto da
 // resposta pelas letras que o aluno viu, resposta digitada e pontos. labelsRecord diz que
@@ -55,12 +55,22 @@ function reviewAnswerFields(labelsRecord, question, graded, rawAlternatives) {
     return {
         type,
         answerText: seenGraded ? describeAnswer(question, seenGraded) : '',
+        // Gabarito das questões sem letra (A18): o professor vê o que valia na revisão e no
+        // Monitor (estas rotas já exigem quem lê nota).
+        answerKeyText: answerKeyText(question, type),
         studentChoices: seenGraded ? seenGraded.studentChoices : [],
         studentResponse: graded && graded.studentResponse != null ? String(graded.studentResponse) : null,
         correctAnswersSeen: correctLetters.map(letter => seen(String(letter).toUpperCase())).sort(),
         ...reviewPoints(graded),
         pending: graded?.pending === true,
     };
+}
+
+// Alternativa certa na revisão: a letra única (studentChoice/correctAnswer) ou, em várias
+// corretas, uma das letras de correctAnswers (antes nenhuma aparecia como certa, A18).
+function alternativeIsCorrect(canonicalLetter, correctAnswer, graded, alternative) {
+    if (canonicalLetter === correctAnswer || alternative?.isCorrect === true) return true;
+    return Array.isArray(graded?.correctAnswers) && graded.correctAnswers.map(letter => String(letter).toUpperCase()).includes(canonicalLetter);
 }
 
 // Pontos da questão na revisão. Entrega de antes do A2 não guardou pontos: vale como uma
@@ -110,6 +120,7 @@ const { generateTemporaryPassword, passwordPolicyRefusal, validateNewPassword } 
 const { passwordChangeRuleActive, requirePasswordChange, studentHasExamInProgress, studentHasOpenAttempt } = require('../utils/passwordChange.js');
 const { sessionEventsSummary, sharedIpSummary } = require('../utils/examSessionIntegrity.js');
 const { extractBranding, extractInstitutional, validateBrandingPatch } = require('../utils/branding.js');
+const setupChecklist = require('../utils/setupChecklist.js');
 const { VALID_POLICIES, calculateAttemptResult, effectiveScore, enrichSubmissionsWithAttemptResult, integrityDecision, isAwaitingCorrection, normalizeScore } = require('../utils/submissionAttempts.js');
 const {
     MANUAL_TYPES,
@@ -861,7 +872,7 @@ router.get('/api/admin/submissions/:id/review', (req, res) => {
                             text: alternative.text ?? alternative.label ?? String(alternative),
                             selectedByStudent: canonicalLetter === studentChoice
                                 || (Array.isArray(graded.studentChoices) && graded.studentChoices.map(letter => String(letter).toUpperCase()).includes(canonicalLetter)),
-                            correct: canonicalLetter === correctAnswer || alternative.isCorrect === true
+                            correct: alternativeIsCorrect(canonicalLetter, correctAnswer, graded, alternative)
                         };
                     })
                 };
@@ -928,7 +939,11 @@ router.post('/api/admin/submissions/publish', (req, res) => {
             if (published && integrityDecision(item) === null && isAwaitingCorrection(item)) { skippedPendingCorrection++; return; }
             const wasPublished = item.gradePublished === true;
             item.gradePublished = published;
-            item.gradePublishedAt = published ? Date.now() : null;
+            // Publicar de novo uma nota que já estava publicada mantém a hora da publicação:
+            // é dela que contam o prazo do pedido de revisão (7 dias, P3-S5) e o aviso "Nota
+            // alterada" das mudanças depois dela (antes, a hora andava e a nota antiga
+            // voltava como novidade no sino do aluno).
+            item.gradePublishedAt = published ? (wasPublished && Number(item.gradePublishedAt) > 0 ? item.gradePublishedAt : Date.now()) : null;
             item.gradePublishedBy = published ? (matchedAdmin?.email || 'admin') : null;
             updated++;
             if (wasPublished !== published) {
@@ -3215,11 +3230,16 @@ router.post('/api/admin/class/create', (req, res) => {
         const term = resolveClassTermInput(db.memory, matchedAdmin, course, req.body.periodoLetivoId);
         if (!term.ok) return res.status(term.status).json({ success: false, error: term.error, field: term.field, ...(term.code ? { code: term.code } : {}) });
 
+        // Autocadastro: aberto como sempre; o assistente de primeiro uso (A21) cria a turma
+        // já fechada (registrationEnabled false), sem a janela em que ela ficaria aberta.
+        if (req.body.registrationEnabled !== undefined && typeof req.body.registrationEnabled !== 'boolean') {
+            return res.status(400).json({ success: false, error: 'O campo "autocadastro" está em formato inválido.', field: 'registrationEnabled' });
+        }
         const newClass = {
             name: className,
             period: normalizedPeriod,
             courseId: courseId,
-            registrationEnabled: true,
+            registrationEnabled: req.body.registrationEnabled !== false,
             examConfigs: {},
             releasedItems: defaultReleasedItems,
             attendanceConfig,
@@ -5271,7 +5291,7 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
                         text: alternative.text ?? alternative.label ?? String(alternative),
                         selectedByStudent: canonicalLetter === studentChoice
                             || !!(graded && Array.isArray(graded.studentChoices) && graded.studentChoices.map(letter => String(letter).toUpperCase()).includes(canonicalLetter)),
-                        correct: canonicalLetter === correctAnswer || alternative.isCorrect === true,
+                        correct: alternativeIsCorrect(canonicalLetter, correctAnswer, graded, alternative),
                     };
                 }),
             };
@@ -5540,6 +5560,21 @@ router.get('/api/admin/exam-analytics/:class/:examKey', (req, res) => {
 function schoolAuditView(school) {
     return { id: school.id, name: school.name || '', info: school.info || {} };
 }
+// O nome da escola salvo agora vira o "Licenciado para" da instalação nova quando ainda
+// não há (A21b ajuste 2, CRIT-12: utils/setupChecklist.js fillLicensedToFromInstitution;
+// a mesma regra de salvar o nome em Identidade). A gravação completa leva 'config' e
+// 'schemaMeta'.
+function recordSchoolLicensedToFill(req, matchedAdmin) {
+    const licenciadoPara = setupChecklist.fillLicensedToFromInstitution(db.memory);
+    if (!licenciadoPara) return;
+    recordAudit(db.memory, {
+        req,
+        actor: matchedAdmin,
+        action: 'license_holder_set',
+        category: 'system',
+        details: { licenciadoPara, origem: 'escola' },
+    });
+}
 router.get('/api/admin/schools', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => { res.json(filterSchoolsForAdmin(db.memory.schools || [], matchedAdmin)); });
 });
@@ -5564,6 +5599,7 @@ router.post('/api/admin/schools/create', ADMIN_SCHEMAS.schoolCreate, (req, res) 
             category: 'academic',
             after: schoolAuditView(school),
         });
+        recordSchoolLicensedToFill(req, matchedAdmin);
         db.save();
         res.json({ success: true, school });
     });
@@ -5595,6 +5631,7 @@ router.post('/api/admin/schools/update', ADMIN_SCHEMAS.schoolUpdate, (req, res) 
                 details: brandingKeys.length ? { brandingKeys } : undefined,
             });
         }
+        recordSchoolLicensedToFill(req, matchedAdmin);
         db.save();
         res.json({ success: true, school });
     });

@@ -1,6 +1,7 @@
 MODELO: revisar com um advogado antes de vender ou entregar a outra instituição.
 
 LICENÇA DE USO DO IClass
+Versão desta licença: 1 (novembro de 2026)
 
 Titular: [NOME DO TITULAR DO IClass]
 Licenciada: a instituição de ensino que instalou o IClass ("a Instituição").
@@ -36,9 +37,14 @@ Licenciada: a instituição de ensino que instalou o IClass ("a Instituição").
    faz um por dia e permite um destino externo). O titular não responde por perda de dados
    causada por falha do computador, do disco ou da rede da Instituição.
 
-7. Fim da licença
+7. Aceite
+   Quem cria a conta do administrador numa instalação nova aceita esta licença em nome
+   da Instituição. O IClass guarda a versão aceita, a data e a conta que aceitou, e mostra
+   em Sistema > Sobre o IClass para quem a licença foi dada ("Licenciado para").
+
+8. Fim da licença
    O descumprimento desta licença a encerra. Ao fim da licença, a Instituição pode
    continuar a exportar e guardar os dados dela.
 
-8. Foro
+9. Foro
    [CIDADE/UF do foro escolhido].

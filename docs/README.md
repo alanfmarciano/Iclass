@@ -2,7 +2,7 @@
 
 LMS **local-first** para sala de aula. Backend **Express + SQLite** (regras de negócio no servidor) e interface **React + Vite + Tailwind**. Roda **100% local**, sem internet.
 
-Esta pasta reúne o **padrão de desenvolvimento** do projeto: o que ler antes de codar, quais convenções seguir e como validar o resultado. Não é documentação de usuário final.
+Esta pasta reúne o **padrão de desenvolvimento** do projeto: o que ler antes de codar, quais convenções seguir e como validar o resultado. Não é documentação de usuário final: o manual de quem usa (professor, aluno e técnico de TI) é a **Ajuda** dentro do IClass (veja [Manual de uso (Ajuda)](#manual-de-uso-ajuda)).
 
 ---
 
@@ -34,16 +34,24 @@ Planos concluídos, relatórios de teste datados e mockups ficam em [`docs/arqui
 
 ---
 
+## Menu do IClass (pacote)
+
+Na escola, o IClass é instalado pelo pacote do Windows (**Instalar IClass.cmd**, que já traz o Node e a interface compilada; passo a passo em **Ajuda > Instalação e rede** e no `Guia de instalação.html` do pacote). O atalho **IClass** abre o menu do launcher em Node (`backend/scripts/launcher.js`):
+
+`[1]` Ligar o IClass, `[2]` Desligar, `[3]` Reiniciar, `[4]` Fazer backup agora, `[5]` Restaurar um backup, `[6]` Endereço para os alunos, `[7]` Redefinir a senha do administrador, `[8]` Modo demonstração (porta 3100), `[9]` Ligar junto com o Windows (só na instalação pelo pacote), `[V]` Voltar para a versão anterior (quando há uma guardada), `[0]` Sair.
+
+Os mesmos comandos funcionam sem o menu: `node backend/scripts/launcher.js status` (ou `iniciar`, `parar`, `backup`, `restaurar`, `senha`, `endereco`, `demonstracao`; `--help` lista tudo). O `npm run test:docs` confere esta lista com o `launcher.js`.
+
 ## Início rápido (Windows)
 
-Dê um duplo clique em **`ligarIclassV3.bat`** e use o menu:
+Na pasta do código (como o IClass era instalado antes do pacote), com o Node.js 20.19+ instalado, dê um duplo clique em **`ligarIclassV3.bat`** e use o menu:
 
 1. Opção **[4] Instalar Dependências e Compilar Interface** (primeira vez, ou quando mudar a interface).
 2. Opção **[1] Iniciar Servidor** — abre `http://localhost:3000`.
 
 Outras opções: `[2]` parar, `[3]` reiniciar, `[5]` instalar, compilar e abrir o modo administrativo, `[6]` modo demonstração, `[7]` fazer backup (ZIP do projeto), `[8]` central de testes, `[S]` redefinir senha do administrador, `[9]` sair.
 
-O `npm run test:docs` confere esta lista com o menu do `ligarIclassV3.bat`.
+O `npm run test:docs` confere esta lista com o menu do `ligarIclassV3.bat`. Não ligue a pasta do código e o IClass do pacote ao mesmo tempo: os dois usam a porta 3000.
 
 ## Manual de uso (Ajuda)
 

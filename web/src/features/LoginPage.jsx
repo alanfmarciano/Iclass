@@ -157,6 +157,18 @@ export default function LoginPage() {
     api.get('/api/classes', { auth: false }).then((r) => setClasses(Array.isArray(r) ? r : (r.classes || []))).catch(() => setClasses([]))
   }, [])
 
+  // Instalação nova (fase 3, A20 / P6-S6): no computador do IClass, enquanto ninguém criou o
+  // administrador, a entrada leva ao primeiro acesso (sem a senha temporária do arquivo).
+  // Com a autorização do modo setup na URL (#admin-setup, #local-quick), fica aqui.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.hash) return undefined
+    let active = true
+    api.get('/api/setup/state', { auth: false, background: true })
+      .then((r) => { if (active && r?.primeiroAcesso === true) nav('/primeiro-acesso', { replace: true }) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [nav])
+
   // Botões de acesso rápido só aparecem quando o servidor está em modo demonstração (TEST_MODE=1).
   useEffect(() => {
     api.get('/api/test-mode', { auth: false }).then((r) => setDemoEnabled(r?.enabled === true)).catch(() => setDemoEnabled(false))

@@ -25,11 +25,13 @@ const { serveBuildAssets, sendAssetNotFound, setNoStore } = require('./utils/sta
 const serverLifecycle = require('./utils/serverLifecycle.js');
 const { keepAwake } = require('./utils/keepAwake.js');
 const { SYNCED_FOLDER_WARNING } = require('./utils/syncedFolder.js');
-const { createNetworkPolicy, networkHttpsStatus, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
+const { createNetworkPolicy, networkHttpsStatus, studentNameUrl, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
 const { consoleLines, createAddressWatcher, networkAddresses, WATCH_INTERVAL_MS: NETWORK_WATCH_INTERVAL_MS } = require('./utils/networkAddresses.js');
 const { createDualServer } = require('./utils/dualListener.js');
 const secureConnection = require('./utils/secureConnection.js');
 const { SERVER_RENEW_BEFORE_MS } = require('./utils/tlsCertificates.js');
+const mdns = require('./utils/mdnsResponder.js');
+const { recordAudit } = require('./utils/audit.js');
 const { securityHeaders } = require('./utils/securityHeaders.js');
 
 // Registro de falhas do servidor: o único é utils/errorLog.js (data/crash.log, 5 MB), e o
@@ -117,7 +119,12 @@ app.use((req, res, next) => {
 app.use(compressTextResponses({ minBytes: 1024, maxBytes: 32 * 1024 * 1024, level: 6 }));
 const adminJsonParser = express.json({ limit: ADMIN_JSON_LIMIT });
 const defaultJsonParser = express.json({ limit: DEFAULT_JSON_LIMIT });
+// Primeiro acesso (A20): rota pública, até 4 KB contados no que chega (vale também para o
+// envio em pedaços, sem Content-Length), com ou sem sessão.
+const { isFirstAdminPath, FIRST_ADMIN_MAX_BODY_BYTES } = require('./routes/setupMode.js');
+const firstAdminJsonParser = express.json({ limit: FIRST_ADMIN_MAX_BODY_BYTES });
 function jsonParserFor(req) {
+    if (isFirstAdminPath(req.path)) return firstAdminJsonParser;
     if (resolveAdminSession(req)) return adminJsonParser;
     return defaultJsonParser;
 }
@@ -318,6 +325,8 @@ const testRoutes = require('./routes/testmode.js');
 app.use(testRoutes);
 const setupModeRoutes = require('./routes/setupMode.js');
 app.use(setupModeRoutes);
+// Rotas públicas (fase 3: /iclass-licencas.txt do A21b; o certificado do P4-S11 entra aqui).
+app.use(require('./routes/public.js'));
 app.use(commonRoutes);
 // Termos e Privacidade (H8a-1): rotas públicas e, no H8a-2, as do aluno; antes das do aluno.
 app.use(require('./routes/privacy.js'));
@@ -521,15 +530,8 @@ async function prepareServer() {
     function sweepSchedules() {
         try {
             const outcome = examSchedule.sweepSchedules(db.memory, { now: Date.now() });
-            if (outcome.opened.length) {
-                // Atrasada: o servidor estava desligado ou suspenso na hora de abrir (D26).
-                const late = outcome.opened.filter(item => Number(item.atrasoSegundos) * 1000 > examSchedule.LATE_OPEN_WARN_MS).length;
-                console.log('🗓️  Agendamento: ' + outcome.opened.length + ' prova(s) aberta(s) pelo agendamento'
-                    + (late ? ' (' + late + ' depois do horário, porque o servidor estava desligado; veja o "Precisa de você").' : ' no horário marcado.'));
-            }
-            if (outcome.finished.length) console.log('🗓️  Agendamento: ' + outcome.finished.length + ' prova(s) encerrada(s) no horário marcado (entregue o que estava salvo).');
-            if (outcome.missed.length) console.log('⚠️ Agendamento: ' + outcome.missed.length + ' prova(s) não abriram porque o servidor estava desligado em todo o horário marcado. Veja o "Precisa de você".');
-            if (outcome.released.length) console.log('🗓️  Agendamento: ' + outcome.released.length + ' material(is) liberado(s) no horário marcado.');
+            // A hora real do que saiu depois do horário (servidor desligado) vai no log (A18).
+            examSchedule.sweepLogLines(outcome).forEach(line => console.log(line));
             (outcome.errors || []).forEach(item => logCrash('agendamento da prova ' + item.applicationId, new Error(item.error || 'falha')));
             return outcome.changed;
         } catch (e) {
@@ -889,6 +891,7 @@ function printBanner(port) {
             error: secureConnection.isAvailable() ? null : secureConnection.unavailableText(),
             ips: secureConnection.serverIps(),
         },
+        name: nameForConsole(port),
         link: url => link(url),
     }).forEach(line => console.log(line));
     console.log(`===========================================`);
@@ -934,9 +937,9 @@ function reconcileSecureConnectionCa() {
 // volta, o certificado que vence em menos de 30 dias é renovado, e a conexão segura que
 // não pôde ser preparada no boot é tentada de novo.
 // Com TEST_MODE=1, ICLASS_TEST_NETWORK_WATCH_MS encurta o intervalo (conferência ao vivo).
-function refreshSecureConnection(server, addresses, reason) {
+function refreshSecureConnection(server, addresses, reason, refreshFn = () => secureConnection.refresh({ addresses })) {
     const wasAvailable = secureConnection.isAvailable();
-    const material = secureConnection.refresh({ addresses });
+    const material = refreshFn();
     if (material && server && typeof server.updateTls === 'function') {
         server.updateTls(material);
         warnCaRecreated(material);
@@ -944,11 +947,112 @@ function refreshSecureConnection(server, addresses, reason) {
         if (!wasAvailable) {
             console.log('🔒 Conexão segura (https) disponível agora.');
         } else {
-            console.log(`🔒 Certificado do servidor refeito (${reason}): ${material.server.ips.join(', ')}. Os aparelhos não precisam instalar nada de novo.`);
+            const names = material.server.names.filter(name => name !== 'localhost');
+            console.log(`🔒 Certificado do servidor refeito (${reason}): ${[...names, ...material.server.ips].join(', ')}. Os aparelhos não precisam instalar nada de novo.`);
         }
     } else if (!secureConnection.isAvailable() && wasAvailable !== secureConnection.isAvailable()) {
         console.warn(`⚠️ ${secureConnection.unavailableText()}`);
     }
+}
+
+// Nome na rede (A21c / P6-S8, D19): o responder mDNS (utils/mdnsResponder.js) anuncia
+// '<nome>.local' (settings.network.hostname, padrão iclass) com o IP de cada adaptador.
+// Desligado em TEST_MODE, com ICLASS_MDNS=0 e nos testes (node --test), a não ser com
+// ICLASS_MDNS=1; a porta UDP é a 5353 (ICLASS_MDNS_PORT troca, para testes e conferência
+// ao vivo). A falha de abrir a porta deixa o estado 'indisponivel' e o servidor segue (o
+// QR com o IP continua valendo).
+// Cada mudança de estado:
+// - certificado do servidor com o nome em uso (ativo) ou sem nome (desligado, conflito,
+//   indisponível), trocado a quente; durante a sondagem fica o de antes;
+// - uma linha no console (depois do banner, que já mostra o estado do boot);
+// - nome em uso por outro computador: mdns_name_conflict na auditoria, no máximo um a
+//   cada 10 min.
+const NAME_CONFLICT_AUDIT_MS = 10 * 60 * 1000;
+let nameConsoleReady = false;
+let lastNameConsoleKey = null;
+let lastNameConflictAuditAt = 0;
+let nameServiceStopping = false;
+
+// TEST_MODE, ICLASS_MDNS=0 e o `node --test` desligam; ICLASS_MDNS=1 liga (regras em
+// mdns.disabledByEnvironment).
+function mdnsDisabledBy() {
+    return mdns.disabledByEnvironment(process.env);
+}
+
+function mdnsPort() {
+    const raw = process.env.ICLASS_MDNS_PORT;
+    const value = Number(raw);
+    return raw !== undefined && raw !== '' && Number.isInteger(value) && value >= 0 && value <= 65535 ? value : mdns.MDNS_PORT;
+}
+
+// Só nos testes (TEST_MODE=1): ICLASS_TEST_MDNS_SINK=host:porta manda os pacotes do
+// anúncio para esse endereço em vez do grupo multicast (sem entrar no grupo), para o teste
+// do servidor de verdade ouvir a sondagem, o anúncio e a despedida sem depender da rede.
+function mdnsTestSink() {
+    if (process.env.TEST_MODE !== '1') return null;
+    const match = /^([0-9.]+):(\d+)$/.exec(String(process.env.ICLASS_TEST_MDNS_SINK || ''));
+    return match ? { joinMulticast: false, multicastAddress: match[1], multicastPort: Number(match[2]) } : null;
+}
+
+function nameForConsole(port) {
+    return { ...mdns.service.status(), url: studentNameUrl(port) };
+}
+
+function syncCertificateName(server, current) {
+    if (current.estado === 'sondando') return;
+    const name = current.estado === 'ativo' ? current.emUso : null;
+    const addresses = networkAddresses({ port: 0 }).addresses;
+    refreshSecureConnection(server, addresses, 'nome na rede', () => secureConnection.syncLocalName(name, { addresses }));
+}
+
+function onNameState(port, server, current) {
+    if (nameServiceStopping) return;
+    try { syncCertificateName(server, current); } catch (err) { logCrash('nome na rede: certificado', err); }
+    if (!nameConsoleReady || current.estado === 'sondando') return;
+    const key = `${current.estado}|${current.emUso || ''}`;
+    if (key === lastNameConsoleKey) return;
+    lastNameConsoleKey = key;
+    const line = current.estado === 'desligado'
+        ? 'Nome na rede desligado: os aparelhos entram pelo endereço com o IP ou pelo QR code.'
+        : require('./utils/networkAddresses.js').nameLine(nameForConsole(port), url => url);
+    if (line) console.log(line.startsWith('⚠️') ? line : `📡 ${line}`);
+}
+
+function recordNameConflict(info) {
+    const now = Date.now();
+    if (now - lastNameConflictAuditAt < NAME_CONFLICT_AUDIT_MS) return;
+    lastNameConflictAuditAt = now;
+    try {
+        recordAudit(db.memory, {
+            actor: 'sistema',
+            action: 'mdns_name_conflict',
+            category: 'system',
+            details: { pedido: info.pedido, emUso: info.emUso || null, ip: info.ip || null },
+        });
+        db.save({ only: ['auditLogs'], detached: true }).catch(err => logCrash('nome na rede: auditoria', err));
+    } catch (err) {
+        logCrash('nome na rede: auditoria', err);
+    }
+}
+
+// Liga o responder com o settings.network de agora e espera a sondagem (até 1,5 s) para o
+// banner já mostrar o estado.
+async function startNameService(port, server) {
+    const network = settingsUtil.networkSettings();
+    try {
+        await mdns.service.start({
+            hostname: network.hostname,
+            enabled: network.mdns,
+            disabledBy: mdnsDisabledBy(),
+            port: mdnsPort(),
+            onState: current => onNameState(port, server, current),
+            onConflict: recordNameConflict,
+            ...(mdnsTestSink() || {}),
+        });
+    } catch (err) {
+        logCrash('nome na rede', err);
+    }
+    lastNameConsoleKey = `${mdns.service.status().estado}|${mdns.service.status().emUso || ''}`;
 }
 
 function startNetworkWatcher(port, server) {
@@ -959,6 +1063,8 @@ function startNetworkWatcher(port, server) {
         scheme: () => (studentsHttpsEnabled() ? 'https' : 'http'),
         onChange: current => {
             refreshSecureConnection(server, current.addresses, 'endereço da rede mudou');
+            // Nome na rede: entra no grupo pelos adaptadores novos e sonda de novo.
+            try { mdns.service.networkChanged(); } catch (err) { logCrash('nome na rede', err); }
             // Rede nova fora das faixas locais: o https por IP não abre nos outros aparelhos.
             const network = networkHttpsStatus();
             if (secureConnection.isAvailable() && !network.usable) {
@@ -969,6 +1075,9 @@ function startNetworkWatcher(port, server) {
     serverLifecycle.registerTimer('network-watch', setInterval(() => {
         const changed = watcher.check();
         if (changed) return;
+        // A cada volta, refaz a entrada no grupo do mDNS (o Wi-Fi que caiu e voltou tira o
+        // computador do grupo sem mudar o IP).
+        try { mdns.service.refreshMemberships(); } catch (err) { logCrash('nome na rede', err); }
         if (!secureConnection.isAvailable() || secureConnection.serverExpiresBefore(SERVER_RENEW_BEFORE_MS)) {
             refreshSecureConnection(server, watcher.current().addresses, 'renovação antes de vencer');
         }
@@ -1101,8 +1210,15 @@ async function performShutdown({ restart = false, reason = 'stop' } = {}) {
         .then(settled => {
             if (settled.aborted) console.warn('⚠️ Backup em andamento interrompido pelo desligamento; o arquivo pela metade foi apagado.');
         }, err => logCrash('desligamento (backup em andamento)', err));
+    // Nome na rede: a despedida (TTL 0) sai junto com o fechamento da porta, para os
+    // aparelhos esquecerem o nome na hora (teto de 1 s).
+    // Desligando: o anúncio sai (goodbye), mas o certificado fica como está (o próximo boot
+    // o reaproveita com o nome) e o console não ganha a linha "Nome na rede desligado".
+    nameServiceStopping = true;
+    const nameStopped = withTimeout(mdns.service.stop(), 1000).catch(err => logCrash('desligamento (nome na rede)', err));
     try { await closeHttpServer(serverInstance, { hold: backupSettled }); } catch (err) { logCrash('desligamento (porta)', err); }
     await backupSettled;
+    await nameStopped;
     try {
         await (reason === 'fatal' ? withTimeout(db.close(), FATAL_SHUTDOWN_SAVE_MS) : db.close());
     } catch (err) {
@@ -1187,7 +1303,9 @@ async function startServer({ port = PORT, host = '0.0.0.0' } = {}) {
     // Conexão segura (H6c): a CA e o certificado do servidor (DATA_DIR/tls) antes de abrir a
     // porta, para o https valer desde o "iniciando". Falhou? Sobe só em http, com o motivo
     // no console e em Sistema → Rede: o servidor nunca deixa de subir por causa do https.
-    const tls = secureConnection.prepare({ addresses: networkAddresses({ port: Number(port) }).addresses });
+    // keepLocalNames: o nome na rede da execução anterior (A21c) fica no certificado até o
+    // mDNS dizer qual nome está em uso, sem refazer o certificado a cada boot.
+    const tls = secureConnection.prepare({ addresses: networkAddresses({ port: Number(port) }).addresses, keepLocalNames: true });
     if (!tls) console.warn(`⚠️ ${secureConnection.unavailableText()} O IClass segue só em http.`);
     warnCaRecreated(tls);
     // http e https na mesma porta, com o mesmo handler trocável (utils/dualListener.js).
@@ -1223,7 +1341,11 @@ async function startServer({ port = PORT, host = '0.0.0.0' } = {}) {
     const { sessions: restored } = prepared || {};
     const resumed = restored || {};
     serverLifecycle.markReady({ sessionsRestored: { students: resumed.students || 0, admins: resumed.admins || 0, dropped: resumed.dropped || 0 } });
+    // Nome na rede (A21c): depois da porta e dos dados (ordem do createApp, P6-S8).
+    await startNameService(actualPort, serverInstance);
+    if (serverLifecycle.shutdownRequested()) return serverInstance;
     printBanner(actualPort);
+    nameConsoleReady = true;
     startNetworkWatcher(actualPort, serverInstance);
     if (serverLifecycle.isSupervised()) console.log('🔁 Reinício automático ligado (supervisor).');
     sendToSupervisor({ type: 'ready', instanceId: SERVER_INSTANCE_ID, port: actualPort, pid: process.pid });

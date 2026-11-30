@@ -17,8 +17,8 @@
 //   (relógio atrasado de um celular), EKU serverAuth, SAN com 'localhost', 127.0.0.1 e os IPv4
 //   privados atuais dos adaptadores de rede de verdade (sem os virtuais). IP fora das
 //   faixas da CA (rede em 100.64/10, por exemplo) fica de fora: o aparelho recusaria.
-//   O nome '<nome>.local' entra quando o H6d (mDNS) chegar: o parâmetro dnsNames já
-//   existe, e a CA já permite '.local'.
+//   O nome '<nome>.local' do mDNS (fase 3, A21c) entra pelo parâmetro dnsNames, quando o
+//   nome está ativo na rede (secureConnection.syncLocalName); a CA já permite '.local'.
 //
 // Arquivos em DATA_DIR/tls/ (contrato dos arquivos fora do banco: nunca entram em backup
 // nem em restauração): ca.key.pem, ca.crt.pem, servidor.key.pem e servidor.crt.pem,
@@ -363,6 +363,17 @@ function createServerCertificate(dir, ca, subject, now) {
     return { keyPem, certPem, privateKey, cert: new crypto.X509Certificate(certPem) };
 }
 
+// Nomes '.local' do certificado do servidor que está na pasta (o nome na rede da execução
+// anterior, A21c). O startServer prepara o https antes de ler os dados e de ligar o mDNS:
+// mantendo esses nomes, o certificado não é refeito sem o nome e de novo com ele a cada
+// boot. Sem certificado legível: lista vazia.
+function currentLocalNames(dir) {
+    if (!dir) return [];
+    const pair = loadPair(path.join(dir, FILES.serverKey), path.join(dir, FILES.serverCert));
+    if (pair.missing || pair.invalid) return [];
+    return parseSubjectAltName(pair.cert.subjectAltName).names.filter(name => name.endsWith('.local'));
+}
+
 // Garante a CA e o certificado do servidor em `dir` para os nomes e IPs de agora.
 // Devolve { key, cert, ca: { certPem, der, fingerprintSha256, validFrom, validTo,
 // recreatedAt, recreatedReason }, server: { validFrom, validTo, names, ips },
@@ -448,6 +459,7 @@ module.exports = {
     PERMITTED_IP_RANGES,
     SERVER_DAYS,
     SERVER_RENEW_BEFORE_MS,
+    currentLocalNames,
     ensureTlsMaterial,
     isPermittedIp,
     markCaRecreated,

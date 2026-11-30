@@ -22,6 +22,7 @@ const DashboardPage = lazyPage(() => import('./features/admin/DashboardPage'))
 const ProvasPage = lazyPage(() => import('./features/admin/ProvasPage'))
 const MonitorPage = lazyPage(() => import('./features/admin/MonitorPage'))
 const ResultadosPage = lazyPage(() => import('./features/admin/ResultadosPage'))
+const CorrecaoPage = lazyPage(() => import('./features/admin/CorrecaoPage'))
 // Tarefas (fase 3, C7 / P1-e): a lista e o formulário (nova e editar); C8 / P1-f: o
 // detalhe com as entregas da turma e a correção.
 const TarefasPage = lazyPage(() => import('./features/admin/TarefasPage'))
@@ -66,6 +67,14 @@ const CertificadoPage = lazyPage(() => import('./features/CertificadoPage'))
 // login: quem não consegue entrar é quem mais precisa dela).
 const AjudaPage = lazyPage(() => import('./features/help/AjudaPage'))
 const AjudaAlunoPage = lazyPage(() => import('./features/help/AjudaAlunoPage'))
+// Pública (sem login), só funciona no computador do IClass: o primeiro acesso de uma
+// instalação nova cria o administrador (fase 3, A20 / P6-S6, OPS-09).
+const PrimeiroAcessoPage = lazyPage(() => import('./features/PrimeiroAcessoPage'))
+// Licença de uso e avisos de terceiros (A21b): pública, com ou sem login.
+const LicencasPage = lazyPage(() => import('./features/LicencasPage'))
+// Assistente de primeiro uso (fase 3, A21 / P6-S7, UXI-04): tela cheia, fora do menu, só
+// do administrador pleno; o painel leva para cá enquanto ele não foi concluído nem pulado.
+const BemVindoPage = lazyPage(() => import('./features/admin/BemVindoPage'))
 // Aluno
 const InicioPage = lazyPage(() => import('./features/student/InicioPage'))
 const ModulosPage = lazyPage(() => import('./features/student/ModulosPage'))
@@ -133,6 +142,7 @@ export default function App() {
         <Route path="tarefas/:id" element={<RequireAdminPath path="/tarefas"><TarefaDetalhePage /></RequireAdminPath>} />
         <Route path="tarefas/:id/editar" element={<RequireAdminPath path="/tarefas"><TarefaForm /></RequireAdminPath>} />
         <Route path="resultados" element={<RequireAdminPath path="/resultados"><ResultadosPage /></RequireAdminPath>} />
+        <Route path="resultados/correcao" element={<RequireAdminPath path="/resultados"><CorrecaoPage /></RequireAdminPath>} />
         <Route path="resultados/aluno/:studentId" element={<RequireAdminPath path="/resultados"><ResultadosPage /></RequireAdminPath>} />
         <Route path="resultados/aluno/:studentId/prova/:submissionId" element={<RequireAdminPath path="/resultados"><ResultadosPage /></RequireAdminPath>} />
         <Route path="materiais" element={<RequireAdminPath path="/materiais"><MateriaisPage /></RequireAdminPath>} />
@@ -167,6 +177,9 @@ export default function App() {
         <Route path="ajuda" element={<AjudaPage />} />
       </Route>
 
+      {/* Assistente de primeiro uso (A21): tela cheia, sem o menu do painel. */}
+      <Route path="/bem-vindo" element={<RequireRole role="admin"><RequireAdministrator><BemVindoPage /></RequireAdministrator></RequireRole>} />
+
       {/* Endereço da sala para projetar no quadro (H6a): tela cheia, sem o menu do painel. */}
       <Route path="/endereco" element={<RequireRole role="admin"><RequireAdminPath path="/endereco"><EnderecoSalaPage /></RequireAdminPath></RequireRole>} />
 
@@ -199,6 +212,9 @@ export default function App() {
       <Route path="/certificado" element={<CertificadoPage />} />
       {/* Ajuda do aluno: aberta a qualquer um, com ou sem login (link "Problemas para entrar?"). */}
       <Route path="/ajuda/aluno" element={<AjudaAlunoPage />} />
+      <Route path="/primeiro-acesso" element={<PrimeiroAcessoPage />} />
+      {/* Licenças do IClass (A21b): abertas a qualquer um, com ou sem login. */}
+      <Route path="/licencas" element={<LicencasPage />} />
 
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

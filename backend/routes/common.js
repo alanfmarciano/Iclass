@@ -326,6 +326,24 @@ router.get('/:key.md', async (req, res, next) => {
 });
 
 const { extractBranding, effectiveBrandingFor, validateBrandingPatch } = require('../utils/branding.js');
+const setupChecklist = require('../utils/setupChecklist.js');
+const { recordAudit } = require('../utils/audit.js');
+
+// O nome da instituição salvo agora vira o "Licenciado para" da instalação nova quando
+// ainda não há (utils/setupChecklist.js fillLicensedToFromInstitution), com a auditoria
+// license_holder_set. Quem chama grava depois (a gravação completa).
+function recordLicensedToFill(req, matchedAdmin, origem) {
+    const licenciadoPara = setupChecklist.fillLicensedToFromInstitution(db.memory);
+    if (!licenciadoPara) return null;
+    recordAudit(db.memory, {
+        req,
+        actor: matchedAdmin,
+        action: 'license_holder_set',
+        category: 'system',
+        details: { licenciadoPara, origem },
+    });
+    return licenciadoPara;
+}
 
 function rejectInvalidBranding(res, body) {
     const validationError = validateBrandingPatch(body);
@@ -355,9 +373,13 @@ router.get('/api/branding', (req, res) => {
 });
 
 router.post('/api/branding', (req, res) => {
-    validateAdminPermission(req, res, 'branding.manage', () => {
+    validateAdminPermission(req, res, 'branding.manage', (config, matchedAdmin) => {
         if (rejectInvalidBranding(res, req.body)) return;
         db.memory.branding = { ...db.memory.branding, ...extractBranding(req.body) };
+        // A21b ajuste 2 (CRIT-12): na instalação nova com a licença aceita e o assistente
+        // concluído ou pulado sem nome, o nome dado agora vira o "Licenciado para" (só
+        // quando ainda não há; a gravação completa leva 'config' e 'schemaMeta').
+        recordLicensedToFill(req, matchedAdmin, 'identidade');
         db.save();
         res.json({ success: true, branding: db.memory.branding });
     });

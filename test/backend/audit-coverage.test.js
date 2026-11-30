@@ -661,6 +661,62 @@ test('[UC-CORRECAO-001] correção, conclusão, ajuste, anulação e desfazer a 
     assert.equal(db.memory.auditLogs.length, before);
 });
 
+// Pedido de revisão da nota (fase 3, A19 / P3-S5): o pedido do aluno e a resposta do
+// professor ficam na trilha (categoria nota), com o aluno, o curso, a turma e a entrega; o
+// texto do pedido e o da resposta não vão para a auditoria. Recusa não grava.
+test('[UC-CORRECAO-001] pedido de revisão e resposta ficam na trilha, sem o texto; recusa não grava', async () => {
+    const { createSubmissionFromAttempt } = require('../../backend/utils/examGrading.js');
+    const { createStudentSession } = require('../../backend/utils/authSessions.js');
+    const questions = [1, 2].map(number => ({ originalNumber: number, number, type: 'multiple_choice', points: 1, text: `Questão ${number}`, correctAnswer: 'A', alternatives: [{ letter: 'A', text: 'Sim' }, { letter: 'B', text: 'Não' }] }));
+    const application = { id: 'app_revisao_cobertura', examKey: 'Avaliacao_P1', studentClass: '1DES', courseId: COURSE, status: 'finished', versionSnapshots: [{ version: 'A', questions }], annulledQuestions: [] };
+    db.memory.examApplications = [application];
+    const submission = createSubmissionFromAttempt({
+        application,
+        onlineConfig: {},
+        state: { studentEmail: 'ana@cobertura.local', studentClass: '1DES', courseId: COURSE, examKey: 'Avaliacao_P1', applicationId: application.id, assignedVersion: 'A', assignedQuestionNumbers: [1, 2], attemptNumber: 1 },
+        evaluation: db.memory.evaluations.Avaliacao_P1,
+        student: db.memory.students[0],
+        answers: { 1: 'A', 2: 'B' },
+    });
+    submission.gradePublished = true;
+    submission.gradePublishedAt = Date.now();
+    db.memory.submissions = [submission];
+    const student = { 'x-session-token': createStudentSession(db.memory, 'ana@cobertura.local') };
+    const ask = payload => request(app).post(`/api/student/submissions/${submission.id}/review-request`).set(student).send(payload);
+
+    const before = db.memory.auditLogs.length;
+    await ask({ texto: 'curto' }).expect(400);
+    await ask({ questionNumber: 9, texto: 'A questão 9 estava certa.' }).expect(400);
+    assert.equal(db.memory.auditLogs.length, before, 'recusa não grava');
+
+    const asked = await ask({ questionNumber: 2, texto: 'A alternativa B da questão 2 também está certa.' });
+    assert.equal(asked.status, 201, JSON.stringify(asked.body));
+    const requested = last('grade_review_requested');
+    assert.ok(requested, 'sem grade_review_requested');
+    assert.equal(requested.category, 'grade');
+    assert.equal(requested.actor, 'ana@cobertura.local');
+    assert.deepEqual([requested.courseId, requested.studentClass, requested.studentEmail, requested.submissionId], [COURSE, '1DES', 'ana@cobertura.local', submission.id]);
+    assert.equal(requested.field, 'Questão 2');
+    assert.equal(JSON.stringify(requested).includes('também está certa'), false);
+    await ask({ texto: 'Outro pedido sobre a prova toda.' }).expect(409);
+    assert.equal(entries('grade_review_requested').length, 1, 'o pedido recusado (um aberto por prova) não grava');
+
+    const reply = payload => professor(request(app).post(`/api/admin/submissions/${submission.id}/review-requests/${asked.body.pedido.id}/answer`)).send(payload);
+    await reply({ resposta: '   ' }).expect(400);
+    assert.equal(entries('grade_review_answered').length, 0);
+    await reply({ resposta: 'Revi: a alternativa B não vale.' }).expect(200);
+    const answered = last('grade_review_answered');
+    assert.ok(answered, 'sem grade_review_answered');
+    assert.equal(answered.category, 'grade');
+    assert.equal(answered.actor, 'prof@cobertura.local');
+    assert.deepEqual([answered.courseId, answered.studentClass, answered.studentEmail, answered.submissionId], [COURSE, '1DES', 'ana@cobertura.local', submission.id]);
+    assert.equal(answered.details.notaMudou, false);
+    assert.equal(JSON.stringify(answered).includes('não vale'), false);
+    await reply({ resposta: 'De novo.' }).expect(409);
+    assert.equal(entries('grade_review_answered').length, 1, 'responder de novo não grava');
+
+});
+
 // Pacote de curso (fase 3, A14 / P4-S14): exportar e importar ficam na trilha (categoria
 // acadêmica, com o curso); a prévia e a importação recusada não gravam nada.
 test('[UC-PACOTE-001] pacote de curso: exportar e importar ficam na trilha; a prévia e a recusa não', async () => {
@@ -815,4 +871,32 @@ test('[UC-MENSAGEM-002] mensagens: encerrar, reabrir e a leitura pela administra
     assert.equal(opened.actor, 'admin@cobertura.local');
     assert.equal(opened.details.conversationId, id);
     assert.equal((await admin(request(app).get(`/api/admin/conversations/${id}/messages`))).status, 200);
+});
+
+// Primeiros passos e assistente (fase 3, A21 / P6-S7): concluir, ocultar e mostrar de novo
+// ficam na trilha de sistema, uma vez cada; repetir e recusar não gravam. O curso de
+// exemplo (example_course_loaded) tem a conferência em setup-checklist.test.js. A21b: o
+// aceite da licença (eula_accepted) vem antes de concluir.
+test('[UC-PRIMEIROUSO-004] assistente e Primeiros passos: concluir, ocultar e mostrar ficam na trilha; repetir e recusar não', async () => {
+    db.memory.config = { ...(db.memory.config || {}), settings: { setup: { origem: 'instalacao-nova', administradorEm: 1 } } };
+    assert.equal((await professor(request(app).post('/api/admin/setup/wizard')).send({ acao: 'concluir' })).status, 403);
+    assert.equal(entries('setup_completed').length, 0);
+    // A21b: na instalação nova sem a licença aceita, concluir espera o aceite (409, sem
+    // auditoria); aceitar fica na trilha uma vez, e repetir não grava.
+    assert.equal((await admin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'concluir' })).status, 409);
+    assert.equal(entries('setup_completed').length, 0);
+    for (let i = 0; i < 2; i += 1) {
+        assert.equal((await admin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'aceitar-licenca', aceitarLicenca: true })).status, 200);
+    }
+    for (const acao of ['concluir', 'concluir', 'ocultar-primeiros-passos', 'ocultar-primeiros-passos', 'mostrar-primeiros-passos']) {
+        assert.equal((await admin(request(app).post('/api/admin/setup/wizard')).send({ acao, passosFeitos: ['curso'] })).status, 200, acao);
+    }
+    for (const action of ['eula_accepted', 'setup_completed', 'setup_checklist_dismissed', 'setup_checklist_restored']) {
+        assert.equal(entries(action).length, 1, action);
+        assert.equal(last(action).category, 'system', action);
+        assert.equal(last(action).actor, 'admin@cobertura.local', action);
+    }
+    // A21b: o nome da instituição (a escola com nome que não é o de fábrica) vira o Licenciado para.
+    assert.deepEqual(last('setup_completed').details, { passosFeitos: ['curso'], pulado: false, licenciadoPara: 'Escola A' });
+    assert.equal(last('eula_accepted').details.origem, 'assistente');
 });

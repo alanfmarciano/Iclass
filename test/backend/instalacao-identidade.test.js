@@ -29,6 +29,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const NORMALIZATION = BOOT_NORMALIZATIONS.find(row => row.id === '2026-11-p6-instalacao-sempre');
 const MIGRATION = MIGRATIONS.find(row => row.id === '2026-11-p6-instalacao');
 const OTHER = { id: '11111111-2222-4333-8444-555555555555', criadaEm: 1, licenciadoPara: 'Outra escola' };
+// A cópia em schemaMeta.instalacao guarda também os campos da licença (A21b / P6-S10), com
+// null quando a instalação ainda não os tem: com a chave presente, a cópia vale.
+const withLicenseNulls = install => ({ ...install, licenciadoPara: install.licenciadoPara ?? null, licenca: install.licenca ?? null });
 
 test.after(() => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -112,7 +115,7 @@ test('[UC-VERSAO-006] a normalização da identidade: cópia em schemaMeta.insta
     MIGRATION.run(memory, ctx);
     const original = structuredClone(memory.config.settings.install);
     assert.equal(NORMALIZATION.run(memory, ctx), true);
-    assert.deepEqual(memory.schemaMeta.instalacao, original);
+    assert.deepEqual(memory.schemaMeta.instalacao, withLicenseNulls(original));
     assert.deepEqual(memory.config.settings.install, original);
     const snapshot = structuredClone(memory);
     assert.equal(NORMALIZATION.run(memory, { ...ctx, now: ctx.now + 9000 }), false, 'idempotente');
@@ -125,25 +128,26 @@ test('[UC-VERSAO-006] a normalização da identidade: cópia em schemaMeta.insta
     assert.equal(memory.config.settings.timezone, 'America/Sao_Paulo', 'o resto das configurações fica');
 
     // A 281029f restaurou o backup de outro computador: o código e a data voltam a ser os
-    // desta instalação; o resto da seção (a licença do A21b) fica como está.
+    // desta instalação, e a licença também (A21b: o "Licenciado para" do outro backup não
+    // fica; esta instalação ainda não tinha, então sai).
     memory.config.settings.install = { ...OTHER };
     assert.equal(NORMALIZATION.run(memory, ctx), true);
-    assert.deepEqual(memory.config.settings.install, { ...original, licenciadoPara: 'Outra escola' });
-    assert.deepEqual(memory.schemaMeta.instalacao, original);
+    assert.deepEqual(memory.config.settings.install, original);
+    assert.deepEqual(memory.schemaMeta.instalacao, withLicenseNulls(original));
 
     // Sem a cópia e sem a seção (banco estranho): código novo e a data de agora, nos dois.
     const bare = {};
     assert.equal(NORMALIZATION.run(bare, ctx), true);
     assert.match(bare.config.settings.install.id, UUID);
     assert.equal(bare.config.settings.install.criadaEm, ctx.now);
-    assert.deepEqual(bare.schemaMeta.instalacao, bare.config.settings.install);
+    assert.deepEqual(bare.schemaMeta.instalacao, withLicenseNulls(bare.config.settings.install));
     assert.deepEqual(bare.schemaMeta.aplicadas, []);
 
     // Cópia estragada (editada à mão): vale a seção, e a cópia é refeita.
     const broken = { config: { settings: { install: { id: 'codigo-bom', criadaEm: 5 } } }, schemaMeta: { aplicadas: [], atualizacoes: [], instalacao: { id: '', criadaEm: 'ontem' } } };
     assert.equal(NORMALIZATION.run(broken, ctx), true);
     assert.deepEqual(broken.config.settings.install, { id: 'codigo-bom', criadaEm: 5 });
-    assert.deepEqual(broken.schemaMeta.instalacao, { id: 'codigo-bom', criadaEm: 5 });
+    assert.deepEqual(broken.schemaMeta.instalacao, withLicenseNulls({ id: 'codigo-bom', criadaEm: 5 }));
 });
 
 test('[UC-VERSAO-006] volta pela 281029f (X7): Configurações salvas lá apagam a identidade e o boot seguinte põe de volta o mesmo código e a mesma data', async () => {
@@ -153,7 +157,7 @@ test('[UC-VERSAO-006] volta pela 281029f (X7): Configurações salvas lá apagam
     const before = await readIdentity(dir.dbFile);
     assert.match(before.install.id, UUID);
     assert.deepEqual(Object.keys(before.install).sort(), ['criadaEm', 'id']);
-    assert.deepEqual(before.copia, before.install, 'a cópia nasce no mesmo boot');
+    assert.deepEqual(before.copia, withLicenseNulls(before.install), 'a cópia nasce no mesmo boot');
 
     // O segundo boot não muda nada.
     const steady = bootOnce(dir.dataDir);

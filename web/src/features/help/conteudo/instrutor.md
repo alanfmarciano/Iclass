@@ -16,17 +16,46 @@ Regras para escrever aqui (contrato C4 do P6, fase 3):
 
 ## Primeiros passos {#primeiros-passos}
 
-<!-- P6 (A21, assistente e cartão Primeiros passos) escreve aqui. -->
+No IClass instalado do zero, depois de criar a conta de administrador, abre o assistente **Bem-vindo ao IClass**, em quatro passos:
+
+1. **Sua instituição**: o nome, a sigla e a logo, que aparecem na entrada dos alunos e nos documentos impressos.
+2. **Primeiro curso e turma**: o nome do curso, a turma e o período. A turma nasce fechada para autocadastro; marque **Deixar alunos se cadastrarem sozinhos** só se quiser.
+3. **Alunos e professores**: atalhos para cadastrar os alunos e criar as contas dos professores.
+4. **Sala e segurança**: o endereço da sala com o QR code, e os atalhos para escolher onde guardar a cópia do backup e publicar os Termos.
+
+Em cada passo há **Voltar**, **Pular este passo** e **Continuar** (no último, **Concluir**); **Pular o assistente** encerra de vez. Se você sair por um atalho, abra o endereço `/bem-vindo` de novo para continuar de onde parou.
+
+No Dashboard, o cartão **Primeiros passos** mostra o que ainda falta (o nome da instituição, o curso, a turma, os alunos, o primeiro material, o destino do backup, os Termos e a rede da sala), com um botão que abre a tela certa. Cada item fica marcado sozinho quando a coisa é feita. **Ocultar** tira o cartão (logo depois aparece **Mostrar de novo**, se foi sem querer); quando tudo estiver feito, ele some. O cartão e o assistente só aparecem numa instalação nova. O administrador vê os oito itens e é quem oculta o cartão; os professores e as outras contas do painel veem os itens das telas que abrem, sem o backup e os Termos. Quem já usava o IClass não vê nenhum dos dois, nem depois de restaurar o próprio backup num computador novo.
 
 ## Dashboard {#dashboard}
 
-A primeira tela depois de escolher o curso e a turma. Mostra o resumo da turma e, em **Precisa de você**, o que está esperando uma ação sua. O sino no alto junta os mesmos avisos.
+A primeira tela depois de escolher o curso e a turma (no alto do painel, troque o curso e a turma quando quiser). De cima para baixo:
+
+- **Agora**: a aula da grade que está acontecendo, com a situação da chamada ("Chamada ainda não lançada", "Chamada em rascunho" ou "Chamada lançada"), a prova em andamento com quantos já entregaram e quantos alunos estão com o IClass aberto. Em dia sem aula, diz por quê (feriado, recesso ou fora do período letivo) e qual é a próxima aula.
+- **Precisa de você**: o que está esperando uma ação sua (chamada não lançada, provas e tarefas para corrigir, pedidos de revisão, mensagens, backup sem destino externo e outros). Toque no item para ir direto ao lugar certo, ou adie o lembrete por 24 horas. O sino no alto do painel junta os mesmos avisos.
+- **Próximos 7 dias**: as aulas, provas, entregas e eventos da semana (abre o **Calendário**).
+- **Pulso da turma**: a frequência, a média das provas e o engajamento (quantos alunos usaram o IClass), com a tendência.
+- **Alunos que precisam de atenção**: os alunos com frequência abaixo do mínimo ou com notas baixas, com o motivo. Toque no aluno para abrir a ficha dele. Os botões **+** e **-** mostram mais ou menos alunos.
+- **Frequência por disciplina**: aparece quando a chamada é feita por disciplina na maior parte das aulas.
+
+**Exportar** baixa uma planilha (CSV) com a frequência, as faltas, a média e o risco de cada aluno da turma. Os botões **Endereço da sala** e **Chamada** ficam no alto. Quem não vê notas (como o Professor auxiliar) vê o Dashboard sem as médias.
 
 ## Endereço da sala {#endereco-da-sala}
 
 Mostra o endereço que os alunos digitam no navegador e o QR code dele, em tela cheia, para projetar no quadro. Os alunos precisam estar na mesma rede Wi-Fi do computador do IClass.
 
+O endereço tem o IP do computador e a porta, como `http://192.168.0.10:3000`. O aluno digita do jeito que está, com os dois-pontos e o número, ou aponta a câmera para o QR code. A página se atualiza sozinha a cada 30 segundos: se o computador mudar de rede ou de IP, o endereço novo aparece nela. O botão **Endereço da sala** do Dashboard e do Monitor mostra o mesmo, numa janela, com **Copiar endereço** e **Projetar em tela cheia**.
+
+Quando o nome na rede está funcionando, aparece também "ou digite `http://iclass.local:3000`": um endereço que não muda quando o IP muda. Nem todo celular reconhece o nome, por isso o QR code continua com o IP. A situação do nome fica em **Sistema > Rede** (veja **Sistema**, abaixo, e **Instalação e rede > Nome na rede**).
+
 ## Matrículas {#matriculas}
+
+Quando a turma está aberta para autocadastro, o aluno cria a conta na tela de entrada, em **Cadastro**, escolhendo o curso e a turma. O pedido chega aqui, em **Matrículas**, como **Pendente**. Quem aprova é o administrador ou a Secretaria.
+
+- **Aprovar**: escolha a turma do aluno e confirme em **Aprovar matrícula**. O acesso ao curso é liberado na hora.
+- **Recusar**: escreva o motivo, que o aluno vê, e toque em **Confirmar recusa**.
+
+Os filtros **Pendentes**, **Aprovadas**, **Recusadas**, **Canceladas** e **Todas** e a busca (por aluno, e-mail ou turma) ajudam a achar um pedido. Para a turma não receber pedidos novos, feche o autocadastro dela em **Cursos e turmas**.
 
 <!-- Tela de pedidos de matrícula (só administrador). P4 escreve aqui o que mudar na aprovação (enrollments.approve). -->
 
@@ -94,9 +123,11 @@ No botão **⋯** (Mais ações) da linha do aluno ficam as ações só dele:
 - **Dar tentativa extra**: o aluno ganha mais tentativas nesta aplicação (até 5 no total). As entregas que ele já fez continuam valendo.
 - **Anular tentativa**: para cola ou outra quebra das regras. Escolha **Fica zero (recomendado)**, e a tentativa conta na nota com zero, ou **Não conta**, como se o aluno não tivesse feito. O motivo é obrigatório e fica na Auditoria. Se a prova ainda está em andamento, ela é recolhida antes, com as respostas salvas. A nota não é apagada: **Desfazer anulação** (também com motivo) devolve a nota de antes. Funciona também depois de encerrar a aplicação. A tentativa anulada não volta para a prova pelo **Reabrir** nem pelo **+N min** da turma: desfaça a anulação antes. Precisa da permissão de Resultados: o Professor auxiliar não vê estas duas opções.
 
-**Outro aparelho e troca de rede.** Se o aluno entra com a mesma conta em outro aparelho no meio da prova, a linha dele mostra **Entrou de outro aparelho às 10:42** e, se a aplicação foi preparada com **Travar até eu liberar** (o padrão, em **Outro aparelho no meio da prova**), a prova fica **Bloqueado** até você clicar em **Foco**. Entrar de novo com a prova aberta também conta, mesmo no mesmo computador (outro navegador, janela anônima): quando o computador do aluno travou e ele passou para outro, é só liberar em **Foco**. Com **Só avisar no Monitor**, a prova continua no aparelho novo. Sair da conta com a prova em andamento e entrar de novo conta do mesmo jeito. O IP e o navegador de antes e de agora aparecem ao passar o mouse no selo, no painel do aluno (o botão do teclado na linha, quando o registro do teclado está ligado; conta em **Entradas em outro aparelho**) e no **Registro da aplicação**, em **Resultados**. **Mudou de IP** aparece quando o mesmo aparelho troca de rede (o celular que passa do Wi-Fi para os dados, por exemplo): a prova não trava. **Mesmo IP de Fulano** aparece quando 2 ou 3 alunos estão no mesmo endereço de rede numa sala em que os outros têm endereços diferentes: confira se não estão no mesmo aparelho. Se a rede da escola mostra o mesmo endereço para todos, o Monitor avisa e não marca ninguém.
+**Outro aparelho e troca de rede.** Se o aluno entra com a mesma conta em outro aparelho no meio da prova, a linha dele mostra **Entrou de outro aparelho às 10:42** e, se a aplicação foi preparada com **Travar até eu liberar** (o padrão, em **Outro aparelho no meio da prova**), a prova fica **Bloqueado** até você clicar em **Foco**. Entrar de novo com a prova aberta também conta, mesmo no mesmo computador (outro navegador, janela anônima): quando o computador do aluno travou e ele passou para outro, é só liberar em **Foco**. Com **Só avisar no Monitor**, a prova continua no aparelho novo. Sair da conta com a prova em andamento e entrar de novo conta do mesmo jeito. O IP e o navegador de antes e de agora aparecem ao passar o mouse no selo, no painel do aluno (o botão do teclado na linha, quando o registro do teclado está ligado; conta em **Entradas em outro aparelho**) e no **Registro da aplicação**, em **Resultados**. **Mudou de IP** aparece quando o mesmo aparelho ganha outro endereço na rede da sala (o celular que perde a Wi-Fi e volta com outro IP, por exemplo): a prova não trava. Com os dados móveis o celular não chega ao IClass: o aluno precisa ficar na Wi-Fi da sala. **Mesmo IP de Fulano** aparece quando 2 ou 3 alunos estão no mesmo endereço de rede numa sala em que os outros têm endereços diferentes: confira se não estão no mesmo aparelho. Se a rede da escola mostra o mesmo endereço para todos, o Monitor avisa e não marca ninguém.
 
-Em **Tempo**, os botões −5, +5 e +10 preenchem os minutos, e o motivo é opcional. Em **Msg** e **Aviso turma** há avisos prontos, e a janela mostra para quem a mensagem vai.
+Em **Tempo**, os botões −5, +5 e +10 preenchem os minutos, e o motivo é opcional.
+
+**Computador do IClass desligado no meio da prova.** Quando o IClass volta em até 15 minutos, o tempo parado é devolvido a todos sozinho e o Monitor avisa. Se ficou mais de 15 minutos fora do ar, o tempo não volta sozinho: o aviso do Monitor diz quanto tempo foi, e você decide se dá mais tempo à turma em **Tempo** (quem já tinha passado do prazo tem a prova entregue com as respostas que chegaram). Com mais de 60 minutos fora do ar, todos entram de novo com a senha. Em **Msg** e **Aviso turma** há avisos prontos, e a janela mostra para quem a mensagem vai.
 
 **Prova agendada.** No topo do Monitor, **Abre sozinha em 20/11 às 08:00** mostra o horário, com **Mudar horário** e **Cancelar agendamento** (a aplicação continua preparada). Para começar antes, inicie como sempre: ela fecha sozinha no horário marcado do mesmo jeito. Depois de aberta, **Fecha sozinha em ...** mostra a hora do fechamento, que anda junto com as pausas e com os minutos dados à turma (**+N min**). **Não encerrar sozinha** tira o fechamento automático: aí você encerra pelo Monitor. Quem estava fazendo a prova no fechamento aparece com **Entregue no horário de fechar da agenda, com as respostas salvas** (também em **Resultados**).
 
@@ -174,19 +205,35 @@ O **Boletim (PDF)**, na página do aluno e na ficha dele, sai com o cabeçalho e
 
 <!-- P3 (A9 e A18) escreve aqui: correção manual, anular por cola, revisão pedida pelo aluno e corrigir gabarito. -->
 
-Prova com questão dissertativa, ou com resposta curta e numérica em que você marcou "Mandar para mim quando a resposta não bater", fica **Aguardando correção** até você corrigir. Enquanto isso, a nota não entra na média, no boletim nem no quadro de notas, e **Liberar notas** deixa a entrega de fora. O aluno não vê nota parcial: para ele, a prova aparece em revisão. Em **Precisa de você** aparece quantas provas da turma esperam a sua correção.
+Prova com questão dissertativa, ou com resposta curta e numérica em que você marcou "Mandar para mim quando a resposta não bater", fica **Aguardando correção** até você corrigir. Enquanto isso, a nota não entra na média, no boletim nem no quadro de notas, e **Liberar notas** deixa a entrega de fora. O aluno não vê nota parcial: para ele, a prova aparece como **Aguardando correção do professor**. Em **Precisa de você** e no aviso do alto de **Resultados** aparece quantas provas da turma esperam a sua correção; no quadro de notas, a célula mostra "aguardando correção".
 
 A prova impressa lançada pelo cartão-resposta também espera a sua correção quando tem dissertativa (ou outra questão sem letra para marcar): a letra marcada vale nas questões de escolha, e as outras ficam com você.
 
-Na correção, cada questão recebe os pontos (ou os pontos de cada critério da rubrica) e um comentário para o aluno; a prova toda pode ter um comentário geral. Concluir a correção pede os pontos de todas as questões que esperam você e recalcula a nota. Para mudar os pontos de uma questão que o sistema corrigiu pelo gabarito, informe o motivo; para mudar uma nota já liberada, também. A tela **Corrigir** chega numa próxima versão do IClass.
+Para corrigir, toque em **Corrigir provas** no aviso de **Resultados** (ou em **Corrigir**, na tentativa do aluno). A tela mostra uma entrega por vez, da mais antiga para a mais nova, com **Anterior** e **Próxima**; escolha a prova no filtro para corrigir uma só. Marque **Corrigir sem ver o nome** para ver "Aluno 1", "Aluno 2"... no lugar dos nomes (a escolha fica guardada neste navegador; o número de cada entrega não muda enquanto a tela está aberta). Com uma aplicação escolhida no filtro de Resultados, a tela mostra só as entregas dela, com **Ver todas** para voltar à turma inteira.
+
+Em cada questão aparecem a resposta do aluno, a resposta esperada e a explicação. Lance os pontos (aceita vírgula: 1,5) ou os pontos de cada critério da rubrica, que somam os pontos da questão, e escreva, se quiser, um comentário para o aluno. No fim, há o comentário geral da prova. **Salvar** guarda sem concluir; **Concluir correção** pede os pontos de todas as questões que esperam você, recalcula a nota e mostra a nota antes e depois, com **Corrigir a próxima**. A nota só aparece para o aluno depois que você a liberar em Resultados.
+
+Se você sair da tela (por outra entrega, pelo menu, pelo voltar do navegador, por **Trocar curso ou turma**, pelo **Sair** ou fechando a aba) com pontos ou comentários ainda não salvos, o IClass pergunta antes de descartar.
+
+Para mudar os pontos de uma questão que o sistema corrigiu pelo gabarito, toque em **Ajustar pontos** e informe o motivo (**Cancelar ajuste** volta à conta do sistema antes de salvar); para mudar uma nota já liberada, o IClass também pede o motivo. Se outra pessoa (ou outra aba sua) gravou a mesma correção enquanto você corrigia, o IClass avisa e oferece **Recarregar**: nada do que você digitou é gravado por cima. A Coordenação vê a correção, sem os campos.
 
 Se você apagar os pontos de uma questão que espera você depois de concluir, a prova volta a **Aguardando correção** até você concluir de novo.
 
-O comentário geral (com a nota liberada), a explicação e o comentário de cada questão (com o gabarito liberado) aparecem para o aluno a partir da próxima versão, junto com a tela **Corrigir**. A resposta esperada da dissertativa nunca vai para o aluno.
+Com a nota liberada, o aluno vê a nota e o comentário geral. Os pontos de cada questão, a explicação, o comentário de cada questão e os pontos de cada critério da rubrica só aparecem quando o gabarito também é liberado (antes disso, os pontos de cada questão mostrariam quais ele acertou). A resposta esperada da dissertativa nunca vai para o aluno.
 
 Para anular a tentativa de um aluno por cola, use **Anular tentativa** no Monitor (veja Monitor). Para corrigir uma resposta certa que estava errada no gabarito, use **Corrigir gabarito** em Provas, na aplicação anterior. Se a preparação da prova foi excluída de **Aplicações anteriores**, a aplicação aparece em **Aplicações online sem preparação salva**, com o mesmo botão.
 
+### Pedidos de revisão da nota
+
+Com a nota liberada, o aluno pode pedir revisão em Provas até 7 dias depois da liberação, na tentativa que conta no resultado, um pedido aberto por vez em cada prova, sobre uma questão ou a prova toda. Os pedidos abertos aparecem em **Precisa de você** e no alto de **Corrigir provas**, do mais antigo para o mais novo; toque no pedido para abrir a entrega. Na entrega, a caixa **Pedidos de revisão do aluno** mostra a questão (com o número do cartão de correção e, quando o aluno a vê com outro número, os dois) e o texto do aluno. Se a nota precisar mudar, ajuste os pontos nas questões (com o motivo, como em toda nota já liberada) e salve (a resposta já digitada continua no campo); depois escreva a resposta em **Resposta para o aluno** e toque em **Responder ao aluno**. O IClass marca sozinho se a nota mudou depois do pedido, e o aluno recebe um aviso no sino com a resposta. Toda mudança de nota já liberada também avisa o aluno com **Nota alterada**. A Coordenação vê os pedidos e as respostas, sem responder. Com a turma encerrada, não dá para pedir nem responder.
+
 ## Materiais e liberação {#materiais}
+
+Aqui você decide o que a turma aberta no alto vê. Cada módulo do curso aparece com as unidades e, em cada unidade, a **Apostila**, a **Prova online** e o **Gabarito**, cada um com a sua chave: ligada, o aluno vê; desligada, fica bloqueado. A porcentagem no alto de cada módulo mostra quanto já foi liberado.
+
+- **Liberar todas as apostilas** libera as apostilas de todos os módulos de uma vez, e **Bloquear tudo** bloqueia tudo.
+- As provas e os gabaritos não são liberados em lote: a prova online é aplicada em **Provas** (preparar e aplicar), e o gabarito de cada prova se libera na chave dele, depois que a aplicação termina.
+- A liberação é da turma: as outras turmas do mesmo curso não mudam.
 
 <!-- P3 (A11) e P5 escrevem aqui: liberar unidades, agendamento de material e liberação por grupo. -->
 
@@ -194,9 +241,35 @@ Para anular a tentativa de um aluno por cola, use **Anular tentativa** no Monito
 
 ## Editor de conteúdo {#editor}
 
+O **Editor de Conteúdo** escreve e corrige as apostilas do curso.
+
+1. Escolha o **Curso** e a **Apostila**.
+2. Escreva no modo **Visual** (com a barra de títulos, negrito, listas, citação, link e **Inserir imagem**) ou no modo **Markdown**. **Prévia** mostra como o aluno vai ler.
+3. Em **Aplicar alterações em**, o padrão é **Somente esta turma**: as outras turmas do curso continuam com o texto de antes. **Todas as turmas do curso** troca a apostila para todas e pede confirmação.
+4. Toque em **Salvar**.
+
+**Novo** cria uma unidade num módulo, com a apostila e a avaliação vazias, já ligadas ao módulo. Depois de criar, libere a apostila em **Materiais e liberação**.
+
 ## Biblioteca {#biblioteca}
 
+A **Biblioteca** guarda os materiais de apoio do curso: arquivos (PDF, slides, planilhas) e links (sites e vídeos). O aluno vê na Biblioteca dele, separados por matéria.
+
+1. Escolha **Arquivo** ou **Link / Vídeo**.
+2. Escolha a **Matéria (módulo)** ou **Curso todo (sem matéria)**, dê o **Nome do material** e, se quiser, **Tags** e uma **Descrição**.
+3. Em **Aplicar alterações em**, escolha **Somente esta turma** ou **Todas as turmas do curso** e envie.
+
+**Editar** muda o nome, a matéria, as tags, a descrição e a URL do link. Para trocar o arquivo, exclua e envie de novo. A busca acha pelo nome ou pela tag. A Biblioteca vai no backup completo (o **Baixar completo (ZIP)** e a cópia do destino externo), não no backup diário deste computador.
+
 ## Alunos {#alunos}
+
+**Alunos** lista os alunos da turma aberta no alto, com a busca por nome, e-mail ou matrícula e a situação de cada um (com **online** para quem está com o IClass aberto).
+
+- **Novo aluno** cadastra um aluno: nome, nome social (aparece no lugar do nome), e-mail ou matrícula, telefone, curso e turmas, data de nascimento e, para menor de idade, o responsável. O aluno sem e-mail entra com a matrícula. Deixe a senha em branco para o IClass gerar uma senha temporária, que o aluno troca no primeiro acesso.
+- Na linha do aluno: **Editar**, **Histórico** (provas, presença, unidades concluídas e certificados), **Redefinir senha** (gera uma senha temporária para você passar ao aluno; o aluno que pediu pela tela de entrada aparece com **Pediu nova senha**), **Liberar login** (quando a conta está esperando depois de várias senhas erradas), **Observações** (pedagógicas e de acessibilidade), **Liberações** (unidade liberada só para ele) e **Desligar aluno**.
+- **Desligar aluno** tira o aluno da turma sem apagar nada: as notas, a presença e os certificados continuam. O desligado vai para **Cadastros encerrados**, onde o administrador decide se reativa, anonimiza ou apaga de vez.
+- **Acessibilidade**: tempo adicional nas provas (em porcentagem), fonte ampliada, alto contraste, menos animações e leitor de tela. Só o administrador altera; o professor vê as adaptações para aplicar em aula. Registre só o que a pessoa precisa, nunca diagnóstico.
+
+Clique no nome para abrir a ficha completa do aluno, com as notas, a frequência e os certificados.
 
 <!-- P4 escreve aqui: cadastro, matrícula, login por matrícula e aluno sem e-mail. -->
 
@@ -242,6 +315,15 @@ Registra a presença por aula. Escolha a data, marque quem veio e salve. A prese
 
 ## Avisos {#avisos}
 
+**Avisos & Comunicados** manda um recado que o aluno vê em **Avisos**, no Início e no sino.
+
+1. Escolha o **Destino**: **Somente esta turma**, **Todas as turmas do curso**, **Um aluno (e-mail)** ou, para o administrador, **Toda a instituição**.
+2. Escreva o **Título** e a **Mensagem**.
+3. Se quiser, escolha a **Prioridade** **Alta**, marque **Fixar no topo** e dê uma data em **Expira em** (depois dela o aviso sai da tela do aluno).
+4. Publique.
+
+Os filtros (**Ativos**, **Fixados**, **Alta prioridade**, **Expirados**) e a busca ajudam a achar um aviso antigo. Aviso para toda a instituição só o administrador edita ou exclui.
+
 ## Calendário {#calendario}
 
 Mostra as aulas, provas, entregas e avisos do curso e os dias sem aula. Clique num dia para criar um evento; o aluno vê o evento no calendário dele.
@@ -261,6 +343,14 @@ Os dias do mês aparecem pintados e listados em "Feriados e recessos deste mês"
 No celular, o mês aparece como uma lista dos dias que têm evento.
 
 ## Fórum e dúvidas {#forum}
+
+**Fórum & Dúvidas** junta as dúvidas que os alunos mandam em **Dúvidas** e no fórum de cada unidade da apostila. O alto da tela mostra o total, as **Pendentes**, as **Resolvidas** e o tempo médio de resposta.
+
+- Escreva em **Responder como instrutor...** e envie. **Respostas rápidas** guarda textos que você usa sempre (salvos na sua conta).
+- **Resolver** marca a dúvida como resolvida (**Reabrir** volta). A estrela marca a dúvida como **FAQ**: ela aparece para a turma inteira como pergunta frequente.
+- **Excluir** manda a mensagem para **Excluídas**, de onde dá para **Restaurar**; **Apagar de vez** não tem volta. **Histórico** mostra quem respondeu, resolveu ou excluiu cada mensagem.
+
+A Coordenação lê as dúvidas e o histórico, sem responder.
 
 ## Mensagens {#mensagens}
 
@@ -352,15 +442,52 @@ Na ficha do aluno, a "Evolução das notas" passa a filtrar pelo período letivo
 
 ## Cadastros encerrados {#cadastros-encerrados}
 
+Só o administrador vê esta tela. Ela lista os alunos desligados e os anonimizados, com a busca e o filtro **Encerrados há mais de (anos)**. Nada acontece sozinho depois de um prazo: decida caso a caso.
+
+- **Reativar**: o aluno volta a Ativo e entra de novo, com as notas e a presença de antes.
+- **Anonimizar**: tira os dados pessoais do aluno (nome, e-mail, telefone, responsável). As notas, a presença e os certificados continuam nos documentos da turma, sem os dados pessoais. Pede o motivo, que fica na Auditoria.
+- **Apagar de vez**: apaga o cadastro e os registros do aluno. Não dá para desfazer (só um backup de antes ainda tem os dados).
+
+Depois de anonimizar ou apagar alunos, use **Sistema > Armazenamento > Compactar banco** (fora do horário de prova): só assim os restos dos dados apagados saem de dentro do arquivo do banco.
+
 ## Escolas {#escolas}
+
+**Escolas** guarda os dados de cada instituição que usa este IClass: nome fantasia, razão social, CNPJ, telefone, e-mail, site, endereço, cidade, o responsável, o cargo e a assinatura dele (usados nos documentos impressos, como o certificado). Cada curso pertence a uma escola.
+
+**Nova escola** cria outra. As cores e o logo de cada escola ficam em **Identidade visual**, e o encarregado pelos dados pessoais, em **Privacidade (LGPD)**.
 
 ## Identidade visual {#identidade}
 
+**Identidade visual** muda o nome, o logo e as cores do IClass: do sistema inteiro, de uma escola ou de um curso (escolha o nível no alto). O que fica em branco herda do nível de cima.
+
+- **Nome de exibição** e **Nome curto**, os logos (tema claro e escuro), o favicon e a mensagem de boas-vindas da tela de entrada.
+- **Cor primária**, **Cor secundária**, as **Paletas** prontas e as **Cores avançadas**, com a **Pré-visualização ao vivo** ao lado.
+- **Estilo da interface** e o tema **Claro**, **Escuro** ou **Automático**.
+- **Meus temas salvos** guarda as cores e o estilo para trocar depois.
+
+Toque em **Salvar** para aplicar (recarregue a página para ver a interface nova). **Restaurar padrões** volta às cores do IClass.
+
 ## Contas e papéis {#contas}
+
+**Administradores** (em Instituição, no menu) lista as contas que entram no painel. **Nova conta** cria uma: nome, e-mail, senha (pelo menos 10 caracteres) e o **Papel**:
+
+- **Administrador**: acesso a tudo (contas, backup, restauração, identidade visual, sistema e todas as turmas).
+- **Professor**: as turmas atribuídas a ele: provas, notas, conteúdo, chamada, avisos, mensagens e alunos dessas turmas.
+- **Secretaria**: as escolas atribuídas: cadastra e importa alunos, aprova matrículas, emite certificados e tira relatórios. Não mexe em provas, conteúdo, backup nem identidade visual.
+- **Coordenação**: as escolas atribuídas, só para consultar (turmas, alunos, notas, frequência e relatórios), sem alterar nada.
+
+Para cada conta, marque as **Escolas atribuídas** ou as **Turmas atribuídas** (o que ela enxerga) e, se precisar, **Acessos adicionais** (exceções além do papel). Na conta: **Redefinir senha** gera uma senha temporária, **Liberar login** destrava a conta depois de várias senhas erradas e **Excluir** tira o acesso. Só o administrador gerencia as contas; quem só consulta vê a lista sem os botões.
 
 <!-- P4 (B1) escreve aqui: papéis (Professor, Secretaria, Coordenação) e o que cada um pode fazer. -->
 
 ## Minha conta {#minha-conta}
+
+**Minha conta** (no menu com o seu nome, no alto do painel) mostra o seu e-mail e o seu papel, que o administrador define em **Administradores**.
+
+- **Nome**: troque e toque em **Salvar nome**.
+- **Senha**: informe a senha atual e a nova (pelo menos 10 caracteres) e toque em **Alterar senha**. Os outros aparelhos saem da conta.
+- **Mensagens**: **Receber mensagens de alunos** liga ou desliga as conversas particulares com os alunos das suas turmas.
+- **Aparelhos**: esqueceu a conta aberta em outro computador? **Sair dos outros aparelhos** encerra as outras sessões.
 
 <!-- P4 (B1) escreve aqui: nome, senha e encerrar as outras sessões. -->
 
@@ -373,8 +500,33 @@ Reúne o que mantém o IClass funcionando neste computador:
 - **Rede**: o endereço para os alunos e a conexão segura.
 - **Backup**: as cópias de segurança, o destino externo (pendrive ou HD) e a restauração.
 
-<!-- P6 (A20, A21, A21c) escreve aqui: primeiro acesso, nome iclass.local e licença. -->
+Quem tem a permissão de gerenciar o sistema vê também:
+
+- **Configurações**: fuso horário e data, tempo da sessão, limite de envio de arquivos, presença automática e manutenção.
+- **Retenção de dados**: por quanto tempo o IClass guarda os registros técnicos (acessos, digitação da prova). Os prazos começam desligados; **Usar prazos recomendados** preenche os sugeridos e **Limpar agora** apaga o que passou do prazo.
+- **Lixeira**: os itens excluídos, para restaurar ou apagar de vez.
+- **Armazenamento**: o tamanho do banco, o espaço livre no disco e os trabalhos entregues pelos alunos. **Compactar banco** devolve ao disco o espaço de dados apagados (fora do horário de prova); **Trazer arquivos do destino externo** recupera os arquivos de entregas que sumiram deste computador.
+- **Manutenção**: **Reiniciar servidor** e **Limpar estado de prova** da turma escolhida. Na **Zona de risco**, **Resetar sala**. Use só quando precisar: cada uma pede confirmação.
+
+**Primeiro acesso.** No IClass instalado do zero, o navegador abre a página **Vamos configurar o IClass** no próprio computador: quem instala digita o nome, o e-mail e a senha, repete a senha em **Confirmar a senha**, marca **Li e aceito a licença de uso do IClass** e cria a conta do administrador (de outro aparelho, a página só diz onde abrir). Depois vem o assistente (veja **Primeiros passos**).
+
+**Nome na rede.** Em **Rede**, a parte **Nome na rede** mostra se os aparelhos podem digitar o nome fixo (`iclass.local`) em vez do IP: **Ativo**, **Em uso por outro computador** (aí o IClass usa `iclass-2` e avisa), **Em uso por outros computadores** (o nome e as variações até `iclass-9` estão ocupados: escolha outro nome), **Conferindo**, **Indisponível neste computador** (a porta UDP 5353 está ocupada ou bloqueada) ou **Desligado**. O administrador pode trocar o nome (por exemplo `sala3`, para cada sala ter o seu, só letras minúsculas sem acento, números e hífen) e desligar o anúncio em **Anunciar o nome na rede (mDNS)**; toque em **Salvar nome na rede**. Nem todo celular reconhece o nome: o QR code, com o IP, funciona sempre. Em **Rede** ficam também a conexão segura e em quais aparelhos o painel do professor abre (veja **Instalação e rede**).
+
+
+**Licença de uso.** Na instalação nova, quem cria a conta de administrador lê e aceita a licença de uso do IClass em nome da instituição (a caixa **Li e aceito a licença de uso do IClass** no primeiro acesso, ou no começo do assistente para quem entrou com a senha temporária). O aceite vale uma vez para a instalação e é de cada computador: se o IClass for levado para outro computador pela restauração do backup, o administrador aceita de novo ao entrar no painel (ou pelo botão **Aceitar a licença** em Sobre o IClass). O nome da instituição informado no assistente (ou, nesse caso, o nome que ela já tem) vira o **Licenciado para**. Se o assistente foi pulado sem o nome, o nome dado depois em **Identidade** (ou numa escola) vira o Licenciado para; se a licença foi aceita no primeiro acesso do computador novo antes de restaurar o backup do antigo, vale o nome que veio com o backup. Só o primeiro nome conta: renomear depois não troca a licença. Em **Sobre o IClass** aparecem o Licenciado para, quando e por quem a licença foi aceita e o link **Licenças**, que abre a licença e os avisos das bibliotecas de código aberto que o IClass usa (a mesma página `/licencas` abre sem login, em qualquer aparelho, e tem o botão para baixar o texto). O IClass que já estava em uso não pede o aceite.
 
 ## Auditoria {#auditoria}
 
+Só o administrador vê esta tela. Ela mostra quem fez o quê, quando e de onde: notas mudadas (com o antes, o depois e o motivo), presença, cadastros, contas, configurações, backups e provas.
+
+Use os filtros (**De**, **Até**, **Categoria**, **Quem fez**, **Aluno**, **Curso**, **Turma**, **Prova**, **Aplicação**) e a busca por campo, valor, motivo ou pessoa. **Carregar mais** traz os registros mais antigos, e **Exportar CSV** baixa o que está filtrado. Os registros não podem ser alterados pela tela; os prazos de limpeza ficam em **Sistema > Retenção de dados**.
+
 ## Privacidade (LGPD) {#privacidade}
+
+Só o administrador vê esta tela, com as partes da lei de proteção de dados (LGPD):
+
+- Aba **Documentos**: os **Termos de Uso** e a **Política de Privacidade**. O IClass traz um modelo de cada um, já com os dados da escola (os marcadores entre chaves duplas). Edite o rascunho, confira a **Prévia** e toque em **Publicar** (digite PUBLICAR). Até a primeira publicação, ninguém precisa aceitar nada; depois, cada aluno aceita a versão nova no próximo acesso. Cada versão publicada fica guardada, como registro do texto que os alunos aceitaram.
+- Aba **Controlador e encarregado**: o controlador (a escola) e o encarregado pelo tratamento de dados (quem responde aos alunos e responsáveis sobre dados pessoais). Aparece nos Termos e na Política.
+- O link **Abrir Cadastros encerrados** leva aos alunos desligados, para anonimizar ou apagar.
+
+O aluno baixa ou imprime uma cópia dos próprios dados em **Meus dados**, no portal dele.

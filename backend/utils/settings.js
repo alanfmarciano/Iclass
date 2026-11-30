@@ -13,7 +13,7 @@ const DEFAULTS = Object.freeze({
     attendance: { autoOnLogin: true, windowStart: '', windowEnd: '' },
     trash: { retentionDays: 0 },
     maintenance: { enabled: false, message: 'Sistema em manutenção. Tente novamente em instantes.' },
-    network: { adminAccess: 'rede-sem-https', studentsHttps: false },
+    network: { adminAccess: 'rede-sem-https', studentsHttps: false, hostname: 'iclass', mdns: true },
     backup: { destino: '', guardarExterno: 14 },
     retention: { proctoringDays: 0, loginLogsDays: 0, reviewedAt: null, reviewedBy: null },
     entregas: { maxMbPorArquivo: 20, maxMbPorEnvio: 50, discoLivreMinimoMb: 2048 },
@@ -26,7 +26,10 @@ const DEFAULTS = Object.freeze({
 // 'install' (fase 3, A1 / P6-S2, contrato C5): a identidade desta instalação, gravada
 // pela migração '2026-11-p6-instalacao'; nenhuma rota a troca e a restauração de um
 // backup a mantém (gancho 'protectedConfig').
-const PROTECTED_SETTINGS_SECTIONS = Object.freeze(['backup', 'network', 'retention', 'install']);
+// 'setup' (fase 3, A20 / P6-S6, contrato C5): a configuração inicial desta instalação
+// (utils/setupState.js: origem, administradorEm e, no A21, o assistente), gravada pelo
+// primeiro acesso, pela migração '2026-11-p6-setup-migrado' e pelas rotas do assistente.
+const PROTECTED_SETTINGS_SECTIONS = Object.freeze(['backup', 'network', 'retention', 'install', 'setup']);
 
 // Painel do professor em outros aparelhos (settings.network.adminAccess, SEG-03):
 // - 'rede-sem-https' (padrão; também quando o campo não existe, como no banco de antes
@@ -51,9 +54,25 @@ function storedSettings() {
     return s && typeof s === 'object' ? s : {};
 }
 
+// Nome na rede (settings.network.hostname e mdns, fase 3, A21c / P6-S8, D19): o nome que o
+// IClass anuncia por mDNS ('iclass' → iclass.local) e se anuncia. Banco de antes desta
+// versão (sem os campos) ou nome fora do formato (utils/mdnsResponder.js
+// HOSTNAME_PATTERN): 'iclass' e ligado. Só false desliga. Gravados só por POST
+// /api/admin/network-settings; a restauração de um backup mantém os de agora (o bloco
+// network inteiro fica, gancho 'networkSettings').
+function normalizeHostname(value) {
+    const { isValidHostname } = require('./mdnsResponder.js');
+    return isValidHostname(value) ? value : DEFAULTS.network.hostname;
+}
+
 function networkSettings(stored = storedSettings()) {
     const network = stored.network && typeof stored.network === 'object' ? stored.network : {};
-    return { adminAccess: normalizeAdminAccess(network.adminAccess), studentsHttps: network.studentsHttps === true };
+    return {
+        adminAccess: normalizeAdminAccess(network.adminAccess),
+        studentsHttps: network.studentsHttps === true,
+        hostname: normalizeHostname(network.hostname),
+        mdns: network.mdns !== false,
+    };
 }
 
 // Destino externo do backup (settings.backup, H4b, OPS-03): a pasta fora do computador

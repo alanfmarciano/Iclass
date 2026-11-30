@@ -33,8 +33,10 @@ test.after(() => {
 });
 
 // Ambiente da escola: sem as variáveis de pasta e sem o TEST_MODE (instalação de verdade).
+// A única diferença é ICLASS_MDNS=0: o servidor do pacote não anuncia iclass.local na rede
+// de quem roda os testes (mDNS, A21c).
 function schoolEnv(port) {
-    const env = { ...process.env, PORT: String(port) };
+    const env = { ...process.env, PORT: String(port), ICLASS_MDNS: '0' };
     ['ICLASS_DATA_DIR', 'ICLASS_CONTENT_DIR', 'ICLASS_ARCHIVE_DIR', 'TEST_MODE', 'NODE_TEST_CONTEXT', 'ICLASS_SUPERVISED',
         'ICLASS_ADMIN_SETUP_MODE', 'ICLASS_ADMIN_SETUP_TOKEN', 'ICLASS_RESTARTED', 'NODE_OPTIONS'].forEach(name => { delete env[name]; });
     return env;
@@ -114,6 +116,16 @@ test('[UC-RELEASE-003] o pacote descompactado sobe pelo supervisor com o própri
     assert.equal(brotli.status, 200);
     assert.equal(brotli.headers.get('content-encoding'), 'br');
     await brotli.arrayBuffer();
+
+    // Licenças (A21b / P6-S10: OPS-21, CRIT-12): o pacote serve a licença e os avisos de
+    // terceiros do THIRD_PARTY_NOTICES.txt que ele leva (sem scripts/ para gerar).
+    const licencas = await fetch(`${supervisor.base}/iclass-licencas.txt`);
+    assert.equal(licencas.status, 200);
+    assert.match(licencas.headers.get('content-type'), /^text\/plain/);
+    const licencasTexto = await licencas.text();
+    assert.match(licencasTexto, /LICENÇA DE USO DO IClass/);
+    assert.ok(licencasTexto.includes(fs.readFileSync(path.join(programDir, 'THIRD_PARTY_NOTICES.txt'), 'utf8').replace(/\r\n?/g, '\n').trim().split('\n')[0]), 'os avisos do pacote');
+    assert.doesNotMatch(licencasTexto, /npm run licencas/);
 
     // O banco funciona (sqlite3 do pacote): o administrador inicial entra com a senha
     // temporária, gravada na pasta de dados do iclass-pastas.json.

@@ -46,6 +46,12 @@ describe('TurmasPage · cursos', () => {
   })
   afterEach(cleanup)
 
+  it('[UC-AJUDA-002] o "?" ao lado de "Cursos e turmas" leva ao tema Turmas da Ajuda', async () => {
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'Ajuda sobre esta tela' })
+    expect(link).toHaveAttribute('href', '/ajuda#turmas')
+  })
+
   it('[UC-CURSO-001] "Novo curso" cria pelo painel (/api/admin/courses), sem mandar a estrutura', async () => {
     const user = userEvent.setup()
     renderPage()

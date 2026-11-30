@@ -17,6 +17,7 @@ const { recordLoginLog } = require('../utils/security.js');
 const { generateTemporaryPassword, passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const { adminPasswordChangeState, passwordChangeRuleActive, passwordChanged, requirePasswordChange } = require('../utils/passwordChange.js');
 const { body, bool, dict, either, list, shape, str } = require('../utils/inputSchema.js');
+const setupState = require('../utils/setupState.js');
 
 // Entrada do login e das contas (fase 2, H9b: ENG-03, ENG-04): tipo e tamanho
 // (utils/inputSchema.js), a partir do que LoginPage, AdminEditPage e PasswordChangeForm
@@ -655,6 +656,15 @@ function createAdminAccountsRouter() {
                 targetEmail: matchedAdmin.email,
                 details: { forced, endedSessions },
             });
+            // A admin@local trocou a senha temporária (caminho antigo, sem o primeiro
+            // acesso): o bootstrap-admin.txt sai do disco na mesma gravação (A20 / P6-S6,
+            // SEG-21; auditoria bootstrap_credential_removed, quando 'troca-de-senha').
+            // Na instalação nova, essa troca também cria o administrador de verdade:
+            // setup.administradorEm (o primeiro acesso deixa de valer).
+            if (setupState.isBootstrapAccount(matchedAdmin)) {
+                if (forced) setupState.markAdministratorCreated(db.memory);
+                db.removeBootstrapCredential(db.memory, { quando: 'troca-de-senha', req, actor: matchedAdmin });
+            }
             await db.save();
             res.json({ success: true, message: 'Senha atualizada com sucesso!', endedSessions });
         });
@@ -823,4 +833,4 @@ function createAdminAccountsRouter() {
     return router;
 }
 
-module.exports = { createAdminAccountsRouter };
+module.exports = { createAdminAccountsRouter, adminSessionPayload };

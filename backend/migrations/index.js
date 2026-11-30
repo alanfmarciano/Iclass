@@ -40,14 +40,16 @@
 // dado no formato antigo depois da migração (o Alan volta de versão, abre a pasta antiga).
 // Cada item: { id, nome, run(memory, ctx) => boolean }, idempotente; grava só se mudou. A
 // primeira é ensureStudentIds (P4-S3, C1); depois dela vêm a da identidade da instalação
-// (A1), a do token fora do histórico (A4) e a do dia não letivo (B3). As normalizações
-// antigas do init (contas, senhas, studentClass, provas resetadas) continuam onde estão
-// (D2 do P6).
+// (A1), a do token fora do histórico (A4), a do dia não letivo (B3) e a da configuração
+// inicial (A20). As normalizações antigas do init (contas, senhas, studentClass, provas
+// resetadas) continuam onde estão (D2 do P6).
 // A marca de dia não letivo na presença do login (B3 / P2-S5) também é daqui: a versão
 // anterior não conhece os dias não letivos e cria presença do login num feriado, e o
 // backup de antes deles volta a presença sem a marca enquanto os dias ficam (missing
 // 'keep'). Só marca o que um dia cadastrado cobre (sem dia cadastrado, não muda nada).
+const { isDeepStrictEqual } = require('util');
 const academicCalendar = require('../utils/academicCalendar.js');
+const setupState = require('../utils/setupState.js');
 const studentIdentity = require('../utils/studentIdentity.js');
 
 const MIGRATIONS = Object.freeze([
@@ -134,6 +136,23 @@ const MIGRATIONS = Object.freeze([
             return changed;
         },
     }),
+    // Banco que já estava em uso não passa pelo primeiro acesso nem pelo assistente (A20 /
+    // P6-S6: OPS-09, UXI-04; D16 do P6): com um curso, outra conta do painel ou a
+    // admin@local já com a senha trocada, settings.setup ganha origem 'migrada' e
+    // administradorEm e assistenteConcluidoEm valem o momento desta migração (o banco do
+    // Alan). Sem nada configurado (instalação nova), só origem 'instalacao-nova'. O que já
+    // estava gravado fica (setup com administradorEm não muda). A mesma conferência roda em
+    // todo boot (BOOT_NORMALIZATIONS, abaixo), porque a versão 281029f apaga a seção ao
+    // salvar Configurações.
+    Object.freeze({
+        id: '2026-11-p6-setup-migrado',
+        nome: 'Marca a configuração inicial como feita no banco que já estava em uso',
+        tipo: 'memoria',
+        run(memory, ctx) {
+            return setupState.markSetupOfExistingData(memory, ctx);
+        },
+        dependencias: setupState.MARK_SETUP_DEPENDENCIES,
+    }),
 ]);
 
 // Identidade da instalação em todo boot (A1 / P6-S2, rodada de ajuste): a versão 281029f
@@ -143,10 +162,13 @@ const MIGRATIONS = Object.freeze([
 // conferência fica aqui. A cópia em schemaMeta.instalacao ({ id, criadaEm }) é a
 // referência: a tabela schema_meta não existe para a 281029f, que nunca a lê nem grava, e
 // a restauração mantém a desta instalação (schemaMeta tem restore 'keep'). Regra:
-// - com a cópia: settings.install.id e criadaEm voltam a ser os dela (o resto da seção,
-//   como a licença do A21b, fica como está);
+// - com a cópia: settings.install.id e criadaEm voltam a ser os dela;
 // - sem a cópia (primeiro boot depois da migração): vale o que está em settings.install, e
 //   o que faltar ganha um código novo e a data de agora, como na migração;
+// - a licença (A21b / P6-S10: licenciadoPara e licenca, utils/license.js) segue a mesma
+//   regra, campo a campo: quando a cópia tem a chave (null = ainda não há), ela vale; a
+//   cópia de antes do A21b (só id e criadaEm) adota o que está na seção. Quem grava esses
+//   campos (primeiro acesso e assistente) atualiza a seção e a cópia juntas;
 // - no fim, a cópia fica igual a settings.install. Idempotente: grava só se mudou.
 function isPlainObjectValue(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -182,8 +204,24 @@ function ensureInstallIdentity(memory, ctx) {
             changed = true;
         }
     }
-    if (!copy || copy.id !== install.id || copy.criadaEm !== install.criadaEm || Object.keys(copy).length !== 2) {
-        meta.instalacao = { id: install.id, criadaEm: install.criadaEm };
+    const licenseFields = require('../utils/license.js').INSTALL_LICENSE_FIELDS;
+    const rawCopy = isPlainObjectValue(meta.instalacao) ? meta.instalacao : null;
+    licenseFields.forEach(key => {
+        if (!copy || !rawCopy || !Object.prototype.hasOwnProperty.call(rawCopy, key)) return;
+        const wanted = rawCopy[key];
+        if (wanted === null || wanted === undefined) {
+            if (Object.prototype.hasOwnProperty.call(install, key)) { delete install[key]; changed = true; }
+        } else if (!isDeepStrictEqual(install[key], wanted)) {
+            install[key] = structuredClone(wanted);
+            changed = true;
+        }
+    });
+    const nextCopy = { id: install.id, criadaEm: install.criadaEm };
+    licenseFields.forEach(key => {
+        nextCopy[key] = install[key] === undefined || install[key] === null ? null : structuredClone(install[key]);
+    });
+    if (!isDeepStrictEqual(rawCopy, nextCopy) || Object.keys(rawCopy || {}).length !== Object.keys(nextCopy).length) {
+        meta.instalacao = nextCopy;
         changed = true;
     }
     return changed;
@@ -248,6 +286,18 @@ const BOOT_NORMALIZATIONS = Object.freeze([
         nome: 'Confere a marca de dia não letivo na presença automática',
         run(memory) {
             return academicCalendar.syncNonSchoolDayMarks(memory).changedIds.length > 0;
+        },
+    }),
+    // Configuração inicial do banco em uso (A20 / P6-S6): a versão 281029f não conhece
+    // settings.setup e apaga a seção ao salvar Configurações; um backup restaurado pode
+    // chegar sem ela. A mesma regra da linha '2026-11-p6-setup-migrado': banco em uso sem
+    // administradorEm volta a ser 'migrada' (o assistente não aparece para quem já usa o
+    // IClass). Setup com administradorEm não muda. Idempotente: grava só se mudou.
+    Object.freeze({
+        id: '2026-11-p6-setup-migrado-sempre',
+        nome: 'Confere a marca da configuração inicial',
+        run(memory, ctx) {
+            return setupState.markSetupOfExistingData(memory, ctx);
         },
     }),
 ]);

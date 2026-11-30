@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Copy, ExternalLink, MonitorSmartphone, Save, Wifi, WifiOff } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../../components/ui/Card'
 import { Button } from '../../../components/ui/Button'
@@ -7,18 +7,22 @@ import { Modal } from '../../../components/ui/Modal'
 import { QrCode } from '../../../components/ui/QrCode'
 import { useCopyText } from '../../../components/ui/ManualCopyModal'
 import { useApi } from '../../../hooks/useApi'
+import { usePolling } from '../../../hooks/usePolling'
 import { NO_NETWORK_TEXT, ROOM_ADDRESS_PATH } from '../RoomAddress'
 import { api } from '../../../lib/api'
 import { useToast } from '../../../context/ToastProvider'
 import { ADMIN_ACCESS_MODES, ADMIN_ACCESS_OPTIONS, adminAccessLabel, CERTIFICATE_GUIDE_PATH, secureAdminLoginUrl } from '../../../lib/adminAccess'
 import { ConexaoSeguraSection } from './ConexaoSeguraSection'
+import { NomeNaRedeSection } from './NomeNaRedeSection'
 
 // Cartão Rede da tela Sistema (H6): endereço para os alunos, com o QR code (H6a, OPS-10),
 // os outros adaptadores desta máquina e, para quem gerencia o sistema, onde o painel do
 // professor abre (settings.network.adminAccess, SEG-03, H6b). Só o administrador troca a
 // regra; o professor vê qual vale. A opção da conexão segura ('rede') fica desligada
 // enquanto o https não funcionar neste IClass, e a seção "Conexão segura" (H6c, só para o
-// administrador) mostra o certificado e liga o https para os alunos.
+// administrador) mostra o certificado e liga o https para os alunos. "Nome na rede"
+// (A21c, mDNS): o estado do nome fixo (iclass.local) para todos; o administrador troca o
+// nome e liga ou desliga o anúncio.
 
 // GET /api/admin/network-info: { recommended, addresses: [{ name, address, kind, recommended,
 // url }] }. A versão anterior devolvia só [{ name, address }]: sem url, mostra o IP.
@@ -34,6 +38,19 @@ export function networkAdapters(net) {
     network: others.filter((item) => !item.kind || item.kind === 'rede'),
     hidden: others.filter((item) => item.kind === 'virtual' || item.kind === 'link-local'),
   }
+}
+
+// Nome na rede que ainda vai mudar sozinho: durante a sondagem (o POST espera até 1,5 s e
+// pode voltar 'sondando' quando vários nomes estão ocupados, como lab1 a lab1-4 numa escola
+// com vários laboratórios) a tela pergunta de novo a cada 1,5 s; 'indisponivel' (a porta
+// UDP 5353 presa) pergunta no ritmo do vigia do servidor (30 s), que liga o nome quando a
+// porta fica livre. Antes, a seção ficava em "Conferindo se ... está livre" até recarregar.
+export const NAME_PROBE_POLL_MS = 1500
+export const NAME_RETRY_POLL_MS = 30000
+export function namePollMs(state) {
+  if (state === 'sondando') return NAME_PROBE_POLL_MS
+  if (state === 'indisponivel') return NAME_RETRY_POLL_MS
+  return 0
 }
 
 const KIND_LABELS = { virtual: 'virtual', 'link-local': 'sem endereço da rede' }
@@ -78,6 +95,25 @@ export function RedeCard({ canManage = false, isAdmin = false }) {
   const plainElsewhere = elsewhere && settings.data?.secure !== true
   const secureLogin = secureAdminLoginUrl(settings.data?.httpsUrl)
   const changed = !!choice && choice !== current
+  const nameInfo = net?.hostname && typeof net.hostname === 'object' ? net.hostname : null
+  const nameState = (canManage && settings.data?.hostname?.estado) || nameInfo?.estado || null
+  const pollMs = namePollMs(nameState)
+  usePolling(async (requestOptions) => {
+    const results = await Promise.all([
+      netApi.refetch(true, requestOptions),
+      canManage ? settings.refetch(true, requestOptions) : true,
+    ])
+    return results.every(Boolean)
+  }, { intervalMs: pollMs, enabled: pollMs > 0, immediate: false })
+  // O nome saiu da sondagem (ou da porta presa): o endereço da sala busca de novo para o
+  // "ou digite" aparecer (ou sumir) com o nome que ficou.
+  const lastNameState = useRef(nameState)
+  useEffect(() => {
+    const before = lastNameState.current
+    lastNameState.current = nameState
+    if (before && before !== nameState && namePollMs(before) > 0) room.refetch(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nameState])
 
   async function save() {
     setBusy(true)
@@ -125,6 +161,9 @@ export function RedeCard({ canManage = false, isAdmin = false }) {
               <div className="min-w-0 space-y-1.5">
                 <p className="text-xs font-semibold uppercase text-muted">Para os alunos</p>
                 <p className="font-mono text-lg font-bold text-text break-all" data-testid="student-url">{studentUrl}</p>
+                {room.data?.nameUrl && room.data?.mdnsState === 'ativo' && (
+                  <p className="text-sm text-muted break-all" data-testid="student-name-url">ou digite <span className="font-mono text-text">{room.data.nameUrl}</span></p>
+                )}
                 {adapters.recommended.name && <p className="text-xs text-muted">Adaptador: {adapters.recommended.name}. Digite com o número da porta depois dos dois-pontos.</p>}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Button size="sm" variant="secondary" icon={Copy} onClick={() => copy(studentUrl, { success: 'Endereço copiado', label: 'Endereço da sala' })}>Copiar endereço</Button>
@@ -152,6 +191,13 @@ export function RedeCard({ canManage = false, isAdmin = false }) {
           )}
         </div>
 
+        <NomeNaRedeSection
+          name={nameInfo}
+          settings={canManage && isAdmin ? settings.data : null}
+          port={net?.port}
+          canEdit={canManage && isAdmin && !!settings.data?.hostname}
+          onSaved={reloadAfterSecureChange}
+        />
         {canManage && current && (
           <div className="border-t border-border pt-4 space-y-3" data-testid="admin-access-settings">
             <div>

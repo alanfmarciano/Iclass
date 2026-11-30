@@ -21,6 +21,8 @@ const { examFamilyIndex } = require('./utils/examFamily.js');
 const { ensureAttemptDraw, isPerStudentDraw } = require('./utils/examDraw.js');
 const { answerIdScope, studentAlternatives, submissionWithSeenLetters } = require('./utils/examAnswerIds.js');
 const { integrityDecision, isAwaitingCorrection } = require('./utils/submissionAttempts.js');
+const { reviewRequestsForStudent } = require('./utils/examReviewRequests.js');
+const { answerKeyText } = require('./utils/examScoring.js');
 const { recordBackupAudit, isBackupRestoreRequest } = require('./utils/backupAudit.js');
 const { installProfessorResponseRedaction } = require('./utils/studentPrivacy.js');
 const { logError } = require('./utils/errorLog.js');
@@ -1144,6 +1146,9 @@ function sanitizeEvaluationForStudent(evaluation) {
 
 // Sanitização de Submissão para Aluno
 // Campos da questão que vão para a revisão do aluno com o gabarito liberado (D12 do P3).
+// Tipos de questão com resposta digitada (fase 3, P3-S1).
+const TYPED_ANSWER_TYPES = new Set(['numeric', 'short_answer', 'essay']);
+
 function studentReviewQuestionFields(question) {
     const out = {};
     if (!question || typeof question !== 'object') return out;
@@ -1158,6 +1163,14 @@ function studentReviewQuestionFields(question) {
     }
     if (question.numeric && typeof question.numeric === 'object' && typeof question.numeric.unit === 'string' && question.numeric.unit) {
         out.unit = question.numeric.unit;
+    }
+    // O valor certo da numérica e as respostas aceitas da resposta curta, como texto
+    // ("3,5 (± 0,1) ms", "rede ou network"): com o gabarito liberado o aluno vê o que
+    // valia, como vê a letra certa nas de escolha (A18, ajuste 2; antes ficava "-"). A
+    // resposta esperada da dissertativa continua só do professor.
+    if (question.type === 'numeric' || question.type === 'short_answer') {
+        const key = answerKeyText(question, question.type);
+        if (key) out.answerKeyText = key;
     }
     return out;
 }
@@ -1180,8 +1193,13 @@ function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
     // scoreHistory (notas anteriores de cada recorreção) é do professor: revelava a
     // nota antes da publicação. correcao e integrity (rascunho e motivos do professor)
     // saem e voltam só com o que o aluno pode ver, mais abaixo.
-    const { examSnapshot, scoreHistory, correcao, integrity, ...submissionWithoutSnapshot } = submission || {};
+    const { examSnapshot, scoreHistory, correcao, integrity, pedidosRevisao, ...submissionWithoutSnapshot } = submission || {};
     const safeGrade = { ...submissionWithoutSnapshot, gradePublished };
+    // Pedidos de revisão da nota (P3-S5 / A19): os do aluno, com a resposta do professor,
+    // sem a conta de quem respondeu.
+    if (Array.isArray(pedidosRevisao) && pedidosRevisao.length) {
+        safeGrade.pedidosRevisao = reviewRequestsForStudent(submission);
+    }
     if (awaiting) safeGrade.aguardandoCorrecao = true;
     // A anulação é decisão sobre a nota: o aluno fica sabendo com a nota publicada.
     if (decision && submission.gradePublished === true) safeGrade.anulada = decision;
@@ -1225,8 +1243,9 @@ function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
         // a partir do examSnapshot para permitir a visualização completa da prova.
         // O snapshot em si não é devolvido; apenas os campos necessários e seguros.
         // Com o gabarito vêm também a explicação, o tipo, os pontos e os critérios da
-        // rubrica de cada questão (D12 do P3); a resposta esperada da dissertativa e as
-        // respostas aceitas continuam só do professor.
+        // rubrica de cada questão (D12 do P3), e o gabarito da numérica e da resposta curta
+        // como texto (answerKeyText); a resposta esperada da dissertativa continua só do
+        // professor.
         const snapshotQuestions = Array.isArray(examSnapshot?.questions) ? examSnapshot.questions : [];
         if (snapshotQuestions.length) {
             safeGrade.examQuestions = snapshotQuestions.map(question => ({
@@ -1274,11 +1293,21 @@ function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
         return safeGrade;
     }
 
+    // Sem gabarito, a unidade da numérica (o aluno já a via na prova) acompanha a resposta
+    // dele: "3,5 ms", e não só "3,5" (A18). O tipo vai só nas questões digitadas, para a
+    // tela mostrar a resposta escrita; as de letra continuam só com a letra.
+    const unitByNumber = new Map();
+    (Array.isArray(examSnapshot?.questions) ? examSnapshot.questions : []).forEach(question => {
+        const unit = question?.numeric && typeof question.numeric.unit === 'string' ? question.numeric.unit.trim() : '';
+        if (unit) unitByNumber.set(Number(question?.originalNumber ?? question?.number), unit);
+    });
     return {
         ...safeGrade,
         gradedAnswers: Array.isArray(submission.gradedAnswers)
             ? submission.gradedAnswers.map(ans => ({
                 questionNumber: ans.questionNumber,
+                ...(TYPED_ANSWER_TYPES.has(ans.type) ? { type: ans.type } : {}),
+                ...(ans.type === 'numeric' && unitByNumber.has(Number(ans.questionNumber)) ? { unit: unitByNumber.get(Number(ans.questionNumber)) } : {}),
                 studentChoice: ans.studentChoice || null,
                 // Tipos da fase 3 (P3-S1): a resposta do próprio aluno (várias corretas e
                 // digitada), sem gabarito nem pontos.
