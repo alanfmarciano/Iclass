@@ -218,7 +218,7 @@ const { assertClassOpen, classOfSubmission, classesOfSubmissions, dayStatus, wee
 const enrollmentHistory = require('../utils/enrollmentHistory.js');
 // Datas da matrícula (B10 / P2-S9): o que muda as turmas do aluno passa por aqui, para a
 // matrícula nova ganhar 'desde' e a que saiu ir para o histórico (utils/enrollmentHistory.js).
-const CLOSED_CLASS_ENROLL_REFUSAL = 'Esta turma foi encerrada e não recebe matrícula nova. Para matricular, reabra a turma em Turmas.';
+const CLOSED_CLASS_ENROLL_REFUSAL = require('../utils/academicCalendar.js').CLASS_CLOSED_ENROLL_MESSAGE;
 const CLOSED_CLASS_SETTINGS_REFUSAL = 'Esta turma foi encerrada: a grade da semana, a tolerância, o limiar de risco e o período letivo ficam como estavam. Para mudar, reabra a turma em Turmas.';
 const CLOSED_CLASS_DELETE_REFUSAL = 'Esta turma foi encerrada e não pode ser excluída. Para excluir, reabra a turma em Turmas (com o motivo).';
 function enrollmentChange(student, nextEntries) {

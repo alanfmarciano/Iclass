@@ -61,6 +61,8 @@ const {
 const { outOfScopeMessage } = require('../utils/adminRoles.js');
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const academicCalendar = require('../utils/academicCalendar.js');
+const enrollmentHistory = require('../utils/enrollmentHistory.js');
+const settingsUtil = require('../utils/settings.js');
 const { recordAudit, withdrawUnsavedAuditEntries } = require('../utils/audit.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
 const { body, oneOf, str } = require('../utils/inputSchema.js');
@@ -95,12 +97,18 @@ const SCHEMA = body({
 const FILE_MISSING = 'Envie a planilha dos alunos (CSV ou XLSX).';
 // Confirmação diferente do que a tela mostrou (escolhas ou o que cada linha faria): D9.
 const PLAN_CHANGED_ERROR = 'As colunas, as opções, a turma ou o cadastro mudaram desde a conferência. Confira a planilha de novo antes de importar.';
-// Mesma frase do bulk-enroll da trilha B (CLOSED_CLASS_ENROLL_REFUSAL em admin.js).
-const CLOSED_CLASS_ENROLL_REFUSAL = 'Esta turma foi encerrada e não recebe matrícula nova. Para matricular, reabra a turma em Turmas.';
+// A frase do bulk-enroll (B10): a mesma constante de academicCalendar.js.
+const CLOSED_CLASS_ENROLL_REFUSAL = academicCalendar.CLASS_CLOSED_ENROLL_MESSAGE;
 
 // Turma encerrada? Pela propriedade do módulo (o B10 liga o efeito em academicCalendar).
 function classIsClosed(cls) {
     return !!(cls && academicCalendar.isClassClosed(cls));
+}
+
+// Matrícula nova pela importação: a mesma função de todos os caminhos que mudam turmas
+// (utils/enrollmentHistory.js, B10 / P2-S9), com a data de hoje no fuso da escola.
+function enrollmentChange(student, nextEntries) {
+    return enrollmentHistory.applyClassMembershipChange(db.memory, student, nextEntries, { today: settingsUtil.today(), isClosed: classIsClosed });
 }
 
 // O que a simulação mostrou, num hash: o arquivo, o destino, o mapeamento (com todas as
@@ -435,7 +443,9 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
                         return;
                     }
                     const fields = row.campos;
-                    const entry = { name: cls.name, courseId: cls.courseId, period: cls.period || '' };
+                    // Matrícula com 'desde' (histórico de matrícula, B10 / P2-S9), como o
+                    // cadastro pela ficha (student/create).
+                    const entry = enrollmentChange(null, [{ name: cls.name, courseId: cls.courseId, period: cls.period || '' }]).classes[0];
                     const student = {
                         name: fields.name,
                         nomeSocial: fields.nomeSocial || '',
@@ -497,13 +507,18 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
                     const nextClasses = [...normalizeClassEntriesForStorage(current), { name: cls.name, courseId: cls.courseId, period: cls.period || '' }];
                     const changes = diffStudentForAudit(before, { classes: nextClasses });
                     const primaryName = classEntryName(before.studentClass) || classEntryName(nextClasses[0]);
+                    // Histórico de matrícula (B10 / P2-S9), como o bulk-enroll: a matrícula
+                    // nova ganha 'desde' e o histórico do cadastro segue junto. O desfazer
+                    // da falha de gravação devolve o cadastro de antes inteiro (undo.replaced).
+                    const membership = enrollmentChange(before, nextClasses);
                     const next = {
                         ...before,
-                        classes: nextClasses,
+                        classes: membership.classes,
                         studentClass: primaryName,
                         period: before.period || (primaryName === cls.name ? cls.period || '' : ''),
                         updatedAt: now,
                     };
+                    if (membership.historicoMatriculas !== undefined) next.historicoMatriculas = membership.historicoMatriculas;
                     students[index] = next;
                     undo.replaced.push({ before, next });
                     if (changes.length) {

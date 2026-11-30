@@ -72,6 +72,8 @@ const CLASS_CLOSED_MESSAGE = 'Esta turma foi encerrada. Para mudar notas ou pres
 // Prova (preparar, agendar, abrir, retomar, pausar e tempo a mais) e a tentativa do aluno.
 const CLASS_CLOSED_EXAM_MESSAGE = 'Esta turma foi encerrada: não aplica mais prova. Para aplicar, reabra a turma em Turmas.';
 const CLASS_CLOSED_ATTEMPT_MESSAGE = 'Esta turma foi encerrada: a prova não aceita mais tentativas.';
+// Matrícula nova (ficha, cadastro, matrícula em lote, aprovação e importação de alunos).
+const CLASS_CLOSED_ENROLL_MESSAGE = 'Esta turma foi encerrada e não recebe matrícula nova. Para matricular, reabra a turma em Turmas.';
 
 class ClassClosedError extends Error {
     constructor(cls, message = CLASS_CLOSED_MESSAGE) {
@@ -717,6 +719,7 @@ module.exports = {
     CLASS_CLOSED_MESSAGE,
     CLASS_CLOSED_EXAM_MESSAGE,
     CLASS_CLOSED_ATTEMPT_MESSAGE,
+    CLASS_CLOSED_ENROLL_MESSAGE,
     ClassClosedError,
     classClosedBody,
     CLOSURE_SITUACOES,

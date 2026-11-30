@@ -144,7 +144,8 @@ test('[UC-IMPORT-001] simular 40 linhas válidas pelos sinônimos do cabeçalho 
     assert.equal(third.mustChangePassword, true);
     assert.equal(third.passwordChangeReason, 'created');
     assert.match(third.id, /^alu_[0-9a-f]{16}$/);
-    assert.deepEqual(third.classes, [{ name: '1A', courseId: COURSE, period: 'Manhã' }]);
+    // A matrícula nova ganha a data de hoje (histórico de matrícula, B10; junção J3).
+    assert.deepEqual(third.classes, [{ name: '1A', courseId: COURSE, period: 'Manhã', desde: require('../../backend/utils/settings.js').today() }]);
     assert.equal(third.createdVia, 'importacao');
     assert.equal(third.importSha256, sha(buffer));
     const slip = done.body.criados.find(item => item.login === 'aluno03@import.local');
@@ -652,4 +653,99 @@ test('[UC-IMPORT-002] D10: matrícula com nome de uma palavra só não matricula
     const done = await confirm('admin', csv([['Nome', 'E-mail', 'Matrícula'], ['Bruna Antiga', 'bruna@import.local', 'M-999']]));
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assert.equal(findStudent('bruna@import.local').matricula, 'M-500', 'a matrícula do cadastro não muda');
+});
+
+// Junção J3 (C20 x B10): a turma de cada linha entra na conferência (D9), a matrícula pela
+// importação passa pelo histórico de matrícula e a turma encerrada é a de verdade
+// (classes[].encerramento do B10), com a frase de academicCalendar.CLASS_CLOSED_ENROLL_MESSAGE.
+test('[UC-IMPORT-002] D9: coluna Turma que passa a apontar para outra turma entre os dois passos pede conferência nova e não grava', async () => {
+    // Casamento aproximado ('1b' acha a 1B) que vira exato quando alguém cria a turma '1b'.
+    const loose = csv([['Nome', 'E-mail', 'Turma'], ['Lia Nova', 'lia@import.local', '1b'], ['Dora', 'dora@import.local', '1b']]);
+    const sim = await simulate('admin', loose);
+    assert.deepEqual(sim.body.linhas.map(row => [row.acao, row.turma]), [['criar', '1B'], ['matricular', '1B']]);
+    db.memory.classes.push({ name: '1b', courseId: COURSE, period: 'Noite' });
+    const res = await postImport('admin', loose, { modo: 'confirmar', courseId: COURSE, studentClass: '1A', sha256: sim.body.sha256, conferencia: sim.body.conferencia });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.code, 'import_changed');
+    assert.equal(findStudent('lia@import.local'), undefined);
+    assert.deepEqual(findStudent('dora@import.local').classes.map(entry => entry.name), ['1A']);
+    assert.equal(audits('student_imported').length, 0);
+
+    // Turma apagada e criada de novo com o mesmo nome e outro turno: outra turma.
+    seed();
+    const exact = csv([['Nome', 'E-mail', 'Turma'], ['Mel Turno', 'mel@import.local', '1B']]);
+    const sim2 = await simulate('admin', exact);
+    assert.deepEqual(sim2.body.linhas.map(row => row.acao), ['criar']);
+    db.memory.classes = db.memory.classes.filter(cls => cls.name !== '1B').concat([{ name: '1B', courseId: COURSE, period: 'Noite' }]);
+    const res2 = await postImport('admin', exact, { modo: 'confirmar', courseId: COURSE, studentClass: '1A', sha256: sim2.body.sha256, conferencia: sim2.body.conferencia });
+    assert.equal(res2.status, 409, JSON.stringify(res2.body));
+    assert.equal(res2.body.code, 'import_changed');
+    assert.equal(findStudent('mel@import.local'), undefined);
+    // A turma de cada linha não vai para a tela.
+    assert.equal(sim2.body.linhas[0].classe, undefined);
+});
+
+test('[UC-IMPORT-002] matrícula pela importação ganha a data de hoje (desde) e o histórico de matrícula do cadastro segue junto', async () => {
+    const today = require('../../backend/utils/settings.js').today();
+    const bruna = findStudent('bruna@import.local');
+    bruna.classes = [{ name: '1B', courseId: COURSE, period: 'Tarde', desde: '2026-02-01' }];
+    const oldHistory = [{ schemaVersion: 1, courseId: COURSE, name: '9Z', desde: '2025-02-01', ate: '2025-12-10', motivo: 'concluido' }];
+    bruna.historicoMatriculas = oldHistory;
+    const buffer = csv([['Nome', 'E-mail'], ['Nina Nova', 'nina@import.local'], ['Bruna', 'bruna@import.local']]);
+    const done = await confirm('admin', buffer);
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    const nina = findStudent('nina@import.local');
+    assert.deepEqual(nina.classes, [{ name: '1A', courseId: COURSE, period: 'Manhã', desde: today }]);
+    const after = findStudent('bruna@import.local');
+    assert.deepEqual(after.classes, [
+        { name: '1B', courseId: COURSE, period: 'Tarde', desde: '2026-02-01' },
+        { name: '1A', courseId: COURSE, period: 'Manhã', desde: today },
+    ]);
+    assert.deepEqual(after.historicoMatriculas, oldHistory, 'matricular não tira ninguém da turma: o histórico fica como estava');
+});
+
+test('[UC-IMPORT-002] falha da gravação desfaz também o desde e o histórico de matrícula', async () => {
+    const bruna = findStudent('bruna@import.local');
+    bruna.classes = [{ name: '1B', courseId: COURSE, period: 'Tarde', desde: '2026-02-01' }];
+    bruna.historicoMatriculas = [{ schemaVersion: 1, courseId: COURSE, name: '9Z', desde: '2025-02-01', ate: '2025-12-10', motivo: 'concluido' }];
+    const before = JSON.stringify(db.memory.students);
+    const buffer = csv([['Nome', 'E-mail'], ['Otto', 'otto@import.local'], ['Bruna', 'bruna@import.local']]);
+    const originalSave = db.save;
+    db.save = function failingSave(options) {
+        if (options && Array.isArray(options.only) && options.only.includes('students')) {
+            const error = new Error('Não foi possível gravar os dados agora.');
+            error.code = 'ICLASS_DB_WRITE';
+            return Promise.reject(error);
+        }
+        return originalSave.call(this, options);
+    };
+    let res;
+    try {
+        res = await confirm('admin', buffer);
+    } finally {
+        db.save = originalSave;
+    }
+    assert.equal(res.status, 503, JSON.stringify(res.body));
+    assert.equal(JSON.stringify(db.memory.students), before);
+});
+
+test('[UC-IMPORT-002] turma encerrada de verdade (encerramento do B10): linha com erro e 409 class_closed com a frase de academicCalendar', async () => {
+    const academicCalendar = require('../../backend/utils/academicCalendar.js');
+    const turma1B = db.memory.classes.find(cls => cls.name === '1B');
+    turma1B.encerramento = { schemaVersion: 1, situacao: 'encerrada', em: '2026-11-20T12:00:00.000Z', por: 'admin@import.local', criterios: {} };
+    const buffer = csv([['Nome', 'E-mail', 'Turma'], ['Pia', 'pia@import.local', ''], ['Rui', 'rui@import.local', '1B']]);
+    const sim = await simulate('admin', buffer);
+    assert.deepEqual(sim.body.linhas.map(row => row.acao), ['criar', 'erro']);
+    assert.ok(sim.body.linhas[1].mensagens[0].includes('encerrada e não recebe matrícula nova'), sim.body.linhas[1].mensagens[0]);
+    const closed = csv([['Nome', 'E-mail'], ['Sol', 'sol@import.local']]);
+    const refused = await confirm('admin', closed, { studentClass: '1B' });
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, 'class_closed');
+    assert.equal(refused.body.error, academicCalendar.CLASS_CLOSED_ENROLL_MESSAGE);
+    assert.equal(findStudent('sol@import.local'), undefined);
+    // Reaberta: a importação volta a matricular.
+    turma1B.encerramento = { ...turma1B.encerramento, situacao: 'reaberta' };
+    const done = await confirm('admin', closed, { studentClass: '1B' });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(findStudent('sol@import.local').classes[0].name, '1B');
 });

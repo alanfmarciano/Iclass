@@ -323,6 +323,9 @@ function analyzeImport(options) {
             if (!cls) { row.mensagens.push('Falta a turma: preencha a coluna Turma ou escolha a turma de destino.'); continue; }
         }
         row.turma = cls.name;
+        // A turma resolvida (curso, nome e turno) vai para o plano da conferência (D9), nunca
+        // para a tela (publicRow não a leva).
+        row.classe = { courseId: String(cls.courseId || ''), name: String(cls.name || ''), period: String(cls.period || '') };
         if (!canAccessClass(cls)) { row.mensagens.push(`A turma ${cls.name} não está atribuída a esta conta.`); continue; }
         if (isClassClosed(cls)) { row.mensagens.push(`A turma ${cls.name} ${CLOSED_CLASS_REFUSAL}`); continue; }
 
@@ -424,19 +427,26 @@ function analyzeImport(options) {
     return { linhas: result, resumo };
 }
 
-// O que a importação gravaria, linha a linha: 'n:criar' ou 'n:matricular:<ref>' (ref: um
-// resumo do id do cadastro achado, para a troca de aluno também contar). Entra na
-// conferência (D9): a confirmação só grava quando o plano de agora é o mesmo que a tela
+// O que a importação gravaria, linha a linha: 'n:criar:<turma>' ou
+// 'n:matricular:<ref>:<turma>' (ref: um resumo do id do cadastro achado, para a troca de
+// aluno também contar; turma: o curso, o nome e o turno da turma resolvida da linha). Entra
+// na conferência (D9): a confirmação só grava quando o plano de agora é o mesmo que a tela
 // mostrou. Linha que era erro ou ignorada e passou a criar ou matricular (turma reaberta,
-// cadastro alterado entre os dois passos) faz a confirmação pedir uma conferência nova.
+// cadastro alterado entre os dois passos), ou cuja coluna Turma passou a apontar para outra
+// turma (casamento aproximado que virou exato, turma apagada e criada de novo com outro
+// turno), faz a confirmação pedir uma conferência nova (junção J3).
+function classRefOf(row) {
+    const cls = row && row.classe ? row.classe : { courseId: '', name: String((row && row.turma) || ''), period: '' };
+    return JSON.stringify([cls.courseId, cls.name, cls.period]);
+}
 function writePlan(linhas) {
     return (Array.isArray(linhas) ? linhas : [])
         .filter(row => row && (row.acao === 'criar' || row.acao === 'matricular'))
         .map(row => {
-            if (row.acao === 'criar') return `${row.n}:criar`;
+            if (row.acao === 'criar') return `${row.n}:criar:${classRefOf(row)}`;
             const key = String((row.aluno && (row.aluno.id || normalizeEmail(row.aluno.email))) || '');
             const ref = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 16);
-            return `${row.n}:matricular:${ref}`;
+            return `${row.n}:matricular:${ref}:${classRefOf(row)}`;
         });
 }
 

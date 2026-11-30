@@ -255,7 +255,7 @@ Campos novos em `students`, opcionais e só de registro (nenhuma migração; cad
 
 - **`createdVia: 'importacao'`**: o aluno nasceu pela importação de planilha (`POST /api/admin/students/import`).
 - **`importSha256`**: o sha256 do arquivo importado (o mesmo da entrada `student_imported` da auditoria), para achar quem veio de qual planilha.
-- O resto é o cadastro de sempre: `id` estável, `status: 'Ativo'`, `classes [{ name, courseId, period }]` e `studentClass`, `mustChangePassword` com o motivo `created`, `semEmail` e o endereço interno para quem não tem e-mail. A senha temporária não fica em lugar nenhum (só o hash).
+- O resto é o cadastro de sempre: `id` estável, `status: 'Ativo'`, `classes [{ name, courseId, period, desde }]` (a matrícula pela importação ganha `desde` como as outras, pelo histórico de matrícula do B10; junção J3) e `studentClass`, `mustChangePassword` com o motivo `created`, `semEmail` e o endereço interno para quem não tem e-mail. A senha temporária não fica em lugar nenhum (só o hash).
 - Abrir o banco numa versão anterior ignora os dois campos.
 
 ## Grupos em avisos, liberação, chamada e provas (fase 3, C19 / P5-S5)
