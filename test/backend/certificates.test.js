@@ -384,6 +384,32 @@ test('[UC-CERT-002] lote: a simulação já recusa data e carga horária erradas
     assert.equal(db.memory.certificates[0].cargaHoraria, 800);
 });
 
+test('[UC-CERT-005] variável do modelo sem valor (escola sem cidade) não para a emissão, mas avisa na lista, na emissão e no lote', async () => {
+    // Antes: o texto impresso saía "... em , 20/11/2026." sem ninguém saber.
+    db.memory.schools[0].info = { ...db.memory.schools[0].info, cityState: '' };
+    db.memory.schools[0].branding = { certText: 'Certificamos que {nome} concluiu {curso} em {cidade}, {dataConclusao}.' };
+    const list = await as('admin', request(app).get(`/api/admin/certificates?courseId=${COURSE}&studentClass=1DES`));
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.equal(list.body.padroes.modelo.avisos.length, 1);
+    assert.match(list.body.padroes.modelo.avisos[0], /\{cidade\}.*cidade cadastrada/);
+    const simulate = await as('admin', request(app).post('/api/admin/certificates/issue-batch')).send({ courseId: COURSE, studentClass: '1DES', alunos: 'elegiveis', modo: 'simular' });
+    assert.equal(simulate.status, 200, JSON.stringify(simulate.body));
+    assert.deepEqual(simulate.body.avisos, list.body.padroes.modelo.avisos);
+    const issued = await issue('admin', { email: ANA, dataConclusao: '2026-11-20' });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    assert.deepEqual(issued.body.avisos, list.body.padroes.modelo.avisos);
+    // Com a cidade cadastrada, nenhum aviso.
+    db.memory.schools[0].info.cityState = 'Recife/PE';
+    const again = await as('admin', request(app).get(`/api/admin/certificates?courseId=${COURSE}&studentClass=1DES`));
+    assert.deepEqual(again.body.padroes.modelo.avisos, []);
+    const carla = await issue('admin', { email: CARLA, ignorarRequisitos: true, justificativa: 'Abono' });
+    assert.equal(carla.status, 201, JSON.stringify(carla.body));
+    assert.deepEqual(carla.body.avisos, []);
+    assert.match(db.memory.certificates[1].textoImpresso, /em Recife\/PE, /);
+    // Variável que não está no texto não avisa, mesmo sem o dado.
+    assert.deepEqual(certificates.templateWarnings('Certificamos que {nome} concluiu {curso}.', { cidade: '' }), []);
+});
+
 test('[UC-CERT-002] lista da turma, escopo da Secretaria e professor fora', async () => {
     await issue('admin', { email: ANA });
     const list = await as('sec', request(app).get(`/api/admin/certificates?courseId=${COURSE}&studentClass=1DES`));
@@ -510,6 +536,62 @@ test('[UC-CERT-004] anonimizar troca o nome impresso pelo pseudônimo; apagar de
     const doc = await as('admin', request(app).get(`/api/admin/certificates/${carlaCert.id}/document`));
     assert.equal(doc.status, 409);
     assert.equal(doc.body.code, 'holder_removed');
+});
+
+test('[UC-CERT-004] apagar de vez: a justificativa e o motivo do cancelamento saem inteiros do certificado e da auditoria', async () => {
+    // A troca só do nome (scrubReason) deixava o primeiro nome, o sobrenome e o que a
+    // equipe escreveu sobre o aluno (aqui, saúde) no registro que fica para sempre.
+    const first = await issue('admin', { email: CARLA, ignorarRequisitos: true, justificativa: 'Carla trouxe atestado médico (depressão); Dias teve aval. Contato carla@cert.local' });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const revoked = await as('admin', request(app).post('/api/admin/certificates/revoke')).send({ id: first.body.certificado.id, reason: 'Erro: Carla não concluiu' });
+    assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+    const second = await issue('admin', { email: CARLA, ignorarRequisitos: true, justificativa: 'Atestado da Carla aceito' });
+    assert.equal(second.status, 201, JSON.stringify(second.body));
+    // Outro aluno: o certificado e a auditoria dele não mudam.
+    const bruno = await issue('admin', { email: BRUNO, ignorarRequisitos: true, justificativa: 'Conselho aprovou o Bruno' });
+    assert.equal(bruno.status, 201, JSON.stringify(bruno.body));
+    const brunoBefore = structuredClone(db.memory.certificates.find(item => item.id === bruno.body.certificado.id));
+    const brunoAuditBefore = structuredClone(audits('certificate_issued').find(entry => entry.details.certificateId === bruno.body.certificado.id));
+
+    const purged = await as('admin', request(app).post('/api/admin/students/purge')).send({ email: CARLA, confirm: 'APAGAR', reason: 'Fim do prazo' });
+    assert.equal(purged.status, 200, JSON.stringify(purged.body));
+    assert.deepEqual(purged.body.kept, { certificates: 2 });
+
+    const carlaIds = [first.body.certificado.id, second.body.certificado.id];
+    const kept = db.memory.certificates.filter(item => carlaIds.includes(item.id));
+    assert.equal(kept.length, 2, 'os dois certificados ficam');
+    kept.forEach(cert => {
+        assert.equal(cert.elegibilidade.justificativa, certificates.PURGED_TEXT);
+        // Os motivos calculados pelo sistema (frequência) ficam.
+        assert.deepEqual(cert.elegibilidade.motivos, ['Frequência de 25%, abaixo da mínima de 75%.']);
+        assert.ok(!/carla|dias|atestado|depress/i.test(JSON.stringify(cert)), JSON.stringify(cert));
+    });
+    const revokedCert = kept.find(item => item.id === first.body.certificado.id);
+    assert.equal(revokedCert.status, 'Cancelado');
+    assert.equal(revokedCert.revokeReason, certificates.PURGED_TEXT);
+    assert.equal(kept.find(item => item.id === second.body.certificado.id).revokeReason, undefined);
+
+    // Auditoria: certificate_issued e certificate_revoked dos dois certificados sem o texto livre.
+    const issuedEntries = audits('certificate_issued').filter(entry => carlaIds.includes(entry.details.certificateId));
+    assert.equal(issuedEntries.length, 2);
+    issuedEntries.forEach(entry => assert.equal(entry.details.elegibilidade.justificativa, certificates.PURGED_TEXT));
+    const [revokedEntry] = audits('certificate_revoked').filter(entry => entry.details.certificateId === first.body.certificado.id);
+    assert.equal(revokedEntry.reason, certificates.PURGED_TEXT);
+    assert.deepEqual([revokedEntry.before, revokedEntry.after], [{ status: 'Emitido' }, { status: 'Cancelado' }]);
+    assert.ok(!/carla|atestado|depress/i.test(JSON.stringify(db.memory.auditLogs)), JSON.stringify(db.memory.auditLogs));
+
+    // O do Bruno fica como estava.
+    assert.deepEqual(db.memory.certificates.find(item => item.id === bruno.body.certificado.id), brunoBefore);
+    assert.deepEqual(audits('certificate_issued').find(entry => entry.details.certificateId === bruno.body.certificado.id), brunoAuditBefore);
+
+    // A lista da turma mostra o texto fixo como motivo do cancelamento, e o código continua conferível.
+    const list = await as('admin', request(app).get('/api/admin/certificates').query({ courseId: COURSE, studentClass: '1DES' }));
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.ok(!/carla|atestado|depress/i.test(JSON.stringify(list.body)));
+    const check = await validate(revokedCert.code);
+    assert.equal(check.status, 200);
+    assert.equal(check.body.situacao, 'Cancelado');
+    assert.equal(check.body.nome, null);
 });
 
 test('[UC-CERT-004] o boot (ensureStudentIds) não reescreve o certificado antigo e religa só o novo', () => {

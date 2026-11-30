@@ -87,6 +87,11 @@ const DEFAULT_ORIENTATION = 'paisagem';
 const TEMPLATE_VARIABLES = Object.freeze(['nome', 'curso', 'cargaHoraria', 'dataInicio', 'dataConclusao', 'turma', 'escola', 'cidade']);
 const VALIDATION_HINT = 'Confira na rede da escola ou com a secretaria.';
 const PURGED_NAME = 'Cadastro apagado';
+// Texto livre da equipe sobre o aluno (justificativa do "emitir mesmo assim" e motivo do
+// cancelamento) no apagar de vez: sai inteiro, no certificado e nas entradas dele na
+// auditoria. A troca só do nome (scrubReason) deixava o primeiro nome, o sobrenome e o que
+// foi escrito sobre o aluno (ex.: saúde) no registro que fica para sempre (D12).
+const PURGED_TEXT = 'Removido com o cadastro.';
 const STUDENT_REVOKED_TEXT = 'Cancelado pela escola.';
 const OLD_ROUTE_REASON = 'Motivo não informado (tela antiga)';
 
@@ -309,6 +314,22 @@ function renderCertificateText(texto, values) {
     return out.replace(/[ \t]{2,}/g, ' ').trim().slice(0, LIMITS.textoMax);
 }
 
+// Variável do modelo que sai em branco porque falta o dado (a escola sem cidade, por
+// exemplo): a emissão não para (o dado é da escola, não do pedido), mas avisa, para o
+// texto impresso não sair "em , 30/11/2026" sem ninguém saber. {cargaHoraria} e
+// {dataInicio} sem valor recusam a emissão (buildSnapshot); nome, curso e conclusão
+// sempre têm valor.
+const EMPTY_VARIABLE_HINTS = Object.freeze({
+    turma: 'a turma não tem nome',
+    escola: 'a escola não tem o nome cadastrado',
+    cidade: 'a escola não tem a cidade cadastrada (Cidade/UF, em Escolas)',
+});
+function templateWarnings(texto, values) {
+    return templateVariablesUsed(texto)
+        .filter(name => EMPTY_VARIABLE_HINTS[name] && !text(values && values[name]))
+        .map(name => `O texto do certificado usa {${name}}, mas ${EMPTY_VARIABLE_HINTS[name]}: esse trecho sai em branco. Preencha o dado ou tire a variável do texto na Identidade visual.`);
+}
+
 // ------------------------------------------------------------ aluno e matrícula
 function printedName(student) {
     return text(student && student.nomeSocial) || text(student && student.name);
@@ -491,6 +512,7 @@ function buildSnapshot(memory, { student, course, cls, dataInicio, dataConclusao
     }
     return {
         ok: true,
+        avisos: templateWarnings(texto, values),
         snapshot: {
             nomeImpresso: values.nome,
             courseName: values.curso,
@@ -593,7 +615,7 @@ function issueCertificate(memory, { student, course, cls, input = {}, actor, lot
     };
     if (!Array.isArray(memory.certificates)) memory.certificates = [];
     memory.certificates.push(certificate);
-    return { ok: true, certificate, eligibility };
+    return { ok: true, certificate, eligibility, avisos: built.avisos };
 }
 
 // Cancela (com motivo; a rota antiga manda OLD_ROUTE_REASON). Devolve { ok, certificate,
@@ -834,7 +856,13 @@ function issueDefaults(memory, { course, cls, hoje = null }) {
         dataInicio: (term && validDate(term.inicio)) || validDate(cls && cls.desde) || null,
         cargaHoraria,
         turmaEncerrada: academicCalendar.isClassClosed(cls),
-        modelo: { titulo: template.titulo, texto, orientacao: template.orientacao, variaveis: templateVariablesUsed(texto) },
+        modelo: {
+            titulo: template.titulo,
+            texto,
+            orientacao: template.orientacao,
+            variaveis: templateVariablesUsed(texto),
+            avisos: templateWarnings(texto, { turma: text(cls && cls.name), escola: template.escola, cidade: template.cidade }),
+        },
     };
 }
 
@@ -858,6 +886,35 @@ function scrubTargets(cert, aluno) {
         emails: (aluno && aluno.emails) || [],
         matriculas: [student.matricula],
     };
+}
+
+// Elegibilidade sem a justificativa escrita pela equipe (apagar de vez).
+function withoutFreeText(elegibilidade) {
+    if (!isPlainObject(elegibilidade) || !text(elegibilidade.justificativa)) return elegibilidade;
+    return { ...elegibilidade, justificativa: PURGED_TEXT };
+}
+
+// Entradas da auditoria dos certificados do aluno apagado: a justificativa (detalhes de
+// certificate_issued) e o motivo (certificate_revoked) viram PURGED_TEXT. O resto da
+// entrada (código, turma, lote, motivos calculados, situação) fica.
+const CERTIFICATE_AUDIT_ACTIONS = Object.freeze(['certificate_issued', 'certificate_revoked']);
+function purgeCertificateAuditTexts(memory, certificateIds) {
+    if (!certificateIds.size || !Array.isArray(memory.auditLogs)) return 0;
+    let changed = 0;
+    memory.auditLogs.forEach((entry, index) => {
+        if (!entry || !CERTIFICATE_AUDIT_ACTIONS.includes(entry.action)) return;
+        const details = isPlainObject(entry.details) ? entry.details : null;
+        if (!details || !certificateIds.has(details.certificateId)) return;
+        const next = { ...entry };
+        if (text(entry.reason)) next.reason = PURGED_TEXT;
+        if (isPlainObject(details.elegibilidade) && text(details.elegibilidade.justificativa)) {
+            next.details = { ...details, elegibilidade: withoutFreeText(details.elegibilidade) };
+        }
+        if (next.reason === entry.reason && next.details === entry.details) return;
+        memory.auditLogs[index] = next;
+        changed += 1;
+    });
+    return changed;
 }
 
 // Registro do certificado na cópia de Meus dados do aluno (exportSection abaixo).
@@ -895,23 +952,29 @@ studentData.registerStudentDataHandler({
         return undefined;
     },
     // Apagar de vez: o registro fica sem dado pessoal (D12), e o código continua conferível.
+    // O texto livre da equipe (justificativa e motivo do cancelamento) não passa pelo
+    // scrub do nome: vira PURGED_TEXT, aqui e nas entradas certificate_issued e
+    // certificate_revoked destes certificados na auditoria (achadas pelo certificateId,
+    // porque a trilha do aluno já ficou sem o e-mail dele antes dos handlers).
     purge(memory, aluno) {
         if (!Array.isArray(memory.certificates)) return undefined;
         // Instante em ms, como toda data dos registros (nomes_e_formatos.datas do plano).
         const at = Date.now();
+        const purgedIds = new Set();
         memory.certificates = memory.certificates.map(item => {
             if (!ownedByAluno(item, aluno)) return item;
-            const targets = { ...scrubTargets(item, aluno), replacement: 'aluno' };
+            if (item.id) purgedIds.add(item.id);
             const next = { ...item, studentEmail: '', cadastroApagado: true, cadastroApagadoEm: at };
             if (isNewFormat(item)) {
                 next.studentId = null;
                 next.nomeImpresso = PURGED_NAME;
                 next.textoImpresso = null;
-                if (isPlainObject(item.elegibilidade)) next.elegibilidade = { ...item.elegibilidade, justificativa: scrubWith(item.elegibilidade.justificativa, targets) };
             }
-            if (item.revokeReason) next.revokeReason = scrubWith(item.revokeReason, targets);
+            if (isPlainObject(item.elegibilidade)) next.elegibilidade = withoutFreeText(item.elegibilidade);
+            if (text(item.revokeReason)) next.revokeReason = PURGED_TEXT;
             return next;
         });
+        purgeCertificateAuditTexts(memory, purgedIds);
         return undefined;
     },
     // Meus dados: a versão do administrador é a de hoje (o registro inteiro, menos senha e
@@ -965,6 +1028,7 @@ module.exports = {
     TEMPLATE_VARIABLES,
     VALIDATION_HINT,
     PURGED_NAME,
+    PURGED_TEXT,
     STUDENT_REVOKED_TEXT,
     OLD_ROUTE_REASON,
     COURSE_CONFIG_DEFAULTS,
@@ -980,6 +1044,7 @@ module.exports = {
     certificateTemplate,
     renderCertificateText,
     templateVariablesUsed,
+    templateWarnings,
     enrollmentIn,
     classCertificateStudents,
     certificateEligibility,

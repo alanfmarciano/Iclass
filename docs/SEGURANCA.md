@@ -60,6 +60,7 @@ Rede local de sala de aula: os "atacantes" plausíveis são alunos na mesma LAN 
 - O código do certificado era sorteado com `Math.random` e não havia como conferir um certificado. Agora o código novo é `IC-XXXX-XXXX-XXXX`, 12 caracteres Crockford base32 de `crypto.randomBytes` (60 bits): ninguém acha um certificado por tentativa. (FUN-07)
 - Validação pública sem login (`GET /api/public/certificates/:codigo`): responde só o que está impresso e a situação; nunca o e-mail, quem emitiu nem o motivo do cancelamento; cadastro anonimizado ou apagado sai sem o nome. 30 consultas por minuto por IP (`utils/rateLimit.js`), acima 429 com `Retry-After`; não grava nada.
 - O aluno vê só os próprios certificados; o cancelado aparece com "Cancelado pela escola.", sem o motivo. Emitir e cancelar continuam com a permissão `students.certificates` (nunca o professor) e o escopo da escola; a rota antiga passou a conferir o aluno e o escopo.
+- Apagar de vez o aluno mantém o certificado sem dado pessoal (LGPD, D12): sem e-mail, id e nome, e o texto livre da equipe sobre ele (justificativa do "emitir mesmo assim" e motivo do cancelamento) vira "Removido com o cadastro." no certificado e nas entradas `certificate_issued`/`certificate_revoked` da auditoria. Só trocar o nome completo deixava o primeiro nome e o que foi escrito (ex.: saúde) no registro que fica para sempre.
 
 ### 2026-11-22 — token da prova que aparece de novo (fase 3, A4)
 

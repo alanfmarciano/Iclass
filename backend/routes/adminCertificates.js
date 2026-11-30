@@ -33,6 +33,9 @@
 //   elegibilidade, com a justificativa do "emitir mesmo assim"), certificate_batch_issued
 //   (lote, emitidos e recusados), certificate_revoked (com o motivo) e
 //   certificate_document_generated (certificado antigo que ganhou documento).
+// - Variável do modelo que sai em branco (a escola sem cidade para {cidade}, por exemplo)
+//   não para a emissão, mas vem em 'avisos' (issue, issue-batch e padroes.modelo.avisos
+//   da lista), para a tela mostrar antes de imprimir.
 // - As rotas antigas /api/admin/student/certificates/issue e /revoke (admin.js) continuam
 //   para a tela em cache e chamam o mesmo emissor (issueFromOldRoute, revokeFromOldRoute);
 //   cancelar de novo pela rota antiga continua 200, sem gravar.
@@ -322,7 +325,7 @@ function createAdminCertificatesRouter() {
         if (!result.ok) return sendFailure(res, result);
         auditIssued(req, account, result.certificate);
         await saveCertificates();
-        return res.status(201).json({ success: true, certificado: certificates.adminCertificateView(db.memory, result.certificate) });
+        return res.status(201).json({ success: true, certificado: certificates.adminCertificateView(db.memory, result.certificate), avisos: result.avisos || [] });
     }));
 
     router.post('/api/admin/certificates/issue-batch', SCHEMAS.batch, (req, res) => validateAdmin(req, res, async (config, account) => {
@@ -372,8 +375,11 @@ function createAdminCertificatesRouter() {
             }
         });
         const strip = item => { const { student, ...rest } = item; return rest; };
+        // Variável do modelo que sai em branco (escola sem cidade...): o mesmo aviso para a
+        // turma inteira, já na simulação.
+        const avisos = certificates.issueDefaults(db.memory, { course, cls, hoje }).modelo.avisos;
         if (req.body.modo !== 'confirmar') {
-            return res.json({ success: true, modo: 'simular', recebem: recebem.map(strip), recusados });
+            return res.json({ success: true, modo: 'simular', recebem: recebem.map(strip), recusados, avisos });
         }
         if (!recebem.length) {
             return res.status(409).json({ success: false, code: 'nothing_to_issue', error: 'Nenhum aluno da lista pode receber o certificado agora.', recusados });
@@ -402,7 +408,7 @@ function createAdminCertificatesRouter() {
             details: { loteId, emitidos: emitidos.length, recusados: recusados.length },
         });
         await saveCertificates();
-        return res.json({ success: true, modo: 'confirmar', loteId, emitidos, recusados });
+        return res.json({ success: true, modo: 'confirmar', loteId, emitidos, recusados, avisos });
     }));
 
     router.post('/api/admin/certificates/revoke', SCHEMAS.revoke, (req, res) => validateAdmin(req, res, async (config, account) => {
