@@ -1,7 +1,7 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import StudentImportWizard, { importResultCsv, importSummaryLine } from './StudentImportWizard'
+import StudentImportWizard, { ImportProgress, estimateImportMs, importResultCsv, importSummaryLine } from './StudentImportWizard'
 
 // Importar alunos por planilha (fase 3, C20 / P4-S6: FUN-08, UXI-18): os 4 passos do
 // assistente, a confirmação ao sair sem imprimir as senhas e o arquivo que mudou.
@@ -12,7 +12,7 @@ vi.mock('../../lib/printDocument', async (importOriginal) => ({ ...(await import
 afterEach(() => { mocks.post.mockReset(); mocks.print.mockReset(); mocks.print.mockReturnValue(true); mocks.download.mockReset(); cleanup() })
 
 const SIM = {
-  arquivo: 'alunos.csv', sha256: 'a'.repeat(64), formato: 'csv', avisos: [],
+  arquivo: 'alunos.csv', sha256: 'a'.repeat(64), conferencia: 'c'.repeat(64), formato: 'csv', avisos: [],
   campos: [{ id: 'name', rotulo: 'Nome' }, { id: 'email', rotulo: 'E-mail' }, { id: 'matricula', rotulo: 'Matrícula' }],
   colunas: [{ indice: 0, titulo: 'Aluno', sugerido: 'name', exemplo: 'Ana' }, { indice: 1, titulo: 'RA', sugerido: 'matricula', exemplo: '2025001' }, { indice: 2, titulo: 'Obs', sugerido: '', exemplo: 'x' }],
   mapeamento: { 0: 'name', 1: 'matricula' },
@@ -20,7 +20,7 @@ const SIM = {
   semEmailPermitido: false, matricularExistentes: true, turmaDestino: '1DES', provaEmAndamento: [],
   linhas: [
     { n: 2, dados: { nome: 'Ana Souza', matricula: '2025001' }, acao: 'criar', turma: '1DES', mensagens: [] },
-    { n: 3, dados: { nome: 'Bruno Lima', email: 'bruno@x.local' }, acao: 'matricular', turma: '1DES', mensagens: ['Já cadastrado: entra na turma.'] },
+    { n: 3, dados: { nome: 'Bruno L.', email: 'bruno@x.local' }, acao: 'matricular', turma: '1DES', mensagens: ['Já cadastrado como Bruno Lima: só matricular na turma (o cadastro não muda).'], cadastro: { nome: 'Bruno Lima' } },
     { n: 4, dados: { nome: 'Carla' }, acao: 'erro', turma: '1DES', mensagens: ['E-mail inválido.'] },
   ],
   resumo: { total: 3, criar: 1, matricular: 1, ignorar: 0, erro: 1 },
@@ -58,6 +58,8 @@ async function walkToStep4({ onClose = vi.fn(), onImported = vi.fn() } = {}) {
   expect(summary.getByText('Criar').previousSibling).toHaveTextContent('1')
   expect(summary.getByText('Com erro').previousSibling).toHaveTextContent('1')
   expect(dialog().getByText('Linha 4: E-mail inválido.')).toBeInTheDocument()
+  // Quem já tem cadastro aparece com o nome do cadastro achado (não só o da planilha).
+  expect(dialog().getByText('Bruno Lima', { selector: 'span' }).closest('p')).toHaveTextContent('Cadastro: Bruno Lima')
   await userEvent.click(dialog().getByRole('button', { name: 'Importar 2 alunos' }))
   // Passo 4: pronto, com a senha temporária.
   expect(dialog().getByText(/Passo 4 de 4 · Pronto/)).toBeInTheDocument()
@@ -75,7 +77,7 @@ describe('[UC-IMPORT-001] assistente de importação de alunos', () => {
     // A primeira conferência deixa o servidor sugerir as colunas (sem mapeamento).
     expect(formFields(first)).toEqual({ modo: 'simular', courseId: 'C1', studentClass: '1DES', matricularExistentes: 'sim', semEmailPermitido: 'nao' })
     expect(formFields(second)).toMatchObject({ modo: 'simular', semEmailPermitido: 'sim', mapeamento: JSON.stringify(SIM.mapeamento) })
-    expect(formFields(third)).toMatchObject({ modo: 'confirmar', sha256: SIM.sha256, semEmailPermitido: 'sim', mapeamento: JSON.stringify(SIM.mapeamento) })
+    expect(formFields(third)).toMatchObject({ modo: 'confirmar', sha256: SIM.sha256, conferencia: SIM.conferencia, semEmailPermitido: 'sim', mapeamento: JSON.stringify(SIM.mapeamento) })
     expect(onImported).toHaveBeenCalledWith(RESULT)
   })
 
@@ -137,6 +139,53 @@ describe('[UC-IMPORT-001] assistente de importação de alunos', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Conferir as linhas' }))
     expect(dialog.getByText(/Há prova em andamento na turma 1DES/)).toBeInTheDocument()
     expect(dialog.getByRole('button', { name: 'Importar 2 alunos' })).toBeDisabled()
+  })
+
+  it('turma encerrada: mostra o aviso e não deixa importar', async () => {
+    const closed = { ...SIM, turmaEncerrada: true }
+    mocks.post.mockResolvedValueOnce(closed).mockResolvedValueOnce(closed)
+    render(<StudentImportWizard open onClose={vi.fn()} courseId="C1" studentClass="1DES" />)
+    const dialog = within(screen.getByRole('dialog'))
+    await userEvent.upload(dialog.getByLabelText('Planilha dos alunos'), new File(['x'], 'alunos.csv', { type: 'text/csv' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Conferir' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Conferir as linhas' }))
+    expect(dialog.getByText(/A turma 1DES foi encerrada e não recebe matrícula nova/)).toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'Importar 2 alunos' })).toBeDisabled()
+  })
+
+  it('enquanto a importação grava, mostra o andamento estimado e não deixa fechar', async () => {
+    let finish
+    mocks.post.mockResolvedValueOnce(SIM).mockResolvedValueOnce(SIM).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const onClose = vi.fn()
+    render(<StudentImportWizard open onClose={onClose} courseId="C1" studentClass="1DES" />)
+    const dialog = within(screen.getByRole('dialog'))
+    await userEvent.upload(dialog.getByLabelText('Planilha dos alunos'), new File(['x'], 'alunos.csv', { type: 'text/csv' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Conferir' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Conferir as linhas' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Importar 2 alunos' }))
+    expect(dialog.getByText(/Importando 2 alunos e gerando as senhas temporárias… Não feche esta janela/)).toBeInTheDocument()
+    expect(dialog.getByRole('progressbar', { name: 'Andamento da importação (estimado)' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => { finish(RESULT) })
+    expect(dialog.getByText(/Passo 4 de 4 · Pronto/)).toBeInTheDocument()
+    expect(dialog.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('a barra de andamento avança pelo tempo estimado e para em 95% até a resposta', async () => {
+    vi.useFakeTimers()
+    try {
+      render(<ImportProgress total={500} creating={500} />)
+      const bar = screen.getByRole('progressbar')
+      expect(bar).toHaveAttribute('aria-valuenow', '0')
+      expect(screen.getByText(`Leva cerca de ${Math.round(estimateImportMs(500) / 1000)} s (estimativa).`)).toBeInTheDocument()
+      await act(async () => { vi.advanceTimersByTime(estimateImportMs(500) / 2) })
+      expect(Number(bar.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(45)
+      await act(async () => { vi.advanceTimersByTime(estimateImportMs(500) * 3) })
+      expect(bar).toHaveAttribute('aria-valuenow', '95')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('no Diretório escolhe o curso e a turma; sem turma, vale a coluna Turma da planilha', async () => {

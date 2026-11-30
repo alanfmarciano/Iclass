@@ -19,6 +19,12 @@
 //   mesmo curso (precisa existir e estar no escopo da conta).
 // - Duplicados no arquivo (mesmo e-mail ou mesma matrícula em duas linhas, ou o mesmo
 //   aluno do cadastro achado por duas linhas) são erro na segunda linha.
+// - Cadastro achado SÓ pela matrícula precisa do nome da planilha parecido com o do
+//   cadastro (sameStudentName): matrícula digitada errado não matricula outra pessoa. A
+//   linha 'matricular' mostra o nome do cadastro achado ('Já cadastrado como ...'), para
+//   quem confere ver quem vai entrar na turma.
+// - Turma encerrada (B10, P2-S9) não recebe matrícula nova: a linha vira erro, com a mesma
+//   frase do bulk-enroll (isClassClosed vem de quem chama; sem ele, toda turma está aberta).
 // - Aluno sem e-mail (D23 do P4): só com 'Esta planilha tem alunos sem e-mail' ligado e
 //   sempre com matrícula; o cadastro ganha o endereço interno na rota.
 // Nada do arquivo é guardado: a rota simula e depois confirma com o sha256 (D9).
@@ -162,6 +168,43 @@ function collapse(text) {
     return String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim();
 }
 
+// Nome comparável: sem acento, minúsculo, só letras e números, sem as partículas (de, da,
+// dos...). Devolve a lista de palavras.
+const NAME_PARTICLES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'd']);
+function nameTokens(text) {
+    return String(text === undefined || text === null ? '' : text)
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .split(' ')
+        .filter(word => word && !NAME_PARTICLES.has(word));
+}
+
+// O nome da planilha é do mesmo aluno do cadastro? Igual sem acento e sem caixa, ou um
+// contido no outro palavra por palavra ('Enzo' e 'Enzo Sem Email', 'Ana Souza' e 'Ana
+// Paula de Souza'), contra o nome civil ou o nome social do cadastro. Nome vazio não
+// confirma nada.
+function sameStudentName(sheetName, student) {
+    const sheet = nameTokens(sheetName);
+    if (!sheet.length || !student) return false;
+    return [student.name, student.nomeSocial].some(candidate => {
+        const record = nameTokens(candidate);
+        if (!record.length) return false;
+        const recordSet = new Set(record);
+        const sheetSet = new Set(sheet);
+        return sheet.every(word => recordSet.has(word)) || record.every(word => sheetSet.has(word));
+    });
+}
+
+// Nome do cadastro achado, para a tela de conferência (o social quando há, como nas
+// outras telas).
+function recordDisplayName(student) {
+    return collapse((student && (student.nomeSocial || student.name)) || '');
+}
+
+const CLOSED_CLASS_REFUSAL = 'foi encerrada e não recebe matrícula nova. Para matricular, reabra a turma em Turmas.';
+
 function matriculaKey(value) {
     return String(value === undefined || value === null ? '' : value).replace(/\s+/g, '').toLowerCase();
 }
@@ -214,14 +257,17 @@ function studentIndexes(students) {
 //   defaultClass: a turma de destino (objeto da lista de turmas) ou null,
 //   semEmailPermitido, matricularExistentes,
 //   canAccessClass(cls) e canAccessStudent(aluno): escopo da conta,
+//   isClassClosed(cls): turma encerrada (academicCalendar.isClassClosed),
 //   today: 'AAAA-MM-DD' (data de nascimento) }
-// Devolve { linhas: [{ n, dados, acao, turma, mensagens, aluno? }], resumo }. `aluno` é o
-// cadastro achado (matricular) e só vai para a rota, nunca para a resposta.
+// Devolve { linhas: [{ n, dados, acao, turma, mensagens, cadastro?, aluno? }], resumo }.
+// `aluno` é o cadastro achado (matricular) e só vai para a rota, nunca para a resposta;
+// `cadastro` ({ nome }) é o nome dele, só quando a conta alcança o aluno.
 function analyzeImport(options) {
     const {
         linhas = [], mapping = {}, students = [], classes = [], courseId = '', defaultClass = null,
         semEmailPermitido = false, matricularExistentes = true,
         canAccessClass = () => true, canAccessStudent = () => true,
+        isClassClosed = () => false,
         today = todayIso(),
     } = options || {};
     const resolveClass = classResolver(classes, courseId);
@@ -264,6 +310,7 @@ function analyzeImport(options) {
         }
         row.turma = cls.name;
         if (!canAccessClass(cls)) { row.mensagens.push(`A turma ${cls.name} não está atribuída a esta conta.`); continue; }
+        if (isClassClosed(cls)) { row.mensagens.push(`A turma ${cls.name} ${CLOSED_CLASS_REFUSAL}`); continue; }
 
         // Conferência dos campos (vale para o aluno novo; do cadastro que já existe, só o
         // e-mail e a matrícula importam, porque nada dele muda).
@@ -315,11 +362,26 @@ function analyzeImport(options) {
                 row.mensagens.push('Aluno já cadastrado fora das suas turmas: peça à secretaria ou ao administrador para matricular.');
                 continue;
             }
-            if (studentInClass(existing, cls.name, cls.courseId)) { row.acao = 'ignorar'; row.mensagens.push('Já cadastrado e já matriculado nesta turma.'); continue; }
-            if (!matricularExistentes) { row.acao = 'ignorar'; row.mensagens.push('Já cadastrado (a opção de matricular quem já existe está desligada).'); continue; }
+            const recordName = recordDisplayName(existing);
+            row.cadastro = { nome: recordName };
+            // Achado só pela matrícula: o nome da planilha tem de ser do mesmo aluno (D10:
+            // matrícula digitada errado não pode pôr outra pessoa na turma).
+            if (!fromEmail) {
+                if (!name) {
+                    row.mensagens.push(`A matrícula ${matricula.slice(0, 40)} é de ${recordName} no cadastro, mas a linha está sem nome. Preencha o nome para confirmar que é o mesmo aluno.`);
+                    continue;
+                }
+                if (!sameStudentName(name, existing)) {
+                    row.mensagens.push(`A matrícula ${matricula.slice(0, 40)} é de ${recordName} no cadastro, e a planilha diz ${name.slice(0, 80)}. Confira a matrícula na planilha.`);
+                    continue;
+                }
+            }
+            if (studentInClass(existing, cls.name, cls.courseId)) { row.acao = 'ignorar'; row.mensagens.push(`Já cadastrado como ${recordName} e já matriculado nesta turma.`); continue; }
+            if (!matricularExistentes) { row.acao = 'ignorar'; row.mensagens.push(`Já cadastrado como ${recordName} (a opção de matricular quem já existe está desligada).`); continue; }
             row.acao = 'matricular';
             row.aluno = existing;
-            row.mensagens.push('Já cadastrado: só matricular na turma (o cadastro não muda).');
+            row.mensagens.push(`Já cadastrado como ${recordName}: só matricular na turma (o cadastro não muda).`);
+            if (fromEmail && name && !sameStudentName(name, existing)) row.mensagens.push(`O nome na planilha (${name.slice(0, 80)}) é diferente do cadastro, que fica como está.`);
             if (placeholder && email) row.mensagens.push('O cadastro é de aluno sem e-mail e continua assim (o e-mail da planilha não entra).');
             if (existing.status && existing.status !== 'Ativo') row.mensagens.push(`Situação no cadastro: ${existing.status}.`);
             continue;
@@ -341,9 +403,12 @@ function analyzeImport(options) {
     return { linhas: result, resumo };
 }
 
-// Linha da resposta (sem o cadastro achado nem os campos internos).
+// Linha da resposta (sem o cadastro achado nem os campos internos; do cadastro, só o nome
+// mostrado, quando a conta alcança o aluno).
 function publicRow(row) {
-    return { n: row.n, dados: row.dados, acao: row.acao, turma: row.turma, mensagens: row.mensagens };
+    const out = { n: row.n, dados: row.dados, acao: row.acao, turma: row.turma, mensagens: row.mensagens };
+    if (row.cadastro && row.cadastro.nome) out.cadastro = { nome: row.cadastro.nome };
+    return out;
 }
 
 module.exports = {
@@ -358,6 +423,7 @@ module.exports = {
     parseMapping,
     mappingProblems,
     parseBirthDateCell,
+    sameStudentName,
     analyzeImport,
     publicRow,
 };

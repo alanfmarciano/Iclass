@@ -191,7 +191,7 @@ describe('[UC-IMPORT-001] Alunos da turma: seleção em lote e importar planilha
     }
   })
 
-  it('Importar planilha e a seleção seguem as permissões (students.import e students.edit)', async () => {
+  it('Importar planilha e as ações de cadastro seguem as permissões; Exportar vale para quem só consulta', async () => {
     mocks.students = TURMA
     mocks.auth = SECRETARIA
     render(<MemoryRouter><AlunosPage /></MemoryRouter>)
@@ -202,8 +202,30 @@ describe('[UC-IMPORT-001] Alunos da turma: seleção em lote e importar planilha
       mocks.auth = auth
       render(<MemoryRouter><AlunosPage /></MemoryRouter>)
       expect(screen.queryByRole('button', { name: 'Importar planilha' })).toBeNull()
-      expect(screen.queryByRole('checkbox')).toBeNull()
+      // A Coordenação (só consulta) seleciona para exportar a lista; matricular e mudar a
+      // situação pedem students.edit.
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Selecionar Ana Souza' }))
+      const bar = within(screen.getByRole('region', { name: 'Ações em lote' }))
+      expect(bar.getByRole('button', { name: 'Exportar' })).toBeInTheDocument()
+      expect(bar.queryByRole('button', { name: 'Matricular em outra turma' })).toBeNull()
+      expect(bar.queryByRole('button', { name: 'Mudar situação' })).toBeNull()
     }
+  })
+
+  it('a barra de ações vem depois da lista e fica presa ao rodapé; a caixa de seleção tem 44 px de toque', async () => {
+    mocks.auth = { accountRole: 'professor' }
+    mocks.students = TURMA
+    render(<MemoryRouter><AlunosPage /></MemoryRouter>)
+    const box = screen.getByRole('checkbox', { name: 'Selecionar Ana Souza' })
+    // O rótulo em volta da caixa é a área de toque (w-11 h-11 = 44 px).
+    expect(box.closest('label').className).toMatch(/\bw-11\b/)
+    expect(box.closest('label').className).toMatch(/\bh-11\b/)
+    await userEvent.click(box)
+    const bar = screen.getByRole('region', { name: 'Ações em lote' })
+    // lote-barra (index.css) é sticky no rodapé: precisa vir depois da tabela para grudar
+    // embaixo enquanto a lista rola.
+    expect(bar.className).toMatch(/\blote-barra\b/)
+    expect(screen.getByRole('table').compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('Importar planilha abre o assistente com o curso e a turma abertos', async () => {

@@ -202,7 +202,7 @@ Para anular a tentativa de um aluno por cola, use **Anular tentativa** no Monito
 
 <!-- P4 escreve aqui: cadastro, matrícula, login por matrícula e aluno sem e-mail. -->
 
-**Ações em lote.** Na lista de alunos da turma, marque os alunos (ou **Selecionar todos**) e use a barra que aparece: **Matricular em outra turma** (eles continuam nesta), **Mudar situação** ou **Exportar** (planilha só com os marcados). Para trazer uma turma inteira de uma planilha, veja **Importar alunos**.
+**Ações em lote.** Na lista de alunos da turma, marque os alunos (ou **Selecionar todos**) e use a barra que aparece (no celular, ela fica no rodapé da tela): **Matricular em outra turma** (eles continuam nesta), **Mudar situação** ou **Exportar** (planilha só com os marcados). Quem só consulta, como a coordenação, também pode marcar e exportar. Para trazer uma turma inteira de uma planilha, veja **Importar alunos**.
 
 ## Grupos {#grupos}
 
@@ -357,10 +357,10 @@ Para cadastrar uma turma inteira de uma vez, use **Importar planilha** em **Alun
 
 1. **Arquivo.** Envie a planilha em CSV ou Excel (.xlsx), até 2 MB e 500 alunos, com o cabeçalho na primeira linha. Serve a planilha da secretaria; se preferir, baixe o **modelo** (CSV ou Excel) e preencha. A linha de exemplo do modelo nunca é importada. Deixe ligado **Matricular na turma quem já está cadastrado** para que o aluno que já tem cadastro só entre na turma.
 2. **Colunas.** O IClass reconhece as colunas pelo título (Nome, E-mail, RA ou Matrícula, Celular, Nascimento...). Confira o campo de cada coluna e troque se precisar; a coluna marcada **Não importar** fica de fora. Se algum aluno não tem e-mail, ligue **Esta planilha tem alunos sem e-mail**: ele precisa da matrícula, que vira o login dele.
-3. **Conferir.** Antes de gravar, o IClass mostra quantos alunos serão criados, quantos já estão cadastrados, quantas linhas ficam de fora e cada erro com o número da linha (por exemplo, "Linha 14: E-mail inválido."). As linhas com erro não entram: corrija a planilha e importe de novo, se quiser; quem já entrou aparece como já cadastrado. Com prova em andamento na turma, a importação espera a prova terminar.
-4. **Pronto.** Os alunos novos nascem ativos, com senha temporária, e trocam a senha no primeiro acesso. **As senhas aparecem só nesta hora:** use **Imprimir senhas** (uma tira por aluno, para recortar e entregar) ou anote antes de sair. Se uma tira se perder, use **Redefinir senha** na lista de alunos. **Baixar lista** baixa quem foi criado ou matriculado, sem as senhas.
+3. **Conferir.** Antes de gravar, o IClass mostra quantos alunos serão criados, quantos já estão cadastrados, quantas linhas ficam de fora e cada erro com o número da linha (por exemplo, "Linha 14: E-mail inválido."). Quem já tem cadastro aparece com o nome que está no cadastro: confira se é a pessoa certa. Se a linha só tem a matrícula e o nome da planilha é de outra pessoa, ela fica com erro (matrícula digitada errado não põe outro aluno na turma). As linhas com erro não entram: corrija a planilha e importe de novo, se quiser; quem já entrou aparece como já cadastrado. Com prova em andamento na turma (aberta e dentro do horário dela, ou até 4 horas depois do início quando a prova não tem cronômetro), a importação espera a prova terminar. Turma encerrada não recebe aluno novo: reabra a turma em **Turmas** antes.
+4. **Pronto.** Enquanto grava, uma barra mostra o andamento (uma turma de 40 leva poucos segundos; 500 alunos, uns 15 segundos): não feche a janela. Os alunos novos nascem ativos, com senha temporária, e trocam a senha no primeiro acesso. **As senhas aparecem só nesta hora:** use **Imprimir senhas** (uma tira por aluno, para recortar e entregar) ou anote antes de sair. Se uma tira se perder, use **Redefinir senha** na lista de alunos. **Baixar lista** baixa quem foi criado ou matriculado, sem as senhas.
 
-A importação nunca muda o cadastro de quem já existe (nome, telefone e e-mail ficam como estão). Se o arquivo mudar entre a conferência e a importação, o IClass pede para conferir de novo.
+A importação nunca muda o cadastro de quem já existe (nome, telefone e e-mail ficam como estão). Se o arquivo, as colunas ou as opções mudarem entre a conferência e a importação, o IClass pede para conferir de novo.
 
 <!-- P4 (C21) escreve aqui: importar notas por planilha. -->
 

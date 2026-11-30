@@ -24,7 +24,7 @@ O professor ou a secretaria baixa o modelo (ou usa a planilha da secretaria, em 
 - Tela: `/diretorio` e `/alunos` (Importar planilha)
 - Teste: `student-import.test.js`, `StudentImportWizard.test.jsx`
 
-A importação confirma exatamente o arquivo conferido (se mudou, pede para conferir de novo), nunca altera um cadastro que já existe, recusa arquivo grande demais, de outro formato ou com mais de 500 linhas, não roda com prova em andamento na turma e, se a gravação falhar, nada fica pela metade.
+A importação confirma exatamente o arquivo, as colunas e as opções conferidos (se algo mudou, pede para conferir de novo), nunca altera um cadastro que já existe, mostra o nome do cadastro achado e não matricula outra pessoa quando a matrícula da planilha é de alguém com outro nome, não matricula em turma encerrada, recusa arquivo grande demais, de outro formato ou com mais de 500 linhas, não roda com prova em andamento na turma e, se a gravação falhar, nada fica pela metade.
 
 ## UC-IMPORT-003 — Quem pode importar e para onde
 

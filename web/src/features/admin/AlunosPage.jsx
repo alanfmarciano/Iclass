@@ -397,16 +397,6 @@ export default function AlunosPage() {
         </div>
       </div>
 
-      {canEditStudent && selectedRows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 px-4 py-3 rounded-xl bg-primary-soft border border-primary" role="region" aria-label="Ações em lote">
-          <span className="text-sm font-semibold text-text">{selectedRows.length} {selectedRows.length === 1 ? 'aluno selecionado' : 'alunos selecionados'}</span>
-          <Button size="sm" variant="secondary" onClick={() => openBulk('turma')}>Matricular em outra turma</Button>
-          <Button size="sm" variant="secondary" onClick={() => openBulk('situacao')}>Mudar situação</Button>
-          <Button size="sm" variant="secondary" icon={Download} onClick={exportSelected}>Exportar</Button>
-          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelectedIds([])}>Limpar seleção</Button>
-        </div>
-      )}
-
       {bulkMsg && !bulkOpen && (
         <div role="status" className={`px-4 py-3 rounded-xl text-sm ${bulkMsg.ok ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
           {bulkMsg.text}
@@ -421,9 +411,26 @@ export default function AlunosPage() {
       <PageState loading={loading} error={error} onRetry={refetch}>
         <DataTable columns={columns} rows={tableRows}
           searchKeys={['name', 'nomeSocial', 'emailShown', 'matricula', 'studentClass']} rowActions={(r) => setMenuRow(r)} onRowClick={(r) => nav('/alunos/' + studentRouteKey(r))}
-          selectable={canEditStudent} selectedIds={selectedIds} onSelectionChange={setSelectedIds}
+          selectable selectedIds={selectedIds} onSelectionChange={setSelectedIds}
           emptyTitle="Nenhum aluno" emptyDesc={canImport ? 'Cadastre o primeiro aluno ou importe a planilha da turma.' : 'Cadastre o primeiro aluno.'} />
       </PageState>
+
+      {/* Barra de ações em lote, depois da lista e presa ao rodapé da tela (lote-barra em
+          index.css). Exportar vale para quem vê a lista (a Coordenação só consulta e
+          exporta); matricular e mudar a situação pedem students.edit. */}
+      {selectedRows.length > 0 && (
+        <div className="lote-barra space-y-2 px-4 py-3 rounded-xl bg-surface border border-primary" role="region" aria-label="Ações em lote">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-text">{selectedRows.length} {selectedRows.length === 1 ? 'aluno selecionado' : 'alunos selecionados'}</span>
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelectedIds([])}>Limpar seleção</Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEditStudent && <Button size="sm" variant="secondary" onClick={() => openBulk('turma')}>Matricular em outra turma</Button>}
+            {canEditStudent && <Button size="sm" variant="secondary" onClick={() => openBulk('situacao')}>Mudar situação</Button>}
+            <Button size="sm" variant="secondary" icon={Download} onClick={exportSelected}>Exportar</Button>
+          </div>
+        </div>
+      )}
 
       <Modal open={!!bulkOpen} onClose={() => setBulkOpen(null)}
         title={bulkOpen === 'turma' ? 'Matricular em outra turma' : 'Mudar situação'}

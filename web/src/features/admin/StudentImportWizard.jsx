@@ -21,8 +21,11 @@ import { printStudentPasswords } from './studentPasswordsPrint'
 // 2) Colunas: cada coluna do arquivo com o campo do cadastro, sugerido pelo cabeçalho; "Esta
 //    planilha tem alunos sem e-mail" libera o aluno só com matrícula.
 // 3) Conferir: quantos serão criados, matriculados, ignorados e com erro, com a linha e o
-//    motivo ("Linha 14: E-mail inválido"); filtro por situação. "Importar" confirma com o
-//    sha256 da conferência (o servidor recusa se o arquivo mudou).
+//    motivo ("Linha 14: E-mail inválido"); quem já tem cadastro aparece com o nome do
+//    cadastro achado ("Cadastro: Bruna Antiga"); filtro por situação. "Importar" confirma
+//    com o sha256 e a conferencia da simulação (o servidor recusa se o arquivo, as colunas
+//    ou as opções mudaram). Enquanto grava, uma barra mostra o andamento estimado (500
+//    alunos levam uns 15 s por causa das senhas).
 // 4) Pronto: as senhas temporárias (só agora, nunca de novo), "Imprimir senhas" em tiras e
 //    "Baixar lista" (sem as senhas). Fechar sem imprimir pede confirmação.
 // No celular (375 px) o diálogo ocupa a tela, a conferência vira lista de cartões e os
@@ -38,6 +41,12 @@ const ACTION = {
 const ACCEPT = '.csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const MAX_BYTES = 2 * 1024 * 1024
 const LIST_LIMIT = 200
+
+// Tempo estimado da confirmação (as senhas temporárias são o grosso: uns 28 ms por aluno
+// novo no computador da sala, medido com 500 linhas).
+export function estimateImportMs(count) {
+  return 1500 + Math.max(0, Number(count) || 0) * 30
+}
 
 function plural(count, one, many) {
   return `${count} ${count === 1 ? one : many}`
@@ -115,6 +124,7 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
     data.append('semEmailPermitido', semEmail ? 'sim' : 'nao')
     if (extra.mapeamento) data.append('mapeamento', JSON.stringify(extra.mapeamento))
     if (extra.sha256) data.append('sha256', extra.sha256)
+    if (extra.conferencia) data.append('conferencia', extra.conferencia)
     data.append('arquivo', file, file.name)
     return data
   }
@@ -144,7 +154,7 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
     const ticket = ++requestRef.current
     setBusy('confirmar'); setError('')
     try {
-      const data = await api.post('/api/admin/students/import', form('confirmar', { mapeamento: mapping, sha256: sim.sha256 }), { timeoutMs: 0 })
+      const data = await api.post('/api/admin/students/import', form('confirmar', { mapeamento: mapping, sha256: sim.sha256, conferencia: sim.conferencia }), { timeoutMs: 0 })
       if (ticket !== requestRef.current) return
       setResult(data)
       setPrinted(!(data.criados || []).length)
@@ -193,7 +203,7 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
   }
 
   const resumo = sim?.resumo
-  const canImport = !!resumo && (resumo.criar + resumo.matricular) > 0 && !(sim?.provaEmAndamento || []).length && !(sim?.problemasMapeamento || []).length
+  const canImport = !!resumo && (resumo.criar + resumo.matricular) > 0 && !(sim?.provaEmAndamento || []).length && !(sim?.problemasMapeamento || []).length && !sim?.turmaEncerrada
   const rows = useMemo(() => (sim?.linhas || []).filter((row) => !filter || row.acao === filter), [sim, filter])
   const mappingChanged = !!sim && JSON.stringify(mapping) !== JSON.stringify(sim.mapeamento)
 
@@ -320,6 +330,12 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
                   <Count label="Ignoradas" value={resumo.ignorar} tone="text-muted" />
                   <Count label="Com erro" value={resumo.erro} tone="text-danger" />
                 </div>
+                {busy === 'confirmar' && <ImportProgress total={resumo.criar + resumo.matricular} creating={resumo.criar} />}
+                {sim.turmaEncerrada && (
+                  <p role="alert" className="px-3 py-2 rounded-md text-sm bg-warning-soft text-warning">
+                    A turma {sim.turmaDestino} foi encerrada e não recebe matrícula nova. Para importar, reabra a turma em Turmas.
+                  </p>
+                )}
                 {(sim.provaEmAndamento || []).length > 0 && (
                   <p role="alert" className="px-3 py-2 rounded-md text-sm bg-warning-soft text-warning">
                     Há prova em andamento na turma {sim.provaEmAndamento.join(', ')}. Importe os alunos depois que a prova terminar.
@@ -339,6 +355,7 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
                         <Badge tone={ACTION[row.acao]?.tone || 'neutral'} className="ml-auto">{ACTION[row.acao]?.label || row.acao}</Badge>
                       </div>
                       <p className="text-xs text-muted break-words">{[row.dados?.email || (row.dados?.matricula ? `Matrícula ${row.dados.matricula}` : ''), row.turma ? `Turma ${row.turma}` : ''].filter(Boolean).join(' · ')}</p>
+                      {row.cadastro?.nome && <p className="text-xs text-text mt-0.5 break-words">Cadastro: <span className="font-medium">{row.cadastro.nome}</span></p>}
                       {(row.mensagens || []).length > 0 && (
                         <p className={`text-xs mt-1 ${row.acao === 'erro' ? 'text-danger' : 'text-muted'}`}>
                           {row.acao === 'erro' ? `Linha ${row.n}: ` : ''}{row.mensagens.join(' ')}
@@ -383,6 +400,33 @@ export default function StudentImportWizard({ open, onClose, onImported, courseI
         confirmLabel="Sair mesmo assim" tone="danger"
         onConfirm={() => { setAskClose(false); onClose?.() }} />
     </>
+  )
+}
+
+// Andamento da confirmação. O servidor responde de uma vez no fim (as senhas só saem na
+// resposta), então a barra é uma estimativa pelo tempo (estimateImportMs), parada em 95%
+// até a resposta chegar.
+export function ImportProgress({ total, creating }) {
+  const [elapsed, setElapsed] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    const id = setInterval(() => setElapsed(Date.now() - start), 400)
+    return () => clearInterval(id)
+  }, [])
+  const expected = estimateImportMs(creating)
+  const percent = Math.min(95, Math.round((elapsed / expected) * 100))
+  const seconds = Math.max(1, Math.round(expected / 1000))
+  return (
+    <div className="rounded-md border border-primary p-3 space-y-2" role="status" aria-live="polite">
+      <p className="text-sm font-medium text-text">
+        Importando {plural(total, 'aluno', 'alunos')}{creating ? ' e gerando as senhas temporárias' : ''}… Não feche esta janela.
+      </p>
+      <div className="h-2 rounded-full bg-surface-2 overflow-hidden" role="progressbar" aria-label="Andamento da importação (estimado)"
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <div className="h-full bg-primary transition-[width] duration-300" style={{ width: `${percent}%` }} />
+      </div>
+      <p className="text-xs text-muted">Leva cerca de {seconds} s (estimativa).</p>
+    </div>
   )
 }
 

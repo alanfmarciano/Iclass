@@ -21,6 +21,11 @@ export function compareTableValues(a, b, dir = 1) {
   return compareText(a, b) * dir
 }
 
+// Caixa de seleção com área de toque de 44 px (celular, desenho P4 'Alunos da turma'): o
+// rótulo inteiro marca a caixa; a caixa visível tem 20 px.
+const CHECK_TARGET = 'inline-flex items-center justify-center w-11 h-11 -my-1.5 cursor-pointer rounded-md hover:bg-surface-2'
+const CHECK_BOX = 'accent-primary w-5 h-5 cursor-pointer'
+
 // Tabela padrão: busca + ordenação + estado vazio + ações em linha (menu ⋯). Busca e
 // ordem pela regra única de web/src/lib/textSearch.js (CRIT-07).
 // Seleção (selectable) e paginação (paginated) são opcionais e desligadas por padrão,
@@ -75,9 +80,11 @@ export function DataTable({
           <thead>
             <tr className="border-b border-border bg-surface-2">
               {selectable && (
-                <th className="w-10 px-4">
-                  <input type="checkbox" checked={allSelected} onChange={toggleAll}
-                    className="accent-primary align-middle" aria-label="Selecionar todos" />
+                <th className="w-12 px-1">
+                  <label className={CHECK_TARGET}>
+                    <input type="checkbox" checked={allSelected} onChange={toggleAll}
+                      className={CHECK_BOX} aria-label="Selecionar todos" />
+                  </label>
                 </th>
               )}
               {columns.map((c) => (
@@ -96,9 +103,11 @@ export function DataTable({
               <tr key={row.id} onClick={() => onRowClick && onRowClick(row)}
                 className={`border-b border-border last:border-0 hover:bg-surface-2/60 ${onRowClick ? 'cursor-pointer' : ''} ${selected.has(row.id) ? 'bg-primary-soft' : ''}`}>
                 {selectable && (
-                  <td className="px-4" onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" checked={selected.has(row.id)} onChange={() => toggleOne(row.id)}
-                      className="accent-primary align-middle" aria-label={`Selecionar ${row.name || row.id}`} />
+                  <td className="px-1" onClick={(e) => e.stopPropagation()}>
+                    <label className={CHECK_TARGET}>
+                      <input type="checkbox" checked={selected.has(row.id)} onChange={() => toggleOne(row.id)}
+                        className={CHECK_BOX} aria-label={`Selecionar ${row.name || row.id}`} />
+                    </label>
                   </td>
                 )}
                 {columns.map((c) => <td key={c.key} className="px-4 py-3 text-text">{c.render ? c.render(row) : row[c.key]}</td>)}

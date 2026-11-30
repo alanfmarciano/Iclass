@@ -8,9 +8,11 @@
 //      responsável; Data de nascimento; Turma, com uma linha de exemplo (que a importação
 //      reconhece e nunca importa)
 // POST /api/admin/students/import   (multipart: arquivo + campos)
-//      modo 'simular': confere e devolve { sha256, colunas, mapeamento, linhas, resumo }
-//      modo 'confirmar': com o sha256 da simulação, cria e matricula, e devolve as senhas
-//      temporárias UMA vez ({ criados: [{ nome, login, senhaTemporaria, ... }] })
+//      modo 'simular': confere e devolve { sha256, conferencia, colunas, mapeamento,
+//      linhas, resumo }
+//      modo 'confirmar': com o sha256 e a conferencia da simulação, cria e matricula, e
+//      devolve as senhas temporárias UMA vez ({ criados: [{ nome, login, senhaTemporaria,
+//      ... }] })
 //
 // Regras:
 // - Permissão students.import no guarda (adminPermissions.js) e de novo aqui. Professor
@@ -19,8 +21,14 @@
 // - O arquivo (campo "arquivo", CSV ou XLSX, até 2 MB e 500 linhas) fica só na memória do
 //   pedido: nada dele é gravado. Simular e confirmar recebem o mesmo arquivo; o servidor
 //   confere tudo de novo na confirmação e recusa com 409 import_changed se o sha256 não
-//   bate (D9). Entre os dois passos alguém pode ter cadastrado o mesmo aluno: a
-//   confirmação vale pelo cadastro de agora.
+//   bate (D9). A 'conferencia' (sha256 do arquivo + curso, turma de destino, mapeamento e
+//   opções) prende também as escolhas: confirmar com outro mapeamento ou outra opção do
+//   que foi mostrado é o mesmo 409, para nunca gravar o que não foi conferido. Entre os
+//   dois passos alguém pode ter cadastrado o mesmo aluno: a confirmação vale pelo cadastro
+//   de agora.
+// - Turma encerrada (B10, academicCalendar.isClassClosed) não recebe matrícula nova, como
+//   no bulk-enroll: linha para ela vira erro na conferência, e a confirmação com a turma
+//   de destino encerrada responde 409 class_closed.
 // - A importação nunca altera um cadastro que já existe (D10): só matricula (com
 //   matricularExistentes, padrão ligado) ou ignora.
 // - Aluno novo nasce Ativo, com senha temporária gerada (scrypt assíncrono, de 4 em 4) e
@@ -28,11 +36,15 @@
 //   hash e na auditoria nem isso.
 // - Prova em andamento numa turma de destino: a simulação avisa e a confirmação recusa
 //   com 409 exam_in_progress (500 senhas seguidas disputariam o servidor com a prova).
+//   "Em andamento" é a aplicação aguardando, em andamento ou pausada dentro da janela da
+//   troca de senha (classExamWindowEnd: fim do cronômetro com folga ou, sem cronômetro,
+//   4 h depois do início): aplicação esquecida aberta há dias não trava a importação.
 // - Auditoria na mesma gravação: student_imported (contagens e sha256, sem nomes) e, por
 //   aluno, 'create' (criado pela importação) ou 'bulk_enroll' (matriculado), na ficha.
 //   Gravação única db.save({ only: ['students', 'auditLogs'] }); se ela falhar, a memória
 //   volta como estava (as senhas mostradas não valeriam).
 // ---------------------------------------------------------------------------
+const crypto = require('node:crypto');
 const express = require('express');
 const multer = require('multer');
 const db = require('../database.js');
@@ -47,6 +59,7 @@ const {
 } = require('../middlewares.js');
 const { outOfScopeMessage } = require('../utils/adminRoles.js');
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
+const academicCalendar = require('../utils/academicCalendar.js');
 const { recordAudit, withdrawUnsavedAuditEntries } = require('../utils/audit.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
 const { body, oneOf, str } = require('../utils/inputSchema.js');
@@ -76,8 +89,32 @@ const SCHEMA = body({
     semEmailPermitido: oneOf(BOOL_TEXT, { label: 'alunos sem e-mail' }),
     matricularExistentes: oneOf(BOOL_TEXT, { label: 'matricular quem já existe' }),
     sha256: str({ pattern: /^[a-f0-9]{64}$/i, label: 'conferência do arquivo' }),
+    conferencia: str({ pattern: /^[a-f0-9]{64}$/i, label: 'conferência da planilha' }),
 });
 const FILE_MISSING = 'Envie a planilha dos alunos (CSV ou XLSX).';
+// Mesma frase do bulk-enroll da trilha B (CLOSED_CLASS_ENROLL_REFUSAL em admin.js).
+const CLOSED_CLASS_ENROLL_REFUSAL = 'Esta turma foi encerrada e não recebe matrícula nova. Para matricular, reabra a turma em Turmas.';
+
+// Turma encerrada? Pela propriedade do módulo (o B10 liga o efeito em academicCalendar).
+function classIsClosed(cls) {
+    return !!(cls && academicCalendar.isClassClosed(cls));
+}
+
+// O que a simulação mostrou, num hash: o arquivo, o destino, o mapeamento (com todas as
+// colunas, na ordem) e as opções. A confirmação só grava com o mesmo valor (D9).
+function conferenceToken(fileSha256, destination, mapping, options) {
+    const columns = Object.keys(mapping || {}).map(Number).sort((a, b) => a - b).map(index => [index, mapping[String(index)] || '']);
+    const payload = JSON.stringify({
+        v: 1,
+        arquivo: String(fileSha256 || '').toLowerCase(),
+        curso: String(destination.course.id),
+        turma: destination.defaultClass ? destination.defaultClass.name : '',
+        colunas: columns,
+        semEmailPermitido: !!options.semEmailPermitido,
+        matricularExistentes: !!options.matricularExistentes,
+    });
+    return crypto.createHash('sha256').update(payload, 'utf8').digest('hex');
+}
 
 function truthy(value, fallback) {
     if (value === undefined || value === null || value === '') return fallback;
@@ -212,6 +249,7 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
                 ...options,
                 canAccessClass: cls => adminCanAccessClass(account, cls.name, cls.courseId),
                 canAccessStudent: student => adminCanAccessStudent(account, student),
+                isClassClosed: classIsClosed,
             });
         return { table, mapping, suggested, problems, analysis, options };
     }
@@ -269,6 +307,14 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
             if (confirming && !req.body.sha256) {
                 return res.status(400).json({ success: false, error: 'Confira a planilha antes de importar.', field: 'sha256' });
             }
+            if (confirming && !req.body.conferencia) {
+                return res.status(400).json({ success: false, error: 'Confira a planilha antes de importar.', field: 'conferencia' });
+            }
+            // Turma de destino encerrada: recusa como o bulk-enroll (a simulação só mostra as
+            // linhas com o erro, para quem confere saber o motivo).
+            if (confirming && classIsClosed(destination.defaultClass)) {
+                return res.status(409).json({ success: false, code: 'class_closed', error: CLOSED_CLASS_ENROLL_REFUSAL });
+            }
 
             let read;
             try {
@@ -284,6 +330,7 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
                     success: true,
                     arquivo: upload.nome,
                     sha256: table.sha256,
+                    conferencia: conferenceToken(table.sha256, destination, mapping, options),
                     formato: table.formato,
                     separador: table.separador,
                     planilha: table.planilha,
@@ -300,6 +347,7 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
                     semEmailPermitido: options.semEmailPermitido,
                     matricularExistentes: options.matricularExistentes,
                     turmaDestino: destination.defaultClass ? destination.defaultClass.name : '',
+                    turmaEncerrada: classIsClosed(destination.defaultClass),
                     provaEmAndamento: blockers,
                     linhas: analysis.linhas.map(importRules.publicRow),
                     resumo: analysis.resumo,
@@ -308,6 +356,9 @@ function createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestErr
 
             if (table.sha256 !== String(req.body.sha256).toLowerCase()) {
                 return res.status(409).json({ success: false, code: 'import_changed', error: 'O arquivo mudou desde a conferência. Confira a planilha de novo antes de importar.' });
+            }
+            if (conferenceToken(table.sha256, destination, mapping, options) !== String(req.body.conferencia).toLowerCase()) {
+                return res.status(409).json({ success: false, code: 'import_changed', error: 'As colunas, as opções ou a turma mudaram desde a conferência. Confira a planilha de novo antes de importar.' });
             }
             if (problems.length) {
                 return res.status(400).json({ success: false, code: 'mapping_invalid', error: problems.join(' ') });
