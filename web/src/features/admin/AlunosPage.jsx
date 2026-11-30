@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ClipboardList, Eye, History, KeyRound, LockOpen, MessageSquare, Pencil, ShieldAlert, ShieldCheck, Trash2, Unlock, UserMinus, UserPlus, UsersRound } from 'lucide-react'
+import { ClipboardList, Download, Eye, FileSpreadsheet, History, KeyRound, LockOpen, MessageSquare, Pencil, ShieldAlert, ShieldCheck, Trash2, Unlock, UserMinus, UserPlus, UsersRound } from 'lucide-react'
 import { DataTable } from '../../components/ui/Table'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -12,6 +12,7 @@ import { StudentCloseDialog } from './StudentCloseDialog'
 import { isAnonymizedStatus, isClosedStatus } from './studentDeletion'
 import { StudentPasswordResetDialog, TemporaryPasswordNotice } from './StudentPasswordDialogs'
 import { StudentAuditPanel } from './StudentAuditPanel'
+import StudentImportWizard from './StudentImportWizard'
 import { AcademicGradeBadge, historyGrade } from './AcademicGradeBadge'
 import { LoginProtectionBadge, UNLOCK_LOGIN_HINT } from './loginProtection'
 import { passwordHint } from '../../lib/passwordPolicy'
@@ -20,6 +21,7 @@ import { PageState } from '../../components/ui/PageState'
 import { Switch } from '../../components/ui/Switch'
 import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
+import { csvCell } from '../../lib/csv'
 import { criterioOf, fmtGrade, gradeOf, gradeTone } from '../../lib/grades'
 import { useToast } from '../../context/ToastProvider'
 import { useAuth } from '../../context/AuthProvider'
@@ -77,6 +79,9 @@ export default function AlunosPage() {
   // Criar, alterar e redefinir a senha do aluno pedem students.edit (D16 do P4): a
   // Coordenação (só consulta) e o Professor auxiliar não têm, e o servidor responde 403.
   const canEditStudent = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_EDIT)
+  // Importar planilha (C20 / P4-S6): students.import (professor na turma dele, secretaria e
+  // administrador). A Coordenação e o Professor auxiliar não têm.
+  const canImport = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_IMPORT)
   // O histórico de provas da turma vem de Resultados (page.results): sem ela, nem a
   // consulta nem o botão Histórico (a Secretaria e o Professor auxiliar).
   const canResults = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_RESULTS)
@@ -117,7 +122,21 @@ export default function AlunosPage() {
   const [releaseItems, setReleaseItems] = useState([])
   const [released, setReleased] = useState({})
   const [saving, setSaving] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  // Seleção em lote na lista da turma (C20 / P4-S6, UXI-18): matricular em outra turma,
+  // mudar a situação e exportar só os escolhidos. A linha é do e-mail, como no Diretório.
+  const [selectedIds, setSelectedIds] = useState([])
+  const [bulkOpen, setBulkOpen] = useState(null) // 'turma' | 'situacao'
+  const [bulkValue, setBulkValue] = useState('')
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkMsg, setBulkMsg] = useState(null)
+  // Para matricular em outra turma é preciso a lista de todas as turmas da conta (a de
+  // cima vem recortada pela turma aberta); só é pedida quando o diálogo abre.
+  const allClasses = useApi(bulkOpen === 'turma' ? '/api/admin/classes' : null)
   const toast = useToast()
+
+  // Trocar de turma no topo começa uma seleção nova.
+  useEffect(() => { setSelectedIds([]); setBulkOpen(null); setBulkMsg(null) }, [activeCourseId, activeClassName])
 
   const courseClasses = useMemo(() => (classes || []).filter((c) => c.courseId === activeCourseId && c.name === activeClassName), [classes, activeCourseId, activeClassName])
   const courseClassNames = useMemo(() => new Set(courseClasses.map((c) => c.name)), [courseClasses])
@@ -303,6 +322,54 @@ export default function AlunosPage() {
     } catch (e) { toast.error(e.message) } finally { setUnlocking(false) }
   }
 
+  const courseNameById = useMemo(() => new Map((courses || []).map((course) => [course.id, course.name])), [courses])
+  // Turmas para "Matricular em outra turma": todas as da conta, menos a aberta.
+  const otherClasses = useMemo(() => (allClasses.data || [])
+    .filter((c) => !(c.courseId === activeCourseId && c.name === activeClassName)), [allClasses.data, activeCourseId, activeClassName])
+  const tableRows = useMemo(() => filteredStudents.map((s, i) => ({ id: s.email || i, ...s, emailShown: displayEmail(s.email) })), [filteredStudents])
+  // A seleção vale só para quem está na lista (depois de um lote ou de recarregar, quem saiu
+  // da turma sai da seleção).
+  const selectedRows = useMemo(() => {
+    const wanted = new Set(selectedIds)
+    return tableRows.filter((row) => wanted.has(row.id))
+  }, [tableRows, selectedIds])
+
+  const openBulk = (kind) => { setBulkOpen(kind); setBulkValue(''); setBulkMsg(null) }
+  async function applyBulk() {
+    if (!bulkValue || !selectedRows.length) return
+    setBulkBusy(true); setBulkMsg(null)
+    try {
+      const emails = selectedRows.map((row) => row.email)
+      let res
+      if (bulkOpen === 'turma') {
+        // Turma vai com o curso: o mesmo nome de turma pode existir em mais de um curso.
+        const sep = bulkValue.indexOf('::')
+        res = await api.post('/api/admin/student/bulk-enroll', { emails, courseId: bulkValue.slice(0, sep), className: bulkValue.slice(sep + 2) })
+      } else {
+        res = await api.post('/api/admin/student/bulk-status', { emails, status: bulkValue })
+      }
+      setBulkMsg({ ok: true, text: `${res.updated} ${res.updated === 1 ? 'aluno atualizado' : 'alunos atualizados'}.`, skipped: res.skipped || [] })
+      setSelectedIds([])
+      setBulkOpen(null)
+      refetch()
+    } catch (e) {
+      setBulkMsg({ ok: false, text: e.message })
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  // Exporta os selecionados (CSV com BOM, para o Excel ler os acentos).
+  function exportSelected() {
+    const head = ['Nome', 'Nome social', 'E-mail', 'Matrícula', 'Turmas', 'Situação']
+    const body = selectedRows.map((s) => [s.name || '', s.nomeSocial || '', displayEmail(s.email), s.matricula || '', studentClassNames(s).join(' | '), s.status || 'Ativo'])
+    const csv = [head, ...body].map((line) => line.map(csvCell).join(';')).join('\r\n')
+    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' }))
+    const a = document.createElement('a')
+    a.href = url; a.download = 'alunos-selecionados.csv'; a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   const columns = [
     { key: 'name', label: 'Nome', render: (r) => (
       <div className="flex items-center gap-2">
@@ -325,14 +392,64 @@ export default function AlunosPage() {
         <div><h1 className="text-2xl font-bold text-text">Alunos</h1><p className="text-sm text-muted">{filteredStudents.length} contas em {courseName || activeCourseId} · {activeClassName}</p></div>
         <div className="flex flex-wrap items-center gap-2">
           {activeCourseId && activeClassName && <Button variant="secondary" icon={UsersRound} onClick={() => nav(groupsPath(activeCourseId, activeClassName), { state: { voltar: '/alunos' } })}>Grupos</Button>}
+          {canImport && activeCourseId && activeClassName && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importar planilha</Button>}
           {canEditStudent && <Button icon={UserPlus} onClick={() => { setForm({ ...emptyForm(), courseId: activeCourseId, classes: [activeClassName] }); setOpen(true) }}>Novo aluno</Button>}
         </div>
       </div>
+
+      {canEditStudent && selectedRows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 rounded-xl bg-primary-soft border border-primary" role="region" aria-label="Ações em lote">
+          <span className="text-sm font-semibold text-text">{selectedRows.length} {selectedRows.length === 1 ? 'aluno selecionado' : 'alunos selecionados'}</span>
+          <Button size="sm" variant="secondary" onClick={() => openBulk('turma')}>Matricular em outra turma</Button>
+          <Button size="sm" variant="secondary" onClick={() => openBulk('situacao')}>Mudar situação</Button>
+          <Button size="sm" variant="secondary" icon={Download} onClick={exportSelected}>Exportar</Button>
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelectedIds([])}>Limpar seleção</Button>
+        </div>
+      )}
+
+      {bulkMsg && !bulkOpen && (
+        <div role="status" className={`px-4 py-3 rounded-xl text-sm ${bulkMsg.ok ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
+          {bulkMsg.text}
+          {bulkMsg.skipped?.length > 0 && (
+            <ul className="mt-1 text-xs opacity-90">
+              {bulkMsg.skipped.map((s, i) => <li key={i}>{displayEmail(s.email)}: {s.reason}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+
       <PageState loading={loading} error={error} onRetry={refetch}>
-        <DataTable columns={columns} rows={filteredStudents.map((s, i) => ({ id: s.email || i, ...s, emailShown: displayEmail(s.email) }))}
+        <DataTable columns={columns} rows={tableRows}
           searchKeys={['name', 'nomeSocial', 'emailShown', 'matricula', 'studentClass']} rowActions={(r) => setMenuRow(r)} onRowClick={(r) => nav('/alunos/' + studentRouteKey(r))}
-          emptyTitle="Nenhum aluno" emptyDesc="Cadastre o primeiro aluno." />
+          selectable={canEditStudent} selectedIds={selectedIds} onSelectionChange={setSelectedIds}
+          emptyTitle="Nenhum aluno" emptyDesc={canImport ? 'Cadastre o primeiro aluno ou importe a planilha da turma.' : 'Cadastre o primeiro aluno.'} />
       </PageState>
+
+      <Modal open={!!bulkOpen} onClose={() => setBulkOpen(null)}
+        title={bulkOpen === 'turma' ? 'Matricular em outra turma' : 'Mudar situação'}
+        description={`${selectedRows.length} ${selectedRows.length === 1 ? 'aluno selecionado' : 'alunos selecionados'}.${bulkOpen === 'turma' ? ' Eles continuam nesta turma.' : ''}`}
+        footer={<>
+          <Button variant="ghost" onClick={() => setBulkOpen(null)}>Cancelar</Button>
+          <Button onClick={applyBulk} loading={bulkBusy} disabled={!bulkValue}>Aplicar</Button>
+        </>}>
+        {bulkOpen === 'turma' ? (
+          <Select label="Turma de destino" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} disabled={allClasses.loading}>
+            <option value="">{allClasses.loading ? 'Carregando turmas…' : 'Selecione…'}</option>
+            {otherClasses.map((c) => <option key={`${c.courseId}::${c.name}`} value={`${c.courseId}::${c.name}`}>{c.name}{courseNameById.get(c.courseId) ? ` · ${courseNameById.get(c.courseId)}` : ''}</option>)}
+          </Select>
+        ) : (
+          <Select label="Nova situação" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
+            <option value="">Selecione…</option>
+            {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+          </Select>
+        )}
+        {bulkOpen === 'turma' && allClasses.data && !otherClasses.length && <p className="mt-3 text-sm text-muted">Não há outra turma disponível para a sua conta.</p>}
+        {allClasses.error && bulkOpen === 'turma' && <p className="mt-3 text-sm text-danger">{allClasses.error.message || String(allClasses.error)}</p>}
+        {bulkMsg && !bulkMsg.ok && <p className="mt-3 text-sm text-danger">{bulkMsg.text}</p>}
+      </Modal>
+
+      <StudentImportWizard open={importOpen} onClose={() => setImportOpen(false)} onImported={() => refetch()}
+        courseId={activeCourseId} studentClass={activeClassName} courseName={courseName} />
 
       <Modal open={open} onClose={() => setOpen(false)} title="Novo aluno" description="Cadastre uma conta de aluno."
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button><Button loading={saving} onClick={create}>Salvar aluno</Button></>}>

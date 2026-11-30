@@ -229,6 +229,7 @@ const { createAdminPreviewRouter } = require('./adminPreview.js');
 const { createAdminMessagesRouter } = require('./adminMessages.js');
 const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
+const { createAdminStudentImportRouter } = require('./adminStudentImport.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
 const { body, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
@@ -4008,6 +4009,8 @@ router.use(createAdminAcademicRouter());
 router.use(createAdminCorrectionsRouter());
 router.use(createAdminQuestionBankRouter());
 router.use(createAdminAssignmentsRouter());
+// Importar alunos por planilha (C20 / P4-S6): modelo, simular e confirmar.
+router.use(createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestError }));
 // Pacote de curso (P4-S14): exportar e importar entre instalações.
 router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
 router.use(createAdminGroupsRouter());

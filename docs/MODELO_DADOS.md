@@ -238,6 +238,15 @@ Antes, toda questão era "uma correta" (2 a 8 alternativas, `correctAnswer` com 
 - Nenhuma migração: aplicação sem os campos é regular, da turma inteira e sem exceções (leitura com padrão). As preparadas desta versão em diante gravam os três campos. Voltar para o 281029f pelo backup `pre-atualizacao` não tem problema; abrir o banco novo no 281029f faria a segunda chamada aparecer para a turma inteira.
 - **Ciclo de vida do aluno** (handler `examParticipation` em `utils/studentDataHandlers.js`): troca de e-mail renomeia a lista e as exceções; anonimizar e apagar de vez tiram o aluno das duas; mesclar passa o que era do que sai para o que fica; Meus dados ganha a seção "Participação e exceções em provas" (o administrador vê também quem concedeu e quando).
 
+## Alunos importados por planilha (fase 3, C20 / P4-S6)
+
+Campos novos em `students`, opcionais e só de registro (nenhuma migração; cadastro sem eles é o de sempre):
+
+- **`createdVia: 'importacao'`**: o aluno nasceu pela importação de planilha (`POST /api/admin/students/import`).
+- **`importSha256`**: o sha256 do arquivo importado (o mesmo da entrada `student_imported` da auditoria), para achar quem veio de qual planilha.
+- O resto é o cadastro de sempre: `id` estável, `status: 'Ativo'`, `classes [{ name, courseId, period }]` e `studentClass`, `mustChangePassword` com o motivo `created`, `semEmail` e o endereço interno para quem não tem e-mail. A senha temporária não fica em lugar nenhum (só o hash).
+- Abrir o banco numa versão anterior ignora os dois campos.
+
 ## Grupos em avisos, liberação, chamada e provas (fase 3, C19 / P5-S5)
 
 Campos novos, todos opcionais e de leitura tolerante (nenhuma migração; dado antigo sem eles se comporta como antes):

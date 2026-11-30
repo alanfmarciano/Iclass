@@ -557,6 +557,22 @@ function recordAudit(memory, fields = {}, options = {}) {
 // ------------------------------------------------------------ leitura
 // Hora da entrada em ms: número usado direto, texto ISO (ou só dígitos) convertido.
 // Inválida vira 0 (vai para o fim de uma lista do mais novo para o mais antigo).
+// Tira da memória as entradas que um pedido acabou de registrar com recordAudit e cuja
+// gravação no banco falhou (fase 3, C20: a importação de alunos desfaz os alunos criados
+// quando o db.save falha, e a trilha não pode dizer que eles foram criados). Só para essas:
+// as entradas são achadas pela referência do objeto que recordAudit pôs no fim da lista,
+// nunca por campo, e entrada já gravada não passa por aqui (a trilha continua só de
+// acréscimo para o que chegou ao disco). Devolve quantas saíram.
+function withdrawUnsavedAuditEntries(memory, entries) {
+    if (!memory || !Array.isArray(memory.auditLogs) || !Array.isArray(entries)) return 0;
+    let removed = 0;
+    entries.forEach(entry => {
+        const at = memory.auditLogs.lastIndexOf(entry);
+        if (at >= 0) { memory.auditLogs.splice(at, 1); removed += 1; }
+    });
+    return removed;
+}
+
 function auditTimestamp(value) {
     if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : 0;
     if (typeof value !== 'string' || !value.trim()) return 0;
@@ -679,4 +695,5 @@ module.exports = {
     actionLabel,
     auditTimestamp,
     getClientIp,
+    withdrawUnsavedAuditEntries,
 };
