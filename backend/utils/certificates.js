@@ -924,6 +924,24 @@ function purgeCertificateAuditTexts(memory, certificateIds) {
     return changed;
 }
 
+// Registro do certificado na ficha do aluno (GET /api/admin/student/academic, permissão
+// page.students) para quem NÃO tem students.certificates (professor, Coordenação,
+// Professor auxiliar): o registro vai com o mesmo formato, mas sem o texto interno da
+// escola (justificativa do "emitir mesmo assim", que pode ter dado de saúde, e motivo do
+// cancelamento) nem o hash do modelo e quem gerou o documento. Quem tem
+// students.certificates (administrador e Secretaria) recebe o registro inteiro.
+const STAFF_HIDDEN = Object.freeze(['modeloHash', 'documentoGeradoPor', 'revokeReason']);
+function certificateRecordWithoutInternalText(item) {
+    if (!isPlainObject(item)) return item;
+    const copy = { ...item };
+    STAFF_HIDDEN.forEach(key => { delete copy[key]; });
+    if (isPlainObject(copy.elegibilidade)) {
+        const { justificativa, ...elegibilidade } = copy.elegibilidade;
+        copy.elegibilidade = elegibilidade;
+    }
+    return copy;
+}
+
 // Registro do certificado na cópia de Meus dados do aluno (exportSection abaixo).
 const STUDENT_EXPORT_HIDDEN = Object.freeze(['modeloHash', 'documentoGeradoPor']);
 function studentExportRecord(item) {
@@ -1065,6 +1083,7 @@ module.exports = {
     publicCertificateView,
     studentCertificateView,
     adminCertificateView,
+    certificateRecordWithoutInternalText,
     certificateDocument,
     issueDefaults,
     holderState,

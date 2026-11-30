@@ -246,6 +246,7 @@ const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminDiaryRouter } = require('./adminDiary.js');
 // Certificado no servidor (B16 / P4-S11): rotas novas e o emissor das rotas antigas.
 const certificateRoutes = require('./adminCertificates.js');
+const { certificateRecordWithoutInternalText } = require('../utils/certificates.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
 const { body, bool, either, int, list, num, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
@@ -2331,7 +2332,12 @@ router.get('/api/admin/student/academic', (req, res) => {
         const progressMap = (db.memory.progress && db.memory.progress[email]) || {};
         const completedUnits = Object.keys(progressMap).filter(k => progressMap[k]);
         const attendance = (db.memory.attendance || []).filter(a => a.studentEmail === email).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-        const certificates = (db.memory.certificates || []).filter(c => c.studentEmail === email).sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0));
+        // Certificados (B16): sem students.certificates (professor, Coordenação, Professor
+        // auxiliar), o registro vem sem a justificativa, o motivo do cancelamento e o hash
+        // do modelo (certificateRecordWithoutInternalText); a lista em si continua visível.
+        const canManageCertificates = hasAdminCapability(matchedAdmin, 'students.certificates');
+        const certificates = (db.memory.certificates || []).filter(c => c.studentEmail === email).sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0))
+            .map(c => (canManageCertificates ? c : certificateRecordWithoutInternalText(c)));
         const moduleAccess = (db.memory.moduleAccess || []).filter(m => m.studentEmail === email).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, 50);
         res.json({
             ...(withGrades ? {} : { gradesHidden: true }),

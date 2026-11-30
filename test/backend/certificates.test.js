@@ -776,3 +776,38 @@ test('[UC-CERT-005] Identidade visual e curso: modelo do certificado validado e 
     assert.equal(created.status, 200, JSON.stringify(created.body));
     assert.deepEqual(db.memory.courses.find(item => item.id === 'curso-novo').certificado, { cargaHoraria: 160 });
 });
+
+test('[UC-CERT-004] ficha do aluno: sem students.certificates (professor), o certificado vem sem a justificativa, o motivo do cancelamento e o hash do modelo', async () => {
+    const issued = await issue('admin', { email: BRUNO, ignorarRequisitos: true, justificativa: 'Bruno trouxe laudo médico; aceitar' });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    const revoked = await as('admin', request(app).post('/api/admin/certificates/revoke')).send({ id: issued.body.certificado.id, reason: 'Erro: Bruno não concluiu o estágio' });
+    assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+    const academic = who => as(who, request(app).get('/api/admin/student/academic').query({ email: BRUNO }));
+
+    const prof = await academic('prof');
+    assert.equal(prof.status, 200, JSON.stringify(prof.body));
+    const profCopy = prof.body.certificates.find(item => item.id === issued.body.certificado.id);
+    assert.ok(profCopy, 'o professor continua vendo a lista');
+    const raw = JSON.stringify(prof.body.certificates);
+    assert.ok(!raw.includes('laudo'), 'sem a justificativa do "emitir mesmo assim"');
+    assert.ok(!raw.includes('estágio'), 'sem o motivo do cancelamento');
+    assert.equal('modeloHash' in profCopy, false);
+    assert.equal('revokeReason' in profCopy, false);
+    assert.equal('justificativa' in profCopy.elegibilidade, false);
+    assert.equal(profCopy.elegibilidade.ignorada, true);
+    assert.equal(profCopy.status, 'Cancelado');
+    assert.equal(profCopy.code, issued.body.certificado.codigo);
+
+    // Administrador e Secretaria (students.certificates) recebem o registro inteiro.
+    for (const who of ['admin', 'sec']) {
+        const full = await academic(who);
+        assert.equal(full.status, 200, `${who}: ${JSON.stringify(full.body)}`);
+        const copy = full.body.certificates.find(item => item.id === issued.body.certificado.id);
+        assert.equal(copy.elegibilidade.justificativa, 'Bruno trouxe laudo médico; aceitar', who);
+        assert.equal(copy.revokeReason, 'Erro: Bruno não concluiu o estágio', who);
+    }
+    // O registro gravado não muda.
+    const stored = db.memory.certificates.find(item => item.id === issued.body.certificado.id);
+    assert.equal(stored.elegibilidade.justificativa, 'Bruno trouxe laudo médico; aceitar');
+    assert.ok(stored.modeloHash);
+});
