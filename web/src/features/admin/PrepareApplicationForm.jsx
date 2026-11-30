@@ -54,7 +54,15 @@ function candidateGroups(candidates) {
 
 // Estado inicial do "Para quem": turma inteira, sem exceções.
 export function initialAudience() {
-  return { mode: 'turma', selected: [], overrides: {}, groupId: '', touched: false }
+  return { mode: 'turma', selected: [], overrides: {}, groupId: '', frozenGroupId: '', frozenList: [], touched: false }
+}
+
+// A aplicação já preparada para um grupo, com o mesmo grupo escolhido: a lista é a que
+// ficou congelada na preparação (D18), não a do grupo de agora. O professor marca e
+// desmarca como em "Escolher alunos" (e acrescenta quem entrou no grupo depois); o
+// servidor mantém a lista mandada e o grupo como rótulo.
+export function isFrozenGroup(audience) {
+  return audience?.mode === 'grupo' && !!audience.frozenGroupId && audience.groupId === audience.frozenGroupId
 }
 
 // Estado do "Para quem" a partir de uma aplicação já preparada (a resposta de
@@ -64,10 +72,10 @@ export function audienceFromApplication(data) {
   const students = data?.students || []
   const list = Array.isArray(application.participants) ? application.participants : null
   const finalidade = application.finalidade || 'regular'
-  // Aplicação preparada para um grupo (P5-S5): volta como "Um grupo" enquanto o grupo
-  // estiver ativo na turma; arquivado, a lista congelada aparece como "Escolher alunos".
-  const groupId = finalidade === 'regular' && list && application.groupId
-    && candidateGroups(data).some((group) => group.id === application.groupId) ? application.groupId : ''
+  // Aplicação preparada para um grupo (P5-S5): volta como "Um grupo", com a lista que
+  // ficou congelada na preparação (mesmo com o grupo já arquivado); salvar uma exceção não
+  // troca a lista pelos membros de agora (D18).
+  const groupId = finalidade === 'regular' && list && application.groupId ? application.groupId : ''
   const mode = finalidade === 'segunda_chamada' ? 'segunda_chamada'
     : finalidade === 'recuperacao' ? 'recuperacao'
       : groupId ? 'grupo'
@@ -83,7 +91,7 @@ export function audienceFromApplication(data) {
       motivo: student.override.motivo || '',
     }
   })
-  return { mode, selected: list || [], overrides, groupId, touched: true }
+  return { mode, selected: list || [], overrides, groupId, frozenGroupId: groupId, frozenList: groupId ? [...list] : [], touched: true }
 }
 
 function finalidadeOf(mode) {
@@ -96,7 +104,7 @@ function finalidadeOf(mode) {
 export function audienceProblem(audience) {
   if (!audience || audience.mode === 'turma') return overridesProblem(audience)
   if (audience.mode === 'grupo' && !audience.groupId) return 'Escolha o grupo desta aplicação.'
-  if (audience.mode === 'grupo' && !audience.selected.length) return 'Este grupo não tem alunos ativos na turma.'
+  if (audience.mode === 'grupo' && !isFrozenGroup(audience) && !audience.selected.length) return 'Este grupo não tem alunos ativos na turma.'
   if (!audience.selected.length) return 'Escolha pelo menos um aluno para esta aplicação.'
   return overridesProblem(audience)
 }
@@ -135,7 +143,9 @@ export function audiencePayload(audience, { timerMode } = {}) {
     participants: audience.mode === 'turma' ? null : [...audience.selected],
   }
   // Um grupo (P5-S5): o servidor grava os membros atuais do grupo como a lista e o grupo
-  // como rótulo da aplicação; sem groupId, a aplicação deixa de ser de um grupo.
+  // como rótulo da aplicação; com o mesmo grupo da aplicação já preparada, vale a lista
+  // mandada (a congelada, com o que o professor marcou). Sem groupId, a aplicação deixa de
+  // ser de um grupo.
   if (audience.mode === 'grupo' && audience.groupId) payload.groupId = audience.groupId
   if (Object.keys(studentOverrides).length) payload.studentOverrides = studentOverrides
   return payload
@@ -217,10 +227,20 @@ export function ApplicationAudienceFields({ value, onChange, candidates, loading
   const nameOf = useMemo(() => new Map(students.map((student) => [student.email, student.name || displayEmail(student.email)])), [students])
   const locked = useMemo(() => new Set(lockedEmails), [lockedEmails])
   const selected = useMemo(() => new Set(audience.selected), [audience.selected])
-  const restricted = audience.mode !== 'turma' && audience.mode !== 'grupo'
+  const frozen = isFrozenGroup(audience)
+  // A lista de marcar: Escolher alunos, Segunda chamada, Recuperação e a aplicação de um
+  // grupo já preparada (a lista congelada).
+  const restricted = audience.mode !== 'turma' && (audience.mode !== 'grupo' || frozen)
   const groups = useMemo(() => candidateGroups(candidates), [candidates])
   const groupMode = audience.mode === 'grupo'
   const chosenGroup = groups.find((group) => group.id === audience.groupId) || null
+  // O grupo da aplicação que já não está entre os ativos (arquivado): continua no seletor
+  // como rótulo da lista congelada.
+  const frozenGroupLabel = candidates?.application?.grupo && candidates.application.grupo.id === audience.frozenGroupId ? candidates.application.grupo : null
+  const missingFrozenGroup = audience.frozenGroupId && !groups.some((group) => group.id === audience.frozenGroupId) ? (frozenGroupLabel || { id: audience.frozenGroupId, nome: 'Grupo da preparação', conjunto: '', arquivado: true }) : null
+  // Diferença entre a lista congelada e o grupo de agora (só com o grupo ainda ativo).
+  const joinedLater = frozen && chosenGroup ? (chosenGroup.membros || []).filter((email) => !selected.has(email)) : []
+  const leftLater = frozen && chosenGroup ? audience.selected.filter((email) => !(chosenGroup.membros || []).includes(email)) : []
   const visible = useMemo(() => students.filter((student) => matchesSearch([student.name, student.email], query)), [students, query])
   const modeInfo = AUDIENCE_MODES.find((mode) => mode.value === audience.mode) || AUDIENCE_MODES[0]
   const exceptionEmails = Object.keys(audience.overrides || {})
@@ -266,13 +286,26 @@ export function ApplicationAudienceFields({ value, onChange, candidates, loading
   }
 
   // Escolher o grupo: a lista passa a ser a dos membros ativos dele (os que já estavam
-  // numa prova em andamento continuam, como em "Escolher alunos").
+  // numa prova em andamento continuam, como em "Escolher alunos"). Voltar ao grupo da
+  // aplicação já preparada devolve a lista congelada na preparação.
   function chooseGroup(groupId) {
+    if (audience.frozenGroupId && groupId === audience.frozenGroupId) {
+      const nextSelected = [...new Set([...(audience.frozenList || []), ...audience.selected.filter((email) => locked.has(email))])]
+      const overrides = Object.fromEntries(Object.entries(audience.overrides || {}).filter(([email]) => nextSelected.includes(email)))
+      update({ groupId, selected: nextSelected, overrides })
+      return
+    }
     const group = groups.find((entry) => entry.id === groupId)
     const members = group ? (group.membros || []) : []
     const nextSelected = [...new Set([...members, ...audience.selected.filter((email) => locked.has(email))])]
     const overrides = Object.fromEntries(Object.entries(audience.overrides || {}).filter(([email]) => nextSelected.includes(email)))
     update({ groupId: group ? group.id : '', selected: nextSelected, overrides })
+  }
+
+  // Lista congelada: acrescenta quem entrou no grupo depois da preparação.
+  function addJoined() {
+    if (!joinedLater.length) return
+    update({ selected: [...audience.selected, ...joinedLater] })
   }
 
   function toggle(email) {
@@ -329,18 +362,37 @@ export function ApplicationAudienceFields({ value, onChange, candidates, loading
             </button>
           ))}
         </div>
-        <p className="text-xs text-subtle">{lockMode ? 'A prova já começou: dá para acrescentar alunos, não tirar.' : modeInfo.hint}</p>
+        <p className="text-xs text-subtle">{lockMode ? 'A prova já começou: dá para acrescentar alunos, não tirar.' : frozen ? 'A lista é a do grupo quando a aplicação foi preparada. Mudar o grupo depois não muda esta lista: marque ou desmarque aqui quem precisar.' : modeInfo.hint}</p>
       </fieldset>
 
       {groupMode && !loading && !error && (
         <div className="space-y-2 rounded-lg border border-border p-3" data-testid="audience-group">
           <Select label="Grupo" value={audience.groupId || ''} disabled={lockMode} onChange={(e) => chooseGroup(e.target.value)}>
             <option value="">Escolha o grupo…</option>
+            {missingFrozenGroup && (
+              <option value={missingFrozenGroup.id}>{missingFrozenGroup.conjunto ? `${missingFrozenGroup.conjunto} · ${missingFrozenGroup.nome}` : missingFrozenGroup.nome} (arquivado)</option>
+            )}
             {groups.map((group) => (
               <option key={group.id} value={group.id}>{group.conjunto ? `${group.conjunto} · ${group.nome}` : group.nome} ({group.quantidade} {group.quantidade === 1 ? 'aluno' : 'alunos'})</option>
             ))}
           </Select>
-          {chosenGroup && (
+          {frozen && (
+            <div className="space-y-2" data-testid="audience-group-frozen">
+              {joinedLater.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-2/60 p-2 text-sm text-text">
+                  <span className="min-w-[12rem] flex-1">Entraram no grupo depois da preparação: {joinedLater.map((email) => nameOf.get(email) || displayEmail(email)).join(', ')}.</span>
+                  <Button size="sm" variant="secondary" icon={UserPlus} onClick={addJoined}>Acrescentar à lista</Button>
+                </div>
+              )}
+              {leftLater.length > 0 && (
+                <p className="text-xs text-subtle">
+                  Saíram do grupo depois e continuam na lista: {leftLater.map((email) => nameOf.get(email) || displayEmail(email)).join(', ')}.{lockMode ? '' : ' Desmarque quem não deve fazer.'}
+                </p>
+              )}
+              {missingFrozenGroup && <p className="text-xs text-subtle">Este grupo foi arquivado; a lista desta aplicação continua a mesma.</p>}
+            </div>
+          )}
+          {chosenGroup && !frozen && (
             <p className="text-sm text-text">
               <Users size={15} className="mr-1 inline" aria-hidden />
               {audience.selected.length ? audience.selected.map((email) => nameOf.get(email) || displayEmail(email)).join(', ') : 'Nenhum aluno ativo neste grupo.'}

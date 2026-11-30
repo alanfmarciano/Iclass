@@ -608,19 +608,99 @@ test('[UC-PROVA-006] [UC-GRUPO-003] Para quem: um grupo grava os membros na prep
     assert.deepEqual(view.body.application.grupo, { id: 'grp_1_aaaaaa', nome: 'Laboratório A', conjunto: 'Laboratório', arquivado: false });
     assert.equal(view.body.application.groupId, 'grp_1_aaaaaa');
 
-    // Rota de participantes: escolher o grupo de novo pega os membros de agora; uma lista
-    // própria tira o rótulo.
+    // Rota de participantes com o mesmo grupo da aplicação: a lista congelada fica (D18);
+    // só a lista mandada junto muda (o professor acrescenta quem entrou no grupo depois).
     const again = await admin(request(app).post(`/api/admin/exam-applications/${application.id}/participants`)).send({ groupId: 'grp_1_aaaaaa' }).expect(200);
-    assert.deepEqual(again.body.application.participants, [ALICE, CARLA]);
+    assert.equal(again.body.unchanged, true);
+    assert.deepEqual(again.body.application.participants, [ALICE, BRUNO]);
     assert.equal(again.body.application.grupo.nome, 'Laboratório A');
+    const added = await admin(request(app).post(`/api/admin/exam-applications/${application.id}/participants`))
+        .send({ groupId: 'grp_1_aaaaaa', participants: [ALICE, BRUNO, CARLA] }).expect(200);
+    assert.deepEqual(added.body.application.participants, [ALICE, BRUNO, CARLA]);
+    assert.equal(added.body.application.groupId, 'grp_1_aaaaaa');
+    // Uma lista própria tira o rótulo; escolher o grupo de novo (outro grupo que o da
+    // aplicação, aqui nenhum) pega os membros de agora.
     const own = await admin(request(app).post(`/api/admin/exam-applications/${application.id}/participants`)).send({ participants: [ALICE] }).expect(200);
     assert.equal(own.body.application.groupId, null);
     assert.equal(own.body.application.grupo, undefined);
     const whole = await admin(request(app).post(`/api/admin/exam-applications/${application.id}/participants`)).send({ groupId: 'grp_1_aaaaaa' }).expect(200);
     assert.equal(whole.body.application.groupId, 'grp_1_aaaaaa');
+    assert.deepEqual(whole.body.application.participants, [ALICE, CARLA]);
     const all = await admin(request(app).post(`/api/admin/exam-applications/${application.id}/participants`)).send({ participants: null }).expect(200);
     assert.equal(all.body.application.participants, null);
     assert.equal(all.body.application.groupId, null);
+});
+
+// Rodada de ajuste 2 do C19 (D18, lista congelada): o modal "Alunos desta aplicação" de
+// uma aplicação de grupo manda { finalidade, participants (a lista congelada), groupId,
+// studentOverrides }. Antes, o servidor trocava a lista pelos membros de agora sempre que
+// recebia groupId: salvar uma exceção tirava da preparada quem tinha saído do grupo, e na
+// prova em andamento dava 400 "só dá para acrescentar". Também: grupo só na finalidade
+// regular (a recuperação com groupId era aceita, contra a API.md).
+test('[UC-PROVA-006] [UC-GRUPO-003] exceção salva no modal de aplicação de grupo mantém a lista congelada depois de o grupo mudar', async () => {
+    const membro = email => ({ email, studentId: null, adicionadoEm: 1, adicionadoPor: 'admin@participantes.local' });
+    const GROUP = 'grp_1_aaaaaa';
+    const OTHER = 'grp_1_eeeeee';
+    db.memory.classGroups = [
+        {
+            id: GROUP, schemaVersion: 1, courseId, studentClass, nome: 'Laboratório A', conjunto: 'Laboratório', tipo: 'subturma', membros: [ALICE, BRUNO].map(membro),
+            criadoEm: 1, criadoPor: 'admin@participantes.local', atualizadoEm: 1, atualizadoPor: 'admin@participantes.local', arquivadoEm: null, arquivadoPor: null,
+        },
+        {
+            id: OTHER, schemaVersion: 1, courseId, studentClass, nome: 'Laboratório B', conjunto: 'Laboratório', tipo: 'subturma', membros: [CARLA].map(membro),
+            criadoEm: 1, criadoPor: 'admin@participantes.local', atualizadoEm: 1, atualizadoPor: 'admin@participantes.local', arquivadoEm: null, arquivadoPor: null,
+        },
+    ];
+    const historyId = await createHistory();
+    const recovery = await prepare(historyId, { groupId: GROUP, finalidade: 'recuperacao' }, 400);
+    assert.equal(recovery.body.field, 'applicationOptions.groupId');
+    assert.match(recovery.body.error, /recuperação não é feita por grupo/);
+    assert.equal(db.memory.examApplications.length, 0);
+
+    const participants = (id, body) => admin(request(app).post(`/api/admin/exam-applications/${id}/participants`)).send(body);
+    const modalPayload = extra => ({ finalidade: 'regular', participants: [ALICE, BRUNO], groupId: GROUP, ...extra });
+
+    // Preparada: Bruno sai do grupo e o professor dá uma tentativa extra para a Alice.
+    const prepared = await prepare(historyId, { groupId: GROUP });
+    const id = prepared.body.application.id;
+    db.memory.classGroups[0].membros = [membro(ALICE)];
+    const saved = await participants(id, modalPayload({ studentOverrides: { [ALICE]: { extraAttempts: 1, motivo: 'Atestado' } } })).expect(200);
+    assert.deepEqual(saved.body.application.participants, [ALICE, BRUNO], 'quem saiu do grupo continua na lista congelada');
+    assert.equal(saved.body.application.groupId, GROUP);
+    const stored = () => db.memory.examApplications.find(item => item.id === id);
+    assert.equal(stored().studentOverrides[ALICE].extraAttempts, 1);
+    assert.equal(applicationParticipant(stored(), BRUNO), true);
+    // Só a exceção mudou: nenhuma entrada de "lista mudou" além da preparação.
+    assert.equal(db.memory.auditLogs.filter(entry => entry.type === 'exam_application_participants_set').length, 1);
+    // Recuperação com o grupo da aplicação também é recusada.
+    const recoverySame = await participants(id, modalPayload({ finalidade: 'recuperacao' })).expect(400);
+    assert.equal(recoverySame.body.field, 'groupId');
+
+    // Em andamento: Bruno continua fora do grupo; a exceção da Carla não existe (ela não
+    // está na lista) e a da Alice muda sem 400.
+    await start(id);
+    const running = await participants(id, modalPayload({ studentOverrides: { [ALICE]: { extraAttempts: 2, motivo: 'Atestado' } } })).expect(200);
+    assert.deepEqual(running.body.application.participants, [ALICE, BRUNO]);
+    assert.equal(stored().studentOverrides[ALICE].extraAttempts, 2);
+    // Acrescentar quem entrou no grupo depois (a tela manda a lista com ele) vale.
+    db.memory.classGroups[0].membros.push(membro(CARLA));
+    db.memory.classGroups[1].membros = [];
+    const grown = await participants(id, modalPayload({ participants: [ALICE, BRUNO, CARLA] })).expect(200);
+    assert.deepEqual(grown.body.application.participants, [ALICE, BRUNO, CARLA]);
+    assert.equal(grown.body.application.groupId, GROUP);
+    // Tirar alguém da lista continua proibido com a prova em andamento.
+    await participants(id, modalPayload({ participants: [ALICE, CARLA] })).expect(400);
+
+    // Grupo arquivado com a prova em andamento: o mesmo grupo continua como rótulo, e a
+    // exceção salva não mexe na lista.
+    db.memory.classGroups[0].arquivadoEm = 9;
+    const archived = await participants(id, modalPayload({ participants: [ALICE, BRUNO, CARLA], studentOverrides: { [BRUNO]: { extraAttempts: 1 } } })).expect(200);
+    assert.deepEqual(archived.body.application.participants, [ALICE, BRUNO, CARLA]);
+    assert.equal(archived.body.application.groupId, GROUP);
+    assert.equal(stored().studentOverrides[BRUNO].extraAttempts, 1);
+    // Outro grupo (arquivado ou não) continua lido pelos membros de agora: o B está vazio.
+    const otherGroup = await participants(id, { finalidade: 'regular', groupId: OTHER }).expect(400);
+    assert.match(otherGroup.body.error, /não tem alunos ativos/);
 });
 
 // Rodada de ajuste do C19: a nova aplicação trava o gabarito liberado para um grupo
