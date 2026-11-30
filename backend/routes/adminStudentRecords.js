@@ -81,10 +81,16 @@ function createAdminStudentRecordsRouter() {
             try {
                 const { email, reason } = validateLifecycleRequest(req.body, PURGE_WORD);
                 const result = await runStudentLifecycle(db, { mode: 'purge', email, actor: matchedAdmin, reason, req });
+                // Os certificados ficam sem dado pessoal (B16): o código impresso continua
+                // conferível na validação pública, sem o nome.
+                const keptCertificates = (result.kept && result.kept.certificates) || 0;
                 res.json({
                     success: true,
-                    message: 'Cadastro apagado de vez.',
+                    message: keptCertificates
+                        ? 'Cadastro apagado de vez. Os certificados emitidos ficam guardados sem o nome, e o código continua conferível.'
+                        : 'Cadastro apagado de vez.',
                     removed: result.counts,
+                    kept: result.kept || {},
                     lastBackupAt: lastBackupAt(),
                 });
             } catch (err) {

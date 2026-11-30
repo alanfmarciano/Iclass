@@ -97,13 +97,24 @@ test('[UC-AUDITORIA-002] gravar configurações registra settings_updated com an
 });
 
 test('[UC-AUDITORIA-002] certificado emitido e cancelado ficam na trilha do aluno', async () => {
-    const issued = await admin(request(app).post('/api/admin/student/certificates/issue')).send({ email: 'ana@cobertura.local', courseName: 'Desenvolvimento', courseId: COURSE });
+    // Desde o B16 (P4-S11) a rota antiga confere os requisitos: a Ana está "Ativo" numa turma
+    // aberta, então a tela antiga recebe 422; emitir mesmo assim pede a justificativa.
+    const blocked = await admin(request(app).post('/api/admin/student/certificates/issue')).send({ email: 'ana@cobertura.local', courseName: 'Desenvolvimento', courseId: COURSE });
+    assert.equal(blocked.status, 422);
+    assert.equal(entries('certificate_issued').length, 0, 'recusado: nada na trilha');
+    const issued = await admin(request(app).post('/api/admin/student/certificates/issue')).send({ email: 'ana@cobertura.local', courseName: 'Desenvolvimento', courseId: COURSE, ignorarRequisitos: true, justificativa: 'Conclusão confirmada pela coordenação' });
     assert.equal(issued.status, 200, issued.body.error);
     const issue = last('certificate_issued');
     assert.equal(issue.studentEmail, 'ana@cobertura.local');
     assert.equal(issue.courseId, COURSE);
     assert.equal(issue.category, 'academic');
-    assert.deepEqual(issue.details, { certificateId: issued.body.certificate.id, code: issued.body.certificate.code, courseName: 'Desenvolvimento' });
+    assert.deepEqual(issue.details, {
+        certificateId: issued.body.certificate.id, code: issued.body.certificate.code, courseName: 'Desenvolvimento',
+        studentClass: '1DES', loteId: null,
+        elegibilidade: issue.details.elegibilidade,
+    });
+    assert.equal(issue.details.elegibilidade.ignorada, true);
+    assert.equal(issue.details.elegibilidade.justificativa, 'Conclusão confirmada pela coordenação');
 
     assert.equal((await admin(request(app).post('/api/admin/student/certificates/revoke')).send({ id: issued.body.certificate.id })).status, 200);
     const revoke = last('certificate_revoked');

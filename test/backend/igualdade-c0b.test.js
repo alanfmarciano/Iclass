@@ -100,6 +100,19 @@ const DIFERENCAS_ESPERADAS = [
     // não tem conversa).
     ...['sinoAluno.body.mensagensNovas', 'sinoInstrutor.body.mensagensNovas']
         .map(caminho => ({ caminho, motivo: 'C14 (P5-S7b): mensagensNovas no sino para o contador do menu Mensagens.' })),
+    // B16 (P4-S11, X8 e D12 do P4): no 'apagar de vez' o certificado não sai mais; fica sem
+    // dado pessoal (studentEmail vazio, cadastroApagado) e o código continua conferível. A
+    // contagem dele sai de 'removed' e vai para 'kept' (resposta e auditoria), e a mensagem
+    // da resposta diz que os certificados ficam. O anonimizar continua igual ao de antes
+    // (certificado antigo só troca o e-mail). O teste de baixo confere os valores.
+    ...[
+        'apagar.body.message',
+        'apagar.body.removed.certificates',
+        'apagar.body.kept',
+        'memoriaDepoisDeApagar.certificates.**',
+        'memoriaDepoisDeApagar.auditLogs.*.details.removed.certificates',
+        'memoriaDepoisDeApagar.auditLogs.*.details.kept',
+    ].map(caminho => ({ caminho, motivo: 'B16 (P4-S11): o certificado fica no apagar de vez, sem dado pessoal (D12).' })),
 ];
 
 function run(env = {}) {
@@ -261,6 +274,36 @@ test('[UC-MATRICULA-002] B10: a contagem nova do histórico de matrícula é 0 s
     // Sem histórico, Meus dados continua o de antes (sem seção nova).
     assert.equal('enrollmentHistory' in output.meusDadosAluno, false);
     assert.equal('enrollmentHistory' in output.meusDadosAdmin, false);
+});
+
+test('[UC-CERT-004] B16: no apagar de vez o certificado fica sem dado pessoal e vai para kept; o anonimizar é o de antes', () => {
+    const { output } = run();
+    // Antes: o certificado do Caio (apagado) saía; os outros dois ficavam.
+    assert.deepEqual(BEFORE.memoriaDepoisDeApagar.certificates.map(item => item.id), ['cert_bia', 'cert_duda']);
+    const after = output.memoriaDepoisDeApagar.certificates;
+    assert.deepEqual(after.map(item => item.id), ['cert_bia', 'cert_caio', 'cert_duda']);
+    const caio = after.find(item => item.id === 'cert_caio');
+    assert.equal(caio.code, 'CERT-C', 'o código impresso continua conferível');
+    assert.equal(caio.studentEmail, '');
+    assert.equal(caio.cadastroApagado, true);
+    // Fora o id do registro (que a fixture escreveu com o nome), nada do aluno apagado fica.
+    const { id, ...rest } = caio;
+    assert.equal(id, 'cert_caio');
+    assert.ok(!/caio/i.test(JSON.stringify(rest)), 'nada do aluno apagado fica no certificado');
+    // Os outros dois são os de antes, campo a campo (o da Bia já com o pseudônimo).
+    assert.deepEqual(after.filter(item => item.id !== 'cert_caio'), BEFORE.memoriaDepoisDeApagar.certificates);
+    assert.deepEqual(output.memoriaDepoisDeAnonimizar.certificates, BEFORE.memoriaDepoisDeAnonimizar.certificates);
+    // A contagem passa de 'removed' para 'kept', com o mesmo número.
+    assert.equal(BEFORE.apagar.body.removed.certificates, 1);
+    assert.equal('certificates' in output.apagar.body.removed, false);
+    assert.deepEqual(output.apagar.body.kept, { certificates: 1 });
+    const { certificates, ...restBefore } = BEFORE.apagar.body.removed;
+    assert.equal(certificates, 1);
+    assert.deepEqual(Object.fromEntries(Object.entries(output.apagar.body.removed).filter(([key]) => key in restBefore)), restBefore);
+    const purged = output.memoriaDepoisDeApagar.auditLogs.find(entry => entry.action === 'student_purged');
+    assert.deepEqual(purged.details.kept, { certificates: 1 });
+    assert.equal('certificates' in purged.details.removed, false);
+    assert.match(output.apagar.body.message, /^Cadastro apagado de vez\. Os certificados emitidos ficam guardados sem o nome/);
 });
 
 test('o comparador acha diferença de valor, de chave e de ordem (não ficou cego)', () => {

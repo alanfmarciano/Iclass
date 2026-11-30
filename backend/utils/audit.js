@@ -285,6 +285,9 @@ const ACTION_LABELS = Object.freeze({
     setup_completed: 'Configuração inicial concluída',
     setup_checklist_dismissed: 'Primeiros passos ocultados',
     mdns_name_conflict: 'Nome na rede em uso por outro computador',
+    // Certificado no servidor (B16 / P4-S11): o certificado antigo, sem fotografia, ganhou
+    // o documento com os dados do dia em que foi pedido.
+    certificate_document_generated: 'Documento do certificado antigo gerado',
 });
 
 // Categoria de uma ação sem category gravada (entradas antigas, ou ação nova que não

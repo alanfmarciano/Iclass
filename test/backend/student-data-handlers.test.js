@@ -250,7 +250,24 @@ test('[UC-FUNDACAO-003] contagem com replaceCore substitui a de hoje igual em Ca
     const purged = await request(app).post('/api/admin/students/purge').set(adminHeaders())
         .send({ email: CAIO, confirm: 'APAGAR', reason: 'Pedido do titular' });
     assert.equal(purged.status, 200, JSON.stringify(purged.body));
-    assert.equal(purged.body.removed.certificates, 1);
+    // B16: no apagar de vez a contagem dos certificados vai em 'kept' (eles ficam).
+    assert.equal(purged.body.kept.certificates, 1);
+    assert.equal('certificates' in purged.body.removed, false);
+});
+
+test('[UC-FUNDACAO-003] retirar um handler registrado por cima devolve o anterior (o de certificados do B16 continua)', () => {
+    handlers.studentDataHandlers();
+    const real = handlers.studentDataHandlers().find(handler => handler.collection === 'certificates');
+    assert.ok(real, 'utils/certificates.js registra o handler ao carregar');
+    assert.equal(typeof real.purge, 'function');
+    const remove = handlers.registerStudentDataHandler({ collection: 'certificates', label: 'Teste', replaceCore: true });
+    assert.equal(handlers.studentDataHandlers().find(handler => handler.collection === 'certificates').label, 'Teste');
+    remove();
+    assert.equal(handlers.studentDataHandlers().find(handler => handler.collection === 'certificates'), real);
+    // Coleção nova, sem anterior: sai do registro.
+    const removeNew = handlers.registerStudentDataHandler({ collection: 'colecaoSoDoTeste', label: 'Só do teste' });
+    removeNew();
+    assert.equal(handlers.studentDataHandlers().some(handler => handler.collection === 'colecaoSoDoTeste'), false);
 });
 
 test('[UC-FUNDACAO-003] handler que falha no anonimizar ou no apagar: a memória volta inteira, nada é gravado e o pedido é recusado', async () => {

@@ -499,6 +499,11 @@ function decisions(virtualEmail) {
         'GET /api/student/calendar.ics': read(`/api/student/calendar.ics?${Q}`),
         // Resumo de notas (fase 3, B6): só lê as notas publicadas do aluno (o virtual não tem).
         'GET /api/student/grades-summary': read(`/api/student/grades-summary?${Q}`),
+        // Certificados (B16 / P4-S11): a lista é leitura (na prévia, nenhum); o documento
+        // fica fora, e a validação pública não é do portal.
+        'GET /api/student/certificates': read('/api/student/certificates'),
+        'GET /api/student/certificates/:id/document': 'recusada',
+        'GET /api/public/certificates/:codigo': 'recusada',
         'POST /api/student/login': 'recusada',
         'POST /api/student/recover': 'recusada',
         'POST /api/student/change-password': 'recusada',

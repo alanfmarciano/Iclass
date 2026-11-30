@@ -285,27 +285,50 @@ function settingsChanges(before, after) {
         .map(key => ({ key, before: flatBefore[key] === undefined ? null : flatBefore[key], after: flatAfter[key] === undefined ? null : flatAfter[key] }));
 }
 
+// Porta que os alunos usam: a do servidor que está escutando (startServer guarda em
+// app.set('serverInstance')); sem ele (testes com supertest), a configurada.
+function listeningPortOf(req, port) {
+    const server = req && req.app && req.app.get('serverInstance');
+    const address = server && typeof server.address === 'function' ? server.address() : null;
+    return address && typeof address === 'object' && address.port ? address.port : Number(port) || 3000;
+}
+
+// Endereços desta máquina (utils/networkAddresses.js, relidos a cada 2 s), com o
+// esquema que os alunos usam: http enquanto a conexão segura para os alunos estiver
+// desligada (studentsHttps, padrão), https quando ligada (H6c), e só nos endereços que
+// estão no certificado (um adaptador virtual continua em http).
+function studentAddressesOf(req, port) {
+    return networkAddresses({
+        port: listeningPortOf(req, port),
+        scheme: studentsHttpsEnabled() ? 'https' : 'http',
+        httpsIps: secureConnection.serverIps(),
+    });
+}
+
+// Endereço da sala (H6a, OPS-10) fora do router, para quem mais imprime o endereço dos
+// alunos: o QR e a validação do certificado (B16 / P4-S11, contrato C10 do P4) usam a
+// mesma fonte do QR da sala. nameUrl e mdnsState são do nome fixo iclass.local (mDNS,
+// grupo de distribuição): enquanto ele não existe, null e 'desligado'; quando existir, o
+// certificado passa a mostrar o nome sem mudar nada lá.
+function roomAddress(req, { port = process.env.PORT || 3000 } = {}) {
+    const snapshot = studentAddressesOf(req, port);
+    const recommended = snapshot.recommended;
+    return {
+        studentUrl: recommended ? recommended.url : null,
+        port: snapshot.port,
+        adapter: recommended ? { name: recommended.name, address: recommended.address, kind: recommended.kind } : null,
+        nameUrl: null,
+        hostnameInUse: null,
+        mdnsState: 'desligado',
+        studentsHttps: snapshot.scheme === 'https',
+    };
+}
+
 function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     const router = express.Router();
 
-    // Porta que os alunos usam: a do servidor que está escutando (startServer guarda em
-    // app.set('serverInstance')); sem ele (testes com supertest), a configurada.
-    function listeningPort(req) {
-        const server = req.app && req.app.get('serverInstance');
-        const address = server && typeof server.address === 'function' ? server.address() : null;
-        return address && typeof address === 'object' && address.port ? address.port : Number(port) || 3000;
-    }
-
-    // Endereços desta máquina (utils/networkAddresses.js, relidos a cada 2 s), com o
-    // esquema que os alunos usam: http enquanto a conexão segura para os alunos estiver
-    // desligada (studentsHttps, padrão), https quando ligada (H6c), e só nos endereços que
-    // estão no certificado (um adaptador virtual continua em http).
     function studentAddresses(req) {
-        return networkAddresses({
-            port: listeningPort(req),
-            scheme: studentsHttpsEnabled() ? 'https' : 'http',
-            httpsIps: secureConnection.serverIps(),
-        });
+        return studentAddressesOf(req, port);
     }
 
     // Conexão segura (H6c) para a tela: se funciona (ou o motivo), se serve aos outros
@@ -358,19 +381,11 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     }
     router.get('/api/admin/room-address', (req, res) => {
         validateAdmin(req, res, () => {
-            const snapshot = studentAddresses(req);
-            const recommended = snapshot.recommended;
-            const studentUrl = recommended ? recommended.url : null;
-            const qr = studentUrl ? qrFor(studentUrl) : null;
+            const address = roomAddress(req, { port });
+            const qr = address.studentUrl ? qrFor(address.studentUrl) : null;
             res.json({
                 success: true,
-                studentUrl,
-                port: snapshot.port,
-                adapter: recommended ? { name: recommended.name, address: recommended.address, kind: recommended.kind } : null,
-                nameUrl: null,
-                hostnameInUse: null,
-                mdnsState: 'desligado',
-                studentsHttps: snapshot.scheme === 'https',
+                ...address,
                 qr: qr ? { version: qr.version, size: qr.size, rows: qr.rows } : null,
             });
         });
@@ -921,4 +936,4 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
     return router;
 }
 
-module.exports = { createAdminSystemRouter, systemAbout };
+module.exports = { createAdminSystemRouter, systemAbout, roomAddress };

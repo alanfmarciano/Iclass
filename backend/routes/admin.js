@@ -244,8 +244,10 @@ const { createAdminMessagesRouter } = require('./adminMessages.js');
 const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
 const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminDiaryRouter } = require('./adminDiary.js');
+// Certificado no servidor (B16 / P4-S11): rotas novas e o emissor das rotas antigas.
+const certificateRoutes = require('./adminCertificates.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
-const { body, either, int, list, num, shape, str } = require('../utils/inputSchema.js');
+const { body, bool, either, int, list, num, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
@@ -294,7 +296,14 @@ const ADMIN_SCHEMAS = {
     schoolCreate: body({ name: adminTextField(200, 'nome da escola'), info: schoolInfoField(), branding: schoolBrandingField() }),
     schoolUpdate: body({ id: adminIdField('escola'), name: adminTextField(200, 'nome da escola'), info: schoolInfoField(), branding: schoolBrandingField() }),
     schoolDelete: body({ id: adminIdField('escola') }),
-    certificateIssue: body({ email: adminEmailField(), courseName: adminTextField(200, 'curso'), courseId: adminIdField('curso') }),
+    certificateIssue: body({
+        email: adminEmailField(),
+        courseName: adminTextField(200, 'curso'),
+        courseId: adminIdField('curso'),
+        ignorarRequisitos: bool({ label: 'emitir mesmo assim' }),
+        justificativa: adminTextField(500, 'justificativa'),
+    }),
+    certificateRevoke: body({ id: adminIdField('certificado'), reason: adminTextField(500, 'motivo') }),
     observationCreate: body({
         email: adminEmailField(),
         category: adminTextField(100, 'categoria'),
@@ -3092,61 +3101,40 @@ router.post('/api/admin/announcements/calendar/delete', (req, res) => {
 });
 
 
-// Emitir certificado (Fase 4)
+// Emitir e cancelar certificado pela tela antiga (Fase 4; a tela em cache no navegador
+// ainda chama). B16 / P4-S11 (FUN-07): as duas chamam o mesmo emissor da tela nova
+// (routes/adminCertificates.js, utils/certificates.js): código de crypto, fotografia do
+// que vai impresso, aluno conferido (antes não era), requisitos (422 not_eligible sem
+// "emitir mesmo assim") e cancelamento com motivo ('Motivo não informado (tela antiga)'
+// quando a tela não manda). A resposta continua { success, certificate }.
 router.post('/api/admin/student/certificates/issue', ADMIN_SCHEMAS.certificateIssue, (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
+    validateAdmin(req, res, async (config, matchedAdmin) => {
         const email = (req.body.email || '').trim().toLowerCase();
         const courseName = (req.body.courseName || '').trim();
-        if (!email || !courseName) return res.status(400).json({ error: 'Aluno e curso são obrigatórios.' });
-        if (!Array.isArray(db.memory.certificates)) db.memory.certificates = [];
-        const code = 'CERT-' + Math.random().toString(16).slice(2, 6).toUpperCase() + '-' + Date.now().toString(36).toUpperCase();
-        const cert = {
-            id: 'cert_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
-            studentEmail: email,
-            courseId: req.body.courseId || '',
-            courseName,
-            code,
-            status: 'Emitido',
-            issuedAt: Date.now(),
-            issuedBy: (matchedAdmin && matchedAdmin.email) || 'admin',
-        };
-        db.memory.certificates.push(cert);
-        recordAudit(db.memory, {
-            req,
-            actor: matchedAdmin,
-            action: 'certificate_issued',
-            category: 'academic',
-            studentEmail: email,
-            courseId: cert.courseId || undefined,
-            details: { certificateId: cert.id, code: cert.code, courseName: cert.courseName },
-        });
-        db.save();
-        res.json({ success: true, certificate: cert });
+        if (!email || (!courseName && !req.body.courseId)) return res.status(400).json({ error: 'Aluno e curso são obrigatórios.' });
+        const result = certificateRoutes.issueFromOldRoute(req, matchedAdmin);
+        if (!result.ok) {
+            const payload = { success: false, error: result.error };
+            ['field', 'code', 'motivos', 'certificateId'].forEach(key => { if (result[key] !== undefined) payload[key] = result[key]; });
+            return res.status(result.status || 400).json(payload);
+        }
+        certificateRoutes.auditIssued(req, matchedAdmin, result.certificate);
+        await db.save({ only: ['certificates', 'auditLogs'] });
+        res.json({ success: true, certificate: result.certificate });
     });
 });
 
-// Cancelar certificado (Fase 4)
-router.post('/api/admin/student/certificates/revoke', (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
-        const { id } = req.body;
-        const cert = (db.memory.certificates || []).find(c => c.id === id);
-        if (!cert) return res.status(404).json({ error: 'Certificado não encontrado.' });
-        const previousStatus = cert.status || 'Emitido';
-        cert.status = 'Cancelado';
-        cert.revokedAt = Date.now();
-        cert.revokedBy = (matchedAdmin && matchedAdmin.email) || 'admin';
-        recordAudit(db.memory, {
-            req,
-            actor: matchedAdmin,
-            action: 'certificate_revoked',
-            category: 'academic',
-            studentEmail: cert.studentEmail || undefined,
-            courseId: cert.courseId || undefined,
-            before: { status: previousStatus },
-            after: { status: cert.status },
-            details: { certificateId: cert.id, code: cert.code, courseName: cert.courseName },
-        });
-        db.save();
+router.post('/api/admin/student/certificates/revoke', ADMIN_SCHEMAS.certificateRevoke, (req, res) => {
+    validateAdmin(req, res, async (config, matchedAdmin) => {
+        const result = certificateRoutes.revokeFromOldRoute(req, matchedAdmin);
+        if (!result.ok) {
+            const payload = { error: result.error };
+            if (result.code) payload.code = result.code;
+            if (result.field) payload.field = result.field;
+            return res.status(result.status || 400).json(payload);
+        }
+        certificateRoutes.auditRevoked(req, matchedAdmin, result.certificate, result.previousStatus);
+        await db.save({ only: ['certificates', 'auditLogs'] });
         res.json({ success: true });
     });
 });
@@ -3938,6 +3926,8 @@ router.use(createAdminDiaryRouter());
 // Pacote de curso (P4-S14): exportar e importar entre instalações.
 router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
 router.use(createAdminGroupsRouter());
+// Certificados (B16 / P4-S11): lista da turma, emitir, lote, cancelar e documento.
+router.use(certificateRoutes.createAdminCertificatesRouter());
 router.use(createAdminPreviewRouter());
 router.use(createAdminMessagesRouter());
 

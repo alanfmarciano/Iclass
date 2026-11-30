@@ -9,7 +9,15 @@ const BRANDING_KEYS = [
     'loginLayout', 'loginBgUrl', 'loginBgColor', 'loginWelcome',
     'termStudent', 'termClass', 'termCourse', 'termTeacher', 'locale',
     'certLogoUrl', 'certFooter', 'customCss',
+    // Modelo do certificado (B16 / P4-S11, FUN-07): título, texto com as variáveis
+    // ({nome}, {curso}, {cargaHoraria}, {dataInicio}, {dataConclusao}, {turma}, {escola},
+    // {cidade}) e orientação da folha. Vazio herda; sem nada, utils/certificates.js usa o
+    // padrão ('Certificado', o texto padrão e 'paisagem').
+    'certTitle', 'certText', 'certOrientation',
 ];
+const CERT_ORIENTATIONS = Object.freeze(['paisagem', 'retrato']);
+const CERT_TITLE_MAX = 80;
+const CERT_TEXT_MAX = 2000;
 const BOOLEAN_KEYS = ['hideVendorMark'];
 const INTERFACE_PRESETS = Object.freeze(['premium', 'lumen']);
 const INTERFACE_PRESET_SET = new Set(INTERFACE_PRESETS);
@@ -79,7 +87,25 @@ function validateBrandingPatch(body) {
             return brandingError('INVALID_INTERFACE_PRESET', 'interfacePreset', `interfacePreset inválido. Use ${INTERFACE_PRESETS.join(', ')} ou deixe vazio para herdar.`);
         }
     }
-    if (body.savedThemes !== undefined) return validateSavedThemes(body.savedThemes);
+    if (body.savedThemes !== undefined) {
+        const themesError = validateSavedThemes(body.savedThemes);
+        if (themesError) return themesError;
+    }
+    return validateCertificateTemplate(body);
+}
+
+// Modelo do certificado (B16): texto simples, nos tamanhos que cabem na folha.
+function validateCertificateTemplate(body) {
+    const textOf = value => (value === undefined || value === null ? '' : String(value).trim());
+    if (body.certOrientation !== undefined && textOf(body.certOrientation) !== '' && !CERT_ORIENTATIONS.includes(textOf(body.certOrientation))) {
+        return brandingError('INVALID_CERT_ORIENTATION', 'certOrientation', 'Orientação do certificado inválida. Use paisagem, retrato ou deixe vazio para herdar.');
+    }
+    if (body.certTitle !== undefined && (typeof body.certTitle === 'object' || textOf(body.certTitle).length > CERT_TITLE_MAX)) {
+        return brandingError('INVALID_CERT_TITLE', 'certTitle', `O título do certificado pode ter até ${CERT_TITLE_MAX} caracteres.`);
+    }
+    if (body.certText !== undefined && (typeof body.certText === 'object' || textOf(body.certText).length > CERT_TEXT_MAX)) {
+        return brandingError('INVALID_CERT_TEXT', 'certText', `O texto do certificado pode ter até ${CERT_TEXT_MAX.toLocaleString('pt-BR')} caracteres.`);
+    }
     return null;
 }
 
@@ -164,6 +190,9 @@ function effectiveBrandingFor(memory, { courseId = '', schoolId = '' } = {}) {
 
 module.exports = {
     BRANDING_KEYS,
+    CERT_ORIENTATIONS,
+    CERT_TITLE_MAX,
+    CERT_TEXT_MAX,
     BOOLEAN_KEYS,
     INTERFACE_PRESETS,
     SAVED_THEME_VALUE_KEYS,

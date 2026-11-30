@@ -323,7 +323,12 @@ test('[UC-ENCERRADOS-002] cadastro anonimizado não é editado, reativado, nem a
 
     const gone = await purge({ email: pseudo, confirm: 'APAGAR', reason: 'Fim do prazo legal' });
     assert.equal(gone.status, 200, gone.body.error);
-    assert.deepEqual(gone.body.removed, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    // B16 (P4-S11, D12): o certificado fica sem dado pessoal e é contado em 'kept'.
+    assert.deepEqual(gone.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(gone.body.kept, { certificates: 1 });
+    assert.equal(db.memory.certificates.length, 1);
+    assert.equal(db.memory.certificates[0].studentEmail, '');
+    assert.equal(db.memory.certificates[0].code, 'CERT-1');
     assert.equal(findStudent(pseudo), undefined);
     assert.equal(db.memory.submissions.filter(item => item.student.email === pseudo).length, 0);
     const entry = db.memory.auditLogs.find(item => item.action === 'student_purged');
@@ -418,10 +423,17 @@ test('[UC-ENCERRADOS-002] apagar de vez remove o cadastro e deixa a auditoria se
     await desligar({ emails: [ANA.email], status: 'Concluído', reason: 'Formou' }).expect(200);
     const res = await purge({ email: ANA.email, confirm: 'APAGAR', reason: `Matrícula da ${ANA.name} feita por engano` });
     assert.equal(res.status, 200, res.body.error);
-    assert.deepEqual(res.body.removed, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    // B16 (P4-S11, D12): o certificado não sai; fica sem e-mail, marcado como cadastro
+    // apagado, e a contagem dele vai para 'kept' (resposta e auditoria).
+    assert.deepEqual(res.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, historicoMatriculas: 1 } /* C10, C12 e C13: Trabalhos entregues, Grupos de alunos e Conversas com professores sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(res.body.kept, { certificates: 1 });
+    assert.match(res.body.message, /certificados emitidos ficam guardados sem o nome/);
     assert.equal(findStudent(ANA.email), undefined);
     assert.equal(db.memory.attendance.length, 1);
-    assert.equal(db.memory.certificates.length, 0);
+    assert.equal(db.memory.certificates.length, 1);
+    assert.equal(db.memory.certificates[0].code, 'CERT-1');
+    assert.equal(db.memory.certificates[0].studentEmail, '');
+    assert.equal(db.memory.certificates[0].cadastroApagado, true);
     const dump = JSON.stringify(db.memory);
     [ANA.email, ANA.name, ANA.matricula, ANA.phone].forEach(value => assert.ok(!dump.includes(value), `sobrou "${value}"`));
     const entry = db.memory.auditLogs.find(item => item.action === 'student_purged');
@@ -429,6 +441,8 @@ test('[UC-ENCERRADOS-002] apagar de vez remove o cadastro e deixa a auditoria se
     // Decisões §12 (sobra do H7c): "da <nome>" vira "de aluno" (antes "da aluno").
     assert.equal(entry.reason, 'Matrícula de aluno feita por engano');
     assert.ok(!entry.studentEmail);
+    assert.deepEqual(entry.details.kept, { certificates: 1 });
+    assert.equal('certificates' in entry.details.removed, false);
 });
 
 test('[UC-ENCERRADOS-003] aluno desligado antes da atualização: data pela auditoria na chamada e em Cadastros encerrados', async () => {

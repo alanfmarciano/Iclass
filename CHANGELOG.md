@@ -316,6 +316,14 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 - Na Biblioteca, excluir um material em todas as turmas do curso pergunta antes; no Fórum, a edição da mensagem abre numa janela com o limite de 5.000 caracteres, e a lixeira se chama "Excluídas".
 - Na Lixeira da tela Sistema, "Excluir" e "Esvaziar" também perguntam nessa janela, com o nome do item, em vez da caixa do navegador.
 
+### Certificado no servidor
+- O certificado emitido agora guarda o que vai impresso: o nome (o nome social, quando há), o curso, a turma, a carga horária, as datas, a escola, a cidade, o responsável e o texto do modelo. A segunda via sai igual mesmo que o cadastro, o curso ou a Identidade visual mudem depois. (FUN-07)
+- O código novo tem o formato `IC-7K3M-Q9XW-2HDA`, sorteado de um jeito que ninguém adivinha, e pode ser conferido sem login pelo endereço da sala, digitado com ou sem hífens, em maiúscula ou minúscula. A conferência mostra só o que está impresso e se o certificado vale ou foi cancelado; nunca o e-mail nem o motivo. Os certificados antigos (`CERT-...`) continuam valendo e conferíveis. (FUN-07)
+- "Emitir certificado" confere os requisitos: o aluno precisa estar matriculado na turma do curso, ter concluído o curso (turma encerrada ou cadastro "Concluído"; com critérios de avaliação, situação "Aprovado") e ter a frequência mínima. Quem não cumpre só recebe com a justificativa escrita, que fica na Auditoria. O cancelamento guarda o motivo e quem cancelou (pela tela de agora, que não pergunta o motivo, fica "Motivo não informado (tela antiga)"). Na tela de agora, o certificado recusado mostra o porquê e pede para atualizar a página (F5); as telas novas de emitir, imprimir e conferir chegam na próxima etapa. (FUN-07)
+- A Identidade visual ganhou o título, o texto (com `{nome}`, `{curso}`, `{cargaHoraria}`, `{dataConclusao}` e outras) e a orientação do certificado, e o curso pode dizer a carga horária, se emite certificado e se exige aprovação e frequência. Isso vai junto no pacote do curso. (FUN-07)
+- "Apagar de vez" não leva mais os certificados: eles ficam guardados sem o nome, e o código impresso continua conferível. O diálogo diz isso. Anonimizar continua guardando o certificado com o pseudônimo. (FUN-07)
+- O aluno tem a lista dos próprios certificados no servidor (a tela chega na próxima etapa). (FUN-07)
+
 ## 3.0.0 · 18/11/2026
 
 A versão das fases 1 e 2, a que está hoje nos computadores das escolas.

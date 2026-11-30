@@ -27,7 +27,7 @@
 // - contagens (tela Cadastros encerrados, resposta e auditoria do anonimizar e do apagar,
 //   studentLifecycle.recordCounts e closedStudentRows): count(memory, aluno) => número.
 //   Com replaceCore, a contagem do handler substitui a de hoje com a mesma chave nos três
-//   lugares (o B16 conta os certificados assim);
+//   lugares;
 // - Meus dados (buildStudentDataExport, versões 'aluno' e 'admin'):
 //   exportSection(memory, aluno, audience) => a seção (undefined deixa de fora). O arquivo
 //   leva também extraSections ([{ key, label, columns }], só quando há seção nova), que a
@@ -51,10 +51,11 @@
 // função que o retira (testes). collection é o nome da coleção (chave da seção de Meus
 // dados e da contagem; exportKey troca a chave da seção) e label o nome em português
 // ('Trabalhos entregues'). Chave que já é de uma seção ou contagem de hoje ('submissions',
-// 'certificates'...) só com replaceCore: true (o B16 passa o certificado ao handler
-// assim). Registrar de novo a mesma coleção troca o handler. As funções rodam na ordem
-// de registro; erro num handler sobe (anonimizar sem limpar uma coleção não pode passar
-// como feito).
+// 'certificates'...) só com replaceCore: true (o B16 passou o anonimizar e o apagar do
+// certificado ao handler assim, em utils/certificates.js; a contagem e a seção de Meus
+// dados dele continuam as de hoje). Registrar de novo a mesma coleção troca o handler, e
+// a função que o retira devolve o anterior. As funções rodam na ordem de registro; erro
+// num handler sobe (anonimizar sem limpar uma coleção não pode passar como feito).
 const { studentEmailOwnership } = require('./gradebook.js');
 const { normalizeEmail } = require('./students.js');
 
@@ -105,8 +106,16 @@ function registerStudentDataHandler(handler) {
     }
     const printColumns = normalizePrintColumns(collection, handler.printColumns);
     const entry = Object.freeze({ ...handler, collection, label, exportKey, printColumns });
+    // Quem registra por cima de outro (um teste por cima do handler de um módulo) devolve,
+    // ao sair, o que estava antes: retirar o handler de teste não deixa a coleção sem o
+    // handler de verdade (o dos certificados, B16, é quem os guarda no apagar de vez).
+    const previous = handlers.get(collection) || null;
     handlers.set(collection, entry);
-    return () => { if (handlers.get(collection) === entry) handlers.delete(collection); };
+    return () => {
+        if (handlers.get(collection) !== entry) return;
+        if (previous) handlers.set(collection, previous);
+        else handlers.delete(collection);
+    };
 }
 
 // Módulos que registram o handler da sua coleção ao carregar (cada grupo no próprio
@@ -115,7 +124,7 @@ function registerStudentDataHandler(handler) {
 // que restaura sem as rotas e precisa religar as entregas (handler.relink, chamado por
 // ensureStudentIds) na mesma passada da restauração. Carga na hora da consulta (não no
 // topo) porque esses módulos dependem deste e de database.js.
-const HANDLER_MODULES = Object.freeze(['./assignmentLifecycle.js', './classGroups.js', './conversations.js', './enrollmentHistory.js']);
+const HANDLER_MODULES = Object.freeze(['./assignmentLifecycle.js', './classGroups.js', './conversations.js', './enrollmentHistory.js', './certificates.js']);
 let handlerModulesLoaded = false;
 function loadHandlerModules() {
     if (handlerModulesLoaded) return;

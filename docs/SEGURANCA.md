@@ -55,6 +55,12 @@ Rede local de sala de aula: os "atacantes" plausíveis são alunos na mesma LAN 
 
 ## Histórico de correções
 
+### 2026-11-30 — certificado no servidor (fase 3, B16 / P4-S11)
+
+- O código do certificado era sorteado com `Math.random` e não havia como conferir um certificado. Agora o código novo é `IC-XXXX-XXXX-XXXX`, 12 caracteres Crockford base32 de `crypto.randomBytes` (60 bits): ninguém acha um certificado por tentativa. (FUN-07)
+- Validação pública sem login (`GET /api/public/certificates/:codigo`): responde só o que está impresso e a situação; nunca o e-mail, quem emitiu nem o motivo do cancelamento; cadastro anonimizado ou apagado sai sem o nome. 30 consultas por minuto por IP (`utils/rateLimit.js`), acima 429 com `Retry-After`; não grava nada.
+- O aluno vê só os próprios certificados; o cancelado aparece com "Cancelado pela escola.", sem o motivo. Emitir e cancelar continuam com a permissão `students.certificates` (nunca o professor) e o escopo da escola; a rota antiga passou a conferir o aluno e o escopo.
+
 ### 2026-11-22 — token da prova que aparece de novo (fase 3, A4)
 
 - O token da prova ficava em texto puro no histórico das configurações salvas (`classes[].examHistory[prova][].accessToken`), que `GET /api/admin/exam-history` devolvia e que ia para todo backup. Agora o histórico guarda só `tokenEnabled`; a migração `2026-11-p3-token-historico` e a normalização `2026-11-p3-token-historico-sempre` (todo boot e toda restauração, porque a versão 281029f volta a gravar o token se abrir o banco migrado) tiram o texto que havia. (AVA-14)

@@ -13,6 +13,13 @@
 //   situação ("Cursando" enquanto falta nota de etapa), menção, frequência e as faltas que
 //   ainda pode ter (faltasPermitidasRestantes, contrato C8). A tela não recalcula (D3).
 //   Exige a sessão do aluno e a matrícula na turma; só lê (PREVIEW_READ_ROUTES).
+// - GET /api/student/certificates (B16 / P4-S11, FUN-07 e FUN-17): os certificados do
+//   próprio aluno (pelo id do cadastro ou pelo e-mail, com a regra de dono de
+//   studentEmailOwnership): Emitido e Cancelado, este só com 'Cancelado pela escola.'
+//   (o motivo é da secretaria). Só lê (PREVIEW_READ_ROUTES; na prévia, nenhum).
+// - GET /api/student/certificates/:id/document (B16): o mesmo documento da rota do painel
+//   (fotografia, modelo, validação e QR), só do próprio aluno, Emitido e com fotografia.
+//   Fora da prévia (o aluno virtual não tem certificado).
 // A próxima subetapa acrescenta aqui o autoatendimento (P4-S13).
 const express = require('express');
 const db = require('../database.js');
@@ -21,6 +28,7 @@ const settingsUtil = require('../utils/settings.js');
 const { studentCalendarEvents } = require('../utils/calendarFeed.js');
 const { buildIcs, icsFileName, calendarEventToIcs } = require('../utils/icsCalendar.js');
 const { buildStudentGradesSummary } = require('../utils/studentReport.js');
+const certificates = require('../utils/certificates.js');
 
 const router = express.Router();
 
@@ -56,6 +64,45 @@ router.get('/api/student/grades-summary', validateStudentSession, (req, res) => 
     }
     const course = (db.memory.courses || []).find(item => item && String(item.id) === String(cls.courseId || courseId)) || null;
     res.json(buildStudentGradesSummary(db.memory, { email: req.studentEmail, course, cls, hoje: settingsUtil.today() }));
+});
+
+// Certificados do aluno (B16 / P4-S11). O cadastro vem da sessão (req.studentAccount).
+function ownCertificates(req) {
+    const student = req.studentAccount;
+    if (!student || req.preview) return [];
+    return certificates.studentCertificates(db.memory, student);
+}
+
+function issuedAtMs(cert) {
+    const value = cert && cert.issuedAt;
+    const ms = typeof value === 'number' ? value : Date.parse(value);
+    return Number.isFinite(ms) ? ms : 0;
+}
+
+router.get('/api/student/certificates', validateStudentSession, (req, res) => {
+    const certificados = ownCertificates(req)
+        .sort((a, b) => issuedAtMs(b) - issuedAtMs(a))
+        .map(cert => certificates.studentCertificateView(db.memory, cert));
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, certificados });
+});
+
+router.get('/api/student/certificates/:id/document', validateStudentSession, (req, res) => {
+    const id = String(req.params.id || '');
+    const cert = ownCertificates(req).find(item => item.id === id);
+    if (!cert) return res.status(404).json({ success: false, code: 'certificate_not_found', error: 'Certificado não encontrado.' });
+    if (cert.status === certificates.STATUS_REVOKED) {
+        return res.status(409).json({ success: false, code: 'certificate_revoked', error: 'Este certificado foi cancelado pela escola e não gera documento.' });
+    }
+    if (!certificates.isNewFormat(cert)) {
+        return res.status(409).json({ success: false, code: 'old_format', error: 'Este certificado foi emitido no formato antigo, sem documento. Peça a 2ª via à secretaria.' });
+    }
+    let address = null;
+    try { address = require('./adminSystem.js').roomAddress(req); } catch (error) { address = null; }
+    const documento = certificates.certificateDocument(db.memory, cert, { address });
+    if (!documento) return res.status(404).json({ success: false, code: 'certificate_not_found', error: 'Certificado não encontrado.' });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ success: true, ...documento });
 });
 
 module.exports = router;

@@ -609,7 +609,8 @@ test('remapCourseKeys: o "Duplicar curso" e o pacote usam o mesmo remapeamento',
     // A variante da turma também é copiada (como no clone antigo), na ordem em que aparece.
     assert.deepEqual([...result.materialKeys.keys()], ['Apostila_REDES_1', 'Apostila_REDES_2', 'Apostila_REDES_1__turma_x', 'Apostila_EXTRA']);
     assert.equal(result.mapItemKey('Gabarito_Avaliacao_REDES_2'), 'Gabarito_Avaliacao_REDES_2_B');
-    assert.deepEqual(coursePackage.COURSE_PACKAGE_FIELDS, ['name', 'description', 'structure', 'disciplinas', 'gradeTemplates', 'branding', 'avaliacao', 'permitirImpressao']);
+    // 'certificado' entrou no B16 (P4-S11): a configuração do certificado do curso vai no pacote.
+    assert.deepEqual(coursePackage.COURSE_PACKAGE_FIELDS, ['name', 'description', 'structure', 'disciplinas', 'gradeTemplates', 'branding', 'avaliacao', 'permitirImpressao', 'certificado']);
 });
 
 test('remapCourseKeys: "Duplicar curso" copia arquivos, avaliações e turmas como antes da extração', async () => {
@@ -1027,4 +1028,24 @@ test('[UC-PACOTE-001] critérios de avaliação do curso (avaliacao, B6) e "Perm
     assert.equal(gradingRules.normalizeCriteria(done2.course.avaliacao), null);
     assert.equal(done2.course.permitirImpressao, undefined);
     delete course.avaliacao;
+});
+
+test('[UC-CERT-004] B16: a configuração do certificado do curso (certificado) vai e volta no pacote; formato estranho fica de fora com aviso', async () => {
+    freshInstall();
+    const course = db.memory.courses.find(item => item.id === COURSE);
+    course.certificado = { habilitado: true, cargaHoraria: 800, exigirAprovacao: false };
+    const built = await coursePackage.exportCoursePackage(db.memory, COURSE, { contentDir: runtimePaths.CONTENT_DIR, uploadsDir: runtimePaths.UPLOADS_DIR });
+    const manifest = JSON.parse(new AdmZip(built.buffer).readAsText('manifest.json'));
+    assert.deepEqual(manifest.curso.certificado, { habilitado: true, cargaHoraria: 800, exigirAprovacao: false });
+    const memory = emptyMemory();
+    const dirs = otherInstallDirs('instalacao-certificado');
+    const preview = await coursePackage.previewCoursePackage(built.buffer, { memory, ...dirs });
+    const done = await coursePackage.importCoursePackage(built.buffer, { memory, ...dirs, newId: preview.sugestao.newId, newName: 'Redes', expectedSha256: preview.sha256 });
+    assert.deepEqual(done.course.certificado, { habilitado: true, cargaHoraria: 800, exigirAprovacao: false });
+
+    // Pacote com o campo num formato estranho: o curso entra sem ele (padrão) e a prévia avisa.
+    const odd = buildPackage(({ manifest: m }) => { m.curso.certificado = { cargaHoraria: -5, habilitado: 'talvez' }; });
+    const oddPreview = await coursePackage.previewCoursePackage(odd, { memory: emptyMemory(), ...otherInstallDirs('instalacao-certificado-2') });
+    assert.ok(oddPreview.avisos.some(aviso => /certificado do curso/.test(aviso)), JSON.stringify(oddPreview.avisos));
+    delete course.certificado;
 });

@@ -38,6 +38,11 @@ const { headSignatureMatches, isBlockedUploadName } = require('./uploadSecurity.
 const attendanceUtil = require('./attendance.js');
 const gradingRules = require('./gradingRules.js');
 const { extractBranding } = require('./branding.js');
+// Na hora do uso: utils/certificates.js registra o handler do ciclo de vida ao carregar, e
+// a ordem do registro é a de studentDataHandlers (HANDLER_MODULES).
+function parseCourseCertificateConfig(value) {
+    return require('./certificates.js').parseCourseCertificateConfig(value);
+}
 const { schoolDateOf } = require('./schoolTime.js');
 const { normalizeEvaluationQuestions } = require('./questionModel.js');
 const { DEFAULT_CATEGORY, QUESTION_CATEGORY_MAX_CHARS, normalizeBankQuestion } = require('./questionBank.js');
@@ -49,7 +54,9 @@ const COURSE_PACKAGE_EXTENSION = '.iclass-curso.zip';
 // Campos do curso que viajam no pacote (lista permitida, contrato C9). Ficam de fora o
 // código (a importação escolhe), a escola (é desta instalação), a situação e a lixeira,
 // e a origem do "Duplicar".
-const COURSE_PACKAGE_FIELDS = Object.freeze(['name', 'description', 'structure', 'disciplinas', 'gradeTemplates', 'branding', 'avaliacao', 'permitirImpressao']);
+// 'certificado' (B16 / P4-S11): a configuração do certificado do curso (habilitado, carga
+// horária, exigir aprovação e frequência), conferida por parseCourseCertificateConfig.
+const COURSE_PACKAGE_FIELDS = Object.freeze(['name', 'description', 'structure', 'disciplinas', 'gradeTemplates', 'branding', 'avaliacao', 'permitirImpressao', 'certificado']);
 
 const PACKAGE_LIMITS = Object.freeze({
     maxBytes: 200 * 1024 * 1024, // o arquivo .zip (envio e exportação)
@@ -499,6 +506,11 @@ async function exportCoursePackage(memory, courseId, options = {}) {
         else delete curso.avaliacao;
     }
     if (curso.permitirImpressao !== undefined && typeof curso.permitirImpressao !== 'boolean') delete curso.permitirImpressao;
+    if (curso.certificado !== undefined) {
+        const certificado = parseCourseCertificateConfig(course.certificado);
+        if (certificado.value && Object.keys(certificado.value).length) curso.certificado = certificado.value;
+        else delete curso.certificado;
+    }
 
     const { materials, evaluations } = courseUnitKeys(course);
     const evaluationSet = new Set(evaluations);
@@ -989,6 +1001,13 @@ function packageData(manifest) {
         if (!avaliacao) avisos.push('Os critérios de avaliação do curso no pacote estão num formato que o IClass não reconhece e ficaram de fora (o curso importado usa a regra antiga).');
     }
     const permitirImpressao = typeof curso.permitirImpressao === 'boolean' ? curso.permitirImpressao : undefined;
+    // Configuração do certificado (B16): só os campos do formato; fora dele, aviso.
+    let certificado;
+    if (curso.certificado !== undefined) {
+        const parsed = parseCourseCertificateConfig(curso.certificado);
+        certificado = parsed.value && Object.keys(parsed.value).length ? parsed.value : undefined;
+        if (parsed.error) avisos.push('A configuração do certificado do curso no pacote está num formato que o IClass não reconhece e ficou de fora (o curso importado usa o padrão).');
+    }
     // Campos de curso que esta versão não conhece (de versão mais nova do mesmo formato)
     // ficam de fora; só os de COURSE_PACKAGE_FIELDS entram.
     const rawEvaluations = isPlainObject(manifest.avaliacoes) ? cleanEvaluations(manifest.avaliacoes) : {};
@@ -1027,7 +1046,7 @@ function packageData(manifest) {
         turmas.push({ name, period: typeof cls.period === 'string' ? cls.period.slice(0, 20) : '', attendanceConfig: cls.attendanceConfig });
     });
     return {
-        codigo, nome, descricao, structure, disciplinas, gradeTemplates, branding, avaliacao, permitirImpressao,
+        codigo, nome, descricao, structure, disciplinas, gradeTemplates, branding, avaliacao, permitirImpressao, certificado,
         avaliacoes, biblioteca, questoes, turmasModelo: turmas, avisos,
         exportadoEm: Number.isFinite(manifest.exportadoEm) ? manifest.exportadoEm : null,
         versaoApp: typeof manifest.versaoApp === 'string' ? manifest.versaoApp.slice(0, 40) : '',
@@ -1481,6 +1500,7 @@ async function importCoursePackage(input, options = {}) {
         if (data.branding) course.branding = rewriteValue(data.branding, maps);
         if (data.avaliacao) course.avaliacao = { ...data.avaliacao, atualizadoEm: now, atualizadoPor: options.actorEmail || 'Administrador' };
         if (typeof data.permitirImpressao === 'boolean') course.permitirImpressao = data.permitirImpressao;
+        if (data.certificado) course.certificado = { ...data.certificado };
 
         // Questões do banco: chave nova; a da avaliação que veio do banco (bankKey com a
         // referência do pacote) passa a apontar para ela.
