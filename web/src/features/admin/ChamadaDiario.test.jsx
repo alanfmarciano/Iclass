@@ -5,8 +5,8 @@ import { ChamadaDiario, resetChamadaDiarioState } from './ChamadaDiario'
 // Conteúdo das aulas na Chamada (fase 3, B11 / P4-S7, FUN-09): um cartão por aula,
 // autosave com a versão lida, conflito de versão (409 diary_changed), só consulta e turma
 // encerrada, e o texto que ficou por salvar quando a data muda.
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), account: 'prof@x.local' }))
+vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post }, currentAccountEmail: () => mocks.account }))
 
 function diario(extra = {}) {
   return {
@@ -28,6 +28,7 @@ beforeEach(async () => {
   // aqui e não pode deixar texto guardado para este teste.
   await new Promise((resolve) => setTimeout(resolve, 0))
   resetChamadaDiarioState()
+  mocks.account = 'prof@x.local'
   mocks.get.mockImplementation(async () => ({ success: true, diario: diario(), limites }))
 })
 afterEach(() => {
@@ -396,7 +397,7 @@ describe('Conteúdo das aulas na Chamada', () => {
     await screen.findByText('Aula 1 · 07:30 · Redes')
     fireEvent.change(conteudos()[0], { target: { value: 'Meu texto' } })
     rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
-    expect(await screen.findByText(/18\/11 \(1DES\) não foi salvo\. Ele está guardado nesta aba: abra esse dia para conferir e escolher o que fazer com ele\./)).toBeInTheDocument()
+    expect(await screen.findByText(/18\/11 \(1DES\) não foi salvo\. Ele está guardado nesta aba, só para a sua conta: abra esse dia para conferir e escolher o que fazer com ele\./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Tentar salvar agora' })).not.toBeInTheDocument()
     expect(beforeUnloadBlocked()).toBe(true)
   })
@@ -410,5 +411,169 @@ describe('Conteúdo das aulas na Chamada', () => {
     rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-21" />)
     expect(await screen.findByText(/O conteúdo das aulas de 18\/11 \(1DES\) não foi salvo\./)).toBeInTheDocument()
     expect(screen.queryByLabelText('Conteúdo ministrado')).not.toBeInTheDocument()
+  })
+
+  // --- rodada de pendências 2 do B11 ---
+  // Regressão 1 (média): o texto guardado não era da conta. O professor escrevia sem rede,
+  // trocava de data e clicava em Sair (sem recarregar); o administrador entrava na mesma
+  // aba, via o aviso e "Tentar salvar agora" gravava o texto em nome dele; recarregar a aba
+  // mandava o texto sozinho (keepalive) com a sessão do administrador.
+  it('[UC-DIARIO-001] o texto guardado é só da conta que o escreveu: outra conta na mesma aba não vê o aviso, o navegador não pergunta e a saída não manda nada', async () => {
+    mocks.post.mockRejectedValue(offline())
+    const prof = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" accountEmail="prof@x.local" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Texto do professor' } })
+    prof.rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" accountEmail="prof@x.local" />)
+    expect(await screen.findByText(/O conteúdo das aulas de 18\/11 \(1DES\) não foi salvo\./)).toBeInTheDocument()
+    // Sair (o painel sai da tela sem recarregar a aba) e o administrador entra.
+    prof.unmount()
+    mocks.account = 'admin@x.local'
+    mocks.post.mockReset()
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: diario({ date: '2026-11-18', versao: 1 }) })
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" accountEmail="admin@x.local" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    expect(screen.queryByText(/não foi salvo\./)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar salvar agora' })).not.toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(false)
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(mocks.post).not.toHaveBeenCalled()
+    cleanup()
+    // Abrir o mesmo dia com a outra conta mostra o que está salvo, sem o texto do professor.
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" accountEmail="admin@x.local" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    expect(conteudos()[0]).toHaveValue('')
+    expect(screen.queryByText(/não foi salvo quando você saiu dele/)).not.toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(false)
+    cleanup()
+    // O professor entra de novo nesta aba: o texto dele continua guardado e volta.
+    mocks.account = 'prof@x.local'
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" accountEmail="prof@x.local" />)
+    await waitFor(() => expect(conteudos()[0]).toHaveValue('Texto do professor'))
+    expect(beforeUnloadBlocked()).toBe(true)
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('[UC-DIARIO-001] gravação encadeada depois que outra conta entrou na aba: o texto não vai com a sessão da outra conta', async () => {
+    const calls = slowPost()
+    const first = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" accountEmail="prof@x.local" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    vi.useFakeTimers()
+    fireEvent.change(conteudos()[0], { target: { value: 'Primeira' } })
+    await act(async () => { vi.advanceTimersByTime(2100) })
+    vi.useRealTimers()
+    expect(calls).toHaveLength(1)
+    // Escreve mais durante a gravação e sai: o resto ficaria para depois dela.
+    fireEvent.change(conteudos()[0], { target: { value: 'Primeira e segunda' } })
+    first.unmount()
+    mocks.account = 'admin@x.local'
+    await act(async () => { calls[0].resolve({ success: true, changed: true, diario: diario({ date: '2026-11-18', versao: 1 }) }) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(calls).toHaveLength(1)
+    expect(beforeUnloadBlocked()).toBe(false)
+    // Para o professor, o resto ficou guardado.
+    mocks.account = 'prof@x.local'
+    expect(beforeUnloadBlocked()).toBe(true)
+  })
+
+  // Regressão 2 (leve): o texto que não pode ser gravado (o dia virou feriado, a conta perdeu
+  // a turma) não tinha como ser descartado: o aviso ficava em toda data e o navegador
+  // perguntava em toda recarga.
+  const noLessonDay = () => Object.assign(new Error('Não há aula neste dia no calendário da turma (Feriado). Se houve aula (reposição), faça a chamada mesmo assim e escreva o conteúdo depois.'), { status: 400, data: { code: 'no_lesson_day' } })
+
+  it('[UC-DIARIO-001] recusa que tentar de novo não resolve (400): o aviso diz o motivo, não oferece "Tentar salvar agora", a saída não manda e "Descartar" tira o texto', async () => {
+    mocks.post.mockRejectedValue(noLessonDay())
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Não vai salvar' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/Não há aula neste dia no calendário da turma \(Feriado\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar salvar agora' })).not.toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(true)
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+    // Descartar pergunta antes; Cancelar não muda nada.
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar o texto não salvo de 18/11 (1DES)' }))
+    expect(await screen.findByText('Descartar o texto não salvo de 18/11 (1DES)?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(screen.queryByText('Descartar o texto não salvo de 18/11 (1DES)?')).not.toBeInTheDocument())
+    expect(screen.getByText(/O conteúdo das aulas de 18\/11 \(1DES\) não foi salvo\./)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar o texto não salvo de 18/11 (1DES)' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Descartar' }))
+    await waitFor(() => expect(screen.queryByText(/não foi salvo\./)).not.toBeInTheDocument())
+    expect(beforeUnloadBlocked()).toBe(false)
+  })
+
+  it('[UC-DIARIO-001] o dia virou dia sem aula: o texto guardado aparece à parte para copiar, não vai junto com as outras aulas e pode ser descartado no dia', async () => {
+    mocks.post.mockRejectedValue(offline())
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Aula um' } })
+    fireEvent.change(conteudos()[1], { target: { value: 'Aula dois' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await screen.findByText(/O conteúdo das aulas de 18\/11 \(1DES\) não foi salvo\./)
+    // Agora 18/11 só tem a aula 2 (a grade mudou): a 1 aparece à parte, a 2 volta ao cartão.
+    mocks.get.mockImplementation(async (url) => ({ success: true, diario: url.includes('2026-11-18') ? diario({ date: '2026-11-18', aulas: [diario().aulas[1]] }) : diario(), limites }))
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    expect(await screen.findByText('Texto guardado de uma aula que não está entre as aulas deste dia')).toBeInTheDocument()
+    expect(screen.getByText('Aula um')).toBeInTheDocument()
+    expect(conteudos()).toHaveLength(1)
+    expect(conteudos()[0]).toHaveValue('Aula dois')
+    // Tentar de novo manda só a aula do dia.
+    mocks.post.mockReset()
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: diario({ date: '2026-11-18', versao: 1, aulas: [{ ...diario().aulas[1], conteudo: 'Aula dois' }] }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar de novo' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    expect(mocks.post.mock.calls[0][1].aulas).toEqual([{ ordem: 2, conteudo: 'Aula dois', atividade: '' }])
+    expect(await screen.findByText(/Salvo às/)).toBeInTheDocument()
+    // A aula fora do dia continua à parte e conta como texto por salvar, até ser descartada.
+    expect(screen.getByText('Aula um')).toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar o que não foi salvo' }))
+    expect(await screen.findByText('Descartar o texto não salvo de 18/11?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }))
+    await waitFor(() => expect(screen.queryByText('Aula um')).not.toBeInTheDocument())
+    expect(beforeUnloadBlocked()).toBe(false)
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('[UC-DIARIO-001] dia sem nenhuma aula (feriado) com texto guardado: o bloco aparece só com o texto à parte, e sair dele não perde o texto', async () => {
+    mocks.post.mockRejectedValue(offline())
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Antes do feriado' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await screen.findByText(/O conteúdo das aulas de 18\/11 \(1DES\) não foi salvo\./)
+    mocks.get.mockImplementation(async (url) => ({ success: true, diario: url.includes('2026-11-18') ? diario({ date: '2026-11-18', aulas: [] }) : diario(), limites }))
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    expect(await screen.findByText('Antes do feriado')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Conteúdo ministrado')).not.toBeInTheDocument()
+    mocks.post.mockClear()
+    // Sair do dia: o texto volta para a lista, sem pedido (não adianta mandar).
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    expect(await screen.findByText(/18\/11 \(1DES\):/)).toBeInTheDocument()
+    expect(screen.getByText(/A aula não está entre as aulas deste dia\./)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar salvar agora' })).not.toBeInTheDocument()
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(beforeUnloadBlocked()).toBe(true)
+  })
+
+  it('[UC-DIARIO-001] no dia que voltou com o texto (sem rede), "Descartar o que não foi salvo" lê de novo a versão salva', async () => {
+    mocks.post.mockRejectedValue(offline())
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Rascunho' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await screen.findByText(/O conteúdo das aulas de 18\/11 \(1DES\) não foi salvo\./)
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    await waitFor(() => expect(conteudos()[0]).toHaveValue('Rascunho'))
+    const gets = mocks.get.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar o que não foi salvo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Descartar' }))
+    await waitFor(() => expect(conteudos()[0]).toHaveValue(''))
+    expect(mocks.get.mock.calls.length).toBe(gets + 1)
+    expect(screen.queryByText(/não foi salvo quando você saiu dele/)).not.toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(false)
   })
 })

@@ -68,6 +68,18 @@ function authHeaders(path) {
   return headers
 }
 
+// E-mail (minúsculo) da conta cuja sessão vai agora nos pedidos (a mesma escolha de
+// authHeaders, sem a prévia), ou '' sem sessão. O texto do diário que ficou por salvar na
+// aba (ChamadaDiario) é da conta que o escreveu: só ela o vê e só com a sessão dela ele é
+// mandado (B11, rodada de pendências: antes, outra conta que entrasse na mesma aba gravava
+// o texto em nome dela).
+export function currentAccountEmail() {
+  const providedAuth = authProvider() || {}
+  const a = (providedAuth.adminSession || providedAuth.sessionToken) ? providedAuth : getStoredAuth()
+  if (!a || (!a.adminSession && !a.sessionToken)) return ''
+  return String(a.email || '').trim().toLowerCase()
+}
+
 // Versão do build anunciada pelo servidor (autorrecuperação depois de atualizar o IClass,
 // lib/buildVersion.js). Só o portal do aluno recarrega sozinho: nas telas do professor uma
 // recarga no meio de uma edição perderia o que não foi salvo, e lá o F5 fica com ele.

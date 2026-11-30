@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, BookOpen, Check, Loader2, RotateCcw } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Textarea } from '../../components/ui/Textarea'
-import { api } from '../../lib/api'
+import { api, currentAccountEmail } from '../../lib/api'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 
 // ---------------------------------------------------------------------------
 // Conteúdo das aulas na Chamada: o diário de classe do dia (fase 3, B11 / P4-S7, FUN-09).
@@ -29,16 +30,34 @@ import { api } from '../../lib/api'
 // navegador pergunta antes, e o texto vai num pedido que sobrevive à saída da página
 // (keepalive). O aviso do navegador é do módulo, não do bloco: ele continua valendo
 // depois que a Chamada sai da tela.
+//
+// O texto guardado é da conta que o escreveu (B11, rodada de pendências): o "Sair" do
+// painel não recarrega a aba, e antes a conta que entrasse depois via o aviso, gravava o
+// texto em nome dela com "Tentar salvar agora" e até sem clicar, no keepalive da saída da
+// página. Agora cada sessão e cada texto guardado levam o e-mail da conta, e o aviso, o
+// "Tentar salvar", a volta para os campos, a pergunta do navegador e o keepalive só valem
+// para a conta que está na aba; uma gravação encadeada não sai com a sessão de outra conta.
+// Se a mesma conta entrar de novo nesta aba, o texto dela volta a aparecer.
+//
+// Recusa que tentar de novo não resolve (o dia virou dia sem aula, a aula saiu da grade, a
+// conta perdeu a turma): o texto fica guardado com o motivo, sem ir sozinho na saída da
+// página e sem "Tentar salvar agora", e pode ser descartado (no dia, ou no aviso de
+// qualquer outro dia). A aula que não está mais entre as aulas do dia aparece à parte, só
+// para ler e copiar, e não vai junto com as outras (o pedido inteiro seria recusado).
 // ---------------------------------------------------------------------------
 const AUTOSAVE_MS = 2000
 const brTime = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 const brDateTime = (ms) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const EMPTY = Object.freeze({ conteudo: '', atividade: '' })
+const ACCOUNT_CHANGED = 'Você saiu da conta antes de este texto ser salvo.'
+
+// A conta que está na aba agora (a mesma dos cabeçalhos dos pedidos), ou '' sem sessão.
+const accountNow = () => { try { return currentAccountEmail() || '' } catch { return '' } }
 
 // Fora do componente, porque precisam sobreviver a ele: a gravação em curso de cada data
 // e o texto que não chegou ao servidor depois que a data saiu da tela.
 const pendingSaves = new Map() // chave -> Promise da sessão que ainda grava
-const unsavedDrafts = new Map() // chave -> { courseId, className, date, mesmoAssim, texts, ordens, versao, conflito, erro }
+const unsavedDrafts = new Map() // chave -> { account, courseId, className, date, mesmoAssim, texts, ordens, orfas, versao, conflito, erro, permanente }
 const liveSessions = new Set() // sessões com gravação em curso ou texto por salvar
 
 // Quem mostra a lista de textos guardados (o aviso das outras datas) é avisado quando ela muda.
@@ -68,22 +87,42 @@ function textsOf(diario) {
 
 const sameText = (a, b) => (a?.conteudo || '') === (b?.conteudo || '') && (a?.atividade || '') === (b?.atividade || '')
 
-function newSession({ courseId, className, date, mesmoAssim }) {
+function newSession({ courseId, className, date, mesmoAssim, account }) {
   return {
     key: `${courseId}::${className}::${date}`,
     courseId, className, date, mesmoAssim: !!mesmoAssim,
+    // A conta que escreveu: só com a sessão dela o texto é mandado.
+    account: account === undefined ? accountNow() : account,
     versao: null, texts: {}, dirty: new Set(),
+    // orphans: texto guardado de aulas que não estão entre as aulas do dia (só leitura).
+    orphans: {},
     saving: false, again: false, running: null, timer: null,
-    conflict: null, error: null, closed: false,
+    conflict: null, error: null, permanent: false, closed: false,
     // active: é a data que está na tela. ui: o que a gravação muda na tela (só se active).
     active: true, ui: null,
   }
 }
 
-const hasPending = (session) => session.saving || session.dirty.size > 0
+const hasOrphans = (session) => Object.keys(session.orphans || {}).length > 0
+const hasPending = (session) => session.saving || session.dirty.size > 0 || hasOrphans(session)
+const isMine = (item, account = accountNow()) => (item?.account || '') === account
+
+// Recusa que tentar de novo não resolve: pedido inválido (dia sem aula, aula fora da
+// grade), sem permissão ou turma que não existe mais. Sessão vencida (401), tempo
+// esgotado (408), conflito (409) e excesso de pedidos (429) não contam.
+const isPermanentFailure = (error) => {
+  const status = Number(error?.status) || 0
+  return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status)
+}
 
 // Uma gravação: as aulas por salvar da sessão, com a versão dela. true se gravou.
 async function postOnce(session, { keepalive = false } = {}) {
+  // Outra conta entrou na aba (ou ninguém): o texto não vai com a sessão dela.
+  if (!isMine(session)) {
+    session.error = ACCOUNT_CHANGED
+    session.ui?.failed(session.error)
+    return false
+  }
   const ordens = [...session.dirty]
   const aulas = ordens.map((ordem) => ({ ordem, ...(session.texts[ordem] || EMPTY) }))
   session.dirty = new Set()
@@ -96,6 +135,7 @@ async function postOnce(session, { keepalive = false } = {}) {
       : await api.post('/api/admin/attendance/diary', payload)
     if (r?.diario) session.versao = r.diario.versao ?? null
     session.error = null
+    session.permanent = false
     session.ui?.saved(r?.diario || null)
     return true
   } catch (e) {
@@ -110,6 +150,7 @@ async function postOnce(session, { keepalive = false } = {}) {
       session.ui?.closed(e.message)
     } else {
       session.error = e?.message || 'Não foi possível salvar o conteúdo das aulas.'
+      session.permanent = isPermanentFailure(e)
       session.ui?.failed(session.error)
     }
     return false
@@ -119,15 +160,20 @@ async function postOnce(session, { keepalive = false } = {}) {
 // A sessão que saiu da tela e não conseguiu gravar guarda o texto para a volta (turma
 // encerrada não: lá o texto não pode mais ser gravado).
 function keepUnsaved(session) {
-  if (session.active || !session.dirty.size || session.closed) return
+  if (session.active || session.closed || (!session.dirty.size && !hasOrphans(session))) return
   const ordens = [...session.dirty]
+  const orfas = Object.keys(session.orphans || {}).map(Number)
   unsavedDrafts.set(session.key, {
+    account: session.account,
     courseId: session.courseId, className: session.className, date: session.date, mesmoAssim: session.mesmoAssim,
-    texts: Object.fromEntries(ordens.map((ordem) => [ordem, { ...(session.texts[ordem] || EMPTY) }])),
+    texts: Object.fromEntries([...ordens.map((ordem) => [ordem, { ...(session.texts[ordem] || EMPTY) }]), ...orfas.map((ordem) => [ordem, { ...session.orphans[ordem] }])]),
     ordens,
+    orfas,
     versao: session.versao,
     conflito: !!session.conflict,
-    erro: session.conflict ? null : session.error,
+    erro: session.conflict ? null : (session.error || (ordens.length ? null : 'A aula não está entre as aulas deste dia.')),
+    // Só a aula fora do dia, ou recusa que tentar de novo não resolve: não vai sozinha.
+    permanente: !session.conflict && (session.permanent || !ordens.length),
   })
   draftsChanged()
 }
@@ -166,20 +212,23 @@ function flushSession(session, { keepalive = false } = {}) {
   return running
 }
 
-// Tenta gravar o texto guardado das datas que já saíram da tela (as sem conflito: no
-// conflito a escolha é do professor, na data). Cada uma vira uma sessão fora da tela: deu
-// certo, o texto sai da lista; não deu, volta para ela (com o conflito, se for o caso).
-// Abrir a data enquanto isso espera a gravação terminar (pendingSaves), como sempre.
+// Tenta gravar o texto guardado das datas que já saíram da tela, só o da conta que está na
+// aba e só o que pode dar certo (no conflito a escolha é do professor, na data; a recusa
+// que tentar de novo não resolve fica para ele descartar). Cada uma vira uma sessão fora
+// da tela: deu certo, o texto sai da lista; não deu, volta para ela (com o conflito, se for
+// o caso). Abrir a data enquanto isso espera a gravação terminar (pendingSaves), como sempre.
 function retryDrafts({ keepalive = false, except = null } = {}) {
   const runs = []
+  const account = accountNow()
   for (const [key, draft] of [...unsavedDrafts]) {
-    if (key === except || draft.conflito || pendingSaves.has(key)) continue
+    if (key === except || !isMine(draft, account) || draft.conflito || draft.permanente || pendingSaves.has(key)) continue
     unsavedDrafts.delete(key)
     const session = newSession(draft)
     session.active = false
     session.versao = draft.versao
     session.texts = { ...draft.texts }
-    session.dirty = new Set(draft.ordens.map(Number))
+    session.dirty = new Set((draft.ordens || []).map(Number))
+    session.orphans = Object.fromEntries((draft.orfas || []).map((ordem) => [ordem, { ...(draft.texts[ordem] || EMPTY) }]))
     session.error = draft.erro
     runs.push(flushSession(session, { keepalive }))
   }
@@ -187,15 +236,29 @@ function retryDrafts({ keepalive = false, except = null } = {}) {
   return Promise.all(runs)
 }
 
-// Há texto por salvar em algum lugar: na data da tela, numa gravação em curso ou guardado
-// de uma data que saiu da tela.
-const hasUnsavedWork = () => pendingSaves.size > 0 || unsavedDrafts.size > 0 || [...liveSessions].some(hasPending)
+// Descarta o texto guardado de uma data que saiu da tela (só o da conta que está na aba).
+function discardDraft(key) {
+  const draft = unsavedDrafts.get(key)
+  if (!draft || !isMine(draft)) return
+  unsavedDrafts.delete(key)
+  draftsChanged()
+}
+
+// Os textos guardados da conta que está na aba.
+const myDrafts = (account = accountNow()) => [...unsavedDrafts.entries()].filter(([, draft]) => isMine(draft, account))
+
+// Há texto da conta da aba por salvar em algum lugar: na data da tela, numa gravação em
+// curso ou guardado de uma data que saiu da tela (toda gravação em curso está em liveSessions).
+const hasUnsavedWork = () => {
+  const account = accountNow()
+  return myDrafts(account).length > 0 || [...liveSessions].some((session) => isMine(session, account) && hasPending(session))
+}
 
 // Fechar ou recarregar a aba com texto por salvar: o navegador pergunta antes; e na saída
 // o texto por salvar vai num pedido que sobrevive à página (keepalive). Fica no módulo, uma
 // vez só, e não sai com o bloco: o texto guardado e a gravação em curso continuam depois
 // que a Chamada sai da tela (antes, o aviso saía junto com o bloco e o texto guardado não
-// contava, e recarregar a aba perdia o texto sem perguntar).
+// contava, e recarregar a aba perdia o texto sem perguntar). Só o texto da conta da aba.
 let unloadGuardInstalled = false
 function installUnloadGuard() {
   if (unloadGuardInstalled || typeof window === 'undefined') return
@@ -206,8 +269,9 @@ function installUnloadGuard() {
     event.returnValue = ''
   })
   window.addEventListener('pagehide', () => {
+    const account = accountNow()
     liveSessions.forEach((session) => {
-      if (session.saving || !session.dirty.size || session.conflict || session.closed) return
+      if (!isMine(session, account) || session.saving || !session.dirty.size || session.conflict || session.closed) return
       clearTimeout(session.timer)
       flushSession(session, { keepalive: true })
     })
@@ -227,6 +291,8 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
   const [conflict, setConflict] = useState(null)
   const [closed, setClosed] = useState(false)
   const [restored, setRestored] = useState(null) // texto que voltou de uma saída sem gravar
+  const [orphans, setOrphans] = useState({}) // texto guardado de aulas que não estão entre as deste dia
+  const [discardAsk, setDiscardAsk] = useState(null) // { title, message, run }: pergunta antes de descartar
   const sessionRef = useRef(null)
   const timerRef = useRef(null)
   const key = `${courseId}::${className}::${date}`
@@ -273,19 +339,28 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
       session.dirty = new Set()
       session.conflict = null
       session.error = null
+      session.permanent = false
+      session.orphans = {}
       session.closed = !!r.diario.encerrada
       let nextConflict = null
       let nextStatus = null
       let back = null
-      // Texto que ficou sem gravar quando esta data saiu da tela: volta para os campos.
+      // Texto que ficou sem gravar quando esta data saiu da tela: volta para os campos (só o
+      // da conta que está na aba; o de outra conta fica guardado para ela).
       const draft = unsavedDrafts.get(session.key)
-      if (draft) {
+      if (draft && isMine(draft, session.account)) {
         unsavedDrafts.delete(session.key)
         draftsChanged()
-        const changed = session.closed ? [] : draft.ordens.filter((ordem) => !sameText(draft.texts[ordem], base[ordem]))
-        if (changed.length) {
+        const all = [...new Set([...(draft.ordens || []), ...(draft.orfas || [])].map(Number))]
+        const changed = session.closed ? [] : all.filter((ordem) => !sameText(draft.texts[ordem], base[ordem]))
+        // A aula que não está entre as aulas do dia (o dia virou dia sem aula, a grade
+        // mudou) não tem cartão: o texto aparece à parte, para ler e copiar, e não vai.
+        const inDay = new Set((r.diario.aulas || []).map((aula) => Number(aula.ordem)))
+        const cards = changed.filter((ordem) => inDay.has(ordem))
+        changed.filter((ordem) => !inDay.has(ordem)).forEach((ordem) => { session.orphans[ordem] = { ...EMPTY, ...draft.texts[ordem] } })
+        if (cards.length) {
           session.texts = { ...base }
-          changed.forEach((ordem) => { session.texts[ordem] = draft.texts[ordem]; session.dirty.add(Number(ordem)) })
+          cards.forEach((ordem) => { session.texts[ordem] = draft.texts[ordem]; session.dirty.add(ordem) })
           if (draft.conflito || draft.versao !== session.versao) {
             // Outra aba ou pessoa gravou: a escolha é do professor, com a versão de agora.
             nextConflict = r.diario
@@ -293,12 +368,16 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
           } else {
             nextStatus = { error: draft.erro || 'Não foi possível salvar o conteúdo das aulas.' }
             session.error = nextStatus.error
+            session.permanent = !!draft.permanente && !(draft.orfas || []).length
           }
+        }
+        if (cards.length || hasOrphans(session)) {
           back = { conflito: !!nextConflict }
           liveSessions.add(session)
         }
       }
       setDiario(r.diario); setTexts(session.texts); setDirtyOrdens([...session.dirty]); setConflict(nextConflict); setStatus(nextStatus)
+      setOrphans({ ...session.orphans })
       setClosed(!!r.diario.encerrada)
       setRestored(back)
       if (r.limites) setLimites((cur) => ({ ...cur, ...r.limites }))
@@ -313,7 +392,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
     const session = newSession({ courseId, className, date, mesmoAssim })
     attachUi(session)
     sessionRef.current = session
-    setDiario(null); setTexts({}); setDirtyOrdens([]); setStatus(null); setConflict(null); setClosed(false); setRestored(null)
+    setDiario(null); setTexts({}); setDirtyOrdens([]); setStatus(null); setConflict(null); setClosed(false); setRestored(null); setOrphans({})
     load(session)
     return () => {
       clearTimeout(timerRef.current)
@@ -330,9 +409,10 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
   // (installUnloadGuard) e continua depois que este bloco sai da tela.
   useEffect(() => { installUnloadGuard() }, [])
 
-  // Texto guardado de outras datas (a gravação falhou depois que elas saíram da tela).
+  // Texto guardado de outras datas (a gravação falhou depois que elas saíram da tela), só o
+  // da conta que está na aba.
   useSyncExternalStore(subscribeDrafts, getDraftsVersion, getDraftsVersion)
-  const otherDrafts = [...unsavedDrafts.entries()].filter(([draftKey]) => draftKey !== key).map(([, draft]) => draft)
+  const otherDrafts = myDrafts().filter(([draftKey]) => draftKey !== key)
 
   function edit(ordem, field, value) {
     const session = sessionRef.current
@@ -351,6 +431,38 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
   function retry() {
     const session = sessionRef.current
     if (session) flushSession(session)
+  }
+
+  // Descarta o texto que não foi salvo neste dia (o dos campos e o das aulas que não estão
+  // mais no dia) e lê de novo a versão salva. Para a recusa que tentar de novo não resolve.
+  function discardHere() {
+    const session = sessionRef.current
+    if (!session) return
+    clearTimeout(timerRef.current); clearTimeout(session.timer)
+    session.dirty = new Set()
+    session.orphans = {}
+    session.error = null
+    session.permanent = false
+    session.conflict = null
+    settle(session)
+    setRestored(null); setOrphans({}); setDirtyOrdens([]); setStatus(null); setConflict(null)
+    return load(session)
+  }
+
+  function askDiscardHere() {
+    setDiscardAsk({
+      title: `Descartar o texto não salvo de ${brDay(date)}?`,
+      message: 'O texto deste dia que não foi salvo sai desta aba e não volta. O que já está salvo no diário não muda.',
+      run: discardHere,
+    })
+  }
+
+  function askDiscardDraft(draftKey, draft) {
+    setDiscardAsk({
+      title: `Descartar o texto não salvo de ${brDay(draft.date)} (${draft.className})?`,
+      message: 'O texto que não foi salvo sai desta aba e não volta. O que já está salvo no diário não muda.',
+      run: () => discardDraft(draftKey),
+    })
   }
 
   function takeSaved() {
@@ -382,30 +494,61 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
     flushSession(session)
   }
 
-  if (loadError) {
-    return (
-      <section aria-label="Conteúdo das aulas" className="rounded-xl border border-border bg-surface p-4 text-sm text-muted flex flex-wrap items-center gap-3">
-        <AlertTriangle size={16} className="text-warning shrink-0" />
-        <span className="flex-1 min-w-0">Não foi possível abrir o conteúdo das aulas deste dia. {loadError.message}</span>
-        <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => load()}>Tentar de novo</Button>
-      </section>
-    )
-  }
-  // Aviso do texto guardado de outras datas: fica na tela até ele ser salvo.
-  const retryable = otherDrafts.some((draft) => !draft.conflito)
-  const draftDays = otherDrafts.map((draft) => `${brDay(draft.date)} (${draft.className})`)
-  const draftsNotice = !readOnly && otherDrafts.length > 0 ? (
+  const discardDialog = (
+    <ConfirmDialog
+      open={!!discardAsk}
+      onClose={() => setDiscardAsk(null)}
+      onConfirm={async () => { const ask = discardAsk; if (ask) await ask.run(); setDiscardAsk(null) }}
+      title={discardAsk?.title || ''}
+      message={discardAsk?.message || ''}
+      confirmLabel="Descartar"
+      tone="danger"
+    />
+  )
+
+  // Aviso do texto guardado de outras datas: fica na tela até ele ser salvo ou descartado.
+  // Na data que não abre (sem acesso, por exemplo), lista também o texto guardado dela.
+  const noticeDrafts = loadError ? myDrafts() : otherDrafts
+  const retryable = noticeDrafts.some(([, draft]) => !draft.conflito && !draft.permanente)
+  const draftDays = noticeDrafts.map(([, draft]) => `${brDay(draft.date)} (${draft.className})`)
+  const draftsNotice = !readOnly && noticeDrafts.length > 0 ? (
     <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft p-3 space-y-2 text-sm text-text">
       <p>
         O conteúdo das aulas de {draftDays.length > 1 ? `${draftDays.slice(0, -1).join(', ')} e ${draftDays[draftDays.length - 1]}` : draftDays[0]} não foi salvo.
-        {' '}Ele está guardado nesta aba: abra {draftDays.length > 1 ? 'cada dia' : 'esse dia'} para conferir{retryable ? ', ou tente salvar agora' : ' e escolher o que fazer com ele'}. Fechar ou recarregar a aba antes disso faz o navegador perguntar.
+        {' '}Ele está guardado nesta aba, só para a sua conta: abra {draftDays.length > 1 ? 'cada dia' : 'esse dia'} para conferir{retryable ? ', ou tente salvar agora' : ' e escolher o que fazer com ele'}. Fechar ou recarregar a aba antes disso faz o navegador perguntar.
       </p>
-      {retryable && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => retryDrafts({ except: key })}>Tentar salvar agora</Button>}
+      <ul className="space-y-1.5">
+        {noticeDrafts.map(([draftKey, draft]) => (
+          <li key={draftKey} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="min-w-0 flex-1 break-words text-muted">
+              <span className="font-semibold text-text">{brDay(draft.date)} ({draft.className}):</span>{' '}
+              {draft.conflito ? 'alterado em outra aba ou por outra pessoa.' : (draft.erro || 'não foi possível salvar.')}
+            </span>
+            <Button size="sm" variant="ghost" onClick={() => askDiscardDraft(draftKey, draft)} aria-label={`Descartar o texto não salvo de ${brDay(draft.date)} (${draft.className})`}>Descartar</Button>
+          </li>
+        ))}
+      </ul>
+      {retryable && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => retryDrafts({ except: loadError ? null : key })}>Tentar salvar agora</Button>}
     </div>
   ) : null
 
-  if (!diario || !Array.isArray(diario.aulas) || diario.aulas.length === 0) {
-    return draftsNotice ? <section aria-label="Conteúdo das aulas" className="rounded-xl border border-border bg-surface p-3 sm:p-4">{draftsNotice}</section> : null
+  if (loadError) {
+    return (
+      <section aria-label="Conteúdo das aulas" className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="text-sm text-muted flex flex-wrap items-center gap-3">
+          <AlertTriangle size={16} className="text-warning shrink-0" />
+          <span className="flex-1 min-w-0">Não foi possível abrir o conteúdo das aulas deste dia. {loadError.message}</span>
+          <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => load()}>Tentar de novo</Button>
+        </div>
+        {draftsNotice}
+        {discardDialog}
+      </section>
+    )
+  }
+
+  const orphanList = Object.entries(orphans).sort(([a], [b]) => Number(a) - Number(b))
+  if (!diario || !Array.isArray(diario.aulas) || (diario.aulas.length === 0 && orphanList.length === 0)) {
+    return draftsNotice ? <section aria-label="Conteúdo das aulas" className="rounded-xl border border-border bg-surface p-3 sm:p-4">{draftsNotice}{discardDialog}</section> : null
   }
 
   const someContent = diario.aulas.some((aula) => (texts[aula.ordem]?.conteudo || texts[aula.ordem]?.atividade))
@@ -440,8 +583,25 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
         </p>
       )}
 
-      {status?.error && !locked && dirtyOrdens.length > 0 && (
-        <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>Tentar salvar de novo</Button>
+      {orphanList.length > 0 && !locked && (
+        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft p-3 space-y-2 text-sm text-text">
+          <p className="font-semibold">Texto guardado de {orphanList.length > 1 ? 'aulas que não estão' : 'uma aula que não está'} entre as aulas deste dia</p>
+          <p className="text-muted">O dia pode ter virado dia sem aula, ou a grade da turma mudou, e por isso este texto não pode ser salvo aqui. Copie o que for usar em outro dia e depois descarte.</p>
+          <ul className="space-y-1.5">
+            {orphanList.map(([ordem, t]) => (
+              <li key={ordem} className="min-w-0 whitespace-pre-wrap break-words rounded-md border border-border bg-surface px-2 py-1.5">
+                <span className="font-semibold">Aula {ordem}:</span> {t.conteudo || '(sem conteúdo)'}{t.atividade ? `\nAtividade: ${t.atividade}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {!locked && (orphanList.length > 0 || (status?.error && dirtyOrdens.length > 0)) && (
+        <div className="flex flex-wrap gap-2">
+          {status?.error && dirtyOrdens.length > 0 && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>Tentar salvar de novo</Button>}
+          <Button size="sm" variant="ghost" onClick={askDiscardHere}>Descartar o que não foi salvo</Button>
+        </div>
       )}
 
       {conflict && (
@@ -487,6 +647,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
           })}
         </div>
       </fieldset>
+      {discardDialog}
     </section>
   )
 }
