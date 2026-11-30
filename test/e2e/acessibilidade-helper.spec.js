@@ -153,9 +153,13 @@ const TELA_QUE_ROLA = `<!doctype html>
   main { flex: 1; overflow-y: auto; padding: 16px; }
   .bloco { height: 500px; }
   .fraco { color: #b8b8b8; }
+  .faixa { overflow-x: auto; }
+  .faixa > div { width: calc(100% + 24px); animation: alarga 2s both; }
+  @keyframes alarga { from { width: 50%; } }
 </style></head>
 <body><main>
   <h1>Tela que rola por dentro</h1>
+  <div class="faixa" id="faixa" tabindex="0" role="region" aria-label="Faixa um pouco mais larga"><div>Faixa um pouco mais larga que a tela.</div></div>
   <div class="bloco">Começo da tela.</div>
   <div class="bloco">Meio da tela.</div>
   <p class="fraco" id="fim">Texto claro demais no fim da tela.</p>
@@ -165,6 +169,16 @@ test('[UC-ACESSIBILIDADE-001] auditarTela mede o contraste abaixo da dobra de um
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.setContent(TELA_QUE_ROLA);
     await page.locator('main').evaluate(main => { main.scrollTop = 150; });
+    // A faixa rolada até o fim, depois da animação de entrada que a alarga (como a .app-enter):
+    // se a auditoria recomeçasse a animação, a faixa voltaria estreita por um instante e o
+    // navegador cortaria o scrollLeft dela.
+    const faixa = page.locator('#faixa');
+    await expect.poll(() => faixa.evaluate(regiao => regiao.getAnimations({ subtree: true }).every(a => a.playState === 'finished'))).toBe(true);
+    const fimDaFaixa = await faixa.evaluate(regiao => {
+        regiao.scrollLeft = regiao.scrollWidth;
+        return regiao.scrollLeft;
+    });
+    expect(fimDaFaixa).toBeGreaterThan(0);
 
     // Sem crescer a janela, o texto abaixo da dobra fica "parcialmente encoberto" e o
     // contraste dele não é medido.
@@ -180,16 +194,19 @@ test('[UC-ACESSIBILIDADE-001] auditarTela mede o contraste abaixo da dobra de um
     expect(inteira.violacoes[0].alvos).toEqual(['#fim']);
     expect(inteira.contraste.incompletos, descreverResultado(inteira)).toBe(0);
 
-    // A janela e a rolagem voltam como estavam.
+    // A janela e a rolagem voltam como estavam, nos dois sentidos.
     expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
     expect(await page.locator('main').evaluate(main => main.scrollTop)).toBe(150);
+    expect(await faixa.evaluate(regiao => regiao.scrollLeft)).toBe(fimDaFaixa);
 });
 
 // Tela em movimento: o que a neutralização tira além do fundo. Texto escuro que ainda está
 // aparecendo (opacidade animada, como o .app-enter), texto que está escurecendo devagar
-// (transição de cor, como na troca de tema), texto claro deslocado para fora do cartão
-// escuro (transform, como o translate da entrada) e um cartão de vidro (backdrop-filter).
-// Parado, tudo tem contraste bom.
+// (transição de cor, como na troca de tema), texto claro que ainda está entrando de fora do
+// cartão escuro (translate animado, como o da entrada) e um cartão de vidro (backdrop-filter).
+// Parado, tudo tem contraste bom. O transform parado não é movimento: a gaveta fechada fica
+// fora da tela (como a barra lateral do celular, -translate-x-full) e o aviso centralizado
+// (-translate-x-1/2) fica no lugar durante a auditoria.
 const TELA_EM_MOVIMENTO = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>Tela em movimento</title>
 <style>
@@ -199,7 +216,10 @@ const TELA_EM_MOVIMENTO = `<!doctype html>
   #transicao { color: #e0e0e0; transition: color 60s linear; }
   #transicao.escuro { color: #111; }
   .cartao-escuro { background: #111; color: #fff; padding: 8px; height: 40px; }
-  #movido { display: inline-block; transform: translateY(80px); }
+  #movido { display: inline-block; animation: entra-de-baixo 60s linear both; }
+  @keyframes entra-de-baixo { from { transform: translateY(80px); } to { transform: none; } }
+  #gaveta { position: fixed; top: 0; left: 0; width: 200px; height: 100%; background: #fff; transform: translateX(-100%); }
+  #aviso { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #111; color: #fff; padding: 8px; }
   .vidro { background: rgba(17, 17, 17, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; padding: 8px; margin-top: 100px; }
 </style></head>
 <body><main>
@@ -208,7 +228,10 @@ const TELA_EM_MOVIMENTO = `<!doctype html>
   <p id="transicao">Texto que está escurecendo devagar.</p>
   <div class="cartao-escuro"><span id="movido">Texto claro deslocado para fora do cartão.</span></div>
   <div class="vidro" id="vidro"><p>Texto claro no vidro escuro.</p></div>
-</main></body></html>`;
+</main>
+<aside id="gaveta" inert aria-hidden="true">Menu fechado</aside>
+<div id="aviso" role="status">Aviso no meio da tela</div>
+</body></html>`;
 
 async function estiloEmMovimento(page) {
     return page.evaluate(() => {
@@ -219,11 +242,14 @@ async function estiloEmMovimento(page) {
             deslocamento: estilo('movido').transform,
             // No Chromium o -webkit-backdrop-filter é só outro nome do backdrop-filter.
             vidro: estilo('vidro').backdropFilter,
+            // Transform parado: o lugar de verdade na tela.
+            gavetaDireita: Math.round(document.getElementById('gaveta').getBoundingClientRect().right),
+            avisoEsquerda: Math.round(document.getElementById('aviso').getBoundingClientRect().left),
         };
     });
 }
 
-test('[UC-ACESSIBILIDADE-001] auditarTela neutraliza animação, transição, deslocamento e vidro, que mudam as cores que o axe lê', async ({ page }) => {
+test('[UC-ACESSIBILIDADE-001] auditarTela neutraliza animação, transição, deslocamento animado e vidro, que mudam as cores que o axe lê, e deixa o transform parado no lugar', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.setContent(TELA_EM_MOVIMENTO);
     // A transição começa agora e leva 60 s: durante a auditoria a cor está no meio do caminho.
@@ -234,7 +260,7 @@ test('[UC-ACESSIBILIDADE-001] auditarTela neutraliza animação, transição, de
     });
 
     // Sem neutralizar, o axe lê a cor do meio da animação e da transição e acusa contraste que
-    // não existe; o texto deslocado fica sobre o fundo branco e não tem medida.
+    // não existe; o texto que ainda está entrando fica sobre o fundo branco e não tem medida.
     const cru = await auditarTela(page, 'Tela em movimento sem neutralizar', { neutralizar: false });
     const contrasteCru = cru.violacoes.find(v => v.id === 'color-contrast');
     expect(contrasteCru && contrasteCru.alvos, descreverResultado(cru)).toEqual(['#animado', '#transicao']);
@@ -245,19 +271,32 @@ test('[UC-ACESSIBILIDADE-001] auditarTela neutraliza animação, transição, de
     const medido = await auditarTela(page, 'Tela em movimento');
     expect(medido.violacoes, descreverResultado(medido)).toEqual([]);
     expect(medido.contraste.incompletos, descreverResultado(medido)).toBe(0);
-    expect(medido.contraste.aprovados, descreverResultado(medido)).toBe(5);
+    // Os cinco textos da página e o do aviso; a gaveta é inert e fica de fora.
+    expect(medido.contraste.aprovados, descreverResultado(medido)).toBe(6);
 
     // Cada propriedade sai durante a auditoria (o backdrop-filter não muda o cálculo do axe
     // 4.12, que só lê background-color, mas a tela auditada fica sem o desfoque) e volta depois.
-    const parado = { animacao: 'none', transicao: '0s', deslocamento: 'none', vidro: 'none' };
+    // O transform parado fica: a gaveta continua fora da tela e o aviso no meio dela.
+    const emMovimento = await estiloEmMovimento(page);
+    expect(emMovimento.gavetaDireita).toBe(0);
+    expect(emMovimento.avisoEsquerda).toBeLessThan(640);
     await ligarNeutralizacao(page);
-    expect(await estiloEmMovimento(page)).toEqual(parado);
+    expect(await estiloEmMovimento(page)).toEqual({
+        animacao: 'none',
+        transicao: '0s',
+        deslocamento: 'none',
+        vidro: 'none',
+        gavetaDireita: 0,
+        avisoEsquerda: emMovimento.avisoEsquerda,
+    });
     await desligarNeutralizacao(page);
     expect(await estiloEmMovimento(page)).toEqual({
         animacao: 'surge',
         transicao: '60s',
         deslocamento: expect.stringMatching(/^matrix\(/),
         vidro: 'blur(8px)',
+        gavetaDireita: 0,
+        avisoEsquerda: emMovimento.avisoEsquerda,
     });
 });
 
@@ -317,4 +356,100 @@ test('[UC-ACESSIBILIDADE-001] auditarTela rola por partes a tabela larga do celu
 
     // A rolagem lateral volta ao ponto em que estava.
     expect(await rolagem.evaluate(regiao => regiao.scrollLeft)).toBe(40);
+});
+
+// Fundo só de gradiente, sem background-color (como o avatar da barra de cima, com
+// bg-gradient-to-br from-primary to-primary-hover, e o .premium-card): zerar o gradiente
+// deixaria o elemento sem fundo, e o axe mediria o texto contra o fundo do pai. Na barra
+// clara, o avatar (texto preto sobre vermelho, 5,6:1 numa ponta e 4,3:1 na outra) passaria
+// sem violação; na barra escura, o selo azul-escuro de texto branco viraria violação.
+const TELA_COM_GRADIENTES = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Gradientes</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; }
+  .barra { display: flex; gap: 12px; align-items: center; padding: 12px; }
+  .barra-clara { background: rgba(255, 255, 255, 0.78); }
+  .barra-escura { background: rgb(17, 20, 28); color: #fff; }
+  .avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: #000; font-size: 14px; background-image: linear-gradient(to bottom right, #ef4444, #ce3a3a); }
+  .selo { padding: 4px 8px; border-radius: 8px; color: #fff; background-image: linear-gradient(90deg, #1e3a8a, #1e40af); }
+  .veu { padding: 4px 8px; color: #fff; background-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.8)); }
+  .brilho { padding: 4px 8px; color: #111; background-image: radial-gradient(circle at 100% 0%, rgba(239, 68, 68, 0.12), transparent 200px); }
+  .com-estilo { color: #fff; background-image: linear-gradient(#1e3a8a, #1e40af); }
+</style></head>
+<body><main>
+  <h1>Gradientes</h1>
+  <div class="barra barra-clara">
+    <span class="avatar" id="avatar-claro">PP</span>
+    <span class="selo" id="selo-claro">Selo escuro</span>
+    <span class="veu" id="veu-claro">Texto no véu escuro</span>
+    <span class="brilho" id="brilho-claro">Texto com brilho no canto</span>
+  </div>
+  <div class="barra barra-escura">
+    <span class="avatar" id="avatar-escuro">PP</span>
+    <span class="selo" id="selo-escuro">Selo escuro</span>
+  </div>
+  <p class="com-estilo" id="com-estilo" style="background-color: rgb(255, 255, 255)">Fundo próprio e gradiente</p>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela mede o texto sobre um fundo só de gradiente contra a pior cor do gradiente, e não contra o fundo do pai', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(TELA_COM_GRADIENTES);
+
+    // Sem neutralizar, o axe não mede texto sobre gradiente (fica incompleto).
+    const cru = await auditarTela(page, 'Gradientes sem neutralizar', { neutralizar: false });
+    const incompletoCru = cru.incompletos.find(v => v.id === 'color-contrast');
+    expect(incompletoCru && incompletoCru.alvos, descreverResultado(cru)).toEqual(expect.arrayContaining(['#avatar-claro', '#avatar-escuro', '#selo-claro', '#selo-escuro']));
+    expect(cru.contraste.motivosIncompletos.bgGradient || 0).toBeGreaterThan(0);
+
+    // Neutralizado: o avatar é violação nas duas barras (4,3:1 na ponta escura do
+    // gradiente), o selo e o véu escuros passam nas duas, o brilho que some no transparente
+    // é enfeite e o texto dele é medido contra o fundo de baixo.
+    const resultado = await auditarTela(page, 'Gradientes');
+    expect(resultado.porRegra, descreverResultado(resultado)).toEqual({ 'color-contrast': 2 });
+    expect(resultado.violacoes[0].alvos).toEqual(['#avatar-claro', '#avatar-escuro']);
+    expect(resultado.contraste.incompletos, descreverResultado(resultado)).toBe(0);
+
+    // Durante a neutralização o fundo sólido é a ponta de pior contraste (no véu, a parada
+    // mais clara misturada ao branco de trás; o brilho fica sem fundo); depois, nada fica no
+    // atributo style (e o fundo próprio que já estava no style continua).
+    await ligarNeutralizacao(page);
+    const durante = await page.evaluate(() => ['avatar-claro', 'selo-escuro', 'veu-claro', 'brilho-claro', 'com-estilo']
+        .map(id => getComputedStyle(document.getElementById(id)).backgroundColor));
+    await desligarNeutralizacao(page);
+    expect(durante).toEqual(['rgb(206, 58, 58)', 'rgb(30, 64, 175)', 'rgb(102, 102, 102)', 'rgba(0, 0, 0, 0)', 'rgb(30, 64, 175)']);
+    const depois = await page.evaluate(() => ['avatar-claro', 'selo-escuro', 'veu-claro', 'brilho-claro', 'com-estilo']
+        .map(id => document.getElementById(id).getAttribute('style')));
+    expect(depois).toEqual([null, null, null, null, 'background-color: rgb(255, 255, 255);']);
+});
+
+// Conteúdo em iframe (a Biblioteca do aluno, simuladores de material): o axe entra no
+// quadro, o fundo de lá também é neutralizado, e um quadro que não aceita script aparece em
+// quadros.naoAuditados.
+const PAGINA_DO_QUADRO = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Material</title>
+<style>body { margin: 0; padding: 8px; font: 16px/1.5 sans-serif; color: #111; background: #fff linear-gradient(#fff, #f4f4f4); }</style>
+</head><body><p>Texto do material.</p><p id="fraco-no-quadro" style="color: #bbb">Texto claro demais dentro do quadro.</p></body></html>`;
+const atributo = texto => texto.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+const TELA_COM_QUADROS = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Tela com quadros</title>
+<style>body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; } iframe { width: 600px; height: 160px; border: 1px solid #767676; }</style>
+</head><body><main>
+  <h1>Tela com quadros</h1>
+  <iframe title="Material" id="material" srcdoc="${atributo(PAGINA_DO_QUADRO)}"></iframe>
+  <iframe title="Quadro fechado" id="fechado" sandbox="" srcdoc="${atributo('<p>Sem script aqui.</p>')}"></iframe>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela audita o conteúdo dos iframes e avisa o quadro que não pôde auditar', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(TELA_COM_QUADROS);
+    await expect(page.frameLocator('#material').locator('#fraco-no-quadro')).toBeVisible();
+
+    const resultado = await auditarTela(page, 'Tela com quadros');
+    expect(resultado.quadros, descreverResultado(resultado)).toEqual({ total: 2, auditados: 1, naoAuditados: [expect.any(String)] });
+    // O texto fraco de dentro do quadro foi medido (com o gradiente do quadro neutralizado).
+    expect(resultado.porRegra, descreverResultado(resultado)).toEqual({ 'color-contrast': 1 });
+    expect(resultado.violacoes[0].alvos).toEqual(['#material #fraco-no-quadro']);
+    expect(resultado.contraste.incompletos, descreverResultado(resultado)).toBe(0);
+    expect(descreverResultado(resultado)).toContain('iframes: 1 de 2 auditados; sem auditoria');
+    // A neutralização saiu também de dentro do quadro.
+    expect(await page.frameLocator('#material').locator('body').evaluate(corpo => getComputedStyle(corpo).backgroundImage)).toContain('linear-gradient');
 });

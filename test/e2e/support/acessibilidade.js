@@ -10,17 +10,22 @@
 //      aluno rola por dentro): abaixo da dobra o axe dá o contraste como "parcialmente
 //      encoberto" (elmPartiallyObscured) e não mede; a largura não muda;
 //   4. "neutraliza" o fundo e a animação (padrão): zera background-image, backdrop-filter,
-//      animation, transition e transform e esconde o conteúdo de ::before/::after. Sem isso
-//      o axe não consegue medir o contraste deste visual (vidro, gradientes do body e do
-//      .app-canvas, grade do ::before e a animação .app-enter) e deixa quase tudo como
-//      "incompleto": o teste fica verde sem ter medido nada (falso verde, ACS-20);
+//      animation e transition e esconde o conteúdo de ::before/::after. Sem isso o axe não
+//      consegue medir o contraste deste visual (vidro, gradientes do body e do .app-canvas,
+//      grade do ::before e a animação .app-enter) e deixa quase tudo como "incompleto": o
+//      teste fica verde sem ter medido nada (falso verde, ACS-20). Elemento cujo fundo é só
+//      um gradiente (o avatar da barra de cima, .premium-card) ganha antes uma cor sólida
+//      tirada do próprio gradiente (a parada de pior contraste com o texto dele), para o
+//      axe não medir o texto contra o fundo do pai;
 //   5. roda o axe (regras WCAG 2.0, 2.1 e 2.2 nível A e AA) pelo evaluate do Playwright, e
 //      não por <script> inline: a CSP do IClass (script-src 'self') recusa script inline e a
-//      auditoria precisa rodar com a CSP de verdade ligada;
+//      auditoria precisa rodar com a CSP de verdade ligada. O axe também entra em cada
+//      iframe da página, e o conteúdo deles é auditado junto (quadros diz quantos);
 //   6. rola por partes as regiões com rolagem lateral (tabelas largas no celular) e mede de
 //      novo o contraste do que estava fora da parte visível (a largura da janela não muda);
-//   7. tira a neutralização e volta a altura da janela, para o spec continuar a usar a tela
-//      como estava.
+//   7. tira a neutralização (as animações de CSS retomam do ponto em que estavam, sem a tela
+//      "entrar" de novo) e volta a altura da janela e a rolagem nos dois sentidos, para o
+//      spec continuar a usar a tela como estava.
 //
 // O resultado vem por regra (porRegra) e traz o contraste separado (aprovados, violações,
 // incompletos e a fração incompleta). esperarSemViolacoes reprova violação fora das
@@ -51,11 +56,13 @@ const TEMAS = Object.freeze({ claro: 'light', escuro: 'dark' });
 //     texto deixam o contraste "incompleto" (bgGradient, bgImage, elmPartiallyObscured);
 //   animation e transition: no meio da animação de entrada (opacidade) ou da troca de tema o
 //     axe lê uma cor que não é a final e acusa contraste que não existe;
-//   transform: texto deslocado (translate da entrada) sai do cartão e o axe compara com o
-//     fundo errado;
+//     O translate da animação de entrada também sai com o animation: none (texto ainda
+//     deslocado sai do cartão e o axe compara com o fundo errado). O transform parado fica:
+//     é o lugar de verdade do elemento (a barra lateral fechada fora da tela, o aviso
+//     centralizado com -translate-x-1/2), e tirá-lo traria para a tela o que o usuário não vê;
 //   backdrop-filter: o axe 4.12 não o lê (calcula só com background-color), então não muda a
-//     medida; sai para a tela durante a auditoria (e a captura de uma falha) ser a mesma que o
-//     axe calculou, sem o desfoque do vidro.
+//     medida; sai para a tela durante a auditoria (e a captura de uma falha) ficar mais perto
+//     do que o axe calculou, sem o desfoque do vidro.
 const CSS_NEUTRALIZAR = `
 *, *::before, *::after {
   background-image: none !important;
@@ -63,7 +70,6 @@ const CSS_NEUTRALIZAR = `
   -webkit-backdrop-filter: none !important;
   animation: none !important;
   transition: none !important;
-  transform: none !important;
 }
 *::before, *::after { content: none !important; }
 `;
@@ -144,12 +150,15 @@ async function expandirAltura(page, original) {
   for (let volta = 0; volta < 3; volta += 1) {
     const sobra = await sobraDeRolagem(page);
     if (sobra <= 1 || altura >= ALTURA_MAXIMA_AUDITORIA) break;
-    // Guarda onde cada região estava rolada: ao crescer, ela deixa de rolar e volta ao topo.
+    // Guarda onde cada região estava rolada, nos dois sentidos: ao crescer, ela deixa de
+    // rolar e volta ao topo, e a rolagem lateral também muda (a barra de rolagem vertical
+    // some, a parte visível fica mais larga e o navegador corta o scrollLeft).
     if (volta === 0) {
       await page.evaluate(() => {
-        const posicoes = [[document.scrollingElement || document.documentElement, window.scrollY]];
+        const raiz = document.scrollingElement || document.documentElement;
+        const posicoes = [[raiz, raiz.scrollTop, raiz.scrollLeft]];
         for (const elemento of document.body ? document.body.querySelectorAll('*') : []) {
-          if (elemento.scrollTop > 0) posicoes.push([elemento, elemento.scrollTop]);
+          if (elemento.scrollTop > 0 || elemento.scrollLeft > 0) posicoes.push([elemento, elemento.scrollTop, elemento.scrollLeft]);
         }
         window.__iclassA11yRolagem = posicoes;
       });
@@ -163,47 +172,236 @@ async function expandirAltura(page, original) {
 async function voltarAltura(page, tamanho) {
   await page.setViewportSize(tamanho);
   await page.evaluate(() => {
-    for (const [elemento, topo] of window.__iclassA11yRolagem || []) {
-      if (elemento.isConnected) elemento.scrollTop = topo;
+    for (const [elemento, topo, esquerda] of window.__iclassA11yRolagem || []) {
+      if (!elemento.isConnected) continue;
+      elemento.scrollTop = topo;
+      elemento.scrollLeft = esquerda;
     }
     delete window.__iclassA11yRolagem;
   });
   await esperarQuadros(page);
 }
 
+// Roda dentro de cada quadro da página (a principal e os iframes): Playwright serializa a
+// função, então ela não usa nada de fora.
+function neutralizarNoQuadro(css) {
+  if (window.__iclassA11yNeutro) return;
+  // Fundo só de gradiente (bg-gradient-to-* do Tailwind, .premium-card, o avatar da barra
+  // de cima): sem o background-image, o elemento ficaria sem fundo próprio e o axe mediria
+  // o texto contra o fundo do pai (falso verde num tema, violação errada no outro). Antes de
+  // zerar o gradiente, o elemento ganha uma cor sólida tirada dele: a parada de pior
+  // contraste com as cores de texto que ele tem dentro (paradas semitransparentes entram
+  // misturadas ao que está atrás). Camada que some no transparente (brilho no canto, grade
+  // de linhas finas) é enfeite por cima da cor de base e fica de fora; imagem (url) também,
+  // porque não tem cor para tirar.
+  const tela = document.createElement('canvas');
+  tela.width = 1;
+  tela.height = 1;
+  const pincel = tela.getContext('2d', { willReadFrequently: true });
+  const memoria = new Map();
+  // Qualquer cor que o navegador entenda (rgb, color(srgb ...), oklch, hsl) vira [r, g, b, a]:
+  // pinta sobre preto e sobre branco e tira a cor e a opacidade da diferença.
+  const paraRgba = texto => {
+    if (memoria.has(texto)) return memoria.get(texto);
+    const sobre = fundo => {
+      pincel.globalCompositeOperation = 'copy';
+      pincel.fillStyle = fundo;
+      pincel.fillRect(0, 0, 1, 1);
+      pincel.globalCompositeOperation = 'source-over';
+      // Cor que o canvas não entende não troca o fillStyle: pinta o próprio fundo e sai
+      // transparente.
+      pincel.fillStyle = texto;
+      pincel.fillRect(0, 0, 1, 1);
+      return pincel.getImageData(0, 0, 1, 1).data;
+    };
+    const preto = sobre('#000');
+    const branco = sobre('#fff');
+    const alfa = Math.min(1, Math.max(0, 1 - ((branco[0] - preto[0]) + (branco[1] - preto[1]) + (branco[2] - preto[2])) / (3 * 255)));
+    const cor = alfa < 0.004
+      ? [0, 0, 0, 0]
+      : [0, 1, 2].map(i => Math.min(255, Math.round(preto[i] / alfa))).concat(alfa);
+    memoria.set(texto, cor);
+    return cor;
+  };
+  const misturar = (cima, baixo) => [0, 1, 2].map(i => cima[i] * cima[3] + baixo[i] * (1 - cima[3])).concat(1);
+  const luminancia = cor => {
+    const [r, g, b] = cor.slice(0, 3).map(v => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contraste = (a, b) => {
+    const [claro, escuro] = [luminancia(a), luminancia(b)].sort((x, y) => y - x);
+    return (claro + 0.05) / (escuro + 0.05);
+  };
+  // Camadas do background-image calculado, separadas pelas vírgulas de fora dos parênteses.
+  const camadasDe = imagem => {
+    const camadas = [];
+    let profundidade = 0;
+    let inicio = 0;
+    for (let i = 0; i < imagem.length; i += 1) {
+      if (imagem[i] === '(') profundidade += 1;
+      else if (imagem[i] === ')') profundidade -= 1;
+      else if (imagem[i] === ',' && profundidade === 0) {
+        camadas.push(imagem.slice(inicio, i).trim());
+        inicio = i + 1;
+      }
+    }
+    camadas.push(imagem.slice(inicio).trim());
+    return camadas;
+  };
+  const COR = /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|\btransparent\b|#[0-9a-fA-F]{3,8}\b/g;
+  const substituto = new Map();
+  const fundoDe = elemento => substituto.get(elemento) || paraRgba(getComputedStyle(elemento).backgroundColor);
+  // Cor opaca atrás do elemento, juntando os fundos dos ancestrais até o primeiro opaco.
+  const fundoAtras = elemento => {
+    const pilha = [];
+    for (let pai = elemento.parentElement; pai; pai = pai.parentElement) {
+      const cor = fundoDe(pai);
+      if (cor[3] > 0) pilha.push(cor);
+      if (cor[3] >= 0.999) break;
+    }
+    let base = [255, 255, 255, 1];
+    for (let i = pilha.length - 1; i >= 0; i -= 1) base = misturar(pilha[i], base);
+    return base;
+  };
+  const coresDeTexto = elemento => {
+    const cores = new Map([[getComputedStyle(elemento).color, null]]);
+    const passeio = document.createTreeWalker(elemento, NodeFilter.SHOW_TEXT);
+    for (let no = passeio.nextNode(), vistos = 0; no && vistos < 500; no = passeio.nextNode(), vistos += 1) {
+      if (no.textContent.trim() && no.parentElement) cores.set(getComputedStyle(no.parentElement).color, null);
+    }
+    return [...cores.keys()].map(paraRgba).filter(cor => cor[3] > 0);
+  };
+  for (const elemento of document.querySelectorAll('*')) {
+    const estilo = getComputedStyle(elemento);
+    if (!estilo.backgroundImage.includes('gradient(')) continue;
+    const camadas = camadasDe(estilo.backgroundImage)
+      .filter(camada => /gradient\(/.test(camada))
+      .map(camada => (camada.match(COR) || []).map(paraRgba))
+      .filter(paradas => paradas.length && paradas.every(parada => parada[3] >= 0.004));
+    if (!camadas.length) continue;
+    // Do fundo para cima: a cor de base sobre o que está atrás, depois cada camada (a
+    // primeira do background-image é a de cima). Cada parada de cada camada é um candidato.
+    let candidatos = [misturar(paraRgba(estilo.backgroundColor), fundoAtras(elemento))];
+    for (const paradas of camadas.reverse()) {
+      const proximos = new Map();
+      for (const baixo of candidatos) {
+        for (const parada of paradas) {
+          const cor = misturar(parada, baixo).map(v => Math.round(v));
+          proximos.set(cor.join(','), cor);
+        }
+      }
+      candidatos = [...proximos.values()].slice(0, 64);
+    }
+    const textos = coresDeTexto(elemento);
+    let escolhido = candidatos[0];
+    let pior = Infinity;
+    for (const candidato of candidatos) {
+      const menor = Math.min(...textos.map(texto => contraste(texto, candidato)));
+      if (menor < pior) {
+        pior = menor;
+        escolhido = candidato;
+      }
+    }
+    substituto.set(elemento, escolhido);
+  }
+  const fundos = [];
+  for (const [elemento, cor] of substituto) {
+    fundos.push({
+      elemento,
+      valor: elemento.style.getPropertyValue('background-color'),
+      prioridade: elemento.style.getPropertyPriority('background-color'),
+      tinhaEstilo: elemento.hasAttribute('style'),
+    });
+    // Estilo pelo CSSOM, que a CSP (style-src sem 'unsafe-inline') não bloqueia.
+    elemento.style.setProperty('background-color', `rgb(${cor[0]}, ${cor[1]}, ${cor[2]})`, 'important');
+  }
+
+  // Onde cada animação de CSS estava: ao tirar a neutralização, o navegador recomeça todas do
+  // zero (a entrada .app-enter de novo, com a tela encolhida por um instante e a rolagem
+  // lateral cortada). Na volta, cada uma retoma do ponto em que estava.
+  const animacoes = (document.getAnimations ? document.getAnimations() : [])
+    .filter(animacao => typeof CSSAnimation === 'function' && animacao instanceof CSSAnimation && animacao.effect)
+    .map(animacao => ({
+      alvo: animacao.effect.target,
+      pseudo: animacao.effect.pseudoElement || null,
+      nome: animacao.animationName,
+      terminada: animacao.playState === 'finished',
+      tempo: animacao.currentTime,
+    }));
+
+  // Folha construída (CSSOM) não depende de style-src 'unsafe-inline' na CSP; o <style>
+  // fica só para navegador sem adoptedStyleSheets.
+  let folha = null;
+  if ('adoptedStyleSheets' in document && typeof CSSStyleSheet === 'function') {
+    folha = new CSSStyleSheet();
+    folha.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, folha];
+  } else {
+    const estilo = document.createElement('style');
+    estilo.id = 'iclass-a11y-neutralizar';
+    estilo.textContent = css;
+    document.head.appendChild(estilo);
+  }
+  window.__iclassA11yNeutro = { folha, fundos, animacoes };
+  // Animações da Web Animations API (e transições que já tinham começado) não obedecem ao
+  // "animation: none" do CSS: vão direto para o estado final.
+  for (const animacao of document.getAnimations ? document.getAnimations() : []) {
+    try { animacao.finish(); } catch (erro) { animacao.cancel(); }
+  }
+}
+
+function desneutralizarNoQuadro() {
+  const neutro = window.__iclassA11yNeutro;
+  if (!neutro) return;
+  if (neutro.folha) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== neutro.folha);
+  document.getElementById('iclass-a11y-neutralizar')?.remove();
+  for (const { elemento, valor, prioridade, tinhaEstilo } of neutro.fundos) {
+    if (valor) elemento.style.setProperty('background-color', valor, prioridade);
+    else elemento.style.removeProperty('background-color');
+    if (!tinhaEstilo && elemento.getAttribute('style') === '') elemento.removeAttribute('style');
+  }
+  // As animações de CSS recomeçaram com a volta do estilo: cada uma retoma do ponto em que
+  // estava antes da auditoria (a que já tinha terminado termina de novo, sem a tela "entrar"
+  // outra vez). Tudo antes de o navegador recalcular o layout.
+  for (const animacao of document.getAnimations ? document.getAnimations() : []) {
+    if (typeof CSSAnimation !== 'function' || !(animacao instanceof CSSAnimation) || !animacao.effect) continue;
+    const antes = neutro.animacoes.find(item => item.alvo === animacao.effect.target
+      && item.pseudo === (animacao.effect.pseudoElement || null)
+      && item.nome === animacao.animationName);
+    if (!antes) continue;
+    try {
+      if (antes.terminada) animacao.finish();
+      else if (antes.tempo !== null) animacao.currentTime = antes.tempo;
+    } catch (erro) {
+      // Animação sem fim (infinite) não termina: fica como o navegador recomeçou.
+    }
+  }
+  delete window.__iclassA11yNeutro;
+}
+
+// Quadros da página: a principal primeiro, depois os iframes (o conteúdo deles também é
+// auditado; um quadro que não aceita script, como um iframe com sandbox sem allow-scripts,
+// fica de fora e aparece em quadros.naoAuditados).
+function quadrosDaPagina(page) {
+  const principal = page.mainFrame();
+  return [principal, ...page.frames().filter(quadro => quadro !== principal && !quadro.isDetached())];
+}
+
 async function ligarNeutralizacao(page) {
-  await page.evaluate(css => {
-    // Folha construída (CSSOM) não depende de style-src 'unsafe-inline' na CSP; o <style>
-    // fica só para navegador sem adoptedStyleSheets.
-    if ('adoptedStyleSheets' in document && typeof CSSStyleSheet === 'function') {
-      const folha = new CSSStyleSheet();
-      folha.replaceSync(css);
-      window.__iclassA11yFolha = folha;
-      document.adoptedStyleSheets = [...document.adoptedStyleSheets, folha];
-    } else {
-      const estilo = document.createElement('style');
-      estilo.id = 'iclass-a11y-neutralizar';
-      estilo.textContent = css;
-      document.head.appendChild(estilo);
-    }
-    // Animações da Web Animations API (e transições que já tinham começado) não obedecem ao
-    // "animation: none" do CSS: vão direto para o estado final.
-    for (const animacao of document.getAnimations ? document.getAnimations() : []) {
-      try { animacao.finish(); } catch (erro) { animacao.cancel(); }
-    }
-  }, CSS_NEUTRALIZAR);
+  await page.evaluate(neutralizarNoQuadro, CSS_NEUTRALIZAR);
+  for (const quadro of quadrosDaPagina(page).slice(1)) {
+    await quadro.evaluate(neutralizarNoQuadro, CSS_NEUTRALIZAR).catch(() => {});
+  }
   await esperarQuadros(page);
 }
 
 async function desligarNeutralizacao(page) {
-  await page.evaluate(() => {
-    const folha = window.__iclassA11yFolha;
-    if (folha) {
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== folha);
-      delete window.__iclassA11yFolha;
-    }
-    document.getElementById('iclass-a11y-neutralizar')?.remove();
-  }).catch(() => {});
+  for (const quadro of quadrosDaPagina(page)) {
+    await quadro.evaluate(desneutralizarNoQuadro).catch(() => {});
+  }
 }
 
 // Tabelas largas no celular rolam de lado dentro de uma região com overflow-x (a tabela de
@@ -220,15 +418,118 @@ async function desligarNeutralizacao(page) {
 // lateral volta ao ponto em que estava.
 const MAXIMO_POSICOES_ROLAGEM_LATERAL = 40;
 
+// Iframes (a Biblioteca do aluno, simuladores de material): o axe da página não entra neles
+// sozinho, e o conteúdo passaria sem nenhuma medida e sem aviso. Cada quadro recebe o axe e é
+// auditado por dentro, com as mesmas regras, e o resultado se junta ao da página com o
+// seletor do iframe na frente do alvo ('#material #texto'). O quadro entra quando o iframe
+// está dentro do que se audita (incluir/excluir valem para o elemento iframe). Quadro que não
+// roda o axe (iframe com sandbox sem allow-scripts, PDF) fica em quadros.naoAuditados.
+const ESPERA_AXE_QUADRO = 10000;
+
+async function carregarAxe(quadro) {
+  if (!(await quadro.evaluate(() => !!window.axe))) await quadro.evaluate(axeSource);
+}
+
+// Seletor do iframe deste quadro, a partir da página ({ prefixo: ['#externo', '#interno'] }),
+// se ele roda script (sandbox sem allow-scripts não roda: o axe ficaria parado), ou null se
+// o iframe ficou fora do que se audita.
+async function seletorDoQuadro(quadro, { excluir, incluir }) {
+  const prefixo = [];
+  let rodaScript = true;
+  for (let atual = quadro; atual.parentFrame(); atual = atual.parentFrame()) {
+    const iframe = await atual.frameElement();
+    const raiz = !atual.parentFrame().parentFrame();
+    const dados = await iframe.evaluate((elemento, { fora, so, daRaiz }) => {
+      // '#id' quando o id é único; senão o caminho de tag:nth-of-type até um id único ou o body.
+      const unico = alvo => alvo.id && document.querySelectorAll(`#${CSS.escape(alvo.id)}`).length === 1;
+      const passos = [];
+      let atualElemento = elemento;
+      while (atualElemento && atualElemento !== document.body && !unico(atualElemento)) {
+        const irmaos = [...atualElemento.parentElement.children].filter(irmao => irmao.localName === atualElemento.localName);
+        passos.unshift(`${atualElemento.localName}:nth-of-type(${irmaos.indexOf(atualElemento) + 1})`);
+        atualElemento = atualElemento.parentElement;
+      }
+      if (atualElemento && atualElemento !== document.body) passos.unshift(`#${CSS.escape(atualElemento.id)}`);
+      return {
+        seletor: passos.join(' > '),
+        dentro: !daRaiz || (
+          !fora.some(s => elemento.closest(s)) && (!so.length || so.some(s => elemento.closest(s)))
+        ),
+        rodaScript: !elemento.hasAttribute('sandbox') || elemento.sandbox.contains('allow-scripts'),
+      };
+    }, { fora: excluir, so: incluir, daRaiz: raiz });
+    await iframe.dispose();
+    if (!dados.dentro) return null;
+    if (!dados.rodaScript) rodaScript = false;
+    prefixo.unshift(dados.seletor);
+  }
+  return { prefixo, rodaScript };
+}
+
+async function auditarQuadros(page, { tags, excluir, incluir, regras }) {
+  const quadros = { total: 0, auditados: 0, naoAuditados: [] };
+  const resultados = [];
+  for (const quadro of quadrosDaPagina(page).slice(1)) {
+    let localizacao;
+    try {
+      localizacao = await seletorDoQuadro(quadro, { excluir, incluir });
+    } catch (erro) {
+      // O quadro saiu da página no meio do caminho: não há o que auditar.
+      continue;
+    }
+    if (!localizacao) continue;
+    const { prefixo, rodaScript } = localizacao;
+    quadros.total += 1;
+    try {
+      if (!rodaScript) throw new Error('o iframe tem sandbox sem allow-scripts');
+      await carregarAxe(quadro);
+      let prazo;
+      const rodada = quadro.evaluate(async ({ tagsAxe, regrasAxe }) => {
+        const r = await window.axe.run(document, {
+          runOnly: { type: 'tag', values: tagsAxe },
+          ...(regrasAxe ? { rules: regrasAxe } : {}),
+          iframes: false,
+        });
+        // Só o que o resumo usa: alvo e o motivo de cada verificação.
+        const enxugar = item => ({
+          id: item.id,
+          impact: item.impact,
+          help: item.help,
+          nodes: item.nodes.map(no => {
+            const verificacoes = lista => (lista || []).map(v => ({ data: v.data && v.data.messageKey ? { messageKey: v.data.messageKey } : null }));
+            return { target: no.target, any: verificacoes(no.any), all: verificacoes(no.all), none: verificacoes(no.none) };
+          }),
+        });
+        return { violations: r.violations.map(enxugar), passes: r.passes.map(enxugar), incomplete: r.incomplete.map(enxugar) };
+      }, { tagsAxe: tags, regrasAxe: regras || null });
+      rodada.catch(() => {});
+      const resultado = await Promise.race([
+        rodada,
+        new Promise((_, rejeitar) => { prazo = setTimeout(() => rejeitar(new Error('o axe não respondeu no quadro')), ESPERA_AXE_QUADRO); }),
+      ]).finally(() => clearTimeout(prazo));
+      for (const lista of Object.values(resultado)) {
+        for (const item of lista) for (const no of item.nodes) no.target = [...prefixo, ...no.target];
+      }
+      resultados.push(resultado);
+      quadros.auditados += 1;
+    } catch (erro) {
+      quadros.naoAuditados.push(`${prefixo.join(' ')} (${quadro.url() || 'sem endereço'})`);
+    }
+  }
+  return { quadros, resultados };
+}
+
 async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) {
-  if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
-  return page.evaluate(async ({
+  await carregarAxe(page.mainFrame());
+  const { quadros, resultados: dosQuadros } = await auditarQuadros(page, { tags, excluir, incluir, regras });
+  const bruto = await page.evaluate(async ({
     tags: tagsAxe,
     excluir: seletoresFora,
     incluir: seletoresDentro,
     regras: regrasAxe,
     rolarLateral: medirRolagemLateral,
     maximoPosicoes,
+    dosQuadros: resultadosDosQuadros,
   }) => {
     const contextoAxe = (seletoresFora.length || seletoresDentro.length)
       ? {
@@ -243,7 +544,18 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
       elementRef: true,
       // Sem resultTypes: com ele o axe corta os aprovados a um nó por regra, e a fração
       // de contraste incompleto precisa da contagem exata dos aprovados.
+      // Os iframes são auditados um a um por fora (auditarQuadros) e juntados aqui.
+      iframes: false,
     });
+    for (const doQuadro of resultadosDosQuadros) {
+      for (const chave of ['violations', 'passes', 'incomplete']) {
+        for (const item of doQuadro[chave]) {
+          const destino = resultados[chave].find(existente => existente.id === item.id);
+          if (destino) destino.nodes.push(...item.nodes);
+          else resultados[chave].push(item);
+        }
+      }
+    }
     const resumir = item => ({
       id: item.id,
       impacto: item.impact || null,
@@ -361,7 +673,8 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
       },
       versaoAxe: window.axe.version,
     };
-  }, { tags, excluir, incluir, regras, rolarLateral, maximoPosicoes: MAXIMO_POSICOES_ROLAGEM_LATERAL });
+  }, { tags, excluir, incluir, regras, rolarLateral, maximoPosicoes: MAXIMO_POSICOES_ROLAGEM_LATERAL, dosQuadros });
+  return { ...bruto, quadros };
 }
 
 /**
@@ -381,7 +694,8 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
  * @param {string[]} [opcoes.tags] etiquetas do axe (padrão: WCAG 2.0/2.1/2.2 A e AA)
  * @param {object} [opcoes.regras] opção rules do axe (ex.: { region: { enabled: false } })
  * @returns {Promise<object>} { contexto, url, tema, temaForcado, largura, alturaAuditada,
- *   neutralizado, violacoes, porRegra, incompletos, contraste, versaoAxe }
+ *   neutralizado, violacoes, porRegra, incompletos, contraste, quadros, versaoAxe };
+ *   quadros = { total, auditados, naoAuditados } conta os iframes da página
  */
 async function auditarTela(page, contexto, opcoes = {}) {
   const {
@@ -432,6 +746,7 @@ async function auditarTela(page, contexto, opcoes = {}) {
         medidos,
         fracaoIncompleta: medidos ? bruto.contraste.incompletos / medidos : 0,
       },
+      quadros: bruto.quadros,
       versaoAxe: bruto.versaoAxe,
     };
   } finally {
@@ -480,11 +795,19 @@ function descreverResultado(resultado) {
   const lateral = rolagem && rolagem.regioes
     ? `; rolagem lateral: ${rolagem.regioes} ${rolagem.regioes === 1 ? 'região' : 'regiões'} em ${rolagem.posicoes} posições, ${rolagem.aprovados} aprovados e ${rolagem.violacoes} com violação a mais`
     : '';
-  return [
+  const { quadros } = resultado;
+  const linhas = [
     `${resultado.contexto} — ${resultado.url}, tema ${resultado.tema || 'desconhecido'}${resultado.temaForcado ? ' (forçado)' : ''}, ${resultado.largura} px (altura auditada ${resultado.alturaAuditada} px)${resultado.neutralizado ? '' : ', sem neutralizar o fundo'}`,
     `  violações: ${regras}`,
     `  contraste: ${contraste.aprovados} aprovados, ${contraste.violacoes} com violação, ${contraste.incompletos} incompletos (${percentual}%) ${JSON.stringify(contraste.motivosIncompletos)}${lateral}`,
-  ].join('\n');
+  ];
+  if (quadros && quadros.total) {
+    const fora = quadros.naoAuditados.length
+      ? `; sem auditoria (o quadro não aceitou o axe): ${quadros.naoAuditados.join(' | ')}`
+      : '';
+    linhas.push(`  iframes: ${quadros.auditados} de ${quadros.total} auditados${fora}`);
+  }
+  return linhas.join('\n');
 }
 
 /**
