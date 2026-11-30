@@ -44,12 +44,23 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 // página e sem "Tentar salvar agora", e pode ser descartado (no dia, ou no aviso de
 // qualquer outro dia). A aula que não está mais entre as aulas do dia aparece à parte, só
 // para ler e copiar, e não vai junto com as outras (o pedido inteiro seria recusado).
+// A troca de senha obrigatória (403 com passwordChangeRequired) não é recusa desse tipo:
+// depois da troca o mesmo texto grava, então ele continua com "Tentar salvar agora".
+//
+// Turma encerrada (409 class_closed) com texto por salvar (B11, rodada de pendências 2): é
+// recusa do mesmo tipo. Antes o texto sumia sem aviso (a gravação de uma data que saiu da
+// tela, o "Tentar salvar agora" e a leitura de um dia já encerrado jogavam fora o texto
+// guardado). Agora ele fica guardado com o motivo e "Descartar"; no dia, os campos travam e
+// o texto aparece à parte, só para ler e copiar, até ser descartado. Se a turma for reaberta,
+// o texto volta para os campos como qualquer texto que não foi salvo.
 // ---------------------------------------------------------------------------
 const AUTOSAVE_MS = 2000
 const brTime = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 const brDateTime = (ms) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const EMPTY = Object.freeze({ conteudo: '', atividade: '' })
 const ACCOUNT_CHANGED = 'Você saiu da conta antes de este texto ser salvo.'
+const CLASS_CLOSED = 'A turma foi encerrada antes de este texto ser salvo. Para salvar, reabra a turma em Turmas.'
+const NOT_IN_DAY = 'A aula não está entre as aulas deste dia.'
 
 // A conta que está na aba agora (a mesma dos cabeçalhos dos pedidos), ou '' sem sessão.
 const accountNow = () => { try { return currentAccountEmail() || '' } catch { return '' } }
@@ -57,7 +68,7 @@ const accountNow = () => { try { return currentAccountEmail() || '' } catch { re
 // Fora do componente, porque precisam sobreviver a ele: a gravação em curso de cada data
 // e o texto que não chegou ao servidor depois que a data saiu da tela.
 const pendingSaves = new Map() // chave -> Promise da sessão que ainda grava
-const unsavedDrafts = new Map() // chave -> { account, courseId, className, date, mesmoAssim, texts, ordens, orfas, versao, conflito, erro, permanente }
+const unsavedDrafts = new Map() // chave -> { account, courseId, className, date, mesmoAssim, texts, ordens, orfas, versao, conflito, erro, permanente, encerrada }
 const liveSessions = new Set() // sessões com gravação em curso ou texto por salvar
 
 // Quem mostra a lista de textos guardados (o aviso das outras datas) é avisado quando ela muda.
@@ -109,9 +120,12 @@ const isMine = (item, account = accountNow()) => (item?.account || '') === accou
 
 // Recusa que tentar de novo não resolve: pedido inválido (dia sem aula, aula fora da
 // grade), sem permissão ou turma que não existe mais. Sessão vencida (401), tempo
-// esgotado (408), conflito (409) e excesso de pedidos (429) não contam.
+// esgotado (408), conflito (409; a turma encerrada tem ramo próprio), excesso de pedidos
+// (429) e a troca de senha obrigatória (403 passwordChangeRequired, que some depois da
+// troca) não contam.
 const isPermanentFailure = (error) => {
   const status = Number(error?.status) || 0
+  if (status === 403 && error?.data?.passwordChangeRequired === true) return false
   return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status)
 }
 
@@ -145,8 +159,11 @@ async function postOnce(session, { keepalive = false } = {}) {
       session.conflict = e.data.atual || { versao: null }
       session.ui?.conflict(session.conflict)
     } else if (e?.status === 409 && e?.data?.code === 'class_closed') {
+      // Turma encerrada: tentar de novo não resolve; o texto fica guardado (keepUnsaved)
+      // com o motivo, para copiar e descartar.
       session.closed = true
-      session.error = e.message
+      session.error = CLASS_CLOSED
+      session.permanent = true
       session.ui?.closed(e.message)
     } else {
       session.error = e?.message || 'Não foi possível salvar o conteúdo das aulas.'
@@ -157,24 +174,32 @@ async function postOnce(session, { keepalive = false } = {}) {
   }
 }
 
-// A sessão que saiu da tela e não conseguiu gravar guarda o texto para a volta (turma
-// encerrada não: lá o texto não pode mais ser gravado).
-function keepUnsaved(session) {
-  if (session.active || session.closed || (!session.dirty.size && !hasOrphans(session))) return
+// O texto por salvar de uma sessão, como fica guardado na aba.
+function draftOf(session) {
   const ordens = [...session.dirty]
   const orfas = Object.keys(session.orphans || {}).map(Number)
-  unsavedDrafts.set(session.key, {
+  const conflito = !!session.conflict && !session.closed
+  return {
     account: session.account,
     courseId: session.courseId, className: session.className, date: session.date, mesmoAssim: session.mesmoAssim,
     texts: Object.fromEntries([...ordens.map((ordem) => [ordem, { ...(session.texts[ordem] || EMPTY) }]), ...orfas.map((ordem) => [ordem, { ...session.orphans[ordem] }])]),
     ordens,
     orfas,
     versao: session.versao,
-    conflito: !!session.conflict,
-    erro: session.conflict ? null : (session.error || (ordens.length ? null : 'A aula não está entre as aulas deste dia.')),
-    // Só a aula fora do dia, ou recusa que tentar de novo não resolve: não vai sozinha.
-    permanente: !session.conflict && (session.permanent || !ordens.length),
-  })
+    conflito,
+    erro: conflito ? null : session.closed ? CLASS_CLOSED : (session.error || (ordens.length ? null : NOT_IN_DAY)),
+    // Só a aula fora do dia, turma encerrada ou recusa que tentar de novo não resolve: não
+    // vai sozinha e pode ser descartada.
+    permanente: !conflito && (session.closed || session.permanent || !ordens.length),
+    encerrada: !!session.closed,
+  }
+}
+
+// A sessão que saiu da tela e não conseguiu gravar guarda o texto para a volta (também a
+// turma encerrada: o texto não pode mais ser gravado, mas fica para copiar e descartar).
+function keepUnsaved(session) {
+  if (session.active || (!session.dirty.size && !hasOrphans(session))) return
+  unsavedDrafts.set(session.key, draftOf(session))
   draftsChanged()
 }
 
@@ -310,7 +335,18 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
         if (!session.dirty.size) setRestored(null)
       }),
       conflict: when((atual) => { setDirtyOrdens([...session.dirty]); setConflict(atual); setStatus(null) }),
-      closed: when((message) => { setDirtyOrdens([...session.dirty]); setClosed(true); setStatus({ error: message }) }),
+      // A turma foi encerrada com texto por salvar na tela: os campos travam e o texto
+      // não pode mais ir. Ele fica guardado (como o de uma data que saiu da tela) e a leitura
+      // de novo do dia o mostra à parte, para copiar e descartar; os campos voltam ao salvo.
+      closed: when((message) => {
+        setClosed(true); setStatus({ error: message })
+        if (!session.dirty.size && !hasOrphans(session)) return
+        unsavedDrafts.set(session.key, draftOf(session))
+        session.dirty = new Set()
+        session.orphans = {}
+        draftsChanged()
+        load(session)
+      }),
       failed: when((message) => { setDirtyOrdens([...session.dirty]); setStatus({ error: message }) }),
     }
   }
@@ -352,10 +388,12 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
         unsavedDrafts.delete(session.key)
         draftsChanged()
         const all = [...new Set([...(draft.ordens || []), ...(draft.orfas || [])].map(Number))]
-        const changed = session.closed ? [] : all.filter((ordem) => !sameText(draft.texts[ordem], base[ordem]))
+        const changed = all.filter((ordem) => !sameText(draft.texts[ordem], base[ordem]))
         // A aula que não está entre as aulas do dia (o dia virou dia sem aula, a grade
-        // mudou) não tem cartão: o texto aparece à parte, para ler e copiar, e não vai.
-        const inDay = new Set((r.diario.aulas || []).map((aula) => Number(aula.ordem)))
+        // mudou) não tem cartão: o texto aparece à parte, para ler e copiar, e não vai. Na
+        // turma encerrada, nenhuma aula recebe texto: tudo aparece à parte (antes, o texto
+        // guardado sumia sem aviso ao abrir o dia).
+        const inDay = new Set(session.closed ? [] : (r.diario.aulas || []).map((aula) => Number(aula.ordem)))
         const cards = changed.filter((ordem) => inDay.has(ordem))
         changed.filter((ordem) => !inDay.has(ordem)).forEach((ordem) => { session.orphans[ordem] = { ...EMPTY, ...draft.texts[ordem] } })
         if (cards.length) {
@@ -366,9 +404,11 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
             nextConflict = r.diario
             session.conflict = r.diario
           } else {
-            nextStatus = { error: draft.erro || 'Não foi possível salvar o conteúdo das aulas.' }
+            // Guardado quando a turma estava encerrada, e ela foi reaberta: pode salvar de novo.
+            const reopened = !!draft.encerrada
+            nextStatus = { error: (!reopened && draft.erro) || 'Não foi possível salvar o conteúdo das aulas.' }
             session.error = nextStatus.error
-            session.permanent = !!draft.permanente && !(draft.orfas || []).length
+            session.permanent = !reopened && !!draft.permanente && !(draft.orfas || []).length
           }
         }
         if (cards.length || hasOrphans(session)) {
@@ -547,6 +587,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
   }
 
   const orphanList = Object.entries(orphans).sort(([a], [b]) => Number(a) - Number(b))
+  const isClosed = closed || !!diario?.encerrada
   if (!diario || !Array.isArray(diario.aulas) || (diario.aulas.length === 0 && orphanList.length === 0)) {
     return draftsNotice ? <section aria-label="Conteúdo das aulas" className="rounded-xl border border-border bg-surface p-3 sm:p-4">{draftsNotice}{discardDialog}</section> : null
   }
@@ -583,10 +624,19 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
         </p>
       )}
 
-      {orphanList.length > 0 && !locked && (
+      {orphanList.length > 0 && !readOnly && (
         <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft p-3 space-y-2 text-sm text-text">
-          <p className="font-semibold">Texto guardado de {orphanList.length > 1 ? 'aulas que não estão' : 'uma aula que não está'} entre as aulas deste dia</p>
-          <p className="text-muted">O dia pode ter virado dia sem aula, ou a grade da turma mudou, e por isso este texto não pode ser salvo aqui. Copie o que for usar em outro dia e depois descarte.</p>
+          {isClosed ? (
+            <>
+              <p className="font-semibold">Texto que não foi salvo antes de a turma ser encerrada</p>
+              <p className="text-muted">A turma foi encerrada, e por isso este texto não pode mais ser salvo. Copie o que for usar e depois descarte. Para salvar, reabra a turma em Turmas e abra este dia de novo.</p>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold">Texto guardado de {orphanList.length > 1 ? 'aulas que não estão' : 'uma aula que não está'} entre as aulas deste dia</p>
+              <p className="text-muted">O dia pode ter virado dia sem aula, ou a grade da turma mudou, e por isso este texto não pode ser salvo aqui. Copie o que for usar em outro dia e depois descarte.</p>
+            </>
+          )}
           <ul className="space-y-1.5">
             {orphanList.map(([ordem, t]) => (
               <li key={ordem} className="min-w-0 whitespace-pre-wrap break-words rounded-md border border-border bg-surface px-2 py-1.5">
@@ -597,9 +647,9 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
         </div>
       )}
 
-      {!locked && (orphanList.length > 0 || (status?.error && dirtyOrdens.length > 0)) && (
+      {!readOnly && (orphanList.length > 0 || (!locked && status?.error && dirtyOrdens.length > 0)) && (
         <div className="flex flex-wrap gap-2">
-          {status?.error && dirtyOrdens.length > 0 && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>Tentar salvar de novo</Button>}
+          {!locked && status?.error && dirtyOrdens.length > 0 && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>Tentar salvar de novo</Button>}
           <Button size="sm" variant="ghost" onClick={askDiscardHere}>Descartar o que não foi salvo</Button>
         </div>
       )}

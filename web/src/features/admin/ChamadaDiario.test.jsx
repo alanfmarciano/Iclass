@@ -576,4 +576,128 @@ describe('Conteúdo das aulas na Chamada', () => {
     expect(screen.queryByText(/não foi salvo quando você saiu dele/)).not.toBeInTheDocument()
     expect(beforeUnloadBlocked()).toBe(false)
   })
+  // --- rodada de pendências 3 do B11 ---
+  // Regressão 1 (leve): a turma encerrada com texto guardado jogava o texto fora sem aviso.
+  // "Tentar salvar agora" (e a saída da página) recebia 409 class_closed, o aviso sumia como
+  // se tivesse gravado e o navegador parava de perguntar; abrir o dia de uma turma já
+  // encerrada também apagava o texto guardado.
+  const classClosed = () => Object.assign(new Error('Esta turma foi encerrada. Para mudar notas ou presença, reabra a turma em Turmas.'), { status: 409, data: { code: 'class_closed' } })
+
+  it('[UC-DIARIO-001] turma encerrada com texto guardado: "Tentar salvar agora" não some com o texto; o aviso diz o motivo e oferece só "Descartar"', async () => {
+    mocks.post.mockRejectedValue(offline())
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-17" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Texto antes do encerramento' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await screen.findByText(/O conteúdo das aulas de 17\/11 \(1DES\) não foi salvo\./)
+    // A turma é encerrada; "Tentar salvar agora" recebe 409 class_closed.
+    mocks.post.mockReset()
+    mocks.post.mockRejectedValue(classClosed())
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar agora' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/17\/11 \(1DES\):/)).toBeInTheDocument()
+    expect(screen.getByText(/A turma foi encerrada antes de este texto ser salvo\. Para salvar, reabra a turma em Turmas\./)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar salvar agora' })).not.toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(true)
+    // A saída da página não manda de novo.
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+    // No dia (turma encerrada), o texto aparece à parte para copiar; os campos travam com o salvo.
+    mocks.get.mockImplementation(async (url) => ({ success: true, diario: url.includes('2026-11-17') ? diario({ date: '2026-11-17', encerrada: true }) : diario(), limites }))
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-17" />)
+    expect(await screen.findByText('Texto que não foi salvo antes de a turma ser encerrada')).toBeInTheDocument()
+    expect(screen.getByText('Texto antes do encerramento')).toBeInTheDocument()
+    conteudos().forEach((field) => { expect(field).toBeDisabled(); expect(field).toHaveValue('') })
+    expect(beforeUnloadBlocked()).toBe(true)
+    // Sair do dia não perde o texto: ele volta para a lista, com o motivo.
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await waitFor(() => expect(conteudos()[0]).not.toBeDisabled())
+    expect(screen.getByText(/A turma foi encerrada antes de este texto ser salvo/)).toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(true)
+    // Descartar (com confirmação) tira o texto, sem pedido.
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar o texto não salvo de 17/11 (1DES)' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Descartar' }))
+    await waitFor(() => expect(screen.queryByText(/não foi salvo\./)).not.toBeInTheDocument())
+    expect(beforeUnloadBlocked()).toBe(false)
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('[UC-DIARIO-001] abrir o dia de uma turma já encerrada com texto guardado: o texto aparece à parte e "Descartar o que não foi salvo" o tira', async () => {
+    mocks.post.mockRejectedValue(offline())
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-17" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[1], { target: { value: 'Programação guardada' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await screen.findByText(/O conteúdo das aulas de 17\/11 \(1DES\) não foi salvo\./)
+    mocks.post.mockClear()
+    mocks.get.mockImplementation(async (url) => ({ success: true, diario: url.includes('2026-11-17') ? diario({ date: '2026-11-17', encerrada: true }) : diario(), limites }))
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-17" />)
+    expect(await screen.findByText('Programação guardada')).toBeInTheDocument()
+    expect(screen.getByText(/Turma encerrada: o conteúdo das aulas fica só para consulta\./)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar salvar de novo' })).not.toBeInTheDocument()
+    expect(beforeUnloadBlocked()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar o que não foi salvo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Descartar' }))
+    await waitFor(() => expect(screen.queryByText('Programação guardada')).not.toBeInTheDocument())
+    expect(beforeUnloadBlocked()).toBe(false)
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('[UC-DIARIO-001] turma encerrada enquanto o texto está na tela: os campos travam, o texto fica à parte e a turma reaberta o devolve aos campos', async () => {
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-17" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    mocks.post.mockRejectedValue(classClosed())
+    mocks.get.mockImplementation(async () => ({ success: true, diario: diario({ date: '2026-11-17', encerrada: true }), limites }))
+    vi.useFakeTimers()
+    fireEvent.change(conteudos()[0], { target: { value: 'Escrito na hora do encerramento' } })
+    await act(async () => { vi.advanceTimersByTime(2100) })
+    vi.useRealTimers()
+    expect(await screen.findByText('Texto que não foi salvo antes de a turma ser encerrada')).toBeInTheDocument()
+    expect(screen.getByText('Escrito na hora do encerramento')).toBeInTheDocument()
+    await waitFor(() => expect(conteudos()[0]).toHaveValue(''))
+    conteudos().forEach((field) => expect(field).toBeDisabled())
+    expect(beforeUnloadBlocked()).toBe(true)
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+    cleanup()
+    // A turma foi reaberta: o texto volta para os campos, com "Tentar salvar de novo".
+    mocks.get.mockImplementation(async () => ({ success: true, diario: diario({ date: '2026-11-17' }), limites }))
+    mocks.post.mockReset()
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: diario({ date: '2026-11-17', versao: 1 }) })
+    render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-17" />)
+    await waitFor(() => expect(conteudos()[0]).toHaveValue('Escrito na hora do encerramento'))
+    expect(screen.queryByText(/A turma foi encerrada antes/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar salvar de novo' }))
+    expect(await screen.findByText(/Salvo às/)).toBeInTheDocument()
+    expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ date: '2026-11-17', aulas: [{ ordem: 1, conteudo: 'Escrito na hora do encerramento', atividade: '' }] }))
+    expect(beforeUnloadBlocked()).toBe(false)
+  })
+
+  // Regressão 2 (leve): a troca de senha obrigatória (403 passwordChangeRequired) contava
+  // como recusa permanente: depois da troca, o aviso só oferecia "Descartar".
+  it('[UC-DIARIO-001] troca de senha obrigatória (403 passwordChangeRequired) não é recusa permanente: o aviso mantém "Tentar salvar agora" e a saída manda o texto', async () => {
+    mocks.post.mockRejectedValue(Object.assign(new Error('Troque a senha antes de continuar.'), { status: 403, data: { error: 'Troque a senha antes de continuar.', passwordChangeRequired: true } }))
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Antes da troca de senha' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/18\/11 \(1DES\):/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tentar salvar agora' })).toBeInTheDocument()
+    // Senha trocada: a saída da página manda o texto (keepalive) e ele grava.
+    mocks.post.mockReset()
+    mocks.post.mockResolvedValue({ success: true, changed: true, diario: diario({ date: '2026-11-18', versao: 1 }) })
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/diary', expect.objectContaining({ date: '2026-11-18', aulas: [{ ordem: 1, conteudo: 'Antes da troca de senha', atividade: '' }] }), { keepalive: true })
+    await waitFor(() => expect(beforeUnloadBlocked()).toBe(false))
+  })
+
+  it('[UC-DIARIO-001] 403 sem acesso à turma continua recusa permanente (sem "Tentar salvar agora")', async () => {
+    mocks.post.mockRejectedValue(Object.assign(new Error('Você não tem acesso a esta turma.'), { status: 403, data: { error: 'Você não tem acesso a esta turma.' } }))
+    const { rerender } = render(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-18" />)
+    await screen.findByText('Aula 1 · 07:30 · Redes')
+    fireEvent.change(conteudos()[0], { target: { value: 'Sem acesso' } })
+    rerender(<ChamadaDiario courseId="curso1" className="1DES" date="2026-11-20" />)
+    expect(await screen.findByText(/Você não tem acesso a esta turma\./)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar salvar agora' })).not.toBeInTheDocument()
+  })
 })
