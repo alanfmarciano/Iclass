@@ -208,6 +208,27 @@ test('[UC-RELATORIO-004] situação, grupo e escopo: todos com os encerrados, s�
     assert.equal(situacaoRuim.status, 400);
 });
 
+test('[UC-RELATORIO-004] aluno anonimizado não ganha boletim nem com "Todos (com os encerrados)"; o aviso conta quantos ficaram de fora', async () => {
+    db.memory.students.push({
+        id: 'alu_00000000000000an', name: 'Aluno anonimizado B7B198', email: 'anonimizado-b7b198e05c69@anonimizado.invalid',
+        matricula: '', status: 'Anonimizado', anonymizedAt: Date.now(), classes: [{ name: '1A', courseId: COURSE }],
+    });
+    const todos = await as('admin', `/api/admin/reports/report-cards?${base}&situacao=todos`);
+    assert.equal(todos.status, 200, JSON.stringify(todos.body));
+    assert.deepEqual(todos.body.boletins.map(item => item.student.name), ['Ana Souza', 'Bruno Lima', 'Carla Dias', 'Sem Email Silva']);
+    assert.equal(todos.body.total, 4);
+    assert.doesNotMatch(JSON.stringify(todos.body.boletins), /anonimizado/i);
+    assert.ok(todos.body.avisos.includes('1 cadastro anonimizado ficou de fora (não há boletim de aluno anonimizado).'), JSON.stringify(todos.body.avisos));
+    // A auditoria conta só os boletins que saíram.
+    const printed = db.memory.auditLogs.filter(entry => entry.action === 'report_printed').at(-1);
+    assert.ok(printed);
+    assert.doesNotMatch(JSON.stringify(printed), /anonimizado-b7b198/);
+    // Só os ativos (padrão): o anonimizado já ficava de fora, sem aviso.
+    const ativos = await as('admin', `/api/admin/reports/report-cards?${base}`);
+    assert.deepEqual(ativos.body.boletins.map(item => item.student.name), ['Ana Souza', 'Bruno Lima', 'Sem Email Silva']);
+    assert.ok(!ativos.body.avisos.some(aviso => /anonimizado/.test(aviso)));
+});
+
 test('[UC-RELATORIO-004] imprimir os boletins fica na auditoria como report_printed, sem notas nem nomes; turma sem aluno não grava', async () => {
     const res = await as('professor', `/api/admin/reports/report-cards?${base}&groupId=grp_1_aaaaaa`);
     assert.equal(res.status, 200);
@@ -279,6 +300,8 @@ test('[UC-RELATORIO-004] catálogo: "Boletins da turma" no fim, só para imprimi
     // Os dois caminhos novos são reservados no registro.
     assert.throws(() => reports.registerReport({ id: 'filter-options', titulo: 'x', build() {} }), /reservado/);
     assert.throws(() => reports.registerReport({ id: 'report-cards', titulo: 'x', build() {} }), /reservado/);
+    // O atalho "Registros administrativos" da tela (Auditoria com os filtros) também.
+    assert.throws(() => reports.registerReport({ id: 'registros-administrativos', titulo: 'x', build() {} }), /reservado/);
 });
 
 test('[UC-RELATORIO-001] opções dos filtros da tela: cursos e turmas do escopo, disciplinas, grupos ativos, alunos pelo id e o período letivo com as etapas', async () => {

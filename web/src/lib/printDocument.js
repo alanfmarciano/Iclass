@@ -20,7 +20,8 @@
 //     displayName: branding.displayName, secoes: [...] }, win)
 //
 // Seção: { titulo?, texto?, paragrafos?, pares?: [[rótulo, valor]], tabela?: { colunas,
-// linhas, vazio?, alinhar? }, html?: trustedHtml, assinaturas?: [rótulo], quebraAntes? }.
+// linhas, vazio?, alinhar?, classe?, larguras?: [% de cada coluna] }, html?: trustedHtml,
+// assinaturas?: [rótulo], quebraAntes? }.
 // Folhas: printDocument({ ..., folhas: [{ titulo, subtitulo, secoes }] }) imprime uma
 // folha por item (um aluno por folha no boletim em lote, no bilhete e no comunicado).
 
@@ -113,7 +114,17 @@ function sectionTable(table) {
   const body = rows.length
     ? rows.map((row) => `<tr>${(Array.isArray(row) ? row : [row]).map((cell, i) => `<td${cls(i)}>${toHtml(cell)}</td>`).join('')}</tr>`).join('')
     : `<tr><td class="empty" colspan="${Math.max(1, columns.length)}">${toHtml(table.vazio || 'Nada para mostrar.')}</td></tr>`
-  return `<table>${head}<tbody>${body}</tbody></table>`
+  // Classe da tabela (só letras, números, '-' e espaço) e largura de cada coluna (em %),
+  // para a tabela larga dos relatórios caber na folha (table-layout fixo).
+  const className = String(table.classe || '').replace(/[^a-zA-Z0-9 _-]/g, '').trim()
+  const widths = Array.isArray(table.larguras) ? table.larguras : []
+  const colgroup = widths.length
+    ? `<colgroup>${widths.map((width) => {
+      const pct = Number(width)
+      return Number.isFinite(pct) && pct > 0 ? `<col style="width:${Math.round(pct * 100) / 100}%">` : '<col>'
+    }).join('')}</colgroup>`
+    : ''
+  return `<table${className ? ` class="${className}"` : ''}>${colgroup}${head}<tbody>${body}</tbody></table>`
 }
 
 function renderSection(section) {

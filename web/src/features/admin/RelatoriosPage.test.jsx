@@ -1,8 +1,8 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import RelatoriosPage, { missingRequired, periodShortcuts, reportQuery } from './RelatoriosPage'
+import RelatoriosPage, { auditPath, missingRequired, periodShortcuts, reportQuery } from './RelatoriosPage'
 
 // Tela Relatórios (fase 3, B14 / P4-S10; FUN-12): catálogo em cartões, filtros com as
 // opções do escopo, tabela e cartões no celular, baixar, imprimir e boletins em lote.
@@ -13,7 +13,9 @@ const mocks = vi.hoisted(() => ({
   printBoletins: vi.fn(() => true),
   win: { close: vi.fn() },
   workspace: { courseId: '', className: '' },
+  auth: { accountRole: 'professor', effectivePermissions: ['reports.view'] },
 }))
+vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
 vi.mock('../../lib/api', () => ({ api: { get: mocks.get }, downloadFile: mocks.download }))
 vi.mock('../../hooks/useAdminWorkspace', () => ({ useAdminWorkspace: () => mocks.workspace }))
 vi.mock('../../components/ui/HelpLink', () => ({ HelpLink: () => null }))
@@ -84,14 +86,27 @@ function routeGet(overrides = {}) {
   })
 }
 
+function AuditoriaStub() {
+  const location = useLocation()
+  return <p>Auditoria aberta: {location.pathname}{location.search}</p>
+}
+
 function renderPage(entry = '/relatorios') {
-  return render(<MemoryRouter initialEntries={[entry]}><RelatoriosPage /></MemoryRouter>)
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes>
+        <Route path="/relatorios" element={<RelatoriosPage />} />
+        <Route path="/auditoria" element={<AuditoriaStub />} />
+      </Routes>
+    </MemoryRouter>,
+  )
 }
 
 const reportCalls = (id) => mocks.get.mock.calls.map(([path]) => path).filter((path) => path.startsWith(`/api/admin/reports/${id}`))
 
 beforeEach(() => {
   mocks.workspace = { courseId: '', className: '' }
+  mocks.auth = { accountRole: 'professor', effectivePermissions: ['reports.view'] }
   routeGet()
 })
 
@@ -221,6 +236,38 @@ describe('[UC-RELATORIO-001] tela Relatórios', () => {
     expect(await screen.findByText('Nenhum relatório para esta conta')).toBeTruthy()
   })
 
+  it('"Próxima" e "Anterior" usam os filtros da tabela na tela, mesmo depois de mexer nos filtros sem "Ver relatório"', async () => {
+    const user = userEvent.setup()
+    mocks.workspace = { courseId: 'INF', className: '1A' }
+    routeGet({ '/api/admin/reports/frequencia-turma': (path) => {
+      const offset = Number(new URLSearchParams(path.split('?')[1]).get('offset')) || 0
+      const page = frequencia(offset, 250)
+      return page
+    } })
+    renderPage('/relatorios?r=frequencia-turma')
+    await screen.findByRole('table')
+    expect(screen.getByText('Mostrando 1–2 de 250')).toBeTruthy()
+    // Muda a disciplina e o período, mas não toca em "Ver relatório".
+    await user.selectOptions(screen.getByLabelText('Disciplina (opcional)'), 'RED')
+    await user.click(within(screen.getByRole('group', { name: 'Atalhos do período' })).getByRole('button', { name: 'Ano' }))
+    expect(screen.getByText(/Os filtros mudaram/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Próxima' }))
+    await waitFor(() => expect(reportCalls('frequencia-turma')).toHaveLength(2))
+    expect(reportCalls('frequencia-turma')[1]).toBe('/api/admin/reports/frequencia-turma?courseId=INF&studentClass=1A&offset=100&limit=100')
+    await screen.findByText('Mostrando 101–102 de 250')
+    // O aviso continua: a tabela é a dos filtros antigos.
+    expect(screen.getByText(/Os filtros mudaram/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Anterior' }))
+    await waitFor(() => expect(reportCalls('frequencia-turma')).toHaveLength(3))
+    expect(reportCalls('frequencia-turma')[2]).toBe('/api/admin/reports/frequencia-turma?courseId=INF&studentClass=1A&offset=0&limit=100')
+    // "Ver relatório" aplica os filtros novos; daí em diante a paginação segue os novos.
+    await user.click(screen.getByRole('button', { name: 'Ver relatório' }))
+    await waitFor(() => expect(reportCalls('frequencia-turma')).toHaveLength(4))
+    await user.click(await screen.findByRole('button', { name: 'Próxima' }))
+    await waitFor(() => expect(reportCalls('frequencia-turma')).toHaveLength(5))
+    expect(reportCalls('frequencia-turma')[4]).toBe('/api/admin/reports/frequencia-turma?courseId=INF&studentClass=1A&from=2026-01-01&to=2026-12-31&disciplinaId=RED&offset=100&limit=100')
+  })
+
   it('reportQuery manda só os filtros que o relatório aceita', () => {
     const lista = CATALOG.relatorios[0]
     expect(reportQuery(lista, { courseId: 'INF', studentClass: '1A', from: '2026-01-01', aluno: 'alu_a', situacao: 'todos' }).toString()).toBe('courseId=INF&studentClass=1A&situacao=todos')
@@ -257,5 +304,50 @@ describe('[UC-RELATORIO-004] boletins da turma pela tela', () => {
     expect(await screen.findByText('Nenhum aluno neste grupo.')).toBeTruthy()
     expect(mocks.printBoletins).not.toHaveBeenCalled()
     expect(mocks.win.close).toHaveBeenCalled()
+  })
+})
+
+describe('[UC-RELATORIO-001] atalho "Registros administrativos" (só o administrador)', () => {
+  it('o administrador vê o cartão no fim do catálogo; escolhe curso, turma e período e abre a Auditoria com esses filtros', async () => {
+    const user = userEvent.setup()
+    mocks.auth = { accountRole: 'admin', effectivePermissions: ['reports.view', 'audit.view'] }
+    mocks.workspace = { courseId: 'INF', className: '1A' }
+    renderPage()
+    const list = await screen.findByRole('list', { name: 'Relatórios disponíveis' })
+    const cards = within(list).getAllByRole('button')
+    expect(cards).toHaveLength(5)
+    expect(within(cards[4]).getByText('Registros administrativos')).toBeTruthy()
+    expect(within(cards[4]).getByText('Abre a Auditoria')).toBeTruthy()
+    await user.click(cards[4])
+    expect(await screen.findByRole('heading', { name: 'Registros administrativos' })).toBeTruthy()
+    // Curso e turma do painel já preenchidos; nada vai ao servidor de relatórios.
+    expect(screen.getByLabelText('Curso (opcional)').value).toBe('INF')
+    expect(screen.getByLabelText('Turma (opcional)').value).toBe('1A')
+    expect(screen.queryByRole('button', { name: 'Baixar CSV' })).toBe(null)
+    expect(screen.getByText(/Sem datas, a Auditoria mostra todos os registros/)).toBeTruthy()
+    await user.click(within(screen.getByRole('group', { name: 'Atalhos do período' })).getByRole('button', { name: '1º bimestre' }))
+    await user.click(screen.getByRole('button', { name: 'Abrir na Auditoria' }))
+    expect(await screen.findByText('Auditoria aberta: /auditoria?courseId=INF&studentClass=1A&from=2026-02-02&to=2026-04-17')).toBeTruthy()
+    expect(mocks.get.mock.calls.map(([path]) => path).filter((path) => path.startsWith('/api/admin/reports/registros'))).toEqual([])
+  })
+
+  it('professor, Secretaria e Coordenação não veem o atalho; o endereço direto cai no catálogo com o aviso', async () => {
+    for (const auth of [
+      { accountRole: 'professor', effectivePermissions: ['reports.view'] },
+      { accountRole: 'secretaria', effectivePermissions: ['reports.view', 'audit.view'] },
+      { accountRole: 'coordenacao', effectivePermissions: ['reports.view'] },
+    ]) {
+      mocks.auth = auth
+      renderPage('/relatorios?r=registros-administrativos')
+      expect(await screen.findByText('Esse relatório não está disponível para a sua conta. Escolha outro abaixo.')).toBeTruthy()
+      const list = screen.getByRole('list', { name: 'Relatórios disponíveis' })
+      expect(within(list).queryByText('Registros administrativos')).toBe(null)
+      cleanup()
+    }
+  })
+
+  it('auditPath: turma só com o curso; sem filtros, a Auditoria inteira', () => {
+    expect(auditPath({ courseId: '', studentClass: '1A', from: '', to: '' })).toBe('/auditoria')
+    expect(auditPath({ courseId: 'INF', studentClass: '', from: '2026-11-01', to: '' })).toBe('/auditoria?courseId=INF&from=2026-11-01')
   })
 })

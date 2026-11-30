@@ -316,7 +316,9 @@ No celular, o mês aparece como uma lista dos dias que têm evento.
 
 **Boletins da turma**: escolha o curso, a turma e, se quiser, um grupo, e toque em **Imprimir boletins**. Sai um boletim por folha, igual ao "Boletim (PDF)" da ficha do aluno, com as notas já publicadas. Até 200 alunos por vez.
 
-**Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma.
+**Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma. Com muitas avaliações, o quadro impresso sai em partes (a coluna do aluno se repete em cada uma), para todas as colunas caberem na folha.
+
+**Registros administrativos** (só o administrador): escolha o curso, a turma e o período e toque em **Abrir na Auditoria**. A Auditoria abre com esses filtros, mostrando quem mudou nota, presença, cadastro e configuração.
 
 Baixar ou imprimir fica na **Auditoria** (qual relatório, os filtros e quantas linhas, sem os dados dos alunos). Para baixar ou imprimir, o relatório tem no máximo 5.000 linhas: se passar, filtre por período ou turma. No celular, os filtros ficam em **Filtros**, cada linha vira um cartão (toque em **Ver tudo** para ver todos os dados) e os botões ficam em **Baixar**.
 

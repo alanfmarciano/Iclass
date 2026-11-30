@@ -17,6 +17,9 @@ const date = (value) => {
   const ymd = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   return ymd ? value.split('-').reverse().join('/') : new Date(value).toLocaleDateString('pt-BR')
 }
+// Endereço interno ('*.invalid': o do aluno anonimizado e o do aluno sem e-mail, que o
+// servidor já manda como 'sem e-mail') nunca sai no papel.
+const shownEmail = (email) => (!email || /@[^@\s]*\.invalid$/i.test(String(email).trim()) ? '—' : email)
 const weight = (value) => (value === null || value === undefined ? '—' : String(value).replace('.', ','))
 
 // Nota em vermelho quando abaixo da média mínima do critério do boletim.
@@ -88,7 +91,7 @@ export function boletimDocument(report, identity = {}) {
     pares: [
       ['Nome', name],
       ...(student.matricula ? [['Matrícula', student.matricula]] : []),
-      ['E-mail', student.email || '—'],
+      ['E-mail', shownEmail(student.email)],
       ...(report.periodoLetivo ? [['Período letivo', `${report.periodoLetivo.nome} (${date(report.periodoLetivo.inicio)} a ${date(report.periodoLetivo.fim)})`]] : []),
       ['Emitido em', date(report.generatedAt)],
     ],

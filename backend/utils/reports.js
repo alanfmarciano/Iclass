@@ -72,8 +72,10 @@ const FILTER_ORDER = Object.keys(FILTER_DEFS);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const REPORT_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // Caminhos de /api/admin/reports que não são um relatório do registro (boletins em lote e
-// opções dos filtros da tela, B14 / P4-S10): nenhum relatório pode ter esse id.
-const RESERVED_IDS = new Set(['report-cards', 'filter-options']);
+// opções dos filtros da tela, B14 / P4-S10) e o atalho "Registros administrativos" da tela
+// Relatórios (abre a Auditoria com os filtros, só para o administrador; D7 do P4, endereço
+// /relatorios?r=registros-administrativos): nenhum relatório pode ter esse id.
+const RESERVED_IDS = new Set(['report-cards', 'filter-options', 'registros-administrativos']);
 
 // Query de GET /api/admin/reports/:id (tipo e tamanho; as regras ficam em runReport).
 const REPORT_QUERY_SCHEMA = query({

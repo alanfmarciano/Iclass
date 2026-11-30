@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Filter, Printer, Search } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, ArrowLeft, ChevronDown, FileSpreadsheet, FileText, Filter, Printer, ScrollText, Search } from 'lucide-react'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -11,6 +11,8 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { PageState } from '../../components/ui/PageState'
 import { useApi } from '../../hooks/useApi'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
+import { useAuth } from '../../context/AuthProvider'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { api, downloadFile } from '../../lib/api'
 import { openPrintWindow } from '../../lib/printDocument'
 import { printBoletins } from './boletimPrint'
@@ -25,7 +27,10 @@ import { cardFields, formatCell, isNumericColumn, printReport, resumoItems } fro
 // GET /api/admin/reports/filter-options (também no escopo, para a Secretaria e a
 // Coordenação, que só têm Relatórios); "Ver relatório" traz a primeira página (100 linhas)
 // com o resumo e os avisos; "Baixar CSV", "Baixar Excel (XLSX)" e "Imprimir / PDF" usam os
-// filtros da tabela que está na tela. "Boletins da turma" abre direto a impressão em lote.
+// filtros da tabela que está na tela (e a paginação também, mesmo depois de mexer nos
+// filtros sem "Ver relatório"). "Boletins da turma" abre direto a impressão em lote.
+// Para o administrador, "Registros administrativos" é um atalho (D7 do P4): escolhe o
+// curso, a turma e o período e abre a Auditoria com esses filtros.
 // Tudo que é nota, frequência e data vem pronto do servidor; a tela só formata.
 //
 // No celular (abaixo de 768 px): os filtros num acordeão "Filtros (N)", a tabela vira uma
@@ -34,8 +39,34 @@ import { cardFields, formatCell, isNumericColumn, printReport, resumoItems } fro
 
 const PAGE_SIZE = 100
 const MAX_CARD_PAIRS = 4
-const FORMAT_LABELS = { tela: 'Tela', csv: 'CSV', xlsx: 'Excel', imprimir: 'Imprimir' }
+const FORMAT_LABELS = { tela: 'Tela', csv: 'CSV', xlsx: 'Excel', imprimir: 'Imprimir', auditoria: 'Abre a Auditoria' }
 const EMPTY_FILTERS = { courseId: '', studentClass: '', groupId: '', aluno: '', from: '', to: '', dias: '', disciplinaId: '', situacao: '' }
+
+// Atalho "Registros administrativos" (D7 do P4, só o administrador, audit.view): não é um
+// relatório do servidor (o id é reservado em backend/utils/reports.js); abre a Auditoria,
+// que já filtra por curso, turma e período e baixa em CSV.
+export const AUDIT_SHORTCUT = Object.freeze({
+  id: 'registros-administrativos',
+  titulo: 'Registros administrativos',
+  descricao: 'Quem mudou nota, presença, cadastro e configuração, e quando: abre a Auditoria com o curso, a turma e o período escolhidos.',
+  filtros: ['curso', 'turma', 'periodo'],
+  obrigatorios: [],
+  formatos: ['auditoria'],
+  tipo: 'auditoria',
+})
+
+// Endereço da Auditoria com os filtros (os nomes que AuditoriaPage lê do endereço).
+export function auditPath(filters) {
+  const params = new URLSearchParams()
+  if (filters.courseId) {
+    params.set('courseId', filters.courseId)
+    if (filters.studentClass) params.set('studentClass', filters.studentClass)
+  }
+  if (filters.from) params.set('from', filters.from)
+  if (filters.to) params.set('to', filters.to)
+  const query = params.toString()
+  return `/auditoria${query ? `?${query}` : ''}`
+}
 
 function monthBounds(date) {
   const [year, month] = String(date).split('-').map(Number)
@@ -234,11 +265,15 @@ function ReportFilters({ report, filters, setFilters, options, optionsLoading, f
                 <button type="button" className="h-9 rounded-full px-3 text-xs font-medium text-muted underline hover:text-text" onClick={() => set({ from: '', to: '' })}>Limpar período</button>
               )}
             </div>
-            {!filters.from && !filters.to && <p className="mt-1 text-xs text-subtle">Sem datas, o relatório usa o mês de hoje. O período vai até 400 dias.</p>}
+            {!filters.from && !filters.to && (
+              <p className="mt-1 text-xs text-subtle">
+                {report.tipo === 'auditoria' ? 'Sem datas, a Auditoria mostra todos os registros, do mais novo para o mais antigo.' : 'Sem datas, o relatório usa o mês de hoje. O período vai até 400 dias.'}
+              </p>
+            )}
           </fieldset>
         )}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Button type="submit" icon={report.tipo === 'boletins' ? Printer : Search} loading={busy} className="h-11 sm:h-[38px]">{submitLabel}</Button>
+          <Button type="submit" icon={report.tipo === 'boletins' ? Printer : report.tipo === 'auditoria' ? ScrollText : Search} loading={busy} className="h-11 sm:h-[38px]">{submitLabel}</Button>
         </div>
       </form>
     </Card>
@@ -362,10 +397,15 @@ function ReportView({ report, onBack }) {
   const options = useApi(optionsPath, [optionsPath])
   const [result, setResult] = useState(null)
   const [applied, setApplied] = useState(null)
+  // Os filtros da tabela que está na tela: a paginação usa estes, não os que estão sendo
+  // mexidos no formulário (senão "Próxima" trazia a página 2 de um resultado novo).
+  const [appliedFilters, setAppliedFilters] = useState(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState('')
   const isBoletins = report.tipo === 'boletins'
+  const isAuditShortcut = report.tipo === 'auditoria'
+  const navigate = useNavigate()
   const autoRan = useRef(false)
 
   // Curso ou turma que a conta não vê (ou que não existe mais): sai do filtro e as opções
@@ -393,9 +433,10 @@ function ReportView({ report, onBack }) {
       const data = await api.get(`/api/admin/reports/${encodeURIComponent(report.id)}?${page}`)
       setResult(data.relatorio)
       setApplied(params)
+      setAppliedFilters(nextFilters)
     } catch (e) {
       setError(errorOf(e))
-      if (!offset) { setResult(null); setApplied(null) }
+      if (!offset) { setResult(null); setApplied(null); setAppliedFilters(null) }
     } finally {
       setBusy('')
     }
@@ -431,7 +472,7 @@ function ReportView({ report, onBack }) {
   // Relatório com os filtros obrigatórios já preenchidos pelo curso e a turma do painel:
   // abre direto na tabela.
   useEffect(() => {
-    if (autoRan.current || isBoletins) return
+    if (autoRan.current || isBoletins || isAuditShortcut) return
     autoRan.current = true
     if (!missingRequired(report, filters)) load(filters)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -470,7 +511,7 @@ function ReportView({ report, onBack }) {
   }
 
   const formatos = new Set(report.formatos || [])
-  const actions = !applied || !result || isBoletins ? [] : [
+  const actions = !applied || !result || isBoletins || isAuditShortcut ? [] : [
     formatos.has('csv') ? { id: 'csv', label: 'Baixar CSV', icon: FileText, onClick: () => download('csv'), busy: busy === 'csv' } : null,
     formatos.has('xlsx') ? { id: 'xlsx', label: 'Baixar Excel (XLSX)', icon: FileSpreadsheet, onClick: () => download('xlsx'), busy: busy === 'xlsx' } : null,
     formatos.has('imprimir') ? { id: 'print', label: 'Imprimir / PDF', icon: Printer, onClick: printTable, busy: busy === 'print' } : null,
@@ -495,18 +536,20 @@ function ReportView({ report, onBack }) {
         optionsLoading={options.loading}
         fieldError={error}
         busy={busy === 'run'}
-        submitLabel={isBoletins ? 'Imprimir boletins' : 'Ver relatório'}
-        onSubmit={() => (isBoletins ? printCards() : load(filters))}
+        submitLabel={isBoletins ? 'Imprimir boletins' : isAuditShortcut ? 'Abrir na Auditoria' : 'Ver relatório'}
+        onSubmit={() => (isBoletins ? printCards() : isAuditShortcut ? navigate(auditPath(filters)) : load(filters))}
       />
       {options.error && !optionsField && <p role="alert" className="text-sm text-danger">{options.error.message}</p>}
       {error && !error.field && <p role="alert" className="text-sm text-danger">{error.message}</p>}
       {notice && <p role="status" className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info">{notice}</p>}
-      {isBoletins ? (
+      {isAuditShortcut ? (
+        <p className="text-sm text-muted">A Auditoria mostra cada registro com quem fez, quando, o valor de antes e o de depois. Lá dá para filtrar também por categoria e por quem fez, e baixar em CSV.</p>
+      ) : isBoletins ? (
         <p className="text-sm text-muted">Cada aluno sai numa folha, com as notas publicadas, a situação, a frequência por disciplina e as linhas de assinatura. Na caixa de impressão, escolha a impressora ou "Salvar como PDF".</p>
       ) : result ? (
         <>
           {tableChanged && <p className="text-xs text-warning" role="status">Os filtros mudaram: toque em "Ver relatório" para atualizar a tabela antes de baixar ou imprimir.</p>}
-          <ReportResult result={result} paging={busy === 'page'} onPage={(offset) => load(filters, offset)} />
+          <ReportResult result={result} paging={busy === 'page'} onPage={(offset) => load(appliedFilters || filters, offset)} />
         </>
       ) : busy !== 'run' && (
         <Card><EmptyState icon={Search} title="Escolha os filtros" description={`Depois toque em "Ver relatório". ${report.obrigatorios?.length ? 'Os campos sem "(opcional)" são obrigatórios.' : ''}`} /></Card>
@@ -517,8 +560,10 @@ function ReportView({ report, onBack }) {
 
 export default function RelatoriosPage() {
   const catalog = useApi('/api/admin/reports')
+  const { auth } = useAuth()
   const [params, setParams] = useSearchParams()
-  const relatorios = useMemo(() => catalog.data?.relatorios || [], [catalog.data])
+  const canAudit = isFullAdmin(auth) && canAccessAdminPermission(auth, ADMIN_PERMISSIONS.AUDIT_VIEW)
+  const relatorios = useMemo(() => [...(catalog.data?.relatorios || []), ...(canAudit ? [AUDIT_SHORTCUT] : [])], [catalog.data, canAudit])
   const selectedId = params.get('r') || ''
   const selected = relatorios.find((report) => report.id === selectedId) || null
 

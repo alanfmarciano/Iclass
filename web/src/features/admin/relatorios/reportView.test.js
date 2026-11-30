@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cardFields, formatCell, reportDocument, reportHtml, resumoItems } from './reportView'
+import { PAGE_WIDTH_PX, cardFields, columnNeeds, formatCell, reportDocument, reportHtml, resumoItems, tableLayout } from './reportView'
 
 // Formato dos relatórios na tela e no papel (B14 / P4-S10): o servidor manda os valores
 // crus e a tela formata como o CSV do servidor, sem conta.
@@ -74,7 +74,10 @@ describe('[UC-RELATORIO-001] relatório impresso', () => {
     expect(html).toContain('<th>Alunos</th><td>2</td>')
     expect(html).toMatch(/Gerado por Escola Aurora em 30\/11\/2026 às 10:00/)
     expect(html).not.toContain('Gerado pelo IClass')
-    expect(html).toContain('table:not(.pares) td:nth-child(6){min-width:200px')
+    // Tabela de largura fixa (cabe na folha) e a linha da assinatura alta.
+    expect(html).toContain('<table class="relatorio assinar"><colgroup>')
+    expect(html).toContain('table.relatorio{table-layout:fixed;width:100%;font-size:12px}')
+    expect(html).toContain('table.relatorio.assinar td{height:30px}')
     expect(html).toContain('2 linhas')
   })
 
@@ -82,5 +85,95 @@ describe('[UC-RELATORIO-001] relatório impresso', () => {
     const doc = reportDocument({ relatorio: { titulo: 'X', colunas: [{ id: 'a', rotulo: 'A', tipo: 'texto' }], linhas: [] } })
     expect(doc.orientacao).toBe('retrato')
     expect(doc.secoes.at(-1).tabela.vazio).toBe('Nenhuma linha com estes filtros.')
+  })
+})
+
+// Quadro de notas de uma turma real (1DES do banco 281029f): Aluno, E-mail, Matrícula, 16
+// avaliações, Média e Notas não publicadas (21 colunas). Antes saía cortado na folha (só até a 5ª
+// avaliação) e com Aluno e E-mail numa letra por linha.
+describe('[UC-RELATORIO-001] relatório largo no papel (quadro de notas)', () => {
+  const avaliacoes = Array.from({ length: 16 }, (_, index) => ({ id: `c${index + 3}`, rotulo: `Avaliação: Unidade ${index + 1}`, tipo: 'nota' }))
+  const colunas = [
+    { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
+    { id: 'email', rotulo: 'E-mail', tipo: 'texto' },
+    { id: 'matricula', rotulo: 'Matrícula', tipo: 'texto' },
+    ...avaliacoes,
+    { id: 'c19', rotulo: 'Média', tipo: 'nota' },
+    { id: 'c20', rotulo: 'Notas não publicadas', tipo: 'numero' },
+  ]
+  const linha = (nome, email) => ({ aluno: nome, email, matricula: '2026001', ...Object.fromEntries(avaliacoes.map((col, index) => [col.id, index % 3 ? 7.5 : 10])), c19: 8.3, c20: 2 })
+  const payload = {
+    relatorio: {
+      titulo: 'Notas da turma',
+      filtrosAplicados: [{ id: 'turma', rotulo: 'Turma', valor: '1DES' }],
+      colunas,
+      linhas: [linha('Maria Eduarda dos Santos Oliveira', 'maria.eduarda.oliveira@escola.local'), linha('Ana Lima', 'ana@escola.local')],
+    },
+    identidade: { displayName: 'Escola Aurora' },
+  }
+
+  it('divide em partes que cabem na folha deitada; nenhuma coluna fica de fora e o aluno se repete', () => {
+    const doc = reportDocument(payload)
+    expect(doc.orientacao).toBe('paisagem')
+    const tabelas = doc.secoes.filter((secao) => secao.tabela)
+    expect(tabelas.length).toBeGreaterThan(1)
+    // Toda coluna aparece em alguma parte, inclusive a Média e as Notas não publicadas.
+    const impressas = new Set(tabelas.flatMap((secao) => secao.tabela.colunas))
+    colunas.forEach((coluna) => expect(impressas.has(coluna.rotulo)).toBe(true))
+    tabelas.forEach((secao, index) => {
+      expect(secao.tabela.colunas[0]).toBe('Aluno')
+      expect(secao.quebraAntes).toBe(index > 0)
+      expect(secao.titulo).toBe(`2 linhas · parte ${index + 1} de ${tabelas.length}`)
+      // Cada linha tem uma célula por coluna da parte; as larguras somam 100%.
+      secao.tabela.linhas.forEach((row) => expect(row).toHaveLength(secao.tabela.colunas.length))
+      expect(secao.tabela.larguras.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5)
+    })
+    expect(tabelas[0].paragrafos[0]).toBe(`A tabela tem 21 colunas e foi dividida em ${tabelas.length} partes para caber na folha. A coluna Aluno se repete em cada parte.`)
+    expect(tabelas.at(-1).tabela.colunas.slice(-2)).toEqual(['Média', 'Notas não publicadas'])
+    expect(tabelas.at(-1).tabela.linhas[0].slice(-2)).toEqual(['8,3', '2'])
+  })
+
+  it('cada parte cabe na largura útil da folha e o nome e o e-mail têm largura de texto, não de uma letra', () => {
+    const celulas = payload.relatorio.linhas.map((row) => colunas.map((coluna) => formatCell(row[coluna.id], coluna.tipo, '')))
+    const layout = tableLayout(colunas, celulas)
+    expect(layout.fonte).toBe(10)
+    const needs = columnNeeds(colunas, celulas)
+    const px = (index) => Math.ceil(Math.max(needs[index].chars * 10 * 0.56, needs[index].headChars * 10 * 0.62) + 9)
+    layout.partes.forEach((indices) => {
+      expect(indices.reduce((sum, index) => sum + px(index), 0)).toBeLessThanOrEqual(PAGE_WIDTH_PX.paisagem)
+    })
+    // O nome (33 letras) pede 28 caracteres por linha; o e-mail também.
+    expect(needs[0].chars).toBe(28)
+    expect(needs[1].chars).toBe(28)
+    // O cabeçalho "Avaliação: Unidade 1" nunca quebra no meio de "Avaliação:".
+    expect(needs[3].headChars).toBe(10)
+    const html = reportHtml(payload)
+    expect(html).toContain('table.relatorio{table-layout:fixed;width:100%;font-size:10px}')
+    expect(html).toContain('word-break:normal;overflow-wrap:anywhere')
+    // O cabeçalho da coluna de nota (th.num) quebra entre palavras, sem invadir a vizinha.
+    expect(html).toContain('table.relatorio thead th,table.relatorio thead th.num{text-transform:none;letter-spacing:0;font-size:10px;white-space:normal')
+    expect((html.match(/<table class="relatorio">/g) || []).length).toBe(layout.partes.length)
+  })
+
+  it('tabela de 8 colunas cabe inteira na folha deitada, sem partes', () => {
+    const oito = colunas.slice(0, 8)
+    const celulas = payload.relatorio.linhas.map((row) => oito.map((coluna) => formatCell(row[coluna.id], coluna.tipo, '')))
+    const layout = tableLayout(oito, celulas)
+    expect(layout).toEqual({ orientacao: 'paisagem', fonte: 12, partes: [[0, 1, 2, 3, 4, 5, 6, 7]], repetidas: [] })
+  })
+
+  it('sem linhas, uma tabela só (as partes repetiriam o "Nenhuma linha")', () => {
+    const doc = reportDocument({ relatorio: { titulo: 'Notas da turma', colunas, linhas: [] } })
+    expect(doc.secoes.filter((secao) => secao.tabela)).toHaveLength(1)
+  })
+
+  it('com a turma (relatório de várias turmas), turma e aluno se repetem em cada parte', () => {
+    const comTurma = [{ id: 'turma', rotulo: 'Turma', tipo: 'texto' }, ...colunas]
+    const linhas = payload.relatorio.linhas.map((row) => ({ turma: '1DES', ...row }))
+    const doc = reportDocument({ relatorio: { titulo: 'X', colunas: comTurma, linhas } })
+    const tabelas = doc.secoes.filter((secao) => secao.tabela)
+    expect(tabelas.length).toBeGreaterThan(1)
+    tabelas.forEach((secao) => expect(secao.tabela.colunas.slice(0, 2)).toEqual(['Turma', 'Aluno']))
+    expect(tabelas[0].paragrafos[0]).toMatch(/As colunas Turma e Aluno se repetem em cada parte\.$/)
   })
 })

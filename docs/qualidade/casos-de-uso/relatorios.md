@@ -12,8 +12,9 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06) e a tela
 
 1. O instrutor abre **Relatórios** no menu (dentro da turma, em Gestão; sem turma escolhida, em Gestão acadêmica) e vê, em cartões, só os relatórios que pode tirar, com uma frase e os formatos de cada um.
 2. Toca num relatório e escolhe os filtros que ele aceita: curso, turma, grupo, aluno, período (com os atalhos "Este mês", as etapas do período letivo da turma, o período letivo e "Ano"; sem datas, o mês de hoje), dias sem acesso (padrão 7), disciplina e situação (só ativos, o padrão, ou todos). As opções vêm do escopo da conta; com o curso e a turma do painel já escolhidos, o relatório abre direto na tabela.
-3. Em **Ver relatório**, o sistema mostra a primeira página (100 linhas) com os filtros aplicados em português, o resumo e os avisos; **Anterior** e **Próxima** andam pelas páginas. No celular, os filtros ficam no acordeão "Filtros (N)", cada linha vira um cartão (o aluno como título, até 4 dados e "Ver tudo") e os botões ficam no menu "Baixar".
-4. **Baixar CSV**, **Baixar Excel (XLSX)** e **Imprimir / PDF** usam os filtros da tabela que está na tela (se o instrutor mudou um filtro sem tocar em "Ver relatório", a tela avisa). A impressão sai pelo documento da escola do curso, com os filtros, o resumo, os avisos e todas as linhas, em folha deitada quando há muitas colunas ou a coluna de assinatura.
+3. Em **Ver relatório**, o sistema mostra a primeira página (100 linhas) com os filtros aplicados em português, o resumo e os avisos; **Anterior** e **Próxima** andam pelas páginas, sempre com os filtros da tabela que está na tela (mudar um filtro sem tocar em "Ver relatório" não muda a paginação). No celular, os filtros ficam no acordeão "Filtros (N)", cada linha vira um cartão (o aluno como título, até 4 dados e "Ver tudo") e os botões ficam no menu "Baixar".
+4. **Baixar CSV**, **Baixar Excel (XLSX)** e **Imprimir / PDF** usam os filtros da tabela que está na tela (se o instrutor mudou um filtro sem tocar em "Ver relatório", a tela avisa). A impressão sai pelo documento da escola do curso, com os filtros, o resumo, os avisos e todas as linhas, em folha deitada quando há muitas colunas ou a coluna de assinatura. A tabela sempre cabe na folha: cada coluna com a largura do conteúdo (nome e e-mail não quebram letra por letra), letra menor quando precisa e, se ainda não couber (o quadro de notas com muitas avaliações), em partes, uma depois da outra, com a coluna do aluno repetida em cada uma; nenhuma coluna fica de fora.
+5. O administrador também vê o cartão **Registros administrativos**: escolhe o curso, a turma e o período e toca em **Abrir na Auditoria**, que abre com esses filtros. O professor, a Secretaria e a Coordenação não veem esse cartão.
 
 **Relatórios:** lista de alunos (com a coluna de assinatura), frequência por disciplina e período, abaixo da frequência mínima, notas da turma, progresso da turma, sem acesso há N dias e liberações de material.
 
@@ -70,6 +71,7 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06) e a tela
 
 - Turma ou grupo sem aluno: a janela fecha e a tela avisa ("Nenhum aluno neste grupo."), sem imprimir e sem registro na Auditoria.
 - Mais de 200 alunos de uma vez: o sistema recusa e pede para filtrar por grupo.
+- Aluno anonimizado: não ganha boletim, nem com "Todos (com os encerrados)"; o aviso diz quantos ficaram de fora. O e-mail interno nunca sai no boletim impresso.
 - Turma de outro professor ou escola fora do escopo: 403. O Professor auxiliar não tem Relatórios.
 - Falha ao gravar a Auditoria: nenhum boletim sai e o instrutor tenta de novo.
 

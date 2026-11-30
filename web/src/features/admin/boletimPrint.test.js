@@ -166,4 +166,13 @@ describe('[UC-RELATORIO-004] boletins da turma em lote (B14)', () => {
     expect(doc.subtitulo).toBe('Informática · 1A')
     expect(doc.folhas).toHaveLength(1)
   })
+
+  it('endereço interno (.invalid, do aluno anonimizado ou sem e-mail) nunca sai na linha E-mail', () => {
+    const pares = (email) => boletimDocument(report([8], null, { student: { name: 'X', email } })).secoes[0].pares
+    expect(pares('anonimizado-b7b198e05c69@anonimizado.invalid')).toContainEqual(['E-mail', '—'])
+    expect(pares('aluno-alu_00000000000000ab@sem-email.invalid')).toContainEqual(['E-mail', '—'])
+    expect(pares('sem e-mail')).toContainEqual(['E-mail', 'sem e-mail'])
+    expect(pares('ana@x.local')).toContainEqual(['E-mail', 'ana@x.local'])
+    expect(boletimHtml(report([8], null, { student: { name: 'X', email: 'anonimizado-1@anonimizado.invalid' } }))).not.toContain('anonimizado.invalid')
+  })
 })

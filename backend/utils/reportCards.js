@@ -6,7 +6,8 @@
 // conta; o lote só lê). Os filtros e o escopo são os dos relatórios (resolveReportFilters
 // de utils/reports.js): curso e turma obrigatórios, grupo e situação opcionais; o grupo é
 // resolvido por groupMemberEmails (só os matriculados). Até REPORT_CARDS_MAX boletins de
-// uma vez (acima: too_many_rows, "Filtre por grupo").
+// uma vez (acima: too_many_rows, "Filtre por grupo"). O cadastro anonimizado nunca entra,
+// nem com a situação "todos".
 //
 // reportFilterOptions: o que a tela precisa para montar os filtros sem depender de outras
 // permissões (a Secretaria e a Coordenação abrem Relatórios só com reports.view): cursos e
@@ -74,7 +75,12 @@ function buildReportCards(memory, { account, params = {}, hoje, now = Date.now()
     const resolved = resolveReportFilters(memory, account, REPORT_CARDS_DEFINITION, params, { hoje, now, fuso });
     if (!resolved.ok) return resolved;
     const ctx = resolved.ctx;
-    const alunos = ctx.alunosDaTurma(ctx.turma);
+    // O cadastro anonimizado não ganha boletim nem com "Todos (com os encerrados)": não há
+    // mais a quem entregar, e a folha só mostraria 'Aluno anonimizado <ref>' e o e-mail
+    // interno (a lista de alunos dos filtros também o deixa de fora). O aviso conta quantos.
+    const daTurma = ctx.alunosDaTurma(ctx.turma);
+    const alunos = daTurma.filter(student => !isAnonymizedStudent(student));
+    const anonimizados = daTurma.length - alunos.length;
     const total = alunos.length;
     if (total > REPORT_CARDS_MAX) {
         return {
@@ -99,6 +105,11 @@ function buildReportCards(memory, { account, params = {}, hoje, now = Date.now()
         if (built.ok) boletins.push(built.report);
         else avisos.push(`${displayName(student) || 'Um aluno'}: ${built.error}`);
     });
+    if (anonimizados) {
+        avisos.push(anonimizados === 1
+            ? '1 cadastro anonimizado ficou de fora (não há boletim de aluno anonimizado).'
+            : `${formatCount(anonimizados)} cadastros anonimizados ficaram de fora (não há boletim de aluno anonimizado).`);
+    }
     if (!total) avisos.push(ctx.grupo ? 'Nenhum aluno neste grupo.' : 'Nenhum aluno nesta turma com os filtros escolhidos.');
     // report, ctx, output e total: o formato que reportAuditFields lê (report_printed).
     return { ok: true, report: REPORT_CARDS_DEFINITION, ctx, boletins, avisos, total: boletins.length, output: 'imprimir' };
