@@ -29,7 +29,7 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06) e a tela
 - Filtro obrigatório vazio: a tela diz no campo ("Escolha o curso.", "Escolha a turma.") sem chamar o servidor; a recusa do servidor com campo (período de mais de 400 dias, data que não existe) aparece no campo certo, e a sem campo (mais de 5.000 linhas) aparece embaixo dos filtros.
 - Nenhuma linha com os filtros: "Nenhuma linha com estes filtros", com o próximo passo. Conta sem nenhum relatório: a tela diz para pedir a permissão Relatórios.
 
-**Resultado esperado:** o CSV (`;`, BOM, nota com uma casa e vírgula, data DD/MM/AAAA) e o Excel têm o mesmo cabeçalho da tela; o aluno sem e-mail aparece como "sem e-mail"; as notas da turma são exatamente as do Quadro de notas e da planilha de Resultados (FUN-06).
+**Resultado esperado:** o CSV (`;`, BOM, nota com uma casa e vírgula, data DD/MM/AAAA) e o Excel têm o mesmo cabeçalho da tela; o último acesso de "Sem acesso há N dias" e do "Progresso da turma" é o mesmo do Dashboard (o mais recente entre o login, a abertura de uma apostila e o uso do portal com a sessão aberta), então o aluno que continua conectado sem fazer login de novo não aparece como sem acesso; o aluno sem e-mail aparece como "sem e-mail"; as notas da turma são exatamente as do Quadro de notas e da planilha de Resultados (FUN-06).
 
 ## UC-RELATORIO-002 — Frequência por disciplina e alunos abaixo da frequência
 
@@ -50,10 +50,10 @@ Motor de relatórios no servidor (fase 3, B13 / P4-S9; FUN-12 e FUN-06) e a tela
 **Fluxo principal:**
 
 1. O professor liga ou desliga a apostila ou o gabarito de uma unidade para a turma ou para um aluno.
-2. Quando o que a turma (ou o aluno) vê muda, a Auditoria ganha "Material liberado" ou "Material escondido", com o item, para quem e quem fez. Repetir o mesmo estado não grava nada.
+2. Quando o que a turma (ou o aluno) vê muda, a Auditoria ganha "Material liberado" ou "Material escondido", com o item, para quem e quem fez. Repetir o mesmo estado não grava nada. Quando o professor prepara uma nova aplicação de uma prova cujo gabarito estava liberado, o gabarito volta a ficar bloqueado sozinho, e isso também fica na Auditoria como "Material escondido" (motivo: nova aplicação da prova), para a turma e para cada aluno que tinha liberação própria.
 3. O instrutor tira **Liberações de material** com o curso, a turma e o período.
 
-**Resultado esperado:** o relatório mostra cada liberação e cada bloqueio no período (as liberações do agendamento aparecem como "Agendamento") e, sem data nem autor, o que está liberado hoje e não tem histórico: "Liberado antes do histórico" (ou "Liberado (padrão do curso)" quando a turma nunca mexeu naquele item). O IClass não inventa data para o que foi liberado antes desta atualização. Numa turma criada depois da atualização não existe "antes": as apostilas que ela recebeu liberadas ao ser criada aparecem como "Liberado ao criar a turma (padrão do curso)" (ou "Liberado na turma de origem (curso duplicado)" quando ela veio do Duplicar curso), e o aviso diz a data em que a turma nasceu. A prova online fica de fora: ela tem o registro da aplicação.
+**Resultado esperado:** o relatório mostra cada liberação e cada bloqueio no período (as liberações do agendamento aparecem como "Agendamento"; a trava do gabarito na nova aplicação aparece como "Escondido (nova aplicação da prova)") e, sem data nem autor, o que está liberado hoje e não tem histórico: "Liberado antes do histórico" (ou "Liberado (padrão do curso)" quando a turma nunca mexeu naquele item). O IClass não inventa data para o que foi liberado antes desta atualização. Numa turma criada depois da atualização não existe "antes": as apostilas que ela recebeu liberadas ao ser criada aparecem como "Liberado ao criar a turma (padrão do curso)" (ou "Liberado na turma de origem (curso duplicado)" quando ela veio do Duplicar curso), e o aviso diz a data em que a turma nasceu. A prova online fica de fora: ela tem o registro da aplicação.
 
 ## UC-RELATORIO-004 — Imprimir os boletins da turma de uma vez
 

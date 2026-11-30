@@ -20,6 +20,7 @@ const reports = require('../../backend/utils/reports.js');
 const { FIRST_WAVE_IDS } = require('../../backend/utils/reportDefinitions.js');
 const { parseTabularFile, XLSX_CONTENT_TYPE } = require('../../backend/utils/tabularFile.js');
 const { ACTION_LABELS, inferAuditCategory } = require('../../backend/utils/audit.js');
+const { computeTrends } = require('../../backend/utils/dashboardAggregates.js');
 const settingsUtil = require('../../backend/utils/settings.js');
 const { createApp } = require('../../backend/server.js');
 
@@ -136,6 +137,7 @@ function seed() {
     db.memory.classGroups = [];
     db.memory.auditLogs = [];
     db.memory.sessions = {};
+    db.memory.moduleAccess = [];
 }
 
 test.before(async () => {
@@ -169,6 +171,14 @@ test('[UC-RELATORIO-001] catálogo: os relatórios da primeira leva para quem te
         assert.equal(list.status, 200, who);
         assert.deepEqual(list.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'report-cards'], who);
     }
+    // "Registros administrativos" (D7 do P4) é um atalho da tela para a Auditoria, só do
+    // administrador (B14, RelatoriosPage.jsx): não é relatório do motor, nunca vem no
+    // catálogo (nem para o administrador) e o id é reservado no registro.
+    for (const who of ['admin', 'professor', 'secretaria', 'coordenacao']) {
+        const list = (await as(who, '/api/admin/reports')).body.relatorios.map(item => item.id);
+        assert.equal(list.includes('registros-administrativos'), false, who);
+    }
+    assert.equal((await as('professor', '/api/admin/reports/registros-administrativos')).status, 404);
     // Professor auxiliar: sem reports.view (o papel não lê nota).
     assert.equal((await as('monitor', '/api/admin/reports')).status, 403);
     assert.equal((await as('monitor', `/api/admin/reports/lista-alunos?${base}`)).status, 403);
@@ -439,6 +449,102 @@ test('[UC-RELATORIO-001] progresso da turma e sem acesso há N dias (quem nunca 
     assert.equal(lines[0], 'Turma;Aluno;Matrícula;E-mail;Último acesso;Dias sem acesso;Observação');
     assert.equal(lines[1], '1A;Bruno Lima;M-002;bruno@rel.local;;;Nunca entrou');
     assert.match(lines[2], /^1A;Sem Email Silva;M-005;sem e-mail;\d{2}\/\d{2}\/\d{4};9;$/);
+});
+
+test('[UC-RELATORIO-001] último acesso igual ao do Dashboard: apostila aberta e presença da sessão contam, não só o login', async () => {
+    // Sem Email Silva fez login há 9 dias, mas abriu a apostila há 2 (sessão persistida da
+    // fase 2: usa o portal sem fazer login de novo). Davi (1B) fez login há 20 dias e está
+    // com o portal aberto agora (presença da sessão). Antes os dois saíam como "sem acesso".
+    db.memory.moduleAccess = [
+        { id: 'acc_1', studentEmail: PLACEHOLDER, moduleKey: 'Apostila_U1', timestamp: day(2) },
+        { id: 'acc_old', studentEmail: PLACEHOLDER, moduleKey: 'Apostila_U1', timestamp: day(30) },
+        // Outro aluno: não conta para ninguém da turma.
+        { id: 'acc_eva', studentEmail: 'eva@rel.local', moduleKey: 'Apostila_U1', timestamp: day(0) },
+    ];
+    db.memory.sessions = { 'davi@rel.local': { lastSeen: Date.now() } };
+    const semAcesso = await as('admin', `/api/admin/reports/sem-acesso?${base}`);
+    assert.equal(semAcesso.status, 200);
+    assert.deepEqual(semAcesso.body.relatorio.linhas.map(row => row.aluno), ['Bruno Lima']);
+    const course = await as('admin', `/api/admin/reports/sem-acesso?courseId=${COURSE}&dias=15`);
+    assert.deepEqual(course.body.relatorio.linhas.map(row => [row.turma, row.aluno]), [['1A', 'Bruno Lima']]);
+    // Com 1 dia, a apostila de 2 dias atrás é o último acesso dela (não o login de 9).
+    const one = await as('admin', `/api/admin/reports/sem-acesso?${base}&dias=1`);
+    const semEmail = one.body.relatorio.linhas.find(row => row.aluno === 'Sem Email Silva');
+    assert.equal(semEmail.dias, 2);
+    const progress = await as('admin', `/api/admin/reports/progresso-turma?${base}`);
+    assert.equal(progress.body.relatorio.linhas.find(row => row.aluno === 'Sem Email Silva').ultimoAcesso, semEmail.ultimoAcesso);
+    const daviProgress = await as('admin', `/api/admin/reports/progresso-turma?courseId=${COURSE}&studentClass=1B`);
+    assert.equal(daviProgress.body.relatorio.linhas[0].ultimoAcesso, settingsUtil.todayInTz());
+
+    // O Dashboard (computeTrends) conta do mesmo jeito: só o Bruno está sem acesso há +14 dias.
+    const ativos = db.memory.students.filter(student => student.status === 'Ativo'
+        && student.classes.some(item => item.courseId === COURSE));
+    const course1 = db.memory.courses.find(item => item.id === COURSE);
+    const trends = computeTrends({ memory: db.memory, students: ativos, course: course1, now: Date.now() });
+    assert.equal(trends.engajamento.semAcessoMais14d, course.body.relatorio.linhas.length);
+});
+
+test('[UC-RELATORIO-003] gabarito travado ao preparar uma nova aplicação da prova: content_hidden com o motivo e "Escondido" no relatório', async () => {
+    const postAs = (url, body) => request(app).post(url).set('x-admin-session', TOKENS.admin).send(body);
+    const turma = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE);
+    turma.onlineExamConfigs = {};
+    turma.examHistory = {};
+    db.memory.evaluations = {
+        Avaliacao_U3: {
+            key: 'Avaliacao_U3',
+            title: 'Prova de lógica',
+            questions: ['A', 'B'].map((correct, index) => ({
+                number: index + 1,
+                text: `Questão ${index + 1}`,
+                correctAnswer: correct,
+                alternatives: ['A', 'B', 'C'].map(letter => ({ letter, text: `Alternativa ${letter}`, isCorrect: letter === correct })),
+            })),
+        },
+    };
+    // O professor libera o gabarito para a turma e, antes, para o Bruno.
+    assert.equal((await postAs('/api/admin/release-item', { courseId: COURSE, studentClass: '1A', itemKey: 'Gabarito_Avaliacao_U3', released: true, studentEmail: 'bruno@rel.local' })).status, 200);
+    assert.equal((await postAs('/api/admin/release-item', { courseId: COURSE, studentClass: '1A', itemKey: 'Gabarito_Avaliacao_U3', released: true })).status, 200);
+    const history = await postAs('/api/admin/exam-history/add', {
+        studentClass: '1A', courseId: COURSE, examKey: 'Avaliacao_U3', type: 'online', questionNumbers: [1, 2],
+        printSnapshot: [{ version: 'A', questions: [1, 2].map(number => ({ originalNumber: number, text: `Questão ${number}`, alternatives: ['A', 'B', 'C'].map(letter => ({ letter, text: `Alternativa ${letter}` })) })) }],
+        durationMinutes: 30, waitingRoomMinutes: 0, maxAttempts: 1,
+    });
+    assert.equal(history.status, 200, JSON.stringify(history.body));
+    const prepared = await postAs('/api/admin/exam-applications', {
+        studentClass: '1A', courseId: COURSE, examKey: 'Avaliacao_U3', historyId: history.body.entry.id,
+        applicationOptions: { timerMode: 'per_attempt', waitingRoomMinutes: 0, maxAttempts: 1 },
+    });
+    assert.equal(prepared.status, 201, JSON.stringify(prepared.body));
+    assert.equal(prepared.body.answerKeyLocked, true);
+    assert.equal(turma.releasedItems.Gabarito_Avaliacao_U3, false);
+    assert.equal(turma.studentReleasedItems['bruno@rel.local'].Gabarito_Avaliacao_U3, false);
+    const hidden = db.memory.auditLogs.filter(entry => entry.action === 'content_hidden');
+    assert.deepEqual(hidden.map(entry => [entry.studentEmail || '', entry.field, entry.details.motivo, entry.actor]), [
+        ['', 'Gabarito_Avaliacao_U3', 'nova_aplicacao', 'admin@rel.local'],
+        ['bruno@rel.local', 'Gabarito_Avaliacao_U3', 'nova_aplicacao', 'admin@rel.local'],
+    ]);
+
+    const res = await as('admin', `/api/admin/reports/liberacoes?${base}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const logica = res.body.relatorio.linhas.filter(row => row.item === 'Lógica' && row.tipo === 'Gabarito');
+    // Do mais novo para o mais antigo (no mesmo instante, a ordem da auditoria): a trava
+    // vem antes da liberação, então o último evento não fica "Liberado" com o gabarito
+    // bloqueado.
+    assert.deepEqual(logica.map(row => [row.acao, row.para]), [
+        ['Escondido (nova aplicação da prova)', 'Bruno Lima'],
+        ['Escondido (nova aplicação da prova)', 'Turma'],
+        ['Liberado', 'Turma'],
+        ['Liberado', 'Bruno Lima'],
+    ]);
+
+    // Preparar de novo com o gabarito já bloqueado não grava outra entrada.
+    const again = await postAs('/api/admin/exam-applications', {
+        studentClass: '1A', courseId: COURSE, examKey: 'Avaliacao_U3', historyId: history.body.entry.id,
+        applicationOptions: { timerMode: 'per_attempt', waitingRoomMinutes: 0, maxAttempts: 1 },
+    });
+    assert.equal(again.status, 201, JSON.stringify(again.body));
+    assert.equal(again.body.answerKeyLocked, false);
+    assert.equal(db.memory.auditLogs.filter(entry => entry.action === 'content_hidden').length, 2);
 });
 
 test('[UC-RELATORIO-003] liberar e esconder material grava content_released / content_hidden só quando o estado muda, e o relatório mostra o histórico e o que veio de antes', async () => {

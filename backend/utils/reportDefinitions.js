@@ -3,8 +3,9 @@
 // contas que já existem: presença por attendance.js (a mesma do boletim: registros da
 // turma por classAttendanceByEmail, um por dia, e computeAttendanceStats), notas pelo
 // quadro da turma (studentReport.buildScopedClassGradebook + gradebookSheet, o mesmo
-// cabeçalho do CSV do quadro), progresso pelo mesmo cálculo do boletim, último acesso pelo
-// cadastro (lastLoginAt) e liberações pela auditoria (utils/materialReleases.js).
+// cabeçalho do CSV do quadro), progresso pelo mesmo cálculo do boletim, último acesso pela
+// mesma conta do Dashboard (utils/studentLastAccess.js: login, apostila aberta e presença
+// da sessão) e liberações pela auditoria (utils/materialReleases.js).
 //
 // - lista-alunos: alunos da turma com a coluna de assinatura (lista de presença em papel);
 // - frequencia-turma: uma linha por aluno e disciplina no período (aulas, presenças,
@@ -30,6 +31,7 @@ const { RELEASE_AUDIT_ACTIONS, releasableItems, readReleaseBaseline } = require(
 const { registerReport } = require('./reports.js');
 const schoolTime = require('./schoolTime.js');
 const { buildScopedClassGradebook } = require('./studentReport.js');
+const { moduleAccessIndex, studentLastAccessMs } = require('./studentLastAccess.js');
 const { publicStudentEmail } = require('./studentIdentity.js');
 const { displayName } = require('./students.js');
 const { compareOrdinal, compareText } = require('./textSearch.js');
@@ -71,12 +73,11 @@ function average(values) {
     return Math.round((list.reduce((sum, value) => sum + value, 0) / list.length) * 10) / 10;
 }
 
-// Último acesso do aluno (ms) pelo cadastro; null se nunca entrou.
-function lastAccessMs(student) {
-    const raw = student && (student.lastLoginAt || student.lastSeenAt);
-    if (raw === undefined || raw === null || raw === '') return null;
-    const value = typeof raw === 'number' ? raw : (/^\d+$/.test(String(raw).trim()) ? Number(raw) : Date.parse(raw));
-    return Number.isFinite(value) && value > 0 ? value : null;
+// Último acesso do aluno (ms), igual ao do Dashboard (utils/studentLastAccess.js): o mais
+// recente entre o login, a abertura de apostila e a presença da sessão do portal; null se
+// nunca entrou. index: o de moduleAccessIndex, montado uma vez por relatório.
+function lastAccessMs(memory, student, index = null) {
+    return studentLastAccessMs(memory, student, { index });
 }
 
 // Registros de presença do aluno na turma (um por dia, a chamada sobre a marcação e o
@@ -354,13 +355,14 @@ registerReport({
     filtros: { curso: 'obrigatorio', turma: 'opcional', grupo: 'opcional', aluno: 'opcional', situacao: 'opcional' },
     build(memory, account, ctx) {
         const linhas = [];
+        const accessIndex = moduleAccessIndex(memory);
         ctx.turmas.forEach(cls => {
             const course = courseOfClass(memory, cls, ctx);
             const keys = unitKeysOf(memory, cls, course);
             ctx.alunosDaTurma(cls).forEach(student => {
                 const progress = (memory.progress && memory.progress[emailOf(student)]) || {};
                 const done = keys.filter(key => (Array.isArray(progress[key]) ? progress[key].length > 0 : !!progress[key])).length;
-                const last = lastAccessMs(student);
+                const last = lastAccessMs(memory, student, accessIndex);
                 linhas.push({
                     ...studentCells(cls, student),
                     concluidas: done,
@@ -399,10 +401,11 @@ registerReport({
     build(memory, account, ctx) {
         const linhas = [];
         let ativos = 0;
+        const accessIndex = moduleAccessIndex(memory);
         ctx.turmas.forEach(cls => {
             ctx.alunosDaTurma(cls, { situacao: 'ativos' }).forEach(student => {
                 ativos += 1;
-                const last = lastAccessMs(student);
+                const last = lastAccessMs(memory, student, accessIndex);
                 const lastDate = last ? schoolTime.schoolDateOf(last, ctx.fuso) : null;
                 const days = lastDate ? Math.max(0, dayDiff(lastDate, ctx.hoje)) : null;
                 if (days !== null && days < ctx.dias) return;
@@ -452,6 +455,10 @@ const RELEASE_ACTION_LABELS = Object.freeze({
     content_hidden: 'Escondido',
     content_release_auto: 'Liberado pelo agendamento',
 });
+
+// O gabarito que voltou a ficar bloqueado sozinho ao preparar uma nova aplicação da prova
+// (content_hidden com details.motivo 'nova_aplicacao', routes/adminExamConfig.js).
+const RELEASE_HIDDEN_NEW_APPLICATION = 'Escondido (nova aplicação da prova)';
 
 // Linhas de estado (sem data): o que está liberado hoje e não tem entrada na auditoria.
 const RELEASE_STATE_LABELS = Object.freeze({
@@ -513,15 +520,20 @@ registerReport({
             const item = itemByKey.get(key);
             linhas.push({
                 _at: at,
+                _ordem: linhas.length,
                 quando: `${parts.date}T${parts.time}`,
                 item: item ? item.titulo : text(entry.details && entry.details.titulo) || key,
                 tipo: item ? item.tipo : (key.startsWith('Gabarito_') ? 'Gabarito' : 'Apostila'),
-                acao: RELEASE_ACTION_LABELS[entry.action],
+                acao: entry.action === 'content_hidden' && text(entry.details && entry.details.motivo) === 'nova_aplicacao'
+                    ? RELEASE_HIDDEN_NEW_APPLICATION
+                    : RELEASE_ACTION_LABELS[entry.action],
                 para: targetName(email),
                 por: actorName(entry.actor),
             });
         });
-        linhas.sort((a, b) => b._at - a._at);
+        // Do mais novo para o mais antigo; no mesmo instante, a ordem da auditoria (a
+        // gravada depois vem antes: liberar e a trava da nova aplicação no mesmo segundo).
+        linhas.sort((a, b) => b._at - a._at || b._ordem - a._ordem);
         // Estado de hoje do que não tem histórico, só com o estado (D8 do P4: nenhuma data
         // para o que não tem registro). A turma de antes desta atualização mostra "Liberado
         // antes do histórico", ou "Liberado (padrão do curso)" para a apostila que nunca teve
@@ -567,7 +579,7 @@ registerReport({
                 : `A turma foi criada em ${date}: o que está liberado desde a criação (o padrão do curso) aparece no fim, com o estado de hoje.`);
         }
         if (!linhas.length) avisos.push('Nenhuma liberação ou bloqueio registrado no período.');
-        const all = [...linhas.map(({ _at, ...row }) => row), ...before];
+        const all = [...linhas.map(({ _at, _ordem, ...row }) => row), ...before];
         return {
             colunas: [
                 { id: 'quando', rotulo: 'Quando', tipo: 'dataHora' },

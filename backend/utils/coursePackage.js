@@ -209,7 +209,8 @@ function readOverrides(cls) {
 // Troca as chaves de apostila e de avaliação de um curso e das turmas dele por
 // mapKey(chave, 'material' | 'evaluation'), sem mexer nos originais. Devolve cópias:
 // { course (estrutura remapeada), classes (variantes, nomes de unidade, unidades extras,
-// estrutura própria, releasedItems e releaseSchedule remapeados, courseId novo),
+// estrutura própria, releasedItems, studentReleasedItems, releaseMeta e releaseSchedule
+// remapeados, courseId novo),
 // materialKeys e evaluationKeys (Map chave antiga -> nova, na ordem em que apareceram) e
 // mapItemKey (chave de item liberável, com o prefixo Gabarito_) }.
 // A ordem dos passos é a do "Duplicar curso" de antes da extração: o nome de unidade de
@@ -285,19 +286,31 @@ function remapCourseKeys({ course = null, classes = [], newCourseId, mapKey, map
                 },
             })),
         };
-        cloned.releasedItems = Object.fromEntries(Object.entries(sourceClass.releasedItems || {}).map(([key, value]) => {
-            if (key.startsWith('Gabarito_')) return [`Gabarito_${evaluationKey(key.slice('Gabarito_'.length))}`, value];
-            return [mappedItemKey(key), value];
-        }));
+        const clonedItemKey = key => (key.startsWith('Gabarito_')
+            ? `Gabarito_${evaluationKey(key.slice('Gabarito_'.length))}`
+            : mappedItemKey(key));
+        cloned.releasedItems = Object.fromEntries(Object.entries(sourceClass.releasedItems || {})
+            .map(([key, value]) => [clonedItemKey(key), value]));
+        // Liberações por aluno e a última mudança do interruptor (releaseMeta) seguem as
+        // mesmas chaves: antes a cópia ficava com as chaves do curso de origem, que não
+        // valiam para nenhum item do curso novo. Só pelas chaves já vistas (a chave que
+        // não é de nenhum item do curso fica como está e não ganha cópia de arquivo).
+        const knownItemKey = key => (key.startsWith('Gabarito_')
+            ? `Gabarito_${evaluationKeys.get(key.slice('Gabarito_'.length)) || key.slice('Gabarito_'.length)}`
+            : mappedItemKey(key));
+        const remapItemMap = map => Object.fromEntries(Object.entries(map)
+            .map(([key, value]) => [knownItemKey(key), deepCopy(value)]));
+        if (isPlainObject(sourceClass.studentReleasedItems)) {
+            cloned.studentReleasedItems = Object.fromEntries(Object.entries(sourceClass.studentReleasedItems)
+                .map(([email, items]) => [email, isPlainObject(items) ? remapItemMap(items) : deepCopy(items)]));
+        }
+        if (isPlainObject(sourceClass.releaseMeta)) cloned.releaseMeta = remapItemMap(sourceClass.releaseMeta);
         // Liberação agendada (P3-S12, D27): as chaves seguem as do curso novo, como
         // releasedItems. O adiamento era da aplicação do curso de origem e não vem junto.
         if (isPlainObject(sourceClass.releaseSchedule)) {
             cloned.releaseSchedule = Object.fromEntries(Object.entries(sourceClass.releaseSchedule).map(([key, entry]) => {
                 const { adiadoEm, ...rest } = isPlainObject(entry) ? entry : {};
-                const clonedKey = key.startsWith('Gabarito_')
-                    ? `Gabarito_${evaluationKey(key.slice('Gabarito_'.length))}`
-                    : mappedItemKey(key);
-                return [clonedKey, deepCopy(rest)];
+                return [clonedItemKey(key), deepCopy(rest)];
             }));
         }
         if (isPlainObject(cloned.avaliacao)) {

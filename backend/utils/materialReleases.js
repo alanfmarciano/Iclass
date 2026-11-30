@@ -3,7 +3,9 @@
 // Liberar e esconder apostila e gabarito pelo interruptor de Materiais (POST
 // /api/admin/release-item) passa a ficar na auditoria: content_released quando o item fica
 // visível e content_hidden quando deixa de ficar (categoria 'content'), só quando o estado
-// que a turma (ou o aluno) vê muda. A liberação pelo agendamento já gravava
+// que a turma (ou o aluno) vê muda. O gabarito que volta a ficar bloqueado sozinho ao
+// preparar uma nova aplicação da prova também grava content_hidden, com details.motivo
+// 'nova_aplicacao' (lockAnswerKeyForNewApplication). A liberação pelo agendamento já gravava
 // content_release_auto (utils/examSchedule.js). O relatório "Liberações de material"
 // (utils/reportDefinitions.js) lê essas três ações; o que foi liberado antes desta
 // atualização não tem data e aparece só com o estado de hoje ("liberado antes do
@@ -74,8 +76,10 @@ function releaseItemInfo(cls, itemKey, items = null) {
 
 // Grava content_released ou content_hidden quando o estado do item mudou (before e after
 // são o que a turma, ou o aluno, via antes e vê agora). Devolve a entrada ou null.
-// chaves: as outras chaves que mudaram junto (a família do gabarito).
-function recordMaterialRelease(memory, { req, cls, itemKey, studentEmail = '', before, after, chaves = [] }) {
+// chaves: as outras chaves que mudaram junto (a família do gabarito). motivo: por que o
+// item mudou sem o interruptor ('nova_aplicacao': o gabarito travado ao preparar uma nova
+// aplicação da prova, routes/adminExamConfig.js).
+function recordMaterialRelease(memory, { req, cls, itemKey, studentEmail = '', before, after, chaves = [], motivo = '' }) {
     if (!cls || !isMaterialReleaseKey(itemKey)) return null;
     if (!!before === !!after) return null;
     const info = releaseItemInfo(cls, itemKey);
@@ -97,6 +101,7 @@ function recordMaterialRelease(memory, { req, cls, itemKey, studentEmail = '', b
             tipo: info.tipo,
             para: email ? 'aluno' : 'turma',
             ...(others.length ? { chaves: [itemKey, ...others] } : {}),
+            ...(text(motivo) ? { motivo: text(motivo) } : {}),
         },
     });
 }

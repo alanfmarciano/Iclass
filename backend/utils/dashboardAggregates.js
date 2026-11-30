@@ -11,6 +11,7 @@ const attendanceUtil = require('./attendance.js');
 const academicCalendar = require('./academicCalendar.js');
 const { buildGradeGroups, scopeSubmissionsToContext } = require('./gradebook.js');
 const { studentSessionByEmail } = require('./authSessions.js');
+const { moduleAccessIndex, studentLastAccessMs } = require('./studentLastAccess.js');
 const { collectInstructorQueue } = require('./studentFeeds.js');
 const { applicationParticipant } = require('./examApplications.js');
 
@@ -604,13 +605,11 @@ function computeTrends({ memory, students, course, cls, now, withGrades = true }
     const engAnterior = distinctIn(14, 7);
     const engSerie = [];
     for (let i = 5; i >= 0; i--) engSerie.push({ label: sliceLabel(i * 7 + 7), valor: distinctIn(i * 7 + 7, i * 7) });
-    const lastAccessOf = (s) => {
-        const acc = accScoped.filter(m => lower(m.studentEmail) === lower(s.email)).map(m => tsOf(m.timestamp));
-        const login = tsOf(s.lastLoginAt) || tsOf(s.lastSeenAt);
-        return Math.max(login || 0, ...(acc.length ? acc : [0])) || null;
-    };
+    // Último acesso: o mesmo dos relatórios "Sem acesso há N dias" e "Progresso da turma"
+    // (utils/studentLastAccess.js): login, apostila aberta e presença da sessão do portal.
+    const accessIndex = moduleAccessIndex(memory, emails);
     const semAcessoMais14d = students.filter(s => {
-        const ts = lastAccessOf(s);
+        const ts = studentLastAccessMs(memory, s, { index: accessIndex });
         return ts == null || now - ts > 14 * DIA_MS;
     }).length;
 
