@@ -395,11 +395,13 @@ describe('[UC-RESPONSAVEL-005] Responsáveis a avisar (B20)', () => {
         colunas: [
           { id: 'turma', rotulo: 'Turma', tipo: 'texto' },
           { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
-          { id: 'telefone', rotulo: 'Telefone do responsável', tipo: 'texto' },
-          { id: 'faltas', rotulo: 'Faltas no período', tipo: 'numero' },
-          { id: 'avisadoEm', rotulo: 'Avisado das faltas em', tipo: 'dataHora' },
+          { id: 'matricula', rotulo: 'Matrícula', tipo: 'texto' },
+          { id: 'responsavel', rotulo: 'Responsável', tipo: 'texto', cartao: 3 },
+          { id: 'telefone', rotulo: 'Telefone do responsável', tipo: 'texto', cartao: 4 },
+          { id: 'faltas', rotulo: 'Faltas no período', tipo: 'numero', cartao: 1 },
+          { id: 'avisadoEm', rotulo: 'Avisado das faltas em', tipo: 'dataHora', cartao: 2 },
         ],
-        linhas: [{ turma: '1A', aluno: 'Ana Souza', telefone: '(11) 98888-1100', faltas: 3, avisadoEm: null }],
+        linhas: [{ turma: '1A', aluno: 'Ana Souza', matricula: 'M-001', responsavel: 'Maria Souza (Mãe)', telefone: '(11) 98888-1100', faltas: 3, avisadoEm: null }],
         total: 1,
         offset: 0,
         limit: 100,
@@ -445,6 +447,18 @@ describe('[UC-RESPONSAVEL-005] Responsáveis a avisar (B20)', () => {
     expect(params.get('minFaltas')).toBe('3')
     expect(params.get('groupId')).toBe('grp_1')
     expect(screen.getByText(/grupo Equipe Azul/)).toBeTruthy()
+  })
+
+  it('no celular, o cartão de cada aluno mostra primeiro as faltas, quando foi avisado, o responsável e o telefone; turma e matrícula em "Ver tudo"', async () => {
+    mocks.workspace = { courseId: 'INF', className: '1A' }
+    renderPage('/relatorios?r=responsaveis-a-avisar')
+    const cards = await screen.findByRole('list', { name: 'Linhas do relatório' })
+    const first = within(cards).getAllByRole('listitem')[0]
+    expect(within(first).getByText('Ana Souza')).toBeTruthy()
+    expect(within(first).getAllByRole('term').map((dt) => dt.textContent)).toEqual(['Faltas no período', 'Avisado das faltas em', 'Responsável', 'Telefone do responsável'])
+    expect(within(first).getAllByRole('definition').map((dd) => dd.textContent)).toEqual(['3', '—', 'Maria Souza (Mãe)', '(11) 98888-1100'])
+    await userEvent.setup().click(within(first).getByRole('button', { name: 'Ver tudo' }))
+    expect(within(first).getAllByRole('term').map((dt) => dt.textContent).slice(4)).toEqual(['Turma', 'Matrícula'])
   })
 
   it('sem turma na tabela, o comunicado pede a turma', async () => {

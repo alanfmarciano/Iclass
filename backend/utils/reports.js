@@ -10,7 +10,10 @@
 // - build(memory, conta, filtros) devolve { colunas: [{ id, rotulo, tipo }], linhas: [{ id
 //   da coluna: valor cru }], resumo?, avisos? }. Valores crus: nota de 0 a 10 (número), pct
 //   de 0 a 100 (número), data 'AAAA-MM-DD' e dataHora 'AAAA-MM-DDTHH:MM' no fuso da escola.
-//   Nota, média e situação só saem de gradebook.js (contrato C1 do P2).
+//   Nota, média e situação só saem de gradebook.js (contrato C1 do P2). A coluna pode
+//   trazer cartao (inteiro de 1 a 99): no celular, cada linha vira um cartão com até 4
+//   pares à vista, e as colunas com cartao vêm primeiro, nessa ordem; as outras seguem a
+//   ordem das colunas (tabela, CSV, XLSX e papel não mudam).
 //
 // O motor faz o resto, igual para todos: confere os filtros (inputSchema na rota e as
 // regras daqui, com mensagens em português e o campo), aplica o escopo da conta uma vez
@@ -29,7 +32,9 @@
 //
 // Os relatórios da primeira leva estão em utils/reportDefinitions.js. Outros grupos
 // acrescentam os seus (entregas pendentes do C23; 'responsaveis-a-avisar' do B20, em
-// utils/guardianNotice.js) com registerReport no próprio módulo.
+// utils/guardianNotice.js) com registerReport no fim do próprio módulo, e esse módulo
+// entra na lista de require do fim de reportDefinitions.js (o catálogo não pode depender
+// de alguém ter carregado o módulo antes).
 const { adminCanAccessClass, adminCanAccessCourse, adminCanAccessStudent, filterStudentsForAdmin, findClassByNameAndCourse } = require('../middlewares.js');
 const { canAccessAdminPermission } = require('./adminPermissions.js');
 const { outOfScopeMessage } = require('./adminRoles.js');
@@ -410,7 +415,12 @@ function normalizeBuilt(report, built) {
     const colunas = (Array.isArray(result.colunas) ? result.colunas : []).map((column, index) => {
         const id = text(column && column.id) || `c${index}`;
         const tipo = COLUMN_TYPES.includes(column && column.tipo) ? column.tipo : 'texto';
-        return { id, rotulo: text(column && column.rotulo) || id, tipo };
+        const out = { id, rotulo: text(column && column.rotulo) || id, tipo };
+        // cartao: ordem da coluna no cartão do celular (1 = logo abaixo do título); só
+        // quando o relatório declara.
+        const cartao = column && column.cartao;
+        if (Number.isInteger(cartao) && cartao >= 1 && cartao <= 99) out.cartao = cartao;
+        return out;
     });
     const linhas = (Array.isArray(result.linhas) ? result.linhas : []).map(row => {
         const source = row && typeof row === 'object' ? row : {};
@@ -563,4 +573,6 @@ module.exports = {
 
 // Relatórios da primeira leva (D7 do P4). Depois do module.exports: o arquivo deles chama
 // registerReport deste módulo.
+// reportDefinitions.js carrega, no fim, os módulos com relatório próprio (como
+// guardianNotice.js): quem pede reports.js recebe o catálogo inteiro.
 require('./reportDefinitions.js');

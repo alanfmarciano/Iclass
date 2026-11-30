@@ -759,6 +759,24 @@ function seedGroup() {
     }];
 }
 
+test('[UC-RESPONSAVEL-005] o relatório está no catálogo qualquer que seja o primeiro módulo carregado (não depende de quem carregou guardianNotice.js)', () => {
+    const { spawnSync } = require('node:child_process');
+    const utils = path.join(__dirname, '..', '..', 'backend', 'utils');
+    for (const first of ['reports.js', 'reportDefinitions.js', 'studentDataHandlers.js', 'classGroups.js', 'guardianNotice.js', 'gradebook.js', 'studentReport.js']) {
+        const script = `require(${JSON.stringify(path.join(utils, first))});
+const reports = require(${JSON.stringify(path.join(utils, 'reports.js'))});
+const report = reports.findReport('responsaveis-a-avisar');
+process.stdout.write(JSON.stringify({ ok: !!report && typeof report.build === 'function', ids: reports.listReports({ role: 'admin', accountRole: 'admin' }).map(item => item.id) }));`;
+        const out = spawnSync(process.execPath, ['-e', script], { env: process.env, encoding: 'utf8', timeout: 30000 });
+        assert.equal(out.status, 0, `${first}: ${out.stderr}`);
+        const result = JSON.parse(out.stdout);
+        assert.equal(result.ok, true, first);
+        // Entra uma vez só, depois dos da primeira leva.
+        assert.equal(result.ids.filter(id => id === 'responsaveis-a-avisar').length, 1, first);
+        assert.equal(result.ids.at(-1), 'responsaveis-a-avisar', first);
+    }
+});
+
 test('[UC-RESPONSAVEL-005] relatório: no catálogo de quem tem reports.view e page.students; colunas, faltas e frequência iguais às do aviso; quem não foi avisado vem primeiro', async () => {
     const reports = require('../../backend/utils/reports.js');
     assert.equal(reports.findReport('responsaveis-a-avisar').permissao, 'page.students');
@@ -778,6 +796,9 @@ test('[UC-RESPONSAVEL-005] relatório: no catálogo de quem tem reports.view e p
     const rel = res.body.relatorio;
     assert.deepEqual(rel.colunas.map(column => column.id), ['turma', 'aluno', 'matricula', 'responsavel', 'telefone', 'faltas', 'aulas', 'frequencia', 'avisadoEm', 'canal', 'observacao']);
     assert.deepEqual(rel.colunas.find(column => column.id === 'avisadoEm').tipo, 'dataHora');
+    // No celular, o cartão de cada aluno mostra primeiro as faltas, quando foi avisado, o
+    // responsável e o telefone (a turma e a matrícula ficam em "Ver tudo").
+    assert.deepEqual(rel.colunas.filter(column => column.cartao).sort((a, b) => a.cartao - b.cartao).map(column => column.id), ['faltas', 'avisadoEm', 'responsavel', 'telefone']);
     // Caio não faltou; Davi é de outra turma. Ana e Bruno têm 2 faltas cada: sem aviso
     // nenhum, a ordem é por turma e nome.
     assert.deepEqual(rel.linhas.map(row => row.aluno), ['Ana Souza', 'Bruno Lima']);

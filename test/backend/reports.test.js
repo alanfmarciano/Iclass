@@ -209,6 +209,51 @@ test('[UC-RELATORIO-001] permissão própria do relatório: o que pede audit.vie
     assert.throws(() => reports.registerReport({ id: 'novo-x', titulo: 'x', filtros: { escola: 'opcional' }, build() {} }), /filtro desconhecido/);
 });
 
+test('[UC-RELATORIO-001] cartão do celular: a coluna pode trazer cartao (1 a 99), que vai à tela; valor inválido some e a tabela, o CSV e o XLSX não mudam', async () => {
+    if (!reports.findReport('teste-cartao')) {
+        reports.registerReport({
+            id: 'teste-cartao',
+            titulo: 'Ordem do cartão',
+            filtros: { curso: 'opcional' },
+            build: () => ({
+                colunas: [
+                    { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
+                    { id: 'a', rotulo: 'A', tipo: 'texto' },
+                    { id: 'b', rotulo: 'B', tipo: 'numero', cartao: 2 },
+                    { id: 'c', rotulo: 'C', tipo: 'numero', cartao: 1 },
+                    { id: 'd', rotulo: 'D', tipo: 'texto', cartao: 0 },
+                    { id: 'e', rotulo: 'E', tipo: 'texto', cartao: '1' },
+                    { id: 'f', rotulo: 'F', tipo: 'texto', cartao: 2.5 },
+                    { id: 'g', rotulo: 'G', tipo: 'texto', cartao: 100 },
+                ],
+                linhas: [{ aluno: 'Ana', a: 'x', b: 1, c: 2, d: 'd', e: 'e', f: 'f', g: 'g' }],
+            }),
+        });
+    }
+    const res = await as('admin', '/api/admin/reports/teste-cartao');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.relatorio.colunas, [
+        { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
+        { id: 'a', rotulo: 'A', tipo: 'texto' },
+        { id: 'b', rotulo: 'B', tipo: 'numero', cartao: 2 },
+        { id: 'c', rotulo: 'C', tipo: 'numero', cartao: 1 },
+        { id: 'd', rotulo: 'D', tipo: 'texto' },
+        { id: 'e', rotulo: 'E', tipo: 'texto' },
+        { id: 'f', rotulo: 'F', tipo: 'texto' },
+        { id: 'g', rotulo: 'G', tipo: 'texto' },
+    ]);
+    // A ordem das colunas na planilha continua a do relatório.
+    const csv = await as('admin', '/api/admin/reports/teste-cartao?format=csv');
+    assert.equal(csv.status, 200);
+    assert.equal(csv.text.replace(/^\uFEFF/, '').split(/\r?\n/)[0], 'Aluno;A;B;C;D;E;F;G');
+    // Os relatórios da primeira leva não declaram cartao: a tela deles fica igual.
+    for (const id of FIRST_WAVE_IDS) {
+        const one = await as('admin', `/api/admin/reports/${id}?${base}`);
+        if (one.status !== 200) continue;
+        assert.ok(one.body.relatorio.colunas.every(column => !('cartao' in column)), id);
+    }
+});
+
 test('[UC-RELATORIO-001] filtros validados em português: curso obrigatório, turma de outro curso, período ao contrário, mais de 400 dias, data que não existe, dias, página e formato', async () => {
     const cases = [
         ['/api/admin/reports/lista-alunos', 400, 'courseId', /Escolha o curso/],

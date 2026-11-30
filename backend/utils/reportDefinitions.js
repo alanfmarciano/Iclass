@@ -604,3 +604,10 @@ module.exports = { lastAccessMs };
 
 // Só para o teste do "nada esquecido": os ids desta leva.
 module.exports.FIRST_WAVE_IDS = Object.freeze(['lista-alunos', 'frequencia-turma', 'abaixo-frequencia', 'notas-turma', 'progresso-turma', 'sem-acesso', 'liberacoes']);
+
+// Relatórios que moram no módulo do assunto (o registerReport fica no fim de cada um):
+// carregados daqui, depois da primeira leva, para o catálogo não depender de quem já
+// carregou o módulo. Vale em qualquer ordem de carga: num ciclo, o require devolve o
+// módulo já em carga e o relatório entra quando ele termina, uma vez só e depois desta
+// leva (B20, pendência da trilha).
+require('./guardianNotice.js');

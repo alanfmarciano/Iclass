@@ -35,6 +35,24 @@ describe('[UC-RELATORIO-001] formato das células', () => {
     expect(title).toBe('Ana')
     expect(pares).toEqual([{ id: 'turma', rotulo: 'Turma', valor: '1A' }, { id: 'frequencia', rotulo: 'Frequência (%)', valor: '75%' }])
   })
+
+  it('cartão do celular: as colunas com "cartao" vêm primeiro, nessa ordem; as outras seguem a ordem das colunas (B20)', () => {
+    const colunas = [
+      { id: 'turma', rotulo: 'Turma', tipo: 'texto' },
+      { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
+      { id: 'matricula', rotulo: 'Matrícula', tipo: 'texto' },
+      { id: 'responsavel', rotulo: 'Responsável', tipo: 'texto', cartao: 3 },
+      { id: 'telefone', rotulo: 'Telefone do responsável', tipo: 'texto', cartao: 4 },
+      { id: 'faltas', rotulo: 'Faltas no período', tipo: 'numero', cartao: 1 },
+      { id: 'aulas', rotulo: 'Aulas no período', tipo: 'numero' },
+      { id: 'avisadoEm', rotulo: 'Avisado das faltas em', tipo: 'dataHora', cartao: 2 },
+      { id: 'canal', rotulo: 'Como foi avisado', tipo: 'texto', cartao: 0 },
+    ]
+    const { title, pares } = cardFields(colunas, { turma: '1A', aluno: 'João', matricula: 'M-1', responsavel: 'Rita (Mãe)', telefone: '(11) 9', faltas: 4, aulas: 18, avisadoEm: '2026-11-30T14:26', canal: 'Bilhete impresso' })
+    expect(title).toBe('João')
+    expect(pares.map((par) => par.id)).toEqual(['faltas', 'avisadoEm', 'responsavel', 'telefone', 'turma', 'matricula', 'aulas', 'canal'])
+    expect(pares.slice(0, 2)).toEqual([{ id: 'faltas', rotulo: 'Faltas no período', valor: '4' }, { id: 'avisadoEm', rotulo: 'Avisado das faltas em', valor: '30/11/2026 14:26' }])
+  })
 })
 
 describe('[UC-RELATORIO-001] relatório impresso', () => {

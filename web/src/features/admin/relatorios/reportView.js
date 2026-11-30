@@ -90,15 +90,26 @@ export function isNumericColumn(coluna) {
   return coluna && ['numero', 'nota', 'pct'].includes(coluna.tipo)
 }
 
+// Ordem da coluna no cartão (o 'cartao' que o relatório declara, de 1 a 99); sem ele, vem
+// depois das que têm.
+function cardRank(coluna) {
+  const rank = coluna && coluna.cartao
+  return Number.isInteger(rank) && rank >= 1 && rank <= 99 ? rank : 100
+}
+
 // Linha do celular: a primeira coluna com texto é o título; os pares seguintes, com
-// rótulo e valor. A tela mostra até 4 e "ver tudo" abre o resto.
+// rótulo e valor. A tela mostra até 4 e "ver tudo" abre o resto. As colunas com 'cartao'
+// vêm primeiro, na ordem dele (o que o relatório quer à vista); as outras, na ordem das
+// colunas.
 export function cardFields(colunas, linha) {
   const cols = Array.isArray(colunas) ? colunas : []
   const titleColumn = cols.find((coluna) => coluna.tipo === 'texto' && coluna.id !== 'turma' && linha[coluna.id]) || cols[0]
   const title = titleColumn ? formatCell(linha[titleColumn.id], titleColumn.tipo) : ''
   const pares = cols
     .filter((coluna) => coluna !== titleColumn && coluna.id !== 'assinatura')
-    .map((coluna) => ({ id: coluna.id, rotulo: coluna.rotulo, valor: formatCell(linha[coluna.id], coluna.tipo) }))
+    .map((coluna, index) => ({ coluna, index, rank: cardRank(coluna) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ coluna }) => ({ id: coluna.id, rotulo: coluna.rotulo, valor: formatCell(linha[coluna.id], coluna.tipo) }))
   return { title, pares }
 }
 

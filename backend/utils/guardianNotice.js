@@ -977,12 +977,12 @@ function buildGuardiansToNotifyReport(memory, account, ctx) {
             { id: 'turma', rotulo: 'Turma', tipo: 'texto' },
             { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
             { id: 'matricula', rotulo: 'Matrícula', tipo: 'texto' },
-            { id: 'responsavel', rotulo: 'Responsável', tipo: 'texto' },
-            { id: 'telefone', rotulo: 'Telefone do responsável', tipo: 'texto' },
-            { id: 'faltas', rotulo: 'Faltas no período', tipo: 'numero' },
+            { id: 'responsavel', rotulo: 'Responsável', tipo: 'texto', cartao: 3 },
+            { id: 'telefone', rotulo: 'Telefone do responsável', tipo: 'texto', cartao: 4 },
+            { id: 'faltas', rotulo: 'Faltas no período', tipo: 'numero', cartao: 1 },
             { id: 'aulas', rotulo: 'Aulas no período', tipo: 'numero' },
             { id: 'frequencia', rotulo: 'Frequência geral (%)', tipo: 'pct' },
-            { id: 'avisadoEm', rotulo: 'Avisado das faltas em', tipo: 'dataHora' },
+            { id: 'avisadoEm', rotulo: 'Avisado das faltas em', tipo: 'dataHora', cartao: 2 },
             { id: 'canal', rotulo: 'Como foi avisado', tipo: 'texto' },
             { id: 'observacao', rotulo: 'Observação', tipo: 'texto' },
         ],
@@ -1031,6 +1031,8 @@ module.exports = {
 
 // O relatório entra no motor depois do module.exports (como os da primeira leva em
 // reports.js): quem carregar este módulo no meio de um ciclo já recebe as exportações.
+// reportDefinitions.js (que reports.js carrega) também carrega este módulo no fim, para o
+// relatório estar no catálogo mesmo quando ninguém carregou guardianNotice.js antes.
 require('./reports.js').registerReport({
     id: GUARDIAN_REPORT_ID,
     titulo: 'Responsáveis a avisar',

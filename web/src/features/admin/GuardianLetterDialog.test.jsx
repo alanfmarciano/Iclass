@@ -1,7 +1,7 @@
 // Comunicado aos responsáveis em lote, impresso (fase 3, B20 / P5-S9, FUN-11).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GuardianLetterDialog, letterQuery, monthOf } from './GuardianLetterDialog'
+import { GuardianLetterDialog, letterQuery, monthOf, namesSummary } from './GuardianLetterDialog'
 import { guardianLetterPrintOptions } from './guardianLetterPrint'
 import { printDocumentHtml } from '../../lib/printDocument'
 
@@ -133,14 +133,47 @@ describe('[UC-RESPONSAVEL-005] comunicado aos responsáveis (tela)', () => {
     expect(screen.getAllByText('entregue')).toHaveLength(2)
     expect(mocks.success).toHaveBeenCalledWith('2 entregas registradas')
 
-    // De novo, com a marca e pessoalmente: o maior vai em autorizados.
+    // De novo, com a marca e pessoalmente: Ana e Bruno já têm a entrega e ficam de fora
+    // (o histórico não repete); o maior vai em autorizados.
+    expect(screen.getByText(/2 já têm contato registrado neste período/)).toBeInTheDocument()
     mocks.post.mockResolvedValue({ success: true, registrados: 1, contatos: [{ id: 'gc_3', studentEmail: 'caio@x.local', canal: 'pessoalmente', motivo: 'faltas', registradoEm: 2 }], ignorados: [] })
     fireEvent.click(screen.getByRole('button', { name: 'Marcar como entregues' }))
+    expect(screen.getByText('Registrar a entrega para 1 aluno')).toBeInTheDocument()
+    expect(screen.getByText(/Ana Souza e Bruno Lima já têm contato registrado com este motivo neste período\. Ficam fora deste registro/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Como entregou'), { target: { value: 'pessoalmente' } })
     fireEvent.click(screen.getByLabelText('Os alunos maiores de idade desta lista autorizaram o contato com o responsável'))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Registrar a entrega' })) })
-    expect(mocks.post.mock.calls.at(-1)[1]).toMatchObject({ canal: 'pessoalmente', autorizados: ['caio@x.local'] })
+    expect(mocks.post.mock.calls.at(-1)[1]).toMatchObject({ emails: ['caio@x.local'], canal: 'pessoalmente', autorizados: ['caio@x.local'] })
     expect(await screen.findByText('1 entrega registrada.')).toBeInTheDocument()
+    expect(screen.getByText('2 alunos já tinham contato registrado neste período e ficaram fora deste registro.')).toBeInTheDocument()
+  })
+
+  it('todos da lista já com a entrega no período: avisa, não registra de novo sem pedir; "Registrar de novo" grava outra entrega para eles', async () => {
+    const entregue = { id: 'gc_1', registradoEm: 1, canal: 'impresso', canalTexto: 'Bilhete impresso', motivo: 'faltas' }
+    mocks.get.mockResolvedValue(classResponse([aviso('ana@x.local', 'Ana Souza', { ultimoContatoNoPeriodo: entregue }), aviso('davi@x.local', 'Davi Reis', { ultimoContatoNoPeriodo: { ...entregue, id: 'gc_2', canal: 'whatsapp' } })]))
+    mocks.post.mockResolvedValue({ success: true, registrados: 2, contatos: [{ id: 'gc_5', studentEmail: 'ana@x.local', canal: 'impresso', motivo: 'faltas', registradoEm: 3 }, { id: 'gc_6', studentEmail: 'davi@x.local', canal: 'impresso', motivo: 'faltas', registradoEm: 3 }], ignorados: [] })
+    renderDialog()
+    expect(await screen.findByText(/2 já têm contato registrado neste período/)).toBeInTheDocument()
+    const list = screen.getByRole('list', { name: 'Alunos do comunicado' })
+    expect(within(list).getByText('entregue')).toBeInTheDocument()
+    expect(within(list).getByText('avisado')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Marcar como entregues' }))
+    expect(screen.getByText('Nenhum aluno para registrar')).toBeInTheDocument()
+    expect(screen.getByText(/Todos os 2 alunos da lista já têm contato registrado com este motivo neste período \(Ana Souza e Davi Reis\)/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Registrar a entrega' })).toBeDisabled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Registrar a entrega' })) })
+    expect(mocks.post).not.toHaveBeenCalled()
+    // Entregou outra vez: pede de propósito.
+    fireEvent.click(screen.getByLabelText('Registrar de novo também para eles (entreguei outra vez)'))
+    expect(screen.getByText('Registrar a entrega para 2 alunos')).toBeInTheDocument()
+    expect(screen.getByText(/Cada um ganha outro registro no histórico\./)).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Registrar a entrega' })) })
+    expect(mocks.post.mock.calls.at(-1)[1]).toMatchObject({ emails: ['ana@x.local', 'davi@x.local'], canal: 'impresso' })
+    expect(await screen.findByText('2 entregas registradas.')).toBeInTheDocument()
+    // Fechar o formulário e abrir de novo: a marca de repetir volta desligada.
+    fireEvent.click(screen.getByRole('button', { name: 'Marcar como entregues' }))
+    expect(screen.getByLabelText('Registrar de novo também para eles (entreguei outra vez)')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Registrar a entrega' })).toBeDisabled()
   })
 
   it('erro ao registrar aparece no formulário e nada é marcado; a Coordenação imprime, mas não registra', async () => {
@@ -167,6 +200,14 @@ describe('[UC-RESPONSAVEL-005] comunicado aos responsáveis (tela)', () => {
     expect(lastParams().get('groupId')).toBe('grp_1')
     expect(screen.getByText(/grupo Laboratório A/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Imprimir (0 folhas)' })).toBeDisabled()
+  })
+
+  it('namesSummary: até 3 nomes e "mais N"', () => {
+    expect(namesSummary([])).toBe('')
+    expect(namesSummary(['Ana'])).toBe('Ana')
+    expect(namesSummary(['Ana', 'Bruno'])).toBe('Ana e Bruno')
+    expect(namesSummary(['Ana', 'Bruno', 'Caio'])).toBe('Ana, Bruno e Caio')
+    expect(namesSummary(['Ana', 'Bruno', 'Caio', 'Davi', 'Eva'])).toBe('Ana, Bruno, Caio e mais 2')
   })
 
   it('letterQuery e monthOf', () => {

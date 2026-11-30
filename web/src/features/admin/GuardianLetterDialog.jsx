@@ -11,7 +11,9 @@
 // entregues" grava um contato por aluno numa chamada só
 // (POST /api/admin/guardian-contacts/batch, canal impresso ou pessoalmente). O maior de
 // idade só é registrado com a marca de que os alunos autorizaram; sem ela, o servidor o
-// deixa de fora e a tela diz quem ficou.
+// deixa de fora e a tela diz quem ficou. Quem já tem contato registrado com o mesmo motivo
+// no período (o "entregue"/"avisado" da lista) fica fora do registro, para o histórico não
+// repetir, a não ser que o professor marque "Registrar de novo" (outra entrega de verdade).
 //
 // A Coordenação (só consulta) vê a prévia e imprime, mas não registra a entrega.
 import { useEffect, useMemo, useState } from 'react'
@@ -39,6 +41,15 @@ const IGNORED_REASONS = {
 
 const list = (value) => (Array.isArray(value) ? value : [])
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+const MAX_NAMES = 3
+
+// "Ana, Bruno e Caio" ou "Ana, Bruno, Caio e mais 2".
+export function namesSummary(names) {
+  const all = list(names).filter(Boolean)
+  if (all.length <= 1) return all.join('')
+  if (all.length <= MAX_NAMES) return `${all.slice(0, -1).join(', ')} e ${all.at(-1)}`
+  return `${all.slice(0, MAX_NAMES).join(', ')} e mais ${all.length - MAX_NAMES}`
+}
 
 // Primeiro e último dia do mês de 'AAAA-MM-DD'.
 export function monthOf(ymd) {
@@ -151,6 +162,11 @@ export function GuardianLetterDialog({ open, onClose, courseId, studentClass, co
   const selected = avisos.filter((item) => !excluded.has(item.aluno?.email))
   const semContato = selected.filter((item) => !item.responsavel?.temContato).length
   const adultsSelected = selected.filter((item) => item.aluno?.maiorDeIdade)
+  // Já com contato do mesmo motivo no período: ficam fora do registro, a não ser que o
+  // professor peça para registrar de novo.
+  const alreadyMarked = selected.filter((item) => item.ultimoContatoNoPeriodo)
+  const toRegister = marking?.repetir ? selected : selected.filter((item) => !item.ultimoContatoNoPeriodo)
+  const adultsToRegister = toRegister.filter((item) => item.aluno?.maiorDeIdade)
   const set = (patch) => setForm((cur) => ({ ...cur, ...patch }))
 
   function setMotivo(motivo) {
@@ -176,19 +192,20 @@ export function GuardianLetterDialog({ open, onClose, courseId, studentClass, co
   }
 
   async function markDelivered() {
-    if (!marking || saving || !selected.length) return
+    if (!marking || saving || !toRegister.length) return
+    const skipped = selected.length - toRegister.length
     setSaving(true)
     setMarkError('')
     try {
       const res = await api.post('/api/admin/guardian-contacts/batch', {
         courseId,
         studentClass,
-        emails: selected.map((item) => item.aluno?.email).filter(Boolean),
+        emails: toRegister.map((item) => item.aluno?.email).filter(Boolean),
         motivo: form.motivo,
         canal: marking.canal,
         de: form.de,
         ate: form.ate,
-        autorizados: marking.autorizou ? adultsSelected.map((item) => item.aluno?.email).filter(Boolean) : [],
+        autorizados: marking.autorizou ? adultsToRegister.map((item) => item.aluno?.email).filter(Boolean) : [],
       })
       const registrados = Number(res?.registrados) || 0
       const byEmail = new Map(list(res?.contatos).map((contato) => [contato.studentEmail, contato]))
@@ -199,7 +216,7 @@ export function GuardianLetterDialog({ open, onClose, courseId, studentClass, co
           return contato ? { ...item, ultimoContatoNoPeriodo: { id: contato.id, registradoEm: contato.registradoEm, canal: contato.canal, canalTexto: contato.canalTexto, motivo: contato.motivo } } : item
         }),
       }))
-      setResult({ registrados, ignorados: list(res?.ignorados) })
+      setResult({ registrados, ignorados: list(res?.ignorados), jaRegistrados: skipped })
       setMarking(null)
       if (registrados) toast.success(registrados === 1 ? '1 entrega registrada' : `${registrados} entregas registradas`)
       onChanged?.()
@@ -262,6 +279,7 @@ export function GuardianLetterDialog({ open, onClose, courseId, studentClass, co
                 {form.motivo === 'reuniao' ? 'Convite para a reunião' : `Período: ${periodLabel({ de: data.periodo?.de || form.de, ate: data.periodo?.ate || form.ate })}`}
                 {resumo.maioresForaDaLista ? ` · ${plural(resumo.maioresForaDaLista, 'maior de idade ficou', 'maiores de idade ficaram')} de fora` : ''}
                 {excluded.size ? ` · ${plural(excluded.size, 'aluno tirado', 'alunos tirados')} da lista` : ''}
+                {alreadyMarked.length ? ` · ${plural(alreadyMarked.length, 'já tem contato registrado', 'já têm contato registrado')} neste período` : ''}
               </p>
             </div>
             {!avisos.length ? (
@@ -300,7 +318,7 @@ export function GuardianLetterDialog({ open, onClose, courseId, studentClass, co
               </Button>
               {!readOnly && (
                 <Button variant={printed ? 'primary' : 'secondary'} icon={Check} className="w-full sm:w-auto" disabled={!selected.length || loading || !!marking}
-                  onClick={() => { setMarkError(''); setMarking({ canal: 'impresso', autorizou: false }) }}>
+                  onClick={() => { setMarkError(''); setMarking({ canal: 'impresso', autorizou: false, repetir: false }) }}>
                   Marcar como entregues
                 </Button>
               )}
@@ -311,11 +329,30 @@ export function GuardianLetterDialog({ open, onClose, courseId, studentClass, co
             {readOnly && <p className="text-xs text-muted">{READ_ONLY_HINT}</p>}
             {marking && (
               <div className="space-y-3 rounded-lg border border-border bg-surface-2 p-3">
-                <p className="text-sm font-medium text-text">Registrar a entrega para {plural(selected.length, 'aluno', 'alunos')}</p>
+                <p className="text-sm font-medium text-text">
+                  {toRegister.length ? `Registrar a entrega para ${plural(toRegister.length, 'aluno', 'alunos')}` : 'Nenhum aluno para registrar'}
+                </p>
+                {alreadyMarked.length > 0 && (
+                  <div role="status" className="space-y-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-text">
+                    <p className="flex items-start gap-2">
+                      <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+                      <span>
+                        {alreadyMarked.length === selected.length
+                          ? `${alreadyMarked.length === 1 ? 'O aluno da lista já tem' : `Todos os ${alreadyMarked.length} alunos da lista já têm`} contato registrado com este motivo neste período (${namesSummary(alreadyMarked.map((item) => item.aluno?.nomeExibido))}).`
+                          : `${namesSummary(alreadyMarked.map((item) => item.aluno?.nomeExibido))} já ${alreadyMarked.length === 1 ? 'tem' : 'têm'} contato registrado com este motivo neste período.`}
+                        {marking.repetir ? (alreadyMarked.length === 1 ? ' Ele ganha outro registro no histórico.' : ' Cada um ganha outro registro no histórico.') : ` ${alreadyMarked.length === 1 ? 'Fica' : 'Ficam'} fora deste registro, para o histórico não repetir.`}
+                      </span>
+                    </p>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" className="mt-0.5" checked={!!marking.repetir} onChange={(e) => setMarking((cur) => ({ ...cur, repetir: e.target.checked, autorizou: false }))} />
+                      <span>Registrar de novo também para {alreadyMarked.length === 1 ? 'ele' : 'eles'} (entreguei outra vez)</span>
+                    </label>
+                  </div>
+                )}
                 <Select label="Como entregou" value={marking.canal} onChange={(e) => setMarking((cur) => ({ ...cur, canal: e.target.value }))}>
                   {BATCH_CHANNELS.map((channel) => <option key={channel.key} value={channel.key}>{channel.label}</option>)}
                 </Select>
-                {adultsSelected.length > 0 && (
+                {adultsToRegister.length > 0 && (
                   <label className="flex items-start gap-2 text-sm text-text">
                     <input type="checkbox" className="mt-0.5" checked={marking.autorizou} onChange={(e) => setMarking((cur) => ({ ...cur, autorizou: e.target.checked }))} />
                     <span>{BATCH_CONSENT_LABEL}</span>
@@ -325,13 +362,16 @@ export function GuardianLetterDialog({ open, onClose, courseId, studentClass, co
                 {markError && <p role="alert" className="text-sm text-danger">{markError}</p>}
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button size="sm" variant="secondary" onClick={() => { setMarking(null); setMarkError('') }}>Cancelar</Button>
-                  <Button size="sm" loading={saving} onClick={markDelivered}>Registrar a entrega</Button>
+                  <Button size="sm" loading={saving} disabled={!toRegister.length} onClick={markDelivered}>Registrar a entrega</Button>
                 </div>
               </div>
             )}
             {result && (
               <div role="status" className="space-y-1 rounded-lg border border-success/40 bg-success-soft px-3 py-2 text-sm text-text">
                 <p>{result.registrados ? `${plural(result.registrados, 'entrega registrada', 'entregas registradas')}.` : 'Nenhuma entrega registrada.'}</p>
+                {result.jaRegistrados > 0 && (
+                  <p className="text-xs text-muted">{plural(result.jaRegistrados, 'aluno já tinha', 'alunos já tinham')} contato registrado neste período e {result.jaRegistrados === 1 ? 'ficou' : 'ficaram'} fora deste registro.</p>
+                )}
                 {result.ignorados.length > 0 && (
                   <ul className="list-disc pl-5 text-xs text-muted">
                     {result.ignorados.map((item) => <li key={item.email}>{nameOf(item.email)}: ficou sem registro ({IGNORED_REASONS[item.motivo] || item.motivo}).</li>)}
