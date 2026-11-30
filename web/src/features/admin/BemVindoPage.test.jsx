@@ -202,6 +202,43 @@ describe('[UC-PRIMEIROUSO-004] assistente de primeiro uso', () => {
     expect(JSON.parse(sessionStorage.getItem('iclass-bem-vindo')).feitos).toEqual(['curso'])
   })
 
+  it('[UC-LICENCA-002] sem o aceite da licença (entrou pela senha temporária): pede o aceite antes dos passos', async () => {
+    mocks.checklist = { ...mocks.checklist, licencaPendente: true }
+    mocks.post.mockImplementation(async (path, body) => {
+      if (path === '/api/admin/setup/wizard' && body.acao === 'aceitar-licenca') mocks.checklist = { ...mocks.checklist, licencaPendente: false }
+      return { success: true }
+    })
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByTestId('bem-vindo-licenca')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Licença de uso do IClass/ })).toBeInTheDocument()
+    expect(screen.queryByTestId('bem-vindo-passo')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Pular o assistente' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Ler a licença de uso' })).toHaveAttribute('href', '/licencas')
+
+    await user.click(screen.getByRole('button', { name: 'Aceitar e continuar' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Para continuar, leia e aceite a licença de uso do IClass.')
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Li e aceito a licença de uso do IClass' }))
+    await user.click(screen.getByRole('button', { name: 'Aceitar e continuar' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/setup/wizard', { acao: 'aceitar-licenca', aceitarLicenca: true }))
+    expect(await screen.findByTestId('bem-vindo-passo')).toHaveTextContent('Passo 1 de 4')
+    expect(screen.queryByTestId('bem-vindo-licenca')).toBeNull()
+  })
+
+  it('[UC-LICENCA-002] falha ao gravar o aceite aparece e a tela continua', async () => {
+    mocks.checklist = { ...mocks.checklist, licencaPendente: true }
+    mocks.post.mockRejectedValue(new Error('Não foi possível gravar agora. Tente de novo em instantes.'))
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByTestId('bem-vindo-licenca')
+    await user.click(screen.getByRole('checkbox', { name: 'Li e aceito a licença de uso do IClass' }))
+    await user.click(screen.getByRole('button', { name: 'Aceitar e continuar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível gravar agora. Tente de novo em instantes.')
+    expect(screen.getByTestId('bem-vindo-licenca')).toBeInTheDocument()
+  })
+
   it('no IClass que já estava em uso, o endereço /bem-vindo leva ao painel', async () => {
     mocks.checklist = { ...mocks.checklist, assistentePendente: false, origem: 'migrada' }
     renderPage()

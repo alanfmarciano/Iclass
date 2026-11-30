@@ -1,6 +1,7 @@
 {
   "name": "iclass-v3",
   "version": "3.0.0",
+  "license": "SEE LICENSE IN LICENSE.txt",
   "description": "IClass V3 — LMS local-first white-label para instituições de ensino. Backend Express + SQLite (regras no servidor) e nova interface React (web/). Roda 100% local.",
   "engines": {
     "node": ">=20.19.0",

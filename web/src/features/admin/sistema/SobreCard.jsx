@@ -3,10 +3,11 @@
 // identidade desta instalação e as Novidades (o CHANGELOG.md que vem no build). Junta num
 // lugar só o que o suporte pergunta primeiro; antes a versão só aparecia no meio do
 // cartão Saúde e a barra lateral dizia "v3" fixo. As pastas do computador só aparecem
-// para o administrador (o servidor nem as manda para as outras contas).
+// para o administrador (o servidor nem as manda para as outras contas). A21b: a licença
+// de uso aceita (e por quem, só para o administrador) e o link para /licencas.
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Info, Sparkles, CircleHelp } from 'lucide-react'
+import { Info, Sparkles, CircleHelp, Scale } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../../components/ui/Card'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
@@ -62,6 +63,24 @@ export function schemaText(esquema) {
   if (Number(esquema.pendentes) > 0) parts.push(`${esquema.pendentes} pendente(s): reinicie o IClass`)
   if (Number(esquema.desconhecidas) > 0) parts.push('dados de uma versão mais nova do IClass')
   return parts.join(' · ')
+}
+
+// A licença de uso (A21b / P6-S10): "Aceita em 30/11/2026 por maria@escola.com.br (versão 1)",
+// "Não pedida: este IClass já estava em uso antes da licença" ou "Ainda não aceita".
+export function licenseText(install) {
+  const accepted = install?.licenca
+  if (accepted && accepted.aceitaEm) {
+    const date = formatDate(accepted.aceitaEm)
+    const parts = [`Aceita em ${date || 'data desconhecida'}`]
+    if (accepted.aceitaPor) parts.push(`por ${accepted.aceitaPor}`)
+    const version = accepted.versao ? `versão ${accepted.versao}` : ''
+    const current = install.licencaVersaoAtual && accepted.versao && install.licencaVersaoAtual !== accepted.versao
+      ? `; a versão atual do texto é a ${install.licencaVersaoAtual}`
+      : ''
+    return `${parts.join(' ')}${version ? ` (${version}${current})` : ''}.`
+  }
+  if (install && install.licencaPedida === false) return 'Não pedida: este IClass já estava em uso antes da licença de uso.'
+  return 'Ainda não aceita. O administrador aceita no assistente de primeiro uso.'
 }
 
 // Código curto da instalação (o começo do UUID), para ditar ao suporte.
@@ -122,6 +141,7 @@ export function SobreCard() {
             <Row label="Dados na versão">{schemaText(data.esquema)}</Row>
             <Row label="Instalação">{install.id ? <><span className="font-semibold">{shortInstallId(install.id)}</span>{install.criadaEm ? ` · desde ${formatDate(install.criadaEm)}` : ''} <span className="text-subtle">({install.id})</span></> : 'Ainda sem identificação (reinicie o IClass).'}</Row>
             <Row label="Licenciado para">{install.licenciadoPara || 'Não informado'}</Row>
+            <Row label="Licença de uso">{licenseText(install)}</Row>
             <Row label="Modo">{MODES[data.modo] || data.modo}</Row>
             <Row label="Build">{[build.id, build.geradoEm ? `feito em ${formatDateTime(build.geradoEm)}` : ''].filter(Boolean).join(' · ') || 'sem informação'}</Row>
             <Row label="Node e sistema">{[data.node, data.plataforma].filter(Boolean).join(' · ')}</Row>
@@ -132,6 +152,9 @@ export function SobreCard() {
         )}
         <div className="flex flex-wrap gap-2 pt-4">
           <Button variant="secondary" icon={Sparkles} onClick={() => setNewsOpen(true)}>Novidades</Button>
+          <Link to="/licencas" className="inline-flex h-[38px] items-center gap-2 rounded-lg border border-border bg-surface-raised px-4 text-sm font-semibold text-text hover:bg-surface-2">
+            <Scale aria-hidden="true" size={16} /> Licenças
+          </Link>
           <Link to="/ajuda" className="inline-flex h-[38px] items-center gap-2 rounded-lg border border-border bg-surface-raised px-4 text-sm font-semibold text-text hover:bg-surface-2">
             <CircleHelp aria-hidden="true" size={16} /> Ajuda
           </Link>

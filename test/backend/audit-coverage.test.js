@@ -875,18 +875,28 @@ test('[UC-MENSAGEM-002] mensagens: encerrar, reabrir e a leitura pela administra
 
 // Primeiros passos e assistente (fase 3, A21 / P6-S7): concluir, ocultar e mostrar de novo
 // ficam na trilha de sistema, uma vez cada; repetir e recusar não gravam. O curso de
-// exemplo (example_course_loaded) tem a conferência em setup-checklist.test.js.
+// exemplo (example_course_loaded) tem a conferência em setup-checklist.test.js. A21b: o
+// aceite da licença (eula_accepted) vem antes de concluir.
 test('[UC-PRIMEIROUSO-004] assistente e Primeiros passos: concluir, ocultar e mostrar ficam na trilha; repetir e recusar não', async () => {
     db.memory.config = { ...(db.memory.config || {}), settings: { setup: { origem: 'instalacao-nova', administradorEm: 1 } } };
     assert.equal((await professor(request(app).post('/api/admin/setup/wizard')).send({ acao: 'concluir' })).status, 403);
     assert.equal(entries('setup_completed').length, 0);
+    // A21b: na instalação nova sem a licença aceita, concluir espera o aceite (409, sem
+    // auditoria); aceitar fica na trilha uma vez, e repetir não grava.
+    assert.equal((await admin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'concluir' })).status, 409);
+    assert.equal(entries('setup_completed').length, 0);
+    for (let i = 0; i < 2; i += 1) {
+        assert.equal((await admin(request(app).post('/api/admin/setup/wizard')).send({ acao: 'aceitar-licenca', aceitarLicenca: true })).status, 200);
+    }
     for (const acao of ['concluir', 'concluir', 'ocultar-primeiros-passos', 'ocultar-primeiros-passos', 'mostrar-primeiros-passos']) {
         assert.equal((await admin(request(app).post('/api/admin/setup/wizard')).send({ acao, passosFeitos: ['curso'] })).status, 200, acao);
     }
-    for (const action of ['setup_completed', 'setup_checklist_dismissed', 'setup_checklist_restored']) {
+    for (const action of ['eula_accepted', 'setup_completed', 'setup_checklist_dismissed', 'setup_checklist_restored']) {
         assert.equal(entries(action).length, 1, action);
         assert.equal(last(action).category, 'system', action);
         assert.equal(last(action).actor, 'admin@cobertura.local', action);
     }
-    assert.deepEqual(last('setup_completed').details, { passosFeitos: ['curso'], pulado: false });
+    // A21b: o nome da instituição (a escola com nome que não é o de fábrica) vira o Licenciado para.
+    assert.deepEqual(last('setup_completed').details, { passosFeitos: ['curso'], pulado: false, licenciadoPara: 'Escola A' });
+    assert.equal(last('eula_accepted').details.origem, 'assistente');
 });

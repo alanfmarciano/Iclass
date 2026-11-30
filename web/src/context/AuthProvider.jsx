@@ -357,8 +357,9 @@ export function AuthProvider({ children }) {
 
   // Primeiro acesso (fase 3, A20 / P6-S6): cria o administrador de verdade no computador
   // do IClass, sem a senha temporária; a resposta é a do admin-login (com o redirect).
-  const loginFirstAdmin = useCallback(async ({ nome, email, senha }) => {
-    const who = await api.post('/api/setup/first-admin', { nome, email, senha }, { auth: false })
+  const loginFirstAdmin = useCallback(async ({ nome, email, senha, aceitarLicenca = false }) => {
+    // aceitarLicenca (A21b): a caixa "Li e aceito a licença de uso" do primeiro acesso.
+    const who = await api.post('/api/setup/first-admin', { nome, email, senha, aceitarLicenca: aceitarLicenca === true }, { auth: false })
     establishAdminSession(who, email, { localSetupMode: false })
     return who
   }, [establishAdminSession])

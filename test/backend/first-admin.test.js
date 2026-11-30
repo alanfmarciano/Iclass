@@ -30,7 +30,7 @@ const setupState = require('../../backend/utils/setupState.js');
 const { createAdminSession } = require('../../backend/utils/authSessions.js');
 
 const TEMP_PASSWORD = 'temporaria-123';
-const NEW = { nome: 'Maria Diretora', email: 'Maria@Escola.com.br', senha: 'Sala-de-aula-2026' };
+const NEW = { nome: 'Maria Diretora', email: 'Maria@Escola.com.br', senha: 'Sala-de-aula-2026', aceitarLicenca: true };
 const bootstrapFile = path.join(tempRoot, 'bootstrap-admin.txt');
 let app;
 

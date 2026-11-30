@@ -28,6 +28,7 @@ const runtimePaths = require('../runtimePaths.js');
 const { setupSettings } = require('./setupState.js');
 const { latestPublished } = require('./legalDocuments.js');
 const { isAnonymizedStudent } = require('./students.js');
+const license = require('./license.js');
 
 const EXAMPLE_COURSE_RELATIVE = path.join('exemplos', 'curso-exemplo.iclass-curso.zip');
 // Nomes de fábrica da instituição (o seed da instalação limpa, o do modo demonstração e o
@@ -56,13 +57,19 @@ function storedSettings(memory) {
     return memory && isPlainObject(memory.config) && isPlainObject(memory.config.settings) ? memory.config.settings : {};
 }
 
-// A instituição já tem nome próprio: a marca do sistema (displayName) ou o nome de alguma
-// escola fora dos nomes de fábrica.
-function institutionNamed(memory) {
+// O nome próprio da instituição: a marca do sistema (displayName) ou o nome de alguma
+// escola, fora dos nomes de fábrica; null enquanto não há.
+function institutionName(memory) {
     const branding = isPlainObject(memory && memory.branding) ? memory.branding : {};
-    const brandName = branding.displayName || branding.name || branding.institutionName;
-    if (brandName && !DEFAULT_INSTITUTION_NAMES.includes(foldName(brandName))) return true;
-    return list(memory && memory.schools).some(school => school.name && !DEFAULT_INSTITUTION_NAMES.includes(foldName(school.name)));
+    const brandName = [branding.displayName, branding.name, branding.institutionName].find(value => typeof value === 'string' && value.trim());
+    if (brandName && !DEFAULT_INSTITUTION_NAMES.includes(foldName(brandName))) return brandName.trim();
+    const school = list(memory && memory.schools).find(item => typeof item.name === 'string' && item.name.trim() && !DEFAULT_INSTITUTION_NAMES.includes(foldName(item.name)));
+    return school ? school.name.trim() : null;
+}
+
+// A instituição já tem nome próprio.
+function institutionNamed(memory) {
+    return !!institutionName(memory);
 }
 
 function activeCourseIds(memory) {
@@ -195,7 +202,11 @@ function checklistItems(memory, { network = null } = {}) {
 }
 
 // GET /api/admin/setup/checklist. Devolve { itens, feitos, total, oculto, concluido,
-// mostrar, podeOcultar, assistentePendente, origem, cursoExemplo: { disponivel } }.
+// mostrar, podeOcultar, assistentePendente, licencaPendente, origem, cursoExemplo:
+// { disponivel } }. licencaPendente (A21b / P6-S10): a instalação nova ainda não aceitou
+// a licença de uso (o administrador foi criado pelo caminho antigo, com a senha temporária
+// da admin@local, sem passar pelo /primeiro-acesso); o assistente pede o aceite antes de
+// tudo. Só o administrador pleno recebe true.
 // - O administrador pleno recebe os oito itens, pode ocultar o cartão e é quem passa pelo
 //   assistente e carrega o curso de exemplo.
 // - Os outros papéis do painel (professor, Coordenação, Secretaria...) recebem os itens
@@ -227,6 +238,7 @@ function setupChecklist(memory, { fullAdmin = false, canAccess = null, network =
         mostrar: novaInstalacao && !oculto && !concluido && itens.length > 0,
         podeOcultar: !!fullAdmin,
         assistentePendente: !!fullAdmin && novaInstalacao && !!setup.administradorEm && !setup.assistenteConcluidoEm,
+        licencaPendente: !!fullAdmin && novaInstalacao && license.licenseAcceptanceRequired(memory),
         origem: setup.origem,
         cursoExemplo: { disponivel: !!fullAdmin && !!exampleAvailable },
     };
@@ -234,10 +246,16 @@ function setupChecklist(memory, { fullAdmin = false, canAccess = null, network =
 
 // POST /api/admin/setup/wizard: aplica a ação em settings.setup (seção protegida) e diz o
 // que mudou. { changed, action (de auditoria) | null, details }.
-// - 'concluir' | 'pular': assistenteConcluidoEm (e assistentePulado) quando ainda não há;
+// - 'concluir' | 'pular': assistenteConcluidoEm (e assistentePulado) quando ainda não há; o
+//   nome da instituição do passo 1 (a marca ou a escola, fora dos nomes de fábrica) vira o
+//   "Licenciado para" de settings.install quando ainda não há (A21b / P6-S10);
+// - 'aceitar-licenca' (A21b): o aceite da licença de uso, quando a instalação nova ainda não
+//   aceitou (settings.install.licenca, ação eula_accepted); email é a conta que aceita;
 // - 'ocultar-primeiros-passos': primeirosPassosOcultosEm quando ainda não há;
 // - 'mostrar-primeiros-passos': tira primeirosPassosOcultosEm.
-function applyWizardAction(memory, acao, { passosFeitos = [], now = Date.now() } = {}) {
+// As ações que gravam settings.install devolvem saveSchemaMeta: true (a cópia em
+// schemaMeta.instalacao vai na mesma gravação).
+function applyWizardAction(memory, acao, { passosFeitos = [], now = Date.now(), email = null } = {}) {
     if (!isPlainObject(memory.config)) memory.config = {};
     if (!isPlainObject(memory.config.settings)) memory.config.settings = {};
     const settings = memory.config.settings;
@@ -248,7 +266,19 @@ function applyWizardAction(memory, acao, { passosFeitos = [], now = Date.now() }
         const pulado = acao === 'pular';
         const passos = WIZARD_STEPS.filter(step => passosFeitos.includes(step));
         settings.setup = { ...current, assistenteConcluidoEm: now, assistentePulado: pulado };
-        return { changed: true, action: 'setup_completed', details: { passosFeitos: passos, pulado } };
+        const licenciadoPara = state.origem === 'instalacao-nova' ? license.setLicensedToIfMissing(memory, institutionName(memory)) : null;
+        return {
+            changed: true,
+            action: 'setup_completed',
+            details: { passosFeitos: passos, pulado, ...(licenciadoPara ? { licenciadoPara } : {}) },
+            saveSchemaMeta: !!licenciadoPara,
+        };
+    }
+    if (acao === 'aceitar-licenca') {
+        if (!license.licenseAcceptanceRequired(memory)) return { changed: false, action: null };
+        const accepted = license.recordLicenseAcceptance(memory, { email, now });
+        if (!accepted.changed) return { changed: false, action: null };
+        return { changed: true, action: 'eula_accepted', details: { versao: accepted.versao, origem: 'assistente' }, saveSchemaMeta: true };
     }
     if (acao === 'ocultar-primeiros-passos') {
         if (state.primeirosPassosOcultosEm) return { changed: false, action: null };
@@ -281,6 +311,7 @@ module.exports = {
     exampleCourseAvailable,
     exampleCourseFile,
     exampleCourseIds,
+    institutionName,
     institutionNamed,
     setupChecklist,
 };

@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
-import { SobreCard, schemaText, shortInstallId, updateText } from './SobreCard'
+import { SobreCard, licenseText, schemaText, shortInstallId, updateText } from './SobreCard'
 import { APP_VERSION } from '../../../lib/appVersion'
 
 const mocks = vi.hoisted(() => ({ result: { data: null, error: null, loading: false }, paths: [] }))
@@ -60,6 +60,26 @@ describe('[UC-VERSAO-003] Sobre o IClass na tela Sistema', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Novidades do IClass' }, { timeout: 5000 })
     await waitFor(() => expect(dialog).toHaveTextContent('Não publicado'))
     expect(dialog).toHaveTextContent('Sobre o IClass')
+  })
+
+  it('[UC-LICENCA-002] licença de uso: aceita (com quem e a versão), não pedida no banco em uso, e o link para /licencas', () => {
+    const aceitaEm = new Date(2026, 10, 30, 10, 0).getTime()
+    mocks.result = {
+      data: { ...ABOUT, instalacao: { ...ABOUT.instalacao, licenciadoPara: 'Escola Técnica Centro', licencaAceita: true, licencaPedida: true, licenca: { versao: '1', aceitaEm, aceitaPor: 'maria@escola.com.br' }, licencaVersaoAtual: '1' } },
+      error: null,
+      loading: false,
+    }
+    renderCard()
+    expect(screen.getByText('Licenciado para').nextSibling).toHaveTextContent('Escola Técnica Centro')
+    expect(screen.getByText('Licença de uso').nextSibling).toHaveTextContent('Aceita em 30/11/2026 por maria@escola.com.br (versão 1).')
+    expect(screen.getByRole('link', { name: 'Licenças' })).toHaveAttribute('href', '/licencas')
+    cleanup()
+    mocks.result = { data: { ...ABOUT, instalacao: { ...ABOUT.instalacao, licencaPedida: false, licenca: null } }, error: null, loading: false }
+    renderCard()
+    expect(screen.getByText('Licença de uso').nextSibling).toHaveTextContent('Não pedida: este IClass já estava em uso antes da licença de uso.')
+    // Sem a conta (quem não é administrador) e com o texto já em outra versão.
+    expect(licenseText({ licenca: { versao: '1', aceitaEm }, licencaVersaoAtual: '2' })).toBe('Aceita em 30/11/2026 (versão 1; a versão atual do texto é a 2).')
+    expect(licenseText({ licencaPedida: true, licenca: null })).toMatch(/^Ainda não aceita/)
   })
 
   it('erro do servidor aparece em português', () => {

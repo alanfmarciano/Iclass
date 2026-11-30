@@ -46,7 +46,8 @@ const asAdmin = req => req.set('x-admin-session', adminToken);
 const asProf = req => req.set('x-admin-session', profToken);
 
 // Instalação nova logo depois do primeiro acesso: só o administrador de verdade, a escola
-// padrão, nada configurado.
+// padrão, nada configurado, e a licença de uso aceita no primeiro acesso (A21b; sem ela, o
+// assistente pede o aceite antes de concluir: licenca.test.js).
 function seedFreshInstall({ origem = 'instalacao-nova', setup = {} } = {}) {
     db.memory.admins = [
         { name: 'Maria Diretora', email: ADMIN, role: 'admin', password: db.hashPassword('Sala-de-aula-2026') },
@@ -65,7 +66,13 @@ function seedFreshInstall({ origem = 'instalacao-nova', setup = {} } = {}) {
     db.memory.evaluations = {};
     db.memory.questionBank = [];
     db.memory.auditLogs = [];
-    db.memory.config = { releasedItems: {}, settings: { setup: { origem, administradorEm: 1000, ...setup } } };
+    db.memory.config = {
+        releasedItems: {},
+        settings: {
+            setup: { origem, administradorEm: 1000, ...setup },
+            install: { id: '11111111-2222-4333-8444-555555555555', criadaEm: 900, licenca: { versao: '1', aceitaEm: 1000, aceitaPor: ADMIN } },
+        },
+    };
 }
 
 test.before(async () => {

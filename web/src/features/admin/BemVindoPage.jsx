@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, BookOpen, Building2, Check, HardDrive, ImagePlus, QrCode, ScrollText, Sparkles, UserPlus, Users } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Building2, Check, HardDrive, ImagePlus, QrCode, Scale, ScrollText, Sparkles, UserPlus, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApi } from '../../hooks/useApi'
 import { useAuth } from '../../context/AuthProvider'
@@ -27,7 +27,11 @@ import { CHECKLIST_PATH } from './dashboard/PrimeirosPassosCard'
 // Concluir terminam o assistente); "Pular o assistente" em todos. Só o fim (Concluir) e o
 // pulo do assistente gravam POST /api/admin/setup/wizard, com os passos em que algo foi
 // feito (passosFeitos): instituição e curso gravados, um atalho de pessoas ou da sala
-// aberto. O passo e o que já foi criado ficam no
+// aberto. Licença de uso (A21b / P6-S10): o administrador que entrou pela senha temporária
+// (sem o /primeiro-acesso, onde ela é aceita) vê antes dos passos o aceite da licença
+// (checklist.licencaPendente); o servidor não conclui nem pula o assistente sem ele. O nome
+// da instituição do passo 1 vira o "Licenciado para" quando o assistente termina (no
+// servidor). O passo e o que já foi criado ficam no
 // sessionStorage desta aba: os atalhos levam a outras telas, e a volta continua de onde
 // parou, sem criar o curso duas vezes.
 
@@ -277,6 +281,10 @@ export default function BemVindoPage() {
   const last = step === WIZARD_STEPS.length - 1
   const exampleAvailable = checklist.data?.cursoExemplo?.disponivel === true
 
+  if (checklist.data?.licencaPendente) {
+    return <LicenseGate onAccepted={() => checklist.refetch()} />
+  }
+
   function onContinue() {
     if (step === 0) return saveInstitution()
     if (step === 1) return saveCourse()
@@ -402,6 +410,61 @@ export default function BemVindoPage() {
               <Button variant="secondary" onClick={onSkipStep} disabled={busy} className="w-full sm:w-auto">Pular este passo</Button>
               <Button icon={last ? Check : ArrowRight} loading={busy} onClick={onContinue} className="w-full sm:w-auto">{last ? 'Concluir' : 'Continuar'}</Button>
             </div>
+          </footer>
+        </article>
+      </div>
+    </main>
+  )
+}
+
+// Aceite da licença de uso antes do assistente (A21b): a caixa, o link para o texto (noutra
+// aba) e "Aceitar e continuar" (POST /api/admin/setup/wizard { acao: 'aceitar-licenca' }).
+export function LicenseGate({ onAccepted }) {
+  const [aceite, setAceite] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const headingRef = useRef(null)
+  useEffect(() => { headingRef.current?.focus() }, [])
+
+  async function accept() {
+    if (!aceite) { setError('Para continuar, leia e aceite a licença de uso do IClass.'); return }
+    setBusy(true)
+    setError('')
+    try {
+      await api.post('/api/admin/setup/wizard', { acao: 'aceitar-licenca', aceitarLicenca: true })
+      onAccepted?.()
+    } catch (err) {
+      setError(err?.message || 'Não foi possível gravar agora. Tente de novo.')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-bg text-text">
+      <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:py-10">
+        <article className="rounded-xl border border-border bg-surface p-5 sm:p-8 shadow-sm space-y-6" data-testid="bem-vindo-licenca">
+          <header className="space-y-2">
+            <p className="flex items-center gap-2 text-sm font-medium text-primary"><Sparkles aria-hidden="true" size={16} /> Bem-vindo ao IClass</p>
+            <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none flex items-center gap-2">
+              <Scale aria-hidden="true" size={22} className="text-primary" /> Licença de uso do IClass
+            </h1>
+          </header>
+          <p className="text-sm text-muted">Antes de configurar o IClass, leia e aceite a licença de uso. Ela diz o que a instituição pode fazer com o IClass e que os dados dos alunos são da instituição.</p>
+          <div className="space-y-1">
+            <label className="flex items-start gap-2.5 text-sm">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={aceite}
+                aria-invalid={error ? 'true' : undefined}
+                aria-describedby={error ? 'licenca-erro' : undefined}
+                onChange={(event) => { setAceite(event.target.checked); setError('') }} />
+              <span>Li e aceito a licença de uso do IClass</span>
+            </label>
+            <p className="pl-[26px] text-xs text-muted">
+              <Link to="/licencas" target="_blank" rel="noopener" className="font-semibold text-text underline underline-offset-2 hover:opacity-80">Ler a licença de uso</Link> (abre em outra aba).
+            </p>
+            {error && <p id="licenca-erro" role="alert" className="pl-[26px] text-sm text-danger">{error}</p>}
+          </div>
+          <footer className="flex justify-end border-t border-border pt-4">
+            <Button icon={ArrowRight} loading={busy} onClick={accept} className="w-full sm:w-auto">Aceitar e continuar</Button>
           </footer>
         </article>
       </div>

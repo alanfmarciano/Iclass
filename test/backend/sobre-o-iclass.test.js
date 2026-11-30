@@ -166,6 +166,10 @@ test('[UC-VERSAO-003] GET /api/admin/system/about: versão do package.json, buil
         criadaEm: db.memory.config.settings.install.criadaEm,
         licenciadoPara: null,
         licencaAceita: false,
+        // A21b: o banco de teste tem curso (setup 'migrada'), então a licença não é pedida.
+        licencaPedida: false,
+        licenca: null,
+        licencaVersaoAtual: '1',
     });
     // Pastas só para o administrador pleno.
     assert.equal(body.pastas.dados, path.resolve(tempRoot));
@@ -188,7 +192,7 @@ test('[UC-VERSAO-003] Sobre o IClass lê banco de antes (sem schemaMeta e sem a 
     const old = systemAbout(admin, { config: { settings: {} } });
     assert.deepEqual(old.esquema, { aplicadas: 0, ultima: null, pendentes: MIGRATIONS.length, desconhecidas: 0 });
     assert.equal(old.ultimaAtualizacao, null);
-    assert.deepEqual(old.instalacao, { id: null, criadaEm: null, licenciadoPara: null, licencaAceita: false });
+    assert.deepEqual(old.instalacao, { id: null, criadaEm: null, licenciadoPara: null, licencaAceita: false, licencaPedida: true, licenca: null, licencaVersaoAtual: '1' });
     const updated = systemAbout(admin, {
         config: { settings: { install: { id: 'abc', criadaEm: 10, licenciadoPara: '  Escola Técnica  ', licenca: { versao: '1', aceitaEm: 20, aceitaPor: ADMIN } } } },
         schemaMeta: {
@@ -199,7 +203,13 @@ test('[UC-VERSAO-003] Sobre o IClass lê banco de antes (sem schemaMeta e sem a 
     assert.deepEqual(updated.esquema.ultima, { id: '2099-01-futuro-teste', nome: null, em: 200 });
     assert.equal(updated.esquema.desconhecidas, 1);
     assert.deepEqual(updated.ultimaAtualizacao, { de: '3.0.0', para: '3.1.0', em: 300, backup: 'pre-atualizacao_dados_x.zip', semBackup: false, instalacaoNova: false, migracoes: 1 });
-    assert.deepEqual(updated.instalacao, { id: 'abc', criadaEm: 10, licenciadoPara: 'Escola Técnica', licencaAceita: true });
+    assert.deepEqual(updated.instalacao, {
+        id: 'abc', criadaEm: 10, licenciadoPara: 'Escola Técnica', licencaAceita: true,
+        licencaPedida: true, licenca: { versao: '1', aceitaEm: 20, aceitaPor: ADMIN }, licencaVersaoAtual: '1',
+    });
+    // Quem não é administrador pleno não recebe a conta que aceitou.
+    const other = systemAbout({ email: 'prof@escola.com', role: 'professor' }, { config: { settings: { install: { licenca: { versao: '1', aceitaEm: 20, aceitaPor: ADMIN } } } } });
+    assert.deepEqual(other.instalacao.licenca, { versao: '1', aceitaEm: 20 });
 });
 
 test('[UC-VERSAO-004] a versão do package.json e o CHANGELOG.md entram no hash do build', () => {

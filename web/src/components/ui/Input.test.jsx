@@ -24,3 +24,17 @@ describe('Input · maxLength e contagem', () => {
     expect(screen.queryByText(/de 500 caracteres/)).toBeNull()
   })
 })
+
+// A dica do campo (helper) precisa de contraste AA sobre o cartão claro (fase 3, A21b: o axe
+// achou a dica da senha do /primeiro-acesso em text-subtle, abaixo de 4,5:1).
+describe('Input · dica do campo', () => {
+  afterEach(() => cleanup())
+
+  it('[UC-LICENCA-002] a dica sai em text-muted, ligada ao campo', () => {
+    render(<Input label="Senha" value="" helper="Use 10 caracteres ou mais." onChange={() => {}} />)
+    const helper = screen.getByText('Use 10 caracteres ou mais.')
+    expect(helper).toHaveClass('text-muted')
+    expect(helper).not.toHaveClass('text-subtle')
+    expect(screen.getByLabelText('Senha').getAttribute('aria-describedby')).toContain(helper.id)
+  })
+})

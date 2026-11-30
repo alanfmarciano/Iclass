@@ -70,6 +70,8 @@ const AjudaAlunoPage = lazyPage(() => import('./features/help/AjudaAlunoPage'))
 // Pública (sem login), só funciona no computador do IClass: o primeiro acesso de uma
 // instalação nova cria o administrador (fase 3, A20 / P6-S6, OPS-09).
 const PrimeiroAcessoPage = lazyPage(() => import('./features/PrimeiroAcessoPage'))
+// Licença de uso e avisos de terceiros (A21b): pública, com ou sem login.
+const LicencasPage = lazyPage(() => import('./features/LicencasPage'))
 // Assistente de primeiro uso (fase 3, A21 / P6-S7, UXI-04): tela cheia, fora do menu, só
 // do administrador pleno; o painel leva para cá enquanto ele não foi concluído nem pulado.
 const BemVindoPage = lazyPage(() => import('./features/admin/BemVindoPage'))
@@ -211,6 +213,8 @@ export default function App() {
       {/* Ajuda do aluno: aberta a qualquer um, com ou sem login (link "Problemas para entrar?"). */}
       <Route path="/ajuda/aluno" element={<AjudaAlunoPage />} />
       <Route path="/primeiro-acesso" element={<PrimeiroAcessoPage />} />
+      {/* Licenças do IClass (A21b): abertas a qualquer um, com ou sem login. */}
+      <Route path="/licencas" element={<LicencasPage />} />
 
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

@@ -63,6 +63,12 @@ test('[UC-PRIMEIROUSO-005] instalação nova: primeiro acesso, assistente e Prim
     await page.getByLabel(/Seu e-mail/).fill('maria@escola.com.br');
     await page.getByLabel('Senha', { exact: true }).fill('girassol-azul-2026');
     await page.getByLabel('Confirmar a senha').fill('girassol-azul-2026');
+    // Licença de uso (A21b): sem a caixa marcada, a conta não é criada.
+    await page.getByRole('button', { name: 'Criar minha conta' }).click();
+    await expect(page.getByRole('alert')).toHaveText('Para continuar, leia e aceite a licença de uso do IClass.');
+    await expect(page).toHaveURL(/\/primeiro-acesso$/);
+    await expectAccessible(page, 'primeiro acesso com o aviso da licença');
+    await page.getByRole('checkbox', { name: 'Li e aceito a licença de uso do IClass' }).check();
     await page.getByRole('button', { name: 'Criar minha conta' }).click();
 
     // Passo 1: instituição.
@@ -124,4 +130,33 @@ test('[UC-PRIMEIROUSO-005] instalação nova: primeiro acesso, assistente e Prim
     await page.reload();
     await expect(page.getByTestId('primeiros-passos')).toBeVisible();
     await expect(page).not.toHaveURL(/bem-vindo/);
+});
+
+// [UC-LICENCA-001] A página pública das licenças (fase 3, A21b / P6-S10: OPS-21, CRIT-12):
+// sem login, a licença do IClass e os avisos de terceiros, sem rolar para o lado no celular,
+// e o link do Sobre o IClass (tela Sistema) leva até ela.
+test('[UC-LICENCA-001] /licencas no celular e no computador, sem login, e o Sobre o IClass com a licença aceita', async ({ page }) => {
+    test.setTimeout(60000);
+    for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`${server.base}/licencas`);
+        await expect(page.getByRole('heading', { name: /Licenças do IClass/ })).toBeVisible();
+        const text = page.getByTestId('licencas-texto');
+        await expect(text).toContainText('LICENÇA DE USO DO IClass');
+        await expect(text).toContainText('Versão desta licença: 1');
+        await expect(text).toContainText('AVISOS DE TERCEIROS DO ICLASS');
+        await noHorizontalScroll(page);
+        await expectAccessible(page, `/licencas (${width} px)`);
+    }
+    // O administrador criado no primeiro teste: Sistema > Sobre o IClass mostra a licença.
+    await page.goto(`${server.base}/login?mode=admin`);
+    await page.getByLabel('E-mail', { exact: true }).fill('maria@escola.com.br');
+    await page.getByLabel('Senha', { exact: true }).fill('girassol-azul-2026');
+    await page.getByRole('button', { name: 'Entrar como instrutor' }).click();
+    await expect(page).not.toHaveURL(/login/);
+    await page.goto(`${server.base}/sistema`);
+    await expect(page.getByText('Licenciado para').locator('xpath=following-sibling::*[1]')).toHaveText('Escola Técnica Centro');
+    await expect(page.getByText('Licença de uso', { exact: true }).locator('xpath=following-sibling::*[1]')).toContainText('Aceita em');
+    await page.getByRole('link', { name: 'Licenças' }).click();
+    await expect(page).toHaveURL(/\/licencas$/);
 });

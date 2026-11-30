@@ -21,14 +21,16 @@ const {
     sendRouteError,
 } = require('../middlewares.js');
 const settingsUtil = require('../utils/settings.js');
-const { body, list, oneOf, shape, int, str } = require('../utils/inputSchema.js');
+const { body, bool, list, oneOf, shape, int, str } = require('../utils/inputSchema.js');
 const setupChecklist = require('../utils/setupChecklist.js');
 const setupState = require('../utils/setupState.js');
+const license = require('../utils/license.js');
 
 // Assistente de primeiro uso (A21): a ação e os passos que a pessoa fez (no máximo 4).
 const WIZARD_SCHEMA = body({
-    acao: oneOf(['concluir', 'pular', 'ocultar-primeiros-passos', 'mostrar-primeiros-passos'], { label: 'ação' }),
+    acao: oneOf(['concluir', 'pular', 'aceitar-licenca', 'ocultar-primeiros-passos', 'mostrar-primeiros-passos'], { label: 'ação' }),
     passosFeitos: list(oneOf(setupChecklist.WIZARD_STEPS, { label: 'passo' }), { max: setupChecklist.WIZARD_STEPS.length, label: 'passos feitos' }),
+    aceitarLicenca: bool({ nullable: true, label: 'aceite da licença' }),
 });
 const EXAMPLE_COURSE_SCHEMA = body({ schoolId: str({ max: 100, nullable: true, label: 'escola' }) });
 const { isFullAdmin } = require('../utils/adminRoles.js');
@@ -239,6 +241,22 @@ function lastUpdate(value) {
     };
 }
 
+// A licença de uso no "Sobre o IClass" (A21b / P6-S10): licencaPedida (false no banco que
+// já estava em uso, que não passa pelo aceite), o aceite gravado ({ versao, aceitaEm } e,
+// só para o administrador pleno, aceitaPor) e a versão do LICENSE.txt desta pasta.
+function licenseSummary(memory, account) {
+    const accepted = license.acceptedLicense(memory);
+    const current = license.licenseInfo();
+    const setup = setupState.setupSettings(memory);
+    return {
+        licencaPedida: setup.origem !== 'migrada',
+        licenca: accepted
+            ? { versao: accepted.versao, aceitaEm: accepted.aceitaEm, ...(isFullAdmin(account) ? { aceitaPor: accepted.aceitaPor } : {}) }
+            : null,
+        licencaVersaoAtual: current.versao,
+    };
+}
+
 // GET /api/admin/system/about: o cartão "Sobre o IClass" da tela Sistema. Tudo o que o
 // suporte pergunta primeiro, num lugar só. As pastas do computador só para o administrador
 // pleno (contrato C2 do P4); o resto, para toda conta com page.system.
@@ -252,7 +270,7 @@ function systemAbout(account, memory = db.memory) {
         plataforma: `${os.type()} ${os.release()} (${process.arch})`,
         esquema: schemaSummary(memory && memory.schemaMeta),
         ultimaAtualizacao: lastUpdate(memory && memory.schemaMeta),
-        instalacao: install,
+        instalacao: { ...install, ...licenseSummary(memory, account) },
     };
     if (isFullAdmin(account)) {
         about.pastas = {
@@ -427,10 +445,23 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             if (!WIZARD_SCHEMA.check(req, res)) return;
             const acao = req.body.acao;
             if (!acao) return res.status(400).json({ success: false, error: 'Informe a ação.', field: 'acao' });
-            const result = setupChecklist.applyWizardAction(db.memory, acao, { passosFeitos: Array.isArray(req.body.passosFeitos) ? req.body.passosFeitos : [] });
+            // Licença de uso (A21b / P6-S10): a instalação nova que ainda não a aceitou (o
+            // administrador entrou pela senha temporária, sem o /primeiro-acesso) aceita aqui,
+            // antes de concluir ou pular o assistente.
+            const licensePending = setupState.setupSettings(db.memory).origem === 'instalacao-nova' && license.licenseAcceptanceRequired(db.memory);
+            if (acao === 'aceitar-licenca' && req.body.aceitarLicenca !== true) {
+                return res.status(400).json({ success: false, error: 'Para continuar, leia e aceite a licença de uso do IClass.', field: 'aceitarLicenca', code: 'license_not_accepted' });
+            }
+            if ((acao === 'concluir' || acao === 'pular') && licensePending && !setupState.setupSettings(db.memory).assistenteConcluidoEm) {
+                return res.status(409).json({ success: false, error: 'Antes de terminar a configuração, leia e aceite a licença de uso do IClass.', code: 'license_pending' });
+            }
+            const result = setupChecklist.applyWizardAction(db.memory, acao, {
+                passosFeitos: Array.isArray(req.body.passosFeitos) ? req.body.passosFeitos : [],
+                email: matchedAdmin.email,
+            });
             if (result.changed) {
                 recordAudit(db.memory, { req, actor: matchedAdmin, action: result.action, category: 'system', details: result.details });
-                await db.save({ only: ['config', 'auditLogs'] });
+                await db.save({ only: result.saveSchemaMeta ? ['config', 'schemaMeta', 'auditLogs'] : ['config', 'auditLogs'] });
             }
             res.json({ success: true, alterado: result.changed, setup: setupState.setupSettings(db.memory) });
         });

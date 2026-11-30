@@ -47,6 +47,7 @@
 // anterior não conhece os dias não letivos e cria presença do login num feriado, e o
 // backup de antes deles volta a presença sem a marca enquanto os dias ficam (missing
 // 'keep'). Só marca o que um dia cadastrado cobre (sem dia cadastrado, não muda nada).
+const { isDeepStrictEqual } = require('util');
 const academicCalendar = require('../utils/academicCalendar.js');
 const setupState = require('../utils/setupState.js');
 const studentIdentity = require('../utils/studentIdentity.js');
@@ -161,10 +162,13 @@ const MIGRATIONS = Object.freeze([
 // conferência fica aqui. A cópia em schemaMeta.instalacao ({ id, criadaEm }) é a
 // referência: a tabela schema_meta não existe para a 281029f, que nunca a lê nem grava, e
 // a restauração mantém a desta instalação (schemaMeta tem restore 'keep'). Regra:
-// - com a cópia: settings.install.id e criadaEm voltam a ser os dela (o resto da seção,
-//   como a licença do A21b, fica como está);
+// - com a cópia: settings.install.id e criadaEm voltam a ser os dela;
 // - sem a cópia (primeiro boot depois da migração): vale o que está em settings.install, e
 //   o que faltar ganha um código novo e a data de agora, como na migração;
+// - a licença (A21b / P6-S10: licenciadoPara e licenca, utils/license.js) segue a mesma
+//   regra, campo a campo: quando a cópia tem a chave (null = ainda não há), ela vale; a
+//   cópia de antes do A21b (só id e criadaEm) adota o que está na seção. Quem grava esses
+//   campos (primeiro acesso e assistente) atualiza a seção e a cópia juntas;
 // - no fim, a cópia fica igual a settings.install. Idempotente: grava só se mudou.
 function isPlainObjectValue(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -200,8 +204,24 @@ function ensureInstallIdentity(memory, ctx) {
             changed = true;
         }
     }
-    if (!copy || copy.id !== install.id || copy.criadaEm !== install.criadaEm || Object.keys(copy).length !== 2) {
-        meta.instalacao = { id: install.id, criadaEm: install.criadaEm };
+    const licenseFields = require('../utils/license.js').INSTALL_LICENSE_FIELDS;
+    const rawCopy = isPlainObjectValue(meta.instalacao) ? meta.instalacao : null;
+    licenseFields.forEach(key => {
+        if (!copy || !rawCopy || !Object.prototype.hasOwnProperty.call(rawCopy, key)) return;
+        const wanted = rawCopy[key];
+        if (wanted === null || wanted === undefined) {
+            if (Object.prototype.hasOwnProperty.call(install, key)) { delete install[key]; changed = true; }
+        } else if (!isDeepStrictEqual(install[key], wanted)) {
+            install[key] = structuredClone(wanted);
+            changed = true;
+        }
+    });
+    const nextCopy = { id: install.id, criadaEm: install.criadaEm };
+    licenseFields.forEach(key => {
+        nextCopy[key] = install[key] === undefined || install[key] === null ? null : structuredClone(install[key]);
+    });
+    if (!isDeepStrictEqual(rawCopy, nextCopy) || Object.keys(rawCopy || {}).length !== Object.keys(nextCopy).length) {
+        meta.instalacao = nextCopy;
         changed = true;
     }
     return changed;

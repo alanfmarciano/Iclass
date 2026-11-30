@@ -44,11 +44,13 @@ beforeEach(() => {
 
 afterEach(() => cleanup())
 
-async function fillForm(user, { nome = 'Maria Diretora', email = 'maria@escola.com.br', senha = 'girassol-azul-2026', confirmacao = senha } = {}) {
+async function fillForm(user, { nome = 'Maria Diretora', email = 'maria@escola.com.br', senha = 'girassol-azul-2026', confirmacao = senha, aceite = true } = {}) {
   await user.type(screen.getByLabelText('Seu nome'), nome)
   await user.type(screen.getByLabelText(/Seu e-mail/), email)
   await user.type(screen.getByLabelText('Senha'), senha)
   await user.type(screen.getByLabelText('Confirmar a senha'), confirmacao)
+  const box = screen.getByRole('checkbox', { name: 'Li e aceito a licença de uso do IClass' })
+  if (aceite && !box.checked) await user.click(box)
 }
 
 describe('[UC-PRIMEIROUSO-002] página do primeiro acesso', () => {
@@ -60,7 +62,7 @@ describe('[UC-PRIMEIROUSO-002] página do primeiro acesso', () => {
     expect(screen.getByRole('heading', { name: /Vamos configurar o IClass/ })).toBeInTheDocument()
     await fillForm(user, { nome: '  Maria   Diretora ', email: ' maria@escola.com.br ' })
     await user.click(screen.getByRole('button', { name: 'Criar minha conta' }))
-    await waitFor(() => expect(mocks.loginFirstAdmin).toHaveBeenCalledWith({ nome: 'Maria Diretora', email: 'maria@escola.com.br', senha: 'girassol-azul-2026' }))
+    await waitFor(() => expect(mocks.loginFirstAdmin).toHaveBeenCalledWith({ nome: 'Maria Diretora', email: 'maria@escola.com.br', senha: 'girassol-azul-2026', aceitarLicenca: true }))
     expect(await screen.findByText('Painel aberto')).toBeInTheDocument()
   })
 
@@ -92,6 +94,39 @@ describe('[UC-PRIMEIROUSO-002] página do primeiro acesso', () => {
     await user.click(screen.getByRole('button', { name: 'Criar minha conta' }))
     expect(screen.getByText('As senhas não coincidem.')).toBeInTheDocument()
     expect(mocks.loginFirstAdmin).not.toHaveBeenCalled()
+  })
+
+  it('[UC-LICENCA-002] a licença de uso: sem marcar a caixa não envia; o link abre /licencas em outra aba', async () => {
+    mocks.loginFirstAdmin.mockResolvedValue({ email: 'maria@escola.com.br', redirect: '/bem-vindo' })
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByTestId('first-admin-form')
+    const link = screen.getByRole('link', { name: 'Ler a licença de uso' })
+    expect(link).toHaveAttribute('href', '/licencas')
+    expect(link).toHaveAttribute('target', '_blank')
+    await fillForm(user, { aceite: false })
+    const box = screen.getByRole('checkbox', { name: 'Li e aceito a licença de uso do IClass' })
+    expect(box).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Criar minha conta' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Para continuar, leia e aceite a licença de uso do IClass.')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    expect(mocks.loginFirstAdmin).not.toHaveBeenCalled()
+    // Marcar tira o erro e o envio leva o aceite.
+    await user.click(box)
+    expect(screen.queryByText('Para continuar, leia e aceite a licença de uso do IClass.')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Criar minha conta' }))
+    await waitFor(() => expect(mocks.loginFirstAdmin).toHaveBeenCalledWith(expect.objectContaining({ aceitarLicenca: true })))
+  })
+
+  it('[UC-LICENCA-002] a recusa do servidor sem o aceite aparece junto da caixa', async () => {
+    mocks.loginFirstAdmin.mockRejectedValue(Object.assign(new Error('Para continuar, leia e aceite a licença de uso do IClass.'), { status: 400, data: { field: 'aceitarLicenca' } }))
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByTestId('first-admin-form')
+    await fillForm(user)
+    await user.click(screen.getByRole('button', { name: 'Criar minha conta' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Para continuar, leia e aceite a licença de uso do IClass.')
+    expect(screen.getByRole('checkbox', { name: 'Li e aceito a licença de uso do IClass' })).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('a recusa do servidor num campo aparece nele (senha comum)', async () => {

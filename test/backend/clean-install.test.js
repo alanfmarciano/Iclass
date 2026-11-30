@@ -139,7 +139,7 @@ test('[UC-PRIMEIROUSO-002] primeiro acesso no servidor de verdade (TEST_MODE=0):
     const created = await proc.call(server.base, '/api/setup/first-admin', {
         method: 'POST',
         headers: { Origin: server.base },
-        body: { nome: 'Maria Diretora', email: 'Maria@Escola.com.br', senha: 'girassol-azul-2026' },
+        body: { nome: 'Maria Diretora', email: 'Maria@Escola.com.br', senha: 'girassol-azul-2026', aceitarLicenca: true },
     });
     assert.equal(created.status, 200, created.text);
     assert.equal(created.body.email, 'maria@escola.com.br');
@@ -156,7 +156,7 @@ test('[UC-PRIMEIROUSO-002] primeiro acesso no servidor de verdade (TEST_MODE=0):
     const after = await proc.call(server.base, '/api/setup/state');
     assert.deepEqual(after.body, { primeiroAcesso: false, esteComputador: true });
     const again = await proc.call(server.base, '/api/setup/first-admin', {
-        method: 'POST', headers: { Origin: server.base }, body: { nome: 'Outra Pessoa', email: 'outra@escola.com.br', senha: 'girassol-azul-2026' },
+        method: 'POST', headers: { Origin: server.base }, body: { nome: 'Outra Pessoa', email: 'outra@escola.com.br', senha: 'girassol-azul-2026', aceitarLicenca: true },
     });
     assert.equal(again.status, 409);
     const login = await proc.call(server.base, '/api/session/admin-login', { method: 'POST', body: { email: 'maria@escola.com.br', password: 'girassol-azul-2026' } });

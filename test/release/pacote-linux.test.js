@@ -115,6 +115,16 @@ test('[UC-RELEASE-003] o pacote descompactado sobe pelo supervisor com o própri
     assert.equal(brotli.headers.get('content-encoding'), 'br');
     await brotli.arrayBuffer();
 
+    // Licenças (A21b / P6-S10: OPS-21, CRIT-12): o pacote serve a licença e os avisos de
+    // terceiros do THIRD_PARTY_NOTICES.txt que ele leva (sem scripts/ para gerar).
+    const licencas = await fetch(`${supervisor.base}/iclass-licencas.txt`);
+    assert.equal(licencas.status, 200);
+    assert.match(licencas.headers.get('content-type'), /^text\/plain/);
+    const licencasTexto = await licencas.text();
+    assert.match(licencasTexto, /LICENÇA DE USO DO IClass/);
+    assert.ok(licencasTexto.includes(fs.readFileSync(path.join(programDir, 'THIRD_PARTY_NOTICES.txt'), 'utf8').replace(/\r\n?/g, '\n').trim().split('\n')[0]), 'os avisos do pacote');
+    assert.doesNotMatch(licencasTexto, /npm run licencas/);
+
     // O banco funciona (sqlite3 do pacote): o administrador inicial entra com a senha
     // temporária, gravada na pasta de dados do iclass-pastas.json.
     const bootstrap = fs.readFileSync(path.join(dataDir, 'bootstrap-admin.txt'), 'utf8');

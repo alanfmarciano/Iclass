@@ -12,10 +12,13 @@ import { checkNewPassword, passwordHint, passwordMinLength } from '../lib/passwo
 // quem instalou cria o administrador de verdade aqui, no próprio computador do IClass,
 // sem procurar a senha temporária no bootstrap-admin.txt. Fora do AppShell e sem login.
 // O servidor decide (GET /api/setup/state): de outro aparelho a página só explica onde
-// abrir; com o IClass já configurado, leva para a tela de entrada. O aceite da licença
-// entra aqui no A21b; o assistente /bem-vindo, no A21.
+// abrir; com o IClass já configurado, leva para a tela de entrada. Quem cria a conta aceita
+// a licença de uso do IClass (A21b / P6-S10: a caixa é obrigatória e o texto abre em
+// /licencas, noutra aba, sem perder o que foi digitado); depois vem o assistente
+// /bem-vindo (A21).
 
 const NAME_MAX = 80
+export const LICENSE_REQUIRED = 'Para continuar, leia e aceite a licença de uso do IClass.'
 
 // Medidor simples da política do instrutor (o servidor confere o resto, como as senhas
 // comuns): quantos caracteres faltam.
@@ -36,6 +39,7 @@ export default function PrimeiroAcessoPage() {
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
   const [confirmacao, setConfirmacao] = useState('')
+  const [aceite, setAceite] = useState(false)
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
 
@@ -59,18 +63,19 @@ export default function PrimeiroAcessoPage() {
     const passwordProblem = checkNewPassword(senha, undefined, 'instructor')
     if (passwordProblem) next.senha = passwordProblem
     else if (senha !== confirmacao) next.confirmacao = 'As senhas não coincidem.'
+    if (!aceite) next.aceitarLicenca = LICENSE_REQUIRED
     setErrors(next)
     if (Object.keys(next).length) return
     setBusy(true)
     try {
-      const who = await loginFirstAdmin({ nome: name, email: email.trim(), senha })
+      const who = await loginFirstAdmin({ nome: name, email: email.trim(), senha, aceitarLicenca: true })
       nav(typeof who?.redirect === 'string' && who.redirect.startsWith('/') ? who.redirect : '/', { replace: true })
     } catch (error) {
       const data = error?.data || {}
       if (error?.status === 409 || error?.status === 403) {
         setErrors({ geral: error.message })
         setAttempt((value) => value + 1)
-      } else if (['nome', 'email', 'senha'].includes(data.field)) {
+      } else if (['nome', 'email', 'senha', 'aceitarLicenca'].includes(data.field)) {
         setErrors({ [data.field]: error.message })
       } else {
         setErrors({ geral: error?.message || 'Não foi possível criar a conta. Tente de novo.' })
@@ -137,6 +142,22 @@ export default function PrimeiroAcessoPage() {
                 onChange={edit('senha', setSenha)} error={errors.senha} helper={passwordMeterText(senha)} />
               <Input label="Confirmar a senha" type="password" autoComplete="new-password" value={confirmacao}
                 onChange={edit('confirmacao', setConfirmacao)} error={errors.confirmacao} />
+              <div className="space-y-1">
+                <label className="flex items-start gap-2.5 text-sm">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={aceite}
+                    aria-invalid={errors.aceitarLicenca ? 'true' : undefined}
+                    aria-describedby={errors.aceitarLicenca ? 'aceite-licenca-erro' : undefined}
+                    onChange={(event) => {
+                      setAceite(event.target.checked)
+                      setErrors((current) => (current.aceitarLicenca || current.geral ? { ...current, aceitarLicenca: undefined, geral: undefined } : current))
+                    }} />
+                  <span>Li e aceito a licença de uso do IClass</span>
+                </label>
+                <p className="pl-[26px] text-xs text-muted">
+                  <Link to="/licencas" target="_blank" rel="noopener" className="font-semibold text-text underline underline-offset-2 hover:opacity-80">Ler a licença de uso</Link> (abre em outra aba).
+                </p>
+                {errors.aceitarLicenca && <p id="aceite-licenca-erro" role="alert" className="pl-[26px] text-sm text-danger">{errors.aceitarLicenca}</p>}
+              </div>
               {errors.geral && <p role="alert" className="text-sm text-danger">{errors.geral}</p>}
               <Button type="submit" className="w-full" loading={busy}>Criar minha conta</Button>
               <p className="text-xs text-muted">Esta página só funciona neste computador. Depois, a conta entra de qualquer aparelho da escola liberado em Sistema → Rede.</p>

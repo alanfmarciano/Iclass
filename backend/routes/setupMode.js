@@ -14,7 +14,8 @@ const { adminSessionPayload } = require('./adminAccounts.js');
 const { passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const { recordLoginLog } = require('../utils/security.js');
 const { isValidEmail } = require('../utils/students.js');
-const { body, str } = require('../utils/inputSchema.js');
+const { body, bool, str } = require('../utils/inputSchema.js');
+const license = require('../utils/license.js');
 
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
 
@@ -37,7 +38,10 @@ const FIRST_ADMIN_SCHEMA = body({
     nome: str({ max: FIRST_ADMIN_NAME_MAX, nullable: true, label: 'seu nome' }),
     email: str({ max: 254, nullable: true, label: 'seu e-mail' }),
     senha: str({ max: 200, trim: false, nullable: true, label: 'senha' }),
+    // Aceite da licença de uso (A21b / P6-S10, OPS-21): obrigatório na instalação nova.
+    aceitarLicenca: bool({ nullable: true, label: 'aceite da licença' }),
 });
+const LICENSE_REQUIRED_MESSAGE = 'Para continuar, leia e aceite a licença de uso do IClass.';
 const OTHER_DEVICE_MESSAGE = 'O primeiro acesso só funciona no computador onde o IClass foi instalado. Abra o IClass nele, pelo endereço http://localhost.';
 const ALREADY_CONFIGURED_MESSAGE = 'O IClass já está configurado. Entre com a sua conta.';
 const BOOTSTRAP_USED_MESSAGE = 'A conta admin@local já foi aberta com a senha temporária. Entre com ela na tela de entrada e escolha a senha nova.';
@@ -309,6 +313,8 @@ function createSetupModeRouter(options = {}) {
     // Estado do primeiro acesso, só em booleanos (nada do banco sai daqui):
     // primeiroAcesso: este computador pode criar o administrador agora;
     // esteComputador: o pedido veio do próprio computador do IClass.
+    // O primeiro acesso só existe na instalação nova, e nela o aceite da licença é
+    // obrigatório (A21b): a página mostra a caixa sempre que o formulário aparece.
     router.get('/api/setup/state', (req, res) => {
         const local = isSetupComputer(req) && isLocalHost(req);
         res.json({ primeiroAcesso: local && setupState.isFirstAccessPending(db.memory), esteComputador: local });
@@ -319,7 +325,9 @@ function createSetupModeRouter(options = {}) {
     // obrigatória sai, setup.administradorEm é marcado, o bootstrap-admin.txt é apagado e a
     // resposta traz a sessão do instrutor (igual ao admin-login). 403 de outro aparelho;
     // 409 quando o IClass já está configurado (ou a admin@local já foi aberta com a senha
-    // temporária); 400 com o campo para o resto.
+    // temporária); 400 com o campo para o resto. Na instalação nova o corpo leva também
+    // aceitarLicenca: true (A21b / P6-S10): settings.install.licenca e eula_accepted, na
+    // mesma gravação.
     router.post(FIRST_ADMIN_PATH, async (req, res) => {
         if (!isSetupComputer(req)) return res.status(403).json({ error: otherDeviceMessage(req), code: 'setup_other_device' });
         if (!isLocalOrigin(req)) return res.status(403).json({ error: 'Pedido recusado: abra o IClass pelo endereço http://localhost neste computador.', code: 'setup_other_origin' });
@@ -346,6 +354,12 @@ function createSetupModeRouter(options = {}) {
         if (!senha.trim()) return res.status(400).json({ success: false, error: 'Escolha uma senha.', field: 'senha' });
         const policy = validateNewPassword(senha, { kind: 'instructor', email, name: nome });
         if (!policy.ok) return res.status(400).json(passwordPolicyRefusal(policy, 'senha'));
+        // Instalação nova: a licença de uso é aceita aqui, por quem cria o administrador
+        // (A21b / P6-S10). A instalação que já estava em uso nunca chega ao primeiro acesso.
+        const licenseRequired = license.licenseAcceptanceRequired(db.memory);
+        if (licenseRequired && req.body.aceitarLicenca !== true) {
+            return res.status(400).json({ success: false, error: LICENSE_REQUIRED_MESSAGE, field: 'aceitarLicenca', code: 'license_not_accepted' });
+        }
         // scrypt assíncrono (DES-07). Outro pedido pode ter terminado na espera: confere de
         // novo, e daqui até a gravação nada espera (dois cliques não criam duas contas).
         const passwordHash = await db.hashPasswordAsync(senha.trim());
@@ -374,10 +388,22 @@ function createSetupModeRouter(options = {}) {
             targetEmail: email,
             details: { origem: 'primeiro-acesso' },
         });
+        if (licenseRequired) {
+            const accepted = license.recordLicenseAcceptance(db.memory, { email, now });
+            if (accepted.changed) {
+                recordAudit(db.memory, {
+                    req,
+                    actor: account,
+                    action: 'eula_accepted',
+                    category: 'system',
+                    details: { versao: accepted.versao, origem: 'primeiro-acesso' },
+                });
+            }
+        }
         db.removeBootstrapCredential(db.memory, { quando: 'primeiro-acesso', req, actor: account });
         const sessionToken = issueAdminSession(email);
         recordLoginLog(db.memory, { email, role: 'admin', status: 'success', req });
-        await db.save({ only: ['admins', 'config', 'auditLogs', 'authSessions', 'loginLogs'] });
+        await db.save({ only: ['admins', 'config', 'schemaMeta', 'auditLogs', 'authSessions', 'loginLogs'] });
         // A tela segue para o assistente de primeiro uso (A21 / P6-S7, D17 do P6).
         res.json({ success: true, ...adminSessionPayload(account, sessionToken), redirect: '/bem-vindo' });
     });
