@@ -24,11 +24,13 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { Textarea } from '../../components/ui/Textarea'
 import { Input } from '../../components/ui/Input'
 import { Modal } from '../../components/ui/Modal'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
 import { markdownToHtml, htmlToMarkdown, resolveContentUrl } from '../../lib/contentMarkdown'
 import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
+import { EditorLinkDialog } from './EditorLinkDialog'
 
 function ToolButton({ icon: Icon, label, onClick, disabled }) {
   return (
@@ -49,6 +51,20 @@ function escapeAttr(value) {
   return String(value || '').replace(/"/g, '&quot;')
 }
 
+function escapeHtml(value) {
+  return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+// Link (<a>) onde está o nó, sem sair do editor.
+function closestAnchor(node, root) {
+  let current = node
+  while (current && current !== root) {
+    if (current.nodeType === 1 && current.tagName === 'A') return current
+    current = current.parentNode
+  }
+  return null
+}
+
 export default function EditorPage() {
   const { data: summaries } = useApi('/api/admin/course-summaries')
   const workspace = useAdminWorkspace()
@@ -65,6 +81,11 @@ export default function EditorPage() {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
+  // Diálogos da tela no lugar das caixas do navegador (AG8a): o do link guarda a seleção
+  // do editor, que se perde quando o foco vai para o campo do endereço; o da confirmação
+  // guarda o que fazer depois do "sim" ('save' ou 'create').
+  const [linkDialog, setLinkDialog] = useState(null)
+  const [scopeConfirm, setScopeConfirm] = useState(null)
   const editorRef = useRef(null)
   const fileRef = useRef(null)
   const toast = useToast()
@@ -95,11 +116,9 @@ export default function EditorPage() {
     return (course?.classes || []).map((item) => item.name).filter(Boolean)
   }, [summaries, courseId])
 
-  function confirmScope() {
-    if (scope !== 'course') return true
-    const names = affectedClasses.length ? affectedClasses.join(', ') : 'todas as turmas do curso'
-    return window.confirm(`Esta alteração substituirá este recurso em: ${names}. Deseja continuar?`)
-  }
+  // No curso inteiro, salvar ou criar pede confirmação no ConfirmDialog, com as turmas que
+  // recebem a mudança; na turma, segue direto.
+  const scopeNames = affectedClasses.length ? affectedClasses.join(', ') : 'todas as turmas do curso'
 
   const units = useMemo(() => {
     return structure
@@ -156,10 +175,48 @@ export default function EditorPage() {
     runCommand('formatBlock', tag)
   }
 
+  // Guarda a seleção do editor e abre o EditorLinkDialog. Cursor dentro de um link: o
+  // diálogo já vem com o endereço dele e o link inteiro é trocado.
   function addLink() {
-    const url = window.prompt('URL do link')
-    if (!url) return
-    runCommand('createLink', url)
+    const editor = editorRef.current
+    if (!editor) return
+    const selection = window.getSelection?.()
+    let range = null
+    if (selection && selection.rangeCount > 0) {
+      const current = selection.getRangeAt(0)
+      if (editor.contains(current.commonAncestorContainer)) range = current.cloneRange()
+    }
+    const anchor = range ? (closestAnchor(range.startContainer, editor) || closestAnchor(range.endContainer, editor)) : null
+    if (range && anchor && range.collapsed) range.selectNodeContents(anchor)
+    setLinkDialog({
+      range,
+      initialUrl: anchor?.getAttribute('href') || '',
+      askText: !range || (range.collapsed && !anchor),
+      atEnd: !range,
+    })
+  }
+
+  function insertLink({ url, text }) {
+    const editor = editorRef.current
+    const saved = linkDialog?.range
+    setLinkDialog(null)
+    if (!editor) return
+    editor.focus()
+    const selection = window.getSelection?.()
+    if (selection) {
+      selection.removeAllRanges()
+      if (saved && editor.contains(saved.commonAncestorContainer)) selection.addRange(saved)
+      else {
+        // Sem seleção guardada (o texto mudou nesse meio-tempo): o link vai para o fim.
+        const end = document.createRange()
+        end.selectNodeContents(editor)
+        end.collapse(false)
+        selection.addRange(end)
+      }
+    }
+    if (saved && !saved.collapsed) document.execCommand('createLink', false, url)
+    else document.execCommand('insertHTML', false, `<a href="${escapeAttr(url)}">${escapeHtml(text || url)}</a>`)
+    syncFromEditor()
   }
 
   function onMarkdownChange(value) {
@@ -172,9 +229,9 @@ export default function EditorPage() {
     setMode(nextMode)
   }
 
-  async function save() {
-    if (!key) return
-    if (!confirmScope()) return
+  // Grava a apostila. Erro sobe para quem chamou: o botão Salvar mostra no aviso e o
+  // ConfirmDialog mostra dentro dele, que continua aberto para tentar de novo.
+  async function persistMaterial() {
     const finalMarkdown = mode === 'visual' && editorRef.current ? htmlToMarkdown(editorRef.current) : markdown
     setSaving(true)
     try {
@@ -184,24 +241,62 @@ export default function EditorPage() {
       setMarkdown(finalMarkdown)
       setHtml(markdownToHtml(finalMarkdown))
       toast.success('Apostila salva')
-    } catch (e) {
-      toast.error(e.message)
     } finally {
       setSaving(false)
     }
   }
 
+  async function save() {
+    if (!key || saving) return
+    if (scope === 'course') {
+      setScopeConfirm({ action: 'save' })
+      return
+    }
+    try {
+      await persistMaterial()
+    } catch (e) {
+      toast.error(e.message)
+    }
+  }
+
+  function postNewUnit() {
+    return api.post('/api/admin/material/create', { courseId, studentClass: className, scope, moduleId: newUnit.moduleId, unitName: newUnit.unitName })
+  }
+
+  async function afterUnitCreated(created) {
+    const s = await api.get(`/api/admin/courses/${courseId}/structure?studentClass=${encodeURIComponent(className)}`)
+    setStructure(s.structure || [])
+    setCreateOpen(false)
+    setNewUnit({ moduleId: '', unitName: '' })
+    await loadMd(created.apostilaKey)
+    toast.success('Material criado')
+  }
+
   async function createMaterial() {
     if (!courseId || !newUnit.moduleId || !newUnit.unitName) return toast.error('Selecione módulo e nome da unidade')
-    if (!confirmScope()) return
+    if (scope === 'course') {
+      setScopeConfirm({ action: 'create' })
+      return
+    }
     try {
-      const r = await api.post('/api/admin/material/create', { courseId, studentClass: className, scope, moduleId: newUnit.moduleId, unitName: newUnit.unitName })
-      const s = await api.get(`/api/admin/courses/${courseId}/structure?studentClass=${encodeURIComponent(className)}`)
-      setStructure(s.structure || [])
-      setCreateOpen(false)
-      setNewUnit({ moduleId: '', unitName: '' })
-      await loadMd(r.apostilaKey)
-      toast.success('Material criado')
+      await afterUnitCreated(await postNewUnit())
+    } catch (e) {
+      toast.error(e.message)
+    }
+  }
+
+  // Erro na gravação fica no diálogo (tentar de novo é seguro). Criado o material, o
+  // diálogo fecha antes de recarregar a lista: tentar de novo ali criaria outro igual.
+  async function confirmCourseScope() {
+    if (scopeConfirm?.action !== 'create') {
+      await persistMaterial()
+      setScopeConfirm(null)
+      return
+    }
+    const created = await postNewUnit()
+    setScopeConfirm(null)
+    try {
+      await afterUnitCreated(created)
     } catch (e) {
       toast.error(e.message)
     }
@@ -285,7 +380,7 @@ export default function EditorPage() {
                 <ToolButton icon={List} label="Lista" disabled={mode !== 'visual'} onClick={() => runCommand('insertUnorderedList')} />
                 <ToolButton icon={ListOrdered} label="Lista numerada" disabled={mode !== 'visual'} onClick={() => runCommand('insertOrderedList')} />
                 <ToolButton icon={Quote} label="Citação" disabled={mode !== 'visual'} onClick={() => setBlock('blockquote')} />
-                <ToolButton icon={Link} label="Link" disabled={mode !== 'visual'} onClick={addLink} />
+                <ToolButton icon={Link} label="Link" disabled={mode !== 'visual' || loading} onClick={addLink} />
                 <ToolButton icon={Undo2} label="Desfazer" disabled={mode !== 'visual'} onClick={() => runCommand('undo')} />
                 <ToolButton icon={Redo2} label="Refazer" disabled={mode !== 'visual'} onClick={() => runCommand('redo')} />
                 <ToolButton icon={Image} label={uploading ? 'Enviando imagem' : 'Inserir imagem'} onClick={() => fileRef.current?.click()} />
@@ -342,6 +437,24 @@ export default function EditorPage() {
           <Input label="Nome da unidade" value={newUnit.unitName} onChange={(e) => setNewUnit({ ...newUnit, unitName: e.target.value })} />
         </div>
       </Modal>
+
+      <EditorLinkDialog
+        open={!!linkDialog}
+        initialUrl={linkDialog?.initialUrl || ''}
+        askText={!!linkDialog?.askText}
+        atEnd={!!linkDialog?.atEnd}
+        onClose={() => setLinkDialog(null)}
+        onSubmit={insertLink}
+      />
+
+      <ConfirmDialog
+        open={!!scopeConfirm}
+        onClose={() => setScopeConfirm(null)}
+        onConfirm={confirmCourseScope}
+        title={scopeConfirm?.action === 'create' ? 'Criar em todas as turmas do curso?' : 'Salvar em todas as turmas do curso?'}
+        message={`Esta alteração substituirá este recurso em: ${scopeNames}. Para mudar só a turma ${className}, cancele e escolha "Somente esta turma".`}
+        confirmLabel={scopeConfirm?.action === 'create' ? 'Criar em todas' : 'Salvar em todas'}
+      />
     </div>
   )
 }
