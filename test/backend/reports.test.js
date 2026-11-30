@@ -652,6 +652,73 @@ test('[UC-RELATORIO-003] gabarito travado ao preparar uma nova aplicação da pr
     assert.equal(db.memory.auditLogs.filter(entry => entry.action === 'content_hidden').length, 2);
 });
 
+// J3 (parte 2): a liberação por grupo (C19) com o relatório e a trava do gabarito (B13).
+// Liberar para um grupo aparece "Para: Grupo <nome>" (antes saía "Turma") e não esconde o
+// estado da turma; preparar uma nova aplicação tira a liberação do grupo e grava
+// content_hidden com o grupo e o motivo (antes o último evento do grupo ficava "Liberado").
+test('[UC-RELATORIO-003] gabarito liberado para um grupo: "Para" é o grupo, e a trava da nova aplicação grava "Escondido" para ele', async () => {
+    const postAs = (url, body) => request(app).post(url).set('x-admin-session', TOKENS.admin).send(body);
+    const turma = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE);
+    turma.onlineExamConfigs = {};
+    turma.examHistory = {};
+    delete turma.groupReleasedItems;
+    if (turma.releasedItems) turma.releasedItems.Gabarito_Avaliacao_U3 = false;
+    if (turma.studentReleasedItems) Object.values(turma.studentReleasedItems).forEach(items => { if (items) delete items.Gabarito_Avaliacao_U3; });
+    (db.memory.examApplications || []).forEach(app => { if (app.courseId === COURSE && app.studentClass === '1A') app.status = 'finished'; });
+    db.memory.auditLogs = (db.memory.auditLogs || []).filter(entry => !['content_released', 'content_hidden'].includes(entry.action));
+    db.memory.classGroups = [{
+        id: 'grp_1_aaaaaa', schemaVersion: 1, courseId: COURSE, studentClass: '1A', nome: 'Laboratório A', conjunto: 'Laboratório', tipo: 'manual',
+        membros: [{ email: 'bruno@rel.local', studentId: null, adicionadoEm: 1, adicionadoPor: 'admin@rel.local' }], criadoEm: 1, atualizadoEm: 1,
+    }];
+    db.memory.evaluations = {
+        Avaliacao_U3: {
+            key: 'Avaliacao_U3',
+            title: 'Prova de lógica',
+            questions: ['A', 'B'].map((correct, index) => ({
+                number: index + 1,
+                text: `Questão ${index + 1}`,
+                correctAnswer: correct,
+                alternatives: ['A', 'B', 'C'].map(letter => ({ letter, text: `Alternativa ${letter}`, isCorrect: letter === correct })),
+            })),
+        },
+    };
+    const released = await postAs('/api/admin/release-item', { courseId: COURSE, studentClass: '1A', itemKey: 'Gabarito_Avaliacao_U3', released: true, groupId: 'grp_1_aaaaaa' });
+    assert.equal(released.status, 200, JSON.stringify(released.body));
+    assert.equal(turma.groupReleasedItems.grp_1_aaaaaa.Gabarito_Avaliacao_U3, true);
+
+    let res = await as('admin', `/api/admin/reports/liberacoes?${base}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    let logica = res.body.relatorio.linhas.filter(row => row.item === 'Lógica' && row.tipo === 'Gabarito');
+    assert.deepEqual(logica.map(row => [row.acao, row.para]), [['Liberado', 'Grupo Laboratório A']]);
+
+    const history = await postAs('/api/admin/exam-history/add', {
+        studentClass: '1A', courseId: COURSE, examKey: 'Avaliacao_U3', type: 'online', questionNumbers: [1, 2],
+        printSnapshot: [{ version: 'A', questions: [1, 2].map(number => ({ originalNumber: number, text: `Questão ${number}`, alternatives: ['A', 'B', 'C'].map(letter => ({ letter, text: `Alternativa ${letter}` })) })) }],
+        durationMinutes: 30, waitingRoomMinutes: 0, maxAttempts: 1,
+    });
+    assert.equal(history.status, 200, JSON.stringify(history.body));
+    const prepared = await postAs('/api/admin/exam-applications', {
+        studentClass: '1A', courseId: COURSE, examKey: 'Avaliacao_U3', historyId: history.body.entry.id,
+        applicationOptions: { timerMode: 'per_attempt', waitingRoomMinutes: 0, maxAttempts: 1 },
+    });
+    assert.equal(prepared.status, 201, JSON.stringify(prepared.body));
+    assert.equal(prepared.body.answerKeyLocked, true);
+    assert.equal((turma.groupReleasedItems || {}).grp_1_aaaaaa, undefined);
+    const hidden = db.memory.auditLogs.filter(entry => entry.action === 'content_hidden');
+    assert.deepEqual(hidden.map(entry => [entry.studentEmail || '', entry.field, entry.details.motivo, entry.details.groupId, entry.details.para]), [
+        ['', 'Gabarito_Avaliacao_U3', 'nova_aplicacao', 'grp_1_aaaaaa', 'grupo'],
+    ]);
+    assert.equal(hidden[0].category, 'content');
+
+    res = await as('admin', `/api/admin/reports/liberacoes?${base}`);
+    logica = res.body.relatorio.linhas.filter(row => row.item === 'Lógica' && row.tipo === 'Gabarito');
+    assert.deepEqual(logica.map(row => [row.acao, row.para]), [
+        ['Escondido (nova aplicação da prova)', 'Grupo Laboratório A'],
+        ['Liberado', 'Grupo Laboratório A'],
+    ]);
+    db.memory.classGroups = [];
+});
+
 test('[UC-RELATORIO-003] liberar e esconder material grava content_released / content_hidden só quando o estado muda, e o relatório mostra o histórico e o que veio de antes', async () => {
     const post = body => request(app).post('/api/admin/release-item').set('x-admin-session', TOKENS.admin).send({ courseId: COURSE, studentClass: '1A', ...body });
     const contentEntries = () => db.memory.auditLogs.filter(entry => ['content_released', 'content_hidden'].includes(entry.action));

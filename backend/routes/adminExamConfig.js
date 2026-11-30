@@ -274,6 +274,14 @@ function lockAnswerKeyForNewApplication(cls, examKey, actor, req = null) {
         const own = family.filter(key => items && items[key] === true);
         if (own.length) visibleBefore.set(email, { visible: getReleasedItemsForClass(cls, email), keys: own });
     });
+    // E de cada grupo (P5-S5), as chaves da família que ele tinha liberadas: a trava tira a
+    // liberação do grupo e isso também fica na auditoria (J3: antes o relatório deixava
+    // "Liberado" como último evento do grupo).
+    const groupKeysBefore = new Map();
+    Object.entries(cls.groupReleasedItems && typeof cls.groupReleasedItems === 'object' ? cls.groupReleasedItems : {}).forEach(([groupId, items]) => {
+        const own = family.filter(key => items && items[key] === true);
+        if (own.length) groupKeysBefore.set(groupId, own);
+    });
     const changedKeys = new Set();
     family.forEach(answerKey => {
         if (cls.releasedItems && cls.releasedItems[answerKey] === true) {
@@ -297,7 +305,7 @@ function lockAnswerKeyForNewApplication(cls, examKey, actor, req = null) {
         changedKeys.forEach(answerKey => {
             cls.releaseMeta[answerKey] = { by: actor, at, released: false, reason: 'nova_aplicacao' };
         });
-        recordAnswerKeyLock(cls, visibleBefore, req);
+        recordAnswerKeyLock(cls, visibleBefore, req, groupKeysBefore);
     }
     return changedKeys.size > 0;
 }
@@ -305,7 +313,7 @@ function lockAnswerKeyForNewApplication(cls, examKey, actor, req = null) {
 // Uma entrada content_hidden por destino (a turma ou o aluno) cujo gabarito deixou de
 // aparecer: itemKey é a chave que a tela de Materiais mostra (a da estrutura da turma) e
 // details.chaves leva as outras da família que mudaram junto, como no interruptor.
-function recordAnswerKeyLock(cls, visibleBefore, req) {
+function recordAnswerKeyLock(cls, visibleBefore, req, groupKeysBefore = new Map()) {
     const shown = new Set(releasableItems(cls).map(item => item.key));
     visibleBefore.forEach(({ visible, keys }, email) => {
         const after = getReleasedItemsForClass(cls, email);
@@ -317,6 +325,24 @@ function recordAnswerKeyLock(cls, visibleBefore, req) {
             cls,
             itemKey,
             studentEmail: email,
+            before: true,
+            after: false,
+            chaves: hidden,
+            motivo: 'nova_aplicacao',
+        });
+    });
+    // A liberação de cada grupo que caiu com a trava (o mapa do grupo só guarda o que está
+    // liberado: o que sumiu dele foi escondido).
+    groupKeysBefore.forEach((keys, groupId) => {
+        const now = cls.groupReleasedItems && cls.groupReleasedItems[groupId] ? cls.groupReleasedItems[groupId] : {};
+        const hidden = keys.filter(key => now[key] !== true);
+        if (!hidden.length) return;
+        const label = groupRules.groupLabel(db.memory, groupId) || { id: groupId, nome: '', conjunto: '' };
+        recordMaterialRelease(db.memory, {
+            req,
+            cls,
+            itemKey: hidden.find(key => shown.has(key)) || hidden[0],
+            group: { id: groupId, nome: label.nome, conjunto: label.conjunto },
             before: true,
             after: false,
             chaves: hidden,

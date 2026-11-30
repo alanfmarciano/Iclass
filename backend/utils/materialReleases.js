@@ -78,12 +78,13 @@ function releaseItemInfo(cls, itemKey, items = null) {
 // são o que a turma, ou o aluno, via antes e vê agora). Devolve a entrada ou null.
 // chaves: as outras chaves que mudaram junto (a família do gabarito). motivo: por que o
 // item mudou sem o interruptor ('nova_aplicacao': o gabarito travado ao preparar uma nova
-// aplicação da prova, routes/adminExamConfig.js).
-function recordMaterialRelease(memory, { req, cls, itemKey, studentEmail = '', before, after, chaves = [], motivo = '' }) {
+// aplicação da prova, routes/adminExamConfig.js). group ({ id, nome, conjunto }): a
+// liberação de um grupo da turma (P5-S5), com details.groupId como a rota do grupo grava.
+function recordMaterialRelease(memory, { req, cls, itemKey, studentEmail = '', group = null, before, after, chaves = [], motivo = '' }) {
     if (!cls || !isMaterialReleaseKey(itemKey)) return null;
     if (!!before === !!after) return null;
     const info = releaseItemInfo(cls, itemKey);
-    const email = text(studentEmail).toLowerCase();
+    const email = group ? '' : text(studentEmail).toLowerCase();
     const others = (Array.isArray(chaves) ? chaves : []).filter(key => key && key !== itemKey);
     return recordAudit(memory, {
         req,
@@ -99,7 +100,8 @@ function recordMaterialRelease(memory, { req, cls, itemKey, studentEmail = '', b
             itemKey,
             titulo: info.titulo,
             tipo: info.tipo,
-            para: email ? 'aluno' : 'turma',
+            para: group ? 'grupo' : (email ? 'aluno' : 'turma'),
+            ...(group ? { groupId: group.id, grupo: text(group.nome), conjunto: text(group.conjunto) } : {}),
             ...(others.length ? { chaves: [itemKey, ...others] } : {}),
             ...(text(motivo) ? { motivo: text(motivo) } : {}),
         },

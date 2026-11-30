@@ -492,6 +492,13 @@ registerReport({
             const student = studentByEmail.get(email);
             return student ? (displayName(student) || publicStudentEmail(student)) : publicStudentEmail(email);
         };
+        // O nome de hoje do grupo (o da entrada, se o grupo não existe mais).
+        const groupTargetName = (groupId, details) => {
+            // Carga na hora (classGroups.js depende de database.js e do registro de handlers).
+            const label = require('./classGroups.js').groupLabel(memory, groupId);
+            const nome = (label && label.nome) || text(details && details.grupo);
+            return nome ? `Grupo ${nome}` : 'Grupo';
+        };
         const sameClass = entry => entry && RELEASE_AUDIT_ACTIONS.includes(entry.action)
             && text(entry.studentClass) === cls.name
             && (!entry.courseId || String(entry.courseId) === String(cls.courseId));
@@ -503,7 +510,10 @@ registerReport({
             const key = releaseKeyOf(entry);
             if (!key) return;
             const email = text(entry.studentEmail).toLowerCase();
-            withHistory.add(`${key}\u0000${email}`);
+            // Liberação de um grupo (P5-S5, details.groupId): "Para" é o grupo, e ela não
+            // conta como histórico da turma inteira (o estado da turma continua no fim).
+            const groupId = text(entry.details && entry.details.groupId);
+            withHistory.add(groupId ? `${key}\u0000grupo:${groupId}` : `${key}\u0000${email}`);
             const at = auditTime(entry);
             if (at === null) return;
             const parts = schoolTime.localParts(at, ctx.fuso);
@@ -518,7 +528,7 @@ registerReport({
                 acao: entry.action === 'content_hidden' && text(entry.details && entry.details.motivo) === 'nova_aplicacao'
                     ? RELEASE_HIDDEN_NEW_APPLICATION
                     : RELEASE_ACTION_LABELS[entry.action],
-                para: targetName(email),
+                para: groupId ? groupTargetName(groupId, entry.details) : targetName(email),
                 por: actorName(entry.actor),
             });
         });
