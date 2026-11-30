@@ -9,6 +9,10 @@
 // atualização não tem data e aparece só com o estado de hoje ("liberado antes do
 // histórico"): inventar uma data para o passado seria pior.
 //
+// Turma que nasce depois desta atualização guarda releaseBaseline (utils/releaseBaseline.js):
+// o que ela recebeu ao nascer aparece no relatório com o nome certo, e não como "antes do
+// histórico".
+//
 // A prova online (chave Avaliacao_) fica de fora: ela abre por aplicação (preparar, iniciar
 // e encerrar já vão para a trilha da prova).
 //
@@ -17,6 +21,7 @@
 // um aluno passa por cima da da turma.
 const { effectiveStructure } = require('./classContent.js');
 const { recordAudit } = require('./audit.js');
+const { RELEASE_BASELINE_ORIGINS, markReleaseBaseline, readReleaseBaseline } = require('./releaseBaseline.js');
 
 const RELEASE_AUDIT_ACTIONS = Object.freeze(['content_released', 'content_hidden', 'content_release_auto']);
 
@@ -98,6 +103,9 @@ function recordMaterialRelease(memory, { req, cls, itemKey, studentEmail = '', b
 
 module.exports = {
     RELEASE_AUDIT_ACTIONS,
+    RELEASE_BASELINE_ORIGINS,
+    markReleaseBaseline,
+    readReleaseBaseline,
     isMaterialReleaseKey,
     releasableItems,
     releaseItemInfo,

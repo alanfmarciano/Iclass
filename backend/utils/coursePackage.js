@@ -41,6 +41,7 @@ const { extractBranding } = require('./branding.js');
 const { schoolDateOf } = require('./schoolTime.js');
 const { normalizeEvaluationQuestions } = require('./questionModel.js');
 const { DEFAULT_CATEGORY, QUESTION_CATEGORY_MAX_CHARS, normalizeBankQuestion } = require('./questionBank.js');
+const { markReleaseBaseline } = require('./releaseBaseline.js');
 
 const COURSE_PACKAGE_FORMAT = 'iclass-curso';
 const COURSE_PACKAGE_VERSION = 1;
@@ -1569,7 +1570,9 @@ async function importCoursePackage(input, options = {}) {
                 }
             }));
             data.turmasModelo.filter(model => !skipped.has(model.name)).forEach(model => {
-                classes.push({
+                // Marca de nascimento: o relatório de liberações não confunde o padrão da
+                // turma nova com "liberado antes do histórico" (utils/releaseBaseline.js).
+                classes.push(markReleaseBaseline({
                     name: model.name,
                     period: ['Manhã', 'Tarde', 'Noite'].includes(model.period) ? model.period : 'Manhã',
                     courseId: newId,
@@ -1580,7 +1583,7 @@ async function importCoursePackage(input, options = {}) {
                     releasedItems: { ...releasedItems },
                     attendanceConfig: attendanceUtil.sanitizeAttendanceConfig(model.attendanceConfig, disciplinaIds) || attendanceUtil.configDefault(),
                     contentOverrides: { materials: {}, evaluations: {}, unitNames: {}, extraUnits: [], structure: null },
-                });
+                }, 'pacote'));
             });
         }
 

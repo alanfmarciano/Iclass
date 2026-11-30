@@ -1028,6 +1028,9 @@ function populateDefaultsIfEmpty() {
                 defaultReleasedItems[`Avaliacao_${m}_${i}`] = false;
             }
         });
+        // Turmas da primeira instalação: nascem agora, com a marca do relatório de
+        // liberações (utils/releaseBaseline.js).
+        const firstInstallAt = new Date().toISOString();
         memoryDB.classes = [
             { 
                 name: '1DES', 
@@ -1036,7 +1039,8 @@ function populateDefaultsIfEmpty() {
                 registrationEnabled: true,
                 activeExamKey: null,
                 activeExamQuestionCount: 20,
-                releasedItems: { ...defaultReleasedItems }
+                releasedItems: { ...defaultReleasedItems },
+                releaseBaseline: { at: firstInstallAt, origem: 'turma_nova' }
             },
             { 
                 name: '2DES', 
@@ -1045,7 +1049,8 @@ function populateDefaultsIfEmpty() {
                 registrationEnabled: true,
                 activeExamKey: null,
                 activeExamQuestionCount: 20,
-                releasedItems: { ...defaultReleasedItems }
+                releasedItems: { ...defaultReleasedItems },
+                releaseBaseline: { at: firstInstallAt, origem: 'turma_nova' }
             }
         ];
     }

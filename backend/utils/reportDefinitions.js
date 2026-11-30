@@ -17,7 +17,8 @@
 // - progresso-turma: unidades concluídas pelo aluno no curso e o último acesso;
 // - sem-acesso: alunos ativos sem entrar há N dias ou mais (ou que nunca entraram);
 // - liberacoes: o histórico de liberar e esconder apostila e gabarito no período e, sem
-//   data, o que está liberado desde antes do histórico.
+//   data, o que está liberado hoje sem histórico (de antes desta atualização, o padrão do
+//   curso, ou o que a turma nascida depois recebeu ao nascer).
 //
 // "Entregas pendentes" é do fechamento das tarefas (C23) e "Responsáveis a avisar" do B20:
 // cada um registra o seu.
@@ -25,7 +26,7 @@ const { getReleasedItemsForClass } = require('../middlewares.js');
 const attendanceUtil = require('./attendance.js');
 const { effectiveStructure } = require('./classContent.js');
 const { attendanceAllowanceFor, classAttendanceByEmail, gradebookSheet } = require('./gradebook.js');
-const { RELEASE_AUDIT_ACTIONS, releasableItems } = require('./materialReleases.js');
+const { RELEASE_AUDIT_ACTIONS, releasableItems, readReleaseBaseline } = require('./materialReleases.js');
 const { registerReport } = require('./reports.js');
 const schoolTime = require('./schoolTime.js');
 const { buildScopedClassGradebook } = require('./studentReport.js');
@@ -87,9 +88,9 @@ function periodRecords(index, email, periodo) {
     return rows.filter(row => row && typeof row.date === 'string' && row.date >= periodo.de && row.date <= periodo.ate);
 }
 
-// Aulas com falta justificada e abonada nos registros (as que computeAttendanceStats deixa
-// de fora das aulas e das faltas), na disciplina do filtro quando houver: o aviso da
-// frequência só aparece quando alguma ficou de fora.
+// Faltas justificadas e abonadas nos registros, uma por aluno e aula (as aulas que
+// computeAttendanceStats deixa de fora das aulas e das faltas do aluno), na disciplina do
+// filtro quando houver: o aviso da frequência só aparece quando alguma ficou de fora.
 function countWaivedLessons(records, disciplina) {
     let total = 0;
     (records || []).forEach(rec => {
@@ -205,7 +206,8 @@ registerReport({
         if (semAula) avisos.push(`${plural(semAula, 'aluno não tem', 'alunos não têm')} aula lançada no período.`);
         const closed = closedLeftOutNotice(ctx, ctx.turmas);
         if (closed) avisos.push(closed);
-        if (abonadas) avisos.push(`${plural(abonadas, 'aula com falta justificada e abonada não conta: fica', 'aulas com falta justificada e abonada não contam: ficam')} fora das aulas e das faltas, como no boletim.`);
+        // Conta aluno por aula (a mesma aula abonada para dois alunos conta duas vezes).
+        if (abonadas) avisos.push(`${plural(abonadas, 'falta justificada e abonada', 'faltas justificadas e abonadas')} (somando os alunos, uma por aula) ${abonadas === 1 ? 'não conta' : 'não contam'}: a aula abonada fica fora das aulas e das faltas do aluno, como no boletim.`);
         return {
             colunas: [
                 ...STUDENT_COLUMNS,
@@ -451,6 +453,15 @@ const RELEASE_ACTION_LABELS = Object.freeze({
     content_release_auto: 'Liberado pelo agendamento',
 });
 
+// Linhas de estado (sem data): o que está liberado hoje e não tem entrada na auditoria.
+const RELEASE_STATE_LABELS = Object.freeze({
+    antes: 'Liberado antes do histórico',
+    padrao: 'Liberado (padrão do curso)',
+    criacao: 'Liberado ao criar a turma (padrão do curso)',
+    copia: 'Liberado na turma de origem (curso duplicado)',
+    semRegistro: 'Liberado sem registro',
+});
+
 function auditTime(entry) {
     const raw = entry.timestamp !== undefined && entry.timestamp !== null && entry.timestamp !== '' ? entry.timestamp : entry.at;
     const value = typeof raw === 'number' ? raw : Date.parse(raw);
@@ -511,38 +522,27 @@ registerReport({
             });
         });
         linhas.sort((a, b) => b._at - a._at);
-        // Estado de hoje do que não tem histórico: liberado desde antes desta atualização
-        // (sem data inventada) ou liberado por padrão (a apostila nunca escondida). Quando a
-        // turma guardou a última mudança do interruptor (releaseMeta { by, at, released }, que
-        // já existia antes desta atualização) e ela foi a liberação de hoje, a linha leva essa
-        // data e esse autor: são dados gravados, não inventados.
+        // Estado de hoje do que não tem histórico, só com o estado (D8 do P4: nenhuma data
+        // para o que não tem registro). A turma de antes desta atualização mostra "Liberado
+        // antes do histórico", ou "Liberado (padrão do curso)" para a apostila que nunca teve
+        // registro. A turma que nasceu depois (releaseBaseline, utils/releaseBaseline.js)
+        // não tem "antes": o que ela recebeu ao nascer aparece como tal.
         const released = getReleasedItemsForClass(cls, '');
         const recorded = cls.releasedItems && typeof cls.releasedItems === 'object' ? cls.releasedItems : {};
-        const metaByKey = cls.releaseMeta && typeof cls.releaseMeta === 'object' ? cls.releaseMeta : {};
-        const lastChange = key => {
-            const meta = metaByKey[key];
-            if (!meta || typeof meta !== 'object' || meta.released !== true) return null;
-            const at = auditTime(meta);
-            const parts = at === null ? null : schoolTime.localParts(at, ctx.fuso);
-            if (!parts) return null;
-            const by = text(meta.by);
-            return { quando: `${parts.date}T${parts.time}`, por: adminNames.get(by.toLowerCase()) || (by.includes('@') ? publicStudentEmail(by) : by) };
-        };
+        const baseline = readReleaseBaseline(cls);
+        const bornLabel = !baseline ? null
+            : (baseline.origem === 'copia' ? RELEASE_STATE_LABELS.copia : RELEASE_STATE_LABELS.criacao);
         const before = [];
-        let withLastChange = 0;
+        const counts = { antes: 0, nascimento: 0 };
+        const stateRow = (item, para, acao) => {
+            if (acao === RELEASE_STATE_LABELS.antes) counts.antes += 1;
+            else if (acao !== RELEASE_STATE_LABELS.padrao) counts.nascimento += 1;
+            before.push({ quando: null, item: item.titulo, tipo: item.tipo, acao, para, por: '' });
+        };
         items.forEach(item => {
             if (released[item.key] !== true || withHistory.has(`${item.key}\u0000`)) return;
-            const padrao = recorded[item.key] === undefined;
-            const meta = padrao ? null : lastChange(item.key);
-            if (meta) withLastChange += 1;
-            before.push({
-                quando: meta ? meta.quando : null,
-                item: item.titulo,
-                tipo: item.tipo,
-                acao: padrao ? 'Liberado (padrão do curso)' : 'Liberado antes do histórico',
-                para: 'Turma',
-                por: meta ? meta.por : '',
-            });
+            if (recorded[item.key] === undefined) stateRow(item, 'Turma', RELEASE_STATE_LABELS.padrao);
+            else stateRow(item, 'Turma', bornLabel || RELEASE_STATE_LABELS.antes);
         });
         const perStudent = cls.studentReleasedItems && typeof cls.studentReleasedItems === 'object' ? cls.studentReleasedItems : {};
         Object.keys(perStudent).sort(compareOrdinal).forEach(email => {
@@ -551,14 +551,20 @@ registerReport({
             items.forEach(item => {
                 if (map[item.key] !== true || withHistory.has(`${item.key}\u0000${email}`)) return;
                 if (released[item.key] === true) return;
-                before.push({ quando: null, item: item.titulo, tipo: item.tipo, acao: 'Liberado antes do histórico', para: targetName(email), por: '' });
+                // A turma nova não nasce com liberação de aluno; a copiada traz a da origem.
+                const acao = !baseline ? RELEASE_STATE_LABELS.antes
+                    : (baseline.origem === 'copia' ? RELEASE_STATE_LABELS.copia : RELEASE_STATE_LABELS.semRegistro);
+                stateRow(item, targetName(email), acao);
             });
         });
         const avisos = [];
-        if (before.length) {
-            avisos.push(withLastChange
-                ? 'Liberações feitas antes desta atualização do IClass aparecem no fim, com o estado de hoje; quando o IClass guardou a última mudança da turma, a linha mostra a data e quem fez.'
-                : 'Liberações feitas antes desta atualização do IClass não têm data: aparecem no fim, com o estado de hoje.');
+        if (counts.antes) avisos.push('Liberações feitas antes desta atualização do IClass não têm data: aparecem no fim, com o estado de hoje.');
+        if (baseline && (counts.nascimento || before.length)) {
+            const born = schoolTime.localParts(baseline.at, ctx.fuso);
+            const date = born ? born.date.split('-').reverse().join('/') : '';
+            avisos.push(baseline.origem === 'copia'
+                ? `A turma nasceu em ${date} ao duplicar o curso: o que veio liberado da turma de origem e não mudou desde então aparece no fim, com o estado de hoje.`
+                : `A turma foi criada em ${date}: o que está liberado desde a criação (o padrão do curso) aparece no fim, com o estado de hoje.`);
         }
         if (!linhas.length) avisos.push('Nenhuma liberação ou bloqueio registrado no período.');
         const all = [...linhas.map(({ _at, ...row }) => row), ...before];

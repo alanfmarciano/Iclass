@@ -320,7 +320,8 @@ test('[UC-RELATORIO-002] frequência por disciplina e período bate com o boleti
     assert.deepEqual(fromReport['Sem disciplina'], [1, 1, 0, 100]);
     assert.ok(all.body.relatorio.avisos.some(text => /1 aula lançada sem disciplina/.test(text)));
     // O aviso do abono só aparece quando alguma aula abonada ficou de fora.
-    assert.ok(all.body.relatorio.avisos.includes('1 aula com falta justificada e abonada não conta: fica fora das aulas e das faltas, como no boletim.'), JSON.stringify(all.body.relatorio.avisos));
+    // Conta aluno por aula, e o texto diz isso (não são aulas da turma).
+    assert.ok(all.body.relatorio.avisos.includes('1 falta justificada e abonada (somando os alunos, uma por aula) não conta: a aula abonada fica fora das aulas e das faltas do aluno, como no boletim.'), JSON.stringify(all.body.relatorio.avisos));
     assert.ok(all.body.relatorio.avisos.some(text => /não têm aula lançada|não tem aula lançada/.test(text)), 'o aluno sem e-mail e o do nome estranho não têm aula');
 
     const march = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=2026-03-01&to=2026-03-31&disciplinaId=red`);
@@ -494,27 +495,22 @@ test('[UC-RELATORIO-003] liberar e esconder material grava content_released / co
     assert.ok(res.body.relatorio.avisos.some(text => /antes desta atualização/.test(text)));
     assert.equal(res.body.relatorio.resumo.eventos, 3);
 
-    // Liberado antes do histórico com a última mudança guardada pela turma (releaseMeta, do
-    // 281029f): a linha leva a data e o autor gravados; sem releaseMeta, continua sem data.
+    // Linha de antes do histórico fica só com o estado de hoje (D8 do P4), mesmo quando a
+    // turma guardou a última mudança do interruptor (releaseMeta, do 281029f, que era
+    // regravado a cada clique): nem data, nem autor, nem vazamento para fora do período.
     const turma1A = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE);
     turma1A.releaseMeta = {
         Apostila_U1: { by: 'Prof Ana', at: '2026-02-10T13:05:00.000Z', released: true },
-        // Última mudança foi esconder, mas hoje está liberado: a data não é a da liberação.
-        Gabarito_Avaliacao_U1: { by: 'admin@rel.local', at: '2026-02-11T13:05:00.000Z', released: false },
+        Gabarito_Avaliacao_U1: { by: 'admin@rel.local', at: '2026-02-11T13:05:00.000Z', released: true },
     };
-    const withMeta = await as('admin', `/api/admin/reports/liberacoes?${base}`);
-    const metaRows = withMeta.body.relatorio.linhas.filter(row => row.acao === 'Liberado antes do histórico');
-    assert.deepEqual(metaRows.map(row => [row.item, row.tipo, row.quando, row.por]), [
-        ['Introdução', 'Apostila', '2026-02-10T10:05', 'Prof Ana'],
-        ['Introdução', 'Gabarito', null, ''],
-    ]);
-    assert.ok(withMeta.body.relatorio.avisos.some(text => /a linha mostra a data e quem fez/.test(text)));
-    turma1A.releaseMeta.Gabarito_Avaliacao_U1 = { by: 'admin@rel.local', at: '2026-02-11T13:05:00.000Z', released: true };
-    const adminMeta = await as('admin', `/api/admin/reports/liberacoes?${base}`);
-    assert.deepEqual(adminMeta.body.relatorio.linhas.filter(row => row.acao === 'Liberado antes do histórico').map(row => [row.tipo, row.quando, row.por]), [
-        ['Apostila', '2026-02-10T10:05', 'Prof Ana'],
-        ['Gabarito', '2026-02-11T10:05', 'Admin Geral'],
-    ]);
+    for (const query of ['', '&from=2026-01-01&to=2026-01-31']) {
+        const withMeta = await as('admin', `/api/admin/reports/liberacoes?${base}${query}`);
+        assert.deepEqual(withMeta.body.relatorio.linhas.filter(row => row.acao === 'Liberado antes do histórico').map(row => [row.item, row.tipo, row.quando, row.por]), [
+            ['Introdução', 'Apostila', null, ''],
+            ['Introdução', 'Gabarito', null, ''],
+        ]);
+        assert.ok(!withMeta.body.relatorio.avisos.some(text => /quem fez/.test(text)), JSON.stringify(withMeta.body.relatorio.avisos));
+    }
     delete turma1A.releaseMeta;
 
     // Período antigo: só o evento de 2025 (e o estado de hoje sem data).
@@ -535,6 +531,65 @@ test('[UC-RELATORIO-003] liberar e esconder material grava content_released / co
     assert.equal((await post({ itemKey: 'Gabarito_Avaliacao_U1', released: true })).status, 200);
     const csv = await as('admin', `/api/admin/reports/liberacoes?${base}&format=csv`);
     assert.match(csv.text, /\r\n\d{2}\/\d{2}\/\d{4} \d{2}:\d{2};Introdução;Gabarito;Liberado;Turma;Admin Geral\r\n/);
+});
+
+test('[UC-RELATORIO-003] turma criada depois desta atualização (Nova turma, Duplicar curso, pacote) não tem "antes do histórico": o que ela recebeu ao nascer aparece com o nome certo', async () => {
+    const postAs = (url, body) => request(app).post(url).set('x-admin-session', TOKENS.admin).send(body);
+    // Nova turma: as apostilas nascem liberadas (releasedItems true), sem auditoria.
+    const created = await postAs('/api/admin/class/create', { name: '3c', period: 'Noite', courseId: COURSE });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const turma3C = db.memory.classes.find(cls => cls.name === '3C' && cls.courseId === COURSE);
+    assert.equal(turma3C.releaseBaseline.origem, 'turma_nova');
+    assert.deepEqual(turma3C.releasedItems, { Apostila_U1: true, Apostila_U2: true, Avaliacao_U1: false, Gabarito_Avaliacao_U1: false, Apostila_U3: true, Avaliacao_U3: false, Gabarito_Avaliacao_U3: false });
+    const res = await as('admin', `/api/admin/reports/liberacoes?courseId=${COURSE}&studentClass=3C`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.relatorio.linhas.map(row => [row.item, row.tipo, row.acao, row.quando, row.por]), [
+        ['Introdução', 'Apostila', 'Liberado ao criar a turma (padrão do curso)', null, ''],
+        ['Cabos', 'Apostila', 'Liberado ao criar a turma (padrão do curso)', null, ''],
+        ['Lógica', 'Apostila', 'Liberado ao criar a turma (padrão do curso)', null, ''],
+    ]);
+    const avisos = res.body.relatorio.avisos;
+    assert.ok(!avisos.some(text => /antes desta atualização/.test(text)), JSON.stringify(avisos));
+    assert.ok(avisos.some(text => /^A turma foi criada em \d{2}\/\d{2}\/\d{4}: /.test(text)), JSON.stringify(avisos));
+    assert.ok(!res.body.relatorio.linhas.some(row => row.acao === 'Liberado antes do histórico'));
+
+    // Esconder e liberar de novo vira histórico; o resto continua como veio da criação.
+    assert.equal((await postAs('/api/admin/release-item', { courseId: COURSE, studentClass: '3C', itemKey: 'Apostila_U2', released: false })).status, 200);
+    assert.equal((await postAs('/api/admin/release-item', { courseId: COURSE, studentClass: '3C', itemKey: 'Gabarito_Avaliacao_U3', released: true })).status, 200);
+    const later = await as('admin', `/api/admin/reports/liberacoes?courseId=${COURSE}&studentClass=3C`);
+    assert.deepEqual(later.body.relatorio.linhas.map(row => [row.item, row.tipo, row.acao, row.quando === null]).sort(), [
+        ['Cabos', 'Apostila', 'Escondido', false],
+        ['Introdução', 'Apostila', 'Liberado ao criar a turma (padrão do curso)', true],
+        ['Lógica', 'Apostila', 'Liberado ao criar a turma (padrão do curso)', true],
+        ['Lógica', 'Gabarito', 'Liberado', false],
+    ]);
+
+    // Duplicar curso: a cópia traz as liberações da turma de origem (1A, de antes desta
+    // atualização), mas na turma nova elas não são "antes do histórico".
+    const cloned = await postAs(`/api/admin/courses/${COURSE}/clone`, { newId: 'INFO2', newName: 'Informática 2' });
+    assert.equal(cloned.status, 200, JSON.stringify(cloned.body));
+    const copy1A = db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === 'INFO2');
+    assert.equal(copy1A.releaseBaseline.origem, 'copia');
+    assert.equal(db.memory.classes.find(cls => cls.name === '1A' && cls.courseId === COURSE).releaseBaseline, undefined, 'a origem continua sem a marca');
+    const copyReport = await as('admin', '/api/admin/reports/liberacoes?courseId=INFO2&studentClass=1A');
+    assert.equal(copyReport.status, 200, JSON.stringify(copyReport.body));
+    assert.deepEqual(copyReport.body.relatorio.linhas.map(row => [row.tipo, row.acao]), [
+        ['Apostila', 'Liberado na turma de origem (curso duplicado)'],
+        ['Gabarito', 'Liberado na turma de origem (curso duplicado)'],
+        ['Apostila', 'Liberado (padrão do curso)'],
+        ['Apostila', 'Liberado (padrão do curso)'],
+    ]);
+    assert.ok(copyReport.body.relatorio.avisos.some(text => /^A turma nasceu em \d{2}\/\d{2}\/\d{4} ao duplicar o curso/.test(text)), JSON.stringify(copyReport.body.relatorio.avisos));
+    assert.ok(!copyReport.body.relatorio.avisos.some(text => /antes desta atualização/.test(text)));
+
+    // A turma de antes desta atualização (sem a marca) continua igual.
+    const old = await as('admin', `/api/admin/reports/liberacoes?${base}`);
+    assert.deepEqual(old.body.relatorio.linhas.map(row => row.acao), ['Liberado antes do histórico', 'Liberado antes do histórico', 'Liberado (padrão do curso)', 'Liberado (padrão do curso)']);
+    // Marca estragada conta como turma antiga (nada quebra).
+    turma3C.releaseBaseline = { at: 'ontem', origem: 'turma_nova' };
+    const broken = await as('admin', `/api/admin/reports/liberacoes?courseId=${COURSE}&studentClass=3C`);
+    assert.equal(broken.status, 200);
+    assert.ok(broken.body.relatorio.linhas.some(row => row.acao === 'Liberado antes do histórico'));
 });
 
 test('[UC-RELATORIO-005] baixar e imprimir ficam na auditoria (sem as linhas, sem e-mail nos detalhes); a tela não grava; fórmula neutralizada e sem e-mail interno', async () => {

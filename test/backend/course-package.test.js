@@ -296,6 +296,10 @@ test('[UC-PACOTE-001] exportar e importar numa instalação vazia dá o mesmo cu
     assert.deepEqual(memory.classes[0].onlineExamConfigs, {}, 'como o "Duplicar": o boot seguinte não regrava a turma');
     assert.deepEqual(memory.classes[0].attendanceConfig, { toleranciaMin: 5, limiarRiscoPct: 80, grade: { 1: [{ ordem: 1, inicio: '19:00', disciplinaId: 'RED' }] } });
     assert.deepEqual(memory.classes[0].releasedItems, { Apostila_REDES_1: true, Apostila_REDES_2: true, Avaliacao_REDES_1: false, Gabarito_Avaliacao_REDES_1: false, Avaliacao_REDES_2: false, Gabarito_Avaliacao_REDES_2: false });
+    // Marca de nascimento: o relatório de liberações não chama o padrão da turma nova de
+    // "liberado antes do histórico" (B13 ajuste 2).
+    assert.equal(memory.classes[0].releaseBaseline.origem, 'pacote');
+    assert.ok(Math.abs(Date.parse(memory.classes[0].releaseBaseline.at) - Date.now()) < 60000);
     assert.equal(result.contagens.turmasModelo, 1);
     assert.deepEqual(result.renomeadas, []);
     // Sem pasta temporária sobrando.

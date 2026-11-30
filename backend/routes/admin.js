@@ -244,6 +244,7 @@ const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
 const { createAdminDiaryRouter } = require('./adminDiary.js');
 const { createAdminReportsRouter } = require('./adminReports.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
+const { markReleaseBaseline } = require('../utils/releaseBaseline.js');
 const { body, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 
@@ -3292,6 +3293,9 @@ router.post('/api/admin/class/create', (req, res) => {
             attendanceConfig,
             contentOverrides: { materials: {}, evaluations: {}, unitNames: {}, extraUnits: [], structure: null }
         };
+        // As apostilas liberadas aqui não passam pelo interruptor: a marca diz ao relatório
+        // de liberações que vieram da criação da turma (utils/releaseBaseline.js).
+        markReleaseBaseline(newClass, 'turma_nova');
         if (term.change && term.value) newClass.periodoLetivoId = term.value;
         classes.push(newClass);
 
@@ -6126,6 +6130,9 @@ router.post('/api/admin/courses/:id/clone', (req, res) => {
             }
             // Encerramento da turma (B10) não passa para a cópia: ela nasce aberta.
             delete cloned.encerramento;
+            // As liberações vêm da turma de origem, sem histórico aqui: a marca diz ao
+            // relatório de liberações que a turma nasceu como cópia (utils/releaseBaseline.js).
+            markReleaseBaseline(cloned, 'copia');
             // Plano de avaliação da turma (contrato C6 do P2): as chaves dos itens e o id
             // novo das avaliações manuais (man_*) vêm de remapCourseKeys (mapManualId); as
             // notas não vêm para a cópia. Tarefa (asg_*) fica com o mesmo id.
