@@ -422,6 +422,16 @@ function revokeAdminSessions(memory, email, { exceptToken, reason, now = Date.no
     return removed;
 }
 
+// Quantas sessões de instrutor o e-mail tem gravadas (válidas ou vencidas), sem mexer em
+// nada. O primeiro acesso (utils/setupState.js, A20) usa para saber se a admin@local já
+// foi aberta com a senha temporária.
+function adminSessionCount(memory, email) {
+    const map = memory && memory.adminSessions;
+    const normalizedEmail = normalizeEmail(email);
+    if (!map || typeof map !== 'object' || !normalizedEmail) return 0;
+    return Object.keys(map).filter(key => isAdminSessionValue(map[key]) && map[key].email.toLowerCase() === normalizedEmail).length;
+}
+
 // Consulta, sem efeito colateral: { ok: true, key, email, session, account } ou
 // { ok: false, reason } com reason 'missing' (token desconhecido), 'invalid' (chave
 // gravada com valor que não é sessão), 'expired', 'idle' (só com options.idleMs) ou
@@ -822,6 +832,7 @@ module.exports = {
     createAdminSession,
     revokeAdminSession,
     revokeAdminSessions,
+    adminSessionCount,
     checkAdminSessionToken,
     clearSessions,
     PREVIEW_TTL_MS,

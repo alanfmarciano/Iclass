@@ -67,6 +67,9 @@ const CertificadoPage = lazyPage(() => import('./features/CertificadoPage'))
 // login: quem não consegue entrar é quem mais precisa dela).
 const AjudaPage = lazyPage(() => import('./features/help/AjudaPage'))
 const AjudaAlunoPage = lazyPage(() => import('./features/help/AjudaAlunoPage'))
+// Pública (sem login), só funciona no computador do IClass: o primeiro acesso de uma
+// instalação nova cria o administrador (fase 3, A20 / P6-S6, OPS-09).
+const PrimeiroAcessoPage = lazyPage(() => import('./features/PrimeiroAcessoPage'))
 // Aluno
 const InicioPage = lazyPage(() => import('./features/student/InicioPage'))
 const ModulosPage = lazyPage(() => import('./features/student/ModulosPage'))
@@ -201,6 +204,7 @@ export default function App() {
       <Route path="/certificado" element={<CertificadoPage />} />
       {/* Ajuda do aluno: aberta a qualquer um, com ou sem login (link "Problemas para entrar?"). */}
       <Route path="/ajuda/aluno" element={<AjudaAlunoPage />} />
+      <Route path="/primeiro-acesso" element={<PrimeiroAcessoPage />} />
 
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

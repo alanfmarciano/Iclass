@@ -26,7 +26,10 @@ const DEFAULTS = Object.freeze({
 // 'install' (fase 3, A1 / P6-S2, contrato C5): a identidade desta instalação, gravada
 // pela migração '2026-11-p6-instalacao'; nenhuma rota a troca e a restauração de um
 // backup a mantém (gancho 'protectedConfig').
-const PROTECTED_SETTINGS_SECTIONS = Object.freeze(['backup', 'network', 'retention', 'install']);
+// 'setup' (fase 3, A20 / P6-S6, contrato C5): a configuração inicial desta instalação
+// (utils/setupState.js: origem, administradorEm e, no A21, o assistente), gravada pelo
+// primeiro acesso, pela migração '2026-11-p6-setup-migrado' e pelas rotas do assistente.
+const PROTECTED_SETTINGS_SECTIONS = Object.freeze(['backup', 'network', 'retention', 'install', 'setup']);
 
 // Painel do professor em outros aparelhos (settings.network.adminAccess, SEG-03):
 // - 'rede-sem-https' (padrão; também quando o campo não existe, como no banco de antes

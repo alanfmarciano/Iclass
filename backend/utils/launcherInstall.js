@@ -729,6 +729,8 @@ function createInstallActions(ctx) {
         const needsCopy = !same || checkAgainstManifest(target, release.manifest, { limit: 1 }).length > 0;
         const kind = !existing ? 'nova' : (same ? 'mesma' : 'atualizacao');
 
+        // Já havia um banco na pasta de dados (antes de trazer dados de uma pasta antiga).
+        const hadData = fs.existsSync(path.join(pastas.dados, 'database.db'));
         // O IClass instalado precisa estar desligado para trocar o programa.
         let wasRunning = false;
         if (existing && needsCopy) {
@@ -743,7 +745,7 @@ function createInstallActions(ctx) {
             });
             if (!stopped.ok) return { code: stopped.code || EXIT.ERROR, refused: stopped.refused === true, cancelled: stopped.cancelled === true };
             wasRunning = stopped.wasRunning;
-        } else if (!existing && fs.existsSync(path.join(pastas.dados, 'database.db'))) {
+        } else if (!existing && hadData) {
             out(`Os dados que já estavam em ${pastas.dados} continuam valendo (nada é apagado nem copiado por cima).`);
         }
 
@@ -805,7 +807,13 @@ function createInstallActions(ctx) {
         if (semIniciar && !wasRunning) return result;
         const installed = launcherFor(target, { folders: runtimeFoldersOf(pastas) });
         if (kind === 'atualizacao') out('Na primeira vez, a versão nova faz um backup dos dados e depois atualiza os dados para esta versão: pode levar alguns minutos.');
-        const started = await startOfferingSkip(installed, { abrirNavegador: abrirNavegador && !semIniciar, pastas });
+        // Instalação nova, sem dados (nem trazidos da pasta antiga, nem já na pasta de
+        // dados): o navegador abre no primeiro acesso, onde quem instalou cria o
+        // administrador sem a senha temporária (A20 / P6-S6, D16). Com dados, a página de
+        // sempre (o primeiro acesso, se aberto, só diz que o IClass já está configurado).
+        const caminho = kind === 'nova' && !brought && !hadData ? '/primeiro-acesso' : '/';
+        if (caminho === '/primeiro-acesso' && abrirNavegador && !semIniciar) out('O navegador vai abrir na página do primeiro acesso: crie ali a conta do administrador.');
+        const started = await startOfferingSkip(installed, { abrirNavegador: abrirNavegador && !semIniciar, pastas, caminho });
         return { ...result, code: started.code, started };
     }
 
@@ -813,11 +821,11 @@ function createInstallActions(ctx) {
     // espaço, disco com problema), oferece atualizar sem ele, só com a pessoa dizendo que
     // sim (D4 do P6: ICLASS_ATUALIZAR_SEM_BACKUP=1, registrado na auditoria). O --sim não
     // responde esta pergunta.
-    async function startOfferingSkip(launcher, { abrirNavegador, minimizado = false, pastas }) {
+    async function startOfferingSkip(launcher, { abrirNavegador, minimizado = false, pastas, caminho = '/' }) {
         const logFile = path.join(pastas.dados, 'logs', 'servidor.log');
         let offset = 0;
         try { offset = fs.statSync(logFile).size; } catch (e) { offset = 0; }
-        const started = await launcher.iniciar({ abrirNavegador, minimizado });
+        const started = await launcher.iniciar({ abrirNavegador, minimizado, caminho });
         // Ligado junto com o Windows (janela minimizada): ninguém está olhando para
         // responder; o aviso e o próximo passo já ficaram na janela.
         if (minimizado) return started;
@@ -832,7 +840,7 @@ function createInstallActions(ctx) {
             out('Nada foi alterado. Libere espaço e ligue o IClass de novo.');
             return started;
         }
-        return launcher.iniciar({ abrirNavegador, extraEnv: { ICLASS_ATUALIZAR_SEM_BACKUP: '1' } });
+        return launcher.iniciar({ abrirNavegador, caminho, extraEnv: { ICLASS_ATUALIZAR_SEM_BACKUP: '1' } });
     }
 
     // O "Ligar" do menu e o comando iniciar: o mesmo ligar, com a mesma oferta de

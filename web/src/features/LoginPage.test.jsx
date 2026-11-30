@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Fase 2, H6b (SEG-03): a tela de login conta, na aba do instrutor, como o painel do
@@ -483,5 +483,35 @@ describe('[UC-IDENT-002] login do aluno pela matrícula', () => {
     await user.click(screen.getByRole('button', { name: /Solicitar nova senha/ }))
     await screen.findByTestId('recover-sent')
     expect(mocks.post).toHaveBeenCalledWith('/api/student/recover', { email: 'R7' }, { auth: false })
+  })
+})
+
+describe('[UC-PRIMEIROUSO-002] instalação nova: a tela de entrada leva ao primeiro acesso', () => {
+  function renderWithRoutes() {
+    return render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/primeiro-acesso" element={<p>Página do primeiro acesso</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('com o primeiro acesso pendente neste computador, vai para /primeiro-acesso', async () => {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path, options) => (path === '/api/setup/state' ? { primeiroAcesso: true, esteComputador: true } : base(path, options)))
+    renderWithRoutes()
+    expect(await screen.findByText('Página do primeiro acesso')).toBeInTheDocument()
+    expect(mocks.get).toHaveBeenCalledWith('/api/setup/state', { auth: false, background: true })
+  })
+
+  it('com o IClass já configurado, fica na tela de entrada', async () => {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path, options) => (path === '/api/setup/state' ? { primeiroAcesso: false, esteComputador: true } : base(path, options)))
+    renderWithRoutes()
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/api/setup/state', { auth: false, background: true }))
+    expect(screen.queryByText('Página do primeiro acesso')).toBeNull()
+    expect(screen.getByRole('button', { name: /Entrar como aluno/ })).toBeInTheDocument()
   })
 })

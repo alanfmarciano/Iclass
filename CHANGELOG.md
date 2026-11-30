@@ -4,6 +4,12 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
+### Instalação nova limpa e primeiro acesso do administrador
+- O IClass instalado do zero vem vazio: sem o curso de exemplo, sem as turmas 1DES e 2DES (que deixavam qualquer um se cadastrar). Só a escola "Minha instituição" e a conta do administrador por criar; a aparência é a padrão do IClass até a escola mudar em Identidade. (OPS-09)
+- Na instalação nova, o navegador abre a página **Vamos configurar o IClass**: quem instalou digita o nome, o e-mail e uma senha e já entra no painel, sem procurar a senha temporária no arquivo `bootstrap-admin.txt`. A página só funciona no computador onde o IClass foi instalado; de outro aparelho, ela só diz onde abrir. Enquanto ninguém criou a conta, a tela de entrada também leva a ela. (OPS-09, UXI-04)
+- Entrar com a `admin@local` e a senha temporária e trocar a senha continua valendo. Nos dois caminhos, o arquivo com a senha temporária é apagado e a Auditoria registra; no IClass que já estava em uso, o arquivo que sobrou de uma senha já trocada é apagado ao ligar. (SEG-21)
+- Quem já usa o IClass não vê nada disso: o banco com cursos ou contas fica marcado como configurado, também depois de abrir a versão anterior ou de restaurar um backup. (OPS-21)
+
 ### Critérios de avaliação e avaliações da turma (servidor)
 - O curso pode ter critérios de avaliação: média mínima, frequência mínima, etapas com peso (até seis), recuperação por etapa e final, menções (MB, B, R, I ou outra lista, sempre com uma que começa em 0,0) e situação por disciplina ou da turma. Sem critérios, as médias continuam exatamente como antes. Quem tem "Gerenciar cursos" grava a regra; o professor vê. Antes de salvar, a prévia mostra quais alunos mudam de média ou de situação. Mudar a regra de um curso com nota já publicada pede o motivo, que fica na Auditoria.
 - O professor monta o plano de avaliação da turma: a etapa e o peso de cada prova, qual prova é recuperação de qual etapa e o que fica fora da média.

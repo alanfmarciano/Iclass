@@ -26,6 +26,7 @@ const { syncedFolderInfo } = require('./utils/syncedFolder.js');
 const { clearRevokedSessionReasons, clearSessions, persistedRevocationRows, persistedSessionRows, revokeAdminSessions, revokeStudentSession, sessionRowBelongsTo } = require('./utils/authSessions.js');
 const dbFile = require('./utils/dbFile.js');
 const schemaMigrations = require('./utils/schemaMigrations.js');
+const setupState = require('./utils/setupState.js');
 
 function legacyHashPassword(password) {
     const salt = 'senai_salt_4.0_!@#';
@@ -535,6 +536,7 @@ function currentProtectedConfig(memory = memoryDB) {
     return {
         backup: settings.backup === undefined ? undefined : structuredClone(settings.backup),
         install: settings.install && typeof settings.install === 'object' && !Array.isArray(settings.install) ? structuredClone(settings.install) : undefined,
+        setup: settings.setup && typeof settings.setup === 'object' && !Array.isArray(settings.setup) ? structuredClone(settings.setup) : undefined,
         examAnswerSecret: typeof config.examAnswerSecret === 'string' ? config.examAnswerSecret : undefined,
     };
 }
@@ -554,6 +556,13 @@ function keepProtectedConfig(memory, context = {}) {
     // migração '2026-11-p6-instalacao'), fica a que a migração acabou de dar à memória
     // restaurada: identidade nunca é apagada.
     if (previous.install !== undefined) settings.install = structuredClone(previous.install);
+    // A configuração inicial desta instalação (settings.setup, A20 / P6-S6) também fica a
+    // de agora. Depois, a mesma conferência da migração '2026-11-p6-setup-migrado': um
+    // backup em uso restaurado numa instalação nova antes do primeiro acesso deixa de pedir
+    // o primeiro acesso e o assistente (o banco agora tem cursos e contas). Sem uma de antes,
+    // fica a que a normalização deu à memória restaurada.
+    if (previous.setup !== undefined) settings.setup = structuredClone(previous.setup);
+    setupState.markSetupOfExistingData(memory, { now: Date.now() });
     if ((typeof config.examAnswerSecret !== 'string' || config.examAnswerSecret.length < 32)
         && typeof previous.examAnswerSecret === 'string' && previous.examAnswerSecret.length >= 32) {
         config.examAnswerSecret = previous.examAnswerSecret;
@@ -974,11 +983,52 @@ async function loadDerivedTables() {
     }
 }
 
+// Arquivo da senha temporária da admin@local (bootstrap): só existe até o administrador de
+// verdade ser criado (A20 / P6-S6, SEG-21).
+function bootstrapCredentialFile() {
+    return path.join(DATA_DIR, setupState.BOOTSTRAP_CREDENTIAL_FILE);
+}
+
+// Apaga o bootstrap-admin.txt (A20 / P6-S6: SEG-21, D16 do P6) e registra
+// bootstrap_credential_removed na auditoria (sem gravar: quem chama grava). quando:
+// 'primeiro-acesso' (POST /api/setup/first-admin), 'troca-de-senha' (a admin@local trocou a
+// senha temporária) ou 'migracao' (boot com o arquivo sobrando de uma senha que já não
+// vale). Sem o arquivo, nada muda. Falha ao apagar não derruba quem chamou: fica no
+// crash.log e a auditoria não diz que apagou. Devolve true se apagou.
+function removeBootstrapCredential(memory = memoryDB, { quando, req, actor } = {}) {
+    const file = bootstrapCredentialFile();
+    if (!fs.existsSync(file)) return false;
+    try {
+        fs.rmSync(file, { force: true });
+    } catch (err) {
+        logError('[BANCO] apagar a senha inicial (bootstrap-admin.txt)', err);
+        return false;
+    }
+    if (fs.existsSync(file)) return false;
+    require('./utils/audit.js').recordAudit(memory, {
+        req,
+        actor: actor || 'sistema',
+        action: 'bootstrap_credential_removed',
+        category: 'security',
+        details: { quando },
+    });
+    return true;
+}
+
+// O arquivo sobrou de uma senha que já não vale? A admin@local não existe mais ou já não
+// tem a troca obrigatória (trocou a senha temporária). Conferido em todo boot: o banco da
+// versão 281029f, que nunca apagava o arquivo, e a 281029f aberta de novo depois da
+// atualização.
+function bootstrapCredentialIsStale(memory = memoryDB) {
+    const account = setupState.findBootstrapAccount(memory);
+    return !account || account.mustChangePassword !== true;
+}
+
 function bootstrapAdminPassword() {
     if (process.env.TEST_MODE === '1') return 'admin';
     const configured = String(process.env.ICLASS_BOOTSTRAP_ADMIN_PASSWORD || '').trim();
     if (configured) return configured;
-    const file = path.join(DATA_DIR, 'bootstrap-admin.txt');
+    const file = bootstrapCredentialFile();
     if (fs.existsSync(file)) {
         const match = fs.readFileSync(file, 'utf8').match(/^Senha temporária:\s*(.+)$/m);
         if (match) return match[1].trim();
@@ -989,8 +1039,29 @@ function bootstrapAdminPassword() {
     return generated;
 }
 
-// Inicializa Defaults se o banco de dados estiver vazio
+// Itens liberados do curso legado (só no modo demonstração).
+function legacyReleasedItems() {
+    const items = {};
+    ['FUTEC', 'FECOP', 'IRCOM'].forEach(m => {
+        for (let i = 1; i <= 5; i++) {
+            items[`Apostila_${m}_${i}`] = true;
+            items[`Avaliacao_${m}_${i}`] = false;
+        }
+    });
+    return items;
+}
+
+// Inicializa Defaults se o banco de dados estiver vazio.
+// Instalação limpa (A20 / P6-S6: OPS-09, UXI-04; D15 do P6): fora do TEST_MODE, só nascem
+// a conta admin@local (com a troca obrigatória e a senha temporária no
+// bootstrap-admin.txt, até o primeiro acesso), a escola padrão "Minha instituição" e o
+// config vazio (releasedItems {}). Sem o curso legado, sem as turmas 1DES/2DES (que
+// nasciam com autocadastro aberto) e sem a identidade gravada pelo seed (a marca fica vazia
+// e vale o padrão de fábrica de utils/branding.js até a escola mudar). Também não recria o curso legado num banco em que os cursos
+// foram apagados. Com TEST_MODE=1 tudo continua como antes: o seed e os testes de ponta a
+// ponta dependem de curso_legacy_01 e 1DES.
 function populateDefaultsIfEmpty() {
+    const demoSeed = process.env.TEST_MODE === '1';
     if (memoryDB.admins.length === 0) {
         const initialPassword = bootstrapAdminPassword();
         memoryDB.admins = [{
@@ -1019,15 +1090,8 @@ function populateDefaultsIfEmpty() {
         saveToDisk();
     }
     
-    if (memoryDB.classes.length === 0) {
-        const defaultReleasedItems = {};
-        const modules = ['FUTEC', 'FECOP', 'IRCOM'];
-        modules.forEach(m => {
-            for (let i = 1; i <= 5; i++) {
-                defaultReleasedItems[`Apostila_${m}_${i}`] = true;
-                defaultReleasedItems[`Avaliacao_${m}_${i}`] = false;
-            }
-        });
+    if (demoSeed && memoryDB.classes.length === 0) {
+        const defaultReleasedItems = legacyReleasedItems();
         memoryDB.classes = [
             { 
                 name: '1DES', 
@@ -1050,7 +1114,7 @@ function populateDefaultsIfEmpty() {
         ];
     }
 
-    if (Object.keys(memoryDB.branding).length === 0) {
+    if (demoSeed && Object.keys(memoryDB.branding).length === 0) {
         memoryDB.branding = {
             id: 'default',
             institutionName: 'IClass',
@@ -1063,7 +1127,7 @@ function populateDefaultsIfEmpty() {
     if (!Array.isArray(memoryDB.schools) || memoryDB.schools.length === 0) {
         memoryDB.schools = [{
             id: 'escola_default',
-            name: (memoryDB.branding && memoryDB.branding.institutionName) || 'Minha Instituição',
+            name: (memoryDB.branding && memoryDB.branding.institutionName) || (demoSeed ? 'Minha Instituição' : 'Minha instituição'),
             info: {},
             branding: {},
             createdAt: Date.now()
@@ -1072,7 +1136,7 @@ function populateDefaultsIfEmpty() {
     const defaultSchoolId = (memoryDB.schools[0] && memoryDB.schools[0].id) || 'escola_default';
     (memoryDB.courses || []).forEach(c => { if (c && !c.schoolId) c.schoolId = defaultSchoolId; });
 
-    if (memoryDB.courses.length === 0) {
+    if (demoSeed && memoryDB.courses.length === 0) {
         // Migration will populate structure if it comes from legacy courseStructure
         memoryDB.courses = [
             {
@@ -1119,13 +1183,8 @@ function populateDefaultsIfEmpty() {
     }
 
     const fallbackCourseId = memoryDB.courses[0] && memoryDB.courses[0].id ? memoryDB.courses[0].id : 'curso_legacy_01';
-    const fallbackReleasedItems = {};
-    ['FUTEC', 'FECOP', 'IRCOM'].forEach(m => {
-        for (let i = 1; i <= 5; i++) {
-            fallbackReleasedItems[`Apostila_${m}_${i}`] = true;
-            fallbackReleasedItems[`Avaliacao_${m}_${i}`] = false;
-        }
-    });
+    // Turma sem a lista de liberados: as unidades do curso legado só no modo demonstração.
+    const fallbackReleasedItems = demoSeed ? legacyReleasedItems() : {};
 
     memoryDB.classes.forEach(cls => {
         if (!cls.courseId) cls.courseId = fallbackCourseId;
@@ -1135,20 +1194,18 @@ function populateDefaultsIfEmpty() {
         if (typeof cls.registrationEnabled !== 'boolean') cls.registrationEnabled = true;
     });
 
-    if (!memoryDB.config || !memoryDB.config.releasedItems) {
-        const defaultReleasedItems = {};
-        const modules = ['FUTEC', 'FECOP', 'IRCOM'];
-        modules.forEach(m => {
-            for (let i = 1; i <= 5; i++) {
-                defaultReleasedItems[`Apostila_${m}_${i}`] = true;
-                defaultReleasedItems[`Avaliacao_${m}_${i}`] = false;
-            }
-        });
+    if (demoSeed && (!memoryDB.config || !memoryDB.config.releasedItems)) {
         memoryDB.config = {
             adminPassword: bootstrapAdminPassword(),
             activeExamKey: null,
-            releasedItems: defaultReleasedItems
+            releasedItems: legacyReleasedItems()
         };
+    } else if (!demoSeed) {
+        // Fora do modo demonstração, o config vazio: sem o campo adminPassword (a senha
+        // antiga do config, que ninguém lê, recriava o bootstrap-admin.txt) e sem trocar o
+        // config que já existe (as configurações de Sistema ficam).
+        if (!memoryDB.config || typeof memoryDB.config !== 'object' || Array.isArray(memoryDB.config)) memoryDB.config = { activeExamKey: null };
+        if (!memoryDB.config.releasedItems || typeof memoryDB.config.releasedItems !== 'object') memoryDB.config.releasedItems = {};
     }
 }
 
@@ -1712,6 +1769,15 @@ async function init(options = {}) {
         };
     } else {
         bootSchemaInfo = { bancoNovo: boot.bancoNovo, pendentes: plan.pending.map(row => row.id), desconhecidas: plan.unknown.slice(), aplicadasAgora: [], atualizacao: null, backup: null, restauracao: true };
+    }
+    // Senha inicial que sobrou no disco (A20 / P6-S6, SEG-21): a admin@local já trocou a
+    // senha temporária, ou não existe mais (o banco do Alan, da versão 281029f, que nunca
+    // apagava o arquivo). Conferido em todo boot, não só uma vez: a 281029f aberta de novo
+    // depois da atualização também não apaga. Entra na mesma gravação (auditoria
+    // bootstrap_credential_removed, quando 'migracao').
+    if (schemaMode === 'boot' && bootstrapCredentialIsStale(memoryDB)
+        && removeBootstrapCredential(memoryDB, { quando: 'migracao' })) {
+        needsSave = true;
     }
     if (needsSave) {
         await saveToDisk();
@@ -2323,6 +2389,10 @@ module.exports = {
     takeBootAuthSessionRows,
     // Encerra as sessões de uma conta, também as do boot ainda não retomadas.
     revokeAccountSessions,
+    // Senha inicial da admin@local no disco (A20 / P6-S6, SEG-21): o arquivo e quem o apaga
+    // (primeiro acesso e troca da senha temporária).
+    bootstrapCredentialFile,
+    removeBootstrapCredential,
     // Ganchos pós-restauração ({ name, run }) e quem os roda (utils/backup.js).
     afterRestore: AFTER_RESTORE_HOOKS,
     runAfterRestore,

@@ -40,14 +40,15 @@
 // dado no formato antigo depois da migração (o Alan volta de versão, abre a pasta antiga).
 // Cada item: { id, nome, run(memory, ctx) => boolean }, idempotente; grava só se mudou. A
 // primeira é ensureStudentIds (P4-S3, C1); depois dela vêm a da identidade da instalação
-// (A1), a do token fora do histórico (A4) e a do dia não letivo (B3). As normalizações
-// antigas do init (contas, senhas, studentClass, provas resetadas) continuam onde estão
-// (D2 do P6).
+// (A1), a do token fora do histórico (A4), a do dia não letivo (B3) e a da configuração
+// inicial (A20). As normalizações antigas do init (contas, senhas, studentClass, provas
+// resetadas) continuam onde estão (D2 do P6).
 // A marca de dia não letivo na presença do login (B3 / P2-S5) também é daqui: a versão
 // anterior não conhece os dias não letivos e cria presença do login num feriado, e o
 // backup de antes deles volta a presença sem a marca enquanto os dias ficam (missing
 // 'keep'). Só marca o que um dia cadastrado cobre (sem dia cadastrado, não muda nada).
 const academicCalendar = require('../utils/academicCalendar.js');
+const setupState = require('../utils/setupState.js');
 const studentIdentity = require('../utils/studentIdentity.js');
 
 const MIGRATIONS = Object.freeze([
@@ -133,6 +134,23 @@ const MIGRATIONS = Object.freeze([
             });
             return changed;
         },
+    }),
+    // Banco que já estava em uso não passa pelo primeiro acesso nem pelo assistente (A20 /
+    // P6-S6: OPS-09, UXI-04; D16 do P6): com um curso, outra conta do painel ou a
+    // admin@local já com a senha trocada, settings.setup ganha origem 'migrada' e
+    // administradorEm e assistenteConcluidoEm valem o momento desta migração (o banco do
+    // Alan). Sem nada configurado (instalação nova), só origem 'instalacao-nova'. O que já
+    // estava gravado fica (setup com administradorEm não muda). A mesma conferência roda em
+    // todo boot (BOOT_NORMALIZATIONS, abaixo), porque a versão 281029f apaga a seção ao
+    // salvar Configurações.
+    Object.freeze({
+        id: '2026-11-p6-setup-migrado',
+        nome: 'Marca a configuração inicial como feita no banco que já estava em uso',
+        tipo: 'memoria',
+        run(memory, ctx) {
+            return setupState.markSetupOfExistingData(memory, ctx);
+        },
+        dependencias: setupState.MARK_SETUP_DEPENDENCIES,
     }),
 ]);
 
@@ -248,6 +266,18 @@ const BOOT_NORMALIZATIONS = Object.freeze([
         nome: 'Confere a marca de dia não letivo na presença automática',
         run(memory) {
             return academicCalendar.syncNonSchoolDayMarks(memory).changedIds.length > 0;
+        },
+    }),
+    // Configuração inicial do banco em uso (A20 / P6-S6): a versão 281029f não conhece
+    // settings.setup e apaga a seção ao salvar Configurações; um backup restaurado pode
+    // chegar sem ela. A mesma regra da linha '2026-11-p6-setup-migrado': banco em uso sem
+    // administradorEm volta a ser 'migrada' (o assistente não aparece para quem já usa o
+    // IClass). Setup com administradorEm não muda. Idempotente: grava só se mudou.
+    Object.freeze({
+        id: '2026-11-p6-setup-migrado-sempre',
+        nome: 'Confere a marca da configuração inicial',
+        run(memory, ctx) {
+            return setupState.markSetupOfExistingData(memory, ctx);
         },
     }),
 ]);

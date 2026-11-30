@@ -205,10 +205,12 @@ test('[UC-ESQUEMA-001] migrações publicadas são imutáveis: o código de cada
     // identidade da instalação (A1), a do token fora do histórico das configurações salvas
     // (A4, ajuste 2: a 281029f volta a gravar o token em texto se abrir o banco migrado) e a
     // marca de dia não letivo na presença do login (B3 / P2-S5).
-    assert.deepEqual(BOOT_NORMALIZATIONS.map(row => row.id), ['2026-11-p4-ids-alunos-sempre', '2026-11-p6-instalacao-sempre', '2026-11-p3-token-historico-sempre', '2026-11-p2-presenca-dia-nao-letivo']);
+    // A20 / P6-S6: depois delas, a conferência da configuração inicial (a 281029f apaga
+    // settings.setup ao salvar Configurações).
+    assert.deepEqual(BOOT_NORMALIZATIONS.map(row => row.id), ['2026-11-p4-ids-alunos-sempre', '2026-11-p6-instalacao-sempre', '2026-11-p3-token-historico-sempre', '2026-11-p2-presenca-dia-nao-letivo', '2026-11-p6-setup-migrado-sempre']);
     // A ordem das migrações segue o boot_prepareServer do plano: base, instalação, ids dos
-    // alunos e token do histórico.
-    assert.deepEqual(MIGRATIONS.map(row => row.id), ['2026-11-p6-base', '2026-11-p6-instalacao', '2026-11-p4-ids-alunos', '2026-11-p3-token-historico']);
+    // alunos, token do histórico e setup migrado (A20).
+    assert.deepEqual(MIGRATIONS.map(row => row.id), ['2026-11-p6-base', '2026-11-p6-instalacao', '2026-11-p4-ids-alunos', '2026-11-p3-token-historico', '2026-11-p6-setup-migrado']);
     assert.ok(Object.isFrozen(MIGRATIONS) && Object.isFrozen(BOOT_NORMALIZATIONS));
     // O hash não depende do fim de linha (checkout no Windows com CRLF).
     const row = { id: '2026-11-teste-crlf', tipo: 'memoria', run: { toString: () => 'run() {\r\n    return false;\r\n}' } };

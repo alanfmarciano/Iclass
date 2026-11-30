@@ -459,6 +459,9 @@ function decisions(virtualEmail) {
         'POST /api/test/seed': 'recusada',
         'POST /api/setup/quick-session': 'recusada',
         'POST /api/setup/admin-session': 'recusada',
+        // Primeiro acesso (fase 3, A20 / P6-S6): do instrutor, só no computador do IClass.
+        'GET /api/setup/state': 'recusada',
+        'POST /api/setup/first-admin': 'recusada',
         'GET /api/settings/public': read('/api/settings/public'),
         'GET /api/session/status': read('/api/session/status'),
         'GET /api/connection': read('/api/connection'),

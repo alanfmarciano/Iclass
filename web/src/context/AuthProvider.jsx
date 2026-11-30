@@ -355,6 +355,14 @@ export function AuthProvider({ children }) {
     return establishAdminSession(who, email, { localSetupMode: false })
   }, [establishAdminSession])
 
+  // Primeiro acesso (fase 3, A20 / P6-S6): cria o administrador de verdade no computador
+  // do IClass, sem a senha temporária; a resposta é a do admin-login (com o redirect).
+  const loginFirstAdmin = useCallback(async ({ nome, email, senha }) => {
+    const who = await api.post('/api/setup/first-admin', { nome, email, senha }, { auth: false })
+    establishAdminSession(who, email, { localSetupMode: false })
+    return who
+  }, [establishAdminSession])
+
   const loginAdminSetup = useCallback(async (token) => {
     const who = await api.post('/api/setup/admin-session', { token }, { auth: false })
     return establishAdminSession(who, who.email, { localSetupMode: who.localSetupMode === true })
@@ -523,7 +531,7 @@ export function AuthProvider({ children }) {
   const readOnly = auth?.role === 'admin' && isReadOnlyAccount(auth)
 
   return (
-    <AuthCtx.Provider value={{ auth, readOnly, authReady, maintenance, loginAdmin, loginAdminSetup, loginLocalQuick, loginStudent, logout, endSessionFromError, setAuth, setActiveClass, setActiveCourse, setActiveWorkspace, clearActiveWorkspace, setLeaveGuard, syncPasswordChange, preview, startPreview, endPreview, previewNotice, clearPreviewNotice, previewReturn }}>
+    <AuthCtx.Provider value={{ auth, readOnly, authReady, maintenance, loginAdmin, loginAdminSetup, loginFirstAdmin, loginLocalQuick, loginStudent, logout, endSessionFromError, setAuth, setActiveClass, setActiveCourse, setActiveWorkspace, clearActiveWorkspace, setLeaveGuard, syncPasswordChange, preview, startPreview, endPreview, previewNotice, clearPreviewNotice, previewReturn }}>
       {children}
     </AuthCtx.Provider>
   )

@@ -318,7 +318,23 @@ test('[UC-INSTALACAO-001] instalação nova liga a versão instalada (Node, supe
     assert.equal(world.spawns[0].nodePath, path.join(program, 'node', 'node'), 'o Node da versão instalada, não o do pacote baixado');
     assert.equal(world.spawns[0].cwd, program);
     assert.equal(world.spawns[0].env.ICLASS_DATA_DIR, path.join(root, 'dados'));
+    // Instalação nova sem dados (A20 / P6-S6): o navegador abre no primeiro acesso.
+    assert.deepEqual(world.browser, [`http://localhost:${world.port}/primeiro-acesso`]);
+    assert.match(world.text(), /O navegador vai abrir na página do primeiro acesso: crie ali a conta do administrador\./);
+});
+
+// [UC-PRIMEIROUSO-002] Com dados na pasta (reinstalar apontando para os dados de antes) ou
+// numa atualização, o navegador abre na página de sempre: o primeiro acesso é só da
+// instalação nova vazia.
+test('[UC-PRIMEIROUSO-002] instalação nova com dados na pasta abre a página de sempre, não o primeiro acesso', async () => {
+    const root = newRoot('com-dados-');
+    fs.mkdirSync(path.join(root, 'dados'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'dados', 'database.db'), 'banco');
+    const world = createWorld({ projectRoot: makePackage('3.1.0') });
+    const result = await world.launcher.instalar({ destino: root, sim: true });
+    assert.equal(result.code, 0, world.text());
     assert.deepEqual(world.browser, [`http://localhost:${world.port}/`]);
+    assert.doesNotMatch(world.text(), /primeiro acesso/);
 });
 
 test('[UC-INSTALACAO-001] atualizar guarda as duas últimas versões e nunca toca em dados, conteudo e cursos-arquivados', async () => {
