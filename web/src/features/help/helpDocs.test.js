@@ -6,6 +6,8 @@ import aluno from './conteudo/aluno.md?raw'
 import instalacao from './conteudo/instalacao-e-rede.md?raw'
 import perguntas from './conteudo/perguntas-frequentes.md?raw'
 import problemas from './conteudo/problemas.md?raw'
+import { SERVER_OUTAGE_MAX_MINUTES } from '../admin/serverOutage'
+import { nameStateText } from '../admin/sistema/NomeNaRedeSection'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -158,6 +160,75 @@ describe('[UC-AJUDA-003] listas do texto renderizado', () => {
     const html = helpMarkdownToHtml(corpo, 1)
     expect(html).toMatch(/<ol[^>]*>/)
     expect((html.match(/<li>/g) || []).length).toBeGreaterThanOrEqual(7)
+  })
+})
+
+// A22 ajuste 2: o texto da ajuda segue o que o servidor faz de verdade (lido do código).
+describe('[UC-AJUDA-003] a ajuda diz o que o IClass faz quando o computador desliga, troca de computador e o nome na rede', () => {
+  const section = (text, id) => parseHelpDocument(text).secoes.find((item) => item.id === id)?.corpo || ''
+  const backend = (file) => readFileSync(join(__dirname, '../../../../backend/utils', file), 'utf8')
+  const minutes = (file, name) => {
+    const match = backend(file).match(new RegExp(`const ${name} = (\\d+) \\* 60 \\* 1000`))
+    expect(match, `${file} ${name}`).toBeTruthy()
+    return Number(match[1])
+  }
+  const maxCompensation = minutes('serverLifecycle.js', 'OUTAGE_MAX_COMPENSATION_MS')
+  const resumeMax = minutes('sessionConfig.js', 'SESSION_RESUME_MAX_DOWNTIME_MS')
+
+  it('o tempo parado só volta sozinho até o limite do servidor; acima dele o professor decide, e com mais de 60 min todos entram de novo', () => {
+    expect(SERVER_OUTAGE_MAX_MINUTES).toBe(maxCompensation)
+    const textos = [['aluno#prova-e-conexao', section(aluno, 'prova-e-conexao')], ['faq#prova-sem-rede', section(perguntas, 'prova-sem-rede')], ['instrutor#monitor', section(instrutor, 'monitor')]]
+    for (const [name, corpo] of textos) {
+      // Antes: "o tempo que ficou parado (até 15 minutos) é devolvido: você não perde tempo de
+      // prova", como se uma parada maior devolvesse 15 min (não devolve nada).
+      expect(corpo, name).not.toMatch(/\(até \d+ minutos\) é devolvido/)
+      expect(corpo, name).not.toContain('você não perde tempo de prova')
+      expect(corpo, name).not.toContain('ninguém volta para a tela de entrada')
+      expect(corpo, name).toContain(`em até ${maxCompensation} minutos`)
+      expect(corpo, name).toMatch(/não volta sozinho/)
+    }
+    expect(section(perguntas, 'prova-sem-rede')).toContain(`mais de ${resumeMax} minutos desligado, todos entram de novo`)
+    expect(section(instrutor, 'monitor')).toContain(`mais de ${resumeMax} minutos fora do ar, todos entram de novo`)
+    expect(resumeMax).toBe(60)
+    expect(section(aluno, 'prova-e-conexao')).toContain('mais de uma hora, entre de novo com a sua senha')
+  })
+
+  it('os dois manuais dizem a mesma coisa da troca de IP: com dados móveis o celular não chega ao IClass', () => {
+    const monitor = section(instrutor, 'monitor')
+    expect(monitor).not.toMatch(/Wi-Fi para os dados/)
+    expect(monitor).toContain('Com os dados móveis o celular não chega ao IClass')
+    expect(section(aluno, 'prova-e-conexao')).toContain('com os dados móveis o celular não chega ao IClass')
+  })
+
+  it('trocar de computador: os arquivos entregues não vão no ZIP e voltam pelo destino externo; a licença é aceita de novo', () => {
+    // backupArchive.js: data/entregas nunca entra num backup (contrato C7), e a Biblioteca
+    // (data/uploads) só entra no completo.
+    const archive = backend('backupArchive.js')
+    expect(archive).toMatch(/'lixeira', 'entregas'\]/)
+    expect(archive).toMatch(/prefix: 'data\/uploads', dir: runtimePaths\.UPLOADS_DIR, completoOnly: true/)
+    const outro = section(perguntas, 'outro-computador')
+    expect(outro).toContain('não entram no ZIP')
+    expect(outro).toContain('**Trazer arquivos do destino externo**')
+    expect(outro).toContain('aceite de novo a licença de uso')
+    const dados = section(perguntas, 'onde-ficam-os-dados')
+    expect(dados).not.toMatch(/O backup diário guarda uma cópia;/)
+    expect(dados).toContain('não leva os arquivos da **Biblioteca** nem os arquivos que os alunos entregam')
+  })
+
+  it('cada estado do nome na rede da tela Sistema aparece no manual e no guia de instalação', () => {
+    const labels = [
+      [{ estado: 'ativo', configurado: 'iclass', emUso: 'iclass' }, 'Ativo'],
+      [{ estado: 'ativo', configurado: 'iclass', emUso: 'iclass-2' }, 'Em uso por outro computador'],
+      [{ estado: 'conflito', configurado: 'iclass' }, 'Em uso por outros computadores'],
+      [{ estado: 'sondando', configurado: 'iclass' }, 'Conferindo'],
+      [{ estado: 'indisponivel', configurado: 'iclass' }, 'Indisponível neste computador'],
+      [{ estado: 'desligado', configurado: 'iclass' }, 'Desligado'],
+    ]
+    for (const [name, label] of labels) {
+      expect(nameStateText(name, 3000).text.startsWith(label), label).toBe(true)
+      expect(section(instrutor, 'sistema'), `instrutor ${label}`).toContain(`**${label}**`)
+      expect(section(instalacao, 'nome-na-rede'), `instalacao ${label}`).toContain(`**${label}**`)
+    }
   })
 })
 

@@ -11,7 +11,7 @@ Não. O IClass funciona pela rede da escola: os alunos entram pela Wi-Fi da sala
 
 ## Onde ficam os dados? {#onde-ficam-os-dados}
 
-No computador onde o IClass está instalado (na instalação pelo pacote, em `C:\IClass\dados`, `C:\IClass\conteudo` e `C:\IClass\cursos-arquivados`). O backup diário guarda uma cópia; escolha um destino externo em **Sistema > Backup** para ter a cópia fora do computador.
+No computador onde o IClass está instalado (na instalação pelo pacote, em `C:\IClass\dados`, `C:\IClass\conteudo` e `C:\IClass\cursos-arquivados`). O backup diário guarda uma cópia dos dados (alunos, notas, provas e apostilas), mas não leva os arquivos da **Biblioteca** nem os arquivos que os alunos entregam nas tarefas. Escolha um destino externo (pendrive ou HD) em **Sistema > Backup**: ele recebe a cópia completa, com a Biblioteca, e uma cópia dos arquivos entregues, fora do computador.
 
 ## Como sei qual versão do IClass estou usando? {#qual-versao}
 
@@ -39,11 +39,11 @@ Depois de 5 senhas erradas seguidas, a conta espera um pouco antes da próxima t
 
 ## Como passo o IClass para outro computador? {#outro-computador}
 
-No computador antigo, em **Sistema > Backup**, use **Baixar completo (ZIP)** (só o administrador). Instale o IClass no computador novo, crie a conta de administrador e, em **Sistema > Backup**, use **Restaurar de um arquivo** com esse ZIP. Na conferência, marque a opção de trazer os professores do backup. Os alunos, as notas, as provas e as apostilas vão junto. Os aparelhos que tinham instalado o certificado da conexão segura precisam instalar o do computador novo.
+No computador antigo, em **Sistema > Backup**, use **Baixar completo (ZIP)** (só o administrador). Instale o IClass no computador novo, crie a conta de administrador e, em **Sistema > Backup**, use **Restaurar de um arquivo** com esse ZIP. Na conferência, marque a opção de trazer os professores do backup. Os alunos, as notas, as provas, as apostilas e a Biblioteca vão junto. Os arquivos que os alunos entregaram nas tarefas não entram no ZIP: ligue no computador novo o pendrive ou HD que era o destino externo do antigo, escolha-o como destino em **Sistema > Backup** e use **Trazer arquivos do destino externo** (no cartão **Armazenamento**). Se o computador antigo nunca teve destino externo, escolha um nele e espere o backup do dia (ou use **Fazer backup agora**) antes de trocar. Se o painel pedir, aceite de novo a licença de uso: o aceite é de cada computador. Os aparelhos que tinham instalado o certificado da conexão segura precisam instalar o do computador novo.
 
 ## O que acontece com a prova se a luz ou a Wi-Fi cair? {#prova-sem-rede}
 
-As respostas ficam guardadas no aparelho do aluno e são enviadas quando a conexão volta; o aluno continua respondendo. Se o computador do IClass desligar ou reiniciar, ninguém volta para a tela de entrada: quando o IClass liga de novo, a prova continua, e o tempo que ficou parado (até 15 minutos) é devolvido à turma. Durante a prova, o IClass não deixa o computador dormir.
+As respostas ficam guardadas no aparelho do aluno e são enviadas quando a conexão volta; o aluno continua respondendo. Se o computador do IClass desligar ou reiniciar, a prova continua quando ele liga de novo. Se voltou em até 15 minutos, o tempo que ficou parado é devolvido à turma sozinho e ninguém precisa entrar de novo. Se demorou mais, o tempo não volta sozinho: o Monitor avisa e o professor decide se dá mais tempo (quem já tinha passado do prazo tem a prova entregue com as respostas que chegaram). Se ficou mais de 60 minutos desligado, todos entram de novo com a senha. Durante a prova, o IClass não deixa o computador dormir.
 
 ## Dá para apagar um aluno? {#apagar-aluno}
 
