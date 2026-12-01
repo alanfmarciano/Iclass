@@ -11,8 +11,9 @@
 //   imagem; quem fez a regular não entra;
 // - [UC-PROVA-008] a Avaliacao_FECOP_4 agendada para o próximo dia útil, 08:00 às 09:30
 //   no fuso da escola: a Alice vê "Abre em ..." e a varredura abre na hora.
-// Um seed de novo não duplica nada e devolve as entregas ao estado inicial; a avaliação
-// que o professor editou pela tela fica como ele deixou.
+// Um seed de novo não duplica nada e volta a demonstração ao começo (as entregas da
+// regular, a segunda chamada já iniciada ou encerrada e o gabarito); a avaliação que o
+// professor editou pela tela fica como ele deixou.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -220,3 +221,59 @@ test('[UC-PROVA-008] seed de novo: nada duplica, as entregas voltam ao estado in
     assert.equal(db.memory.evaluations[demo.TYPES_EXAM].title, 'Minha prova de redes');
     assert.equal(db.memory.evaluations[demo.TYPES_EXAM].questions.length, 2);
 });
+
+// Ajuste 1 do A24: o seed de novo volta a segunda chamada ao começo, esteja ela em
+// andamento ou encerrada. Antes, a entrega real da Alice e o estado da tentativa dela
+// ficavam ligados ao mesmo id e ela levava "Limite de tentativas atingido".
+for (const ending of ['em andamento', 'encerrada']) {
+    test(`[UC-PROVA-006] seed de novo com a segunda chamada ${ending}: a Alice volta à lista e começa a prova de novo`, async () => {
+        // O teste anterior editou a prova pela tela; sem ela, o seed põe a de demonstração.
+        delete db.memory.evaluations[demo.TYPES_EXAM];
+        await seed();
+        const admin = createAdminSession(db.memory, 'admin@teste.local');
+        const control = action => request(app)
+            .post(`/api/admin/exam-applications/${demo.IDS.secondCall}/control`)
+            .set('x-admin-session', admin)
+            .send({ action, inProgressPolicy: 'discard' });
+        assert.equal((await control('start')).status, 200);
+        const alice = createStudentSession(db.memory, ALICE);
+        const attempt = await request(app)
+            .post(`/api/student/exam-applications/${demo.IDS.secondCall}/start-attempt`)
+            .set('x-session-token', alice)
+            .send({});
+        assert.equal(attempt.status, 200, JSON.stringify(attempt.body));
+        const submitted = await request(app)
+            .post('/api/student/submit')
+            .set('x-session-token', alice)
+            .send({
+                applicationId: demo.IDS.secondCall, attemptId: attempt.body.attemptId,
+                examConfigVersion: attempt.body.examConfigVersion, examKey: demo.TYPES_EXAM,
+                answers: { 1: 'A' }, studentClass: CLASS, courseId: COURSE,
+            });
+        assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+        assert.ok(db.memory.submissions.some(item => item.applicationId === demo.IDS.secondCall), 'entrega real da Alice');
+        if (ending === 'encerrada') assert.equal((await control('finish')).status, 200);
+        // O professor libera o gabarito depois de encerrar (a demonstração da revisão).
+        cls().releasedItems[`Gabarito_${demo.TYPES_EXAM}`] = true;
+
+        const body = await seed();
+        const secondCall = application(demo.IDS.secondCall);
+        assert.equal(secondCall.status, 'prepared');
+        assert.ok(secondCall.participants.includes(ALICE), 'a Alice volta à lista de quem faltou');
+        assert.deepEqual([...body.demo.exams.secondCall].sort(), [...secondCall.participants].sort());
+        assert.equal(db.memory.submissions.filter(item => item.applicationId === demo.IDS.secondCall).length, 0, 'sem entrega da segunda chamada');
+        assert.equal(demoSubmissions().length, 8);
+        assert.ok(!Object.values(db.memory.studentExamState || {}).some(state => state && state.applicationId === demo.IDS.secondCall), 'sem tentativa guardada');
+        assert.equal(cls().releasedItems[`Gabarito_${demo.TYPES_EXAM}`], false, 'gabarito bloqueado de novo');
+        assert.notEqual(cls().activeExamKey, demo.TYPES_EXAM);
+
+        assert.equal((await control('start')).status, 200);
+        const again = await request(app)
+            .post(`/api/student/exam-applications/${demo.IDS.secondCall}/start-attempt`)
+            .set('x-session-token', createStudentSession(db.memory, ALICE))
+            .send({});
+        assert.equal(again.status, 200, JSON.stringify(again.body));
+        assert.equal(again.body.questions.length, 6);
+        assert.equal((await control('finish')).status, 200);
+    });
+}

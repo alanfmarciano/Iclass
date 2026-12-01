@@ -13,7 +13,9 @@ O `npm run test:docs` confere que cada caso abaixo tem esta seção com os campo
 - **Segunda chamada preparada** da mesma prova para quem não fez a regular: Alice, João, Karen e Lucas. Ninguém mais a vê.
 - **`Avaliacao_FECOP_4` agendada** para o próximo dia útil, das 8h às 9h30 no relógio da escola. O aluno a vê em "Agendadas", sem questões; o Monitor mostra "Abre sozinha".
 
-Rodar o seed de novo volta as entregas e a agenda para o estado de demonstração, mas não mexe numa avaliação que o professor já editou (`revision` maior que zero). Coberto por `demo-provas-seed.test.js`.
+Rodar o seed de novo volta a demonstração ao começo: as 8 entregas voltam "Aguardando correção"; a segunda chamada volta preparada com os mesmos quatro, mesmo que tenha ficado em andamento ou já encerrada, sem as entregas e as tentativas de quem a fez (a Alice começa de novo); o gabarito volta bloqueado; e a agenda vencida ganha horário novo. Não mexe numa avaliação que o professor já editou (`revision` maior que zero): nela, as aplicações e as entregas da demonstração ficam como estão. Coberto por `demo-provas-seed.test.js`.
+
+Para mostrar a revisão do aluno (explicação, rubrica e comentário): corrija e publique a entrega de um aluno da regular, encerre a segunda chamada no Monitor (iniciada ou não) e só então libere o gabarito da `Avaliacao_IRCOM_2` em Materiais. Com a segunda chamada preparada ou em andamento, o gabarito fica travado (409, a aplicação da mesma prova ainda vai acontecer).
 
 ## UC-PROVA-004 — Prova com seis tipos de questão e nota por pontos
 
@@ -281,10 +283,10 @@ Para a sessão com o Alan no notebook da escola, depois de atualizar. Cada item 
 ## Para o Alan (em palavras simples)
 
 - A prova online agora aceita **seis tipos de questão**: uma correta, várias corretas, verdadeiro ou falso, número (com margem e unidade), resposta curta e dissertativa. Cada questão tem os seus pontos, e a nota é a soma.
-- **Dissertativa e resposta curta que não bate** ficam "Aguardando correção". Você corrige em Resultados → "Corrigir provas", marcando a rubrica; a nota só aparece para o aluno depois que você conclui e publica.
+- **Dissertativa** fica sempre "Aguardando correção". Na **resposta curta** (e na de número), a resposta que não bate com as aceitas vale zero sozinha; se você quiser olhar essas respostas, ligue na questão "Mandar para mim quando a resposta não bater", e aí elas também ficam "Aguardando correção". Você corrige em Resultados → "Corrigir provas", marcando a rubrica; a nota só aparece para o aluno depois que você conclui e publica.
 - **Foto na questão**: o aluno só vê a imagem durante a prova dele. Antes de começar, ou se ele não é da prova, a imagem não abre.
 - **Segunda chamada**: no "Para quem", escolha "Segunda chamada" e o IClass já marca quem faltou. Os outros alunos nem veem essa prova.
-- **Prova agendada**: escolha o dia e a hora de abrir e de fechar; a prova abre e fecha sozinha, mesmo sem você na sala. Se o computador estiver desligado na hora, a prova fica "perdida" e o IClass avisa em "Precisa de você".
+- **Prova agendada**: escolha o dia e a hora de abrir e de fechar; a prova abre e fecha sozinha, mesmo sem você na sala. Se o computador estiver desligado na hora de abrir e for ligado antes da hora de fechar, a prova abre atrasada assim que o IClass liga, e o IClass avisa do atraso em "Precisa de você". Se ele só for ligado depois da hora de fechar, a prova fica "perdida" (não abre sozinha) e o IClass avisa em "Precisa de você": aí você decide se abre à mão ou marca outro horário.
 - **Errou o gabarito?** Em Provas, na aplicação, "Corrigir gabarito" muda a resposta certa e refaz as notas, guardando a nota antiga com o motivo.
-- **Para experimentar sem mexer em turma de verdade**: no modo de teste, a turma 1DES de demonstração já vem com uma prova dos seis tipos, oito provas esperando correção, uma segunda chamada pronta e uma prova agendada para o próximo dia útil às 8h.
+- **Para experimentar sem mexer em turma de verdade**: no modo de teste, a turma 1DES de demonstração já vem com uma prova dos seis tipos, oito provas esperando correção, uma segunda chamada pronta e uma prova agendada para o próximo dia útil às 8h. Rodar o seed de novo deixa tudo como no começo. Para o aluno ver a correção com a explicação, encerre antes a segunda chamada: enquanto ela não acontece, o gabarito dessa prova fica travado.
 - **Voltar de versão**: depois de usar os tipos novos, a versão antiga do IClass não sabe corrigir essas questões. Se precisar voltar, restaure na versão antiga o backup `pre-atualizacao` que o IClass faz sozinho, em `data/backups`, na primeira vez que abre a versão nova. Nunca troque só a pasta do programa mantendo os dados.

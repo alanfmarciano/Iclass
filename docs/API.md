@@ -228,7 +228,7 @@ D23 e D24 do desenho do P3, em `utils/examVersions.js` (montar e conferir as ver
 
 ## Rotas das provas: índice (fase 3, A24 / P3-S14)
 
-Todas as rotas da prova online numa tabela só, com a permissão que o servidor exige (`ADMIN_API_PERMISSION_RULES` de `utils/adminPermissions.js`, a primeira regra que casa; "ou" = qualquer uma basta). O detalhe de cada uma está nas seções acima. O `npm run test:docs` confere esta tabela com o código: toda rota de `adminExamConfig.js`, `adminCorrections.js`, `adminQuestionBank.js` e `proctoring.js`, as de avaliação e do Monitor do `admin.js` e as de prova do `student.js` têm uma linha; cada linha é uma rota que existe; e a permissão escrita é a do servidor. Toda rota do painel confere também o escopo da turma do professor; as do aluno, a sessão dele e a matrícula na turma.
+Todas as rotas da prova online numa tabela só, com a permissão que o servidor exige (`ADMIN_API_PERMISSION_RULES` de `utils/adminPermissions.js`, a primeira regra que casa; "ou" = qualquer uma basta). O detalhe de cada uma está nas seções acima. O `npm run test:docs` confere esta tabela com o código: toda rota de `adminExamConfig.js`, `adminCorrections.js`, `adminQuestionBank.js` e `proctoring.js`, as de avaliação, do Monitor e das entregas (`/api/admin/submissions`) do `admin.js`, o "Limpar estado de prova", a imagem da questão (`/uploads/:filename`) e as de prova do `student.js` têm uma linha; cada linha é uma rota que existe; e a permissão escrita é a do servidor. Toda rota do painel confere também o escopo da turma do professor; as do aluno, a sessão dele e a matrícula na turma.
 
 | Método | Caminho | Permissão | O que faz |
 |---|---|---|---|
@@ -284,6 +284,16 @@ Todas as rotas da prova online numa tabela só, com a permissão que o servidor 
 | GET | `/api/admin/submissions/:id/correction` | `page.results` | questões da entrega para corrigir (resposta, resposta esperada, rubrica, `versao`) |
 | POST | `/api/admin/submissions/:id/correction` | `page.results` | lança os pontos e comentários e conclui a correção |
 | POST | `/api/admin/submissions/:id/review-requests/:requestId/answer` | `page.results` | responde o pedido de revisão do aluno |
+| GET | `/api/admin/submissions` | `page.results` | entregas das provas da turma (tela Resultados), com a nota calculada no servidor |
+| GET | `/api/admin/submissions/:id/review` | `page.results` | a tentativa inteira corrigida, com o gabarito, para o professor conferir |
+| POST | `/api/admin/submissions/publish` | `page.results` | publica as notas (só as corrigidas; as que aguardam correção ficam de fora) |
+| POST | `/api/admin/submissions/result-control` | `page.results` | escolhe quais tentativas contam e a regra da nota (maior, última, média, escolhida) |
+| GET | `/api/admin/submissions/manual-context` | `page.results` | totais da prova para lançar a nota da prova impressa |
+| POST | `/api/admin/submissions/create` | `page.results` | lança a nota da prova impressa (nota, acertos ou cartão-resposta) |
+| POST | `/api/admin/submissions/delete` | `page.results` | manda a entrega para a lixeira de notas (cópia na auditoria) |
+| GET | `/api/admin/submissions/deleted` | `page.results` | lixeira de notas da turma |
+| POST | `/api/admin/submissions/restore` | `page.results` | devolve a entrega da lixeira como estava |
+| POST | `/api/admin/flush-exam-state` | `system.manage` | "Limpar estado de prova" da turma (ou de uma aplicação), sem prova em andamento e sem apagar entregas nem registros |
 | GET | `/api/status` | sessão do aluno ou do painel | situação das provas da turma (só metadados; nunca questões) |
 | GET | `/api/student/exam-applications` | sessão do aluno | provas abertas para ele e as agendadas ("Abre em ...") |
 | GET | `/api/student/sync` | sessão do aluno | sincronização durante a prova (estado, tempo, mensagens, questões da tentativa) |
@@ -298,6 +308,7 @@ Todas as rotas da prova online numa tabela só, com a permissão que o servidor 
 | POST | `/api/student/message-history/delete` | sessão do aluno | tira a mensagem da lista do aluno |
 | POST | `/api/student/report-question` | sessão do aluno | contesta uma questão durante a prova |
 | POST | `/api/student/submit` | sessão do aluno | entrega a prova (a nota sai do servidor) |
+| GET | `/uploads/:filename` | sessão do painel; do aluno só durante a tentativa dele ou na revisão liberada | imagem da questão (`utils/examMedia.js`, `private, no-store`) |
 | POST | `/api/student/my-submissions` | sessão do aluno | entregas dele, com a revisão quando liberada |
 | POST | `/api/student/submissions/:id/review-request` | sessão do aluno | pede revisão da nota publicada (até 7 dias) |
 

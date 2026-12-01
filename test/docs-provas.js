@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const EXAM_ROUTE_FILES = ['adminExamConfig.js', 'adminCorrections.js', 'adminQuestionBank.js', 'proctoring.js'];
-const ADMIN_EXAM_ROUTE = /\/evaluation|\/upload-image|monitor-|exam-analytics|export-grades|server-exam-control/;
+const ADMIN_EXAM_ROUTE = /\/evaluation|\/upload-image|monitor-|exam-analytics|export-grades|server-exam-control|\/submissions|flush-exam-state/;
 const STUDENT_EXAM_ROUTE = /exam|submission|\/submit$|\/sync$|report-question|\/api\/status$|acknowledge-message|message-history/;
 const CITING_DOCS = ['API.md', 'ARQUITETURA.md', 'MODELO_DADOS.md', 'SEGURANCA.md', 'qualidade/casos-de-uso/provas-fase3.md'];
 const INDEX_HEADING = '## Rotas das provas: índice';
@@ -49,6 +49,10 @@ function examRoutes(root) {
   const routes = EXAM_ROUTE_FILES.flatMap(read);
   read('admin.js').filter(route => route.path.startsWith('/api/admin/') && ADMIN_EXAM_ROUTE.test(route.path)).forEach(route => routes.push(route));
   read('student.js').filter(route => STUDENT_EXAM_ROUTE.test(route.path)).forEach(route => routes.push(route));
+  // "Limpar estado de prova" (Sistema) e a imagem da questão (server.js, D11).
+  read('adminSystem.js').filter(route => route.path === '/api/admin/flush-exam-state').forEach(route => routes.push(route));
+  declaredRoutes(fs.readFileSync(path.join(root, 'backend', 'server.js'), 'utf8'))
+    .filter(route => route.path === '/uploads/:filename').forEach(route => routes.push(route));
   const seen = new Set();
   return routes.filter(route => {
     const key = `${route.method} ${route.path}`;

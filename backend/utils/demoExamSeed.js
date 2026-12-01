@@ -15,13 +15,16 @@
 // - Avaliacao_FECOP_4 agendada para o próximo dia útil, das 08:00 às 09:30 no fuso da
 //   escola (D25): abre e fecha sozinha se o servidor estiver ligado no horário.
 //
-// Tudo é refeito a cada seed sem duplicar (ids fixos com seed): as entregas do seed voltam
-// ao estado inicial (correção pendente) e as aplicações do seed só são recriadas quando
-// sumiram, terminaram (segunda chamada) ou passaram do horário sem abrir (agendada). A
-// avaliação dos seis tipos só é escrita quando não existe, quando ainda é a avaliação
-// genérica do seed ou quando é a do seed sem alteração pela tela (o PUT da tela soma
-// revision): a prova que o professor editou fica como ele deixou, e as aplicações
-// e entregas de demonstração dela deixam de ser refeitas.
+// Tudo é refeito a cada seed sem duplicar (ids fixos com seed). Na prova dos seis tipos,
+// o seed de novo volta ao começo: tudo o que nasceu da regular e da segunda chamada do seed
+// (as entregas do seed, as entregas e tentativas de quem fez a segunda chamada, as mensagens
+// do Monitor e o registro de foco delas) sai, as 8 entregas voltam pendentes, a segunda
+// chamada volta preparada com a lista de quem faltou e o gabarito volta bloqueado. A
+// agendada só é refeita quando sumiu, terminou ou passou do horário sem abrir. A avaliação
+// dos seis tipos só é escrita quando não existe, quando ainda é a avaliação genérica do
+// seed ou quando é a do seed sem alteração pela tela (o PUT da tela soma revision): a
+// prova que o professor editou fica como ele deixou, e as aplicações e entregas de
+// demonstração dela deixam de ser refeitas.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -29,10 +32,11 @@ const { UPLOADS_DIR } = require('../runtimePaths.js');
 const { normalizeEvaluationQuestions } = require('./questionModel.js');
 const examVersions = require('./examVersions.js');
 const { createSubmissionFromAttempt } = require('./examGrading.js');
-const { applicationToOnlineConfig, createExamApplication, transitionExamApplication } = require('./examApplications.js');
+const { ACTIVE_APPLICATION_STATUSES, applicationToOnlineConfig, createExamApplication, transitionExamApplication } = require('./examApplications.js');
 const { secondCallEmails } = require('./examParticipants.js');
 const examSchedule = require('./examSchedule.js');
 const schoolTime = require('./schoolTime.js');
+const { clearGroupReleasesOf } = require('./classGroups.js');
 
 const DEMO_MARK = 'provas-fase3';
 const TYPES_EXAM = 'Avaliacao_IRCOM_2';
@@ -340,6 +344,31 @@ function regularSubmissions({ application, evaluation, students, now }) {
     });
 }
 
+// Seed de novo na prova dos seis tipos (ainda a do seed): tira tudo o que ficou ligado à
+// regular e à segunda chamada do seed (ids só do seed, nunca de dado real): as entregas
+// do seed e as de quem fez a segunda chamada, o estado da tentativa (studentExamState;
+// sem isso o aluno voltava com "Limite de tentativas atingido"), as mensagens do Monitor
+// e o registro de foco delas; e o gabarito da prova volta bloqueado (turma, aluno, grupo
+// e liberação agendada). As teclas guardadas (tabela própria, que só cresce) ficam: não
+// contam tentativa nem aparecem ao aluno.
+function resetTypesExamRun(memory, cls) {
+    const seedApplications = new Set([IDS.regular, IDS.secondCall]);
+    const fromSeedRun = item => !!item && seedApplications.has(item.applicationId);
+    memory.submissions = (memory.submissions || []).filter(item => !fromSeedRun(item)
+        && !String((item && item.id) || '').startsWith(`${IDS.submissionPrefix}ircom2_`));
+    const states = memory.studentExamState && typeof memory.studentExamState === 'object' ? memory.studentExamState : {};
+    Object.keys(states).forEach(key => { if (fromSeedRun(states[key])) delete states[key]; });
+    if (Array.isArray(memory.broadcastMessages)) memory.broadcastMessages = memory.broadcastMessages.filter(item => !fromSeedRun(item));
+    if (Array.isArray(memory.proctoringLogs)) memory.proctoringLogs = memory.proctoringLogs.filter(item => !fromSeedRun(item));
+
+    const answerKey = `Gabarito_${TYPES_EXAM}`;
+    cls.releasedItems[answerKey] = false;
+    Object.values(cls.studentReleasedItems && typeof cls.studentReleasedItems === 'object' ? cls.studentReleasedItems : {})
+        .forEach(items => { if (items && typeof items === 'object' && items[answerKey] === true) items[answerKey] = false; });
+    clearGroupReleasesOf(cls, answerKey);
+    if (cls.releaseSchedule && typeof cls.releaseSchedule === 'object') delete cls.releaseSchedule[answerKey];
+}
+
 // Próximo dia útil (segunda a sexta) depois de hoje, no relógio da escola: 'AAAA-MM-DD'.
 function nextWeekday(now, timezone) {
     for (let days = 1; days <= 7; days += 1) {
@@ -383,9 +412,12 @@ function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone
     if (isUntouchedDemo(typesExam)) {
         const entry = ensureHistoryEntry(cls, TYPES_EXAM, IDS.typesHistory, typesExam, now, { label: 'Demonstração: seis tipos', durationMinutes: 50 });
 
+        // Seed de novo: o que a demonstração anterior deixou nas aplicações do seed sai antes.
+        resetTypesExamRun(memory, cls);
+
         // Regular, encerrada há dois dias, com as entregas dos alunos 2 a 9 (Bruno a Isabela).
         let regular = findApplication(memory, IDS.regular);
-        if (!regular) {
+        if (!regular || regular.status !== 'finished') {
             const startedAt = now - 2 * DAY_MS;
             regular = newApplication({ id: IDS.regular, examKey: TYPES_EXAM, entry, cls, actor, now: startedAt - 10 * 60 * 1000 });
             transitionExamApplication(regular, 'start', { actor, now: startedAt });
@@ -393,24 +425,28 @@ function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone
             upsertApplication(memory, regular);
         }
         const rows = regularSubmissions({ application: regular, evaluation: typesExam, students: students.slice(1, 1 + REGULAR_ANSWERS.length), now });
-        memory.submissions = memory.submissions
-            .filter(item => !String((item && item.id) || '').startsWith(`${IDS.submissionPrefix}ircom2_`))
-            .concat(rows);
+        memory.submissions = memory.submissions.concat(rows);
         summary.regularSubmissions = rows.length;
 
-        // Segunda chamada preparada para quem não entregou na regular (D15).
-        let secondCall = findApplication(memory, IDS.secondCall);
-        if (!secondCall || ['finished', 'cancelled'].includes(secondCall.status)) {
-            const participants = secondCallEmails(memory, { studentClass: cls.name, courseId: cls.courseId, examKey: TYPES_EXAM });
-            secondCall = upsertApplication(memory, newApplication({
-                id: IDS.secondCall, examKey: TYPES_EXAM, entry, cls, actor, now,
-                extra: { finalidade: 'segunda_chamada', participants },
-            }));
+        // Segunda chamada para quem não entregou na regular (D15): sempre refeita preparada
+        // (mesmo id), também quando a anterior ficou em andamento ou já foi encerrada.
+        const participants = secondCallEmails(memory, { studentClass: cls.name, courseId: cls.courseId, examKey: TYPES_EXAM });
+        const secondCall = upsertApplication(memory, newApplication({
+            id: IDS.secondCall, examKey: TYPES_EXAM, entry, cls, actor, now,
+            extra: { finalidade: 'segunda_chamada', participants },
+        }));
+        summary.secondCall = [...secondCall.participants];
+        // Uma aplicação da mesma prova que o professor abriu pela tela e está em andamento
+        // segue como está (configuração da turma e prova ativa são dela).
+        const otherActive = (memory.examApplications || []).some(item => item
+            && item.examKey === TYPES_EXAM && item.id !== IDS.secondCall && item.id !== IDS.regular
+            && item.studentClass === cls.name && item.courseId === cls.courseId
+            && ACTIVE_APPLICATION_STATUSES.has(item.status));
+        if (!otherActive) {
+            cls.onlineExamConfigs[TYPES_EXAM] = applicationToOnlineConfig(secondCall, cls.onlineExamConfigs[TYPES_EXAM] || {});
+            cls.releasedItems[TYPES_EXAM] = false;
+            if (cls.activeExamKey === TYPES_EXAM) cls.activeExamKey = null;
         }
-        summary.secondCall = Array.isArray(secondCall.participants) ? [...secondCall.participants] : [];
-        cls.onlineExamConfigs[TYPES_EXAM] = applicationToOnlineConfig(secondCall, cls.onlineExamConfigs[TYPES_EXAM] || {});
-        cls.releasedItems[TYPES_EXAM] = false;
-        if (cls.activeExamKey === TYPES_EXAM && secondCall.status === 'prepared') cls.activeExamKey = null;
     }
 
     // Prova agendada (D25): a FECOP_4 abre no próximo dia útil às 08:00 e fecha às 09:30.
