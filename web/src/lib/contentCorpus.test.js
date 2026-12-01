@@ -11,7 +11,7 @@ import { HIGHLIGHT_MAX_CHARS, codeLanguage, languageFamily } from './codeHighlig
 
 const CONTENT_DIR = join(__dirname, '../../../content')
 const FILES = readdirSync(CONTENT_DIR).filter((name) => name.endsWith('.md')).sort()
-const ALLOWED_CLASS = /^(?:language-[\w+#.-]+|tk-(?:kw|str|com|num|fn)|aviso-[\w-]+|tabela-rolagem)$/
+const ALLOWED_CLASS = /^(?:language-[\w+#.-]+|tk-(?:kw|str|com|num|fn)|aviso-[\w-]+|tabela-rolagem|formula)$/
 
 function parse(html) {
   return new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').body.firstElementChild
@@ -19,6 +19,10 @@ function parse(html) {
 
 function blockTexts(root) {
   return Array.from(root.querySelectorAll('pre')).map((pre) => pre.textContent)
+}
+
+function collapse(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim()
 }
 
 function paragraphTexts(root) {
@@ -37,8 +41,12 @@ describe('[UC-CONTEUDO-003] corpus: as apostilas de content/*.md no modo leitor'
     // O realce não muda o texto dos blocos nem a contagem pN das anotações (C-G3-5).
     expect(blockTexts(leitor)).toEqual(blockTexts(padrao))
     expect(paragraphTexts(leitor)).toEqual(paragraphTexts(padrao))
-    // Nenhuma apostila atual vira fórmula nem traz style ou classe de fora da lista.
+    // Nenhuma apostila atual vira fórmula nem aviso (AG7: os 'R$' e os '$A$1' do Excel
+    // continuam texto) nem traz style ou classe de fora da lista.
     expect(leitor.querySelector('math, svg, script, style, iframe, [style]')).toBeNull()
+    expect(leitor.querySelector('code.formula, [role="note"], .aviso-titulo')).toBeNull()
+    expect(collapse(leitor.textContent)).toBe(collapse(padrao.textContent))
+    expect(leitor.textContent.split('$').length).toBe(padrao.textContent.split('$').length)
     for (const el of leitor.querySelectorAll('[class]')) {
       for (const name of el.classList) expect(name, `classe "${name}" em ${el.tagName}`).toMatch(ALLOWED_CLASS)
     }
@@ -49,6 +57,14 @@ describe('[UC-CONTEUDO-003] corpus: as apostilas de content/*.md no modo leitor'
       expect(languageFamily(codeLanguage(code))).not.toBe('')
     }
     for (const pre of leitor.querySelectorAll('pre')) expect(pre.getAttribute('tabindex')).toBe('0')
+  })
+
+  // AG7 (G3-S6; CRIT-10): o cifrão das apostilas atuais é de preço (R$) ou de referência
+  // de planilha ($A$1); nenhum vira fórmula (o teste de cada arquivo, acima, confere que o
+  // texto do modo leitor é o mesmo do padrão, cifrões inclusive).
+  it('há apostilas com cifrão (preço e planilha) no corpus', () => {
+    const comCifrao = FILES.filter((name) => readFileSync(join(CONTENT_DIR, name), 'utf8').includes('$'))
+    expect(comCifrao.length).toBeGreaterThan(10)
   })
 
   it('as fórmulas de planilha (```excel) das apostilas atuais saem realçadas', () => {

@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest'
+import { MATH_MAX_CHARS, findBlockMath, findInlineMath, formulaHtml, texToMathml } from './mathSubset'
+
+// Fase 4, AG7 (G3-S6; CRIT-10, D10 do G3): '$x^2$' aparecia como texto no leitor. O
+// mathSubset.js converte um subconjunto do LaTeX em MathML (sem pacote) e decide, pela regra
+// do cifrão, o que é fórmula; 'R$ 10' nunca é.
+
+function parseMath(mathml) {
+  const box = document.createElement('div')
+  box.innerHTML = mathml
+  return box.firstElementChild
+}
+
+function tags(node) {
+  return Array.from(node.querySelectorAll('*')).map((child) => child.localName)
+}
+
+describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
+  it('$x$ e $$x$$ são fórmula; o de destaque aceita espaço junto do cifrão', () => {
+    expect(findInlineMath('$x^2$ e mais', ' ')).toEqual({ raw: '$x^2$', tex: 'x^2', display: false })
+    expect(findInlineMath('$$\\frac{a}{b}$$ fim', '')).toEqual({ raw: '$$\\frac{a}{b}$$', tex: '\\frac{a}{b}', display: true })
+    expect(findInlineMath('$$ x $$', '').display).toBe(true)
+  })
+
+  it.each([
+    ['$ 10 e R$ 20', 'R', 'R$ 10: cifrão depois de letra'],
+    ['$ 10 e R$ 20', ' ', 'cifrão seguido de espaço não abre'],
+    ['$10,00', 'R', 'R$10: cifrão depois de letra'],
+    ['$5,00', 'S', 'US$5,00'],
+    ['$5 e $10', ' ', 'o segundo $ vem depois de espaço e antes de número: não fecha'],
+    ['$x $ y', ' ', 'espaço antes do $ de fechar'],
+    ['$x$5', ' ', 'número logo depois do $ de fechar'],
+    ['$a `b$` c', ' ', 'crase dentro: o código entre crases ganha'],
+    ['$a\n\nb$', ' ', 'não atravessa parágrafo'],
+    ['$x', ' ', 'sem fechar'],
+    ['$$$x$$$', ' ', 'três cifrões'],
+    ['$x$', '2', 'depois de número'],
+    ['$x$', '\\', 'cifrão escapado'],
+    ['$H$1)\nc) =B2*(1#$H#1)', '+', "referência de planilha fora de crases: o '$' que não fecha encerra a busca"],
+    ['$A2*B$1', '=', '=$A2*B$1'],
+  ])('%j (antes: %j) não é fórmula: %s', (src, prev) => {
+    expect(findInlineMath(src, prev)).toBeNull()
+  })
+
+  it('o \\$ dentro da fórmula não fecha; a fórmula pode ter quebra de linha simples', () => {
+    expect(findInlineMath('$x\\$y$', '').tex).toBe('x\\$y')
+    expect(findInlineMath('$a +\nb$', '').tex).toBe('a +\nb')
+  })
+
+  it(`fórmula com mais de ${MATH_MAX_CHARS} caracteres não é fórmula`, () => {
+    expect(findInlineMath(`$${'x'.repeat(MATH_MAX_CHARS + 1)}$`, '')).toBeNull()
+    expect(findInlineMath(`$${'x'.repeat(MATH_MAX_CHARS)}$`, '')).not.toBeNull()
+  })
+})
+
+describe('[UC-CONTEUDO-004] parágrafo de fórmula em destaque (findBlockMath)', () => {
+  it('$$ em linhas próprias, com a fórmula no meio, até o fim da linha do $$ de fechar', () => {
+    expect(findBlockMath('$$\n\\frac{a}{b}\n$$\nresto')).toEqual({ raw: '$$\n\\frac{a}{b}\n$$\n', tex: '\n\\frac{a}{b}\n' })
+    expect(findBlockMath('   $$x$$')).toEqual({ raw: '   $$x$$', tex: 'x' })
+  })
+
+  it('texto depois do $$, linha em branco, recuo de código ou cifrão dentro: não é bloco', () => {
+    expect(findBlockMath('$$x$$ e texto')).toBeNull()
+    expect(findBlockMath('$$\nx\n\ny\n$$')).toBeNull()
+    expect(findBlockMath('    $$x$$')).toBeNull()
+    expect(findBlockMath('$$ R$ 10 $$')).toBeNull()
+    expect(findBlockMath('$$\n$$')).toBeNull()
+  })
+})
+
+describe('[UC-CONTEUDO-004] LaTeX (subconjunto) para MathML (texToMathml)', () => {
+  it('potência, índice e os dois juntos', () => {
+    expect(texToMathml('x^2')).toBe('<math><msup><mi>x</mi><mn>2</mn></msup></math>')
+    expect(texToMathml('a_{n+1}')).toBe('<math><msub><mi>a</mi><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></msub></math>')
+    expect(texToMathml('a_1^2')).toBe('<math><msubsup><mi>a</mi><mn>1</mn><mn>2</mn></msubsup></math>')
+    expect(texToMathml("f'(x)")).toBe('<math><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo></math>')
+  })
+
+  it('fração, raiz quadrada e raiz n-ésima (com e sem chaves)', () => {
+    expect(texToMathml('\\frac{a}{b}')).toBe('<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>')
+    expect(texToMathml('\\frac12')).toBe('<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>')
+    expect(texToMathml('\\sqrt{x}')).toBe('<math><msqrt><mi>x</mi></msqrt></math>')
+    expect(texToMathml('\\sqrt[3]{8}')).toBe('<math><mroot><mn>8</mn><mn>3</mn></mroot></math>')
+  })
+
+  it('letras gregas, sinais e números com vírgula decimal', () => {
+    const math = parseMath(texToMathml('\\Delta V = 3,14 \\cdot r \\times 2 \\pm \\alpha \\le \\beta \\ge \\gamma \\neq \\infty - 1'))
+    expect(Array.from(math.querySelectorAll('mo')).map((mo) => mo.textContent)).toEqual(['=', '⋅', '×', '±', '≤', '≥', '≠', '−'])
+    expect(Array.from(math.querySelectorAll('mi')).map((mi) => mi.textContent)).toEqual(['Δ', 'V', 'r', 'α', 'β', 'γ', '∞'])
+    expect(math.querySelector('mi').getAttribute('mathvariant')).toBe('normal')
+    expect(Array.from(math.querySelectorAll('mn')).map((mn) => mn.textContent)).toEqual(['3,14', '2', '1'])
+  })
+
+  it('somatório e limite com limites embaixo e em cima; integral com índices', () => {
+    expect(tags(parseMath(texToMathml('\\sum_{i=1}^{n} i')))).toEqual(['munderover', 'mo', 'mrow', 'mi', 'mo', 'mn', 'mi', 'mi'])
+    expect(parseMath(texToMathml('\\sum_{i=1}^{n} i')).querySelector('mo').textContent).toBe('∑')
+    expect(tags(parseMath(texToMathml('\\int_0^1 x\\,dx'))).slice(0, 4)).toEqual(['msubsup', 'mo', 'mn', 'mn'])
+    expect(tags(parseMath(texToMathml('\\lim_{x \\to 0} x'))).slice(0, 2)).toEqual(['munder', 'mo'])
+  })
+
+  it('\\text vira mtext com o texto como foi escrito (acentos e espaços), sem HTML', () => {
+    const math = parseMath(texToMathml('\\text{área <b>total</b>} = \\pi r^2'))
+    expect(math.querySelector('mtext').textContent).toBe('área <b>total</b>')
+    expect(math.querySelector('b')).toBeNull()
+  })
+
+  it('\\left e \\right, acentos, \\mathbb e \\operatorname', () => {
+    expect(texToMathml('\\left( x \\right)')).toBe('<math><mrow><mo fence="true" stretchy="true">(</mo><mi>x</mi><mo fence="true" stretchy="true">)</mo></mrow></math>')
+    expect(tags(parseMath(texToMathml('\\vec{v}')))).toEqual(['mover', 'mi', 'mo'])
+    expect(parseMath(texToMathml('x \\in \\mathbb{R}')).lastElementChild.textContent).toBe('ℝ')
+    expect(parseMath(texToMathml('\\operatorname{sen} x')).querySelector('mi').textContent).toBe('sen')
+  })
+
+  it('fórmula em destaque leva display="block"', () => {
+    expect(texToMathml('x', { display: true })).toBe('<math display="block"><mi>x</mi></math>')
+  })
+
+  it.each([
+    ['\\foo{x}', 'comando desconhecido'],
+    ['a & b', 'alinhamento'],
+    ['a \\\\ b', 'quebra de linha'],
+    ['\\begin{matrix} a \\end{matrix}', 'ambiente'],
+    ['{a', 'chave sem fechar'],
+    ['a}', 'chave sobrando'],
+    ['x^2^3', 'expoente duplo'],
+    ['\\frac{a}', 'falta argumento'],
+    ['\\left( a', '\\left sem \\right'],
+    ['\\mathbb{X}', '\\mathbb fora da lista'],
+    ['', 'vazia'],
+  ])('%j não vira MathML pela metade (%s): texToMathml devolve null', (tex) => {
+    expect(texToMathml(tex)).toBeNull()
+  })
+
+  it('fórmula aninhada demais ou longa demais também não (sem estourar a pilha)', () => {
+    expect(texToMathml(`${'{'.repeat(60)}x${'}'.repeat(60)}`)).toBeNull()
+    expect(texToMathml('\\sqrt'.repeat(300) + 'x')).toBeNull()
+    expect(texToMathml('x'.repeat(MATH_MAX_CHARS + 1))).toBeNull()
+  })
+})
+
+describe('[UC-CONTEUDO-004] formulaHtml: MathML ou o LaTeX original em code.formula', () => {
+  it('fórmula entendida sai como MathML', () => {
+    expect(formulaHtml('x^2')).toBe('<math><msup><mi>x</mi><mn>2</mn></msup></math>')
+  })
+
+  it('fórmula não entendida sai como <code class="formula"> com o LaTeX escapado', () => {
+    const html = formulaHtml(' \\foo{<img src=x onerror=alert(1)>} ')
+    expect(html).toBe('<code class="formula">\\foo{&lt;img src=x onerror=alert(1)&gt;}</code>')
+  })
+})

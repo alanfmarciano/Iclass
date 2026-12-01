@@ -2,6 +2,7 @@ import { Marked, marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { currentPreviewToken } from './previewSession'
 import { highlightCodeBlocks } from './codeHighlight'
+import { findBlockMath, findInlineMath, formulaHtml } from './mathSubset'
 // Estilos do conteúdo das apostilas (fase 4, AG2; contrato C-G3-6 em arquivo próprio): as
 // listas com marcador, a tabela com rolagem própria e a regra de impressão vêm junto com
 // quem gera o HTML, para o index.css não virar disputa.
@@ -62,7 +63,101 @@ const TABLE_LABEL_MAX = 80
 // do Tailwind no HTML cru da apostila (class="fixed inset-0 z-50") cobriria a tela do
 // aluno; style some pelo mesmo motivo. As classes que o próprio IClass põe depois (a
 // tabela-rolagem acima) não passam por este filtro.
-const LEITOR_CLASS_RE = /^(?:language-[\w+#.-]+|tk-[\w-]+|aviso-[\w-]+)$/
+const LEITOR_CLASS_RE = /^(?:language-[\w+#.-]+|tk-[\w-]+|aviso-[\w-]+|formula)$/
+
+// Limpeza do DOMPurify. O modo padrão (ajuda, termos, tarefas, editor, questão) não aceita
+// MathML nem SVG. O modo leitor (fase 4, AG7; CRIT-10, D10 do G3) aceita MathML: as
+// fórmulas $...$ do mathSubset.js e o <math> escrito direto na apostila. Ficam de fora,
+// com o que tiverem dentro, maction (troca o que aparece com clique e leva a links) e
+// annotation/annotation-xml (annotation-xml é ponto de entrada de HTML dentro do MathML,
+// o caminho das falhas de mXSS conhecidas; annotation é o LaTeX de origem, que apareceria
+// solto). semantics sai e deixa a fórmula (é como o MathML do pandoc e de outros
+// conversores vem); mglyph e malignmark, usados nessas falhas, também saem. SVG continua
+// proibido nos dois modos.
+const FORBID_TAGS_PADRAO = ['script', 'iframe', 'object', 'embed', 'style', 'svg', 'math']
+const MATHML_FORBIDDEN = ['maction', 'semantics', 'annotation', 'annotation-xml', 'mglyph', 'malignmark']
+const MATHML_FORBIDDEN_CONTENTS = ['maction', 'annotation', 'annotation-xml', 'mglyph', 'malignmark']
+const FORBID_TAGS_LEITOR = ['script', 'iframe', 'object', 'embed', 'style', 'svg', ...MATHML_FORBIDDEN]
+
+function purifyConfig(leitor, extra = {}) {
+  if (!leitor) return { USE_PROFILES: { html: true }, FORBID_TAGS: FORBID_TAGS_PADRAO, ALLOW_DATA_ATTR: false, ...extra }
+  return {
+    USE_PROFILES: { html: true, mathMl: true },
+    FORBID_TAGS: FORBID_TAGS_LEITOR,
+    ADD_FORBID_CONTENTS: MATHML_FORBIDDEN_CONTENTS,
+    ALLOW_DATA_ATTR: false,
+    ...extra,
+  }
+}
+
+// Atributos de MathML que ficam no modo leitor: os de estrutura. Cor, tamanho, link e
+// largura (mathcolor, mathbackground, mathsize, href, width de mspace/mpadded com 9999px)
+// saem pelo mesmo motivo do style: o material de fora não muda a tela do aluno nem empurra
+// a página para o lado. O espaço das fórmulas do mathSubset (\, \quad) é em em e fica.
+const MATHML_ATTRS = new Set(['display', 'mathvariant', 'accent', 'accentunder', 'fence', 'separator', 'stretchy', 'symmetric', 'largeop', 'movablelimits', 'form', 'linethickness', 'displaystyle', 'scriptlevel', 'xmlns', 'columnalign', 'rowalign', 'columnspan', 'rowspan', 'id'])
+const MATHML_SPACE_RE = /^(?:0|0?\.\d+|[0-2](?:\.\d+)?)em$/
+
+function limitMathAttributes(root) {
+  root.querySelectorAll('math, math *').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase()
+      if (name === 'width' && el.localName === 'mspace' && MATHML_SPACE_RE.test(attr.value.trim())) continue
+      if (!MATHML_ATTRS.has(name)) el.removeAttribute(attr.name)
+    }
+  })
+}
+
+// Avisos (fase 4, AG7; CRIT-10, contrato C-G3-1): a citação que começa com [!NOTE],
+// [!TIP], [!IMPORTANT], [!WARNING] ou [!CAUTION] (a sintaxe do GitHub, que o material de
+// fora já usa) ou com o nome em português ([!NOTA], [!DICA], [!IMPORTANTE], [!ATENÇÃO],
+// [!CUIDADO]) vira um aviso com o título em português. A citação continua lá dentro, com
+// os mesmos parágrafos: a contagem pN das anotações (p, li e blockquote, contrato C-G3-5)
+// não muda; o marcador [!NOTE] dá lugar ao título ("Nota") no primeiro parágrafo.
+export const AVISOS = {
+  note: ['nota', 'Nota'], nota: ['nota', 'Nota'],
+  tip: ['dica', 'Dica'], dica: ['dica', 'Dica'],
+  important: ['importante', 'Importante'], importante: ['importante', 'Importante'],
+  warning: ['atencao', 'Atenção'], atencao: ['atencao', 'Atenção'], 'atenção': ['atencao', 'Atenção'],
+  caution: ['cuidado', 'Cuidado'], cuidado: ['cuidado', 'Cuidado'],
+}
+const AVISO_MARK_RE = /^\s*\[!([\p{L}]+)\][ \t]*(?:\n|$)/u
+
+function markAvisos(root) {
+  const doc = root.ownerDocument
+  root.querySelectorAll('blockquote').forEach((quote) => {
+    const first = quote.firstElementChild
+    if (!first || first.tagName !== 'P') return
+    // Só texto antes do primeiro parágrafo (o '\n' que o marked põe).
+    for (let node = quote.firstChild; node && node !== first; node = node.nextSibling) {
+      if (node.nodeType !== 3 || node.nodeValue.trim()) return
+    }
+    const text = first.firstChild
+    if (!text || text.nodeType !== 3) return
+    const match = AVISO_MARK_RE.exec(text.nodeValue)
+    const chave = match ? match[1].toLowerCase() : ''
+    if (!Object.prototype.hasOwnProperty.call(AVISOS, chave)) return
+    const tipo = AVISOS[chave]
+    // O marcador fica sozinho na linha (como no GitHub); '> [!NOTE] texto' é citação comum.
+    text.nodeValue = text.nodeValue.slice(match[0].length)
+    if (!text.nodeValue) {
+      const next = text.nextSibling
+      text.remove()
+      if (next && next.nodeType === 1 && next.tagName === 'BR') next.remove()
+    }
+    const title = doc.createElement('strong')
+    title.className = 'aviso-titulo'
+    title.textContent = tipo[1]
+    // O título é um bloco (conteudo.css); o espaço separa "Nota" do texto para quem lê o
+    // trecho (anotação, leitor de tela).
+    if (first.firstChild) first.insertBefore(doc.createTextNode(' '), first.firstChild)
+    first.insertBefore(title, first.firstChild)
+    const box = doc.createElement('div')
+    box.className = `aviso-${tipo[0]}`
+    box.setAttribute('role', 'note')
+    quote.replaceWith(box)
+    box.appendChild(quote)
+  })
+}
 
 function collapseSpaces(text) {
   return String(text || '').replace(/\s+/g, ' ').trim()
@@ -148,12 +243,7 @@ function limitLeitorAttributes(root) {
 }
 
 function cleanGeneratedHtml(html, { leitor = false, tables = true } = {}) {
-  const sanitized = DOMPurify.sanitize(html, {
-    USE_PROFILES: { html: true },
-    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'svg', 'math'],
-    FORBID_ATTR: ['srcdoc'],
-    ALLOW_DATA_ATTR: false,
-  })
+  const sanitized = DOMPurify.sanitize(html, purifyConfig(leitor, { FORBID_ATTR: ['srcdoc'] }))
   if (typeof DOMParser === 'undefined') return sanitized
 
   const doc = new DOMParser().parseFromString(`<main>${sanitized}</main>`, 'text/html')
@@ -183,8 +273,12 @@ function cleanGeneratedHtml(html, { leitor = false, tables = true } = {}) {
 
   if (leitor) {
     limitLeitorAttributes(root)
-    // Bloco de código largo rola por dentro; com tabindex, o teclado também rola.
+    limitMathAttributes(root)
+    markAvisos(root)
+    // Bloco de código e fórmula em destaque largos rolam por dentro; com tabindex, o
+    // teclado também rola (regra scrollable-region-focusable do axe).
     root.querySelectorAll('pre').forEach((pre) => pre.setAttribute('tabindex', '0'))
+    root.querySelectorAll('math[display="block"]').forEach((math) => math.setAttribute('tabindex', '0'))
     addHeadingIds(root)
     // Realce de código (fase 4, AG6; CRIT-10): <span class="tk-*"> por família de
     // linguagem, criados por textContent depois da limpeza (codeHighlight.js). O texto do
@@ -193,11 +287,7 @@ function cleanGeneratedHtml(html, { leitor = false, tables = true } = {}) {
   }
   if (tables) wrapTables(root)
 
-  return DOMPurify.sanitize(root.innerHTML, {
-    USE_PROFILES: { html: true },
-    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'svg', 'math'],
-    ALLOW_DATA_ATTR: false,
-  })
+  return DOMPurify.sanitize(root.innerHTML, purifyConfig(leitor))
 }
 
 // Desce os títulos de um HTML já limpo (markdownToHtml) em `offset` níveis, para o texto
@@ -305,21 +395,62 @@ const choiceMarked = new Marked({ gfm: true, breaks: true }, {
   renderer: QUESTION_RENDERER,
 })
 
+// Fórmulas do modo leitor (fase 4, AG7; CRIT-10, D10 do G3): $...$ e $$...$$ pela regra do
+// cifrão do mathSubset.js ('R$ 10' nunca vira fórmula). O código entre crases e os blocos
+// de código ganham do cifrão ('$A$1' do Excel fica como está). O parágrafo que é só
+// '$$ ... $$' (em várias linhas) continua sendo um <p>, com a fórmula em destaque dentro:
+// a contagem pN das anotações é a mesma de antes. O modo padrão não tem fórmula.
+function previousChar(tokens) {
+  const last = tokens && tokens[tokens.length - 1]
+  return last && typeof last.raw === 'string' ? last.raw.slice(-1) : ''
+}
+
+const MATH_EXTENSIONS = [
+  {
+    name: 'formulaBloco',
+    level: 'block',
+    tokenizer(src) {
+      const found = findBlockMath(src)
+      if (!found) return undefined
+      return { type: 'formulaBloco', raw: found.raw, tex: found.tex }
+    },
+    renderer(token) { return `<p>${formulaHtml(token.tex, { display: true })}</p>\n` },
+  },
+  {
+    name: 'formula',
+    level: 'inline',
+    start(src) {
+      const index = src.indexOf('$')
+      return index < 0 ? undefined : index
+    },
+    tokenizer(src, tokens) {
+      const found = findInlineMath(src, previousChar(tokens))
+      if (!found) return undefined
+      return { type: 'formula', raw: found.raw, tex: found.tex, display: found.display }
+    },
+    renderer(token) { return formulaHtml(token.tex, { display: token.display }) },
+  },
+]
+
+const leitorMarked = new Marked({ gfm: true, breaks: false }, { extensions: MATH_EXTENSIONS })
+
 // question: true usa o conversor das questões de prova (acima); com choice: true, o das
 // alternativas. Sem a opção, o Markdown padrão das apostilas, da ajuda e dos termos
 // (linha em branco separa parágrafos).
 // leitor: true (fase 4, AG2 e AG3; contrato C-G3-1) é o modo do leitor do aluno e da
 // folha de impressão: além do padrão, <pre tabindex="0">, sem atributo style, só as
-// classes da lista do modo leitor, id 'sec-<slug>' nos títulos h1 a h4 e o realce tk-* nos
-// blocos de código com linguagem (AG6). A tabela com rolagem própria (tabela-rolagem) vale
+// classes da lista do modo leitor, id 'sec-<slug>' nos títulos h1 a h4, o realce tk-* nos
+// blocos de código com linguagem (AG6), as fórmulas em MathML e os avisos > [!NOTE] (AG7).
+// A tabela com rolagem própria (tabela-rolagem) vale
 // em todos os modos que não são de questão; a questão (question/choice) não muda.
 export function markdownToHtml(markdownText, { question = false, choice = false, leitor = false } = {}) {
   if (question === true) {
     const html = (choice === true ? choiceMarked : questionMarked).parse(markdownText || '')
     return cleanGeneratedHtml(html, { tables: false })
   }
+  if (leitor === true) return cleanGeneratedHtml(leitorMarked.parse(markdownText || ''), { leitor: true })
   const html = marked.parse(markdownText || '', { gfm: true, breaks: false })
-  return cleanGeneratedHtml(html, { leitor: leitor === true })
+  return cleanGeneratedHtml(html)
 }
 
 function textOf(node) {

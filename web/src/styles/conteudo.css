@@ -26,7 +26,8 @@
 .tabela-rolagem { max-width: 100%; overflow-x: auto; margin: 1em 0; border-radius: 6px; }
 .tabela-rolagem > table { margin: 0; }
 .tabela-rolagem:focus-visible,
-.prose-iclass pre:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.prose-iclass pre:focus-visible,
+.prose-iclass math:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* Cores do código (fase 4, AG6; CRIT-10, contrato C-G3-6): markdownToHtml no modo leitor
    põe <span class="tk-kw|tk-str|tk-com|tk-num|tk-fn"> nos blocos com linguagem
@@ -97,13 +98,66 @@
 .codigo-copiar[data-estado='copiado'] .codigo-icone-ok { display: inline; color: var(--success); }
 .codigo-copiar[data-estado='copiado'] .codigo-icone-copiar { display: none; }
 
+/* Fórmulas (fase 4, AG7; CRIT-10, D10 do G3): markdownToHtml no modo leitor gera MathML
+   para $...$ e $$...$$ (web/src/lib/mathSubset.js), que o navegador desenha sozinho. A
+   fórmula em destaque fica numa linha própria e, se for mais larga que o celular, rola
+   dentro dela (a página não rola para o lado) e entra no Tab (tabindex=0, como o <pre>),
+   com o anel de foco acima. O que o conversor não entende sai como o
+   LaTeX escrito, em <code class="formula">. */
+.prose-iclass math { font-size: 1.1em; }
+.prose-iclass math[display='block'] {
+  margin: .6em 0; padding: .2em 0;
+  max-width: 100%; overflow-x: auto; overflow-y: hidden;
+}
+.prose-iclass code.formula { white-space: pre-wrap; }
+
+/* Avisos (fase 4, AG7; CRIT-10, contratos C-G3-1 e C-G3-6): a citação com > [!NOTE],
+   [!TIP], [!IMPORTANT], [!WARNING] ou [!CAUTION] vira div.aviso-<tipo> (role=note) com o
+   título em português (strong.aviso-titulo) e a citação dentro. O tipo não fica só na
+   cor: o título diz "Nota", "Dica", "Importante", "Atenção" ou "Cuidado". Cor do título e
+   da borda nos tokens --aviso-*, com contraste de pelo menos 4,5:1 sobre o fundo do aviso
+   (10% da cor sobre --surface e --surface-2) nos temas claro, escuro e Lumen, e o texto
+   continua em --text (contentMarkdown.test.js mede). A G2 pode reajustar os valores sem
+   mudar os nomes. */
+:root,
+[data-theme='dark'] {
+  --aviso-nota: #7cc4ff;
+  --aviso-dica: #7fdca4;
+  --aviso-importante: #d4b0ff;
+  --aviso-atencao: #ffbd5c;
+  --aviso-cuidado: #ff8f9b;
+}
+
+[data-theme='light'] {
+  --aviso-nota: #0b57b0;
+  --aviso-dica: #0d6b38;
+  --aviso-importante: #6a3ab8;
+  --aviso-atencao: #8a5000;
+  --aviso-cuidado: #b3261e;
+}
+
+.aviso-nota { --aviso-cor: var(--aviso-nota); }
+.aviso-dica { --aviso-cor: var(--aviso-dica); }
+.aviso-importante { --aviso-cor: var(--aviso-importante); }
+.aviso-atencao { --aviso-cor: var(--aviso-atencao); }
+.aviso-cuidado { --aviso-cor: var(--aviso-cuidado); }
+.prose-iclass [role='note'][class^='aviso-'] {
+  margin: 1em 0; padding: .6em 1em; border-left: 4px solid var(--aviso-cor);
+  border-radius: 0 10px 10px 0; color: var(--text);
+  background: color-mix(in srgb, var(--aviso-cor) 10%, transparent);
+}
+.prose-iclass [role='note'][class^='aviso-'] > blockquote { margin: 0; padding: 0; border: 0; color: inherit; }
+.prose-iclass [role='note'][class^='aviso-'] > blockquote > :first-child { margin-top: 0; }
+.prose-iclass [role='note'][class^='aviso-'] > blockquote > :last-child { margin-bottom: 0; }
+.prose-iclass .aviso-titulo { display: block; color: var(--aviso-cor); font-weight: 700; }
+
 /* Impressão: no papel não há rolagem, então a caixa não corta a tabela (a quebra das
    células é a da folha de impressão, no index.css). As cores do código na folha são as
    do tema claro, mesmo com o aluno no tema escuro (a folha é papel branco), e a faixa
-   do Copiar não sai. */
+   do Copiar não sai. Os avisos também saem com as cores do tema claro. */
 @media print {
   .tabela-rolagem { overflow: visible !important; max-width: none; border-radius: 0; }
-  .tabela-rolagem:focus-visible, .prose-iclass pre:focus-visible { outline: none; }
+  .tabela-rolagem:focus-visible, .prose-iclass pre:focus-visible, .prose-iclass math:focus-visible { outline: none; }
   .codigo-faixa { display: none !important; }
   html[data-impressao] .folha-impressao {
     --code-kw: #b3135a;
@@ -111,5 +165,14 @@
     --code-com: #5d6472;
     --code-num: #0b57b0;
     --code-fn: #6a3ab8;
+    --aviso-nota: #0b57b0;
+    --aviso-dica: #0d6b38;
+    --aviso-importante: #6a3ab8;
+    --aviso-atencao: #8a5000;
+    --aviso-cuidado: #b3261e;
   }
+  /* A fórmula larga quebra a folha em vez de ser cortada; o aviso não se parte entre
+     duas páginas. */
+  .prose-iclass math[display='block'] { overflow: visible; }
+  .prose-iclass [role='note'][class^='aviso-'] { break-inside: avoid; page-break-inside: avoid; }
 }
