@@ -1091,8 +1091,10 @@ describe('[UC-CONTEUDO-003] Módulos do aluno · código realçado com "Linguage
     renderAt('/aluno/modulos?unidade=Apostila_DES_1')
     fireEvent.click(await screen.findByRole('button', { name: 'Copiar código Python' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('print("oi")  # saudação'))
-    await waitFor(() => expect(screen.getByTestId('aviso-copiar')).toHaveTextContent('Código Python copiado.'))
-    expect(screen.getByTestId('aviso-copiar')).toHaveAttribute('role', 'status')
+    // Pelo anunciador único (lib/announce.js, AG12): a região polite no <body>, fora da tela.
+    await waitFor(() => expect(screen.getByTestId('anunciador-polite')).toHaveTextContent('Código Python copiado.'))
+    expect(screen.getByTestId('anunciador-polite')).toHaveAttribute('role', 'status')
+    expect(screen.getByTestId('anunciador-polite').parentElement).toBe(document.body)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
@@ -1105,7 +1107,7 @@ describe('[UC-CONTEUDO-003] Módulos do aluno · código realçado com "Linguage
     const field = within(dialog).getByLabelText('Código Python')
     expect(field).toHaveAttribute('readonly')
     expect(field.value).toContain('print("oi")')
-    expect(screen.getByTestId('aviso-copiar')).toHaveTextContent('')
+    expect(screen.queryByTestId('anunciador-polite')?.textContent || '').toBe('')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pronto' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })

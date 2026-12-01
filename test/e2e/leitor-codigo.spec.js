@@ -149,7 +149,7 @@ test('[UC-CONTEUDO-003] código realçado com "Linguagem · Copiar" no celular, 
         await page.keyboard.press('Enter');
         await expect(copiar).toHaveAttribute('data-estado', 'copiado');
         expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PYTHON);
-        await expect(page.getByTestId('aviso-copiar')).toHaveText('Código Python copiado.');
+        await expect(page.getByTestId('anunciador-polite')).toHaveText('Código Python copiado.');
         await expect(copiar).toHaveAttribute('data-estado', 'pronto', { timeout: 5000 });
 
         // O botão dentro do item de lista copia sem abrir a anotação do item.
