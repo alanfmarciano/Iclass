@@ -201,6 +201,45 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     })
   }
 
+  // Ajuste 2 do AGpend: o '$' de moeda ainda fechava a "fórmula" de planilha e de câmbio que
+  // não começa com número nem com célula (função de planilha, nome de coluna, '$US'); e a
+  // unidade de medida com maiúscula ('Hz', 'kW', 'mA', 'kΩ') tinha virado moeda.
+  for (const [src, prev, why] of [
+    ['$SOMA(B2:B5) = R$ no fim.', ' ', "'Use $SOMA(B2:B5) = R$ no fim.': função de planilha"],
+    ['$MEDIA(A1:A3) = R$.', ' ', 'função de planilha com intervalo'],
+    ['$SOMA(B2:B5)*2 = R$.', ' ', 'função de planilha com conta'],
+    ['$US 10 * 5,2 = R$ hoje.', ' ', "'O custo $US 10 * 5,2 = R$ hoje.': '$US'"],
+    ['$USD = 5,20 BRL$.', ' ', 'câmbio com código de moeda'],
+    ['$1 USD = 5,20 BRL$.', ' ', 'câmbio com número e código de moeda'],
+    ['$PU*3 = R$.', ' ', 'nome de coluna (preço unitário)'],
+    ['$QTD*PRECO = R$.', ' ', 'nomes de coluna'],
+    ['$1 + 1 = R$ e mais $2 + 2 = R$', ' ', "'$1' ... 'R$' duas vezes na frase"],
+    ['$10 = KZ$', ' ', 'sigla da moeda em maiúsculas'],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) não é fórmula: ${why}`, () => {
+      expect(findInlineMath(src, prev)).toBeNull()
+    })
+  }
+
+  for (const [src, prev, tex] of [
+    ['$4,7 kΩ$', ' ', '4,7 kΩ'],
+    ['$60 Hz$', ' ', '60 Hz'],
+    ['$5 mA$', ' ', '5 mA'],
+    ['$100 kW$', ' ', '100 kW'],
+    ['$1 MHz$', ' ', '1 MHz'],
+    ['$1 kΩ + 2 kΩ = 3 kΩ$', ' ', '1 kΩ + 2 kΩ = 3 kΩ'],
+    ['$10 A + 5 A = 15 A$', ' ', '10 A + 5 A = 15 A'],
+    ['$10 V + 5 V = 15 V$', ' ', '10 V + 5 V = 15 V'],
+    ['$10 kg$', ' ', '10 kg'],
+    ['$\\Delta V = R$', ' ', '\\Delta V = R'],
+    ['$V_{CC} = R$', ' ', 'V_{CC} = R'],
+    ['$U/R$', ' ', 'U/R'],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) continua fórmula (unidade de medida, grandeza)`, () => {
+      expect(findInlineMath(src, prev).tex).toBe(tex)
+    })
+  }
+
   it("'$' colado em letra nunca abre, nem o segundo de um '$$' ('R$$5' é o 'R$5' com cifrão a mais)", () => {
     expect(mathStartIndex('custa R$$5 + 2$ hoje')).toBe(-1)
     expect(mathStartIndex('US$$x$ e $y$')).toBe(9)

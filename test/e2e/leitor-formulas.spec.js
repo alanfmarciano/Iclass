@@ -27,6 +27,10 @@ const APOSTILA = [
     '',
     'Na célula D2, digite =$B2*C2 para ter o valor em R$.',
     '',
+    'Use $SOMA(B2:B5) = R$ no fim; o custo $US 10 * 5,2 = R$ hoje.',
+    '',
+    'O resistor de $4,7 kΩ$ fica na rede de $60 Hz$.',
+    '',
     '$$',
     '\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}',
     '$$',
@@ -133,9 +137,9 @@ test('[UC-CONTEUDO-004] fórmulas em MathML e avisos em português no celular, s
         const article = page.locator('article.prose-iclass');
         await expect(article.locator('h1')).toHaveText('Fórmulas na apostila', { timeout: 15000 });
 
-        // 2 fórmulas no texto + 2 em destaque; o navegador desenha MathML (a fração da
-        // fórmula de Bhaskara é mais alta que uma linha de texto).
-        await expect(article.locator('math')).toHaveCount(4);
+        // 4 fórmulas no texto (2 com unidade de medida) + 2 em destaque; o navegador desenha
+        // MathML (a fração da fórmula de Bhaskara é mais alta que uma linha de texto).
+        await expect(article.locator('math')).toHaveCount(6);
         await expect(article.locator('math[display="block"]')).toHaveCount(2);
         const medidas = await page.evaluate(() => {
             const frac = document.querySelector('article math[display="block"] mfrac');
@@ -149,6 +153,12 @@ test('[UC-CONTEUDO-004] fórmulas em MathML e avisos em português no celular, s
         await expect(article.locator('p', { hasText: 'O cabo custa' })).toHaveText('O cabo custa R$ 10 e o conector R$20,00; a célula fixa é $A$1.');
         // A planilha fora de crases terminada em 'R$' também (rodada de ajuste 2 do AG7).
         await expect(article.locator('p', { hasText: 'Na célula D2' })).toHaveText('Na célula D2, digite =$B2*C2 para ter o valor em R$.');
+        // Função de planilha e '$US' terminados em 'R$' também; a unidade de medida com
+        // maiúscula ('kΩ', 'Hz') continua fórmula (rodada de ajuste 2 do AGpend).
+        const planilha = article.locator('p', { hasText: 'Use $SOMA' });
+        await expect(planilha).toHaveText('Use $SOMA(B2:B5) = R$ no fim; o custo $US 10 * 5,2 = R$ hoje.');
+        await expect(planilha.locator('math, em')).toHaveCount(0);
+        await expect(article.locator('p', { hasText: 'O resistor de' }).locator('math')).toHaveCount(2);
         await expect(article.locator('code.formula')).toHaveText('\\begin{matrix} 1 & 0 \\end{matrix}');
 
         // A fórmula larga rola dentro dela; a página e o <main> não rolam para o lado.
@@ -208,7 +218,7 @@ test('[UC-CONTEUDO-004] a folha de impressão mostra a fórmula em MathML e o av
         await page.evaluate(() => { window.print = () => { window.__impresso = true; }; });
         await page.getByRole('button', { name: /Imprimir ou salvar em PDF/ }).click();
         const folha = page.locator('.folha-impressao');
-        await expect(folha.locator('math')).toHaveCount(4, { timeout: 10000 });
+        await expect(folha.locator('math')).toHaveCount(6, { timeout: 10000 });
         await expect(folha.locator('.aviso-titulo')).toHaveText(['Nota', 'Dica', 'Importante', 'Atenção', 'Cuidado']);
         await page.emulateMedia({ media: 'print' });
         const pdf = await page.pdf({ format: 'A4' });

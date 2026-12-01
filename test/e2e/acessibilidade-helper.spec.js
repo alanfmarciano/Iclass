@@ -601,3 +601,55 @@ test('[UC-ACESSIBILIDADE-001] auditarTela mede o texto de um selo semitransparen
     const depois = await page.evaluate(lista => lista.map(id => document.getElementById(id).getAttribute('style')), ids);
     expect(depois).toEqual([null, null, null, null, null]);
 });
+
+// Ajuste 2 do AGpend: o selo semitransparente juntava todos os textos de dentro dele e
+// ganhava uma parada só, a pior para o grupo. Num selo com dois textos de cores diferentes
+// (rótulo claro e valor preto), um deles era medido contra a ponta boa e passava (falso
+// verde). E o filho só ganhava cor própria quando a parada dele era outra que a do
+// elemento de gradiente: o texto preto dentro de um parágrafo claro (que ganhou o branco)
+// ficava medido contra o branco. Agora cada pai de texto é medido contra a pior parada para
+// ele, comparada com a do ancestral pintado mais perto.
+const TELA_GRADIENTE_SELO_DOIS_TEXTOS = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Selo com dois textos</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; }
+  .cartao { padding: 8px; color: #000; background-image: linear-gradient(90deg, #ffffff, #333333); }
+  .selo { padding: 2px 4px; background-color: rgba(0, 0, 0, 0.1); }
+  .claro { color: #eeeeee; }
+  .preto { color: #000; }
+</style></head>
+<body><main>
+  <h1>Selo com dois textos</h1>
+  <div class="cartao" id="cartao-selo"><span class="selo" id="selo"><b class="claro" id="rotulo-claro">Rótulo</b> <i class="preto" id="valor-preto">Valor</i></span></div>
+  <div class="cartao" id="cartao-misto"><span class="selo claro" id="selo-misto">Rótulo claro <i class="preto" id="valor-misto">valor preto</i></span></div>
+  <div class="cartao" id="cartao-aninhado"><p class="claro" id="paragrafo-claro">Texto claro <i class="preto" id="dentro-preto">e preto dentro</i></p></div>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela mede cada texto de dentro de um selo semitransparente contra a pior parada para ele', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(TELA_GRADIENTE_SELO_DOIS_TEXTOS);
+
+    const resultado = await auditarTela(page, 'Selo com dois textos');
+    const detalhe = descreverResultado(resultado);
+    // Os seis textos falham, cada um na sua ponta: os claros no branco, os pretos no
+    // cinza-escuro (com o preto a 10% do selo por cima).
+    expect(resultado.porRegra, detalhe).toEqual({ 'color-contrast': 6 });
+    expect([...resultado.violacoes[0].alvos].sort()).toEqual(['#dentro-preto', '#paragrafo-claro', '#rotulo-claro', '#selo-misto', '#valor-misto', '#valor-preto']);
+    expect(resultado.contraste.incompletos, detalhe).toBe(0);
+
+    // Durante a neutralização: o selo sem texto direto fica com a pior parada para o grupo
+    // (o rótulo claro, no branco: 229 com o preto a 10%), e o valor preto ganha a cor dele
+    // (o preto a 10% sobre o cinza-escuro: 46); o selo com texto direto fica com a parada do
+    // texto direto; o preto dentro do parágrafo claro ganha o cinza-escuro, embora seja a
+    // mesma parada do cartão, porque o pai dele ficou com o branco.
+    const ids = ['cartao-selo', 'selo', 'rotulo-claro', 'valor-preto', 'selo-misto', 'valor-misto', 'paragrafo-claro', 'dentro-preto'];
+    await ligarNeutralizacao(page);
+    const durante = await page.evaluate(lista => lista.map(id => getComputedStyle(document.getElementById(id)).backgroundColor), ids);
+    await desligarNeutralizacao(page);
+    expect(durante).toEqual([
+        'rgb(51, 51, 51)', 'rgb(229, 229, 229)', 'rgba(0, 0, 0, 0)', 'rgb(46, 46, 46)',
+        'rgb(229, 229, 229)', 'rgb(46, 46, 46)', 'rgb(255, 255, 255)', 'rgb(51, 51, 51)',
+    ]);
+    const depois = await page.evaluate(lista => lista.map(id => document.getElementById(id).getAttribute('style')), ids);
+    expect(depois).toEqual(ids.map(() => null));
+});

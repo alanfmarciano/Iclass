@@ -24,17 +24,19 @@
 //   minúsculas seguidas fora de um comando \) e não vem um número logo depois ("de $5
 //   para R$ 10", "dólar ($US) ou real (R$)" e "=$B2*C2 para ter o valor em R$" ficam
 //   texto; "$V = I R$" e "$U/R$" são fórmula);
-// - o '$' colado numa sigla de uma a três letras (a moeda: "R$", "US$", "=R$", "Kz$",
-//   "5,20R$") nunca fecha o trecho que começa com número, com sinal e número, ou com
-//   referência de célula ("o kit sai por $10*3 (R$)", "$1 = R$", "$-5 + 2 = R$",
-//   "$2,5*4=R$", "$B2*C2=R$", "$1 = 5,20R$" ficam texto): é preço, câmbio ou planilha. A
-//   sigla colada no número só conta com igualdade no trecho, e a toda em minúsculas, com
-//   sinal de conta ou igualdade ("$2R$", "$CO2 + H2O$" e "$10 cm$" continuam fórmula); a
-//   letra minúscula sozinha é a variável ("$2x$"), e a sigla que também é a letra das
-//   "células" do trecho é a grandeza ("$R1 + R2 = R$"). Só fecha quando o trecho tem cara de LaTeX, com comando \, ^ ou _
-//   ("$2\pi R$", "$10^3 R$"). O trecho que começa com letra e termina numa maiúscula
-//   ("$V = I R$", "$x*2=R$") segue a regra do '$' de moeda de cima: a fórmula de verdade e
-//   a planilha escrita com variável têm a mesma cara;
+// - o '$' colado numa sigla de moeda (CURRENCY_SIGNS: "R$", "US$", "Kz$", "BRL$"; a letra
+//   solta que também é unidade ou grandeza, como A, C, S, V, fica de fora) nunca fecha o
+//   trecho que tem palavra ou sigla de duas ou mais letras ("$SOMA(B2:B5) = R$",
+//   "$PU*3 = R$", "$QTD*PRECO = R$", "$US 10 * 5,2 = R$", "$USD = 5,20 BRL$"), que começa
+//   com número ou sinal e número ("o kit sai por $10*3 (R$)", "$1 = R$", "$-5 + 2 = R$",
+//   "$1 = 5,20 R$") ou com referência de célula ("$B2*C2=R$"): é preço, câmbio ou planilha.
+//   A sigla colada no número só conta com igualdade no trecho ("$2R$" é o dobro de R e
+//   "$1 = 5,20R$" é câmbio), e a que também é a letra das "células" do trecho é a grandeza
+//   ("$R1 + R2 = R$"). Só fecha quando o trecho tem cara de LaTeX, com comando \, ^ ou _
+//   ("$2\pi R$", "$10^3 R$"). O trecho só de letras soltas e números ("$V = I R$",
+//   "$x*2=R$") segue a regra do '$' de moeda de cima: a fórmula de verdade e a planilha
+//   escrita com variável têm a mesma cara. A unidade de medida não é moeda: "$60 Hz$",
+//   "$4,7 kΩ$", "$100 kW$", "$10 cm$" e "$1 kΩ + 2 kΩ = 3 kΩ$" são fórmula;
 // - '$' colado em letra nunca abre, nem o segundo cifrão de um '$$' ("R$$5" é o "R$5"
 //   com um cifrão a mais);
 // - depois de um sinal de conta de planilha (= + - * / ^ & ; : ! < >), o '$' seguido de
@@ -74,15 +76,21 @@ const NOT_FORMULA_START = ')]},.;:!?/%'
 const CURRENCY_END_RE = /[\s([{"'“‘,;:]\p{Lu}{1,3}$/u
 const MATH_SIGNAL_RE = /[\\^_=+\-*/<>{}]/
 // Sigla de moeda colada no '$' de fechar: uma a três letras depois de qualquer coisa que
-// não seja letra ("=R$", "*US$", " R$", "= Kz$", "5,20R$"), menos a letra minúscula sozinha,
-// que é a variável ("$2x$", "$10 = x$"). E o trecho que começa com número, ou sinal e
-// número ("10*3 (R", "-5 + 2 = R", "(10 + 5) * 2 R"), ou com referência de célula ("B2*C2=R",
-// "A1*2 = R"). Comando \, ^ ou _ é LaTeX ("2\pi R").
+// não seja letra ("=R$", "*US$", " R$", "= Kz$", "5,20R$"), se for uma das siglas de
+// CURRENCY_SIGNS. O 'R' é a única letra solta da lista: A (ampere), C, S, N, J, T, U e V são
+// também unidade ou grandeza ("$10 A + 5 A = 15 A$" é fórmula). Unidade com minúscula
+// ("Hz", "kW", "mA", "kΩ", "cm") nunca é moeda.
 const CURRENCY_TOKEN_END_RE = /(^|[^\p{L}_\\])(\p{L}{1,3})$/u
+const CURRENCY_SIGNS = new Set([
+  'R', 'US', 'AU', 'CA', 'NZ', 'HK', 'SG', 'NT', 'MX', 'Mex', 'RD', 'Bs', 'Kz', 'KZ', 'kr', 'KR',
+  'USD', 'BRL', 'EUR', 'AUD', 'CAD', 'NZD', 'HKD', 'SGD', 'MXN', 'ARS', 'CLP', 'COP', 'UYU',
+  'PYG', 'BOB', 'PEN', 'GBP', 'JPY', 'CNY', 'AOA', 'MZN', 'CVE',
+])
+// Palavra ou sigla de duas letras ou mais ("SOMA", "PU", "QTD", "US"): na fórmula as letras
+// são soltas ("V = I R") ou vêm de comando \ (que sai antes de procurar).
+const LETTER_RUN_RE = /\p{L}{2,}/u
 const NUMBER_START_RE = /^[\s([{]*[+\-−±]?\s*[0-9]/
 const CELL_START_RE = /^[\s([{]*[=+\-]?\s*\p{Lu}{1,3}[0-9]/u
-// Sinal de conta ou igualdade de preço, câmbio e planilha.
-const SHEET_SIGN_RE = /[=+\-*/<>×÷]/
 const TEX_EVIDENCE_RE = /\\[a-zA-Z]|[\^_]/
 const PRICE_AFTER_RE = /^[ \t\u00a0]*[0-9]/
 // Palavra comum dentro da "fórmula" ("para", "em", "frete"): os comandos (\cdot, \frac)
@@ -122,19 +130,17 @@ function endsInCurrency(tex) {
   const match = CURRENCY_TOKEN_END_RE.exec(tex)
   if (!match) return false
   const [, before, token] = match
-  if (token.length === 1 && !/\p{Lu}/u.test(token)) return false
+  if (!CURRENCY_SIGNS.has(token)) return false
   if (TEX_EVIDENCE_RE.test(tex)) return false
-  if (!NUMBER_START_RE.test(tex)) {
-    if (!CELL_START_RE.test(tex)) return false
-    // "$R1 + R2 = R$" é a fórmula da resistência: a sigla do fim é a letra das "células".
-    if (new RegExp(`(?:^|[^\\p{L}])${token}[0-9]`, 'u').test(tex)) return false
+  // "$SOMA(B2:B5) = R$", "$PU*3 = R$", "$US 10 * 5,2 = R$", "$USD = 5,20 BRL$".
+  if (LETTER_RUN_RE.test(tex)) return true
+  if (NUMBER_START_RE.test(tex)) {
+    // Sigla colada no número ("5,20R$") só com igualdade no trecho: "$2R$" é o dobro de R.
+    return DIGIT_RE.test(before) ? tex.includes('=') : true
   }
-  // Sigla colada no número ("5,20R$") só com igualdade no trecho ("$2R$" é o dobro de R e
-  // "$CO2 + H2O$" é química); toda em minúsculas ("kr$"), só com conta ou igualdade ("$10
-  // cm$" é medida).
-  if (DIGIT_RE.test(before)) return tex.includes('=')
-  if (!/\p{Lu}/u.test(token)) return SHEET_SIGN_RE.test(tex)
-  return true
+  if (!CELL_START_RE.test(tex)) return false
+  // "$R1 + R2 = R$" é a fórmula da resistência: a sigla do fim é a letra das "células".
+  return !new RegExp(`(?:^|[^\\p{L}])${token}[0-9]`, 'u').test(tex)
 }
 
 function canClose(src, index, width) {

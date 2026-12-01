@@ -403,6 +403,28 @@ describe('[UC-CONTEUDO-004] fórmulas em MathML no modo leitor', () => {
     })
   }
 
+  // Ajuste 2 do AGpend: função de planilha, nome de coluna e '$US' terminados no 'R$'.
+  for (const markdown of [
+    'Use $SOMA(B2:B5) = R$ no fim.',
+    'Fórmula: $MEDIA(A1:A3) = R$.',
+    'O custo $US 10 * 5,2 = R$ hoje.',
+    'Câmbio $USD = 5,20 BRL$ e $1 USD = 5,20 BRL$.',
+    'Na tabela, $PU*3 = R$ no fim.',
+    'Na tabela, $QTD*PRECO = R$ no fim.',
+  ]) {
+    it(`${JSON.stringify(markdown)} continua texto (planilha e câmbio)`, () => {
+      const leitor = parse(markdownToHtml(markdown, { leitor: true }))
+      expect(leitor.querySelector('math, code.formula, em')).toBeNull()
+      expect(leitor.textContent).toBe(parse(markdownToHtml(markdown)).textContent)
+    })
+  }
+
+  it('unidade de medida com maiúscula continua fórmula: $4,7 kΩ$, $60 Hz$, $1 kΩ + 2 kΩ = 3 kΩ$', () => {
+    const root = parse(markdownToHtml('Resistor de $4,7 kΩ$ na rede de $60 Hz$; em série, $1 kΩ + 2 kΩ = 3 kΩ$. O kit custa R$ 30.', { leitor: true }))
+    expect(root.querySelectorAll('math')).toHaveLength(3)
+    expect(root.textContent).toContain('O kit custa R$ 30.')
+  })
+
   it("fórmula de verdade continua fórmula ao lado de preço: $x^2$, $2\\pi R$ e $$\\frac{a}{b}$$", () => {
     const markdown = 'A área é $x^2$ e o perímetro $2\\pi R$; o kit custa R$ 30 (US$ 6).\n\n$$\n\\frac{a}{b}\n$$'
     const root = parse(markdownToHtml(markdown, { leitor: true }))
