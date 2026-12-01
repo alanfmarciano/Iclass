@@ -350,6 +350,31 @@ describe('[UC-CONTEUDO-004] fórmulas em MathML no modo leitor', () => {
     })
   }
 
+  // Rodada de ajuste 2 do AG7: com sinal de conta no trecho, o 'R$' ainda fechava a
+  // fórmula; a frase de planilha aparecia como 'digite =B2*C2paraterovaloremR.' em itálico.
+  for (const markdown of [
+    'Na célula D2, digite =$B2*C2 para ter o valor em R$.',
+    'A fórmula =$B2-C2 (em R$) dá o lucro.',
+    'Com =$C2/12 você tem a parcela mensal em R$.',
+    'Use =$A2+B2 e formate a coluna como moeda (R$).',
+    'O produto custava $5 + frete, hoje custa R$.',
+    'Total = $3 * 2 em US$, ou seja R$ 30.',
+    'Na planilha, =$B2*C2$ e =Plan1!$A$1+$B$2.',
+  ]) {
+    it(`${JSON.stringify(markdown)} continua texto, com os cifrões e os espaços`, () => {
+      const leitor = parse(markdownToHtml(markdown, { leitor: true }))
+      expect(leitor.querySelector('math, code.formula, em')).toBeNull()
+      expect(leitor.textContent).toBe(parse(markdownToHtml(markdown)).textContent)
+      expect(leitor.textContent).toContain('$')
+    })
+  }
+
+  it("fórmula de verdade na mesma frase do 'R$' continua fórmula: $V = I \\cdot R$ e $x^2$ depois de '='", () => {
+    const root = parse(markdownToHtml('Com $V = I \\cdot R$ e y =$x^2$, a conta de luz fica em R$ 80.', { leitor: true }))
+    expect(Array.from(root.querySelectorAll('math')).map((math) => math.textContent)).toEqual(['V=I⋅R', 'x2'])
+    expect(root.textContent).toContain('fica em R$ 80.')
+  })
+
   it("a fórmula que termina numa letra maiúscula ($V = I \\cdot R$) continua fórmula, também com 'R$' depois", () => {
     const root = parse(markdownToHtml('Lei de Ohm: $V = I \\cdot R$, com $R$ em ohms; custa R$ 10.', { leitor: true }))
     expect(Array.from(root.querySelectorAll('math')).map((math) => math.textContent)).toEqual(['V=I⋅R', 'R'])
@@ -432,6 +457,28 @@ describe('[UC-CONTEUDO-004] MathML escrito direto na apostila (modo leitor)', ()
     expect(root.querySelector('math').hasAttribute('id')).toBe(false)
     expect(Array.from(root.querySelectorAll('mstyle')).map((el) => el.getAttribute('scriptlevel'))).toEqual([null, '+1', '1'])
     expect(Array.from(root.querySelectorAll('mfrac')).map((el) => el.getAttribute('linethickness'))).toEqual([null, '0', '0.2em', null])
+  })
+
+  // Rodada de ajuste 2 do AG7: HTML dentro do <mtext> ganhava id sec-* (entrava no sumário)
+  // e a tabela ganhava a caixa de rolagem dentro da fórmula; columnspan não tinha teto.
+  it('HTML dentro do MathML vira só o texto: título sem id sec-* e tabela sem caixa de rolagem', () => {
+    const raw = '# Unidade\n\n<math><mtext><h2 id="x">Título</h2></mtext><mi><b>y</b></mi><mtext><table><tr><td>z</td></tr></table></mtext></math>'
+    const root = parse(markdownToHtml(raw, { leitor: true }))
+    const math = root.querySelector('math')
+    expect(math).not.toBeNull()
+    expect(math.querySelector('h2, b, table, td, div')).toBeNull()
+    expect(math.textContent).toBe('Títuloyz')
+    expect(Array.from(root.querySelectorAll('[id]')).map((el) => el.id)).toEqual(['sec-unidade'])
+    expect(root.querySelector('.tabela-rolagem')).toBeNull()
+    // As fórmulas do mathSubset continuam com o mtext do \text.
+    const formula = parse(markdownToHtml('$\\text{área} = l^2$', { leitor: true }))
+    expect(formula.querySelector('mtext').textContent).toBe('área')
+  })
+
+  it('columnspan e rowspan da matriz vão até 50; acima disso saem', () => {
+    const raw = '<math><mtable><mtr><mtd columnspan="5000" rowspan="2"><mi>a</mi></mtd><mtd columnspan="50" rowspan="51"><mi>b</mi></mtd></mtr></mtable></math>'
+    const cells = parse(markdownToHtml(raw, { leitor: true })).querySelectorAll('mtd')
+    expect(Array.from(cells).map((el) => [el.getAttribute('columnspan'), el.getAttribute('rowspan')])).toEqual([[null, '2'], ['50', null]])
   })
 
   // Vetores conhecidos de mXSS com MathML (confusão de namespace entre math, mtext,

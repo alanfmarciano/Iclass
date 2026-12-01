@@ -1,6 +1,6 @@
 // Fórmulas e avisos da apostila no leitor do aluno (fase 4, AG7; G3-S6 do desenho:
 // CRIT-10). O professor grava pela rota do Editor uma apostila com fórmulas ($...$ e
-// $$...$$), preços em reais, uma referência de planilha entre crases, uma fórmula que o
+// $$...$$), preços em reais, referências de planilha (entre crases e fora delas), uma fórmula que o
 // conversor não entende e os cinco avisos > [!NOTE], e o aluno num celular de 375 px abre
 // a unidade:
 // - as fórmulas saem em MathML que o navegador desenha (a fração tem altura de verdade);
@@ -24,6 +24,8 @@ const APOSTILA = [
     'A área do círculo é $A = \\pi r^2$ e a média é $\\bar{x} = \\frac{1}{n} \\sum_{i=1}^{n} x_i$.',
     '',
     'O cabo custa R$ 10 e o conector R$20,00; a célula fixa é `$A$1`.',
+    '',
+    'Na célula D2, digite =$B2*C2 para ter o valor em R$.',
     '',
     '$$',
     '\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}',
@@ -145,6 +147,8 @@ test('[UC-CONTEUDO-004] fórmulas em MathML e avisos em português no celular, s
 
         // R$ e a célula $A$1 continuam texto; a fórmula não entendida sai como o LaTeX.
         await expect(article.locator('p', { hasText: 'O cabo custa' })).toHaveText('O cabo custa R$ 10 e o conector R$20,00; a célula fixa é $A$1.');
+        // A planilha fora de crases terminada em 'R$' também (rodada de ajuste 2 do AG7).
+        await expect(article.locator('p', { hasText: 'Na célula D2' })).toHaveText('Na célula D2, digite =$B2*C2 para ter o valor em R$.');
         await expect(article.locator('code.formula')).toHaveText('\\begin{matrix} 1 & 0 \\end{matrix}');
 
         // A fórmula larga rola dentro dela; a página e o <main> não rolam para o lado.

@@ -20,8 +20,13 @@
 //   de crases nunca vira fórmula com um '$' de linhas abaixo);
 // - o '$' de moeda (uma a três maiúsculas coladas nele depois de espaço ou parêntese, como
 //   em "para R$", "(US$") fecha só quando a fórmula tem sinal de conta (\ ^ _ = + - * /
-//   < > { }), parênteses que abrem antes de fechar e não vem um número logo depois
-//   ("de $5 para R$ 10" e "dólar ($US) ou real (R$)" ficam texto; "$V = I R$" é fórmula);
+//   < > { }), parênteses que abrem antes de fechar, nenhuma palavra comum (duas ou mais
+//   minúsculas seguidas fora de um comando \) e não vem um número logo depois ("de $5
+//   para R$ 10", "dólar ($US) ou real (R$)" e "=$B2*C2 para ter o valor em R$" ficam
+//   texto; "$V = I R$" e "$U/R$" são fórmula);
+// - depois de um sinal de conta de planilha (= + - * / ^ & ; : ! < >), o '$' seguido de
+//   referência de célula (uma a três maiúsculas e número, como em "=$B2*C2" e "=$A$1")
+//   não abre: é a planilha escrita fora de crases;
 // - '$$...$$' é fórmula em destaque (display); '\$' é um cifrão escrito;
 // - a fórmula não atravessa parágrafo (linha em branco) nem tem crase dentro (código entre
 //   crases ganha sempre do cifrão), e tem no máximo MATH_MAX_CHARS caracteres.
@@ -56,10 +61,20 @@ const NOT_FORMULA_START = ')]},.;:!?/%'
 const CURRENCY_END_RE = /[\s([{"'“‘,;:]\p{Lu}{1,3}$/u
 const MATH_SIGNAL_RE = /[\\^_=+\-*/<>{}]/
 const PRICE_AFTER_RE = /^[ \t\u00a0]*[0-9]/
+// Palavra comum dentro da "fórmula" ("para", "em", "frete"): os comandos (\cdot, \frac)
+// saem antes de procurar.
+const TEX_COMMAND_RE = /\\[a-zA-Z]+/g
+const COMMON_WORD_RE = /\p{Ll}{2,}/u
+// Referência de célula logo depois do '$' ("$B2", "$AB$12") e os sinais de fórmula de
+// planilha que vêm antes dela ("=$B2", "+$C3", "!$A$1").
+const SHEET_PREV = '=+-*/^&;:!<>'
+const CELL_REF_RE = /^\p{Lu}{1,3}\$?[0-9]/u
 
-function canOpen(prevChar, nextChar, display) {
+function canOpen(prevChar, rest, display) {
+  const nextChar = rest.charAt(0)
   if (prevChar && WORD_CHAR_RE.test(prevChar)) return false
   if (prevChar === '\\' || !nextChar) return false
+  if (!display && prevChar && SHEET_PREV.includes(prevChar) && CELL_REF_RE.test(rest)) return false
   if (NOT_FORMULA_START.includes(nextChar)) return false
   // Em destaque ($$ x $$), a fórmula pode ter espaço junto do cifrão, como no pandoc.
   return display || !SPACE_RE.test(nextChar)
@@ -89,6 +104,7 @@ function canClose(src, index, width) {
   if (!CURRENCY_END_RE.test(tex)) return true
   // '$' de moeda: só fecha com cara de conta, e nunca antes de um preço.
   if (PRICE_AFTER_RE.test(src.slice(index + width))) return false
+  if (COMMON_WORD_RE.test(tex.replace(TEX_COMMAND_RE, ' '))) return false
   return MATH_SIGNAL_RE.test(tex) && bracketsOpenFirst(tex)
 }
 
@@ -106,7 +122,7 @@ export function findInlineMath(src, prevChar = '') {
   const display = text.charAt(1) === '$'
   const width = display ? 2 : 1
   if (display && text.charAt(2) === '$') return null
-  if (!canOpen(prevChar, text.charAt(width), display)) return null
+  if (!canOpen(prevChar, text.slice(width, width + 8), display)) return null
   const limit = Math.min(text.length, width + MATH_MAX_CHARS + width)
   for (let index = width + 1; index < limit; index += 1) {
     const char = text.charAt(index)
@@ -127,6 +143,19 @@ export function findInlineMath(src, prevChar = '') {
     return { raw: text.slice(0, index + width), tex, display }
   }
   return null
+}
+
+// Onde pode começar uma fórmula em `src` (para o start da extensão do marked): o primeiro
+// '$' que não vem depois de letra, número ou '\\'. O '$' do 'R$' e do 'US$' é pulado sem
+// partir o texto, e o parágrafo com milhares de preços não fica lento. O '$' do começo
+// conta sempre (o caractere de antes está fora de `src`).
+export function mathStartIndex(src) {
+  const text = String(src || '')
+  for (let index = text.indexOf('$'); index >= 0; index = text.indexOf('$', index + 1)) {
+    const before = text.charAt(index - 1)
+    if (index === 0 || before === '$' || (before !== '\\' && !WORD_CHAR_RE.test(before))) return index
+  }
+  return -1
 }
 
 // Parágrafo inteiro de fórmula em destaque: '$$', a fórmula (pode ter várias linhas, sem

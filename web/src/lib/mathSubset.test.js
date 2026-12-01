@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MATH_MAX_CHARS, findBlockMath, findInlineMath, formulaHtml, texToMathml } from './mathSubset'
+import { MATH_MAX_CHARS, findBlockMath, findInlineMath, formulaHtml, mathStartIndex, texToMathml } from './mathSubset'
 
 // Fase 4, AG7 (G3-S6; CRIT-10, D10 do G3): '$x^2$' aparecia como texto no leitor. O
 // mathSubset.js converte um subconjunto do LaTeX em MathML (sem pacote) e decide, pela regra
@@ -76,6 +76,48 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     ['$x$-ésimo', 'x'],
   ])('%j continua fórmula', (src, tex) => {
     expect(findInlineMath(src, ' ').tex).toBe(tex)
+  })
+
+  // Rodada de ajuste 2 do AG7: o 'R$' ainda fechava a fórmula quando o trecho tinha sinal
+  // de conta, e a frase de planilha escrita fora de crases ('=$B2*C2 ... em R$') virava
+  // fórmula em itálico, sem os espaços e sem os cifrões.
+  for (const [src, prev, why] of [
+    ['$B2*C2 para ter o valor em R$.', '=', "'digite =$B2*C2 para ter o valor em R$'"],
+    ['$B2-C2 (em R$) dá o lucro.', '=', "'=$B2-C2 (em R$)'"],
+    ['$C2/12 você tem a parcela mensal em R$.', '=', "'=$C2/12 ... em R$'"],
+    ['$A2+B2 e formate a coluna como moeda (R$).', '=', "'=$A2+B2 ... (R$)'"],
+    ['$5 + frete, hoje custa R$.', ' ', "'$5 + frete, hoje custa R$': palavra comum antes do 'R$'"],
+    ['$3 * 2 em US$, ou seja R$ 30', ' ', "'$3 * 2 em US$': palavra comum antes do 'US$'"],
+    ['$5 + é o frete em R$', ' ', 'palavra com acento antes do R$'],
+    ['$B2*C2$', '=', "'=$B2*C2$': referência de célula depois do '='"],
+    ['$A$1*2$', '+', "'+$A$1*2$': referência absoluta depois do '+'"],
+    ['$AB12/R$', '!', "'Planilha1!$AB12/R$'"],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) não é fórmula: ${why}`, () => {
+      expect(findInlineMath(src, prev)).toBeNull()
+    })
+  }
+
+  for (const [src, prev, tex] of [
+    ['$V = I \\cdot R$', '=', 'V = I \\cdot R'],
+    ['$x^2 + R$', '=', 'x^2 + R'],
+    ['$\\frac{U}{R}$ e', ' ', '\\frac{U}{R}'],
+    ['$\\sqrt{P \\cdot R}$', ' ', '\\sqrt{P \\cdot R}'],
+    ['$R1 + R2$', ' ', 'R1 + R2'],
+    ['$R1 + R2$', '(', 'R1 + R2'],
+    ['$\\Delta V / R$', ' ', '\\Delta V / R'],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) continua fórmula`, () => {
+      expect(findInlineMath(src, prev).tex).toBe(tex)
+    })
+  }
+
+  it('mathStartIndex pula o $ depois de letra, número ou \\ (R$, US$, \\$) e acha o que pode abrir', () => {
+    expect(mathStartIndex('custa R$ 10 e US$ 5')).toBe(-1)
+    expect(mathStartIndex('R$ 10 e \\$5, depois $x$')).toBe(20)
+    expect(mathStartIndex('$x$')).toBe(0)
+    expect(mathStartIndex('a $$x$$')).toBe(2)
+    expect(mathStartIndex('')).toBe(-1)
   })
 
   it('o \\$ dentro da fórmula não fecha; a fórmula pode ter quebra de linha simples', () => {

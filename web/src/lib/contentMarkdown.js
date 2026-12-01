@@ -2,7 +2,7 @@ import { Marked, marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { currentPreviewToken } from './previewSession'
 import { highlightCodeBlocks } from './codeHighlight'
-import { findBlockMath, findInlineMath, formulaHtml } from './mathSubset'
+import { findBlockMath, findInlineMath, formulaHtml, mathStartIndex } from './mathSubset'
 // Estilos do conteúdo das apostilas (fase 4, AG2; contrato C-G3-6 em arquivo próprio): as
 // listas com marcador, a tabela com rolagem própria e a regra de impressão vêm junto com
 // quem gera o HTML, para o index.css não virar disputa.
@@ -97,14 +97,30 @@ function purifyConfig(leitor, extra = {}) {
 // scriptlevel só diminui (0 a 7, ou +N): o negativo aumenta a letra sem limite ('-12' dava
 // 975 px). linethickness da fração vai até 0,3em (ou thin/medium/thick). id sai: repetiria
 // o id de um título (sec-objetivos) e quebraria o sumário e a âncora.
-const MATHML_ATTRS = new Set(['display', 'mathvariant', 'accent', 'accentunder', 'fence', 'separator', 'stretchy', 'symmetric', 'largeop', 'movablelimits', 'form', 'displaystyle', 'xmlns', 'columnalign', 'rowalign', 'columnspan', 'rowspan'])
+const MATHML_ATTRS = new Set(['display', 'mathvariant', 'accent', 'accentunder', 'fence', 'separator', 'stretchy', 'symmetric', 'largeop', 'movablelimits', 'form', 'displaystyle', 'xmlns', 'columnalign', 'rowalign'])
 const MATHML_SPACE_RE = /^(?:0|0?\.\d+|[0-2](?:\.\d+)?)em$/
 const MATHML_LIMITED_ATTRS = {
   scriptlevel: /^\+?[0-7]$/,
   linethickness: /^(?:0|thin|medium|thick|0?\.[0-2]\d*em|0?\.3em|[0-4](?:\.\d+)?px)$/,
+  // Célula de matriz junta no máximo 50 colunas ou linhas (columnspan="5000" sai).
+  columnspan: /^(?:[1-9]|[1-4]\d|50)$/,
+  rowspan: /^(?:[1-9]|[1-4]\d|50)$/,
+}
+const MATHML_NS = 'http://www.w3.org/1998/Math/MathML'
+
+// HTML dentro do MathML (o <mtext> aceita: '<math><mtext><h2>') vira só o texto dele. Um
+// título ali ganharia id sec-* e entraria no sumário 'Nesta unidade', e uma tabela ganharia
+// a caixa de rolagem dentro da fórmula.
+function flattenHtmlInMath(root) {
+  const doc = root.ownerDocument
+  root.querySelectorAll('math *').forEach((el) => {
+    if (el.namespaceURI === MATHML_NS || !el.parentNode) return
+    el.replaceWith(doc.createTextNode(el.textContent))
+  })
 }
 
 function limitMathAttributes(root) {
+  flattenHtmlInMath(root)
   root.querySelectorAll('math, math *').forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase()
@@ -409,6 +425,10 @@ const choiceMarked = new Marked({ gfm: true, breaks: true }, {
 // de código ganham do cifrão ('$A$1' do Excel fica como está). O parágrafo que é só
 // '$$ ... $$' (em várias linhas) continua sendo um <p>, com a fórmula em destaque dentro:
 // a contagem pN das anotações é a mesma de antes. O modo padrão não tem fórmula.
+// O texto antes da fórmula é um token de texto que o marked vai emendando (raw += ...);
+// ler o último caractere dele copia o texto inteiro. Por isso a fórmula é procurada
+// primeiro sem o caractere de antes (a regra mais aberta) e só o que passa é conferido de
+// novo com ele: o parágrafo com milhares de '$' que não fecham não fica lento.
 function previousChar(tokens) {
   const last = tokens && tokens[tokens.length - 1]
   return last && typeof last.raw === 'string' ? last.raw.slice(-1) : ''
@@ -429,10 +449,11 @@ const MATH_EXTENSIONS = [
     name: 'formula',
     level: 'inline',
     start(src) {
-      const index = src.indexOf('$')
+      const index = mathStartIndex(src)
       return index < 0 ? undefined : index
     },
     tokenizer(src, tokens) {
+      if (!findInlineMath(src)) return undefined
       const found = findInlineMath(src, previousChar(tokens))
       if (!found) return undefined
       return { type: 'formula', raw: found.raw, tex: found.tex, display: found.display }
