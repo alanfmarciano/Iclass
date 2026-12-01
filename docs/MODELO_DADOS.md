@@ -325,6 +325,23 @@ P3-S13 (AVA-17; D28 e D29 do desenho do P3). Tudo é novo e opcional: nenhuma mi
 - **`versionSnapshots[].questions[].examNumber`** na tentativa (entrega `examSnapshot`) é a posição na tentativa, não a da versão.
 - Nenhuma migração. Abrir o banco novo no 281029f: ele não lê `sorteio`, então a tentativa que começar lá recebe todas as questões da configuração salva (como uma aplicação de versões); quem já começou continua com as `assignedQuestionNumbers` dele. As entradas de `examHistory` com os campos novos abrem lá como antes.
 
+## Provas da fase 3: voltar de versão e demonstração (A24 / P3-S14)
+
+O que acontece com cada dado novo da prova se alguém abrir o banco desta versão no 281029f sem restaurar o backup `pre-atualizacao` (o que **não** se deve fazer; ver "Voltar de versão" acima). Nenhum desses campos tem migração: são novos e opcionais, e o dado de antes é lido com o padrão.
+
+| Dado novo | No 281029f |
+|---|---|
+| `type`, `points` e as respostas por tipo das questões (`evaluations`, `questionBank`, snapshots) | toda questão vira "uma correta" de 1 ponto: as dos outros tipos são corrigidas errado |
+| `submissions[].correcao`, `integrity`, `pointsEarned`/`pointsPossible` | a entrega que espera o professor conta com a nota parcial; a anulada conta com a nota original |
+| `examApplications[].finalidade`, `participants`, `studentOverrides` | a segunda chamada vira aplicação da turma inteira |
+| `examApplications[].agenda` | a agendada é uma preparada comum: não abre nem fecha sozinha |
+| `examApplications[].sorteio` e `studentExamState[].drawSeed` | a tentativa nova recebe todas as questões da configuração |
+| `examApplications[].sessionPolicy` | outro login não trava a prova |
+| `examApplications[].accessTokenSealed` | ignorado; a 281029f volta a gravar o token em texto em `examHistory`, e o boot seguinte desta versão o tira (`2026-11-p3-token-historico-sempre`) |
+| `submissions[].pedidosRevisao` | ignorado; o pedido fica guardado para quando voltar a esta versão |
+
+**Demonstração do modo de teste** (`backend/utils/demoExamSeed.js`, só com `TEST_MODE=1`, chamada por `POST /api/test/seed`): grava os mesmos formatos de um uso real, sem campo próprio a não ser a marca `seedDemo: 'provas-fase3'`, que vai na avaliação, nas duas montagens de `examHistory` (`eh_seed_*`) e nas três aplicações (`app_seed_*`). Na turma 1DES de demonstração: a avaliação `Avaliacao_IRCOM_2` (seis tipos, 9 pontos) com a imagem `seed-demo-rede-da-bancada.png` em `data/uploads`; a montagem `eh_seed_ircom2` em `examHistory`; a aplicação regular encerrada `app_seed_ircom2_regular` com 8 entregas `seed_exsub_ircom2_1..8` (`correcao.situacao 'pendente'`); a segunda chamada preparada `app_seed_ircom2_segunda` (`finalidade 'segunda_chamada'`, quatro participantes); e a aplicação `app_seed_fecop4_agendada` da `Avaliacao_FECOP_4` com `agenda` no próximo dia útil, 8h às 9h30 no relógio da escola. Rodar o seed de novo, sem duplicar nada, volta a demonstração da `Avaliacao_IRCOM_2` ao começo: tira tudo o que tem `applicationId` igual a `app_seed_ircom2_regular` ou `app_seed_ircom2_segunda` (entregas, inclusive as de quem fez a segunda chamada, `studentExamState`, `broadcastMessages` e `proctoringLogs`; as teclas de `examKeystrokes` ficam, a tabela só cresce e não conta tentativa), monta de novo, da avaliação, a montagem `eh_seed_ircom2` e a regular `app_seed_ircom2_regular` (sem `annulledQuestions`, `answerKeyCorrections`, questão trocada nem `questionReports` da demonstração anterior, que "Corrigir gabarito" também grava na montagem e na segunda chamada preparada), grava as 8 entregas pendentes de novo, refaz a segunda chamada preparada (o mesmo id, em andamento ou encerrada) com a lista de quem faltou e volta `Gabarito_Avaliacao_IRCOM_2` a bloqueado (turma, aluno, grupo e agenda). A agendada só é refeita (com a montagem `eh_seed_fecop4` também refeita) quando sumiu, terminou ou venceu. A avaliação que o professor já salvou no editor (`revision` maior que zero) fica como está, com as aplicações e as entregas dela.
+
 ## Período letivo e carga horária (`academicTerms`, fase 3, B5)
 
 Cadastrados pelas rotas `/api/admin/academic/terms*` de `routes/adminAcademic.js` (ver API.md) e lidos por `utils/academicCalendar.js` (`termForClass`, `normalizeTerm`, `termStageForDate`, `plannedLessons`).

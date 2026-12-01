@@ -545,6 +545,8 @@ describe('[UC-PROVA-003] ExamRunner: letras da posição, tela cheia e saída da
     await waitFor(() => expect(screen.getByRole('button', { name: /Dois/ })).toHaveAttribute('aria-pressed', 'true'), { timeout: 7000 })
     expect(postsTo('/api/student/autosave-progress')[0][1]).toMatchObject({ answers: { 1: 'B' } })
     const saves = postsTo('/api/student/autosave-progress').length
+    // pausa necessária: confere que nenhum salvamento sai durante um tique de sincronização
+    // (4 s) e o atraso do salvamento (1,5 s); a falta de um pedido não tem evento para esperar.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 4500)) })
     expect(postsTo('/api/student/autosave-progress')).toHaveLength(saves)
   }, 20000)
@@ -1153,6 +1155,8 @@ describe('[UC-TENTATIVA-002] ExamRunner: prova sem prazo não é enviada sozinha
     await user.click(screen.getByRole('button', { name: 'Iniciar prova' }))
     enterFullscreen()
     expect(await screen.findByRole('button', { name: /Dois/ })).toBeEnabled()
+    // pausa necessária: confere que a prova sem prazo não é enviada sozinha logo depois de
+    // iniciar (o envio de antes saía no primeiro segundo); a falta de um envio não tem evento.
     await new Promise((resolve) => setTimeout(resolve, 1500))
     expect(autoSubmits()).toHaveLength(0)
     expect(screen.queryByText('Tempo esgotado')).not.toBeInTheDocument()

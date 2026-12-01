@@ -150,7 +150,6 @@ const purge = email => asAdmin(request(app).post('/api/admin/students/purge')).s
 test.before(async () => { await db.init(); app = createApp(); });
 test.beforeEach(() => seed());
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 300));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

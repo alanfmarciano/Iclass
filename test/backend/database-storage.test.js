@@ -144,7 +144,8 @@ test('[UC-GRAVACAO-001] leitor externo segurando o banco não atrasa nem derruba
     const reader = openConnection();
     await exec(reader, 'BEGIN');
     await get(reader, 'SELECT count(*) AS n FROM notes');
-    const release = wait(2000).then(() => exec(reader, 'COMMIT'));
+    // O leitor segura o banco até a gravação e as conferências abaixo terminarem (no
+    // finally); antes, uma pausa fixa de 2 s fazia esse papel.
     try {
         db.memory.notes['leitor@teste.local'] = { modulo: 'gravado com leitor aberto' };
         const started = performance.now();
@@ -154,7 +155,7 @@ test('[UC-GRAVACAO-001] leitor externo segurando o banco não atrasa nem derruba
         const row = await readRow('notes', 'leitor@teste.local');
         assert.deepEqual(JSON.parse(row.value), { modulo: 'gravado com leitor aberto' });
     } finally {
-        await release;
+        await exec(reader, 'COMMIT');
         await closeConnection(reader);
     }
     assert.deepEqual(uncaught, []);

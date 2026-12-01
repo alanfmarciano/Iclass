@@ -547,7 +547,6 @@ const { createApp } = require(${JSON.stringify(path.join(__dirname, '..', '..', 
     const response = await request(app).post('/api/test/seed').send({});
     if (response.status >= 400) throw new Error('seed: ' + response.status + ' ' + JSON.stringify(response.body));
     process.stdout.write(JSON.stringify({ evaluations: db.memory.evaluations, submissions: db.memory.submissions, examApplications: db.memory.examApplications, classes: db.memory.classes }));
-    await new Promise(resolve => setTimeout(resolve, 500));
     await db.close();
     process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });
@@ -560,9 +559,16 @@ const { createApp } = require(${JSON.stringify(path.join(__dirname, '..', '..', 
         assert.equal(child.status, 0, child.stderr);
         const seeded = JSON.parse(child.stdout.slice(child.stdout.indexOf('{"evaluations"')));
         let compared = 0;
+        const typedSkipped = [];
         seeded.submissions.forEach(submission => {
             const evaluation = seeded.evaluations[submission.examKey];
             if (!evaluation || !Array.isArray(submission.gradedAnswers) || !submission.gradedAnswers.length) return;
+            // O corretor antigo só conhece letra marcada. A prova de demonstração dos seis tipos
+            // (A24) não existia para ele; ela é conferida em demo-provas-seed.test.js.
+            if ((evaluation.questions || []).some(question => question.type && question.type !== 'multiple_choice')) {
+                typedSkipped.push(submission.id);
+                return;
+            }
             const application = seeded.examApplications.find(item => item.id === submission.applicationId) || null;
             const state = { assignedVersion: submission.assignedVersion || 'A', assignedQuestionNumbers: submission.gradedAnswers.map(answer => Number(answer.questionNumber)) };
             const answers = Object.fromEntries(submission.gradedAnswers.filter(answer => answer.studentChoice).map(answer => [answer.questionNumber, answer.studentChoice]));
@@ -570,6 +576,8 @@ const { createApp } = require(${JSON.stringify(path.join(__dirname, '..', '..', 
             compared += 1;
         });
         assert.ok(compared >= 20, `${compared} entregas do seed comparadas`);
+        // Só as 8 entregas da prova dos seis tipos ficam de fora; nenhuma entrega antiga some.
+        assert.deepEqual(typedSkipped.sort(), Array.from({ length: 8 }, (_, index) => `seed_exsub_ircom2_${index + 1}`).sort());
     } finally {
         fs.rmSync(tempRoot, { recursive: true, force: true });
     }

@@ -234,11 +234,18 @@ Object.entries(REQUIRED_HELP_TOPICS).forEach(([docId, ids]) => ids.forEach(id =>
 }));
 if (helpBodies['instalacao-e-rede'] && !/UDP 5353/.test(helpBodies['instalacao-e-rede'].get('nome-na-rede') || '')) docProblems.push('instalacao-e-rede.md: o tema {#nome-na-rede} precisa citar a porta UDP 5353 (o firewall do nome na rede).');
 
+// --- Rotas das provas na documentação (fase 3, A24 / P3-S14; [UC-PROVA-004]) -------------
+// Índice das rotas da prova no docs/API.md igual ao código (rota e permissão), caminhos
+// /api/ citados nos documentos existem, e os casos de uso da fase 3 das provas têm seção.
+const examDocs = require('./docs-provas.js').checkExamDocs(root);
+examDocs.problems.forEach(problem => docProblems.push(problem));
+
 if (docProblems.length) {
-  console.error(`Documentação da versão e da ajuda com problemas:\n- ${docProblems.join('\n- ')}`);
+  console.error(`Documentação (versão, ajuda e provas) com problemas:\n- ${docProblems.join('\n- ')}`);
   process.exit(1);
 }
 
 console.log(`Rastreabilidade aprovada: ${automatedIds.length} casos automatizados possuem testes identificados.`);
 console.log(`Versão ${rootPackage.version} no CHANGELOG.md e ajuda com ${helpFiles.length} textos e ${Object.values(helpAnchors).reduce((total, ids) => total + ids.size, 0)} temas conferidos.`);
+console.log(`Provas: ${examDocs.index.rows} rotas no índice do API.md e ${examDocs.cited} caminhos /api/ citados nos documentos conferidos com o código.`);
 if (pendingHelpLinks.length) console.log(`Botão de ajuda ainda pendente: ${pendingHelpLinks.join('; ')}.`);

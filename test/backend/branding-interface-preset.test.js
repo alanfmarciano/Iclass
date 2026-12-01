@@ -46,9 +46,6 @@ test.before(async () => {
 });
 
 test.after(async () => {
-    // As rotas disparam o save debounced; deixe a última rodada pendente concluir
-    // antes de fechar a conexão SQLite usada apenas por este arquivo de teste.
-    await new Promise(resolve => setTimeout(resolve, 750));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

@@ -109,7 +109,6 @@ test.after(async () => {
     }
     setInterfaceProvider(null);
     secureConnection.resetForTests();
-    await new Promise(resolve => setTimeout(resolve, 500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

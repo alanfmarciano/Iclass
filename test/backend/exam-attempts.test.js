@@ -27,9 +27,6 @@ test.before(async () => {
 });
 
 test.after(async () => {
-    // Algumas rotas legadas disparam db.save() sem aguardar; deixa a fila terminar
-    // antes de fechar a conexão temporária usada exclusivamente por este arquivo.
-    await new Promise(resolve => setTimeout(resolve, 1000));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
