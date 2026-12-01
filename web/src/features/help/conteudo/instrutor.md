@@ -165,6 +165,8 @@ Tarefa é um trabalho com prazo que o aluno entrega pelo IClass: um arquivo (PDF
 
 **A nota na média.** A nota devolvida aparece no quadro de notas de **Resultados** como uma coluna **Tarefa: título**, logo depois das provas do módulo da tarefa, e entra na média do aluno como uma avaliação de peso 1. A correção salva e ainda não devolvida aparece só para você. Desmarque **Conta na média** no formulário da tarefa para a nota aparecer sem entrar na média. Com os critérios de avaliação do curso ligados, a tarefa aparece no **Plano de avaliação** da turma, onde você escolhe a etapa e o peso; desmarcar **Conta na média** marca **Não conta** no plano, e o contrário também vale. Arquivar a tarefa tira as notas dela da média até reativar. Depois que alguma nota foi devolvida, arquivar, reativar e mudar **Conta na média** pedem um motivo, que fica na Auditoria: os alunos já viram a média com aquela nota.
 
+**Entregas pendentes.** O botão **Entregas pendentes**, no alto da lista, abre o relatório de mesmo nome em **Relatórios**, já com o curso e a turma: uma linha por aluno e tarefa que ele ainda deve. Entra quem não enviou (mesmo com a nota zero que você lançou) e quem você pediu para refazer e ainda não mandou a versão nova. Cada linha diz a situação (**A fazer (no prazo)**, **Atrasada**, **Refazer**, **Encerrada sem envio** ou **Turma encerrada**), o prazo daquele aluno (com a prorrogação ou o prazo do refazer, marcado em **Prazo individual**) e os dias de atraso, contados como no desconto: cada dia começado conta como um dia. Os números batem com os da lista da tarefa: as linhas de uma tarefa são os **Sem envio** mais os **Refazer**. Rascunho, tarefa arquivada e tarefa que ainda não apareceu para os alunos ficam de fora (a que ainda não apareceu é contada num aviso), e o aviso também diz quantas entregas esperam a sua correção. Filtre por grupo ou por aluno; para levar ao conselho de classe ou mandar à coordenação, use **Baixar Excel (XLSX)** ou **Imprimir / PDF**.
+
 A Coordenação vê as entregas, abre os arquivos e baixa o ZIP, mas não corrige.
 
 **Quando o aluno sai da escola.** Em **Cadastros encerrados**, **Anonimizar** guarda as entregas com um código no lugar do nome (a situação, as datas, o atraso e a nota ficam; o texto, o link, o seu comentário e o nome dos arquivos saem) e **Apagar de vez** tira as entregas. Nos dois casos, os arquivos vão para a lixeira de arquivos em **Sistema**, que só o administrador vê; na correção, o arquivo aparece como "tirado da entrega quando o cadastro do aluno foi anonimizado". O seu comentário, a observação da entrega em mãos e o motivo da prorrogação saem também da Auditoria. Ao arquivar um curso em **Turmas**, as tarefas e as entregas vão junto para o pacote do curso e voltam quando ele é restaurado.
@@ -436,7 +438,7 @@ A Coordenação vê os avisos e o histórico, mas não registra contato.
 
 ## Relatórios {#relatorios}
 
-**Relatórios** (no menu, em Gestão) junta as listas que a escola pede: lista de alunos da turma com coluna para assinatura, frequência por disciplina e período, alunos abaixo da frequência mínima, notas da turma, progresso da turma, alunos sem acesso há alguns dias, liberações de material, responsáveis a avisar e os boletins da turma. Você só vê as turmas da sua conta.
+**Relatórios** (no menu, em Gestão) junta as listas que a escola pede: lista de alunos da turma com coluna para assinatura, frequência por disciplina e período, alunos abaixo da frequência mínima, notas da turma, progresso da turma, alunos sem acesso há alguns dias, liberações de material, entregas pendentes das tarefas, responsáveis a avisar e os boletins da turma. Você só vê as turmas da sua conta.
 
 1. Toque no cartão do relatório.
 2. Escolha os filtros. Os que dizem "(opcional)" podem ficar em branco. No **Período**, use os atalhos ("Este mês", a etapa do período letivo, "Ano") ou escolha as datas; sem datas, vale o mês de hoje (até 400 dias).
@@ -448,6 +450,8 @@ A Coordenação vê os avisos e o histórico, mas não registra contato.
 **Quadro de notas**: em **Resultados**, aba Quadro de notas, os botões **Baixar Excel** e **Imprimir quadro** fazem o mesmo com o quadro da turma. Com muitas avaliações, o quadro impresso sai em partes (a coluna do aluno se repete em cada uma), para todas as colunas caberem na folha. O aluno anonimizado continua no quadro com as notas que teve, sem e-mail.
 
 **Último acesso** (em **Progresso da turma** e **Sem acesso há N dias**): é a data mais recente entre o login do aluno, a última apostila que ele abriu e o uso do portal com a sessão aberta (prova, tarefa, mensagens). O número "sem acesso há 14 dias ou mais" do cartão Engajamento, no Início, é o mesmo relatório com 14 dias. Só contam os alunos ativos: quem foi desligado ou anonimizado fica de fora. Depois de religar o IClass, o uso do portal antes de desligar passa a contar pelo login daquela sessão (no máximo a **Sessão máxima** de Sistema antes, 8 horas no padrão), até o aluno usar o portal de novo.
+
+**Entregas pendentes**: quem ainda deve cada tarefa publicada e aberta da turma (sem envio ou esperando a versão do refazer), com a situação, o prazo do aluno e os dias de atraso. Veja como ler em "Tarefas". A Secretaria não tira este relatório (ela não vê Tarefas).
 
 **Registros administrativos** (só o administrador): escolha o curso, a turma e o período e toque em **Abrir na Auditoria**. A Auditoria abre com esses filtros, mostrando quem mudou nota, presença, cadastro e configuração.
 
@@ -643,7 +647,7 @@ Reúne o que mantém o IClass funcionando neste computador:
 - **Sobre o IClass**: a versão instalada, a versão dos dados, o código desta instalação e as **Novidades** de cada versão.
 - **Saúde do servidor**: se o servidor está funcionando, há quanto tempo está ligado e a última falha.
 - **Rede**: o endereço para os alunos e a conexão segura.
-- **Backup**: as cópias de segurança, o destino externo (pendrive ou HD) e a restauração.
+- **Backup**: as cópias de segurança, o destino externo (pendrive ou HD) e a restauração. Restaure um backup no IClass da mesma versão em que ele foi feito ou numa mais nova. Uma versão mais antiga, de antes das **Tarefas**, aceita um backup desta versão, mas deixa de fora, sem avisar, o que ela não conhece (tarefas e entregas, grupos, mensagens e contatos com responsáveis, entre outros). Para voltar de versão, use a opção **[V] Voltar para a versão anterior** do menu do IClass, que restaura o backup de antes da atualização.
 
 Quem tem a permissão de gerenciar o sistema vê também:
 

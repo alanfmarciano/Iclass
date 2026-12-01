@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Archive, ArchiveRestore, ClipboardCheck, FilePlus, FileUp, Pencil, Send, Trash2, Eye } from 'lucide-react'
+import { Archive, ArchiveRestore, ClipboardCheck, ClipboardList, FilePlus, FileUp, Pencil, Send, Trash2, Eye } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { Card } from '../../components/ui/Card'
@@ -15,6 +15,7 @@ import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { useAuth } from '../../context/AuthProvider'
 import { useToast } from '../../context/ToastProvider'
 import { api } from '../../lib/api'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission } from '../../lib/adminPermissions'
 import { assignmentStatusInfo, closeLine, countsLine, deadlineLine, hidePlaceholderEmails, opensLine } from './tarefas/assignmentText'
 import { TOUCH, TOUCH_SQUARE } from './tarefas/touch'
 import { ASSIGNMENT_DIALOGS as DIALOGS } from './tarefas/assignmentDialogs'
@@ -32,6 +33,10 @@ import { ASSIGNMENT_DIALOGS as DIALOGS } from './tarefas/assignmentDialogs'
 //
 // O título do cartão (e "Entregas", ou "Ver" na conta só de consulta) abre o detalhe da
 // tarefa com a lista da turma e a correção (TarefaDetalhePage, C8 / P1-f).
+//
+// "Entregas pendentes" (C23 / P1-k) abre o relatório de mesmo nome em Relatórios, com o
+// curso e a turma do topo: quem ainda deve cada tarefa aberta da turma, com o prazo do
+// aluno e os dias de atraso. Só para quem tira relatório (reports.view).
 
 const FILTERS = Object.freeze([
   { id: 'todas', label: 'Todas' },
@@ -54,6 +59,7 @@ export default function TarefasPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { courseId, courseName, className } = useAdminWorkspace()
   const readOnly = auth?.readOnly === true
+  const canReport = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.REPORTS_VIEW)
   const tab = searchParams.get('aba') === 'arquivadas' ? 'arquivadas' : 'ativas'
   const filterParam = searchParams.get('filtro') || 'todas'
   const filter = FILTER_IDS.includes(filterParam) ? filterParam : 'todas'
@@ -116,6 +122,7 @@ export default function TarefasPage() {
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <PageHeader title="Tarefas" subtitle={`Trabalhos com prazo e envio pelos alunos · ${courseName || courseId} · ${className}`} helpTopic="tarefas" helpClassName={TOUCH_SQUARE}>
+        {canReport && <LinkButton to="/relatorios?r=entregas-pendentes" icon={ClipboardList} className="min-h-[44px] sm:min-h-0" label="Entregas pendentes da turma (relatório)">Entregas pendentes</LinkButton>}
         {!readOnly && <Button icon={FilePlus} className="min-h-[44px] sm:min-h-0" onClick={() => navigate('/tarefas/nova')}>Nova tarefa</Button>}
       </PageHeader>
 

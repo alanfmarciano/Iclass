@@ -557,13 +557,19 @@ function submissionAcceptance(assignment, submission, { now = Date.now() } = {})
 }
 
 // ------------------------------------------------------------ desconto e nota
+// Dias de atraso contados como o desconto conta: por dia INICIADO (1 min de atraso já é
+// 1 dia); 0 sem atraso. O relatório "Entregas pendentes" (C23) usa a mesma conta.
+function lateDaysStarted(lateMs) {
+    const late = Math.max(0, Number(lateMs) || 0);
+    return late > 0 ? Math.ceil(late / DAY_MS) : 0;
+}
+
 // Desconto de atraso em % (D8): só na regra 'desconto'; por dia INICIADO de atraso
 // (1 min de atraso já é 1 dia), até o teto.
 function latePenaltyPct(assignment, lateMs) {
     const task = asAssignment(assignment) || normalizeAssignment({});
-    const late = Math.max(0, Number(lateMs) || 0);
-    if (task.latePolicy.mode !== 'desconto' || late <= 0) return 0;
-    const days = Math.ceil(late / DAY_MS);
+    const days = lateDaysStarted(lateMs);
+    if (task.latePolicy.mode !== 'desconto' || days <= 0) return 0;
     return Math.min(task.latePolicy.penaltyMaxPct, days * task.latePolicy.penaltyPerDayPct);
 }
 
@@ -703,30 +709,46 @@ function assignmentRoster(memory, assignment) {
         || compareText(a.studentEmail, b.studentEmail));
 }
 
+// Cada aluno da tarefa (assignmentRoster) com a conta das contagens abaixo:
+// [{ ...linha do roster, entregue, atrasada, situacao }]. entregue: com versão ou entrega
+// em mãos; atrasada: entregue e a última versão chegou depois do prazo efetivo; situacao:
+// 'nao_entregue' (sem versão nem entrega em mãos, mesmo com a nota zero explícita) ou a
+// do professor (instructorStatus: 'para_corrigir', 'corrigida', 'refazer', 'devolvida').
+// emails (Set ou lista de e-mails): só esses alunos (o relatório "Entregas pendentes"
+// filtrado por aluno, por grupo ou só com os ativos, C23); sem ele, todos.
+function assignmentRosterStatus(memory, assignment, { emails = null } = {}) {
+    const task = asAssignment(assignment);
+    if (!task) return [];
+    const wanted = emails ? new Set([...emails].map(email => normalizeEmail(email)).filter(Boolean)) : null;
+    return assignmentRoster(memory, task).filter(row => !wanted || wanted.has(row.studentEmail)).map(row => {
+        const sub = row.submission ? asSubmission(row.submission) : null;
+        const entregue = !!sub && (sub.versions.length > 0 || !!sub.manualEntry);
+        const last = entregue ? lastVersion(sub) : null;
+        return { ...row, entregue, atrasada: !!(last && last.late), situacao: entregue ? instructorStatus(sub) : 'nao_entregue' };
+    });
+}
+
 // Contagens da tarefa (contrato C4: relatórios e "A fazer" não recalculam atraso):
 // { alunos, enviadas, paraCorrigir, atrasadas, naoEntregues, devolvidas, corrigidas,
 //   refazer }. enviadas: com versão ou entrega em mãos; atrasadas: enviadas cuja última
 // versão chegou depois do prazo efetivo; naoEntregues: sem versão nem entrega em mãos.
-function assignmentStatusSummary(memory, assignmentOrId) {
+// options.emails: só esses alunos (assignmentRosterStatus); sem ele, a turma toda.
+function assignmentStatusSummary(memory, assignmentOrId, { emails = null } = {}) {
     const task = typeof assignmentOrId === 'string' ? normalizeAssignment(findAssignment(memory, assignmentOrId)) : asAssignment(assignmentOrId);
     const summary = { alunos: 0, enviadas: 0, paraCorrigir: 0, atrasadas: 0, naoEntregues: 0, devolvidas: 0, corrigidas: 0, refazer: 0 };
     if (!task) return summary;
-    assignmentRoster(memory, task).forEach(row => {
+    assignmentRosterStatus(memory, task, { emails }).forEach(row => {
         summary.alunos += 1;
-        const sub = row.submission ? asSubmission(row.submission) : null;
-        const delivered = !!sub && (sub.versions.length > 0 || !!sub.manualEntry);
-        if (!delivered) {
+        if (!row.entregue) {
             summary.naoEntregues += 1;
             return;
         }
         summary.enviadas += 1;
-        const last = lastVersion(sub);
-        if (last && last.late) summary.atrasadas += 1;
-        const status = instructorStatus(sub);
-        if (status === 'para_corrigir') summary.paraCorrigir += 1;
-        else if (status === 'devolvida') summary.devolvidas += 1;
-        else if (status === 'corrigida') summary.corrigidas += 1;
-        else if (status === 'refazer') summary.refazer += 1;
+        if (row.atrasada) summary.atrasadas += 1;
+        if (row.situacao === 'para_corrigir') summary.paraCorrigir += 1;
+        else if (row.situacao === 'devolvida') summary.devolvidas += 1;
+        else if (row.situacao === 'corrigida') summary.corrigidas += 1;
+        else if (row.situacao === 'refazer') summary.refazer += 1;
     });
     return summary;
 }
@@ -1014,6 +1036,7 @@ module.exports = {
     effectiveWindow,
     extensionWindowError,
     submissionAcceptance,
+    lateDaysStarted,
     latePenaltyPct,
     finalScoreFor,
     versionFor,
@@ -1023,6 +1046,7 @@ module.exports = {
     studentSituation,
     instructorStatus,
     assignmentRoster,
+    assignmentRosterStatus,
     assignmentStatusSummary,
     assignmentGradeEntries,
     effectiveCountsInAverage,

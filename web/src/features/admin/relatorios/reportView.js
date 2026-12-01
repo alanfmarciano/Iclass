@@ -67,6 +67,12 @@ const RESUMO_LABELS = {
   avisados: ['Já avisados', 'numero'],
   semContato: ['Sem contato do responsável', 'numero'],
   maiores: ['Maiores de idade', 'numero'],
+  // Entregas pendentes (C23)
+  tarefas: ['Tarefas abertas', 'numero'],
+  pendentes: ['Entregas pendentes', 'numero'],
+  alunosComPendencia: ['Alunos com pendência', 'numero'],
+  foraDoPrazo: ['Fora do prazo', 'numero'],
+  paraCorrigir: ['Esperando correção', 'numero'],
 }
 
 function humanizeKey(key) {

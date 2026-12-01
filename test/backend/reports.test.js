@@ -155,10 +155,10 @@ test.after(async () => {
 test('[UC-RELATORIO-001] catálogo: os relatórios da primeira leva para quem tem reports.view, com filtros e formatos; o Professor auxiliar fica de fora', async () => {
     const res = await as('admin', '/api/admin/reports');
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    // Os boletins da turma (B14) vêm no fim do catálogo, só para imprimir. 'Responsáveis a
-    // avisar' (B20) entra pelo próprio módulo (utils/guardianNotice.js), depois da primeira
-    // leva.
-    assert.deepEqual(res.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'report-cards']);
+    // Os boletins da turma (B14) vêm no fim do catálogo, só para imprimir. 'Entregas
+    // pendentes' (C23, utils/assignmentReports.js) e 'Responsáveis a avisar' (B20,
+    // utils/guardianNotice.js) entram pelo próprio módulo, depois da primeira leva.
+    assert.deepEqual(res.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'entregas-pendentes', 'responsaveis-a-avisar', 'report-cards']);
     const freq = res.body.relatorios.find(item => item.id === 'frequencia-turma');
     assert.equal(freq.titulo, 'Frequência por disciplina e período');
     assert.deepEqual(freq.obrigatorios, ['curso']);
@@ -167,10 +167,15 @@ test('[UC-RELATORIO-001] catálogo: os relatórios da primeira leva para quem te
     assert.deepEqual(res.body.relatorios.find(item => item.id === 'notas-turma').obrigatorios, ['curso', 'turma']);
     assert.equal(res.body.limites.exportMax, 5000);
 
+    // 'Entregas pendentes' pede também page.assignments: a Secretaria, que não vê Tarefas,
+    // não recebe.
     for (const who of ['professor', 'secretaria', 'coordenacao']) {
         const list = await as(who, '/api/admin/reports');
         assert.equal(list.status, 200, who);
-        assert.deepEqual(list.body.relatorios.map(item => item.id), [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'report-cards'], who);
+        const esperado = who === 'secretaria'
+            ? [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'report-cards']
+            : [...FIRST_WAVE_IDS, 'entregas-pendentes', 'responsaveis-a-avisar', 'report-cards'];
+        assert.deepEqual(list.body.relatorios.map(item => item.id), esperado, who);
     }
     // "Registros administrativos" (D7 do P4) é um atalho da tela para a Auditoria, só do
     // administrador (B14, RelatoriosPage.jsx): não é relatório do motor, nunca vem no
@@ -995,8 +1000,9 @@ test('[UC-RELATORIO-001] cada relatório da primeira leva roda com o seed de dem
     assert.ok(token, 'login do administrador do seed');
     const { courseId, className } = seeded.body.exam;
     const query = `courseId=${courseId}&studentClass=${encodeURIComponent(className)}&from=2026-01-01&to=2026-12-31`;
-    // 'Responsáveis a avisar' (B20, registrado por utils/guardianNotice.js) roda igual.
-    for (const id of [...FIRST_WAVE_IDS, 'responsaveis-a-avisar']) {
+    // 'Responsáveis a avisar' (B20, registrado por utils/guardianNotice.js) e 'Entregas
+    // pendentes' (C23, utils/assignmentReports.js, com as tarefas do seed) rodam igual.
+    for (const id of [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'entregas-pendentes']) {
         const screen = await request(app).get(`/api/admin/reports/${id}?${query}`).set('x-admin-session', token);
         assert.equal(screen.status, 200, `${id}: ${JSON.stringify(screen.body)}`);
         const header = screen.body.relatorio.colunas.map(column => column.rotulo);
@@ -1009,7 +1015,7 @@ test('[UC-RELATORIO-001] cada relatório da primeira leva roda com o seed de dem
         assert.deepEqual(parseTabularFile(xlsx.body, { nomeArquivo: `${id}.xlsx` }).cabecalho, header, id);
     }
     // O seed tem chamada lançada e notas: os relatórios principais não vêm vazios.
-    for (const id of ['lista-alunos', 'frequencia-turma', 'notas-turma', 'progresso-turma']) {
+    for (const id of ['lista-alunos', 'frequencia-turma', 'notas-turma', 'progresso-turma', 'entregas-pendentes']) {
         const res = await request(app).get(`/api/admin/reports/${id}?${query}`).set('x-admin-session', token);
         assert.ok(res.body.relatorio.total > 0, `${id} vazio com o seed`);
     }

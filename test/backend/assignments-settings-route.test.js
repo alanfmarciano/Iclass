@@ -46,7 +46,7 @@ test.after(async () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
-test('settings.entregas: valor inválido recebe 400 com field e nada é gravado', async () => {
+test('[UC-TAREFAS-007] settings.entregas: valor inválido recebe 400 com field e nada é gravado', async () => {
     seed({ timezone: 'America/Sao_Paulo', entregas: { maxMbPorArquivo: 20, maxMbPorEnvio: 50, discoLivreMinimoMb: 2048 } });
     const cases = [
         [{ maxMbPorArquivo: 'abc' }, 'entregas.maxMbPorArquivo', /formato inválido/],

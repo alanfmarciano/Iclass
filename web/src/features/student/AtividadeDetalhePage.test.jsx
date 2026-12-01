@@ -190,7 +190,7 @@ describe('atividade do aluno: escolher e enviar', () => {
     expect(mocks.upload).not.toHaveBeenCalled()
   })
 
-  it('envia com a barra de progresso e mostra o comprovante com o foco nele', async () => {
+  it('[UC-TAREFAS-008] envia com a barra de progresso e mostra o comprovante com o foco nele', async () => {
     let finish
     mocks.upload = vi.fn((path, form, options) => {
       options.onProgress({ loaded: 40, total: 100, percent: 40 })

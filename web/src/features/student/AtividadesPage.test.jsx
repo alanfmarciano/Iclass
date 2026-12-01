@@ -22,7 +22,7 @@ function row(id, fields) {
 }
 
 describe('atividades do aluno: lista', () => {
-  it('cartões em A fazer, Enviadas e Devolvidas, com o prazo, o selo escrito e o link da atividade', () => {
+  it('[UC-TAREFAS-008] cartões em A fazer, Enviadas e Devolvidas, com o prazo, o selo escrito e o link da atividade', () => {
     mocks.data = {
       success: true,
       serverNow: NOW,
