@@ -13,13 +13,27 @@
 // Nada é recalculado aqui (contrato C4): a classificação de cada aluno é a das contagens
 // da tela da tarefa (assignments.assignmentRosterStatus, a mesma de
 // assignmentStatusSummary), o prazo é o efetivo do aluno (prorrogação e "refazer"), a
-// situação é a da lista do aluno (studentSituation, com a turma encerrada) e os dias de
-// atraso contam como o desconto conta (por dia iniciado, lateDaysStarted). O resumo soma
-// assignmentStatusSummary de cada tarefa com os mesmos alunos: 'pendentes' é a soma de
-// naoEntregues + refazer e bate com o número de linhas.
+// situação é a da lista do aluno (studentSituation e situationForClass, com a turma
+// encerrada) e os dias de atraso contam como o desconto conta (por dia iniciado,
+// lateDaysStarted). O resumo soma assignmentStatusSummary de cada tarefa com os mesmos
+// alunos: 'pendentes' é a soma de naoEntregues + refazer e bate com o número de linhas.
+//
+// Situação: a que o aluno vê, com duas marcas para o professor. A nota zero devolvida sem
+// entrega vira 'Não entregou (nota zero)' (o aluno vê "Devolvida" com o zero); a nota zero
+// só salva (o aluno ainda não vê e ainda pode enviar) leva '· nota zero ainda não
+// devolvida' depois da situação do aluno ('Atrasada · nota zero ainda não devolvida').
+//
+// A tela da tarefa conta também quem já tem registro na tarefa e não está mais ativo na
+// turma (mudou de turma, cadastro encerrado ou anonimizado: assignmentRoster). Esses não
+// viram linha: sem filtro de grupo nem de aluno, um aviso conta quantas pendências deles
+// ficaram de fora, para a soma das linhas com o aviso bater com os "Sem envio" mais os
+// "Refazer" da tela. "Esperando correção" é o "Para corrigir" da tela (de todos os alunos
+// da tarefa; com filtro de grupo ou de aluno, só os deles).
 //
 // Permissão própria: 'page.assignments' (além de reports.view): administrador, professor
-// (turmas dele) e Coordenação (só consulta). A Secretaria, que não vê Tarefas, não tira.
+// (turmas dele) e Coordenação (só consulta). A Secretaria, que não vê Tarefas, recebe
+// 403 report_forbidden do motor; o Professor auxiliar, sem reports.view, é barrado antes,
+// pela guarda do painel (403 genérico de permissão).
 // ---------------------------------------------------------------------------
 const assignments = require('./assignments.js');
 const schoolTime = require('./schoolTime.js');
@@ -38,6 +52,7 @@ const SITUATION_LABELS = Object.freeze({
     encerrada_sem_envio: 'Encerrada sem envio',
 });
 const ZERO_LABEL = 'Não entregou (nota zero)';
+const ZERO_NOT_RETURNED_SUFFIX = 'nota zero ainda não devolvida';
 const CLOSED_CLASS_LABEL = 'Turma encerrada';
 
 function text(value) {
@@ -54,13 +69,27 @@ function schoolDateTime(ms, fuso) {
     return parts ? `${parts.date}T${parts.time}` : null;
 }
 
+// Situação do aluno na linha: a da lista dele (com os rótulos curtos de SITUATION_LABELS;
+// com a turma encerrada, o que situationForClass mostra a ele), mais as marcas da nota
+// zero sem entrega (ver o cabeçalho).
 function situationLabel(row, situation) {
     const sub = row.submission ? assignments.normalizeSubmission(row.submission) : null;
-    // Sem entrega e com a nota zero do professor: a entrega não vem mais, mas continua
-    // não entregue (é a conta de naoEntregues na tela da tarefa).
-    if (row.situacao === 'nao_entregue' && sub && sub.grade) return ZERO_LABEL;
-    if (situation && situation.turmaEncerrada) return CLOSED_CLASS_LABEL;
-    return (situation && SITUATION_LABELS[situation.code]) || (situation && situation.label) || '';
+    const zeroWithoutDelivery = row.situacao === 'nao_entregue' && !!sub && !!sub.grade;
+    // Zero devolvido: a entrega não vem mais, mas continua não entregue (é a conta de
+    // naoEntregues na tela da tarefa).
+    if (zeroWithoutDelivery && assignments.isReturned(sub)) return ZERO_LABEL;
+    let label = '';
+    if (situation && situation.turmaEncerrada && situation.label === CLOSED_CLASS_LABEL) label = CLOSED_CLASS_LABEL;
+    else if (situation) label = SITUATION_LABELS[situation.code] || situation.label || '';
+    // Zero só salvo: o aluno ainda vê a tarefa como antes (e pode enviar).
+    if (!zeroWithoutDelivery) return label;
+    return label ? `${label} · ${ZERO_NOT_RETURNED_SUFFIX}` : ZERO_NOT_RETURNED_SUFFIX;
+}
+
+function leftOutNotice(count) {
+    return count === 1
+        ? '1 pendência de aluno que não está mais ativo na turma (mudou de turma ou teve o cadastro encerrado) ficou de fora; ela continua na lista da tarefa, em Tarefas.'
+        : `${count} pendências de alunos que não estão mais ativos na turma (mudaram de turma ou tiveram o cadastro encerrado) ficaram de fora; elas continuam na lista da tarefa, em Tarefas.`;
 }
 
 function buildPendingDeliveriesReport(memory, account, ctx) {
@@ -72,6 +101,9 @@ function buildPendingDeliveriesReport(memory, account, ctx) {
     let naoAbertas = 0;
     let paraCorrigir = 0;
     let pendentesPeloResumo = 0;
+    let foraDaTurma = 0;
+    // Com filtro de grupo ou de aluno, o relatório é só deles: nada de aviso dos outros.
+    const wholeClass = !ctx.grupo && !ctx.aluno;
 
     ctx.turmas.forEach(cls => {
         const students = new Map(ctx.alunosDaTurma(cls).map(student => [text(student.email).toLowerCase(), student]).filter(([email]) => email));
@@ -85,10 +117,18 @@ function buildPendingDeliveriesReport(memory, account, ctx) {
             }
             tarefas += 1;
             const summary = assignments.assignmentStatusSummary(memory, task, { emails });
-            paraCorrigir += summary.paraCorrigir;
             pendentesPeloResumo += summary.naoEntregues + summary.refazer;
-            assignments.assignmentRosterStatus(memory, task, { emails }).forEach(row => {
-                if (!PENDING_SITUATIONS.has(row.situacao)) return;
+            const rows = assignments.assignmentRosterStatus(memory, task, { emails: wholeClass ? null : emails });
+            if (wholeClass) {
+                // Todos os alunos da tarefa, como na tela: "Para corrigir" de todos e as
+                // pendências de quem não está mais ativo na turma (só no aviso).
+                paraCorrigir += assignments.assignmentStatusSummary(memory, task).paraCorrigir;
+                foraDaTurma += rows.filter(row => PENDING_SITUATIONS.has(row.situacao) && !students.has(row.studentEmail)).length;
+            } else {
+                paraCorrigir += summary.paraCorrigir;
+            }
+            rows.forEach(row => {
+                if (!PENDING_SITUATIONS.has(row.situacao) || !students.has(row.studentEmail)) return;
                 const student = students.get(row.studentEmail);
                 const acceptance = assignments.submissionAcceptance(task, row.submission, { now });
                 const situation = assignments.situationForClass(
@@ -131,6 +171,7 @@ function buildPendingDeliveriesReport(memory, account, ctx) {
     } else if (!linhas.length) {
         avisos.push('Nenhuma entrega pendente: os alunos entregaram todas as tarefas abertas.');
     }
+    if (foraDaTurma) avisos.push(leftOutNotice(foraDaTurma));
     if (paraCorrigir) avisos.push(`${plural(paraCorrigir, 'entrega espera', 'entregas esperam')} correção (veja em Tarefas).`);
 
     return {

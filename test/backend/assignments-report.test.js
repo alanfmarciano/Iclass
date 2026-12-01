@@ -197,8 +197,11 @@ test('[UC-TAREFAS-009] catálogo: "Entregas pendentes" para quem vê Tarefas e r
     const sec = await report('sec', 'studentClass=1A');
     assert.equal(sec.status, 403);
     assert.equal(sec.body.code, 'report_forbidden');
-    // O Professor auxiliar não tem reports.view.
-    assert.equal((await report('monitor', 'studentClass=1A')).status, 403);
+    // O Professor auxiliar não tem reports.view (nem Tarefas): a guarda do painel o barra
+    // antes do motor, com o 403 genérico de permissão, sem o código do relatório.
+    const monitor = await report('monitor', 'studentClass=1A');
+    assert.equal(monitor.status, 403);
+    assert.deepEqual(monitor.body, { error: 'Sua conta não possui permissão para esta operação.' });
     // A Coordenação lê.
     assert.equal((await report('coord', 'studentClass=1A')).status, 200);
 });
@@ -301,11 +304,13 @@ test('[UC-TAREFAS-009] filtros e escopo: aluno, grupo e turma; professor só nas
     assert.deepEqual(brief((await report('prof2')).body.relatorio), ['1B|Atividade da 1B|Davi Reis|Atrasada|1|turma']);
     // O administrador vê todas as turmas do curso.
     assert.deepEqual([...new Set((await report('admin')).body.relatorio.linhas.map(row => row.turma))], ['1A', '1B', '1C']);
-    // Cadastro encerrado com linha de entrega (prorrogação sem envio): fica fora do relatório.
+    // Cadastro encerrado com linha de entrega (prorrogação sem envio): fica fora do relatório,
+    // contada no aviso (a tela da tarefa ainda a conta em "Sem envio").
     subOf(db.memory.assignments.find(item => item.id === ids['Pesquisa de redes']), EMAIL.carla).extension = { dueAt: now + DAY, closeAt: null, by: 'prof@pend.local', at: now - DAY, reason: 'x' };
     const closed = (await report('prof', 'studentClass=1A')).body.relatorio;
     assert.equal(closed.linhas.some(row => row.aluno === 'Carla Dias'), false);
     assert.equal(closed.resumo.pendentes, closed.linhas.length);
+    assert.ok(closed.avisos.includes('1 pendência de aluno que não está mais ativo na turma (mudou de turma ou teve o cadastro encerrado) ficou de fora; ela continua na lista da tarefa, em Tarefas.'), JSON.stringify(closed.avisos));
     // Turma sem tarefa publicada e aberta.
     db.memory.assignments = db.memory.assignments.filter(item => item.studentClass !== '1A' || item.status !== 'publicada' || item.title === 'Abre depois');
     const empty = (await report('prof', 'studentClass=1A')).body.relatorio;
@@ -323,6 +328,94 @@ test('[UC-TAREFAS-009] filtros e escopo: aluno, grupo e turma; professor só nas
     assert.deepEqual(none.linhas, []);
     assert.deepEqual(none.avisos, ['Nenhuma entrega pendente: os alunos entregaram todas as tarefas abertas.']);
     assert.deepEqual(none.resumo, { tarefas: 1, pendentes: 0, alunosComPendencia: 0, foraDoPrazo: 0, paraCorrigir: 0 });
+});
+
+// Rodada de ajuste 1 do C23: a situação é a que o aluno vê também com a nota zero só salva
+// (o aluno ainda vê "Atrasada" e pode enviar) e com a turma encerrada depois do fim do
+// envio (o aluno vê "Encerrada sem envio", não "Turma encerrada"). No código de antes, o
+// relatório dizia "Não entregou (nota zero)" e "Turma encerrada" nesses dois casos.
+test('[UC-TAREFAS-009] situação igual à do aluno: zero salvo e não devolvido, zero devolvido e turma encerrada depois do fim do envio', async () => {
+    const pesquisa = ids['Pesquisa de redes'];
+    // A Ana não entregou; o professor salva o zero sem devolver, pela rota.
+    const saved = await request(app).post(`/api/admin/assignments/${pesquisa}/grade`).set('x-admin-session', TOKENS.prof)
+        .send({ studentEmail: EMAIL.ana, action: 'salvar', grade: '0', comment: 'Sem entrega.' });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const anaSees = async () => (await asStudent(EMAIL.ana, `/api/student/assignments?courseId=${COURSE}&studentClass=1A`)).body.assignments.find(item => item.id === pesquisa);
+    let mine = await anaSees();
+    assert.equal(mine.situacaoTexto, 'Atrasada');
+    assert.equal(mine.aceitaEnvio, true);
+    let row = (await report('prof', 'studentClass=1A')).body.relatorio.linhas.find(item => item.tarefa === 'Pesquisa de redes' && item.aluno === 'Ana Souza');
+    assert.equal(row.situacao, 'Atrasada · nota zero ainda não devolvida');
+    assert.equal(row.diasAtraso, 3);
+    // Devolvido: o aluno vê "Devolvida" com o zero e o relatório diz que ele não entregou.
+    const back = await request(app).post(`/api/admin/assignments/${pesquisa}/grade`).set('x-admin-session', TOKENS.prof)
+        .send({ studentEmail: EMAIL.ana, action: 'devolver' });
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    mine = await anaSees();
+    assert.equal(mine.situacao, 'devolvida');
+    row = (await report('prof', 'studentClass=1A')).body.relatorio.linhas.find(item => item.tarefa === 'Pesquisa de redes' && item.aluno === 'Ana Souza');
+    assert.equal(row.situacao, 'Não entregou (nota zero)');
+
+    // 1C encerrada: a tarefa que já tinha fechado o envio continua "Encerrada sem envio"
+    // para o aluno e no relatório; a que ainda estava no prazo vira "Turma encerrada".
+    task({ title: 'Seminário', studentClass: '1C', dueAt: now - 4 * DAY + 2 * HOUR, closeAt: now - 2 * DAY });
+    const julia = (await asStudent(EMAIL.julia, `/api/student/assignments?courseId=${COURSE}&studentClass=1C`)).body.assignments;
+    assert.equal(julia.find(item => item.title === 'Seminário').situacaoTexto, 'Encerrada sem envio');
+    assert.equal(julia.find(item => item.title === 'Trabalho de banco').situacaoTexto, 'Turma encerrada');
+    const closed = (await report('prof', 'studentClass=1C')).body.relatorio;
+    assert.deepEqual(brief(closed), [
+        '1C|Seminário|Júlia Prado|Encerrada sem envio|4|turma',
+        '1C|Trabalho de banco|Júlia Prado|Turma encerrada|0|turma',
+    ]);
+});
+
+// Rodada de ajuste 1 do C23: a tela da tarefa conta também quem tem registro na tarefa e
+// não está mais ativo na turma (cadastro encerrado, mudou de turma). O relatório não os
+// lista, mas o aviso conta essas pendências: linhas + aviso = "Sem envio" + "Refazer" da
+// tela, e "Esperando correção" = "Para corrigir" da tela. No código de antes, nada avisava e
+// a entrega para corrigir do aluno que mudou de turma não entrava na conta.
+test('[UC-TAREFAS-009] quem não está mais ativo na turma: fora das linhas, no aviso; a soma bate com a tela da tarefa', async () => {
+    const pesquisa = db.memory.assignments.find(item => item.id === ids['Pesquisa de redes']);
+    const projeto = db.memory.assignments.find(item => item.id === ids['Projeto final']);
+    // Carla (Inativo): só a prorrogação, sem envio.
+    subOf(pesquisa, EMAIL.carla).extension = { dueAt: now + DAY, closeAt: null, by: 'prof@pend.local', at: now - DAY, reason: 'Atestado' };
+    // Bruno pediu para refazer a pesquisa e depois mudou para a 1B; no projeto, mandou e
+    // espera correção.
+    const bruno = db.memory.assignmentSubmissions.find(item => item.assignmentId === pesquisa.id && item.studentEmail === EMAIL.bruno);
+    Object.assign(bruno, {
+        status: 'refazer',
+        grade: { score: 30, penaltyPct: 0, finalScore: 30, comment: 'Refaça.', versionGraded: 1, gradedBy: 'prof@pend.local', gradedAt: now - HOUR, penaltyWaived: false },
+        extension: { dueAt: now + 2 * DAY, closeAt: null, by: 'prof@pend.local', at: now - HOUR, reason: 'Pedido para refazer' },
+    });
+    subOf(projeto, EMAIL.bruno).versions = [version(1, now - HOUR, projeto.dueAt)];
+    db.memory.assignmentSubmissions.at(-1).status = 'enviada';
+    const brunoRecord = db.memory.students.find(item => item.email === EMAIL.bruno);
+    brunoRecord.classes = [{ name: '1B', courseId: COURSE }];
+    brunoRecord.studentClass = '1B';
+
+    const rel = (await report('prof', 'studentClass=1A')).body.relatorio;
+    assert.equal(rel.linhas.some(row => row.aluno === 'Carla Dias' || row.aluno === 'Bruno Lima'), false);
+    let fora = 0;
+    let paraCorrigir = 0;
+    for (const title of ['Pesquisa de redes', 'Questionário de cabos', 'Projeto final']) {
+        const { counts } = (await as('prof', `/api/admin/assignments/${ids[title]}`)).body.assignment;
+        const rows = rel.linhas.filter(item => item.tarefa === title).length;
+        fora += counts.naoEntregues + counts.refazer - rows;
+        paraCorrigir += counts.paraCorrigir;
+    }
+    // Carla (sem envio) e Bruno (refazer) na pesquisa.
+    assert.equal(fora, 2);
+    assert.equal(rel.resumo.pendentes, rel.linhas.length);
+    assert.ok(rel.avisos.includes('2 pendências de alunos que não estão mais ativos na turma (mudaram de turma ou tiveram o cadastro encerrado) ficaram de fora; elas continuam na lista da tarefa, em Tarefas.'), JSON.stringify(rel.avisos));
+    // O projeto do Bruno espera correção na tela da tarefa e no resumo.
+    assert.equal(paraCorrigir, 1);
+    assert.equal(rel.resumo.paraCorrigir, paraCorrigir);
+    assert.ok(rel.avisos.includes('1 entrega espera correção (veja em Tarefas).'));
+
+    // Filtrado por um aluno ativo: só ele, sem o aviso dos outros.
+    const ana = (await report('prof', 'studentClass=1A&studentId=alu_000000000000a001')).body.relatorio;
+    assert.equal(ana.avisos.some(item => /não está mais ativo|não estão mais ativos/.test(item)), false);
+    assert.equal(ana.resumo.paraCorrigir, 0);
 });
 
 test('[UC-TAREFAS-009] baixar: CSV com o cabeçalho da tela e "Sim/Não" no prazo individual; report_exported sem nome nem e-mail', async () => {

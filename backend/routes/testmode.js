@@ -19,6 +19,7 @@ const zlib = require('zlib');
 const assignments = require('../utils/assignments.js');
 const assignmentFiles = require('../utils/assignmentFiles.js');
 const settingsUtil = require('../utils/settings.js');
+const schoolTime = require('../utils/schoolTime.js');
 
 const TEST = process.env.TEST_MODE === '1';
 const TEST_ADMIN = DEMO_ACCOUNTS.admin;
@@ -99,11 +100,20 @@ const RESULT_EXAMS = [
   'Avaliacao_IRCOM_1', 'Avaliacao_IRCOM_3'
 ];
 
-function dateOffset(days) {
-  const date = new Date();
-  date.setHours(12, 0, 0, 0);
-  date.setDate(date.getDate() + days);
-  return date.toISOString().slice(0, 10);
+// Data civil 'AAAA-MM-DD' de hoje mais `days` dias, no relógio da escola
+// (settings.timezone, por schoolTime), e não no do servidor. Antes o seed usava a data
+// local do servidor: na nuvem (UTC), das 21h à meia-noite de Brasília o "hoje" do
+// servidor já era amanhã, então a chamada do dia da escola nascia lançada e os prazos das
+// tarefas andavam um dia. A conta dos dias é feita em UTC sobre a data civil (sem
+// horário de verão no meio).
+function dateOffset(days, now = Date.now()) {
+  const [year, month, day] = schoolTime.schoolDateOf(now).split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+// Dia da semana (0 = domingo) de uma data civil 'AAAA-MM-DD', sem depender do fuso.
+function weekdayOf(date) {
+  return new Date(`${date}T12:00:00Z`).getUTCDay();
 }
 
 function upsert(list, predicate, value) {
@@ -263,9 +273,8 @@ function seedAcademicData() {
   const accesses = [];
   const schoolDays = [];
   for (let offset = 1; schoolDays.length < 16; offset++) {
-    const date = new Date();
-    date.setDate(date.getDate() - offset);
-    if (date.getDay() !== 0 && date.getDay() !== 6) schoolDays.push(dateOffset(-offset));
+    const date = dateOffset(-offset, now);
+    if (weekdayOf(date) !== 0 && weekdayOf(date) !== 6) schoolDays.push(date);
   }
 
   STUDENTS.forEach(([name, email], studentIndex) => {
