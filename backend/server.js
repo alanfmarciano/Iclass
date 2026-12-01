@@ -321,6 +321,8 @@ app.use(setupModeRoutes);
 app.use(commonRoutes);
 // Termos e Privacidade (H8a-1): rotas públicas e, no H8a-2, as do aluno; antes das do aluno.
 app.use(require('./routes/privacy.js'));
+// Página web isolada (fase 4, AG9c): o token curto e os arquivos da apostila web em área protegida.
+app.use(require('./routes/paginasWeb.js'));
 // Rotas novas do aluno da fase 3 (ordem_no_createApp do plano), antes de student.js:
 // tarefas do aluno (C5 / P1-c; router próprio, com multer e os limites da tarefa), parte
 // acadêmica (P2) e comunicação e turma (P5: os grupos do aluno no P5-S4).

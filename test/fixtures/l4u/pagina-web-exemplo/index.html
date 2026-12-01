@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resistores e a lei de Ohm</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<main>
+<h1>Resistores e a lei de Ohm</h1>
+<p class="nota">Material inventado para os testes do IClass (não é material de uma escola de verdade).</p>
+
+<section id="intro" data-iclass-secao="intro">
+  <h2>O que é um resistor</h2>
+  <p>Um <strong>resistor</strong> dificulta a passagem da corrente elétrica. Quanto maior a
+  resistência, menor a corrente para a mesma tensão.</p>
+  <p><img src="imagens/resistor.svg" alt="Desenho de um resistor com faixas coloridas" width="240" height="80"></p>
+</section>
+
+<section id="formula" data-iclass-secao="formula">
+  <h2>A fórmula</h2>
+  <p>A lei de Ohm liga tensão (V), corrente (I) e resistência (R): <code>V = R × I</code>.
+  Com 10 ohms e 2 ampères, a tensão é de 20 volts.</p>
+</section>
+
+<section id="exercicio" data-iclass-secao="exercicio" data-iclass-atividade="ohm-1">
+  <h2>Exercício</h2>
+  <p id="pergunta">Um resistor de 5 ohms recebe 3 ampères. Qual é a tensão, em volts?</p>
+  <p>
+    <label for="resposta">Sua resposta</label>
+    <input id="resposta" inputmode="numeric" autocomplete="off">
+    <button type="button" id="conferir">Conferir</button>
+  </p>
+  <p id="resultado" role="status" aria-live="polite"></p>
+</section>
+
+<section id="fim" data-iclass-secao="fim">
+  <h2>Fim</h2>
+  <p>Quando terminar de ler e de fazer o exercício, avise o IClass.</p>
+  <p><button type="button" id="terminei">Terminei a apostila</button></p>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

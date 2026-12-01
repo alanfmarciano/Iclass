@@ -1,0 +1,397 @@
+// Fase 4, AG9c (decisão do Alan de 01/12/2026): a apostila web do material importado abre
+// isolada. GET /api/pagina-web/acesso dá um token curto (HMAC, ligado à pessoa e à unidade)
+// e GET /pagina-web/<token>/<caminho> entrega os arquivos de dentro do ZIP da unidade, com
+// a CSP 'sandbox allow-scripts' e o caminho preso à raiz da página
+// (routes/paginasWeb.js e utils/paginaWeb.js).
+//
+// [UC-MATERIAL-101] acesso: sem login, aluno de outra turma, unidade bloqueada, unidade
+//   sem página web, equipe fora do escopo e a prévia da turma.
+// [UC-MATERIAL-102] token: adulterado, vencido, de outra unidade, sessão encerrada, aluno
+//   desativado, unidade escondida depois, manutenção e política de rede da equipe.
+// [UC-MATERIAL-103] arquivos: CSP com sandbox sem allow-same-origin, connect-src 'none',
+//   tipo real, nosniff, '..', barra invertida, NUL, letra de unidade e link simbólico.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const request = require('supertest');
+
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-pagina-web-test-'));
+process.env.ICLASS_DATA_DIR = tempRoot;
+process.env.ICLASS_CONTENT_DIR = path.join(tempRoot, 'content');
+process.env.ICLASS_ARCHIVE_DIR = path.join(tempRoot, 'archives');
+process.env.TEST_MODE = '1';
+
+const db = require('../../backend/database.js');
+const runtimePaths = require('../../backend/runtimePaths.js');
+const paginaWeb = require('../../backend/utils/paginaWeb.js');
+const { createApp } = require('../../backend/server.js');
+
+const COURSE = 'curso-web';
+const OTHER_COURSE = 'curso-outro';
+const CLASS = '1WEB';
+const OTHER_CLASS = '2WEB';
+const ANA = 'ana@web.local';
+const CAIO = 'caio@web.local';
+const ZIP_A = 'pagina-a.pagina-web.zip';
+const ZIP_B = 'pagina-b.zip';
+const tokens = { prof: 'prof-token-web', profOutro: 'prof-outro-token-web', ana: 'ana-token-web', caio: 'caio-token-web' };
+const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+let app;
+
+// ------------------------------------------------------------------ ZIP de teste
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+});
+function crc32(buffer) {
+    let crc = 0xffffffff;
+    for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+// entries: [{ name, data, deflate?, symlink? }]. ZIP feito à mão para gravar nomes que
+// um gravador de verdade recusaria ('../x', 'a\\b', link simbólico).
+function makeZip(entries) {
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const entry of entries) {
+        const name = Buffer.from(entry.name, 'utf8');
+        const raw = Buffer.from(entry.data);
+        const data = entry.deflate ? zlib.deflateRawSync(raw) : raw;
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(0x04034b50, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(0x0800, 6);
+        local.writeUInt16LE(entry.deflate ? 8 : 0, 8);
+        local.writeUInt32LE(crc32(raw), 14);
+        local.writeUInt32LE(data.length, 18);
+        local.writeUInt32LE(raw.length, 22);
+        local.writeUInt16LE(name.length, 26);
+        locals.push(local, name, data);
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(0x02014b50, 0);
+        central.writeUInt16LE(entry.symlink ? 0x0314 : 20, 4);
+        central.writeUInt16LE(20, 6);
+        central.writeUInt16LE(0x0800, 8);
+        central.writeUInt16LE(entry.deflate ? 8 : 0, 10);
+        central.writeUInt32LE(crc32(raw), 16);
+        central.writeUInt32LE(data.length, 20);
+        central.writeUInt32LE(raw.length, 24);
+        central.writeUInt16LE(name.length, 28);
+        central.writeUInt32LE(entry.symlink ? ((0o120777 << 16) >>> 0) : 0, 38);
+        central.writeUInt32LE(offset, 42);
+        centrals.push(central, name);
+        offset += 30 + name.length + data.length;
+    }
+    const centralBytes = Buffer.concat(centrals);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(entries.length, 8);
+    end.writeUInt16LE(entries.length, 10);
+    end.writeUInt32LE(centralBytes.length, 12);
+    end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, centralBytes, end]);
+}
+
+const INDEX_HTML = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Página A</title><link rel="stylesheet" href="estilo.css"></head><body><h1>Página A</h1><img src="imagens/a.png" alt=""><script src="app.js"></script></body></html>';
+
+function writeFiles() {
+    fs.mkdirSync(process.env.ICLASS_CONTENT_DIR, { recursive: true });
+    fs.mkdirSync(runtimePaths.UPLOADS_DIR, { recursive: true });
+    for (const key of ['Ap_web', 'Ap_texto', 'Ap_web_b', 'Ap_outro']) fs.writeFileSync(path.join(process.env.ICLASS_CONTENT_DIR, `${key}.md`), `# ${key}\n`);
+    fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_A), makeZip([
+        { name: 'SA1/apostila.html', data: INDEX_HTML, deflate: true },
+        { name: 'SA1/estilo.css', data: 'h1 { color: #123456; }' },
+        { name: 'SA1/app.js', data: 'document.title += " (ok)";', deflate: true },
+        { name: 'SA1/imagens/a.png', data: PNG },
+        { name: 'SA1/sub/pagina2.html', data: '<p>Página 2 é do ZIP.</p>' },
+        { name: 'SA1/programa.exe', data: 'MZ' },
+        { name: 'SA1/atalho.html', data: '/etc/passwd', symlink: true },
+        { name: '../fora.html', data: '<p>fora</p>' },
+        { name: 'SA1\\invertida.html', data: '<p>invertida</p>' },
+        { name: 'SA1/latin.html', data: Buffer.from('<p>Ol\xe1</p>', 'latin1') },
+    ]));
+    fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_B), makeZip([
+        { name: 'index.html', data: '<p>Página B</p><section data-iclass-secao="b-intro"></section><div data-iclass-atividade=\'b:1\'></div><p data-iclass-secao="com espaço"></p>' },
+        { name: 'so-da-b.html', data: '<p data-iclass-secao="b-fim">Só da B</p>' },
+    ]));
+}
+
+function seed() {
+    const now = Date.now();
+    db.memory.config = db.memory.config || {};
+    db.memory.config.settings = {};
+    db.memory.admins = [
+        { email: 'prof@web.local', name: 'Professora', role: 'professor', password: db.hashPassword('Senha-Antiga-2026'),
+            assignedClasses: [{ courseId: COURSE, className: CLASS }] },
+        { email: 'prof-outro@web.local', name: 'Outro', role: 'professor', password: db.hashPassword('Senha-Antiga-2026'),
+            assignedClasses: [{ courseId: OTHER_COURSE, className: 'X' }] },
+    ];
+    db.memory.adminSessions = {
+        [tokens.prof]: { email: 'prof@web.local', createdAt: now, lastSeen: now },
+        [tokens.profOutro]: { email: 'prof-outro@web.local', createdAt: now, lastSeen: now },
+    };
+    db.memory.schools = [{ id: 'escola_a', name: 'Escola A', info: {}, branding: {} }];
+    const webFile = (filename, extra = {}) => ({ id: `pw_${filename}`, name: 'Página web', path: `/uploads/${filename}`, type: 'pagina-web', ...extra });
+    db.memory.courses = [
+        { id: COURSE, name: 'Web', schoolId: 'escola_a', structure: [{ id: 'm1', name: 'Módulo 1', units: [
+            { id: '1', name: 'Apostila web', apostilaKey: 'Ap_web', files: [webFile(ZIP_A, { entrada: 'SA1/apostila.html', secoes: ['intro', 'mal formado!', 'fim'], atividades: ['ex1'] })] },
+            { id: '2', name: 'Só texto', apostilaKey: 'Ap_texto', files: [] },
+            // Enviada pelo professor nos "Arquivos da unidade": vale o nome .pagina-web.zip.
+            { id: '3', name: 'Outra página', apostilaKey: 'Ap_web_b', files: [{ id: 'f1', name: 'b.pagina-web.zip', path: `/uploads/${ZIP_B}`, type: 'other' }] },
+        ] }] },
+        { id: OTHER_COURSE, name: 'Outro', schoolId: 'escola_a', structure: [{ id: 'm1', name: 'M', units: [
+            { id: '1', name: 'Outra', apostilaKey: 'Ap_outro', files: [webFile(ZIP_B)] },
+        ] }] },
+    ];
+    db.memory.classes = [
+        { name: CLASS, courseId: COURSE, releasedItems: {} },
+        { name: OTHER_CLASS, courseId: COURSE, releasedItems: { Ap_web: false } },
+        { name: 'X', courseId: OTHER_COURSE, releasedItems: {} },
+    ];
+    db.memory.students = [
+        { id: 'alu_ana', name: 'Ana', email: ANA, status: 'Ativo', password: db.hashPassword('123'), classes: [{ name: CLASS, courseId: COURSE }], studentClass: CLASS },
+        { id: 'alu_caio', name: 'Caio', email: CAIO, status: 'Ativo', password: db.hashPassword('123'), classes: [{ name: OTHER_CLASS, courseId: COURSE }], studentClass: OTHER_CLASS },
+    ];
+    db.memory.sessions = {
+        [ANA]: { token: tokens.ana, createdAt: now, lastSeen: now, ip: '::ffff:127.0.0.1' },
+        [CAIO]: { token: tokens.caio, createdAt: now, lastSeen: now, ip: '::ffff:127.0.0.1' },
+    };
+    db.memory.progress = {};
+    db.memory.library = [];
+    db.memory.auditLogs = [];
+    delete db.memory.previewSessions;
+}
+
+const asAna = (url) => request(app).get(url).set('x-session-token', tokens.ana);
+const accessUrl = (unit, extra = `courseId=${COURSE}&studentClass=${CLASS}`) => `/api/pagina-web/acesso?unidade=${unit}&${extra}`;
+
+async function pageUrlFor(unit = 'Ap_web', call = asAna) {
+    const response = await call(accessUrl(unit));
+    assert.equal(response.status, 200, response.text);
+    return response.body.url;
+}
+
+function tokenOf(url) {
+    return url.split('/')[2];
+}
+
+test.before(async () => {
+    await db.init();
+    writeFiles();
+    app = createApp();
+});
+test.beforeEach(() => { seed(); paginaWeb._clearGrants(); });
+test.after(async () => {
+    await db.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
+test('[UC-MATERIAL-101] o aluno da turma recebe o endereço isolado com o token, sem a sessão, e os ids declarados que valem', async () => {
+    const response = await asAna(accessUrl('Ap_web'));
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.body.url, /^\/pagina-web\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}\/SA1\/apostila\.html$/);
+    assert.ok(!response.text.includes(tokens.ana), 'a resposta não leva a sessão');
+    assert.ok(!response.body.url.includes('ana'), 'a URL não leva o e-mail');
+    assert.deepEqual(response.body.secoes, ['intro', 'fim']);
+    assert.deepEqual(response.body.atividades, ['ex1']);
+    assert.ok(response.body.expiraEm > Date.now() && response.body.expiraEm <= Date.now() + paginaWeb.TOKEN_TTL_MS + 1000);
+    assert.equal(response.headers['cache-control'], 'no-store');
+});
+
+test('[UC-MATERIAL-101] sem login, aluno de outra turma, unidade bloqueada, outro curso e unidade sem página web', async () => {
+    assert.equal((await request(app).get(accessUrl('Ap_web'))).status, 401);
+    // Caio é da 2WEB, onde Ap_web está bloqueada; e não é da 1WEB.
+    const caio = (url) => request(app).get(url).set('x-session-token', tokens.caio);
+    assert.equal((await caio(accessUrl('Ap_web'))).status, 403);
+    assert.equal((await caio(accessUrl('Ap_web', `courseId=${COURSE}&studentClass=${OTHER_CLASS}`))).status, 403);
+    // Ana não é do outro curso.
+    assert.equal((await asAna(accessUrl('Ap_outro', `courseId=${OTHER_COURSE}&studentClass=X`))).status, 403);
+    // Unidade liberada, mas só texto.
+    const semPagina = await asAna(accessUrl('Ap_texto'));
+    assert.equal(semPagina.status, 404);
+    assert.equal(semPagina.body.code, 'sem_pagina_web');
+    // Chave fora do formato: 400 do inputSchema.
+    assert.equal((await asAna('/api/pagina-web/acesso?unidade=../x&courseId=curso-web')).status, 400);
+    // Unidade enviada pelo professor com o nome .pagina-web.zip: vale, com a entrada padrão.
+    const enviada = await asAna(accessUrl('Ap_web_b'));
+    assert.equal(enviada.status, 200);
+    assert.match(enviada.body.url, /\/$/);
+    // Sem ids gravados na unidade (enviada fora da importação): os que o HTML do ZIP declara.
+    assert.deepEqual([...enviada.body.secoes].sort(), ['b-fim', 'b-intro']);
+    assert.deepEqual(enviada.body.atividades, ['b:1']);
+    const redirect = await request(app).get(enviada.body.url);
+    assert.equal(redirect.status, 302);
+    assert.match(redirect.headers.location, /\/index\.html$/);
+    assert.match((await request(app).get(redirect.headers.location)).text, /Página B/);
+});
+
+test('[UC-MATERIAL-103] a página e os arquivos saem com a CSP isolada, o tipo real e nosniff', async () => {
+    const url = await pageUrlFor();
+    const page = await request(app).get(url);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers['content-type'], 'text/html');
+    assert.match(page.text, /<h1>Página A<\/h1>/);
+    const csp = page.headers['content-security-policy'];
+    const directives = csp.split(';').map(item => item.trim());
+    assert.equal(directives[0], 'sandbox allow-scripts');
+    for (const flag of ['allow-same-origin', 'allow-top-navigation', 'allow-forms', 'allow-popups', 'allow-modals']) assert.ok(!csp.includes(flag), `sem ${flag}`);
+    for (const wanted of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", "frame-ancestors 'self'", "base-uri 'none'", "object-src 'none'"]) {
+        assert.ok(directives.includes(wanted), `falta ${wanted} em ${csp}`);
+    }
+    // As fontes são só a pasta da própria página.
+    const scriptSrc = directives.find(item => item.startsWith('script-src '));
+    assert.match(scriptSrc, new RegExp(`^script-src http://127\\.0\\.0\\.1:\\d+/pagina-web/${tokenOf(url).replace(/[.]/g, '\\.')}/ `));
+    assert.equal(page.headers['x-content-type-options'], 'nosniff');
+    assert.equal(page.headers['referrer-policy'], 'no-referrer');
+    assert.match(page.headers['cache-control'], /no-store/);
+    assert.equal(page.headers['set-cookie'], undefined);
+
+    const base = url.replace(/apostila\.html$/, '');
+    const css = await request(app).get(`${base}estilo.css`);
+    assert.equal(css.status, 200);
+    assert.equal(css.headers['content-type'], 'text/css; charset=utf-8');
+    assert.equal(css.headers['access-control-allow-origin'], '*');
+    const js = await request(app).get(`${base}app.js`);
+    assert.equal(js.headers['content-type'], 'text/javascript; charset=utf-8');
+    assert.equal(js.text, 'document.title += " (ok)";');
+    const png = await request(app).get(`${base}imagens/a.png`).buffer(true);
+    assert.equal(png.status, 200);
+    assert.equal(png.headers['content-type'], 'image/png');
+    assert.deepEqual(Buffer.from(png.body), PNG);
+    // Página feita no Windows: a grafia sem diferença de maiúsculas acha o arquivo.
+    assert.equal((await request(app).get(`${base}Imagens/A.PNG`)).status, 200);
+    assert.equal((await request(app).get(`${base}sub/pagina2.html`)).status, 200);
+    // Texto que não é UTF-8 sai sem charset (o navegador decide).
+    assert.equal((await request(app).get(`${base}latin.html`)).headers['content-type'], 'text/html');
+    // HEAD só com os cabeçalhos.
+    const head = await request(app).head(`${base}estilo.css`);
+    assert.equal(head.status, 200);
+    assert.match(head.headers['content-security-policy'], /^sandbox allow-scripts;/);
+});
+
+test("[UC-MATERIAL-103] caminho preso à raiz da página: '..', barra invertida, NUL, letra de unidade, link simbólico e programa", async () => {
+    const url = await pageUrlFor();
+    const token = tokenOf(url);
+    const raw = (suffix) => request(app).get(`/pagina-web/${token}/${suffix}`);
+    for (const suffix of ['..%2Ffora.html', '%2E%2E/fora.html', 'SA1/%2e%2e/%2e%2e/fora.html', 'SA1%5Cinvertida.html', 'SA1/invertida.html', 'SA1/apostila.html%00', 'C:/SA1/apostila.html', 'SA1//apostila.html', 'SA1%2Fapostila.html', 'SA1/atalho.html', 'SA1/programa.exe', 'SA1/nao-existe.html', '%E0%A4%A']) {
+        const response = await raw(suffix);
+        // '%2E%2E' o próprio cliente HTTP já junta como '..' (regra do WHATWG URL): o pedido
+        // chega como outro token e sai 403. O resto chega aqui e sai 404. Nunca o arquivo.
+        assert.ok([403, 404].includes(response.status), `${suffix}: ${response.status}`);
+        assert.equal(response.text, 'Página indisponível.');
+        assert.match(response.headers['content-security-policy'], /^sandbox allow-scripts;/, `${suffix}: CSP também na recusa`);
+    }
+    // Só leitura: outro método sai 405, com a CSP da página.
+    const post = await request(app).post(url).send({ a: 1 });
+    assert.equal(post.status, 405);
+    assert.match(post.headers['content-security-policy'], /^sandbox allow-scripts;/);
+    // O arquivo de outra unidade não sai pelo token desta.
+    assert.equal((await raw('so-da-b.html')).status, 404);
+    assert.equal((await raw('index.html')).status, 404);
+});
+
+test('[UC-MATERIAL-102] token: sem token, adulterado, trocado, vencido e de outra unidade', async () => {
+    const url = await pageUrlFor();
+    const token = tokenOf(url);
+    const [payload, sig] = token.split('.');
+    const get = (value) => request(app).get(`/pagina-web/${value}/SA1/apostila.html`);
+    assert.equal((await get('sem-token')).status, 403);
+    // Um caractere a mais, a menos ou trocado na assinatura ou nos dados.
+    const flip = (text, at) => text.slice(0, at) + (text[at] === 'A' ? 'B' : 'A') + text.slice(at + 1);
+    assert.equal((await get(`${flip(payload, 3)}.${sig}`)).status, 403);
+    assert.equal((await get(`${payload}.${flip(sig, 10)}`)).status, 403);
+    // Dados forjados (outro id e prazo) com a assinatura do token verdadeiro.
+    const forged = Buffer.from(JSON.stringify({ v: 1, i: 'outra-concessao', x: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+    assert.equal((await get(`${forged}.${sig}`)).status, 403);
+    // O token da página B não abre a página A, e o da A não abre arquivo da B.
+    const urlB = await pageUrlFor('Ap_web_b');
+    const tokenB = tokenOf(urlB);
+    assert.equal((await request(app).get(`/pagina-web/${tokenB}/SA1/apostila.html`)).status, 404);
+    assert.equal((await get(`${payload}.${tokenB.split('.')[1]}`)).status, 403);
+    // Vencido.
+    assert.equal((await get(token)).status, 200);
+    paginaWeb._expireAllTokens();
+    const expired = await get(token);
+    assert.equal(expired.status, 403);
+    assert.equal(expired.text, 'Página indisponível.');
+    // Reinício do servidor: a memória das concessões zera e o token não vale mais.
+    const again = await pageUrlFor();
+    paginaWeb._clearGrants();
+    assert.equal((await request(app).get(again)).status, 403);
+});
+
+test('[UC-MATERIAL-102] a cada arquivo o acesso é conferido de novo: sessão encerrada, aluno desativado, unidade escondida, página tirada e manutenção', async () => {
+    const check = async (change) => {
+        seed();
+        const url = await pageUrlFor();
+        assert.equal((await request(app).get(url)).status, 200);
+        change();
+        return (await request(app).get(url)).status;
+    };
+    assert.equal(await check(() => { delete db.memory.sessions[ANA]; }), 403, 'Sair');
+    assert.equal(await check(() => { db.memory.students[0].status = 'Inativo'; }), 403, 'aluno desativado');
+    assert.equal(await check(() => { db.memory.students[0].classes = []; }), 403, 'fora da turma');
+    assert.equal(await check(() => { db.memory.classes[0].releasedItems = { Ap_web: false }; }), 403, 'unidade bloqueada depois');
+    assert.equal(await check(() => { db.memory.classes[0].studentReleasedItems = { [ANA]: { Ap_web: false } }; }), 403, 'bloqueada só para a Ana');
+    assert.equal(await check(() => { db.memory.courses[0].structure[0].units[0].files = []; }), 403, 'página tirada da unidade');
+    assert.equal(await check(() => { db.memory.courses[0].deleted = true; }), 403, 'curso excluído');
+    assert.equal(await check(() => { db.memory.config.settings = { maintenance: { enabled: true } }; }), 403, 'manutenção');
+    // A página de outra pessoa: o token da Ana continua só da Ana (o Caio não ganha nada
+    // com ele, e a Ana não abre o que é do Caio).
+    seed();
+    const caio = await request(app).get(accessUrl('Ap_web', `courseId=${COURSE}&studentClass=${OTHER_CLASS}`)).set('x-session-token', tokens.caio);
+    assert.equal(caio.status, 403);
+});
+
+test('[UC-MATERIAL-101] equipe: professor da turma abre; de outro curso não; a política de rede do painel vale para os arquivos', async () => {
+    const asProf = (url, token = tokens.prof) => request(app).get(url).set('x-admin-session', token);
+    const url = await pageUrlFor('Ap_web', asProf);
+    assert.equal((await request(app).get(url)).status, 200);
+    assert.equal((await asProf(accessUrl('Ap_web'), tokens.profOutro)).status, 403);
+    // Professor que saiu: a página para de abrir.
+    delete db.memory.adminSessions[tokens.prof];
+    assert.equal((await request(app).get(url)).status, 403);
+    // Painel só neste computador: o arquivo pedido de outro aparelho é recusado.
+    seed();
+    const local = await pageUrlFor('Ap_web', asProf);
+    db.memory.config.settings = { network: { adminAccess: 'local' } };
+    const remote = createApp({ network: { isThisComputer: () => false } });
+    assert.equal((await request(remote).get(local)).status, 403);
+    assert.equal((await request(app).get(local)).status, 200);
+});
+
+test('[UC-MATERIAL-101] pré-visualização como aluno: a prévia da turma abre a página; encerrada, os arquivos param', async () => {
+    const opened = await request(app).post('/api/admin/preview-sessions').set('x-admin-session', tokens.prof).send({ courseId: COURSE, studentClass: CLASS });
+    assert.equal(opened.status, 200, opened.text);
+    const preview = opened.body.previewToken;
+    const access = await request(app).get(accessUrl('Ap_web')).set('x-preview-session', preview);
+    assert.equal(access.status, 200, access.text);
+    assert.equal((await request(app).get(access.body.url)).status, 200);
+    // Em manutenção a prévia (do instrutor) continua abrindo, como o portal (server.js).
+    db.memory.config.settings = { maintenance: { enabled: true } };
+    assert.equal((await request(app).get(access.body.url)).status, 200, 'prévia em manutenção');
+    assert.equal((await request(app).get(accessUrl('Ap_web')).set('x-preview-session', preview)).status, 200);
+    db.memory.config.settings = {};
+    // Outra turma no endereço: a prévia vale só para a dela.
+    assert.equal((await request(app).get(accessUrl('Ap_web', `courseId=${COURSE}&studentClass=${OTHER_CLASS}`)).set('x-preview-session', preview)).status, 403);
+    delete db.memory.previewSessions;
+    assert.equal((await request(app).get(access.body.url)).status, 403);
+});
+
+test('[UC-MATERIAL-102] utilitários: ids declarados, caminho pedido e unidade', () => {
+    assert.deepEqual(paginaWeb.cleanItemIds(['a', 'a', 'b c', 'x'.repeat(101), 'ok:1.2-3_', 7]), ['a', 'ok:1.2-3_']);
+    assert.equal(paginaWeb.requestedPath('/pagina-web/t.k/a/b%20c.png', 't.k'), 'a/b c.png');
+    assert.equal(paginaWeb.requestedPath('/pagina-web/t.k', 't.k'), '');
+    assert.equal(paginaWeb.requestedPath('/pagina-web/t.k/a/../b', 't.k'), null);
+    assert.equal(paginaWeb.requestedPath('/pagina-web/outro/a', 't.k'), null);
+    assert.equal(paginaWeb.paginaWebOfUnit({ files: [{ path: '/uploads/x.zip', type: 'other', name: 'x.zip' }] }), null);
+    assert.equal(paginaWeb.paginaWebOfUnit({ files: [{ path: '/uploads/../x.zip', type: 'pagina-web' }] }), null);
+    assert.deepEqual(paginaWeb.paginaWebOfUnit({ files: [{ path: '/uploads/x.zip', type: 'pagina-web', entrada: '../a.html' }] }), { filename: 'x.zip', entrada: '', secoes: [], atividades: [] });
+});

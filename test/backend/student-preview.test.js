@@ -548,6 +548,10 @@ function decisions(virtualEmail) {
         'POST /api/student/conversations/:id/archive': 'recusada',
         // Caderno para levar (fase 3, C17 / P5-S3): só lê; na prévia, vazio.
         'GET /api/student/notebook': read(`/api/student/notebook?${Q}`),
+        // Página web isolada (fase 4, AG9c): o token só lê (a unidade de exemplo não é página
+        // web: 404). Os arquivos (/pagina-web/<token>/...) vêm pelo token na URL, sem o
+        // cabeçalho da prévia, por um router.use que o passeio não lista.
+        'GET /api/pagina-web/acesso': read(`/api/pagina-web/acesso?unidade=Ap_3&${Q}`, { status: 404 }),
     };
 }
 

@@ -189,7 +189,9 @@ function computeStudentDashboard(memory, email, options = {}) {
     const progressMap = (memory.progress && memory.progress[email]) || {};
     // Uma unidade só conta como concluída se tiver progresso real: array vazio não é "feito".
     const isDone = (v) => Array.isArray(v) ? v.length > 0 : !!v;
-    const completed = Object.keys(progressMap).filter(k => isDone(progressMap[k])).length;
+    // '<chave>#itens' é a lista de seções e atividades de uma página web (fase 4, AG9c),
+    // não uma unidade: não conta como concluída.
+    const completed = Object.keys(progressMap).filter(k => !k.includes('#') && isDone(progressMap[k])).length;
     const grading = withGrades ? gradingContextFor(memory, scope, options) : null;
     const media = withGrades ? mediaOf(subs, grading, email) : null;
     const stats = attendanceUtil.computeAttendanceStats(attendanceRecordsFor(memory, email, courseId));

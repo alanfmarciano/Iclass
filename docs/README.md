@@ -49,6 +49,8 @@ O `npm run test:docs` confere esta lista com o menu do `ligarIclassV3.bat`.
 
 O manual para quem usa o IClass fica dentro do próprio sistema: item **Ajuda** no menu do painel (`/ajuda`) e, para o aluno, `/ajuda/aluno`, que abre sem login (link "Problemas para entrar?" na tela de entrada). Os textos estão em [`web/src/features/help/conteudo/`](../web/src/features/help/conteudo/): manual do professor (`instrutor.md`), do aluno (`aluno.md`), instalação e rede para o técnico de TI, perguntas frequentes e problemas. As Novidades de cada versão vêm do [`CHANGELOG.md`](../CHANGELOG.md).
 
+Para quem monta apostila em HTML com partes interativas (exercício, simulador): [GUIA_MATERIAL_WEB.md](./GUIA_MATERIAL_WEB.md) — a pasta da página web, o que não funciona na área protegida do leitor, o aviso de progresso ao IClass e a lista de conferência.
+
 ## Início rápido (linha de comando)
 
 ```bash

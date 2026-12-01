@@ -54,6 +54,7 @@ import { assemblePackageFiles } from './unitPackageFiles.js'
 import { groupUnitFolders, noUnits } from './unitGroups.js'
 import { HTML_EXTENSIONS, MARKDOWN_EXTENSIONS, chooseApostilas } from './unitApostilas.js'
 import { convertHtmlApostilas, placeHtmlApostilas } from './unitHtmlApostilas.js'
+import { buildPaginasWeb, choosePaginasWeb } from './unitPaginasWeb.js'
 
 // Um ponto de entrada só para a tela de importação (A5) e para os testes.
 export { LAYOUTS, parseFicha, parseFolderManifest, sourceFromFiles, sourceFromMap, sourceFromZip, validateProfile } from './unitFolder.js'
@@ -84,6 +85,9 @@ const MAX_UPLOAD_NAME = 200
 //                do markdown são relativos à pasta do HTML, como numa apostila .md. Sem a
 //                opção, vale o materialConverter.js (carregado só quando há apostila em HTML
 //                e o ambiente tem DOMParser); null desliga a conversão;
+//   paginaWeb    false: a apostila HTML rica e o simulador NÃO viram página web isolada
+//                (só a conversão em texto, como no AG9b); o padrão (fase 4, AG9c) é virar
+//                (critério em unitPaginasWeb.js);
 //   now          data do manifesto (padrão: agora);
 //   etiquetaChave  fim das chaves das apostilas (letras e números; padrão: o 'now' em base
 //                36). Cada montagem do pacote ganha chaves novas, para o servidor não
@@ -122,6 +126,7 @@ export async function planUnitPackage(source, options = {}) {
     modulos: [],
     biblioteca: [],
     conversoes: [],
+    paginasWeb: [],
     capacidades: [],
     avisos: [],
     foraDoPacote: [],
@@ -341,7 +346,7 @@ export async function planUnitPackage(source, options = {}) {
       leaveOut(report, item.file.caminho, 'página de entrada; o IClass tem a própria navegação')
     })
     apostilas.sort((a, b) => compareNames(a.file.caminho, b.file.caminho))
-    module.apostilas = apostilas.map((item) => ({ file: item.file, stem: item.stem, html: HTML_EXTENSIONS.has(extensionOf(item.file.caminho)) }))
+    module.apostilas = apostilas.map((item) => ({ file: item.file, stem: item.stem, versoes: item.versoes || [], html: HTML_EXTENSIONS.has(extensionOf(item.file.caminho)) }))
     module.inside = inside
     module.roles = roles
   }
@@ -349,6 +354,10 @@ export async function planUnitPackage(source, options = {}) {
   // Apostilas HTML: convertidas antes das outras (os links de uma apostila para outra
   // precisam saber se a outra virou unidade; unitHtmlApostilas.js).
   const virtualFiles = await convertHtmlApostilas({ modules, converter: convertHtml, useDefault: defaultConverter, readText, tryRead, index, report })
+  // Página web isolada (fase 4, AG9c): a apostila HTML rica (e a versão HTML rica de uma .md)
+  // abre como veio; o simulador com página vira unidade (unitPaginasWeb.js).
+  const paginaWebOn = options.paginaWeb !== false
+  if (paginaWebOn) await choosePaginasWeb({ modules, readText, roleOf, report })
 
   // Chaves das unidades (antes de reescrever os links entre as apostilas).
   for (const module of modules) {
@@ -487,6 +496,13 @@ export async function planUnitPackage(source, options = {}) {
       unitTitleByStem.set(`${module.id}|${apostila.stem}`, apostila.title)
     }
   }
+  // O ZIP de cada página web, antes da Biblioteca: o que vai nele não vai sozinho para lá.
+  const paginas = paginaWebOn ? await buildPaginasWeb({
+    modules, index, files, readText, tryRead, uploadNameFor, limits, report,
+    isExcluded: (file) => special.has(file) || PROGRAM_EXTENSIONS.has(extensionOf(file.caminho)) || MARKDOWN_EXTENSIONS.has(extensionOf(file.caminho))
+      || ['professor'].includes(roleOfPath(file.caminho.split('/'), '').role),
+  }) : { uploads: [], pageFiles: new Set() }
+  paginas.pageFiles.forEach((file) => { htmlSupport.add(file); placed.add(file) })
   for (const module of modules) placeLibrary(module.inside, module.id, (file) => module.roles.get(file) || { role: 'livre' })
   for (const group of courseGroups) {
     // Arquivo solto na raiz (fora da ficha, do índice e do manifesto) e pasta sem papel:
@@ -596,7 +612,7 @@ export async function planUnitPackage(source, options = {}) {
         warn(report, 'conteudo_ativo', `"${shortPath(from)}" tem script, iframe, formulário ou evento (on...) no meio do texto; o leitor tira isso ao mostrar a apostila.`, { caminho: from, nivel: 'info' })
       }
       contentFiles.push({ caminho: `conteudo/${apostila.key}.md`, data: markdown, origem: from })
-      units.push({ id: apostila.unitId, name: apostila.title, apostilaKey: apostila.key, files: [] })
+      units.push({ id: apostila.unitId, name: apostila.title, apostilaKey: apostila.key, files: apostila.paginaWebFile ? [apostila.paginaWebFile] : [] })
     }
     const first = units[0]
     // Módulo sem nome de pasta (apostilas soltas na raiz, ou várias numa pasta de anexos):
@@ -641,7 +657,14 @@ export async function planUnitPackage(source, options = {}) {
   })
 
   // --- arquivos do pacote, com os limites ------------------------------------------------------
-  const { packageFiles, biblioteca, total } = await assemblePackageFiles({ contentFiles, images, library, limits, report, tryRead, sigla })
+  const { packageFiles, biblioteca, total, extrasFora } = await assemblePackageFiles({ contentFiles, images, library, limits, report, tryRead, sigla, extras: paginas.uploads })
+  // Página web que não coube no pacote: a unidade fica só com o texto.
+  paginas.uploads.filter((item) => extrasFora.has(item.caminho)).forEach((item) => {
+    modules.forEach((module) => (module.units || []).forEach((unit) => {
+      if (unit.apostilaKey === item.apostila.key) unit.files = []
+    }))
+    report.paginasWeb = report.paginasWeb.filter((entry) => entry.origem !== shortPath(item.origem))
+  })
 
   // --- manifesto da pasta ------------------------------------------------------------------
   if (manifestFile) {
@@ -697,6 +720,7 @@ export async function planUnitPackage(source, options = {}) {
     modulos: structure.length,
     unidades: structure.reduce((sum, module) => sum + module.units.length, 0),
     imagens: packageFiles.filter((file) => file.caminho.startsWith('midia/imagens/')).length,
+    paginasWeb: (report.paginasWeb || []).length,
     biblioteca: biblioteca.length,
     escondidos: biblioteca.filter((entry) => entry.hidden).length,
     foraDoPacote: report.foraDoPacote.length,
