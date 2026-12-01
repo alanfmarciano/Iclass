@@ -400,6 +400,25 @@ historyDates.forEach((date, index) => {
   if (date.slice(0, size) > previous.slice(0, size)) docProblems.push(`docs/SEGURANCA.md, "Histórico de correções": a entrada de ${date} está depois da de ${previous} (a ordem é do mais novo para o mais antigo).`);
 });
 
+// A planilha baixada não tem fórmula, mas o XLSX não é "só texto": números, notas,
+// percentuais e datas saem como valores numéricos (`buildXlsx`, `reports.js` XLSX_FORMATS).
+const reportsRow = controlsBlock.split(/\r?\n/).find(line => line.startsWith('| Relatórios e documentos |')) || '';
+if (reportsRow && (/XLSX só com texto/.test(reportsRow) || !/sem fórmula/.test(reportsRow) || !/valores numéricos/.test(reportsRow))) {
+  docProblems.push('docs/SEGURANCA.md, linha "Relatórios e documentos": diga que a planilha sai sem fórmula e que o XLSX leva números, notas, percentuais e datas como valores numéricos (não é "só texto inlineStr").');
+}
+
+// A aplicação de recuperação (finalidade `recuperacao`) é a recuperação da etapa do item,
+// mas com a regra da etapa 'nenhuma' (o padrão dos critérios) ela entra como recuperação
+// final, e o resultado é o da regra (gradingRules.js, applyRecovery), não sempre a maior.
+['docs/API.md', 'docs/MODELO_DADOS.md'].forEach(relative => {
+  readRoot(relative).split(/\r?\n/).forEach((line, index) => {
+    if (!/finalidade/.test(line) || !/`recuperacao`/.test(line) || !/etapa do item/.test(line)) return;
+    if (!/regra da etapa/.test(line) || !/recuperação final/.test(line) || !/`media`/.test(line)) {
+      docProblems.push(`${relative}:${index + 1}: a aplicação de recuperação segue a regra da etapa e, com a regra da etapa \`nenhuma\` (o padrão), entra como recuperação final pela regra final (\`substitui_se_maior\`, \`media\` ou \`ate_a_minima\`); cite as duas regras.`);
+    }
+  });
+});
+
 // Promessa presa a uma junção que já passou ("a tela esconde até a J2", "depois da J2"):
 // a documentação técnica descreve o código de hoje (a recuperação já aparece desde a J2).
 const PAST_JUNCTION = /\b(?:até a|depois da|antes da) J[0-3]\b/g;
