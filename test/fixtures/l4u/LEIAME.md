@@ -10,7 +10,8 @@ Outra escola pode usar outros nomes: basta um perfil novo, só com dados.
 
 Este arquivo serve para quem monta o material à mão, para a ferramenta de IA que gera o
 material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inventada**
-(LOGP) que segue a convenção e é usada nos testes. `pagina-web-exemplo/` é uma apostila
+(LOGP) que segue a convenção e é usada nos testes; `fichas/` tem fichas avulsas, também
+inventadas, para os testes da leitura da ficha. `pagina-web-exemplo/` é uma apostila
 HTML interativa, também inventada (exercício que confere a resposta e aviso de progresso
 ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB.md).
 
@@ -44,11 +45,32 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    depois do número é o título do módulo (`SA1 · Algoritmos`). Maiúsculas, acentos e
    `_ - .` ou espaço não fazem diferença.
 2. **Ficha**: `FICHA_UC_<SIGLA>.md` na raiz. Os campos podem estar numa tabela
-   `| Campo | Valor |`, em linhas `Campo: valor` ou no cabeçalho `---` do topo. Campos
-   lidos: Unidade curricular (nome), Sigla, Curso, Módulo, Carga horária, Nº de encontros,
-   Período, Turma, Docente, Ambientes. A seção `## Objetivo` vira a descrição do curso.
-   Capacidades e conhecimentos são linhas que começam pelo código (`CT1`, `CS2`, `K1.2`),
-   em lista ou tabela. Só uma ficha por pasta: com outro arquivo cujo nome também começa
+   `| Campo | Valor |` (também com o primeiro campo no cabeçalho da tabela, como
+   `| Curso | Técnico... |` seguido de `| :---- | :---- |`), em linhas `Campo: valor` ou no
+   cabeçalho `---` do topo. Campos lidos: Unidade curricular (nome), Sigla, Curso, Módulo,
+   Carga horária (`80 h` ou `80 horas`), Nº de encontros, Período, Turma, Turno, Docente,
+   Ambientes. O rótulo composto `Turma / Turno` com o valor `T1 / Tarde` dá a turma e o
+   turno (um perfil sem o campo turno guarda `T1 / Tarde` inteiro na turma).
+   **Sigla**, nesta ordem: o campo `Sigla`; o nome do arquivo (`FICHA_UC_RDX.md` dá RDX);
+   um título no topo no formato `**Nome - SIGLA**` (ou `# Nome - SIGLA`). Nunca o
+   cabeçalho de uma tabela (`| Código | Conhecimento |` é a lista de conhecimentos). Sem
+   nenhum dos três, o relatório avisa e a importação usa o nome da pasta.
+   **Seções**: o título pode ser `## Título`, uma tabela de uma coluna só com o cabeçalho
+   (`| OBJETIVO OFICIAL DA UC |` seguido de `| :---- |`) ou uma linha só em negrito
+   (`**Objetivo**`). A seção do objetivo (`Objetivo`, `Objetivos`, `Objetivo geral`,
+   `Objetivo oficial da UC`...) vira a descrição do curso e vai até o próximo título; as
+   outras seções (análise da turma, lacunas, estratégias, conferência) não entram.
+   **Capacidades e conhecimentos** são linhas que começam pelo código (`CB1`, `CT1`,
+   `CS2`, `K1.2`), em lista ou tabela: marcadores `-`, `*`, `+`, `•`, `◦`, `▪`, `·`, `–`
+   ou lista numerada (`1.`, `1)`), com `—`, `–`, `-`, `:` ou `.` entre o código e o
+   texto, com ou sem linha em branco entre os itens (`• CT1 — Identificar...`,
+   `- **CT2:** Usar...`, `| K1.1 | Definição |`). O texto precisa ter letra (a linha
+   `| K1 | 3 | 5 |` de uma tabela de contagem não conta) e vale a primeira vez que o
+   código aparece. `K1.1` fica ligado ao `K1` (hierarquia). Tipos do perfil padrão:
+   `CB` (básicas), `CT` (técnicas), `CS` (socioemocionais) e `K` (conhecimentos).
+   `fichas/FICHA_UC_UCEX.md` é uma ficha inventada com a estrutura de uma ficha de
+   verdade (tabelas de uma coluna, `•` e `—`, `Turma / Turno`, ⚠️ nas lacunas).
+   Só uma ficha por pasta: com outro arquivo cujo nome também começa
    por `FICHA` (`FICHA_AVALIACAO.md`), vale a `FICHA_UC_...`; um arquivo `FICHA...` sem
    nenhum desses campos não é usado como ficha.
 3. **Apostila**: um `.md` por unidade de leitura. O título é o primeiro `# Título`.
