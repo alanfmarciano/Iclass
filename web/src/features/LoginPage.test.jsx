@@ -177,6 +177,27 @@ describe('[UC-REDE-001] login do instrutor conforme o aparelho', () => {
     expect(screen.getByRole('button', { name: 'Professor' })).toBeEnabled()
     expect(screen.queryByTestId('quick-admin-refused')).toBeNull()
   })
+
+  // J4: o clique no acesso rápido pede ao seed só o que falta; antes, cada clique (em outro
+  // aparelho) desfazia a segunda chamada em andamento e as correções da demonstração.
+  it('[UC-PROVA-005] o acesso rápido chama o seed com completar (só o que falta)', async () => {
+    mocks.get.mockImplementation(async (path) => {
+      if (path === '/api/connection') return mocks.connection
+      if (path === '/api/test-mode') return { enabled: true }
+      return []
+    })
+    mocks.post.mockImplementation(async (path) => (path === '/api/test/seed' ? {
+      admin: { email: 'admin@teste.local', password: 'teste' },
+      professor: { email: 'professor@teste.local', password: 'teste' },
+      student: { email: 'aluno@teste.local', password: 'teste' },
+    } : {}))
+    mocks.loginAdmin.mockResolvedValue({})
+    const user = userEvent.setup()
+    renderLogin()
+    await user.click(await screen.findByRole('button', { name: 'Professor' }))
+    await waitFor(() => expect(mocks.loginAdmin).toHaveBeenCalledWith('professor@teste.local', 'teste'))
+    expect(mocks.post).toHaveBeenCalledWith('/api/test/seed', { completar: true }, { auth: false })
+  })
 })
 
 // Fase 2, H5a (UXA-13): o cadastro diz como é uma senha aceita, sem caixa rolável no

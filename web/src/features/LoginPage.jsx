@@ -253,7 +253,9 @@ export default function LoginPage() {
         nav(kind === 'student' ? '/aluno' : '/')
         return
       }
-      const accounts = await api.post('/api/test/seed', {}, { auth: false })
+      // completar: o clique só semeia o que falta (não desfaz a prova em andamento, as
+      // tentativas nem as correções da demonstração feitas em outro aparelho).
+      const accounts = await api.post('/api/test/seed', { completar: true }, { auth: false })
       if (kind === 'student') {
         await loginStudent(accounts.student.email, accounts.student.password)
         nav('/aluno')

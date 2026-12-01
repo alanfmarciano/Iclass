@@ -1,5 +1,8 @@
 // Dados de demonstração usados pelos três botões de acesso rápido.
 // O seed é idempotente: atualiza os registros seed_* sem criar duplicatas.
+// Com { completar: true } (os botões de acesso rápido do login, a cada clique), só semeia o
+// que falta: contas e alunos de teste são conferidos, mas registros seed_* que já existem,
+// a turma (prova ativa, liberações) e as provas de demonstração ficam como a tela deixou.
 const express = require('express');
 const router = express.Router();
 const fs = require('fs');
@@ -15,6 +18,7 @@ const { modelDocumentId } = require('../utils/legalDocuments.js');
 const { assignStudentId } = require('../utils/studentIdentity.js');
 const { replaceGroupsWithPrefix } = require('../utils/classGroups.js');
 const { seedExamDemo } = require('../utils/demoExamSeed.js');
+const schoolTime = require('../utils/schoolTime.js');
 
 const TEST = process.env.TEST_MODE === '1';
 const TEST_ADMIN = DEMO_ACCOUNTS.admin;
@@ -95,11 +99,18 @@ const RESULT_EXAMS = [
   'Avaliacao_IRCOM_1', 'Avaliacao_IRCOM_3'
 ];
 
+// Data civil 'AAAA-MM-DD' a days dias de hoje, no fuso da escola (settings.timezone), não
+// no do processo: com o servidor em UTC, entre 21h e 24h de Brasília o "hoje" do processo já
+// era amanhã e a chamada do dia aparecia lançada pelo seed.
 function dateOffset(days) {
-  const date = new Date();
-  date.setHours(12, 0, 0, 0);
-  date.setDate(date.getDate() + days);
+  const today = schoolTime.schoolDateOf(Date.now());
+  const date = new Date(`${today}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+}
+
+function weekdayOf(date) {
+  return new Date(`${date}T12:00:00Z`).getUTCDay();
 }
 
 function upsert(list, predicate, value) {
@@ -109,7 +120,15 @@ function upsert(list, predicate, value) {
   return current || value;
 }
 
+// Opções do seed em andamento (ensureSeed): completar = só o que falta.
+let seedOptions = { completar: false };
+
+// Registros seed_*: refeitos (seed normal) ou, com completar, só os que faltam pelo id.
 function replaceSeedRows(list, prefix, rows) {
+  if (seedOptions.completar) {
+    const present = new Set((list || []).map(item => item && item.id).filter(Boolean));
+    return (list || []).concat(rows.filter(row => !present.has(row.id)));
+  }
   return (list || []).filter(item => !String(item && item.id || '').startsWith(prefix)).concat(rows);
 }
 
@@ -205,7 +224,16 @@ function ensureCourseAndClass() {
       onlineActive: false, status: 'prepared', startTime: null, updatedAt: now
     }
   };
-  const cls = upsert(db.memory.classes, item => item.name === TEST_CLASS && item.courseId === TEST_COURSE, {
+  // Com completar, a turma que já existe guarda a prova ativa, as configurações das provas,
+  // as liberações e a grade como a tela deixou; só entra o que falta.
+  const keep = seedOptions.completar && !!existing;
+  const cls = upsert(db.memory.classes, item => item.name === TEST_CLASS && item.courseId === TEST_COURSE, keep ? {
+    ...existing,
+    attendanceConfig: existing.attendanceConfig || JSON.parse(JSON.stringify(TEST_ATTENDANCE_CONFIG)),
+    releasedItems: { ...releasedItems, ...(existing.releasedItems || {}) },
+    examConfigs: existing.examConfigs || {},
+    onlineExamConfigs: { ...onlineExamConfigs, ...(existing.onlineExamConfigs || {}) },
+  } : {
     ...(existing || {}), name: TEST_CLASS, courseId: TEST_COURSE, period: 'Manhã', registrationEnabled: true,
     activeExamKey: ACTIVE_EXAM, activeExamQuestionCount: 4,
     attendanceConfig: JSON.parse(JSON.stringify(TEST_ATTENDANCE_CONFIG)),
@@ -259,16 +287,15 @@ function seedAcademicData() {
   const accesses = [];
   const schoolDays = [];
   for (let offset = 1; schoolDays.length < 16; offset++) {
-    const date = new Date();
-    date.setDate(date.getDate() - offset);
-    if (date.getDay() !== 0 && date.getDay() !== 6) schoolDays.push(dateOffset(-offset));
+    const date = dateOffset(-offset);
+    if (weekdayOf(date) !== 0 && weekdayOf(date) !== 6) schoolDays.push(date);
   }
 
   STUDENTS.forEach(([name, email], studentIndex) => {
     const completed = {};
     allUnitKeys.slice(0, completionCounts[studentIndex]).forEach(key => { completed[key] = true; });
-    db.memory.progress[email] = completed;
-    db.memory.notes[email] = {
+    if (!seedOptions.completar || !db.memory.progress[email]) db.memory.progress[email] = completed;
+    if (!seedOptions.completar || !db.memory.notes[email]) db.memory.notes[email] = {
       FUTEC: 'Revisar comandos Linux, tipos de armazenamento e etapas de diagnóstico.',
       FECOP: 'Conferir grupos do Active Directory e políticas de acesso antes da próxima aula.',
       IRCOM: 'Resumo dos protocolos industriais e pontos importantes do laboratório.'
@@ -370,9 +397,8 @@ function seedCommunicationData() {
     eventType, target, targetValue, createdAt: now - index * 3600000
   }));
 
-  db.memory.announcements = (db.memory.announcements || [])
-    .filter(item => !String(item.id || '').startsWith('seed_ann_') && !String(item.id || '').startsWith('seed_cal_'))
-    .concat(announcements, events);
+  db.memory.announcements = replaceSeedRows(
+    replaceSeedRows(db.memory.announcements, 'seed_ann_', announcements), 'seed_cal_', events);
 }
 
 function seedAdditionalData() {
@@ -411,13 +437,14 @@ function seedGroups() {
     arquivadoEm: null, arquivadoPor: null,
   });
   const half = Math.ceil(emails.length / 2);
-  replaceGroupsWithPrefix(db.memory, 'seed_grp_', [
+  const rows = [
     row('seed_grp_lab_a', 'Laboratório', 'subturma', 'Laboratório A', emails.slice(0, half), 1),
     row('seed_grp_lab_b', 'Laboratório', 'subturma', 'Laboratório B', emails.slice(half), 2),
     row('seed_grp_eq_1', 'Projeto integrador', 'equipe', 'Equipe 1', [emails[0], emails[3], emails[6], emails[9]], 3),
     row('seed_grp_eq_2', 'Projeto integrador', 'equipe', 'Equipe 2', [emails[1], emails[4], emails[7], emails[10]], 4),
     row('seed_grp_eq_3', 'Projeto integrador', 'equipe', 'Equipe 3', [emails[2], emails[5], emails[8], emails[11]], 5),
-  ]);
+  ];
+  replaceGroupsWithPrefix(db.memory, 'seed_grp_', rows, { onlyMissing: seedOptions.completar });
 }
 
 // Conversas de demonstração (fase 3, C14 / P5-S7b, FUN-14): duas na turma 1DES com o
@@ -476,7 +503,9 @@ function seedConversations() {
   ]);
   // As respostas escritas pela tela numa conversa do seed saem com ela (a conversa volta ao
   // estado do seed e a contagem de mensagens continua batendo).
-  const outsideSeed = (db.memory.conversationMessages || []).filter(msg => !String(msg && msg.conversationId || '').startsWith('seed_conv_'));
+  // Com completar, as respostas escritas pela tela ficam (só entra a mensagem que falta).
+  const outsideSeed = seedOptions.completar ? (db.memory.conversationMessages || [])
+    : (db.memory.conversationMessages || []).filter(msg => !String(msg && msg.conversationId || '').startsWith('seed_conv_'));
   db.memory.conversationMessages = replaceSeedRows(outsideSeed, 'seed_msg_', [
     ...messageRows('seed_conv_alice', alice, aliceMessages),
     ...messageRows('seed_conv_bruno', bruno, brunoMessages),
@@ -553,6 +582,9 @@ function seedDemoApplication(cls) {
   if (!cls || !evaluation) return;
   db.memory.examApplications = db.memory.examApplications || [];
   let application = db.memory.examApplications.find(item => item && item.seedDemo === true && item.examKey === ACTIVE_EXAM);
+  // Com completar, a aplicação de demonstração que existe (preparada, em andamento ou
+  // encerrada) fica como o professor deixou.
+  if (application && seedOptions.completar) return;
   if (!application || ['finished', 'cancelled'].includes(application.status)) {
     db.memory.examApplications = db.memory.examApplications.filter(item => !(item && item.seedDemo === true && item.examKey === ACTIVE_EXAM));
     const questions = evaluation.questions.map((question, index) => ({ ...question, examNumber: index + 1, questionText: question.text }));
@@ -575,7 +607,16 @@ function seedDemoApplication(cls) {
   if (cls.activeExamKey === ACTIVE_EXAM) cls.activeExamKey = null;
 }
 
-function ensureSeed() {
+function ensureSeed({ completar = false } = {}) {
+  seedOptions = { completar: completar === true };
+  try {
+    return runSeed();
+  } finally {
+    seedOptions = { completar: false };
+  }
+}
+
+function runSeed() {
   // Limpa somente os artefatos criados pelo seed antigo, sem tocar em dados reais.
   db.memory.courses = (db.memory.courses || []).filter(item => !(item.id === 'TESTE' && item.name === 'Curso de Teste'));
   db.memory.classes = (db.memory.classes || []).filter(item => !(item.courseId === 'TESTE' && item.name === 'Turma Teste'));
@@ -604,6 +645,7 @@ function ensureSeed() {
     cls,
     students: STUDENTS.map(([name, email]) => ({ name, email })),
     actor: TEST_PROFESSOR.email,
+    completar: seedOptions.completar,
   });
   db.save();
   return { examDemo };
@@ -630,7 +672,9 @@ router.post('/api/test/seed', (req, res) => {
   // existir quando o servidor sobe explicitamente em TEST_MODE. Sem esse guard,
   // qualquer requisição local recriava um admin de teste em produção.
   if (!TEST) return res.status(403).json({ error: 'Seed de teste disponível apenas com o servidor em TEST_MODE.' });
-  const { examDemo } = ensureSeed();
+  // Os botões de acesso rápido mandam { completar: true }: o clique não desfaz a prova em
+  // andamento, as tentativas nem as correções feitas na demonstração.
+  const { examDemo } = ensureSeed({ completar: !!(req.body && req.body.completar === true) });
   res.json({
     success: true,
     admin: { email: TEST_ADMIN.email, password: TEST_ADMIN.password },

@@ -327,3 +327,147 @@ test('[UC-PROVA-005] seed de novo depois de Corrigir gabarito e anular na regula
     assert.deepEqual(gradesOf(), clean, 'as 8 entregas com as notas do seed limpo');
     assert.ok(demoSubmissions().every(row => row.totalCount === 6), 'as seis questões contam');
 });
+
+// J4 (pendência da A24): a agendada é refeita com o mesmo id depois de acontecer. Antes, a
+// entrega e a tentativa da Alice ficavam ligadas a esse id: na agendada nova ela levava
+// "Limite de tentativas atingido" e a entrega velha aparecia como se fosse da nova.
+test('[UC-PROVA-008] seed de novo depois da agendada acontecer: a entrega velha sai e a Alice começa a agendada nova', async () => {
+    delete db.memory.evaluations[demo.TYPES_EXAM];
+    await seed();
+    const id = demo.IDS.scheduled;
+    const admin = createAdminSession(db.memory, 'admin@teste.local');
+    const control = action => request(app)
+        .post(`/api/admin/exam-applications/${id}/control`)
+        .set('x-admin-session', admin)
+        .send({ action, inProgressPolicy: 'discard' });
+    // A varredura abre na hora; para o relógio de verdade, a agenda sai e a prova segue aberta.
+    examSchedule.sweepSchedules(db.memory, { now: examSchedule.applicationAgenda(application(id)).abreEm + 1000 });
+    assert.equal(application(id).status, 'running');
+    delete application(id).agenda;
+    const attempt = await request(app)
+        .post(`/api/student/exam-applications/${id}/start-attempt`)
+        .set('x-session-token', createStudentSession(db.memory, ALICE))
+        .send({});
+    assert.equal(attempt.status, 200, JSON.stringify(attempt.body));
+    const submitted = await request(app)
+        .post('/api/student/submit')
+        .set('x-session-token', createStudentSession(db.memory, ALICE))
+        .send({
+            applicationId: id, attemptId: attempt.body.attemptId,
+            examConfigVersion: attempt.body.examConfigVersion, examKey: demo.SCHEDULED_EXAM,
+            answers: { 1: 'A' }, studentClass: CLASS, courseId: COURSE,
+        });
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+    assert.equal((await control('finish')).status, 200);
+    cls().releasedItems[`Gabarito_${demo.SCHEDULED_EXAM}`] = true;
+
+    await seed();
+    const renewed = application(id);
+    assert.equal(renewed.status, 'prepared');
+    assert.ok(examSchedule.applicationAgenda(renewed).abreEm > Date.now(), 'horário novo');
+    assert.equal(db.memory.submissions.filter(item => item.applicationId === id).length, 0, 'sem a entrega da agendada anterior');
+    assert.ok(!Object.values(db.memory.studentExamState || {}).some(state => state && state.applicationId === id), 'sem tentativa guardada');
+    assert.equal(cls().releasedItems[`Gabarito_${demo.SCHEDULED_EXAM}`], false, 'gabarito bloqueado de novo');
+
+    delete renewed.agenda;
+    assert.equal((await control('start')).status, 200);
+    const again = await request(app)
+        .post(`/api/student/exam-applications/${id}/start-attempt`)
+        .set('x-session-token', createStudentSession(db.memory, ALICE))
+        .send({});
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.attemptNumber, 1);
+    assert.equal((await control('finish')).status, 200);
+});
+
+// J4 (leve da A24): os botões de acesso rápido do login chamam o seed a cada clique, com
+// { completar: true }. O clique não desfaz a segunda chamada em andamento, a tentativa da
+// Alice, a correção e a publicação do professor nem o gabarito corrigido na regular.
+test('[UC-PROVA-005] seed com completar (acesso rápido): a segunda chamada em andamento, a tentativa da Alice e as correções ficam', async () => {
+    delete db.memory.evaluations[demo.TYPES_EXAM];
+    await seed();
+    const admin = createAdminSession(db.memory, 'admin@teste.local');
+    const corrected = await request(app)
+        .post(`/api/admin/exam-applications/${demo.IDS.regular}/answer-key-correction`)
+        .set('x-admin-session', admin)
+        .send({ questionNumber: 1, correctAnswer: 'B', motivo: 'Demonstração do Corrigir gabarito' });
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+    const graded = demoSubmissions()[0];
+    graded.correcao.situacao = 'concluida';
+    graded.gradePublished = true;
+    const started = await request(app)
+        .post(`/api/admin/exam-applications/${demo.IDS.secondCall}/control`)
+        .set('x-admin-session', admin)
+        .send({ action: 'start' });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const attempt = await request(app)
+        .post(`/api/student/exam-applications/${demo.IDS.secondCall}/start-attempt`)
+        .set('x-session-token', createStudentSession(db.memory, ALICE))
+        .send({});
+    assert.equal(attempt.status, 200, JSON.stringify(attempt.body));
+    const activeKey = cls().activeExamKey;
+    const scheduledBefore = JSON.stringify(application(demo.IDS.scheduled));
+    const submissionsBefore = db.memory.submissions.length;
+
+    const quick = await request(app).post('/api/test/seed').send({ completar: true });
+    assert.equal(quick.status, 200, JSON.stringify(quick.body));
+    assert.equal(quick.body.professor.email, 'professor@teste.local', 'as contas de teste seguem na resposta');
+    assert.equal(application(demo.IDS.secondCall).status, 'running', 'segunda chamada continua em andamento');
+    assert.ok(Object.values(db.memory.studentExamState || {}).some(state => state && state.applicationId === demo.IDS.secondCall
+        && state.attemptId === attempt.body.attemptId), 'a tentativa da Alice continua');
+    assert.equal(cls().activeExamKey, activeKey, 'a prova ativa da turma não muda');
+    const regular = application(demo.IDS.regular);
+    assert.equal((regular.answerKeyCorrections || []).length, 1, 'o gabarito corrigido fica');
+    const kept = db.memory.submissions.find(item => item.id === graded.id);
+    assert.equal(kept.correcao.situacao, 'concluida', 'a correção do professor fica');
+    assert.equal(kept.gradePublished, true);
+    assert.equal(db.memory.submissions.length, submissionsBefore, 'nada duplica');
+    assert.equal(JSON.stringify(application(demo.IDS.scheduled)), scheduledBefore, 'a agendada fica');
+
+    // A Alice continua a mesma tentativa depois do clique.
+    const resumed = await request(app)
+        .post(`/api/student/exam-applications/${demo.IDS.secondCall}/start-attempt`)
+        .set('x-session-token', createStudentSession(db.memory, ALICE))
+        .send({});
+    assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+    assert.equal(resumed.body.attemptId, attempt.body.attemptId);
+
+    // O que falta volta: sem a segunda chamada (apagada), o seed com completar a monta de novo.
+    db.memory.examApplications = db.memory.examApplications.filter(item => item.id !== demo.IDS.secondCall);
+    assert.equal((await request(app).post('/api/test/seed').send({ completar: true })).status, 200);
+    assert.equal(application(demo.IDS.secondCall).status, 'prepared');
+
+    // O seed normal (sem completar) continua voltando tudo ao começo.
+    await seed();
+    assert.equal(application(demo.IDS.secondCall).status, 'prepared');
+    assert.deepEqual(application(demo.IDS.regular).answerKeyCorrections || [], []);
+});
+
+// J4 (pendência da B22): o seed montava os dias da chamada com o relógio do processo (UTC);
+// entre 21h e 24h de Brasília o "hoje" do processo já era amanhã e a chamada de hoje
+// aparecia lançada (e2e attendance-flow UC-PRESENCA-005). Agora os dias são os da escola.
+// Com um fuso de cada lado de UTC, em qualquer hora um dos dois tem data diferente da de UTC.
+test('[UC-PRESENCA-005] o seed monta a chamada dos dias úteis anteriores a hoje no fuso da escola, nunca a de hoje', async () => {
+    db.memory.config = db.memory.config || {};
+    const before = db.memory.config.settings;
+    try {
+        for (const timezone of ['Pacific/Kiritimati', 'Etc/GMT+12']) {
+            db.memory.config.settings = { ...(before || {}), timezone };
+            await seed();
+            const today = schoolTime.schoolDateOf(Date.now(), timezone);
+            const dates = [...new Set(db.memory.attendance
+                .filter(item => String(item.id || '').startsWith('seed_att_'))
+                .map(item => item.date))].sort();
+            assert.equal(dates.length, 16, timezone);
+            assert.ok(dates.every(date => date < today), `${timezone}: só dias antes de hoje (${today}), veio ${dates[dates.length - 1]}`);
+            assert.ok(dates.every(date => ![0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay())), `${timezone}: só dias úteis`);
+            // O último dia útil antes de hoje, na data da escola, está no seed.
+            let last = new Date(`${today}T12:00:00Z`);
+            do last = new Date(last.getTime() - 24 * 60 * 60 * 1000); while ([0, 6].includes(last.getUTCDay()));
+            assert.equal(dates[dates.length - 1], last.toISOString().slice(0, 10), timezone);
+        }
+    } finally {
+        db.memory.config.settings = before;
+        await seed();
+    }
+});

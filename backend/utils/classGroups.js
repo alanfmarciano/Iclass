@@ -915,7 +915,14 @@ function confirmDraw(memory, cls, params = {}, { actor, now = Date.now() } = {})
 
 // Dados de demonstração (routes/testmode.js): troca os grupos de id com o prefixo pelos
 // novos, sem tocar nos outros.
-function replaceGroupsWithPrefix(memory, prefix, rows) {
+function replaceGroupsWithPrefix(memory, prefix, rows, { onlyMissing = false } = {}) {
+    // onlyMissing (seed do acesso rápido, "só o que falta"): os grupos com o prefixo que já
+    // existem ficam como a tela deixou; só entram os que faltam pelo id.
+    if (onlyMissing) {
+        const present = new Set(groupList(memory).map(group => group.id));
+        memory.classGroups = groupList(memory).concat(list(rows).filter(isObject).filter(row => !present.has(row.id)));
+        return memory.classGroups;
+    }
     const keep = groupList(memory).filter(group => !String(group.id || '').startsWith(prefix));
     memory.classGroups = keep.concat(list(rows).filter(isObject));
     return memory.classGroups;

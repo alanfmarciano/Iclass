@@ -22,7 +22,10 @@
 // de novo da avaliação (sem gabarito corrigido, anulação ou troca de questão), as 8
 // entregas voltam pendentes, a segunda chamada volta preparada com a lista de quem faltou
 // e o gabarito volta bloqueado. A
-// agendada só é refeita quando sumiu, terminou ou passou do horário sem abrir. A avaliação
+// agendada só é refeita quando sumiu, terminou ou passou do horário sem abrir, e sai junto
+// o que a anterior deixou com o mesmo id (entregas, tentativas, mensagens e foco). Com
+// completar (os botões de acesso rápido do login), só entra o que falta: nada do que já está
+// montado é refeito, e a agendada que alguém já fez fica. A avaliação
 // dos seis tipos só é escrita quando não existe, quando ainda é a avaliação genérica do
 // seed ou quando é a do seed sem alteração pela tela (o PUT da tela soma revision): a
 // prova que o professor editou fica como ele deixou, e as aplicações e entregas de
@@ -350,29 +353,44 @@ function regularSubmissions({ application, evaluation, students, now }) {
     });
 }
 
-// Seed de novo na prova dos seis tipos (ainda a do seed): tira tudo o que ficou ligado à
-// regular e à segunda chamada do seed (ids só do seed, nunca de dado real): as entregas
-// do seed e as de quem fez a segunda chamada, o estado da tentativa (studentExamState;
-// sem isso o aluno voltava com "Limite de tentativas atingido"), as mensagens do Monitor
-// e o registro de foco delas; e o gabarito da prova volta bloqueado (turma, aluno, grupo
-// e liberação agendada). As teclas guardadas (tabela própria, que só cresce) ficam: não
-// contam tentativa nem aparecem ao aluno.
-function resetTypesExamRun(memory, cls) {
-    const seedApplications = new Set([IDS.regular, IDS.secondCall]);
-    const fromSeedRun = item => !!item && seedApplications.has(item.applicationId);
-    memory.submissions = (memory.submissions || []).filter(item => !fromSeedRun(item)
-        && !String((item && item.id) || '').startsWith(`${IDS.submissionPrefix}ircom2_`));
+// Tira o que uma execução anterior deixou ligado a aplicações do seed (ids fixos, nunca de
+// dado real): as entregas, o estado da tentativa (studentExamState; sem isso o aluno voltava
+// com "Limite de tentativas atingido", porque as tentativas contam por applicationId), as
+// mensagens do Monitor e o registro de foco delas. As teclas guardadas (tabela própria, que
+// só cresce) ficam: não contam tentativa nem aparecem ao aluno.
+function clearSeedRun(memory, applicationIds) {
+    const fromSeedRun = item => !!item && applicationIds.has(item.applicationId);
+    memory.submissions = (memory.submissions || []).filter(item => !fromSeedRun(item));
     const states = memory.studentExamState && typeof memory.studentExamState === 'object' ? memory.studentExamState : {};
     Object.keys(states).forEach(key => { if (fromSeedRun(states[key])) delete states[key]; });
     if (Array.isArray(memory.broadcastMessages)) memory.broadcastMessages = memory.broadcastMessages.filter(item => !fromSeedRun(item));
     if (Array.isArray(memory.proctoringLogs)) memory.proctoringLogs = memory.proctoringLogs.filter(item => !fromSeedRun(item));
+}
 
-    const answerKey = `Gabarito_${TYPES_EXAM}`;
+// Alguém já fez (ou começou) a aplicação do seed? Entrega ou tentativa guardada com o id dela.
+function hasSeedRun(memory, applicationId) {
+    if ((memory.submissions || []).some(item => item && item.applicationId === applicationId)) return true;
+    const states = memory.studentExamState && typeof memory.studentExamState === 'object' ? memory.studentExamState : {};
+    return Object.values(states).some(item => item && item.applicationId === applicationId);
+}
+
+// O gabarito da prova volta bloqueado (turma, aluno, grupo e liberação agendada).
+function lockAnswerKey(cls, examKey) {
+    const answerKey = `Gabarito_${examKey}`;
     cls.releasedItems[answerKey] = false;
     Object.values(cls.studentReleasedItems && typeof cls.studentReleasedItems === 'object' ? cls.studentReleasedItems : {})
         .forEach(items => { if (items && typeof items === 'object' && items[answerKey] === true) items[answerKey] = false; });
     clearGroupReleasesOf(cls, answerKey);
     if (cls.releaseSchedule && typeof cls.releaseSchedule === 'object') delete cls.releaseSchedule[answerKey];
+}
+
+// Seed de novo na prova dos seis tipos (ainda a do seed): tira tudo o que ficou ligado à
+// regular e à segunda chamada do seed (clearSeedRun), mais as entregas do seed (id próprio),
+// e o gabarito da prova volta bloqueado.
+function resetTypesExamRun(memory, cls) {
+    clearSeedRun(memory, new Set([IDS.regular, IDS.secondCall]));
+    memory.submissions = memory.submissions.filter(item => !String((item && item.id) || '').startsWith(`${IDS.submissionPrefix}ircom2_`));
+    lockAnswerKey(cls, TYPES_EXAM);
 }
 
 // Próximo dia útil (segunda a sexta) depois de hoje, no relógio da escola: 'AAAA-MM-DD'.
@@ -399,7 +417,11 @@ function scheduledNeedsRefresh(application, now) {
 // memory: db.memory; cls: a turma 1DES; students: [{ name, email }] na ordem do seed
 // (a Alice é a primeira); actor: o e-mail do professor de teste. Devolve o resumo para a
 // resposta do seed.
-function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone } = {}) {
+// completar: só o que falta (os botões de acesso rápido do login chamam o seed a cada
+// clique): a prova dos seis tipos, a regular, a segunda chamada e a agendada que já existem
+// ficam como estão, com a tentativa da Alice, as correções do professor, o gabarito
+// corrigido ou liberado. Só a agendada vencida que ninguém fez ganha horário novo.
+function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone, completar = false } = {}) {
     if (!memory || !cls || !Array.isArray(students) || students.length < 9) return null;
     memory.evaluations = memory.evaluations || {};
     memory.submissions = memory.submissions || [];
@@ -409,13 +431,17 @@ function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone
 
     ensureDemoImage();
     const current = memory.evaluations[TYPES_EXAM];
-    if (!current || isGenericSeedEvaluation(current) || isUntouchedDemo(current)) {
+    if (!current || isGenericSeedEvaluation(current) || (!completar && isUntouchedDemo(current))) {
         memory.evaluations[TYPES_EXAM] = typesEvaluation(now);
     }
     const typesExam = memory.evaluations[TYPES_EXAM];
 
     // A prova editada pela tela não ganha aplicações nem entregas de demonstração refeitas.
-    if (isUntouchedDemo(typesExam)) {
+    // Com completar, a demonstração que já está montada fica como está.
+    const typesReady = !!findApplication(memory, IDS.regular) && !!findApplication(memory, IDS.secondCall)
+        && Array.isArray(cls.examHistory && cls.examHistory[TYPES_EXAM])
+        && cls.examHistory[TYPES_EXAM].some(entry => entry && entry.id === IDS.typesHistory);
+    if (isUntouchedDemo(typesExam) && !(completar && typesReady)) {
         // A configuração salva e a regular são sempre refeitas da avaliação do seed: o
         // gabarito corrigido, a questão anulada ou trocada e os avisos de questão da
         // demonstração anterior não ficam (nem na segunda chamada, que nasce da configuração).
@@ -455,11 +481,23 @@ function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone
         }
     }
 
+    if (completar && typesReady && isUntouchedDemo(typesExam)) {
+        summary.secondCall = [...(findApplication(memory, IDS.secondCall).participants || [])];
+        summary.regularSubmissions = (memory.submissions || []).filter(item => item && item.applicationId === IDS.regular).length;
+    }
+
     // Prova agendada (D25): a FECOP_4 abre no próximo dia útil às 08:00 e fecha às 09:30.
     const scheduledExam = memory.evaluations[SCHEDULED_EXAM];
     if (scheduledExam && Array.isArray(scheduledExam.questions) && scheduledExam.questions.length) {
         let scheduled = findApplication(memory, IDS.scheduled);
-        if (scheduledNeedsRefresh(scheduled, now)) {
+        // Com completar, a agendada que alguém já fez (entrega ou tentativa) fica como está.
+        const keepRun = completar && !!scheduled && hasSeedRun(memory, IDS.scheduled);
+        if (scheduledNeedsRefresh(scheduled, now) && !keepRun) {
+            // A agendada é refeita com o mesmo id: o que a anterior deixou (entregas,
+            // tentativas, mensagens e foco) sai antes, senão quem a fez ficava com "Limite de
+            // tentativas atingido" e a entrega velha aparecia na nova; o gabarito volta bloqueado.
+            clearSeedRun(memory, new Set([IDS.scheduled]));
+            lockAnswerKey(cls, SCHEDULED_EXAM);
             const entry = ensureHistoryEntry(cls, SCHEDULED_EXAM, IDS.scheduledHistory, scheduledExam, now, { label: 'Demonstração: agendada', durationMinutes: 45, replace: true });
             const date = nextWeekday(now, timezone);
             const abreEm = schoolTime.deadlineFromLocal(date, '08:00', timezone);
