@@ -162,14 +162,78 @@ const MOJIBAKE_PIECE = new RegExp(MOJIBAKE_PIECE_SOURCE, 'g')
 const HAS_MOJIBAKE = new RegExp(MOJIBAKE_PIECE_SOURCE)
 
 // Texto com acentos certos e só alguns trechos trocados: mais letras acentuadas certas (fora
-// dos trechos trocados) que trechos trocados. É o texto que explica a troca e mostra o exemplo
-// trocado de propósito; o texto relido errado não tem acento certo (ou quase nenhum, de uma
-// entidade do HTML). Nesse caso nada é trocado e quem chama avisa para conferir.
+// dos trechos trocados) que trechos trocados. Pode ser o texto que explica a troca e mostra o
+// exemplo trocado de propósito, ou um parágrafo colado de um arquivo com a codificação
+// trocada numa apostila que no resto está certa: quem decide é cada trecho (isSwappedPassage).
 export function isMixedMojibake(text) {
   const pieces = (String(text).match(MOJIBAKE_PIECE) || []).length
   if (!pieces) return false
   const genuine = (String(text).replace(MOJIBAKE_PIECE, ' ').match(/[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]/g) || []).length
   return genuine > pieces
+}
+
+export const hasMojibake = (text) => HAS_MOJIBAKE.test(String(text))
+
+// Trecho trocado sozinho entre aspas ('o "é" aparece como "<trocado>"'): o exemplo de quem
+// explica a troca, nunca corrigido num texto que no resto está certo.
+const QUOTED_PIECE_SOURCE = `["'\u201c\u2018\u00ab](?:${MOJIBAKE_PIECE_SOURCE})+["'\u201d\u2019\u00bb]`
+const PASSAGE_PIECE = new RegExp(`(${QUOTED_PIECE_SOURCE})|${MOJIBAKE_PIECE_SOURCE}`, 'g')
+// Trecho que fala da própria troca de acentos (fica como está).
+const ENCODING_TALK = /utf-?8|latin-?1|iso-?8859|windows-?1252|codifica|encoding|mojibake|acentos? trocad/
+const INLINE_CODE = /`[^`\n]*`/g
+
+// Um trecho (parágrafo, título, célula, item de lista) colado de um arquivo com os acentos
+// trocados: tem trecho trocado fora do código e fora das aspas, não fala de codificação e não
+// tem mais acentos certos que trechos trocados.
+export function isSwappedPassage(text) {
+  const plain = String(text).replace(INLINE_CODE, ' ').replace(new RegExp(QUOTED_PIECE_SOURCE, 'g'), ' ')
+  if (!HAS_MOJIBAKE.test(plain)) return false
+  if (ENCODING_TALK.test(normalizeSearch(plain))) return false
+  return !isMixedMojibake(plain)
+}
+
+// Os trechos trocados de um trecho voltam certos, fora do código (`...`) e do exemplo entre
+// aspas; até três voltas (o texto que passou duas vezes pela troca).
+export function repairPassage(text) {
+  let current = String(text)
+  for (let round = 0; round < 3; round += 1) {
+    const next = current.split(/(`[^`\n]*`)/).map((part, index) => (index % 2
+      ? part
+      : part.replace(PASSAGE_PIECE, (piece, quoted) => (quoted ? piece : (repairWhole(piece) ?? piece))))).join('')
+    if (next === current) break
+    current = next
+  }
+  return current
+}
+
+// Texto (Markdown) com acentos certos e alguns trechos trocados: cada parágrafo (e cada
+// título) é decidido sozinho; o bloco de código (``` ou ~~~) fica como está.
+function repairMixedText(text) {
+  const lines = String(text).split('\n')
+  const out = []
+  let passage = []
+  let fence = ''
+  const flush = () => {
+    if (!passage.length) return
+    const joined = passage.join('\n')
+    out.push(isSwappedPassage(joined) ? repairPassage(joined) : joined)
+    passage = []
+  }
+  for (const line of lines) {
+    const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line)
+    if (fence || fenceMatch) {
+      flush()
+      out.push(line)
+      if (fence && fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) fence = ''
+      else if (!fence) fence = fenceMatch[1]
+      continue
+    }
+    if (!line.trim()) { flush(); out.push(line); continue }
+    if (/^\s{0,3}#/.test(line)) { flush(); passage.push(line); flush(); continue }
+    passage.push(line)
+  }
+  flush()
+  return out.join('\n')
 }
 
 // O trecho de volta aos bytes e relido como UTF-8; null quando não dá.
@@ -197,7 +261,9 @@ function repairPieces(text) {
 // Devolve { text, encoding: 'utf-8'|'utf-16le'|'utf-16be'|'windows-1252', repaired, suspect?, mixed? }.
 // Com { repair: false }, o texto volta como está (o conversor de HTML desfaz a troca trecho a
 // trecho, fora dos exemplos de código). Texto com mais acentos certos que trechos trocados
-// (isMixedMojibake: o texto que explica a troca) também volta como está, com mixed: true;
+// (isMixedMojibake) é corrigido parágrafo a parágrafo: só o parágrafo colado de um arquivo
+// trocado (isSwappedPassage) volta certo; o que explica a troca, o exemplo entre aspas e o
+// código ficam como estão, com mixed: true quando sobrou algum trecho assim.
 // { checkMixed: false } desliga essa conta (o conversor a faz na página inteira).
 export function decodeText(data, { repair = true, checkMixed = true } = {}) {
   const bytes = bytesOf(data)
@@ -211,8 +277,11 @@ export function decodeText(data, { repair = true, checkMixed = true } = {}) {
     return { text: new TextDecoder('windows-1252').decode(body), encoding: 'windows-1252', repaired: false }
   }
   if (!repair || !HAS_MOJIBAKE.test(text)) return { text, encoding: 'utf-8', repaired: false }
-  // Texto certo que explica a troca (com o exemplo trocado de propósito) fica como está.
-  if (checkMixed && isMixedMojibake(text)) return { text, encoding: 'utf-8', repaired: false, mixed: true }
+  // Texto no resto certo: só os parágrafos colados de um arquivo trocado são corrigidos.
+  if (checkMixed && isMixedMojibake(text)) {
+    const fixed = repairMixedText(text)
+    return { text: fixed, encoding: 'utf-8', repaired: fixed !== text, ...(HAS_MOJIBAKE.test(fixed) ? { mixed: true } : {}) }
+  }
   // Até três voltas: o texto que passou duas vezes pela troca volta nas duas.
   let current = text
   for (let round = 0; round < 3 && HAS_MOJIBAKE.test(current); round += 1) {

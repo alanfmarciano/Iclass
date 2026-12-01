@@ -10,7 +10,7 @@ import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { convertHtml, convertMaterialHtml } from './materialConverter'
-import { planUnitPackage, reportToText, sourceFromMap } from './ucPackagePlan'
+import { decodeText, planUnitPackage, reportToText, sourceFromMap } from './ucPackagePlan'
 import { sha256HexSync } from './sha256'
 import { markdownToHtml, roundTripSafe } from '../../../lib/contentMarkdown'
 import { unitHref } from '../../student/unitLinks'
@@ -493,10 +493,94 @@ describe('[UC-PACOTE-005] conversor: interface da página, módulo vazio e acent
     // Pelo plano, numa apostila .md: o mesmo texto fica como está, com um aviso só.
     const md = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': `# Codificação\n\nO "é" aparece como "${broken('é')}" quando o arquivo é relido.\n` })
     expect(dec(md.files.find((file) => file.caminho.startsWith('conteudo/')).data)).toContain(`"${broken('é')}"`)
-    expect(md.report.avisos.filter((item) => item.codigo.startsWith('codificacao'))).toEqual([expect.objectContaining({ codigo: 'codificacao_mista', caminho: 'SA1/a.md', nivel: 'info' })])
+    expect(md.report.avisos.filter((item) => item.codigo.startsWith('codificacao'))).toEqual([expect.objectContaining({ codigo: 'codificacao_mista', caminho: 'SA1/a.md', nivel: 'aviso' })])
     // E pela página HTML no plano: o aviso do conversor, sem repetir o da leitura do arquivo.
     const pagina = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/cod.html': `<title>Codificação</title>${html}` })
     expect(pagina.report.avisos.filter((item) => item.codigo.startsWith('codificacao'))).toEqual([expect.objectContaining({ codigo: 'codificacao_mista', caminho: 'SA1/cod.html' })])
+  })
+})
+
+// Ajuste 3 da revisão do AG9b: o parágrafo colado de um arquivo com os acentos trocados numa
+// apostila que no resto está certa volta certo (trecho a trecho, sem estragar o texto que
+// explica a troca nem o código); a troca é desfeita antes de procurar o menu e o rótulo das
+// caixas; botão de resposta com cor do Bootstrap ou 'Executar' ao lado do código conta como
+// do exercício; âncora vazia e script de fórmulas ou tema não recusam a página curta; o SVG
+// extraído perde a animação que troca o endereço e o estilo que carrega arquivo de fora.
+describe('[UC-PACOTE-005] conversor: acentos trocados só num trecho, ordem dos passos e interface (ajuste 3)', () => {
+  const ABERTURA = '<h1>Apresentação</h1><p>Nesta situação de aprendizagem você vai montar uma rede pequena com dois computadores e um switch, e testar a comunicação entre eles.</p>'
+  const plan = (map) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, enc(value)]))), { now: 0 })
+  // Texto certo com bem mais acentos que o trecho colado (o caso em que a página não é toda trocada).
+  const CERTO = `Esta apostila é sobre funções, laços, condições e decisões na programação de computadores. ${LOREM}`
+  const COLADO = 'Não é só uma questão de ação: a função também decide o próximo passo.'
+  const EXPLICA = `Quando o arquivo é relido errado, o "é" aparece como "${broken('é')}".`
+
+  it('decodeText: numa apostila certa, o parágrafo colado de um arquivo trocado volta certo; a explicação e o código ficam', () => {
+    const md = `# Introdução\n\n${CERTO}\n\n${broken(COLADO)}\n\n## ${broken('Seção trocada')}\n\n${EXPLICA}\n\nUse \`${broken('ação')}\` no exemplo.\n\n\`\`\`\n${broken('print("ação")')}\n\`\`\`\n`
+    const result = decodeText(enc(md))
+    expect(result).toMatchObject({ repaired: true, mixed: true })
+    expect(result.text).toContain(`\n\n${COLADO}\n\n## Seção trocada\n\n${EXPLICA}\n\n`)
+    expect(result.text).toContain(`Use \`${broken('ação')}\` no exemplo.`)
+    expect(result.text).toContain(`\`\`\`\n${broken('print("ação")')}\n\`\`\``)
+    // O parágrafo que fala da codificação fica como está, mesmo sem acento certo.
+    const fala = decodeText(enc(`${CERTO}\n\n${broken('Exemplo em UTF-8 lido como Latin-1: ação')}\n`))
+    expect(fala).toMatchObject({ repaired: false, mixed: true })
+    // Só o exemplo entre aspas, sem parágrafo colado: nada muda.
+    expect(decodeText(enc(`${CERTO}\n\n${EXPLICA}\n`))).toMatchObject({ repaired: false, mixed: true })
+  })
+
+  it('pelo plano (.md) e pelo conversor (HTML): o trecho colado é corrigido, com o aviso de acentos entre os avisos', async () => {
+    const md = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': `# Introdução\n\n${CERTO}\n\n${broken(COLADO)}\n` })
+    expect(dec(md.files.find((file) => file.caminho.startsWith('conteudo/')).data)).toContain(COLADO)
+    expect(md.report.avisos.filter((item) => item.codigo.startsWith('codificacao'))).toEqual([expect.objectContaining({ codigo: 'codificacao_trocada', caminho: 'SA1/a.md', nivel: 'aviso' })])
+    // Na seção "Avisos" do relatório, não em "Para saber".
+    expect(reportToText(md.report)).toMatch(/\nAvisos\n(?:(?!\nPara saber\n)[\s\S])*SA1\/a\.md" tinha os acentos trocados/)
+    const html = convert(`<h1>Introdução</h1><p>${CERTO}</p><p>${broken(COLADO)} <strong>${broken('Atenção')}</strong></p><p>${EXPLICA}</p><pre><code>${broken('print("ação")')}</code></pre>`)
+    expect(html.markdown).toContain(`${COLADO} **Atenção**`)
+    expect(html.markdown).toContain(EXPLICA)
+    expect(html.markdown).toContain(broken('print("ação")'))
+    expect(html.avisos.filter((item) => item.codigo.startsWith('codificacao'))).toEqual([
+      expect.objectContaining({ codigo: 'codificacao_trocada', nivel: 'aviso' }),
+      expect.objectContaining({ codigo: 'codificacao_mista', nivel: 'aviso' }),
+    ])
+  })
+
+  it('na página toda trocada, o menu (« Índice | Próxima ») sai e o rótulo da caixa não se repete', () => {
+    const page = broken(`<h1>Laços de repetição</h1><p><a href="../index.html">« Índice</a> | <a href="sa2.html">Próxima »</a></p><div class="alert alert-warning"><strong>Atenção:</strong> não esqueça de salvar.</div><p>Texto da explicação.</p>`)
+    const result = convert(page)
+    expect(result.markdown).toBe('# Laços de repetição\n\n> [!WARNING]\n> Não esqueça de salvar.\n\nTexto da explicação.\n')
+    expect(codes(result)).toEqual(expect.arrayContaining(['conversao_navegacao', 'codificacao_trocada']))
+    expect(result.relatorio.titulo).toBe('Laços de repetição')
+  })
+
+  it('botão de resposta com cor do Bootstrap ou "Executar" ao lado do código é do exercício (a original fica guardada)', () => {
+    ;['<button class="btn btn-dark">Responder</button>', '<button class="btn btn-light">Ver</button>'].forEach((button) => {
+      const result = convert(`<h1>Laços</h1><p>${LOREM}</p><p>${button}</p>`)
+      expect(result.guardarOriginal).toBe(true)
+      expect(codes(result)).toContain('conversao_interativo')
+    })
+    const executar = convert(`<h1>Laços</h1><p>${LOREM}</p><div><pre><code>print(1)</code></pre><button>Executar</button></div>`)
+    expect(executar.guardarOriginal).toBe(true)
+    // O ícone de copiar sem texto ao lado do código continua sendo da interface.
+    expect(convert(`<h1>Laços</h1><p>${LOREM}</p><div><button aria-hidden="true"></button><pre><code>print(1)</code></pre></div>`).guardarOriginal).toBe(false)
+  })
+
+  it('âncora vazia de um link da página e script de fórmulas ou de tema não recusam a página curta', () => {
+    const ancora = convert(`<html><head><script src="js/app.js"></script></head><body>${ABERTURA}<p><a href="#exemplo-1">Ver exemplo</a></p><div id="exemplo-1"></div><h2>Exemplo</h2><p>Ligue os cabos.</p></body></html>`)
+    expect(ancora.markdown).toContain('# Apresentação')
+    ;['<script src="https://cdn.invalid/mathjax/tex-chtml.js"></script>', '<script src="tema.js"></script>', '<script>document.documentElement.dataset.theme = localStorage.tema</script>'].forEach((script) => {
+      const result = convert(`<html><head>${script}</head><body>${ABERTURA}<div id="exemplo-2"></div></body></html>`)
+      expect(result.markdown).toContain('# Apresentação')
+    })
+    // O script que escreve na página continua recusando o lugar vazio que ele preenchia.
+    expect(() => convert(`<html><head><script>document.getElementById('q').innerHTML = tema</script></head><body>${ABERTURA}<div id="q"></div></body></html>`)).toThrow(/quase toda interativa/)
+  })
+
+  it('o SVG extraído perde a animação que troca o endereço e o estilo que carrega arquivo de fora', () => {
+    const result = convert(`<h1>Desenho</h1><p>${LOREM}</p><svg viewBox="0 0 10 10" aria-label="Seta"><style>@import url(http://mal.invalid/a.css); rect { fill: url(http://mal.invalid/f.svg#g); stroke: url(#ok) }</style><a href="#x"><set attributeName="href" to="javascript:alert(1)"/><animate attributeName="xlink:href" values="java&#9;script:alert(2)"/><rect width="10" height="10"><animate attributeName="width" values="5;10" dur="1s"/></rect></a></svg>`)
+    const svg = dec(result.arquivos.find((file) => file.caminho.endsWith('.svg')).data)
+    expect(svg).not.toMatch(/javascript|script:|<set|mal\.invalid|@import/i)
+    expect(svg).toContain('attributeName="width"')
+    expect(svg).toContain('url(#ok)')
   })
 })
 

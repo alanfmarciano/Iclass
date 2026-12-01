@@ -420,6 +420,7 @@ describe('[UC-PACOTE-005] pasta com nome de papel, apostila única e relatório 
     expect(aviso(result, 'pasta_papel_sem_modulo')).toMatchObject({ nivel: 'aviso', caminho: 'Materiais', mensagem: expect.stringContaining('dentro da pasta "Materiais" que não viraram módulo, por não terem apostila nem arquivo para baixar (PDF, planilha, documento): "SA2".') })
     // A imagem foi mesmo para a Biblioteca do curso (a frase não diz que não há nada para os alunos).
     expect(library(result)).toEqual([['', 'foto.png', false]])
+    expect(aviso(result, 'pasta_papel_sem_modulo').mensagem).toContain('O que há nelas foi para a Biblioteca do curso')
     expect(aviso(result, 'pasta_agrupadora').mensagem).toContain('que entraram como módulos: "SA1".')
     // Anexos por SA ao lado das SAs (nenhuma com apostila): anexo do curso, com aviso que cita a pasta.
     const anexos = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/apostila.md': '# A\n', 'U/Anexos/SA1/lista.pdf': PDF })
@@ -455,7 +456,12 @@ describe('[UC-PACOTE-005] pasta com nome de papel, apostila única e relatório 
     const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Encontro 1/aula.pdf': PDF, 'U/imagens/SA1/foto.png': PNG })
     expect(modules(result)).toEqual([['Z_M1', 'Encontro 1', []]])
     const mensagem = aviso(result, 'pasta_fora_do_padrao').mensagem
-    expect(mensagem).toContain('só com os arquivos dela (não tem apostila)')
+    // Um aviso só diz que a pasta não tem apostila (o do módulo, que também diz o que entrou).
+    expect(mensagem).toContain('entrou como módulo, com o nome da pasta.')
+    expect(result.report.avisos.filter((item) => item.mensagem.includes('não tem apostila'))).toEqual([expect.objectContaining({ codigo: 'modulo_sem_apostila', mensagem: expect.stringContaining('o módulo entrou só com os arquivos para baixar (1 na Biblioteca dele)') })])
+    // A imagem da pasta de imagens ficou de fora, e o aviso da pasta diz isso.
+    expect(aviso(result, 'pasta_papel_sem_modulo').mensagem).toContain('As imagens delas que nenhuma apostila cita ficaram de fora')
+    expect(codes(result)).toContain('imagem_nao_citada')
     expect(mensagem).not.toContain('a unidade não tem outro módulo')
     // Duas pastas assim: as duas entram, e nenhuma diz que é a única.
     const both = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Encontro 1/aula.pdf': PDF, 'U/Encontro 2/aula.pdf': PDF })

@@ -188,10 +188,11 @@ export async function planUnitPackage(source, options = {}) {
       warn(report, 'codificacao', `O arquivo "${shortPath(file.caminho)}" não estava em UTF-8; foi lido como Windows-1252 (confira os acentos).`, { caminho: file.caminho })
     } else if (decoded.suspect) {
       warn(report, 'codificacao_duvidosa', `O arquivo "${shortPath(file.caminho)}" parece ter acentos trocados (texto UTF-8 relido como Latin-1)${decoded.repaired ? ' e só parte deles pôde ser corrigida' : ' que não puderam ser corrigidos'}; confira os acentos e, se puder, salve o arquivo de novo em UTF-8.`, { caminho: file.caminho })
-    } else if (decoded.mixed) {
-      warn(report, 'codificacao_mista', `O arquivo "${shortPath(file.caminho)}" tem trechos que parecem acentos trocados (texto UTF-8 relido como Latin-1), mas o resto dos acentos está certo; o texto ficou como estava (pode ser um exemplo de propósito). Confira esses trechos no leitor.`, { caminho: file.caminho, nivel: 'info' })
-    } else if (decoded.repaired) {
-      warn(report, 'codificacao_trocada', `O arquivo "${shortPath(file.caminho)}" tinha os acentos trocados (texto UTF-8 relido como Latin-1); os acentos foram corrigidos.`, { caminho: file.caminho })
+    } else {
+      // Texto no resto certo: o parágrafo colado de um arquivo trocado é corrigido, e o que
+      // explica a troca (o exemplo entre aspas ou no código) fica, com o aviso de conferir.
+      if (decoded.repaired) warn(report, 'codificacao_trocada', `O arquivo "${shortPath(file.caminho)}" tinha ${decoded.mixed ? 'trechos com ' : ''}os acentos trocados (texto UTF-8 relido como Latin-1); ${decoded.mixed ? 'esses trechos foram corrigidos' : 'os acentos foram corrigidos'}.`, { caminho: file.caminho })
+      if (decoded.mixed) warn(report, 'codificacao_mista', `O arquivo "${shortPath(file.caminho)}" tem trechos que parecem acentos trocados (texto UTF-8 relido como Latin-1) num texto que no resto está certo, no código, entre aspas ou falando de codificação; ficaram como estavam (pode ser um exemplo de propósito). Confira esses trechos no leitor.`, { caminho: file.caminho })
     }
     return decoded.text
   }

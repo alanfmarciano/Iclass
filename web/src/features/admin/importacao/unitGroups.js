@@ -75,7 +75,7 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
           const left = subs.filter((sub) => !withApostila.includes(sub) && !((withApostila.length || weak) && inner.get(sub).some(isForStudents)))
           left.forEach((sub) => inner.delete(sub))
           if (left.length) {
-            notes.push(['pasta_papel_sem_modulo', `Pastas com nome de ${rotulos.modulo} dentro da pasta "${shortPath(folder)}" que não viraram módulo, por não terem apostila${withApostila.length || weak ? ' nem arquivo para baixar (PDF, planilha, documento)' : ''}: ${quoted(left)}. O que há nelas seguiu a regra da pasta "${shortPath(folder)}" (anexo do curso).`, { caminho: folder, nivel: withApostila.length ? 'aviso' : 'info' }])
+            notes.push(['pasta_papel_sem_modulo', `Pastas com nome de ${rotulos.modulo} dentro da pasta "${shortPath(folder)}" que não viraram módulo, por não terem apostila${withApostila.length || weak ? ' nem arquivo para baixar (PDF, planilha, documento)' : ''}: ${quoted(left)}. ${papel === 'imagens' ? `As imagens delas que nenhuma apostila cita ficaram de fora, como as outras da pasta "${shortPath(folder)}".` : `O que há nelas foi para a Biblioteca do curso, como os outros anexos da pasta "${shortPath(folder)}".`}`, { caminho: folder, nivel: withApostila.length ? 'aviso' : 'info' }])
           }
         }
       }
@@ -101,7 +101,7 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
       const hasApostila = rest.some((file) => isApostilaIn(file, folder))
       if (hasApostila || (weak && rest.some(isForStudents))) {
         moduleGroups.push({ folder, files: rest, numero: null, titulo: humanize(folder), padrao: false })
-        notes.push(['pasta_fora_do_padrao', `A pasta "${shortPath(folder)}" não segue o padrão de nome das pastas de ${rotulos.moduloPlural} (${pattern}); entrou como módulo, com o nome da pasta${hasApostila ? '' : ', só com os arquivos dela (não tem apostila)'}.`, { caminho: folder }])
+        notes.push(['pasta_fora_do_padrao', `A pasta "${shortPath(folder)}" não segue o padrão de nome das pastas de ${rotulos.moduloPlural} (${pattern}); entrou como módulo, com o nome da pasta.`, { caminho: folder }])
       } else {
         // O aviso sai depois de a Biblioteca ser montada, para dizer o que foi mesmo para lá.
         courseGroups.push({ folder: '', files: rest, pastaSemApostila: folder })

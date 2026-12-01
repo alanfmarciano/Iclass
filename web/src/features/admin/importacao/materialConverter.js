@@ -23,14 +23,16 @@
 // - link para um trecho da própria página (#id) vai para o id que o leitor dá ao título
 //   (sec-<slug>, headingSlug do contentMarkdown.js);
 // - texto UTF-8 que já foi lido como Latin-1 (os acentos trocados, também em entidades) volta
-//   certo (decodeText do materialText.js);
+//   certo antes de tudo (materialAccents.js): na página no resto certa, só o bloco colado de
+//   um arquivo trocado; o exemplo entre aspas e o código ficam;
 // - o menu e os botões de navegação da página (Índice, Anterior, Próxima) saem: o leitor
 //   tem a própria navegação.
 // O que entrou e o que ficou de fora vai em `relatorio` e nos avisos, que o plano junta ao
 // relatório da importação. Sem pacote npm e sem nenhum nome de escola.
 import { htmlToMarkdown } from '../../../lib/markdownSerializer.js'
 import { HEADING_ID_PREFIX, headingSlug } from '../../../lib/contentMarkdown.js'
-import { decodeText, htmlTitle, isMixedMojibake } from './materialText.js'
+import { decodeText, htmlTitle } from './materialText.js'
+import { fixPageAccents } from './materialAccents.js'
 import { calloutTypeOf, dropCalloutLabel, labelType } from './materialCallouts.js'
 import { sha256HexSync } from './sha256.js'
 import { signatureMatches } from './zipWriter.js'
@@ -76,8 +78,6 @@ const CALLOUT_MARK = 'ICLASSAVISOMARCA'
 // Link de navegação da página: "← Voltar ao índice", "Anterior", "Próxima »".
 const NAV_TEXT = /^[\s←→«»‹›<>|·•\-–—]*(?:voltar(?:\s+(?:ao|para\s+o)\s+(?:[íi]ndice|in[íi]cio|sum[áa]rio))?|[íi]ndice|sum[áa]rio|in[íi]cio|anterior|pr[óo]xim[ao]|seguinte|topo|voltar ao topo)[\s←→«»‹›<>|·•\-–—]*$/i
 const NAV_SEPARATORS = /^[\s←→«»‹›<>|·•\-–—]*$/
-// Letras que denunciam o UTF-8 relido como Latin-1 (a conta de verdade é a do decodeText).
-const MOJIBAKE_HINT = /[ÂÃâïð-ô]/
 // Página que é quase toda interativa (exercício montado por programa): com campos de resposta
 // ou lugares que o script preenchia e menos palavras que isto depois de tirar os botões,
 // campos e scripts, não vira unidade (o plano guarda a página como veio, escondida dos alunos).
@@ -126,10 +126,22 @@ const isPageAddress = (url) => urlKind(url) === 'relativo' || /^(?:https?:)?\/\/
 const INTERFACE_AREA = 'nav, header, footer, search, [role="navigation"], [role="toolbar"], [role="banner"], [role="contentinfo"], [role="menubar"], [role="menu"], [role="search"]'
 const INTERFACE_BUTTON = /(?:^|[^a-z])(?:copiar|copy|clipboard|tema|theme|escuro|claro|dark|light|contraste|contrast|imprimir|print|menu|hamburger|fechar|close|voltar|topo|top|anterior|proxim[ao]|next|prev|previous|fonte|font|zoom|aumentar|diminuir|fullscreen|tela cheia|compartilhar|share|sumario|indice|buscar|busca|search|pesquisar)(?:$|[^a-z])/
 const INTERFACE_PLACE = /(?:^|[^a-z])(?:menu|nav|navbar|navegacao|sidebar|toc|sumario|indice|busca|search|header|footer|cabecalho|rodape|topo|tema|theme)(?:$|[^a-z])/
+// As cores e tamanhos do Bootstrap ('btn btn-dark', 'btn-light') não dizem o que o botão faz.
+const STYLE_CLASS = /(?:^|\s)btn(?:-(?:outline-)?(?:primary|secondary|success|danger|warning|info|light|dark|link|sm|lg|block))?(?=\s|$)/g
 const isInterfaceButton = (el) => {
+  const label = fold([el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'), (el.getAttribute('class') || '').replace(STYLE_CLASS, ' '), el.getAttribute('id'), el.getAttribute('value')].filter(Boolean).join(' '))
+  if (INTERFACE_BUTTON.test(label)) return true
+  // Ao lado do código, só o botão sem texto (o ícone de copiar); 'Executar' é do exercício.
   const near = [el.previousElementSibling, el.nextElementSibling].some((sibling) => tagOf(sibling) === 'pre' || !!(sibling && sibling.querySelector && sibling.querySelector('pre')))
-  if (near || el.closest('pre') || (el.parentElement && el.parentElement.querySelector(':scope > pre'))) return true
-  return INTERFACE_BUTTON.test(fold([el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('class'), el.getAttribute('id'), el.getAttribute('value')].filter(Boolean).join(' ')))
+  return (near || !!el.closest('pre') || !!(el.parentElement && el.parentElement.querySelector(':scope > pre'))) && !/[a-z0-9]/.test(fold(el.textContent || el.getAttribute('value') || el.getAttribute('aria-label') || ''))
+}
+// Script que só mostra a página (fórmulas, cores do código, tema, contador de visitas): não
+// preenche nenhum lugar vazio da apostila.
+const DISPLAY_SCRIPT = /mathjax|katex|highlight|hljs|prism|(?:^|[^a-z])(?:tema|theme)(?:[^a-z]|$)|dark-?mode|modo-?escuro|analytics|gtag|googletagmanager|datalayer/i
+const WRITES_PAGE = /innerHTML|outerHTML|appendChild|append\(|insertAdjacent|createElement|textContent\s*=|document\.write/
+const fillsPlaces = (script) => {
+  const src = script.getAttribute('src')
+  return src ? !DISPLAY_SCRIPT.test(src) : (!DISPLAY_SCRIPT.test(script.textContent) || WRITES_PAGE.test(script.textContent))
 }
 
 function interactiveParts(doc, body) {
@@ -146,9 +158,11 @@ function interactiveParts(doc, body) {
     else campos += 1
   })
   let vazios = 0
-  if (doc.querySelector('script')) {
+  if (Array.from(doc.querySelectorAll('script')).some(fillsPlaces)) {
+    // O destino de um link da própria página ('<div id="exemplo-1"></div>') é uma âncora.
+    const targets = new Set(Array.from(body.querySelectorAll('a[href^="#"]')).map((a) => decodeURIComponentSafe(a.getAttribute('href').slice(1))))
     body.querySelectorAll('div[id], section[id], main[id], article[id], ul[id], ol[id], table[id], tbody[id], form[id], p[id]').forEach((el) => {
-      if (el.closest(INTERFACE_AREA) || (el.textContent || '').trim() || el.querySelector('img, svg, video, audio, iframe, object, embed, picture, math')) return
+      if (el.closest(INTERFACE_AREA) || targets.has(el.getAttribute('id')) || (el.textContent || '').trim() || el.querySelector('img, svg, video, audio, iframe, object, embed, picture, math')) return
       // O menu, o sumário e a busca que o script monta ('<div id="menu">') são interface.
       if (INTERFACE_PLACE.test(fold(`${el.getAttribute('id')} ${el.getAttribute('class') || ''}`))) return
       vazios += 1
@@ -251,12 +265,22 @@ function dataImage(src) {
   }
 }
 
-// SVG sem programa: sem script, foreignObject, eventos e endereço de fora.
+// SVG sem programa: sem script, foreignObject, eventos e endereço de fora; sem animação que
+// troca um endereço ('<set attributeName="href" to="javascript:...">') e sem estilo que
+// carrega arquivo de fora (@import, url(http...)).
 function cleanSvgText(svgText) {
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
   const root = doc.documentElement
   if (!root || tagOf(root) !== 'svg' || doc.getElementsByTagName('parsererror').length) return null
   root.querySelectorAll('script, foreignObject, foreignobject, iframe, object, embed').forEach((el) => el.remove())
+  root.querySelectorAll('set, animate, animateMotion, animatemotion, animateTransform, animatetransform, discard').forEach((el) => {
+    const target = (el.getAttribute('attributeName') || el.getAttribute('attributename') || '').toLowerCase()
+    const values = cleanUrl(`${el.getAttribute('to') || ''} ${el.getAttribute('values') || ''} ${el.getAttribute('from') || ''}`)
+    if (/href$/.test(target) || target.startsWith('on') || /script:/i.test(values)) el.remove()
+  })
+  root.querySelectorAll('style').forEach((style) => {
+    style.textContent = style.textContent.replace(/@import[^;]*;?/gi, '').replace(/url\(\s*(['"]?)(?!#|data:image\/)[^)]*\)/gi, 'none')
+  })
   for (const el of [root, ...root.querySelectorAll('*')]) {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase()
@@ -281,7 +305,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   const aviso = (codigo, mensagem, nivel = 'info') => avisos.push({ codigo, mensagem, nivel })
   let source = html
   if (typeof html !== 'string') {
-    const decoded = decodeText(html)
+    const decoded = decodeText(html, { repair: false })
     source = decoded.text
     if (decoded.encoding === 'windows-1252') aviso('codificacao', 'A página não estava em UTF-8; foi lida como Windows-1252 (confira os acentos).', 'aviso')
   }
@@ -292,8 +316,6 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   const externas = []
   const arquivos = []
   const byHash = new Map()
-  let mojibakeFixed = 0
-  let mojibakeSuspect = 0
   let badImages = 0
   let noAlt = 0
   let lostAnchors = 0
@@ -301,13 +323,6 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   let hiddenKept = 0
   let dataLinks = 0
   const anchorHeading = new Map() // id de uma caixa que saiu -> o primeiro título dela
-  const fixText = (value) => {
-    if (!MOJIBAKE_HINT.test(value)) return value
-    const decoded = decodeText(new TextEncoder().encode(value), { checkMixed: false })
-    if (decoded.suspect) mojibakeSuspect += 1
-    if (decoded.text !== value) mojibakeFixed += 1
-    return decoded.text
-  }
   const saveImage = (bytes, ext, hint) => {
     const hash = sha256HexSync(bytes).slice(0, 16)
     if (!byHash.has(hash)) {
@@ -319,7 +334,11 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     return byHash.get(hash)
   }
 
-  // 0. Partes interativas (antes de saírem): decidem se a página original fica guardada.
+  // 0. Acentos trocados de volta (materialAccents.js) antes de tudo: o menu ('« Índice'), o
+  // rótulo das caixas ('Atenção:') e os botões da interface só são reconhecidos com os
+  // acentos certos. Depois, as partes interativas (antes de saírem) decidem se a página
+  // original fica guardada.
+  const accents = fixPageAccents(doc, body)
   const parts = interactiveParts(doc, body)
 
   // 1. O que roda programa ou só traz o visual (contado no documento inteiro, com o <head>).
@@ -596,27 +615,10 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     unwrapContainer(wrapper)
   }
 
-  // 12. Texto: espaços como o navegador mostra (fora do código) e acentos trocados de volta.
-  // O código (exemplo de codificação, com o acento trocado de propósito) só é corrigido
-  // quando o resto da página também tinha acentos trocados (a página toda foi relida errado).
-  // Página com mais acentos certos que trechos trocados (o texto que explica a troca e mostra
-  // o exemplo, isMixedMojibake) fica como está, com um aviso para conferir.
+  // 12. Texto: espaços como o navegador mostra (fora do código; os acentos já voltaram no 0).
   const textWalker = doc.createTreeWalker(body, 4)
-  const codeNodes = []
-  const textNodes = []
   for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) {
-    const inPre = !!(node.parentElement && node.parentElement.closest('pre'))
-    if (!inPre) node.data = node.data.replace(/[ \t\r\n\f]+/g, ' ')
-    if (node.parentElement && node.parentElement.closest('pre, code, kbd, samp')) codeNodes.push(node)
-    else textNodes.push(node)
-  }
-  const labelled = Array.from(body.querySelectorAll('[title], img[alt]'))
-  const pageText = [...textNodes.map((node) => node.data), ...labelled.map((el) => `${el.getAttribute('title') || ''} ${el.getAttribute('alt') || ''}`)].join(' ')
-  const mixedText = isMixedMojibake(pageText)
-  if (!mixedText) {
-    textNodes.forEach((node) => { node.data = fixText(node.data) })
-    labelled.forEach((el) => ['title', 'alt'].forEach((name) => { if (el.hasAttribute(name)) el.setAttribute(name, fixText(el.getAttribute(name))) }))
-    if (mojibakeFixed) codeNodes.forEach((node) => { node.data = fixText(node.data) })
+    if (!(node.parentElement && node.parentElement.closest('pre'))) node.data = node.data.replace(/[ \t\r\n\f]+/g, ' ')
   }
 
   // 13. Link para um trecho da página (#id): o id que o leitor dá ao título (sec-<slug>,
@@ -711,9 +713,9 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   if (hiddenKept) aviso('conversao_escondido', `Trechos que a página escondia (mostrados por um botão) que ficaram em "Mostrar conteúdo": ${hiddenKept}.`)
   if (lostAnchors) aviso('conversao_link_interno', `Links para um trecho da página que não é um título: ${lostAnchors}; viraram só texto.`)
   if (stats.tabelasHtml) aviso('conversao_tabela_html', `Tabelas que ficaram em HTML (célula mesclada ou lista dentro da célula): ${stats.tabelasHtml}. O aluno vê igual; no Editor, essa apostila abre em Markdown.`)
-  if (mojibakeFixed && !mojibakeSuspect) aviso('codificacao_trocada', 'A página tinha acentos trocados (texto UTF-8 relido como Latin-1); os acentos foram corrigidos.', 'aviso')
-  if (mixedText) aviso('codificacao_mista', 'A página tem trechos que parecem acentos trocados (texto UTF-8 relido como Latin-1), mas o resto dos acentos está certo; o texto ficou como estava (pode ser um exemplo de propósito). Confira esses trechos no leitor.', 'info')
-  if (mojibakeSuspect) aviso('codificacao_duvidosa', 'A página parece ter acentos trocados (texto UTF-8 relido como Latin-1) que não puderam ser corrigidos; confira os acentos.', 'aviso')
+  if (accents.fixed && !accents.suspect) aviso('codificacao_trocada', `A página tinha ${accents.mixed ? 'trechos com ' : ''}acentos trocados (texto UTF-8 relido como Latin-1); ${accents.mixed ? 'esses trechos foram corrigidos' : 'os acentos foram corrigidos'}.`, 'aviso')
+  if (accents.mixed) aviso('codificacao_mista', 'A página tem trechos que parecem acentos trocados (texto UTF-8 relido como Latin-1) num texto que no resto está certo, no código, entre aspas ou falando de codificação; ficaram como estavam (pode ser um exemplo de propósito). Confira esses trechos no leitor.', 'aviso')
+  if (accents.suspect) aviso('codificacao_duvidosa', 'A página parece ter acentos trocados (texto UTF-8 relido como Latin-1) que não puderam ser corrigidos; confira os acentos.', 'aviso')
 
   return {
     markdown,
@@ -723,7 +725,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     guardarOriginal: interativo > 0,
     relatorio: {
       caminho,
-      titulo: htmlTitle(String(source || '')),
+      titulo: decodeText(new TextEncoder().encode(htmlTitle(String(source || '')))).text,
       entrou: stats,
       ficouDeFora: removedList.map(([item, total]) => ({ item, quantidade: total })),
       imagensExternas: externas,

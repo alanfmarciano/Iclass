@@ -62,25 +62,30 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    escrito com tab ou quebra de linha) perdem o endereço; link com um arquivo escrito
    dentro da página (`data:`) vira só texto, com aviso (ponha o arquivo na pasta e faça o
    link pelo nome); imagem escrita dentro do HTML (`data:`) e desenho `<svg>` viram arquivos de
-   imagem; caixa de destaque com uma `class` inteira de nota, dica, importante, atenção ou
+   imagem (o SVG sem script, eventos, animação que troca endereço nem estilo de fora);
+   caixa de destaque com uma `class` inteira de nota, dica, importante, atenção ou
    cuidado (`dica`, `alerta`, `alert alert-warning`, `callout-tip`, `caixa-perigo`...) vira
    aviso do leitor (`key-points` ou `info` sozinho não viram); tabela com célula
    mesclada continua em HTML; link para um trecho da página (`#id`) vai para o título; e
-   o texto com acentos trocados (UTF-8 lido como Latin-1) é corrigido (o código só é
-   corrigido quando a página toda estava trocada). O texto que tem mais acentos certos
-   que trechos trocados (o que explica a troca e mostra o exemplo trocado de propósito)
-   fica como está, com um aviso para conferir; vale também para a apostila `.md`. Tudo
-   isso fica no relatório ("Apostilas convertidas de HTML"). Página com partes
+   o texto com acentos trocados (UTF-8 lido como Latin-1) é corrigido antes de tudo, para
+   o menu e o rótulo das caixas serem reconhecidos (o código só é corrigido quando a
+   página toda estava trocada). Na apostila que no resto está certa, cada parágrafo é
+   decidido sozinho: o parágrafo colado de um arquivo trocado é corrigido, e o que explica
+   a troca (o exemplo entre aspas, no código ou num parágrafo que fala de UTF-8, Latin-1 ou
+   codificação) fica como está, com um aviso para conferir; vale também para a apostila
+   `.md`. Tudo isso fica no relatório ("Apostilas convertidas de HTML"). Página com partes
    interativas (botões, campos de resposta, trechos montados por programa) vira unidade
    só com o texto, e a página original também vai, num ZIP escondido dos alunos, para a
    equipe. Não contam: o botão que só mostrava uma resposta escondida (a resposta fica em
    "Mostrar conteúdo") e a interface da página, que o leitor do IClass já tem: os botões e
    campos do menu, do cabeçalho e do rodapé (`nav`, `header`, `footer`), a busca, o
-   "Copiar" ao lado do código e os botões de tema, impressão, fonte, Anterior e Próxima.
-   Página montada por programa (sem texto no HTML) ou quase toda interativa (campos de
-   resposta ou lugares que o script preenche, e menos de 80 palavras sem eles) não se
-   converte: vai como ZIP escondido, com o aviso, e o aviso do módulo diz que ele ficou
-   sem unidade. Prefira sempre o `.md`.
+   "Copiar" (ou o ícone sem texto) ao lado do código e os botões de tema, impressão, fonte,
+   Anterior e Próxima (a cor do botão, como `btn-dark`, não conta; "Executar" ao lado do
+   código é do exercício). Página montada por programa (sem texto no HTML) ou quase toda
+   interativa (campos de resposta ou lugares que o script preenche, e menos de 80 palavras
+   sem eles; o destino vazio de um link da página e o script de fórmulas ou de tema não
+   contam) não se converte: vai como ZIP escondido, com o aviso, e o aviso do módulo diz
+   que ele ficou sem unidade. Prefira sempre o `.md`.
 4. **Links e imagens**: caminhos relativos à apostila (`imagens/fluxograma.svg`,
    `anexos/lista.pdf`, `../SA2_Variaveis/apostila.md`). Nome com espaço vai entre
    `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila
@@ -120,7 +125,8 @@ As SAs também podem estar juntas numa pasta ao lado da ficha, até com nome de 
 cada uma vira um módulo. Numa pasta com nome de papel (`anexos`, `imagens`...), as SAs
 viram módulo quando ao menos uma delas tem apostila (`Materiais/SA1/apostila.md` e
 `Materiais/SA2/aula.pdf` dão dois módulos; a SA só com imagem não vira módulo, com aviso, e
-a imagem vai para a Biblioteca do curso, como anexo);
+a imagem vai para a Biblioteca do curso, como anexo; numa pasta `imagens`, a imagem que
+nenhuma apostila cita fica de fora);
 quando nenhuma tem, continuam anexos: `Anexos/SA1/lista.pdf` ao lado de `SA1/apostila.md`
 fica como anexo do curso, com um aviso que cita a pasta. As pastas `_professor/` e de
 simuladores nunca viram módulo.
