@@ -78,3 +78,63 @@ Um professor que esqueceu a senha e já errou cinco vezes (login em espera).
 
 ### Segurança e bordas
 A própria conta não é redefinida por aqui (a troca é em Minha conta, com a senha atual). Quem não gerencia contas recebe 403, e o botão não aparece para ele.
+
+## UC-PAPEIS-001 — Cada papel faz só o que é dele
+
+- Estado: automatizado
+- Atores: administrador, professor, professor auxiliar, Secretaria, Coordenação
+- Telas: todo o painel
+- APIs: toda rota de `/api/admin` (guarda `resolveAdminApiPermission`)
+- Testes: `admin-roles-matrix.test.js`, `professor-auxiliar-sem-notas.test.js`, `AlunoDetailPage.test.jsx`, `MonitorPage.test.jsx`, `DashboardPage.test.jsx`, `AlunosPage.test.jsx`, `AlunosGlobalPage.test.jsx`, `AlunoGlobalEditPage.test.jsx`, `adminPermissions.test.js`
+
+### Dado
+O catálogo único de papéis (`backend/utils/adminRoles.js`): Administrador, Professor, Professor auxiliar (pronto e escondido na criação de conta), Secretaria e Coordenação.
+
+### Então
+- Para cada papel e cada rota de `/api/admin`, o guarda deixa passar exatamente as permissões do papel, também com outra caixa ou com a barra no fim no caminho.
+- A Secretaria recebe 403 em backup, restauração, reset da sala, identidade, provas, Monitor, editor e contas.
+- A Coordenação recebe 403 `read_only_account` em todo pedido que grava, fora do autoatendimento da própria conta.
+- O Professor auxiliar faz a chamada e acompanha a prova no Monitor sem mudar nota, sem provas, sem conteúdo e sem alterar cadastro de aluno; não lê nota em lugar nenhum (`gradesHidden`, 403 `grades_hidden` na revisão da prova) nem gabarito.
+
+## UC-PAPEIS-002 — Escopo por escola
+
+- Estado: automatizado
+- Atores: Secretaria, Coordenação
+- Telas: `/diretorio`, `/turmas`, `/matriculas`
+- Testes: `admin-roles-matrix.test.js`
+
+Secretaria e Coordenação da escola A não veem aluno, turma, curso nem escola da escola B; sem escola atribuída, nada. A Secretaria (`enrollments.approve`) vê, aprova e recusa só os pedidos de matrícula de curso das escolas dela, e a fila do Dashboard conta só esses; o professor não vê pedidos. O que era só do administrador (laudo de acessibilidade, situação do backup) continua só dele. Papel desconhecido gravado na conta não recebe permissão nenhuma.
+
+## UC-PAPEIS-003 — "Não é professor" nunca vira "é administrador"
+
+- Estado: automatizado
+- Atores: servidor e telas
+- Testes: `admin-roles-matrix.test.js`, `adminPermissions.test.js`
+
+Teste de guarda: nenhum arquivo do backend usa `isProfessorAccount` nem `role === 'professor'` como "é administrador" (a única exceção é a contagem de professores da turma), e nenhuma tela de `web/src` usa `accountRole !== 'professor'` para isso. "Só administrador" é `isFullAdmin`; as listas de professores usam `isProfessorRoleAccount` (contrato C2 do P4).
+
+## UC-PAPEIS-004 — A tela segue as permissões do servidor
+
+- Estado: automatizado
+- Atores: qualquer conta do painel
+- Telas: `/login`, menu do painel e as telas que gravam
+- APIs: `GET /api/admin/whoami`, `POST /api/session/admin-login`, `GET /api/admin/roles`
+- Testes: `professor-permissions-snapshot.test.js`, `admin-roles-matrix.test.js`, `Sidebar.professor.test.jsx`, `adminPermissions.test.js`, `AuthProvider.test.jsx`, `ResultadosPage.test.jsx`, `ChamadaPage.test.jsx`, `ForumPage.test.jsx`, `AvisosPage.test.jsx`, `CalendarioPage.test.jsx`, `DashboardPage.test.jsx`
+
+O login e o whoami mandam `effectivePermissions`, `scopeKind`, `readOnly` e `roleLabel`, e o menu usa só essa lista: o professor de hoje continua vendo tudo o que via antes da fase 3. A conta só de consulta (Coordenação) abre Resultados, Chamada, Fórum, Avisos e Calendário sem nenhum botão de gravar (`canWriteAdminPermission`).
+
+## UC-PAPEIS-005 — Criar conta com papel e escopo
+
+- Estado: automatizado
+- Atores: administrador
+- Tela: `/admins` (Nova conta, Editar)
+- APIs: `POST /api/admin/accounts/create|update`, `GET /api/admin/roles`
+- Testes: `admin-roles-matrix.test.js`, `AdminEditPage.test.jsx`, `adminPermissions.test.js`
+
+### Quando
+O administrador clica em **Nova conta**, preenche nome, e-mail e senha (10 caracteres ou mais), escolhe o **Papel** "Secretaria" e marca as **Escolas atribuídas**.
+
+### Então
+- O papel é uma lista com a frase de cada papel do catálogo; o Professor auxiliar só aparece na conta que já o tem.
+- Secretaria e Coordenação recebem escolas; o professor, turmas. Trocar de papel tira a permissão extra que o papel novo não aceita.
+- A última conta de administrador não perde o papel. Backup só com contas de outros papéis não substitui as contas. O boot mantém os papéis (conta sem papel continua administrador).

@@ -242,6 +242,40 @@ test('[UC-NOTAS-005] aplicação de recuperação (finalidade) vale para a etapa
     assert.match(semRegra.avisos.map(item => item.texto).join(' '), /1 nota de recuperação não entra na média/);
 });
 
+test('[UC-NOTAS-005] aplicação de recuperação com os critérios padrão vale como recuperação final, pela regra final (não sempre a maior)', () => {
+    // O que o API.md (Preparar, finalidade) e o MODELO_DADOS.md (examApplications[].finalidade)
+    // descrevem (B22, rodada 2): a regra da etapa padrão é 'nenhuma', então a recuperação da
+    // etapa entra como recuperação final; o resultado é o da regra, não sempre a maior nota.
+    const padrao = normalizeCriteria({ ativo: true });
+    assert.deepEqual(padrao.recuperacao, { etapa: 'nenhuma', final: 'substitui_se_maior' });
+    const grupos = [g('P1', 40), g('P1', 70, { finalidade: 'recuperacao' })];
+    const comPadrao = computeStudentResult({ criterios: padrao, grupos });
+    assert.equal(comPadrao.etapas[0].recuperacao, null, 'não é recuperação da etapa');
+    assert.equal(comPadrao.etapas[0].recuperacaoAplicada, false);
+    assert.equal(comPadrao.recuperacaoFinal, 7, 'entra como recuperação final');
+    assert.equal(comPadrao.recuperacaoFinalAplicada, true);
+    assert.equal(comPadrao.mediaFinal, 7);
+    // Regra final 'media': nota 4 e recuperação 7 dão 5,5 (não 7).
+    const media = computeStudentResult({ criterios: criterios({ recuperacao: { etapa: 'nenhuma', final: 'media' } }), grupos });
+    assert.equal(media.recuperacaoFinal, 7);
+    assert.equal(media.mediaFinal, 5.5);
+    assert.equal(media.situacao, 'reprovado_nota');
+    // Regra final 'ate_a_minima': a recuperação vale até a média mínima (6).
+    const ateMinima = computeStudentResult({ criterios: criterios({ recuperacao: { etapa: 'nenhuma', final: 'ate_a_minima' } }), grupos: [g('P1', 40), g('P1', 90, { finalidade: 'recuperacao' })] });
+    assert.equal(ateMinima.mediaFinal, 6);
+    // Com a regra da etapa ligada, a mesma aplicação é da etapa, pela regra da etapa.
+    const etapaMedia = computeStudentResult({ criterios: criterios({ recuperacao: { etapa: 'media', final: 'nenhuma' } }), grupos });
+    assert.equal(etapaMedia.etapas[0].recuperacao, 7);
+    assert.equal(etapaMedia.etapas[0].final, 5.5);
+    assert.equal(etapaMedia.recuperacaoFinal, null);
+    // Nunca baixa a nota e só vale abaixo da média mínima.
+    const acima = computeStudentResult({ criterios: padrao, grupos: [g('P1', 65), g('P1', 90, { finalidade: 'recuperacao' })] });
+    assert.equal(acima.mediaFinal, 6.5);
+    assert.equal(acima.recuperacaoFinalAplicada, false);
+    const menor = computeStudentResult({ criterios: criterios({ recuperacao: { etapa: 'nenhuma', final: 'media' } }), grupos: [g('P1', 50), g('P1', 20, { finalidade: 'recuperacao' })] });
+    assert.equal(menor.mediaFinal, 5);
+});
+
 test('[UC-NOTAS-005] situação: Aprovado, Reprovado por nota, Reprovado por falta, Em recuperação, Cursando e Sem notas', () => {
     const base = { criterios: criterios({ etapas: DUAS_ETAPAS }), plano: { itens: { A: { etapa: 1 }, B: { etapa: 2 } } } };
     const tabela = [

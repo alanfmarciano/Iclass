@@ -240,6 +240,211 @@ if (helpBodies['instalacao-e-rede'] && !/UDP 5353/.test(helpBodies['instalacao-e
 const examDocs = require('./docs-provas.js').checkExamDocs(root);
 examDocs.problems.forEach(problem => docProblems.push(problem));
 
+// --- Fechamento do P2 (notas e calendário) e do P4 (secretaria) (fase 3, B22 / P2-S10 e
+// P4-S16) ------------------------------------------------------------------------------------
+// A documentação técnica descreve o código de hoje, e o que o P2 e o P4 entregaram não volta
+// a ficar sem documento:
+// - docs/ARQUITETURA.md, item "7. Routers montados" de "server.js — ordem de montagem": os
+//   routers que o server.js monta depois do guarda de /api/admin e, na linha "Dentro do
+//   `admin.js`", o bloco de router.use do admin.js, os dois na ordem do código;
+// - docs/ARQUITETURA.md cita cada arquivo de rotas e cada módulo de backend/utils do P2 e do P4;
+// - docs/API.md tem cada rota desses arquivos (e as do P4 em adminAccounts.js): o caminho
+//   inteiro ou, na seção (##) que traz o caminho pai, o fim dele como ".../close" ou "`/close`";
+// - cada caso do P2 e do P4 (lista abaixo; caso novo desses grupos entra nela) marcado
+//   Automatizado na MATRIZ tem a seção "## UC-... —" em docs/qualidade/casos-de-uso;
+// - docs/MODELO_DADOS.md tem cada coleção de COLLECTION_TABLES (backend/database.js): a linha
+//   "| `nome` |" da tabela das coleções ou o nome (ou o da tabela) no título de uma seção;
+// - a Ajuda não tem recado "escreve aqui" só do P2 ou do P4: o que cita outro grupo, e o do
+//   C22 (mesclar cadastros, outra trilha), ficam para quem escreve.
+const readRoot = relative => {
+  const file = path.join(root, relative);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+};
+const architecture = readRoot('docs/ARQUITETURA.md');
+const apiDoc = readRoot('docs/API.md');
+const dataModel = readRoot('docs/MODELO_DADOS.md');
+const serverSource = readRoot('backend/server.js');
+const adminSource = readRoot('backend/routes/admin.js');
+const routeFileExists = name => fs.existsSync(path.join(root, 'backend', 'routes', `${name}.js`));
+
+// Ordem dos routers no server.js: os app.use depois do guarda de /api/admin, pelo nome do
+// arquivo (require direto ou pela constante que o guarda).
+const routeConstants = new Map([...serverSource.matchAll(/const\s+(\w+)\s*=\s*require\('\.\/routes\/(\w+)\.js'\)/g)].map(match => [match[1], match[2]]));
+const guardAt = serverSource.indexOf("app.use('/api/admin', adminRbacGuard)");
+const serverRouters = guardAt < 0 ? [] : [...serverSource.slice(guardAt).matchAll(/^app\.use\((.+)\);\s*$/gm)].map(match => {
+  const argument = match[1].trim();
+  const direct = /^require\('\.\/routes\/(\w+)\.js'\)/.exec(argument);
+  return direct ? direct[1] : routeConstants.get(argument);
+}).filter(Boolean);
+if (!serverRouters.length) docProblems.push('backend/server.js: não achei os routers montados depois de app.use(\'/api/admin\', adminRbacGuard).');
+const mountLine = architecture.split(/\r?\n/).find(line => /^7\. Routers montados/.test(line)) || '';
+const documentedServerRouters = [...mountLine.matchAll(/`([A-Za-z]+)`/g)].map(match => match[1]).filter(routeFileExists);
+if (JSON.stringify(documentedServerRouters) !== JSON.stringify(serverRouters)) {
+  docProblems.push(`docs/ARQUITETURA.md, item "7. Routers montados": a ordem é ${documentedServerRouters.join(', ') || 'nenhuma'}, e o server.js monta ${serverRouters.join(', ')}.`);
+}
+const adminRouters = [...adminSource.matchAll(/^router\.use\((?:\w+\.)?(create\w+Router)\(/gm)].map(match => match[1]);
+if (!adminRouters.length) docProblems.push('backend/routes/admin.js: não achei o bloco de router.use(create...Router()).');
+const adminMountLine = architecture.split(/\r?\n/).find(line => line.includes('Dentro do `admin.js`')) || '';
+const documentedAdminRouters = [...adminMountLine.matchAll(/`(create\w+Router)`/g)].map(match => match[1]);
+if (JSON.stringify(documentedAdminRouters) !== JSON.stringify(adminRouters)) {
+  docProblems.push(`docs/ARQUITETURA.md, linha "Dentro do \`admin.js\`": a ordem é ${documentedAdminRouters.join(', ') || 'nenhuma'}, e o admin.js monta ${adminRouters.join(', ')}.`);
+}
+
+// Arquivos de rotas e módulos do P2 e do P4.
+const P2_P4_ROUTE_FILES = ['adminAcademic.js', 'adminGrading.js', 'adminDiary.js', 'adminReports.js', 'adminCertificates.js', 'adminStudentImport.js', 'adminGradeImport.js', 'adminCoursePackage.js', 'studentAcademic.js', 'public.js'];
+const P2_P4_UTILS = ['gradingRules', 'gradebook', 'studentReport', 'academicCalendar', 'calendarFeed', 'icsCalendar', 'tabularFile', 'adminRoles', 'studentIdentity', 'enrollmentHistory', 'classDiary', 'reports', 'reportDefinitions', 'reportCards', 'materialReleases', 'studentLastAccess', 'studentImport', 'gradeImport', 'coursePackage', 'certificates'];
+P2_P4_ROUTE_FILES.forEach(file => {
+  if (!routeFileExists(file.replace(/\.js$/, ''))) docProblems.push(`backend/routes/${file} não existe: atualize a lista do P2 e do P4 no test/validate-traceability.js.`);
+  else if (!architecture.includes(`\`${file}\``) && !architecture.includes(`\`routes/${file}\``)) docProblems.push(`docs/ARQUITETURA.md não cita o arquivo de rotas \`${file}\` (P2/P4).`);
+});
+P2_P4_UTILS.forEach(name => {
+  if (!fs.existsSync(path.join(root, 'backend', 'utils', `${name}.js`))) docProblems.push(`backend/utils/${name}.js não existe: atualize a lista do P2 e do P4 no test/validate-traceability.js.`);
+  else if (!architecture.includes(`utils/${name}.js`)) docProblems.push(`docs/ARQUITETURA.md não cita \`utils/${name}.js\` (P2/P4).`);
+});
+
+// Rotas do P2 e do P4 no API.md.
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const apiSections = apiDoc.split(/^(?=## )/m);
+function apiDocuments(routePath) {
+  if (apiDoc.includes(routePath)) return true;
+  const parts = routePath.split('/');
+  for (let at = parts.length - 1; at >= 3; at -= 1) {
+    const parent = parts.slice(0, at).join('/');
+    const suffix = escapeRegExp(parts.slice(at).join('/'));
+    const bySuffix = new RegExp(`(?:\\.\\.\\.|…)/${suffix}(?![\\w-])|\`(?:[A-Z]+ )?/${suffix}(?![\\w/-])`);
+    if (apiSections.some(section => section.includes(parent) && bySuffix.test(section))) return true;
+  }
+  return false;
+}
+const P4_ACCOUNT_ROUTES = ['/api/admin/roles', '/api/admin/account/profile', '/api/admin/account/end-other-sessions', '/api/admin/accounts/reset-password'];
+const undocumentedRoutes = [];
+P2_P4_ROUTE_FILES.forEach(file => {
+  const source = readRoot(`backend/routes/${file}`);
+  for (const match of source.matchAll(/router\.(get|post|put|patch|delete)\(\s*(['"`])([^'"`]+)\2/g)) {
+    if (!apiDocuments(match[3])) undocumentedRoutes.push(`${match[1].toUpperCase()} ${match[3]} (${file})`);
+  }
+});
+P4_ACCOUNT_ROUTES.forEach(route => { if (!apiDocuments(route)) undocumentedRoutes.push(`${route} (adminAccounts.js)`); });
+if (undocumentedRoutes.length) docProblems.push(`docs/API.md não tem estas rotas do P2/P4: ${undocumentedRoutes.join('; ')}.`);
+
+// Casos de uso do P2 e do P4 com a seção em docs/qualidade/casos-de-uso.
+const P2_P4_CASES = [
+  'UC-NOTAS-005', 'UC-NOTAS-006', 'UC-NOTAS-007', 'UC-NOTAS-008', 'UC-TENTATIVA-003', 'UC-CURSO-002', 'UC-CURSO-003',
+  'UC-MATRICULA-002', 'UC-PRESENCA-005', 'UC-DASH-005', 'UC-BACKUP-008', 'UC-FUNDACAO-004',
+  'UC-PAPEIS-001', 'UC-PAPEIS-002', 'UC-PAPEIS-003', 'UC-PAPEIS-004', 'UC-PAPEIS-005',
+  'UC-CONTA-001', 'UC-CONTA-002', 'UC-CONTA-003', 'UC-CONTA-004', 'UC-IDENT-001', 'UC-IDENT-002', 'UC-IDENT-003',
+  'UC-IMPORT-001', 'UC-IMPORT-002', 'UC-IMPORT-003', 'UC-IMPORT-004', 'UC-IMPORT-005',
+  'UC-DIARIO-001', 'UC-DIARIO-002', 'UC-DIARIO-003', 'UC-DIARIO-004',
+  'UC-RELATORIO-001', 'UC-RELATORIO-002', 'UC-RELATORIO-003', 'UC-RELATORIO-004', 'UC-RELATORIO-005',
+  'UC-CERT-001', 'UC-CERT-002', 'UC-CERT-003', 'UC-CERT-004', 'UC-CERT-005', 'UC-CERT-006', 'UC-CERT-007', 'UC-CERT-008', 'UC-CERT-009',
+  'UC-PACOTE-001', 'UC-PACOTE-002', 'UC-PACOTE-003', 'UC-PACOTE-004', 'UC-IMPRESSAO-001',
+];
+const caseDir = path.join(root, 'docs', 'qualidade', 'casos-de-uso');
+const caseSections = new Map();
+(fs.existsSync(caseDir) ? fs.readdirSync(caseDir).filter(name => name.endsWith('.md')) : []).forEach(name => {
+  for (const match of fs.readFileSync(path.join(caseDir, name), 'utf8').matchAll(/^## (UC-[A-Z]+-\d+) — \S/gm)) {
+    caseSections.set(match[1], [...(caseSections.get(match[1]) || []), name]);
+  }
+});
+const automatedSet = new Set(automatedIds);
+P2_P4_CASES.forEach(id => {
+  if (!automatedSet.has(id)) docProblems.push(`${id} não está como Automatizado na MATRIZ: atualize a lista do P2 e do P4 no test/validate-traceability.js.`);
+  else if (!caseSections.has(id)) docProblems.push(`docs/qualidade/casos-de-uso: falta a seção "## ${id} — ..." (caso do P2/P4).`);
+  else if (caseSections.get(id).length > 1) docProblems.push(`docs/qualidade/casos-de-uso: ${id} tem seção em mais de um arquivo (${caseSections.get(id).join(', ')}).`);
+});
+
+// Coleções do banco no MODELO_DADOS.md.
+const databaseSource = readRoot('backend/database.js');
+const tablesBlock = databaseSource.slice(databaseSource.indexOf('const COLLECTION_TABLES'), databaseSource.indexOf('const TABLES_OUTSIDE_BACKUP'));
+const collections = [...tablesBlock.matchAll(/tableEntry\(\s*'([^']+)',\s*'([^']+)'/g)].map(match => ({ collection: match[1], table: match[2] }));
+if (!collections.length) docProblems.push('backend/database.js: não achei as coleções de COLLECTION_TABLES (tableEntry(\'coleção\', \'tabela\', ...)).');
+const dataModelLines = dataModel.split(/\r?\n/);
+collections.forEach(({ collection, table }) => {
+  const row = dataModelLines.some(line => line.startsWith(`| \`${collection}\` |`));
+  const heading = dataModelLines.some(line => /^#{2,3} /.test(line) && (line.includes(`\`${collection}\``) || line.includes(`\`${table}\``)));
+  if (!row && !heading) docProblems.push(`docs/MODELO_DADOS.md não descreve a coleção \`${collection}\` (linha "| \`${collection}\` |" na tabela das coleções).`);
+});
+
+// docs/SEGURANCA.md: cada controle do P2 e do P4 tem a linha dele em "Controles
+// implementados" (o login por matrícula, CRIT-05, e o documento impresso, C5, faltavam), e
+// cada arquivo citado na coluna "Onde" dessas linhas existe; o "Histórico de correções" fica
+// do mais novo para o mais antigo (a entrada de 2026-11-18 estava acima da de 2026-11-22).
+const security = readRoot('docs/SEGURANCA.md');
+const P2_P4_SECURITY_CONTROLS = [
+  'Papéis e somente leitura', 'Turma encerrada', 'Importar planilha (alunos e notas)', 'Relatórios e documentos',
+  'Diário de classe', 'Certificado e validação pública', 'Pacote de curso', 'Login por matrícula e aluno sem e-mail',
+  'Documento impresso',
+];
+const controlsAt = security.indexOf('## Controles implementados');
+const controlsEnd = controlsAt < 0 ? -1 : security.indexOf('\n## ', controlsAt + 1);
+const controlsBlock = controlsAt < 0 ? '' : security.slice(controlsAt, controlsEnd < 0 ? undefined : controlsEnd);
+const controlRows = new Map(controlsBlock.split(/\r?\n/).filter(line => line.startsWith('| ')).map(line => {
+  const cells = line.split(' | ');
+  return [cells[0].replace(/^\|\s*/, '').trim(), cells[cells.length - 1].replace(/\s*\|\s*$/, '')];
+}));
+const securityFileExists = cited => {
+  const candidates = /^(web|test|backend|docs)\//.test(cited) ? [cited]
+    : /^(utils|routes|scripts)\//.test(cited) ? [`backend/${cited}`]
+    : /\.test\.js$/.test(cited) ? [`test/backend/${cited}`] : [cited, `backend/${cited}`];
+  return candidates.some(candidate => fs.existsSync(path.join(root, candidate)));
+};
+P2_P4_SECURITY_CONTROLS.forEach(label => {
+  if (!controlRows.has(label)) { docProblems.push(`docs/SEGURANCA.md: falta a linha "| ${label} |" em "Controles implementados" (controle do P2/P4).`); return; }
+  for (const match of controlRows.get(label).matchAll(/`([^`\s]+\.(?:js|jsx|md))`/g)) {
+    if (!securityFileExists(match[1])) docProblems.push(`docs/SEGURANCA.md, linha "${label}": o arquivo \`${match[1]}\` não existe.`);
+  }
+});
+const historyAt = security.indexOf('## Histórico de correções');
+const historyEnd = historyAt < 0 ? -1 : security.indexOf('### Pendências conhecidas', historyAt);
+const historyDates = historyAt < 0 ? [] : [...security.slice(historyAt, historyEnd < 0 ? undefined : historyEnd).matchAll(/^### (\d{4}-\d{2}(?:-\d{2})?) /gm)].map(match => match[1]);
+if (!historyDates.length) docProblems.push('docs/SEGURANCA.md: não achei as entradas "### AAAA-MM-DD — ..." do "Histórico de correções".');
+historyDates.forEach((date, index) => {
+  const previous = historyDates[index - 1];
+  if (!previous) return;
+  // Entrada só com o mês ('2026-11') compara só pelo mês: fica em qualquer lugar entre os dias dele.
+  const size = Math.min(date.length, previous.length);
+  if (date.slice(0, size) > previous.slice(0, size)) docProblems.push(`docs/SEGURANCA.md, "Histórico de correções": a entrada de ${date} está depois da de ${previous} (a ordem é do mais novo para o mais antigo).`);
+});
+
+// A planilha baixada não tem fórmula, mas o XLSX não é "só texto": números, notas,
+// percentuais e datas saem como valores numéricos (`buildXlsx`, `reports.js` XLSX_FORMATS).
+const reportsRow = controlsBlock.split(/\r?\n/).find(line => line.startsWith('| Relatórios e documentos |')) || '';
+if (reportsRow && (/XLSX só com texto/.test(reportsRow) || !/sem fórmula/.test(reportsRow) || !/valores numéricos/.test(reportsRow))) {
+  docProblems.push('docs/SEGURANCA.md, linha "Relatórios e documentos": diga que a planilha sai sem fórmula e que o XLSX leva números, notas, percentuais e datas como valores numéricos (não é "só texto inlineStr").');
+}
+
+// A aplicação de recuperação (finalidade `recuperacao`) é a recuperação da etapa do item,
+// mas com a regra da etapa 'nenhuma' (o padrão dos critérios) ela entra como recuperação
+// final, e o resultado é o da regra (gradingRules.js, applyRecovery), não sempre a maior.
+['docs/API.md', 'docs/MODELO_DADOS.md'].forEach(relative => {
+  readRoot(relative).split(/\r?\n/).forEach((line, index) => {
+    if (!/finalidade/.test(line) || !/`recuperacao`/.test(line) || !/etapa do item/.test(line)) return;
+    if (!/regra da etapa/.test(line) || !/recuperação final/.test(line) || !/`media`/.test(line)) {
+      docProblems.push(`${relative}:${index + 1}: a aplicação de recuperação segue a regra da etapa e, com a regra da etapa \`nenhuma\` (o padrão), entra como recuperação final pela regra final (\`substitui_se_maior\`, \`media\` ou \`ate_a_minima\`); cite as duas regras.`);
+    }
+  });
+});
+
+// Promessa presa a uma junção que já passou ("a tela esconde até a J2", "depois da J2"):
+// a documentação técnica descreve o código de hoje (a recuperação já aparece desde a J2).
+const PAST_JUNCTION = /\b(?:até a|depois da|antes da) J[0-3]\b/g;
+['docs/API.md', 'docs/ARQUITETURA.md', 'docs/MODELO_DADOS.md', 'docs/SEGURANCA.md'].forEach(relative => {
+  readRoot(relative).split(/\r?\n/).forEach((line, index) => {
+    for (const match of line.matchAll(PAST_JUNCTION)) {
+      docProblems.push(`${relative}:${index + 1}: "${match[0]}" fala de uma junção que já passou; descreva o que o código faz hoje.`);
+    }
+  });
+});
+
+// Recados da Ajuda só do P2 ou do P4.
+Object.entries(helpTexts).forEach(([docId, text]) => {
+  for (const match of text.matchAll(/<!--([\s\S]*?)-->/g)) {
+    const note = match[1];
+    if (!/escrev/i.test(note) || !/\bP[24]\b/.test(note) || /\bP[1356]\b/.test(note) || /\bC22\b/.test(note)) continue;
+    docProblems.push(`${docId}.md: o recado "${note.trim().slice(0, 80)}" é do P2 ou do P4, que já fecharam (B22): escreva o tema e tire o recado.`);
+  }
+});
+
 if (docProblems.length) {
   console.error(`Documentação (versão, ajuda e provas) com problemas:\n- ${docProblems.join('\n- ')}`);
   process.exit(1);

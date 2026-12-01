@@ -87,3 +87,42 @@ O professor corrigiu a prova em papel (ou o trabalho, o seminário) fora do sist
 - Teste: `grade-import.test.js`, `GradeImportWizard.test.jsx`
 
 A importação confirma exatamente o que foi conferido (arquivo, avaliação, escala, colunas, opções e as notas da turma; se algo mudou, pede para conferir de novo), nunca dá a nota a outra pessoa por matrícula digitada errado, nunca muda nota que já existe, não lança em turma encerrada e, se a gravação falhar, nada fica pela metade. O professor importa só nas turmas dele; a coordenação e o professor auxiliar não importam.
+
+## UC-IDENT-001 — Id estável do aluno
+
+- Estado: automatizado
+- Atores: servidor (boot, restauração), administrador, professor
+- Telas: `/alunos/:id`, `/diretorio/:id`
+- APIs: `GET /api/admin/students/by-id/:id`
+- Testes: `student-identity.test.js`, `schema-migrations.test.js`, `database-boot.test.js`, `studentProfile.test.js`, `AlunoDetailPage.test.jsx`, `AlunoGlobalEditPage.test.jsx`
+
+Todo aluno tem `id` `alu_` + 16 hexadecimais, dado uma vez pela migração `2026-11-p4-ids-alunos` e conferido a cada boot (`ensureStudentIds`). O banco de antes da fase 3 sobe com só o campo `id` mudando nos alunos, e o segundo boot não grava nada. Id repetido ou fora do formato é trocado (o primeiro fica). Restaurar backup devolve o id que o mesmo e-mail tinha antes e religa os registros das coleções novas pelo e-mail. A ficha abre por `/alunos/<id>` e `/diretorio/<id>`; o endereço antigo com o e-mail troca pelo do id. Fora do escopo, 403; sem aluno, 404.
+
+## UC-IDENT-002 — Entrar e pedir nova senha pela matrícula
+
+- Estado: automatizado
+- Atores: aluno; administrador e Secretaria (Diretório)
+- Telas: `/login`, `/diretorio`
+- APIs: `POST /api/student/login`, `POST /api/student/recover`, `GET /api/admin/students`
+- Testes: `student-identity.test.js`, `LoginPage.test.jsx`, `AlunosGlobalPage.test.jsx`
+
+O campo do aluno é "E-mail ou matrícula": texto sem `@` é procurado como matrícula (sem espaços e sem diferenciar maiúsculas), e só uma conta não anonimizada com aquela matrícula entra. Matrícula repetida ou inexistente dá o mesmo erro e leva o mesmo tempo da senha errada. O pedido de nova senha responde sempre igual. O Diretório avisa quantos alunos estão com a matrícula repetida e marca a linha; matrícula nova repetida é recusada.
+
+## UC-IDENT-003 — Aluno sem e-mail
+
+- Estado: automatizado
+- Atores: administrador, Secretaria, professor
+- Telas: `/alunos`, `/diretorio/:id`, CSV e impressões
+- APIs: `POST /api/admin/student/create`, `POST /api/admin/student/update`
+- Testes: `student-identity.test.js`, `studentProfile.test.js`, `AlunoGlobalEditPage.test.jsx`, `AlunoDetailPage.test.jsx`, `AlunosGlobalPage.test.jsx`, `ContaPage.test.jsx`, `AuditoriaPage.test.jsx`, `StudentAuditPanel.test.jsx`, `ResultadosPage.test.jsx`, `MonitorPage.test.jsx`, `RiskList.test.jsx`, `StudentAnswersModal.test.jsx`, `StudentPasswordDialogs.test.jsx`
+
+A caixa "O aluno não tem e-mail" torna a matrícula obrigatória (400 `field: matricula`) e o cadastro guarda o endereço interno `aluno-<id>@sem-email.invalid`, que ninguém digita e que não aparece: telas, CSV, boletim, Auditoria, Resultados, Monitor, Matrículas e Meus dados mostram "sem e-mail". O aluno entra pela matrícula (UC-IDENT-002). Ganhar e-mail depois é desmarcar a caixa e informar o e-mail.
+
+## UC-MATRICULA-002 — Histórico de matrícula
+
+- Estado: automatizado
+- Atores: administrador, Secretaria, professor; aluno (Meus dados)
+- Telas: `/alunos`, `/matriculas`, `/meus-dados`
+- Testes: `enrollment-history.test.js`
+
+A turma em que o aluno entra guarda desde quando (`students[].classes[].desde`: cadastro, ficha, matrícula em lote, aprovação do pedido, importação). A turma de onde ele sai vai para `students[].historicoMatriculas` com o motivo (`removido`, `mudou_de_turma`, `turma_encerrada`), e o desligamento (`concluido`, `transferido`, `evadido`, `desligado`) fica registrado sem tirar o aluno da turma. Reativar começa uma matrícula nova; matrícula antiga sem data continua valendo. Meus dados (do aluno e do administrador) mostra o "Histórico de matrículas", e anonimizar mantém o histórico.

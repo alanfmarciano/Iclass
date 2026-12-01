@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const request = require('supertest');
+const AdmZip = require('adm-zip');
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-reports-'));
 process.env.ICLASS_DATA_DIR = tempRoot;
@@ -918,6 +919,16 @@ test('[UC-RELATORIO-005] baixar e imprimir ficam na auditoria (sem as linhas, se
     const xlsx = await as('admin', `/api/admin/reports/lista-alunos?${base}&format=xlsx`).buffer(true).parse(binaryParser);
     assert.equal(db.memory.auditLogs.filter(entry => entry.action === 'report_exported').pop().details.format, 'xlsx');
     assert.doesNotMatch(xlsx.body.toString('latin1'), /sem-email\.invalid/);
+    // XLSX sem fórmula (docs/SEGURANCA.md, "Relatórios e documentos"): o nome que começa
+    // com "=" fica texto (inlineStr), e os números saem como valores numéricos, não texto.
+    const listSheet = new AdmZip(xlsx.body).readAsText('xl/worksheets/sheet1.xml');
+    assert.doesNotMatch(listSheet, /<f[ >]/, 'nenhuma célula com fórmula');
+    assert.match(listSheet, /t="inlineStr"[^>]*><is><t xml:space="preserve">=HYPERLINK\(&quot;http:\/\/x&quot;\)<\/t>/);
+    const freqXlsx = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=2026-03-01&to=2026-03-31&format=xlsx`).buffer(true).parse(binaryParser);
+    assert.equal(freqXlsx.status, 200);
+    const freqSheet = new AdmZip(freqXlsx.body).readAsText('xl/worksheets/sheet1.xml');
+    assert.doesNotMatch(freqSheet, /<f[ >]/);
+    assert.match(freqSheet, /<c r="[A-Z]+2"(?: s="\d+")?><v>\d+(?:\.\d+)?<\/v><\/c>/, 'aulas, faltas e frequência como número');
     const list = await as('admin', `/api/admin/reports/lista-alunos?${base}&format=csv`);
     assert.match(list.text, /;'=HYPERLINK\(""http:\/\/x""\)";|\r\n1A;"'=HYPERLINK\(""http:\/\/x""\)";/);
     assert.doesNotMatch(list.text, /sem-email\.invalid/);

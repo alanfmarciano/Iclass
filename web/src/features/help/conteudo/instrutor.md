@@ -57,8 +57,6 @@ Quando a turma está aberta para autocadastro, o aluno cria a conta na tela de e
 
 Os filtros **Pendentes**, **Aprovadas**, **Recusadas**, **Canceladas** e **Todas** e a busca (por aluno, e-mail ou turma) ajudam a achar um pedido. Para a turma não receber pedidos novos, feche o autocadastro dela em **Cursos e turmas**.
 
-<!-- Tela de pedidos de matrícula (só administrador). P4 escreve aqui o que mudar na aprovação (enrollments.approve). -->
-
 ## Provas {#provas}
 
 Aqui você monta as avaliações do curso e aplica na turma. Escolha a prova, prepare a aplicação e abra a sala de espera quando os alunos estiverem prontos. Durante a prova, acompanhe tudo pelo **Monitor**.
@@ -175,8 +173,6 @@ A Coordenação vê as entregas, abre os arquivos e baixa o ZIP, mas não corrig
 
 Mostra as entregas das provas da turma, aluno por aluno, com as notas. Daqui você abre a prova de cada aluno, confere as respostas e libera as notas.
 
-<!-- P2 escreve aqui: quadro de notas, plano de avaliação, média, etapas, situação e boletim. -->
-
 No alto, **Média geral** é a média das médias dos alunos da turma (a mesma do quadro de notas) e **Aprovação** diz quantos alunos passam: com os critérios de avaliação do curso, os aprovados entre os que já têm a situação fechada; sem eles, os alunos com média a partir da média mínima. Com o filtro de uma prova ou de uma aplicação, as duas contas valem só para ela.
 
 ### Quadro de notas
@@ -266,14 +262,12 @@ A **Biblioteca** guarda os materiais de apoio do curso: arquivos (PDF, slides, p
 
 **Alunos** lista os alunos da turma aberta no alto, com a busca por nome, e-mail ou matrícula e a situação de cada um (com **online** para quem está com o IClass aberto).
 
-- **Novo aluno** cadastra um aluno: nome, nome social (aparece no lugar do nome), e-mail ou matrícula, telefone, curso e turmas, data de nascimento e, para menor de idade, o responsável. O aluno sem e-mail entra com a matrícula. Deixe a senha em branco para o IClass gerar uma senha temporária, que o aluno troca no primeiro acesso.
+- **Novo aluno** cadastra um aluno: nome, nome social (aparece no lugar do nome), e-mail ou matrícula, telefone, curso e turmas, data de nascimento e, para menor de idade, o responsável. Para o aluno sem e-mail, marque **O aluno não tem e-mail** e informe a matrícula: ela vira o login dele (o IClass mostra "sem e-mail" nas listas e nos documentos). Se ele ganhar e-mail depois, desmarque a caixa e informe o e-mail. Deixe a senha em branco para o IClass gerar uma senha temporária, que o aluno troca no primeiro acesso.
 - Na linha do aluno: **Editar**, **Histórico** (provas, presença, unidades concluídas e certificados), **Redefinir senha** (gera uma senha temporária para você passar ao aluno; o aluno que pediu pela tela de entrada aparece com **Pediu nova senha**), **Liberar login** (quando a conta está esperando depois de várias senhas erradas), **Observações** (pedagógicas e de acessibilidade), **Liberações** (unidade liberada só para ele) e **Desligar aluno**.
 - **Desligar aluno** tira o aluno da turma sem apagar nada: as notas, a presença e os certificados continuam. O desligado vai para **Cadastros encerrados**, onde o administrador decide se reativa, anonimiza ou apaga de vez.
 - **Acessibilidade**: tempo adicional nas provas (em porcentagem), fonte ampliada, alto contraste, menos animações e leitor de tela. Só o administrador altera; o professor vê as adaptações para aplicar em aula. Registre só o que a pessoa precisa, nunca diagnóstico.
 
 Clique no nome para abrir a ficha completa do aluno, com as notas, a frequência e os certificados.
-
-<!-- P4 escreve aqui: cadastro, matrícula, login por matrícula e aluno sem e-mail. -->
 
 **Ações em lote.** Na lista de alunos da turma, marque os alunos (ou **Selecionar todos**) e use a barra que aparece (no celular, ela fica no rodapé da tela): **Matricular em outra turma** (eles continuam nesta), **Mudar situação** ou **Exportar** (planilha só com os marcados). Quem só consulta, como a coordenação, também pode marcar e exportar. Para trazer uma turma inteira de uma planilha, veja **Importar alunos**.
 
@@ -461,8 +455,6 @@ Lista os cursos da instituição e as turmas de cada um. Daqui você cria turmas
 
 **Duplicar curso.** A cópia leva a estrutura, as apostilas, as avaliações, as disciplinas, os critérios de avaliação, o plano de cada turma, a escolha da impressão da apostila e o modelo de certificado. As turmas copiadas nascem sem alunos e sem grupos. Todo gabarito nasce bloqueado na cópia, também o que estava liberado ou agendado na turma de origem, porque a prova do curso novo ainda não foi aplicada: libere em **Materiais** depois de aplicar a prova. As apostilas vêm liberadas (e agendadas) como estavam.
 
-<!-- P2 (B6, B8, B10) escreve aqui: critérios de avaliação, disciplinas, período letivo e encerrar turma. -->
-
 **Levar um curso para outro IClass.** Escolha o curso e clique em **Exportar curso**. O IClass baixa um arquivo `.iclass-curso.zip` com a estrutura (módulos e unidades), as apostilas com as imagens, as avaliações, os arquivos anexados às unidades, os itens da Biblioteca do curso, as questões do banco usadas nas provas, as disciplinas, as grades de horário e o nome das turmas como modelo. O pacote não leva alunos, notas nem presença. O arquivo tem as provas e os gabaritos: guarde como guardaria a prova impressa (não mande por grupo de mensagens nem deixe num computador da sala).
 
 **Trazer um curso de outro IClass.** Clique em **Importar curso** e escolha o arquivo `.iclass-curso.zip`. Antes de gravar, o IClass confere o arquivo e mostra o que vai entrar: quantos módulos, apostilas, avaliações, arquivos e questões. Se já existe um curso com o mesmo código, a tela avisa ("Já existe um curso FUTEC: será importado como FUTEC2") e você pode trocar o código e o nome. Escolha também a escola. Apostilas, avaliações e arquivos com o nome de um que já existe aqui ganham o código do curso no fim, para não misturar com os daqui, e as apostilas são ajustadas para continuar mostrando as imagens. Marque **Criar as turmas modelo** para já ter as turmas, vazias, com os horários do curso de origem; os alunos se cadastram depois. Se aqui já houver alunos com uma turma de mesmo nome gravada só pelo nome (cadastros antigos), essa turma não é criada, porque eles entrariam nela: a prévia avisa, e você cria a turma depois com outro nome em **Nova turma**.
@@ -501,8 +493,6 @@ Nada é apagado. Para corrigir alguma coisa, clique em **Reabrir turma** e escre
 
 ## Período letivo {#periodo-letivo}
 
-<!-- P2 (B5 e B8) escreve aqui: períodos, etapas e carga horária. -->
-
 Em **Cursos e turmas**, a seção **Períodos letivos** guarda o semestre ou o ano letivo (por exemplo, "2027 · 1º semestre"), com o início, o fim e as etapas (bimestres, trimestres). O período vale para toda a instituição ou para uma escola.
 
 1. Clique em **Novo período letivo**, dê o nome e preencha o início e o fim.
@@ -517,8 +507,6 @@ Com a turma ligada, fora das datas do período a Chamada avisa que não há aula
 Na ficha do aluno, a "Evolução das notas" passa a filtrar pelo período letivo; as notas de antes do período (ou de turma sem período) continuam pelo semestre ("2026.2").
 
 ## Certificados {#certificados}
-
-<!-- P4 (B16 e B17) escreve aqui: emitir, modelo e validar certificado. -->
 
 O IClass emite o certificado de conclusão do curso, imprime (ou salva em PDF) e deixa qualquer pessoa conferir se ele vale, pelo código ou pelo QR code do papel. Emitir, imprimir e cancelar é para quem tem a permissão de certificados (Administrador e Secretaria); o professor vê a lista na ficha do aluno.
 
@@ -600,8 +588,6 @@ Toque em **Salvar** para aplicar (recarregue a página para ver a interface nova
 
 Para cada conta, marque as **Escolas atribuídas** ou as **Turmas atribuídas** (o que ela enxerga) e, se precisar, **Acessos adicionais** (exceções além do papel). Na conta: **Redefinir senha** gera uma senha temporária, **Liberar login** destrava a conta depois de várias senhas erradas e **Excluir** tira o acesso. Só o administrador gerencia as contas; quem só consulta vê a lista sem os botões.
 
-<!-- P4 (B1) escreve aqui: papéis (Professor, Secretaria, Coordenação) e o que cada um pode fazer. -->
-
 ## Minha conta {#minha-conta}
 
 **Minha conta** (no menu com o seu nome, no alto do painel) mostra o seu e-mail e o seu papel, que o administrador define em **Administradores**.
@@ -610,8 +596,6 @@ Para cada conta, marque as **Escolas atribuídas** ou as **Turmas atribuídas** 
 - **Senha**: informe a senha atual e a nova (pelo menos 10 caracteres) e toque em **Alterar senha**. Os outros aparelhos saem da conta.
 - **Mensagens**: **Receber mensagens de alunos** liga ou desliga as conversas particulares com os alunos das suas turmas.
 - **Aparelhos**: esqueceu a conta aberta em outro computador? **Sair dos outros aparelhos** encerra as outras sessões.
-
-<!-- P4 (B1) escreve aqui: nome, senha e encerrar as outras sessões. -->
 
 ## Sistema {#sistema}
 
