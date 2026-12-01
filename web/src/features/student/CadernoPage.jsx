@@ -10,37 +10,36 @@ import { useStudent } from './useStudent'
 import { usePreview } from '../../hooks/usePreview'
 import { PREVIEW_DISABLED_TEXT } from '../../lib/previewSession'
 import { PreviewDisabledNote } from './PreviewBanner'
-import { useToast } from '../../context/ToastProvider'
 import { useBranding } from '../../context/BrandingProvider'
 import { NOTE_COUNTER_FROM, NOTE_MAX_CHARS } from '../../lib/textLimits'
+import { SaveStatus } from '../../components/ui/SaveStatus'
+import { UnsavedChangesDialog } from '../../components/ui/UnsavedChangesDialog'
+import { NOTE_LEAVE_TITLE, NotaLoadError, useNotaDoCaderno } from './leitor/NotaDaUnidade'
 import { openPrintWindow, printDocument, schoolFromBranding } from '../../lib/printDocument'
 import { notebookFileName, notebookPrintOptions, notebookSections, notebookText } from './cadernoExport'
-import { unitHref } from './unitLinks'
+import { isParagraphId, unitHref } from './unitLinks'
 
 // Caderno do aluno. A nota geral continua editável aqui; "Minhas notas por unidade"
 // (fase 3, C17 / P5-S3; UXA-14, D25 do P5) mostra a nota de cada unidade e os destaques
 // de parágrafo, com o título da unidade, e o aluno leva tudo: "Imprimir caderno" (folha
 // da escola, printDocument) e "Baixar caderno (.txt)" (arquivo gerado no aparelho, sem
-// internet). A nota de cada unidade continua sendo escrita no leitor da apostila.
+// internet). A nota de cada unidade continua sendo escrita no leitor da apostila. Cada
+// destaque é um link até o parágrafo dele na apostila (fase 4, AG3). A nota geral se salva
+// sozinha 1,5 s depois da última tecla, com "Salvar agora", o indicador "Salvo às 14:32" e
+// o diálogo "Você tem anotações não salvas" ao sair com algo pendente (fase 4, AG4; UXA-18).
+export const CADERNO_GERAL_KEY = 'geral'
 export default function CadernoPage() {
   const { email, displayName, name, courseId, studentClass, courses } = useStudent()
-  const [note, setNote] = useState('')
-  const [saving, setSaving] = useState(false)
   const [notebook, setNotebook] = useState(null)
   const [notebookError, setNotebookError] = useState('')
   const [printError, setPrintError] = useState('')
-  const moduleKey = 'geral'
-  const toast = useToast()
   const { branding } = useBranding()
   const courseName = (courses || []).find((course) => course && course.id === courseId)?.name || ''
   const studentName = displayName || name || ''
   // Pré-visualização como aluno (C15 / P5-S6b): o caderno do aluno virtual vem vazio e
-  // Salvar fica desativado.
+  // nada é gravado ("Salvar agora" desativado).
   const preview = usePreview()
-  useEffect(() => {
-    api.post('/api/student/notes/get', { email, moduleKey }).then((r) => setNote(r.note || '')).catch(() => {})
-    // eslint-disable-next-line
-  }, [])
+  const { note, setNote, loaded, loadError, reload, autosave, guard } = useNotaDoCaderno({ email, moduleKey: CADERNO_GERAL_KEY, preview: !!preview })
 
   const loadNotebook = useCallback(() => {
     if (!courseId || !studentClass) return
@@ -50,13 +49,6 @@ export default function CadernoPage() {
       .catch((error) => setNotebookError(error?.message || 'Não foi possível carregar as notas das unidades.'))
   }, [courseId, studentClass])
   useEffect(() => { loadNotebook() }, [loadNotebook])
-
-  async function save() {
-    if (preview) return
-    setSaving(true)
-    try { await api.post('/api/student/notes/save', { email, moduleKey, note }); toast.success('Caderno salvo') }
-    catch (e) { toast.error(e.message) } finally { setSaving(false) }
-  }
 
   // O que sai no papel e no .txt: a nota geral como está na tela (também a que ainda não
   // foi salva) e as notas das unidades como estão gravadas.
@@ -107,9 +99,15 @@ export default function CadernoPage() {
         </div>
       </div>
       {printError && <p role="alert" className="text-sm text-danger">{printError}</p>}
-      <Card>
-        <CardHeader title="Minhas anotações" action={<Button icon={Save} loading={saving} disabled={!!preview} title={preview ? PREVIEW_DISABLED_TEXT : undefined} onClick={save}>Salvar</Button>} />
-        <CardBody><Textarea id="nb" value={note} onChange={(e) => setNote(e.target.value)} maxLength={NOTE_MAX_CHARS} counterFrom={NOTE_COUNTER_FROM} className="min-h-[360px]" placeholder="Escreva aqui…" /><PreviewDisabledNote className="mt-2" /></CardBody>
+      <Card data-testid="caderno-geral">
+        <CardHeader title="Minhas anotações" action={<Button variant="secondary" icon={Save} className="shrink-0 whitespace-nowrap" disabled={!!preview || !loaded} title={preview ? PREVIEW_DISABLED_TEXT : undefined} onClick={() => { autosave.flush() }}>Salvar agora</Button>} />
+        <CardBody>
+          <NotaLoadError message={loadError} onRetry={reload} />
+          <Textarea id="nb" aria-label="Minhas anotações" value={note} onChange={(e) => setNote(e.target.value)} disabled={!loaded} maxLength={NOTE_MAX_CHARS} counterFrom={NOTE_COUNTER_FROM} className="min-h-[360px]" placeholder={loaded ? 'Escreva aqui…' : 'Carregando…'} />
+          {!preview && <SaveStatus className="mt-2" status={autosave.status} savedAt={autosave.savedAt} error={autosave.error} onRetry={autosave.retry} timeZone={(notebook && notebook.timezone) || undefined} />}
+          <PreviewDisabledNote className="mt-2" />
+        </CardBody>
+        <UnsavedChangesDialog {...guard} title={NOTE_LEAVE_TITLE} />
       </Card>
       <Card>
         <CardHeader title="Minhas notas por unidade" subtitle="O que você escreveu no caderno de cada unidade e nos parágrafos da apostila." />
@@ -134,12 +132,22 @@ export default function CadernoPage() {
                 {unit.nota && <p className="whitespace-pre-wrap break-words text-sm text-text">{unit.nota}</p>}
                 {unit.destaques.length > 0 && (
                   <ul className="space-y-2">
-                    {unit.destaques.map((item, i) => (
-                      <li key={`${item.paragrafo || i}`} className="border-l-2 border-warning pl-3 text-sm">
-                        {item.trecho && <p className="break-words italic text-muted">“{item.trecho}”</p>}
-                        {item.nota && <p className="whitespace-pre-wrap break-words text-text">{item.nota}</p>}
-                      </li>
-                    ))}
+                    {unit.destaques.map((item, i) => {
+                      // O destaque leva ao parágrafo da apostila (fase 4, AG3; UXA-18, D7 do G3):
+                      // ?paragrafo=pN, e o leitor acha o trecho mesmo se a apostila mudou.
+                      const href = key && isParagraphId(item.paragrafo) ? unitHref(key, { paragrafo: item.paragrafo }) : ''
+                      return (
+                        <li key={`${item.paragrafo || i}`} className="border-l-2 border-warning pl-3 text-sm">
+                          {item.trecho && (
+                            <p className="break-words italic text-muted">
+                              {href ? <Link to={href} className="underline decoration-dotted underline-offset-2 hover:text-text">“{item.trecho}”</Link> : <>“{item.trecho}”</>}
+                            </p>
+                          )}
+                          {item.nota && <p className="whitespace-pre-wrap break-words text-text">{item.nota}</p>}
+                          {href && !item.trecho && <Link to={href} className="text-xs text-muted underline underline-offset-2 hover:text-text">Abrir o parágrafo na apostila</Link>}
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
               </section>

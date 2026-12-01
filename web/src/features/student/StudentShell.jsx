@@ -4,6 +4,7 @@ import { Home, BookOpen, ClipboardList, FileUp, NotebookPen, MessagesSquare, Meg
 import { ThemeToggle } from '../../components/ui/ThemeToggle'
 import { useAuth } from '../../context/AuthProvider'
 import { usePreview } from '../../hooks/usePreview'
+import { afterUnsavedChangesCheck } from '../../hooks/useUnsavedChangesGuard'
 import { cn } from '../../lib/cn'
 import { api } from '../../lib/api'
 import { StudentCourseGate } from './StudentCourseGate'
@@ -123,7 +124,9 @@ export function StudentShell() {
   usePrefetchExamScreen(!preview)
   const leavePortal = () => {
     if (preview) { nav(endPreview() || '/'); return }
-    logout(); nav('/login')
+    // Anotação ainda não salva (Caderno): grava antes de encerrar a sessão e, se não der,
+    // pergunta (fase 4, AG4; UXA-18). Sem nada pendente, sai na hora.
+    afterUnsavedChangesCheck(() => { logout(); nav('/login') })
   }
 
   if (interfacePreset === 'lumen') {
