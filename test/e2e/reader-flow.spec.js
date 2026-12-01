@@ -476,3 +476,128 @@ test('[UC-CADERNO-003] "Sair sem salvar" não grava ao sair; dois cliques em Sai
         await context.close();
     }
 });
+
+// Fase 4, AG5 (G3-S4; UXA-10, D8 do G3): anotar só funcionava com o mouse (o <p> não recebe
+// o foco) e as lixeiras do fórum eram botões só com o ícone (axe button-name, que o teste do
+// axe acima não via porque o fórum estava vazio).
+async function tabAte(page, descricao, achou, maximo = 40) {
+    for (let i = 0; i < maximo; i += 1) {
+        await page.keyboard.press('Tab');
+        if (await page.evaluate(achou)) return;
+    }
+    throw new Error(`O Tab não chegou em ${descricao} depois de ${maximo} teclas.`);
+}
+
+test('[UC-LEITOR-005] anotar trechos só pelo teclado no celular, lixeiras do fórum com nome e axe com o modo ligado e o fórum cheio', async ({ browser, request }) => {
+    test.setTimeout(150000);
+    await gravarApostila(request);
+    const { context, page } = await entrarComoAluno(browser);
+    try {
+        await abrirUnidade(page);
+
+        // Uma dúvida e uma resposta da própria aluna: as lixeiras aparecem, com nome. (A
+        // semente não apaga o fórum: a dúvida de outro teste pode estar ali também.)
+        await page.getByPlaceholder('Escreva sua dúvida...').fill('Posso usar a VPN no laboratório?');
+        await page.getByRole('button', { name: 'Postar' }).click();
+        const cartao = page.locator('div.rounded-md.border', { hasText: 'Posso usar a VPN no laboratório?' });
+        await expect(cartao).toBeVisible();
+        await cartao.getByPlaceholder('Responder...').fill('Complemento: no laboratório 2.');
+        await cartao.getByRole('button', { name: 'Responder' }).click();
+        await expect(cartao.getByText('Complemento: no laboratório 2.')).toBeVisible();
+        await expect(cartao.getByRole('button', { name: 'Excluir dúvida' })).toHaveCount(1);
+        await expect(cartao.getByRole('button', { name: 'Excluir resposta' })).toHaveCount(1);
+
+        // Desligado, nenhum trecho do texto está no Tab.
+        const anotar = page.getByRole('button', { name: 'Anotar trechos' });
+        await expect(anotar).toHaveAttribute('aria-pressed', 'false');
+        await expect(page.locator('article [data-anotar]')).toHaveCount(0);
+        await expect(page.locator('article p[tabindex], article li[tabindex], article blockquote[tabindex]')).toHaveCount(0);
+
+        // Liga pelo teclado.
+        await anotar.focus();
+        await page.keyboard.press('Enter');
+        await expect(anotar).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByText(/Anotar trechos ligado: o Tab passa pelos trechos do texto/)).toBeVisible();
+
+        // Tab até o parágrafo e Enter: o diálogo abre com o trecho. (A semente não apaga as
+        // anotações: outro teste pode já ter anotado este parágrafo.)
+        const paragrafo = page.locator('article p', { hasText: 'Caminho no Linux' });
+        await expect(paragrafo).toHaveAttribute('role', 'button');
+        await expect(paragrafo).toHaveAttribute('aria-label', /^(Anotar|Revisar anotação): Caminho no Linux: \/etc\/openvpn\/client\/configuracao-da-escola…$/);
+        await tabAte(page, 'o parágrafo do caminho no Linux', () => (document.activeElement.textContent || '').startsWith('Caminho no Linux'));
+        await expect(paragrafo).toBeFocused();
+        // O foco fica visível no trecho.
+        expect(await paragrafo.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe('none');
+        await page.keyboard.press('Enter');
+        const dialogo = page.getByRole('dialog', { name: 'Anotação do parágrafo' });
+        await expect(dialogo).toBeVisible();
+        await expect(dialogo).toContainText('Caminho no Linux');
+        await dialogo.getByRole('textbox').fill('Anotado só com o teclado.');
+        await dialogo.getByRole('button', { name: 'Salvar' }).focus();
+        await page.keyboard.press('Enter');
+        await expect(dialogo).toBeHidden();
+        // O foco volta ao trecho, que agora diz que já tem anotação.
+        await expect(paragrafo).toBeFocused();
+        await expect(paragrafo).toHaveAttribute('aria-label', /^Revisar anotação: Caminho no Linux/);
+        await expect(paragrafo).toHaveClass(/bg-warning\/10/);
+
+        // Item de lista: fica com o papel de item (a lista não quebra) e Espaço abre.
+        const item = page.locator('article ol > li', { hasText: 'Instale o cliente.' });
+        await expect(item).toHaveAttribute('tabindex', '0');
+        await expect(item).not.toHaveAttribute('role');
+        await expect(item).toHaveAttribute('aria-describedby', 'anotar-trecho-dica');
+        await tabAte(page, 'o item "Instale o cliente."', () => (document.activeElement.textContent || '').trim() === 'Instale o cliente.');
+        const rolagemAntes = await page.evaluate(() => document.querySelector('main').scrollTop);
+        await page.keyboard.press('Space');
+        await expect(dialogo).toBeVisible();
+        await expect(dialogo).toContainText('Instale o cliente.');
+        expect(await page.evaluate(() => document.querySelector('main').scrollTop)).toBe(rolagemAntes);
+        await page.keyboard.press('Escape');
+        await expect(dialogo).toBeHidden();
+        await expect(item).toBeFocused();
+
+        // O parágrafo com link dentro fica com o papel dele (botão com link dentro reprova no
+        // axe) e entra no Tab com a dica.
+        const comLink = page.locator('article p', { hasText: 'Endereço do manual' });
+        await expect(comLink).toHaveAttribute('tabindex', '0');
+        await expect(comLink).not.toHaveAttribute('role');
+
+        // 375 px sem rolagem lateral com o modo ligado e o aviso à vista.
+        const medida = await larguras(page);
+        expect(medida.doc.scroll, `página: ${JSON.stringify(medida)}`).toBeLessThanOrEqual(medida.doc.client);
+        expect(medida.main.scroll, `<main>: ${JSON.stringify(medida)}`).toBeLessThanOrEqual(medida.main.client);
+
+        // Axe no leitor inteiro, com o modo ligado e o fórum com as lixeiras, nos dois temas:
+        // sem button-name, sem botão com link dentro (nested-interactive) e sem lista quebrada.
+        for (const resultado of await auditarTemas(page, 'Leitor com Anotar trechos 375 px')) {
+            expect(resultado.porRegra['button-name'], descreverResultado(resultado)).toBeUndefined();
+            expect(resultado.porRegra['nested-interactive'], descreverResultado(resultado)).toBeUndefined();
+            expect(resultado.porRegra.list, descreverResultado(resultado)).toBeUndefined();
+            expect(resultado.porRegra['color-contrast'] || 0, `Contraste acima da dívida em ${descreverResultado(resultado)}`)
+                .toBeLessThanOrEqual(DIVIDA_CONTRASTE_LEITOR[resultado.tema]);
+            esperarSemViolacoes(resultado, { ignorar: ['color-contrast'] });
+        }
+
+        // Desligar tira tudo; o clique do mouse continua abrindo.
+        await anotar.click();
+        await expect(anotar).toHaveAttribute('aria-pressed', 'false');
+        await expect(page.locator('article [data-anotar]')).toHaveCount(0);
+        await expect(page.locator('article [role="button"]')).toHaveCount(0);
+        await paragrafo.click();
+        await expect(dialogo.getByRole('textbox')).toHaveValue('Anotado só com o teclado.');
+        await page.keyboard.press('Escape');
+        await expect(dialogo).toBeHidden();
+
+        // Lixeira pelo teclado: Enter, confirmar, e a resposta some.
+        await cartao.getByRole('button', { name: 'Excluir resposta' }).focus();
+        await page.keyboard.press('Enter');
+        const confirmar = page.getByRole('dialog', { name: 'Excluir mensagem?' });
+        await expect(confirmar).toBeVisible();
+        await confirmar.getByRole('button', { name: 'Excluir' }).click();
+        await expect(page.getByText('Complemento: no laboratório 2.')).toHaveCount(0);
+        await expect(cartao.getByRole('button', { name: 'Excluir resposta' })).toHaveCount(0);
+        await expect(cartao.getByRole('button', { name: 'Excluir dúvida' })).toHaveCount(1);
+    } finally {
+        await context.close();
+    }
+});

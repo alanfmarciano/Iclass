@@ -40,6 +40,15 @@ import {
   scrollAreaTop,
   stickyNoticeLayout,
 } from './leitor/readingPosition'
+import {
+  ANOTAR_DICA_ANOTADO_ID,
+  ANOTAR_DICA_ANOTADO_TEXTO,
+  ANOTAR_DICA_ID,
+  ANOTAR_DICA_TEXTO,
+  annotationTargets,
+  disableAnnotationKeys,
+  enableAnnotationKeys,
+} from './leitor/anotarTrechos'
 
 // Unidade do endereço (?unidade=): a chave exata ou, se não houver, a mesma sem diferenciar
 // maiúsculas (link digitado ou copiado de outro jeito).
@@ -58,6 +67,9 @@ function scrollToElement(element) {
 export const PARAGRAPH_FLASH_MS = 2000
 const PARAGRAPH_FLASH_CLASSES = ['ring-2', 'ring-warning']
 const ANNOTATED_CLASSES = ['bg-warning/10', 'rounded-md', 'px-2']
+// Lixeira do fórum da unidade: com nome (axe button-name, fase 4, AG5) e área de toque de
+// 32 px (a regra target-size do WCAG 2.2 pede 24).
+const FORUM_DELETE_CLASS = 'grid h-8 w-8 shrink-0 place-items-center rounded-md text-subtle hover:bg-surface-2 hover:text-danger'
 // Espera depois da última rolagem para guardar a posição de leitura.
 export const READING_SAVE_DELAY_MS = 400
 
@@ -126,6 +138,10 @@ export default function ModulosPage() {
   const readerTopRef = useRef(null)
   const positionRef = useRef(null)
   const [deleteTarget, setDeleteTarget] = useState(null)
+  // "Anotar trechos" (fase 4, AG5; D8 do G3): ligado, os trechos entram no Tab e Enter ou
+  // Espaço abrem a anotação (leitor/anotarTrechos.js). Vale para as próximas unidades até o
+  // aluno desligar.
+  const [annotateMode, setAnnotateMode] = useState(false)
 
   const completed = (progress.data && progress.data.completedUnits) || {}
   const modules = readerModules(courseData, released)
@@ -255,22 +271,34 @@ export default function ModulosPage() {
   // aparece no parágrafo que começa com o trecho, sem regravar (fase 4, AG3; D7 do G3);
   // clicar nele edita a mesma anotação. Anotação nova num parágrafo cujo pN ainda guarda
   // uma anotação deslocada vai para um id livre (annotationIdForNew): nada do aluno some.
+  // O clique (e, com "Anotar trechos" ligado, Enter e Espaço) vale no trecho de fora: o
+  // parágrafo dentro de uma citação ou de um item de lista abre a anotação da citação ou
+  // do item, como o clique sempre fez (fase 4, AG5).
   useEffect(() => {
     const root = articleRef.current
     if (!root || !html || !openUnit || annotationState.key !== openUnit.key) return
     const map = annotationState.map
     const nodes = readerParagraphs(root)
     const { byRecord, byNode, missing } = locateAnnotations(nodes, map)
+    const targets = new Set(annotationTargets(nodes))
     nodes.forEach((node, index) => {
       node.dataset.paraId = `p${index + 1}`
       const recordId = byNode.get(node)
       ANNOTATED_CLASSES.forEach((name) => node.classList.toggle(name, !!recordId))
-      node.onclick = () => {
+      if (!targets.has(node)) {
+        node.onclick = null
+        disableAnnotationKeys(node)
+        return
+      }
+      const open = () => {
         const annotations = map
         // A anotação deste parágrafo (no lugar ou deslocada) ou o id de uma nova.
         const id = recordId || annotationIdForNew(index, nodes.length, annotations)
         setAnnotation({ paragraphId: id, highlightedText: node.textContent.trim(), note: annotations[id]?.note || '' })
       }
+      node.onclick = open
+      if (annotateMode) enableAnnotationKeys(node, { annotated: !!recordId, onOpen: open })
+      else disableAnnotationKeys(node)
     })
     setMissingAnnotations(missing.length)
 
@@ -284,7 +312,7 @@ export default function ModulosPage() {
     setParagraphMissing(annotated && !node)
     if (node) flashParagraph(node)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, openUnit, annotationState, paragraphParam, highlightTerm])
+  }, [html, openUnit, annotationState, paragraphParam, highlightTerm, annotateMode])
 
   // Rola até o alvo e continua nele enquanto as imagens acima carregam (loading=lazy, sem
   // altura): sem isso a figura que chega depois empurra o parágrafo para fora da tela.
@@ -492,6 +520,7 @@ export default function ModulosPage() {
         <Button variant="ghost" icon={ArrowLeft} onClick={backToModules}>Voltar aos módulos</Button>
         <Badge tone={completed[openUnit.key] ? 'success' : 'neutral'}>{completed[openUnit.key] ? 'Concluída' : 'Em estudo'}</Badge>
         <Button size="sm" variant="secondary" icon={CheckCircle2} disabled={!!preview} title={preview ? PREVIEW_DISABLED_TEXT : undefined} onClick={() => markDone(!completed[openUnit.key])}>{completed[openUnit.key] ? 'Desmarcar' : 'Concluir unidade'}</Button>
+        <Button type="button" size="sm" variant={annotateMode ? 'primary' : 'secondary'} icon={Highlighter} aria-pressed={annotateMode} onClick={() => setAnnotateMode((on) => !on)}>Anotar trechos</Button>
         {printAllowed && (
           <Button size="sm" variant="secondary" icon={Printer} className="ml-auto" aria-label="Imprimir ou salvar em PDF" title="Imprimir ou salvar em PDF" onClick={printer.print}>
             <span className="hidden sm:inline">Imprimir ou salvar em PDF</span>
@@ -499,6 +528,16 @@ export default function ModulosPage() {
         )}
         <PreviewDisabledNote />
       </div>
+      {annotateMode && (
+        <p className="flex items-start gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-text">
+          <Highlighter size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 break-words">Anotar trechos ligado: o Tab passa pelos trechos do texto, e Enter ou Espaço abre a anotação do trecho. Para desligar, use de novo o botão “Anotar trechos”.</span>
+        </p>
+      )}
+      {/* Dicas lidas pelo leitor de tela no trecho que não vira botão (item de lista ou
+          trecho com link dentro), pelo aria-describedby. */}
+      <span id={ANOTAR_DICA_ID} hidden>{ANOTAR_DICA_TEXTO}</span>
+      <span id={ANOTAR_DICA_ANOTADO_ID} hidden>{ANOTAR_DICA_ANOTADO_TEXTO}</span>
       <PosicaoUnidade ref={positionRef} neighbors={neighbors} moduleTitle={openUnit.moduleTitle} />
       <ApostilaPrintSheet
         open={!!openUnit}
@@ -548,7 +587,7 @@ export default function ModulosPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4">
         <Card className="min-w-0 p-6">
           <SumarioUnidade html={html} articleRef={articleRef} variant="celular" />
-          <article ref={articleRef} className="prose-iclass cursor-text [&_h1]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h2]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h3]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h4]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_p]:scroll-mt-[var(--leitor-topo,0px)] [&_li]:scroll-mt-[var(--leitor-topo,0px)] [&_blockquote]:scroll-mt-[var(--leitor-topo,0px)]" dangerouslySetInnerHTML={{ __html: html || '<p>Conteúdo indisponível.</p>' }} />
+          <article ref={articleRef} className="prose-iclass cursor-text [&_[data-anotar]]:cursor-pointer [&_h1]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h2]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h3]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h4]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_p]:scroll-mt-[var(--leitor-topo,0px)] [&_li]:scroll-mt-[var(--leitor-topo,0px)] [&_blockquote]:scroll-mt-[var(--leitor-topo,0px)]" dangerouslySetInnerHTML={{ __html: html || '<p>Conteúdo indisponível.</p>' }} />
           <div className="mt-8 pt-5 border-t border-border">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
@@ -567,7 +606,7 @@ export default function ModulosPage() {
             </div>
           </div>
           <NavegacaoUnidades neighbors={neighbors} onNavigate={() => { focusTopRef.current = true }} />
-          <p className="mt-6 text-xs text-subtle flex items-center gap-1"><Highlighter size={14} aria-hidden="true" /> Clique em um parágrafo para criar ou revisar uma anotação.</p>
+          <p className="mt-6 text-xs text-subtle flex items-center gap-1"><Highlighter size={14} aria-hidden="true" /> Clique em um parágrafo (ou ligue “Anotar trechos” e use Tab e Enter) para criar ou revisar uma anotação.</p>
           {missingAnnotations > 0 && (
             <p className="mt-2 text-xs text-muted">
               {missingAnnotations === 1 ? '1 anotação sua não aparece' : `${missingAnnotations} anotações suas não aparecem`} nesta versão da apostila (o texto mudou). {missingAnnotations === 1 ? 'Ela continua' : 'Elas continuam'} no <Link to="/aluno/caderno" className="underline underline-offset-2 hover:text-text">Caderno</Link>.
@@ -590,14 +629,14 @@ export default function ModulosPage() {
                 <div key={c.id} className="rounded-md border border-border p-3 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <b className="text-text">{c.studentName}</b>
-                    {c.studentEmail?.toLowerCase() === email?.toLowerCase() && <button className="text-subtle hover:text-danger" onClick={() => setDeleteTarget({ commentId: c.id })}><Trash2 size={14} /></button>}
+                    {c.studentEmail?.toLowerCase() === email?.toLowerCase() && <button type="button" aria-label="Excluir dúvida" title="Excluir dúvida" className={FORUM_DELETE_CLASS} onClick={() => setDeleteTarget({ commentId: c.id })}><Trash2 size={14} aria-hidden="true" /></button>}
                   </div>
                   <p className="text-muted mt-1">{c.text}</p>
                   {(c.replies || []).map((r) => (
                     <div key={r.id} className="mt-2 pl-3 border-l-2 border-border">
                       <div className="flex items-center justify-between gap-2">
                         <span><b className="text-text">{r.authorName || r.authorRole}</b>: <span className="text-muted">{r.text}</span></span>
-                        {r.authorEmail?.toLowerCase() === email?.toLowerCase() && <button className="text-subtle hover:text-danger" onClick={() => setDeleteTarget({ commentId: c.id, replyId: r.id })}><Trash2 size={14} /></button>}
+                        {r.authorEmail?.toLowerCase() === email?.toLowerCase() && <button type="button" aria-label="Excluir resposta" title="Excluir resposta" className={FORUM_DELETE_CLASS} onClick={() => setDeleteTarget({ commentId: c.id, replyId: r.id })}><Trash2 size={14} aria-hidden="true" /></button>}
                       </div>
                     </div>
                   ))}

@@ -731,3 +731,206 @@ describe('[UC-CADERNO-003] Módulos do aluno · caderno da unidade salva sozinho
     expect(screen.getByText('Salvo às 02:32.')).toBeInTheDocument()
   })
 })
+
+// Fase 4, AG5 (G3-S4; UXA-10, D8 do G3): anotar só funcionava com o mouse (onclick no <p>
+// sem tabindex) e as lixeiras do fórum eram botões só com o ícone (axe button-name).
+describe('[UC-LEITOR-005] Módulos do aluno · anotar trechos pelo teclado e lixeiras do fórum com nome', () => {
+  const original = courseData.Apostila_DES_1
+  const KEYBOARD = [
+    '# Unidade 1',
+    '',
+    'Texto da apostila para anotar pelo teclado.',
+    '',
+    'Veja o [manual da rede](https://exemplo.local/manual) antes da aula.',
+    '',
+    '> Citação importante da aula.',
+    '',
+    '- Primeiro item',
+    '  - Item de dentro',
+    '- Segundo item',
+  ].join('\n')
+  beforeEach(() => { courseData.Apostila_DES_1 = KEYBOARD })
+  afterEach(() => { courseData.Apostila_DES_1 = original })
+
+  function annotationsAre(map) {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => (url.startsWith('/api/student/annotations') ? { annotations: map } : base(url, options)))
+  }
+
+  async function openKeyboardUnit(path = '/aluno/modulos?unidade=Apostila_DES_1') {
+    renderAt(path)
+    await screen.findByText('Texto da apostila para anotar pelo teclado.')
+    await readerEffectsDone()
+    const article = document.querySelector('article')
+    // O leitor pinta os trechos (data-para-id) depois que as anotações chegam.
+    await waitFor(() => expect(article.querySelector('[data-para-id="p1"]')).not.toBeNull())
+    return article
+  }
+
+  const parts = (article) => ({
+    plain: within(article).getByText('Texto da apostila para anotar pelo teclado.'),
+    withLink: within(article).getByText(/antes da aula\./),
+    quote: article.querySelector('blockquote'),
+    quoteParagraph: article.querySelector('blockquote p'),
+    firstItem: article.querySelector('ul > li'),
+    innerItem: article.querySelector('ul ul > li'),
+    secondItem: article.querySelectorAll('article > ul > li')[1],
+  })
+
+  it('o botão "Anotar trechos" (aria-pressed) põe os trechos de fora no Tab e tira ao desligar; desligado nenhum parágrafo é focável', async () => {
+    const article = await openKeyboardUnit()
+    const toggle = screen.getByRole('button', { name: 'Anotar trechos' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(article.querySelectorAll('[tabindex], [role="button"]')).toHaveLength(0)
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText(/Anotar trechos ligado: o Tab passa pelos trechos do texto/)).toBeInTheDocument()
+    const p = parts(article)
+    await waitFor(() => expect(p.plain).toHaveAttribute('tabindex', '0'))
+    // Parágrafo e citação sem nada focável dentro: botão com o início do texto no nome.
+    expect(p.plain).toHaveAttribute('role', 'button')
+    expect(within(article).getByRole('button', { name: 'Anotar: Texto da apostila para anotar pelo teclado.' })).toBe(p.plain)
+    expect(within(article).getByRole('button', { name: 'Anotar: Citação importante da aula.' })).toBe(p.quote)
+    // O parágrafo dentro da citação e o item de dentro não entram (o clique abre o de fora).
+    expect(p.quoteParagraph).not.toHaveAttribute('tabindex')
+    expect(p.innerItem).not.toHaveAttribute('tabindex')
+    // Com link dentro (botão com link dentro reprova no axe) e item de lista (role=button no
+    // li quebra a lista): ficam com o papel deles, no Tab, com a dica lida pelo leitor de tela.
+    for (const node of [p.withLink, p.firstItem, p.secondItem]) {
+      expect(node).toHaveAttribute('tabindex', '0')
+      expect(node).not.toHaveAttribute('role')
+      expect(node).toHaveAttribute('aria-describedby', 'anotar-trecho-dica')
+    }
+    expect(document.getElementById('anotar-trecho-dica')).toHaveTextContent('Trecho para anotar. Enter ou Espaço abre a anotação.')
+    expect(within(p.withLink).getByRole('link', { name: 'manual da rede' })).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await waitFor(() => expect(article.querySelectorAll('[tabindex], [role="button"], [aria-describedby], [aria-label]')).toHaveLength(0))
+    expect(screen.queryByText(/Anotar trechos ligado/)).not.toBeInTheDocument()
+  })
+
+  it('Enter abre a anotação do trecho focado; Espaço abre ao soltar e não rola; tecla vinda do link dentro do trecho não abre', async () => {
+    const article = await openKeyboardUnit()
+    fireEvent.click(screen.getByRole('button', { name: 'Anotar trechos' }))
+    const p = parts(article)
+    await waitFor(() => expect(p.plain).toHaveAttribute('tabindex', '0'))
+
+    p.plain.focus()
+    fireEvent.keyDown(p.plain, { key: 'Enter' })
+    let dialog = await screen.findByRole('dialog', { name: 'Anotação do parágrafo' })
+    expect(dialog).toHaveTextContent('Texto da apostila para anotar pelo teclado.')
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Rever no fim de semana.' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/student/annotation', expect.objectContaining({ key: 'Apostila_DES_1', paragraphId: 'p1', highlightedText: 'Texto da apostila para anotar pelo teclado.', note: 'Rever no fim de semana.' })))
+
+    // Espaço: o apertar não abre (e não deixa a página rolar); o soltar abre.
+    const down = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    p.quote.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.keyUp(p.quote, { key: ' ' })
+    dialog = await screen.findByRole('dialog', { name: 'Anotação do parágrafo' })
+    expect(dialog).toHaveTextContent('Citação importante da aula.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Item de lista também abre (o do item de fora, com o texto do de dentro junto).
+    fireEvent.keyDown(p.secondItem, { key: 'Enter' })
+    dialog = await screen.findByRole('dialog', { name: 'Anotação do parágrafo' })
+    expect(dialog).toHaveTextContent('Segundo item')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fechar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Enter no link dentro do trecho é do link; Ctrl+Enter e a tecla repetida também não abrem.
+    const link = within(p.withLink).getByRole('link', { name: 'manual da rede' })
+    const onLink = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    link.dispatchEvent(onLink)
+    expect(onLink.defaultPrevented).toBe(false)
+    fireEvent.keyDown(p.withLink, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(p.withLink, { key: 'Enter', repeat: true })
+    fireEvent.keyUp(link, { key: ' ' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    // Desligado, Enter no parágrafo não faz nada (e ele nem recebe o foco pelo Tab).
+    fireEvent.click(screen.getByRole('button', { name: 'Anotar trechos' }))
+    await waitFor(() => expect(p.plain).not.toHaveAttribute('tabindex'))
+    fireEvent.keyDown(p.plain, { key: 'Enter' })
+    fireEvent.keyUp(p.plain, { key: ' ' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('o trecho já anotado diz "Revisar anotação"; o clique continua valendo sempre e abre a anotação do trecho de fora', async () => {
+    annotationsAre({ p1: { highlightedText: 'Texto da apostila para anotar pelo teclado.', note: 'já anotado' } })
+    const article = await openKeyboardUnit()
+    const p = parts(article)
+    await waitFor(() => expect(p.plain).toHaveClass('bg-warning/10'))
+
+    // Desligado: o clique abre (como antes).
+    fireEvent.click(p.plain)
+    expect(await screen.findByDisplayValue('já anotado')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Fechar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // O parágrafo dentro da citação abre a anotação da citação (p3), como o clique sempre fez.
+    fireEvent.click(p.quoteParagraph)
+    let dialog = await screen.findByRole('dialog', { name: 'Anotação do parágrafo' })
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'citação' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/student/annotation', expect.objectContaining({ paragraphId: 'p3', highlightedText: 'Citação importante da aula.' })))
+    expect(mocks.post.mock.calls.filter(([url]) => url === '/api/student/annotation')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Anotar trechos' }))
+    await waitFor(() => expect(p.plain).toHaveAttribute('aria-label', 'Revisar anotação: Texto da apostila para anotar pelo teclado.'))
+    expect(p.quote).toHaveAttribute('aria-label', 'Anotar: Citação importante da aula.')
+    // Ligado, o clique também abre.
+    fireEvent.click(p.plain)
+    dialog = await screen.findByRole('dialog', { name: 'Anotação do parágrafo' })
+    expect(within(dialog).getByDisplayValue('já anotado')).toBeInTheDocument()
+  })
+
+  it('o parágrafo do link do Caderno (tabindex -1) fica no Tab com "Anotar trechos" e volta a -1 ao desligar', async () => {
+    const article = await openKeyboardUnit('/aluno/modulos?unidade=Apostila_DES_1&paragrafo=p1')
+    const p = parts(article)
+    await waitFor(() => expect(p.plain).toHaveAttribute('tabindex', '-1'))
+    const toggle = screen.getByRole('button', { name: 'Anotar trechos' })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(p.plain).toHaveAttribute('tabindex', '0'))
+    fireEvent.click(toggle)
+    await waitFor(() => expect(p.plain).toHaveAttribute('tabindex', '-1'))
+    expect(p.plain).not.toHaveAttribute('role')
+    expect(p.plain).not.toHaveAttribute('aria-label')
+  })
+
+  it('as lixeiras do fórum têm nome ("Excluir dúvida" e "Excluir resposta") e pedem confirmação', async () => {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => (url.startsWith('/api/forum') ? {
+      comments: [
+        { id: 'c1', studentName: 'Ana', studentEmail: 'ANA@x.local', text: 'Minha dúvida', replies: [
+          { id: 'r1', authorName: 'Ana', authorEmail: 'ana@x.local', text: 'Minha resposta' },
+          { id: 'r2', authorName: 'Prof. Bia', authorEmail: 'bia@x.local', text: 'Resposta do professor' },
+        ] },
+        { id: 'c2', studentName: 'Caio', studentEmail: 'caio@x.local', text: 'Dúvida do colega', replies: [] },
+      ],
+    } : base(url, options)))
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    await screen.findByText('Minha dúvida')
+    // Só nas mensagens da própria aluna, e todas com nome.
+    expect(screen.getAllByRole('button', { name: 'Excluir dúvida' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Excluir resposta' })).toHaveLength(1)
+    document.querySelectorAll('button').forEach((button) => {
+      expect(button.getAttribute('aria-label') || button.textContent.trim(), button.outerHTML).not.toBe('')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir resposta' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Excluir mensagem?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Excluir' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/forum/reply/delete', expect.objectContaining({ commentId: 'c1', replyId: 'r1' })))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir dúvida' }))
+    const confirm2 = await screen.findByRole('dialog', { name: 'Excluir mensagem?' })
+    fireEvent.click(within(confirm2).getByRole('button', { name: 'Excluir' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/forum/comment/delete', expect.objectContaining({ commentId: 'c1' })))
+  })
+})
