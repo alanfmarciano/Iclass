@@ -1,0 +1,77 @@
+// Acentos trocados numa página HTML (fase 4, AG9b / G3-L1b): texto UTF-8 que já foi lido
+// como Latin-1 e gravado de novo. Usado pelo materialConverter.js logo depois de saírem os
+// scripts e estilos, ANTES de o menu ('« Índice | Próxima »') e os rótulos das caixas de
+// destaque ('Atenção:') serem procurados: escritos com os acentos trocados, eles não seriam
+// reconhecidos.
+// - Página toda trocada (não tem mais acentos certos que trechos trocados): todo o texto, o
+//   title e o alt voltam certos; o código também, porque a página inteira foi relida errado.
+// - Página no resto certa (isMixedMojibake): cada bloco (parágrafo, título, célula, item)
+//   é decidido sozinho; só o bloco colado de um arquivo trocado (isSwappedPassage) volta
+//   certo. O texto que explica a troca, o exemplo entre aspas e o código ficam como estão.
+import { decodeText, hasMojibake, isMixedMojibake, isSwappedPassage, repairPassage } from './materialText.js'
+
+const SKIPPED = 'script, style, noscript, template'
+const CODE = 'pre, code, kbd, samp'
+const BLOCK = 'p, li, td, th, h1, h2, h3, h4, h5, h6, dt, dd, caption, summary, figcaption, legend, blockquote, pre, div, section, article, aside, main, header, footer, nav, details, form, fieldset, body'
+const HINT = /[ÂÃâïð-ô]/
+
+// Devolve { fixed, suspect, mixed }: quantos textos voltaram certos, quantos ainda têm rastro
+// de troca numa página toda trocada (para o aviso de conferir) e se sobrou trecho trocado de
+// propósito numa página no resto certa.
+export function fixPageAccents(doc, body) {
+  const result = { fixed: 0, suspect: 0, mixed: false }
+  const walker = doc.createTreeWalker(body, 4)
+  const codeNodes = []
+  const textNodes = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement
+    if (!parent || parent.closest(SKIPPED)) continue
+    if (parent.closest(CODE)) codeNodes.push(node)
+    else textNodes.push(node)
+  }
+  const labelled = Array.from(body.querySelectorAll('[title], img[alt], [aria-label]')).filter((el) => !el.closest(SKIPPED))
+  const ATTRS = ['title', 'alt', 'aria-label']
+  const attrText = (el) => ATTRS.map((name) => el.getAttribute(name) || '').join(' ')
+  const pageText = [...textNodes.map((node) => node.data), ...labelled.map(attrText)].join(' ')
+  if (!HINT.test(pageText) && !codeNodes.some((node) => HINT.test(node.data))) return result
+
+  const fixWhole = (value) => {
+    if (!HINT.test(value)) return value
+    const decoded = decodeText(new TextEncoder().encode(value), { checkMixed: false })
+    if (decoded.suspect) result.suspect += 1
+    if (decoded.text !== value) result.fixed += 1
+    return decoded.text
+  }
+  const fixPassage = (value) => {
+    const next = repairPassage(value)
+    if (next !== value) result.fixed += 1
+    return next
+  }
+
+  if (!isMixedMojibake(pageText)) {
+    textNodes.forEach((node) => { node.data = fixWhole(node.data) })
+    labelled.forEach((el) => ATTRS.forEach((name) => { if (el.hasAttribute(name)) el.setAttribute(name, fixWhole(el.getAttribute(name))) }))
+    // O código só é corrigido quando o resto da página também estava trocado.
+    if (result.fixed) codeNodes.forEach((node) => { node.data = fixWhole(node.data) })
+    return result
+  }
+
+  // Página no resto certa: bloco a bloco (o texto de um bloco é o dos nós cujo bloco mais
+  // próximo é ele; o código fica de fora).
+  const blocks = new Map()
+  textNodes.forEach((node) => {
+    const block = node.parentElement.closest(BLOCK) || body
+    if (!blocks.has(block)) blocks.set(block, [])
+    blocks.get(block).push(node)
+  })
+  blocks.forEach((nodes) => {
+    if (!isSwappedPassage(nodes.map((node) => node.data).join(''))) return
+    nodes.forEach((node) => { node.data = fixPassage(node.data) })
+  })
+  labelled.forEach((el) => ATTRS.forEach((name) => {
+    const value = el.getAttribute(name)
+    if (value && isSwappedPassage(value)) el.setAttribute(name, fixPassage(value))
+  }))
+  result.mixed = [...textNodes, ...codeNodes].some((node) => hasMojibake(node.data))
+  return result
+}
