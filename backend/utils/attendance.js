@@ -330,14 +330,36 @@ function isIgnoredNonSchoolRecord(rec) {
     return !!rec && rec.origin === 'login' && !!String(rec.naoLetivoId || '').trim();
 }
 
+// Registro arquivado na mesclagem de cadastros (fase 3, C22 / P4-S4; regra de colisão
+// de studentDataHandlers): o do cadastro que saiu, num dia (curso, turma e data) em que o
+// cadastro que ficou já tinha registro de peso igual ou maior (ORIGIN_RANK). Ele fica na
+// coleção (nunca apagar), com archived, archivedAt e mergedFrom, e fica fora da conta:
+// dedupeByDate, computeAttendanceStats e effectiveDayRecord o ignoram, a Chamada não o
+// mostra nem o substitui, e a exportação o traz marcado como fora da frequência. Assim o
+// registro que vale no dia não depende da ordem da lista, que muda ao reiniciar o
+// servidor ou restaurar um backup (a gravação mantém a linha antiga no lugar).
+function isArchivedAttendanceRecord(rec) {
+    return !!rec && typeof rec === 'object' && rec.archived === true;
+}
+
+// O registro conta na frequência? Não contam o do login em dia não letivo
+// (isIgnoredNonSchoolRecord) e o arquivado na mesclagem (isArchivedAttendanceRecord).
+function countsInAttendance(rec) {
+    return !!rec && !isIgnoredNonSchoolRecord(rec) && !isArchivedAttendanceRecord(rec);
+}
+
 // Mantém 1 registro por curso/turma/data, preferindo a chamada do professor
 // sobre marca manual e login automático. Evita dupla contagem na frequência.
-// O registro do login em dia não letivo fica de fora (isIgnoredNonSchoolRecord).
+// O registro do login em dia não letivo e o arquivado na mesclagem ficam de fora
+// (countsInAttendance).
 const ORIGIN_RANK = { chamada: 3, manual: 2, login: 1 };
+function originRank(rec) {
+    return (rec && ORIGIN_RANK[rec.origin]) || 0;
+}
 function dedupeByDate(records) {
     const best = new Map();
     (records || []).forEach(r => {
-        if (isIgnoredNonSchoolRecord(r)) return;
+        if (!countsInAttendance(r)) return;
         const key = `${r.courseId || ''}::${r.studentClass || ''}::${r.date || r.id}`;
         const cur = best.get(key);
         if (!cur || (ORIGIN_RANK[r.origin] || 0) >= (ORIGIN_RANK[cur.origin] || 0)) best.set(key, r);
@@ -350,12 +372,12 @@ const _freqPct = (p, f) => (p + f) ? Math.round((p / (p + f)) * 100) : null;
 // Estatística de frequência por aula: geral + por disciplina.
 // Denominador = aulas lançadas que contam (presente + falta não abonada).
 // Aulas abonadas ficam de fora do numerador e do denominador, e o registro do login em
-// dia não letivo também (isIgnoredNonSchoolRecord).
+// dia não letivo e o arquivado na mesclagem também (countsInAttendance).
 function computeAttendanceStats(records) {
     let presentes = 0, faltasContam = 0;
     const disc = {};
     (records || []).forEach(rec => {
-        if (isIgnoredNonSchoolRecord(rec)) return;
+        if (!countsInAttendance(rec)) return;
         const just = rec.justificativa || null;
         recordAulas(rec).forEach(a => {
             const did = a.disciplinaId || '';
@@ -510,11 +532,12 @@ function describe(rec) {
 }
 
 // O registro que vale naquele dia (o mesmo que dedupeByDate escolhe): a chamada sobre a
-// marcação manual, a manual sobre a do login; empate, o último da lista.
+// marcação manual, a manual sobre a do login; empate, o último da lista. O arquivado na
+// mesclagem nunca vale (isArchivedAttendanceRecord).
 function effectiveDayRecord(records) {
     let best = null;
     (records || []).forEach(r => {
-        if (!r || typeof r !== 'object') return;
+        if (!r || typeof r !== 'object' || isArchivedAttendanceRecord(r)) return;
         if (!best || (ORIGIN_RANK[r.origin] || 0) >= (ORIGIN_RANK[best.origin] || 0)) best = r;
     });
     return best;
@@ -673,7 +696,7 @@ module.exports = {
     hhmmToMin, deriveAulasFromArrival, aulaCountsAsFalta, recordAulas,
     classDayWindow, withinClassDayWindow,
     sanitizeAulas, sanitizeJustificativa, recordHasPresence, computeAttendanceStats,
-    dedupeByDate, isIgnoredNonSchoolRecord,
+    dedupeByDate, isIgnoredNonSchoolRecord, isArchivedAttendanceRecord, countsInAttendance, ORIGIN_RANK, originRank,
     ATTENDANCE_EDIT_SESSION_MS, attendanceSnapshot, statusKey, describe, effectiveDayRecord,
     shouldAuditAttendanceChange, attendanceBaseVersion, attendanceBaseVersionFields,
     attendanceCarryOver, formatDateBR, recordAttendanceAudit,

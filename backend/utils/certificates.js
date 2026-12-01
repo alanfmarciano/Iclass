@@ -452,6 +452,13 @@ function studentCertificates(memory, student) {
 
 // Certificado Emitido do aluno no mesmo curso e turma (o antigo, sem turma, conta para
 // qualquer turma do curso).
+// Chave de colisão da mesclagem de cadastros (C22): certificado não cancelado, por curso
+// e turma (o mesmo par que issuedDuplicate recusa na emissão). Cancelado não colide.
+function certificateMergeKey(cert) {
+    if (!isPlainObject(cert) || cert.status === STATUS_REVOKED) return null;
+    return `${text(cert.courseId)}::${text(cert.studentClass)}`;
+}
+
 function issuedDuplicate(memory, student, cls) {
     return studentCertificates(memory, student).find(cert => cert.status !== STATUS_REVOKED
         && text(cert.courseId) === text(cls.courseId)
@@ -1016,17 +1023,23 @@ studentData.registerStudentDataHandler({
             .filter(item => typeof aluno.owns === 'function' && aluno.owns(item.studentEmail, item, 'renamed'))
             .map(item => cleanExportRecord(studentExportRecord(item), 'aluno'));
     },
-    // Mesclar cadastros (P4-S4): os certificados do 'sai' passam para o 'fica'.
+    // Mesclar cadastros (P4-S4): os certificados do 'sai' passam para o 'fica'. Regra de
+    // colisão (certificateMergeKey): certificado válido do mesmo curso e turma nos dois
+    // não é cancelado nem arquivado (o papel impresso continua conferível pelo código):
+    // o do 'sai' passa com mergedFrom, e a prévia da mesclagem avisa para a escola
+    // decidir qual cancelar. mergedFrom sem o e-mail do 'sai' (sairia junto com ele).
     merge(memory, fica, sai) {
         if (!Array.isArray(memory.certificates)) return;
         const { records } = studentData.mergeOwnedRecords(memory.certificates, {
             isFica: record => ownedByAluno(record, fica),
             isSai: record => ownedByAluno(record, sai),
+            keyOf: certificateMergeKey,
             reassign: record => {
                 record.studentEmail = fica.email;
                 if (isNewFormat(record) || record.studentId) record.studentId = fica.id || null;
             },
-            origin: { studentEmail: sai.email, studentId: sai.id },
+            archive: () => {},
+            origin: { studentId: sai.id },
         });
         memory.certificates = records;
     },
@@ -1039,6 +1052,7 @@ studentData.registerStudentDataHandler({
 });
 
 module.exports = {
+    certificateMergeKey,
     SCHEMA_VERSION,
     STATUS_ISSUED,
     STATUS_REVOKED,

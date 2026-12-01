@@ -144,7 +144,7 @@ function monthStudents(account, cls, { de, ate }) {
         const date = String(record.date || '');
         if (date < de || date > ate || record.studentClass !== cls.name) return;
         if (record.courseId && String(record.courseId) !== String(cls.courseId)) return;
-        if (attendanceUtil.isIgnoredNonSchoolRecord(record)) return;
+        if (!attendanceUtil.countsInAttendance(record)) return;
         withRecord.add(String(record.studentEmail || '').trim().toLowerCase());
     });
     const all = db.memory.students || [];

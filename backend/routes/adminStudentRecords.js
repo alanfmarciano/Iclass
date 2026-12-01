@@ -38,10 +38,25 @@ const {
     validateLifecycleRequest,
 } = require('../utils/studentLifecycle.js');
 const { studentDataCountLabels } = require('../utils/studentDataHandlers.js');
+const { body, str } = require('../utils/inputSchema.js');
 
 const PERMISSION = 'students.destroy';
 const MERGE_PERMISSION = 'students.merge';
 const MERGE_BACKUP_ORIGIN = 'antes-mesclagem';
+
+// Corpo da prévia e da mesclagem (inputSchema: tipo e tamanho; a presença dos campos, a
+// palavra MESCLAR e o tamanho mínimo do motivo continuam em validateMergeRequest, com as
+// mensagens e os códigos de sempre). O id do aluno é 'alu_' + 16 hex; 64 deixa folga.
+const MERGE_ID_MAX = 64;
+const MERGE_PREVIEW_BODY = body({
+    keepId: str({ max: MERGE_ID_MAX, label: 'cadastro que fica' }),
+    mergeId: str({ max: MERGE_ID_MAX, label: 'cadastro que sai' }),
+});
+const MERGE_CONFIRM_BODY = body({
+    ...MERGE_PREVIEW_BODY.fields,
+    confirm: str({ max: 20, label: 'confirmação' }),
+    reason: str({ max: studentMerge.REASON_MAX, label: 'motivo' }),
+});
 
 // Data do último backup automático (ms) ou null, para a resposta e a tela.
 function lastBackupAt() {
@@ -121,6 +136,7 @@ function createAdminStudentRecordsRouter() {
     // os conflitos e se algo bloqueia. Não grava nada.
     router.post('/api/admin/students/merge/preview', (req, res) => {
         validateAdminPermission(req, res, MERGE_PERMISSION, () => {
+            if (!MERGE_PREVIEW_BODY.check(req, res)) return undefined;
             try {
                 const { keepId, mergeId } = studentMerge.validateMergeRequest(req.body);
                 const plan = studentMerge.planMerge(db.memory, { keepId, mergeId });
@@ -133,6 +149,7 @@ function createAdminStudentRecordsRouter() {
 
     router.post('/api/admin/students/merge', (req, res) => {
         validateAdminPermission(req, res, MERGE_PERMISSION, async (config, matchedAdmin) => {
+            if (!MERGE_CONFIRM_BODY.check(req, res)) return undefined;
             let request;
             try {
                 request = studentMerge.validateMergeRequest(req.body, { confirm: true });

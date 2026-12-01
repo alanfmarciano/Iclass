@@ -28,14 +28,24 @@
 //   studentEmailOwnership do que ficou junta os e-mails dos cadastros mesclados nele
 //   (mergedInto): anonimizar, apagar de vez e Meus dados do que ficou pegam também o que
 //   ainda está com o e-mail do que saiu (a trilha de auditoria dele, os logins).
-// - Presença no mesmo dia e turma nos dois: os registros ficam (nada é apagado) e o do
-//   'sai' vai para antes na lista; dedupeByDate e effectiveDayRecord escolhem pela origem
-//   (a chamada vale mais que o registro do login) e, na mesma origem, pelo último da
-//   lista: vale o do que fica.
+// - Presença no mesmo dia (curso, turma e data) nos dois (attendanceMergePlan): vale o
+//   registro de maior peso (a chamada do professor vale mais que a marcação manual, que
+//   vale mais que o registro do login) e, no empate, o do que fica. O do 'sai' que não
+//   vale fica arquivado na coleção (archived, archivedAt e mergedFrom, a regra de colisão
+//   de studentDataHandlers para coleção sem versões): nada é apagado, e a frequência, a
+//   Chamada e o diário o ignoram (attendance.isArchivedAttendanceRecord). A escolha fica
+//   gravada no registro, e não na ordem da lista, que muda ao reiniciar o servidor ou
+//   restaurar um backup.
+// - Pedidos de matrícula (enrollmentRequests) do 'sai' passam para o 'fica', com
+//   mergedFrom; o pendente para um curso em que o 'fica' já está matriculado (ou já tem
+//   pedido pendente) fica cancelado, com o motivo (mergeEnrollmentRequests).
 // - Prova: a entrega do que sai passa a ser uma tentativa do que fica (o resultado da
-//   prova segue a regra da aplicação: maior nota, última, média...). O estado da
-//   tentativa (studentExamState) muda de chave; se o que fica já tem a mesma chave, o do
-//   que sai fica onde está (é histórico; continua sendo do aluno pela posse dos e-mails).
+//   prova segue a regra da aplicação: maior nota, última, média...). Na aplicação em que
+//   os dois têm tentativa, as do que sai ganham número depois das do que fica (como na
+//   nota restaurada da lixeira), na entrega e no estado da tentativa (studentExamState),
+//   que muda de chave junto. Na prova antiga (chave sem aplicação), se o que fica já tem
+//   a mesma chave, o estado do que sai fica onde está (é histórico; continua sendo do
+//   aluno pela posse dos e-mails).
 // - Não passam: os dados do cadastro (nome, e-mail, telefone, responsável, aceites), a
 //   trilha de auditoria (as entradas continuam com o e-mail do que saiu, na ficha dele; a
 //   cópia da nota na lixeira passa, para restaurar no que ficou) e o registro de logins.
@@ -62,7 +72,8 @@ const academicCalendar = require('./academicCalendar.js');
 const assignments = require('./assignments.js');
 const attendanceUtil = require('./attendance.js');
 const enrollmentHistory = require('./enrollmentHistory.js');
-const { ACTIVE_APPLICATION_STATUSES, CLOSED_ATTEMPT_STATUSES } = require('./examApplications.js');
+const certificates = require('./certificates.js');
+const { ACTIVE_APPLICATION_STATUSES, CLOSED_ATTEMPT_STATUSES, examStateKey } = require('./examApplications.js');
 
 const MERGE_WORD = 'MESCLAR';
 const REASON_MIN = 3;
@@ -73,7 +84,8 @@ const MERGED_STATUS_REASON = 'Cadastro mesclado em outro cadastro do mesmo aluno
 // Entre o texto do que fica e o do que sai, quando os dois escreveram na mesma unidade do
 // caderno ou no mesmo trecho das anotações.
 const TEXT_SEPARATOR = '\n\n---- Texto do outro cadastro (mesclagem) ----\n\n';
-const ATTENDANCE_ORIGIN_RANK = { chamada: 3, manual: 2, login: 1 };
+// Pedido de matrícula pendente do 'sai' que não pode continuar pendente no 'fica'.
+const MERGED_REQUEST_CANCEL_REASON = 'Cancelada na mesclagem de cadastros: o cadastro que ficou já está matriculado neste curso ou já tinha um pedido para ele.';
 
 class StudentMergeError extends Error {
     constructor(status, message, { code, field, conflitos } = {}) {
@@ -258,6 +270,48 @@ function attendanceKey(record) {
     return `${text(record.courseId)}::${text(record.studentClass)}::${text(record.date) || text(record.id)}`;
 }
 
+// Presença no mesmo dia nos dois (ver o começo do arquivo). Só os registros que contam
+// (attendance.countsInAttendance) entram na conta. Para cada registro do 'sai' num dia em
+// que o 'fica' tem registro: peso (originRank) igual ou menor que o maior do 'fica' no
+// dia, ele fica arquivado (archive); maior, ele passa e vale (wins: o dia muda de
+// situação quando o registro que vale muda de statusKey). A prévia e a mesclagem usam o
+// mesmo plano, montado com o estado de agora. Devolve { sameDays, archive, changedDays:
+// [{ key, before, after }] }.
+function attendanceMergePlan(attendance, isFica, isSai) {
+    const ficaByKey = new Map();
+    list(attendance).forEach(record => {
+        if (!record || !isFica(record.studentEmail, record) || !attendanceUtil.countsInAttendance(record)) return;
+        const key = attendanceKey(record);
+        if (!ficaByKey.has(key)) ficaByKey.set(key, []);
+        ficaByKey.get(key).push(record);
+    });
+    const sameDays = new Set();
+    const archive = new Set();
+    const wins = new Map();
+    list(attendance).forEach(record => {
+        if (!record || !isSai(record.studentEmail, record) || !attendanceUtil.countsInAttendance(record)) return;
+        const key = attendanceKey(record);
+        const ficaRecords = ficaByKey.get(key);
+        if (!ficaRecords) return;
+        sameDays.add(key);
+        const best = Math.max(...ficaRecords.map(attendanceUtil.originRank));
+        if (attendanceUtil.originRank(record) <= best) {
+            archive.add(record);
+            return;
+        }
+        if (!wins.has(key)) wins.set(key, []);
+        wins.get(key).push(record);
+    });
+    const changedDays = [];
+    wins.forEach((records, key) => {
+        const before = attendanceUtil.effectiveDayRecord(ficaByKey.get(key));
+        const after = attendanceUtil.effectiveDayRecord(records);
+        if (!before || !after || attendanceUtil.statusKey(after) === attendanceUtil.statusKey(before)) return;
+        changedDays.push({ key, before, after });
+    });
+    return { sameDays, archive, changedDays };
+}
+
 // Tentativas abertas (studentExamState) de um contexto: [{ key, state, application }].
 function openAttemptsOf(memory, owns) {
     const applications = new Map(list(memory && memory.examApplications).filter(Boolean).map(item => [item.id, item]));
@@ -339,24 +393,18 @@ function planMerge(memory, { keepId, mergeId } = {}) {
         });
     });
 
-    // Presença no mesmo dia e turma.
+    // Presença no mesmo dia e turma (attendanceMergePlan).
     const attendance = list(memory.attendance).filter(Boolean);
     const saiAttendance = attendance.filter(record => isSai(record.studentEmail, record));
-    const ficaDays = new Set(attendance.filter(record => isFica(record.studentEmail, record)).map(attendanceKey));
-    const sameDays = new Set(saiAttendance.map(attendanceKey).filter(key => ficaDays.has(key)));
+    const attendancePlan = attendanceMergePlan(attendance, isFica, isSai);
+    const sameDays = attendancePlan.sameDays;
     if (sameDays.size) {
-        add('presenca_no_mesmo_dia', `Em ${sameDays.size === 1 ? '1 dia' : `${sameDays.size} dias`} os dois têm presença na mesma turma. Os registros ficam; vale o de maior peso (a chamada do professor vale mais que a marcação manual e o registro do login) e, no empate, o do cadastro que fica.`);
+        add('presenca_no_mesmo_dia', `Em ${sameDays.size === 1 ? '1 dia' : `${sameDays.size} dias`} os dois têm presença na mesma turma. Vale o registro de maior peso (a chamada do professor vale mais que a marcação manual e o registro do login) e, no empate, o do cadastro que fica; o outro fica guardado, fora da frequência.`);
     }
-    // No mesmo dia, o registro que vale é o de maior origem (effectiveDayRecord): se o do
-    // que sai passa a valer com outra marcação, a presença do aluno naquele dia muda. Na
-    // turma encerrada isso bloqueia, como a nota.
+    // Dia em que o registro do que sai, de peso maior, passa a valer com outra marcação: a
+    // presença do aluno naquele dia muda. Na turma encerrada isso bloqueia, como a nota.
     const closedDays = new Map();
-    sameDays.forEach(key => {
-        const ficaRecords = attendance.filter(record => isFica(record.studentEmail, record) && attendanceKey(record) === key);
-        const saiRecords = saiAttendance.filter(record => attendanceKey(record) === key);
-        const before = attendanceUtil.effectiveDayRecord(ficaRecords);
-        const after = attendanceUtil.effectiveDayRecord([...saiRecords, ...ficaRecords]);
-        if (!before || !after || after === before || attendanceUtil.statusKey(after) === attendanceUtil.statusKey(before)) return;
+    attendancePlan.changedDays.forEach(({ after }) => {
         const cls = findClass(memory, text(after.studentClass), text(after.courseId));
         if (!cls || !academicCalendar.isClassClosed(cls)) return;
         closedDays.set(cls.name, (closedDays.get(cls.name) || 0) + 1);
@@ -427,6 +475,27 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     }
     if (text(fica.matricula) && text(sai.matricula) && text(fica.matricula).toLowerCase() !== text(sai.matricula).toLowerCase()) {
         add('matricula_diferente', `O cadastro que fica continua com a matrícula ${text(fica.matricula)}; a matrícula ${text(sai.matricula)} do que sai deixa de valer para entrar no IClass.`);
+    }
+
+    // Pedidos de matrícula aguardando aprovação no que sai (mergeEnrollmentRequests): com
+    // os cursos do que fica depois da mesclagem (as turmas do que sai entram nele).
+    const requestPlan = enrollmentRequestPlan(fica, sai, [...ficaEntries, ...(saiClosed ? [] : newEntries)]);
+    if (requestPlan.keep.length) {
+        const names = requestPlan.keep.map(item => courseName(memory, item.courseId)).join(', ');
+        add('pedido_de_matricula', `${requestPlan.keep.length === 1 ? 'O pedido de matrícula' : `Os ${requestPlan.keep.length} pedidos de matrícula`} do cadastro que sai (${names}) ${requestPlan.keep.length === 1 ? 'passa' : 'passam'} para o que fica, aguardando aprovação em Matrículas.`);
+    }
+    if (requestPlan.cancel.length) {
+        const names = requestPlan.cancel.map(item => courseName(memory, item.courseId)).join(', ');
+        add('pedido_de_matricula_cancelado', `${requestPlan.cancel.length === 1 ? 'O pedido de matrícula' : `Os ${requestPlan.cancel.length} pedidos de matrícula`} do cadastro que sai (${names}) ${requestPlan.cancel.length === 1 ? 'fica cancelado' : 'ficam cancelados'}: o cadastro que fica já está matriculado nesse curso ou já tem um pedido para ele.`);
+    }
+
+    // Certificado emitido nos dois para o mesmo curso e turma: os dois continuam válidos
+    // (o código impresso continua conferível); a escola decide qual cancelar depois.
+    const ficaCertificateKeys = new Set(list(memory.certificates).filter(item => item && isFica(item.studentEmail, item)).map(certificates.certificateMergeKey).filter(Boolean));
+    const bothCertificates = list(memory.certificates).filter(item => item && isSai(item.studentEmail, item) && ficaCertificateKeys.has(certificates.certificateMergeKey(item)));
+    if (bothCertificates.length) {
+        const names = [...new Set(bothCertificates.map(item => courseName(memory, item.courseId)))].join(', ');
+        add('certificado_nos_dois', `Os dois têm certificado emitido do mesmo curso e turma (${names}). Os dois continuam válidos, com o código impresso; depois de mesclar, cancele na ficha do aluno o que não deve valer.`);
     }
 
     // Contagens do que passa para o que fica.
@@ -643,16 +712,67 @@ function mergeClasses(memory, fica, sai, { today }) {
     return added.map(entry => classEntryName(entry));
 }
 
+// Pedidos de matrícula aguardando aprovação no 'sai' (status 'pending'), na ordem da lista:
+// keep continua pendente no 'fica'; cancel fica cancelado, porque o 'fica' já está
+// matriculado no curso (entries: as turmas dele depois da mesclagem) ou já tem pedido
+// pendente para ele (um pedido pendente por curso, como no pedido do aluno).
+function enrollmentRequestPlan(fica, sai, entries) {
+    const enrolled = new Set(list(entries).map(entry => text(entry && entry.courseId)).filter(Boolean));
+    const pending = new Set(list(fica.enrollmentRequests).filter(item => isPlainObject(item) && item.status === 'pending').map(item => text(item.courseId)));
+    const keep = [];
+    const cancel = [];
+    list(sai.enrollmentRequests).forEach(request => {
+        if (!isPlainObject(request) || request.status !== 'pending') return;
+        const courseId = text(request.courseId);
+        if (enrolled.has(courseId) || pending.has(courseId)) { cancel.push(request); return; }
+        pending.add(courseId);
+        keep.push(request);
+    });
+    return { keep, cancel };
+}
+
+// Os pedidos de matrícula do 'sai' (todos, com o histórico) passam para o 'fica', com
+// mergedFrom ({ studentId, at }: sem o e-mail, que sairia junto com o cadastro); os de
+// enrollmentRequestPlan.cancel ficam cancelados, com o motivo. O 'sai' fica sem pedidos
+// (cadastro mesclado não é matriculado). Devolve { moved, cancelled }.
+function mergeEnrollmentRequests(fica, sai, { at }) {
+    const from = list(sai.enrollmentRequests).filter(isPlainObject);
+    if (!from.length) {
+        if (Array.isArray(sai.enrollmentRequests)) sai.enrollmentRequests = [];
+        return { moved: 0, cancelled: 0 };
+    }
+    const { cancel } = enrollmentRequestPlan(fica, sai, studentClassEntries(fica));
+    const into = Array.isArray(fica.enrollmentRequests) ? fica.enrollmentRequests : [];
+    from.forEach(request => {
+        const moved = { ...request, mergedFrom: [...list(request.mergedFrom), { studentId: sai.id || null, at }] };
+        if (cancel.includes(request)) {
+            moved.status = 'cancelled';
+            moved.cancelReason = MERGED_REQUEST_CANCEL_REASON;
+            moved.updatedAt = at;
+        }
+        into.push(moved);
+    });
+    fica.enrollmentRequests = into;
+    sai.enrollmentRequests = [];
+    return { moved: from.length, cancelled: cancel.length };
+}
+
 // ------------------------------------------------------------ os blocos de hoje
-function coreMerge(memory, plan, { today }) {
+function coreMerge(memory, plan, { today, at }) {
     const { fica, sai, isSai, isFica } = plan.internal;
     const target = normalizeEmail(fica.email);
     const ficaName = text(fica.name);
+
+    // Prova: na aplicação em que os dois têm tentativa, as do que sai ganham número depois
+    // das do que fica (ver o começo do arquivo). Antes de trocar o e-mail das entregas.
+    const attemptShift = attemptNumberShift(memory, isFica, isSai);
 
     // Notas de prova (como a cascata das notas na troca de e-mail): o e-mail e o nome do
     // aluno na entrega passam a ser os do que fica.
     list(memory.submissions).forEach(sub => {
         if (!sub || !sub.student || typeof sub.student !== 'object' || !isSai(sub.student.email, sub)) return;
+        const shift = sub.applicationId ? attemptShift.get(String(sub.applicationId)) : 0;
+        if (shift) sub.attemptNumber = (Number(sub.attemptNumber) || 1) + shift;
         sub.student = { ...sub.student, email: target, name: ficaName || sub.student.name };
         if (sub.student.nomeSocial !== undefined) sub.student.nomeSocial = text(fica.nomeSocial);
         if (sub.student.matricula !== undefined) sub.student.matricula = text(fica.matricula);
@@ -664,26 +784,19 @@ function coreMerge(memory, plan, { today }) {
         if (sub.nomeSocial !== undefined) sub.nomeSocial = text(fica.nomeSocial);
     });
 
-    // Presença: muda de dono. No mesmo dia e turma, o registro do que sai vai para antes
-    // (ver o começo do arquivo).
+    // Presença: muda de dono. No mesmo dia e turma, o do que sai que não vale fica
+    // arquivado (attendanceMergePlan; ver o começo do arquivo). A lista não muda de ordem.
     if (Array.isArray(memory.attendance)) {
-        const ficaDays = new Map();
+        const { archive } = attendanceMergePlan(memory.attendance, isFica, isSai);
         memory.attendance.forEach(record => {
-            if (!record || !isFica(record.studentEmail, record)) return;
-            const key = attendanceKey(record);
-            const rank = ATTENDANCE_ORIGIN_RANK[record.origin] || 0;
-            if (!ficaDays.has(key) || ficaDays.get(key) < rank) ficaDays.set(key, rank);
-        });
-        const front = [];
-        const rest = [];
-        memory.attendance.forEach(record => {
-            if (!record || !isSai(record.studentEmail, record)) { rest.push(record); return; }
-            const key = attendanceKey(record);
+            if (!record || !isSai(record.studentEmail, record)) return;
             record.studentEmail = target;
-            if (ficaDays.has(key)) front.push(record);
-            else rest.push(record);
+            if (!archive.has(record)) return;
+            record.archived = true;
+            record.archivedAt = at;
+            // Sem o e-mail do que saiu (sairia junto com o cadastro dele): o id basta.
+            record.mergedFrom = [...list(record.mergedFrom), { studentId: sai.id || null, recordId: record.id === undefined ? null : record.id, at }];
         });
-        if (front.length) memory.attendance = [...front, ...rest];
     }
 
     // Coleções por studentEmail (as da troca de e-mail, menos certificados, que têm handler,
@@ -737,16 +850,22 @@ function coreMerge(memory, plan, { today }) {
     mergeAnnotations(memory, target, isSai);
     mergeReleasedItems(memory, target, isSai);
 
-    // Estado das tentativas de prova.
+    // Estado das tentativas de prova: muda de chave (com o número novo da tentativa, na
+    // aplicação em que os dois têm tentativa).
     const examState = isPlainObject(memory.studentExamState) ? memory.studentExamState : null;
     if (examState) {
         Object.keys(examState).forEach(key => {
             const state = examState[key];
             if (!state || typeof state !== 'object' || !isSai(state.studentEmail)) return;
             const from = normalizeEmail(state.studentEmail);
-            const renamedKey = key.includes('::') ? key.replace(`::${from}::`, `::${target}::`) : key.replace(`${from}_`, `${target}_`);
+            const shift = state.applicationId ? attemptShift.get(String(state.applicationId)) : 0;
+            const number = (Number(state.attemptNumber) || 1) + (shift || 0);
+            const renamedKey = state.applicationId && key.includes('::')
+                ? examStateKey({ applicationId: state.applicationId, studentEmail: target, attemptNumber: number })
+                : (key.includes('::') ? key.replace(`::${from}::`, `::${target}::`) : key.replace(`${from}_`, `${target}_`));
             if (renamedKey !== key && own(examState, renamedKey)) return;
             state.studentEmail = target;
+            if (shift) state.attemptNumber = number;
             if (renamedKey !== key) { examState[renamedKey] = state; delete examState[key]; }
         });
     }
@@ -776,7 +895,39 @@ function coreMerge(memory, plan, { today }) {
         Object.values((cls && isPlainObject(cls.onlineExamConfigs)) ? cls.onlineExamConfigs : {}).forEach(config => examHolder(config, 'student'));
     });
 
-    return { turmasNovas: mergeClasses(memory, fica, sai, { today }) };
+    const turmasNovas = mergeClasses(memory, fica, sai, { today });
+    // Pedidos de matrícula: depois das turmas (o pedido para um curso em que o que fica
+    // passou a estar matriculado fica cancelado).
+    const pedidos = mergeEnrollmentRequests(fica, sai, { at });
+    return { turmasNovas, pedidos };
+}
+
+// Quanto somar ao número das tentativas do que sai, por aplicação: só nas aplicações em
+// que o que fica também tem tentativa (entrega ou estado), o maior número dele. Map
+// applicationId -> deslocamento.
+function attemptNumberShift(memory, isFica, isSai) {
+    const ficaMax = new Map();
+    const saiApps = new Set();
+    const note = (applicationId, number, owner) => {
+        const id = text(applicationId);
+        if (!id) return;
+        if (owner === 'sai') { saiApps.add(id); return; }
+        ficaMax.set(id, Math.max(ficaMax.get(id) || 0, Number(number) || 1));
+    };
+    const ownerOf = email => (isFica(email) ? 'fica' : (isSai(email) ? 'sai' : null));
+    list(memory.submissions).forEach(sub => {
+        if (!sub || !sub.applicationId || !sub.student || typeof sub.student !== 'object') return;
+        const owner = isFica(sub.student.email, sub) ? 'fica' : (isSai(sub.student.email, sub) ? 'sai' : null);
+        if (owner) note(sub.applicationId, sub.attemptNumber, owner);
+    });
+    Object.values(isPlainObject(memory.studentExamState) ? memory.studentExamState : {}).forEach(state => {
+        if (!state || typeof state !== 'object' || !state.applicationId) return;
+        const owner = ownerOf(state.studentEmail);
+        if (owner) note(state.applicationId, state.attemptNumber, owner);
+    });
+    const shift = new Map();
+    saiApps.forEach(id => { if (ficaMax.has(id)) shift.set(id, ficaMax.get(id)); });
+    return shift;
 }
 
 // O cadastro que saiu (ver o começo do arquivo): o mesmo objeto, mudado no lugar.
@@ -815,8 +966,11 @@ function mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at =
     const contagens = { ...plan.contagens, ...Object.fromEntries(plan.outros.map(item => [item.chave, item.quantidade])) };
     const before = snapshotMemory(memory);
     let turmasNovas = [];
+    let pedidos = { moved: 0, cancelled: 0 };
     try {
-        turmasNovas = coreMerge(memory, plan, { today }).turmasNovas;
+        const core = coreMerge(memory, plan, { today, at });
+        turmasNovas = core.turmasNovas;
+        pedidos = core.pedidos;
         // Coleções novas da fase 3: cada uma pelo handler dela, com a regra de colisão.
         studentData.mergeStudentData(memory, ficaCtx, saiCtx);
         retireMergedStudent(sai, fica, { actor: by, at });
@@ -837,6 +991,7 @@ function mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at =
                 mergedEmail: normalizeEmail(sai.email),
                 contagens,
                 ...(turmasNovas.length ? { turmasNovas } : {}),
+                ...(pedidos.moved ? { pedidosDeMatricula: pedidos.moved, pedidosCancelados: pedidos.cancelled } : {}),
                 ...(plan.notasQueMudam.length ? { notasQueMudam: plan.notasQueMudam.length } : {}),
                 backup: backup || null,
             },
@@ -863,6 +1018,7 @@ module.exports = {
     MERGED_STATUS,
     MERGED_STATUS_REASON,
     TEXT_SEPARATOR,
+    MERGED_REQUEST_CANCEL_REASON,
     StudentMergeError,
     mergeErrorBody,
     validateMergeRequest,

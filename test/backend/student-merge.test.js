@@ -312,13 +312,18 @@ test('[UC-IDENT-004] confirmar: backup antes-mesclagem, tudo do duplicado no que
     const notas = db.memory.submissions.filter(item => item.student.email === FICA.email).map(item => item.id).sort();
     assert.deepEqual(notas, ['sub-fica-1', 'sub-sai-1', 'sub-sai-2']);
     assert.equal(db.memory.submissions.find(item => item.id === 'sub-sai-1').student.name, FICA.name);
-    // Presença: passa; no mesmo dia, o registro do duplicado vai para antes (vale o do que fica).
+    // Presença: passa; no mesmo dia (mesmo peso), o registro do duplicado fica arquivado
+    // com mergedFrom (vale o do que fica), sem mudar a ordem da lista.
     assert.equal(db.memory.attendance.filter(item => item.studentEmail === SAI.email).length, 0);
-    const ids = db.memory.attendance.map(item => item.id);
-    assert.ok(ids.indexOf('att-sai-1') < ids.indexOf('att-fica-1'));
+    assert.deepEqual(db.memory.attendance.map(item => item.id), ['att-fica-1', 'att-sai-1', 'att-sai-2']);
+    const archived = db.memory.attendance.find(item => item.id === 'att-sai-1');
+    assert.equal(archived.archived, true);
+    assert.ok(archived.archivedAt > 0);
+    assert.deepEqual(archived.mergedFrom, [{ studentId: SAI.id, recordId: 'att-sai-1', at: archived.archivedAt }]);
+    assert.equal(db.memory.attendance.find(item => item.id === 'att-sai-2').archived, undefined, 'o dia que só o duplicado tinha passa e conta');
     const attendance = require('../../backend/utils/attendance.js');
     const day = attendance.dedupeByDate(db.memory.attendance.filter(item => item.studentEmail === FICA.email && item.date === '2026-03-02'));
-    assert.equal(day[0].id, 'att-fica-1');
+    assert.deepEqual(day.map(item => item.id), ['att-fica-1']);
     // Progresso (união), caderno (junta com separador), anotações (união; a mesma nota junta).
     assert.deepEqual(db.memory.progress[FICA.email], { Apostila_1: true, Apostila_2: true });
     assert.equal(db.memory.progress[SAI.email], undefined);
@@ -344,10 +349,16 @@ test('[UC-IDENT-004] confirmar: backup antes-mesclagem, tudo do duplicado no que
     const app1 = db.memory.examApplications.find(item => item.id === 'app1');
     assert.deepEqual(app1.studentAdjustments, { [FICA.email]: 10 });
     assert.deepEqual(app1.studentVersions, { [FICA.email]: 'A' });
-    // Estado das tentativas: muda de chave; o que colide fica onde estava.
+    // Estado das tentativas: muda de chave. Na aplicação em que os dois têm tentativa, a do
+    // duplicado ganha o número seguinte ao do que fica (na entrega e no estado).
     assert.ok(db.memory.studentExamState[`app2::${FICA.email}::1`]);
     assert.equal(db.memory.studentExamState[`app1::${FICA.email}::1`].status, 'submitted');
-    assert.equal(db.memory.studentExamState[`app1::${SAI.email}::1`].studentEmail, SAI.email);
+    assert.equal(db.memory.studentExamState[`app1::${SAI.email}::1`], undefined);
+    assert.equal(db.memory.studentExamState[`app1::${FICA.email}::2`].attemptNumber, 2);
+    assert.equal(db.memory.studentExamState[`app1::${FICA.email}::2`].studentEmail, FICA.email);
+    assert.equal(db.memory.submissions.find(item => item.id === 'sub-sai-1').attemptNumber, 2);
+    assert.equal(db.memory.submissions.find(item => item.id === 'sub-fica-1').attemptNumber, undefined, 'a tentativa do que fica não muda');
+    assert.equal(db.memory.submissions.find(item => item.id === 'sub-sai-2').attemptNumber, undefined, 'na aplicação só do duplicado, o número fica');
     // A cópia da nota na lixeira passa (restaurar devolve ao que ficou); a trilha fica.
     const lixeira = db.memory.auditLogs.find(item => item.id === 'audit-lixeira');
     assert.equal(lixeira.details.deletedSubmission.student.email, FICA.email);
@@ -538,4 +549,183 @@ test('[UC-IDENT-004] apagar de vez o duplicado sozinho tira o e-mail dele da ent
     assert.equal(findStudent(SAI.email), undefined);
     assert.ok(findStudent(OUTRO.email));
     assert.equal(JSON.stringify(db.memory.auditLogs).includes(SAI.email), false);
+});
+
+// Regressão (C22, rodada 1 de ajuste): o empate no mesmo dia dependia da ordem da lista
+// (o do duplicado ia para antes); a gravação mantém a linha no lugar e o boot lê pela
+// ordem do banco, então depois de reiniciar valia o do duplicado e a frequência mudava.
+test('[UC-IDENT-004] presença do mesmo dia: o registro do duplicado fica arquivado, e o dia continua o do que fica depois de reiniciar ou com a lista em outra ordem', async () => {
+    const attendance = require('../../backend/utils/attendance.js');
+    const { classAttendanceByEmail } = require('../../backend/utils/gradebook.js');
+    // Chamada do professor no mesmo dia para os dois (mesma origem): o que fica presente,
+    // o duplicado com falta. Mais um dia em que o que fica teve falta.
+    Object.assign(db.memory.attendance.find(item => item.id === 'att-fica-1'), { origin: 'chamada', aulas: [{ ordem: 1, status: 'presente' }, { ordem: 2, status: 'presente' }] });
+    Object.assign(db.memory.attendance.find(item => item.id === 'att-sai-1'), { origin: 'chamada', aulas: [{ ordem: 1, status: 'falta' }, { ordem: 2, status: 'falta' }], justificativa: null });
+    db.memory.attendance.push({ id: 'att-fica-2', studentEmail: FICA.email, studentClass: CLASS, courseId: COURSE, date: '2026-03-04', origin: 'chamada', aulas: [{ ordem: 1, status: 'falta' }] });
+    await db.save();
+    const freqOfFica = memory => classAttendanceByEmail(memory, { courseId: COURSE, studentClass: CLASS }).get(FICA.email).stats;
+    const before = freqOfFica(db.memory);
+    assert.deepEqual([before.presentes, before.faltasContam], [2, 1]);
+
+    const pv = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    assert.match(pv.body.conflitos.find(item => item.tipo === 'presenca_no_mesmo_dia').mensagem, /no empate, o do cadastro que fica; o outro fica guardado, fora da frequência/);
+    assert.equal((await merge(confirmBody())).status, 200);
+    const sai1 = db.memory.attendance.find(item => item.id === 'att-sai-1');
+    assert.equal(sai1.archived, true);
+    assert.equal(sai1.studentEmail, FICA.email);
+    assert.equal(JSON.stringify(sai1.mergedFrom).includes(SAI.email), false, 'mergedFrom sem o e-mail do duplicado');
+    // Na memória: o dia do duplicado (03/03) passa a contar; o do mesmo dia não.
+    const after = freqOfFica(db.memory);
+    assert.deepEqual([after.presentes, after.faltasContam], [3, 1]);
+    // Com a lista em outra ordem (o duplicado por último), o resultado é o mesmo.
+    const reversed = { ...db.memory, attendance: [...db.memory.attendance].reverse() };
+    assert.deepEqual(freqOfFica(reversed), after);
+    const day = db.memory.attendance.filter(item => item.studentEmail === FICA.email && item.date === '2026-03-02');
+    assert.equal(attendance.effectiveDayRecord(day).id, 'att-fica-1');
+    assert.equal(attendance.effectiveDayRecord([...day].reverse()).id, 'att-fica-1');
+    // Depois de reiniciar: o que o banco devolve (na ordem das linhas gravadas) dá a mesma
+    // frequência, e o registro do duplicado continua arquivado.
+    const stored = await db.readStoredData();
+    assert.equal(stored.memory.attendance.find(item => item.id === 'att-sai-1').archived, true);
+    assert.deepEqual(freqOfFica(stored.memory), after);
+
+    // A Chamada do dia não mostra o arquivado e, ao ser regravada, não o apaga.
+    const roster = await admin(request(app).get(`/api/admin/attendance/roster?studentClass=${CLASS}&courseId=${COURSE}&date=2026-03-02`));
+    assert.equal(roster.status, 200, JSON.stringify(roster.body));
+    const row = roster.body.roster.find(item => item.email === FICA.email);
+    assert.deepEqual(row.aulas.map(item => item.status), ['presente', 'presente']);
+    const saved = await admin(request(app).post('/api/admin/attendance/bulk')).send({ studentClass: CLASS, courseId: COURSE, date: '2026-03-02', concluida: true, entries: [{ email: FICA.email, aulas: [{ ordem: 1, status: 'presente' }, { ordem: 2, status: 'falta' }] }] });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.ok(db.memory.attendance.find(item => item.id === 'att-sai-1' && item.archived === true), 'o arquivado continua guardado');
+    assert.equal(db.memory.attendance.some(item => item.id === 'att-fica-1'), false, 'o do dia foi regravado pela chamada');
+    const regravado = freqOfFica(db.memory);
+    assert.deepEqual([regravado.presentes, regravado.faltasContam], [2, 2]);
+    // A exportação traz o arquivado marcado como fora da frequência.
+    const csv = await admin(request(app).get(`/api/admin/attendance/export?studentClass=${CLASS}&courseId=${COURSE}`));
+    assert.equal(csv.status, 200);
+    assert.match(csv.text, /Sim: registro do cadastro mesclado/);
+    // A ficha (calendário do mês) não marca o dia pelo arquivado.
+    const month = await admin(request(app).get(`/api/admin/student/attendance?email=${encodeURIComponent(FICA.email)}&month=2026-03`));
+    assert.equal(month.body.days['2026-03-02'], 'chamada');
+});
+
+test('[UC-IDENT-004] presença do mesmo dia na turma encerrada: o empate não bloqueia; o registro do duplicado de peso maior, com outra marcação, bloqueia', async () => {
+    db.memory.classes.find(item => item.name === CLASS).encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
+    // Sem as notas e a tarefa que mudariam (o portão delas tem o próprio teste).
+    db.memory.submissions = db.memory.submissions.filter(item => item.id !== 'sub-sai-1');
+    db.memory.assignmentSubmissions = db.memory.assignmentSubmissions.filter(item => item.studentEmail !== SAI.email);
+    Object.assign(db.memory.attendance.find(item => item.id === 'att-fica-1'), { origin: 'chamada', aulas: [{ ordem: 1, status: 'presente' }] });
+    Object.assign(db.memory.attendance.find(item => item.id === 'att-sai-1'), { origin: 'chamada', aulas: [{ ordem: 1, status: 'falta' }] });
+    // A ordem da lista não muda a decisão.
+    for (const order of ['fica-primeiro', 'sai-primeiro']) {
+        if (order === 'sai-primeiro') db.memory.attendance.reverse();
+        const res = await preview({ keepId: FICA.id, mergeId: SAI.id });
+        assert.equal(res.status, 200);
+        assert.equal(res.body.conflitos.some(item => item.tipo === 'presenca_turma_encerrada'), false, order);
+        assert.equal(res.body.bloqueado, false, JSON.stringify(res.body.conflitos));
+    }
+    // Do que fica, só a presença do login (peso menor): a chamada do duplicado passa a valer.
+    Object.assign(db.memory.attendance.find(item => item.id === 'att-fica-1'), { origin: 'login' });
+    const blocked = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    assert.deepEqual(blocked.body.conflitos.filter(item => item.bloqueia).map(item => item.tipo), ['presenca_turma_encerrada']);
+    // Mesma marcação: nada muda, não bloqueia.
+    db.memory.attendance.find(item => item.id === 'att-sai-1').aulas = [{ ordem: 1, status: 'presente' }];
+    db.memory.attendance.find(item => item.id === 'att-fica-1').aulas = [{ ordem: 1, status: 'presente' }];
+    assert.equal((await preview({ keepId: FICA.id, mergeId: SAI.id })).body.bloqueado, false);
+});
+
+test('[UC-IDENT-004] pedidos de matrícula do duplicado: o pendente passa para o que fica; o de curso que ele já tem fica cancelado; o mesclado não é aprovado', async () => {
+    db.memory.courses.push({ id: 'curso-dois', name: 'Curso dois', structure: [] });
+    db.memory.classes.push({ name: 'D1', courseId: 'curso-dois', period: 'Noite', registrationEnabled: true });
+    findStudent(SAI.email).enrollmentRequests = [
+        { id: 'enr-novo', courseId: 'curso-dois', requestedClassName: 'D1', status: 'pending', createdAt: Date.now() - DAY },
+        { id: 'enr-repetido', courseId: COURSE, requestedClassName: CLASS, status: 'pending', createdAt: Date.now() - DAY },
+        { id: 'enr-antigo', courseId: COURSE, requestedClassName: CLASS, status: 'rejected', rejectionReason: 'Turma cheia', createdAt: Date.now() - 9 * DAY },
+    ];
+    const pv = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    assert.match(pv.body.conflitos.find(item => item.tipo === 'pedido_de_matricula').mensagem, /Curso dois/);
+    assert.match(pv.body.conflitos.find(item => item.tipo === 'pedido_de_matricula_cancelado').mensagem, /Curso da mesclagem/);
+    assert.equal(pv.body.bloqueado, false);
+    const res = await merge(confirmBody());
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const fica = findStudent(FICA.email);
+    const byId = Object.fromEntries(fica.enrollmentRequests.map(item => [item.id, item]));
+    assert.equal(byId['enr-novo'].status, 'pending');
+    assert.equal(byId['enr-repetido'].status, 'cancelled');
+    assert.equal(byId['enr-repetido'].cancelReason, studentMerge.MERGED_REQUEST_CANCEL_REASON);
+    assert.equal(byId['enr-antigo'].status, 'rejected', 'o histórico passa como estava');
+    assert.ok(Object.values(byId).every(item => item.mergedFrom[0].studentId === SAI.id && !JSON.stringify(item.mergedFrom).includes(SAI.email)));
+    assert.deepEqual(findStudent(SAI.email).enrollmentRequests, []);
+    // A lista da Secretaria mostra o pedido no que ficou, e aprovar matricula o que ficou.
+    const listed = await admin(request(app).get('/api/admin/enrollment-requests'));
+    const pending = listed.body.requests.filter(item => item.status === 'pending');
+    assert.deepEqual(pending.map(item => [item.id, item.studentEmail]), [['enr-novo', FICA.email]]);
+    const approved = await admin(request(app).post('/api/admin/enrollment-requests/enr-novo/approve')).send({ className: 'D1' });
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.ok(findStudent(FICA.email).classes.some(item => item.name === 'D1' && item.courseId === 'curso-dois'));
+    assert.deepEqual(findStudent(SAI.email).classes, []);
+    // Pedido que ficou num cadastro mesclado (dado antigo): aprovar recusa.
+    findStudent(SAI.email).enrollmentRequests = [{ id: 'enr-sobra', courseId: 'curso-dois', requestedClassName: 'D1', status: 'pending', createdAt: Date.now() }];
+    const refused = await admin(request(app).post('/api/admin/enrollment-requests/enr-sobra/approve')).send({ className: 'D1' });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'student_merged');
+    assert.deepEqual(findStudent(SAI.email).classes, []);
+});
+
+test('[UC-IDENT-004] "Esqueci a senha" com o e-mail do cadastro mesclado vai para o que ficou', async () => {
+    assert.equal((await merge(confirmBody())).status, 200);
+    const res = await request(app).post('/api/student/recover').send({ email: SAI.email });
+    assert.equal(res.status, 200);
+    assert.equal(findStudent(SAI.email).recoveryRequested, undefined, 'o mesclado não vira pendência');
+    assert.equal(findStudent(FICA.email).recoveryRequested, true);
+});
+
+test('[UC-IDENT-004] certificado emitido nos dois no mesmo curso e turma: os dois continuam válidos, com aviso na prévia', async () => {
+    db.memory.certificates = [
+        { id: 'cert-fica', studentEmail: FICA.email, courseId: COURSE, studentClass: CLASS, status: 'Emitido', code: 'CERT-F' },
+        { id: 'cert-sai', studentEmail: SAI.email, courseId: COURSE, studentClass: CLASS, status: 'Emitido', code: 'CERT-S' },
+        { id: 'cert-sai-cancelado', studentEmail: SAI.email, courseId: COURSE, studentClass: CLASS2, status: 'Cancelado', code: 'CERT-C' },
+    ];
+    const pv = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    const aviso = pv.body.conflitos.find(item => item.tipo === 'certificado_nos_dois');
+    assert.ok(aviso);
+    assert.equal(aviso.bloqueia, false);
+    assert.match(aviso.mensagem, /cancele na ficha do aluno o que não deve valer/);
+    assert.equal((await merge(confirmBody())).status, 200);
+    const sai = db.memory.certificates.find(item => item.id === 'cert-sai');
+    assert.equal(sai.studentEmail, FICA.email);
+    assert.equal(sai.status, 'Emitido', 'o papel impresso continua válido');
+    assert.equal(sai.mergedFrom[0].studentId, SAI.id);
+    assert.equal(sai.mergedFrom[0].studentEmail, null, 'sem o e-mail do duplicado');
+    assert.equal(db.memory.certificates.find(item => item.id === 'cert-sai-cancelado').mergedFrom, undefined);
+});
+
+test('[UC-IDENT-004] o comprovante de falta que veio do duplicado abre na ficha do que ficou', async () => {
+    const fileStore = require('../../backend/utils/storage.js');
+    const saiStudent = findStudent(SAI.email);
+    const folder = fileStore.studentDir({ ...saiStudent, matricula: 'MAT-999' });
+    const atestados = path.join(folder, 'atestados');
+    fs.mkdirSync(atestados, { recursive: true });
+    fs.writeFileSync(path.join(atestados, 'atestado.pdf'), '%PDF-1.4 teste');
+    const rel = fileStore.relFromData(path.join(atestados, 'atestado.pdf'));
+    Object.assign(db.memory.attendance.find(item => item.id === 'att-sai-2'), { aulas: [{ ordem: 1, status: 'justificada' }], justificativa: { tipo: 'atestado', abonado: true, arquivo: rel } });
+    assert.equal((await merge(confirmBody())).status, 200);
+    const url = file => `/api/admin/attendance/justification-file?studentEmail=${encodeURIComponent(FICA.email)}&file=${encodeURIComponent(file)}`;
+    const ok = await admin(request(app).get(url(rel)));
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    // Arquivo de outra pasta que nenhuma presença do aluno cita: continua recusado.
+    const other = fileStore.relFromData(path.join(fileStore.studentDir(findStudent(OUTRO.email)), 'x.pdf'));
+    assert.equal((await admin(request(app).get(url(other)))).status, 403);
+});
+
+test('[UC-IDENT-004] corpo da prévia e da mesclagem conferido por schema (tipo e tamanho)', async () => {
+    const wrongType = await preview({ keepId: { id: FICA.id }, mergeId: SAI.id });
+    assert.equal(wrongType.status, 400);
+    assert.equal(wrongType.body.field, 'keepId');
+    const tooLong = await merge(confirmBody({ reason: 'x'.repeat(501) }));
+    assert.equal(tooLong.status, 400);
+    assert.equal(tooLong.body.field, 'reason');
+    const list = await admin(request(app).post('/api/admin/students/merge')).send([FICA.id, SAI.id]);
+    assert.equal(list.status, 400);
+    assert.equal(findStudent(SAI.email).mergedInto, undefined);
 });

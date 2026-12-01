@@ -576,7 +576,9 @@ Quem já tem nota na avaliação fica como está (a conferência diz qual: a not
 
 Depois de mesclar:
 
-- Tudo o que era do cadastro que saiu fica no que ficou. Quando os dois têm a mesma coisa, nada se perde: na tarefa entregue pelos dois, as entregas viram versões de uma só e vale a correção do que fica; no caderno, os dois textos ficam juntos; na presença do mesmo dia, vale o registro de maior peso (a chamada vale mais que o registro do login).
+- Tudo o que era do cadastro que saiu fica no que ficou. Quando os dois têm a mesma coisa, nada se perde: na tarefa entregue pelos dois, as entregas viram versões de uma só e vale a correção do que fica; no caderno, os dois textos ficam juntos; na presença do mesmo dia, vale o registro de maior peso (a chamada vale mais que a marcação manual e o registro do login) e, no empate, o do cadastro que fica. O outro registro fica guardado, fora da frequência (na exportação da presença ele aparece marcado).
+- Os pedidos de matrícula do cadastro que saiu passam para o que ficou e aparecem em **Matrículas**. Se o que ficou já está no curso pedido (ou já tinha pedido), o pedido fica cancelado, com o motivo.
+- Se os dois tinham certificado emitido do mesmo curso e turma, os dois continuam válidos (o código impresso continua conferível). A prévia avisa: cancele na ficha o que não deve valer.
 - O cadastro que saiu não é apagado: fica **Inativo**, sem senha e sem turmas, com o aviso "Este cadastro foi mesclado em..." e o caminho para o que ficou. Ele não entra mais e não pode ser editado, reativado nem matriculado. O e-mail dele continua com ele: se o aluno precisa entrar com esse e-mail, ele devia ter ficado como **Fica**.
 - As sessões abertas dos dois são encerradas. O aluno entra de novo com o e-mail e a senha do cadastro que ficou (ou com a matrícula).
 - Anonimizar ou apagar de vez o cadastro que ficou leva junto o que foi mesclado nele.

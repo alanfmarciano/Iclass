@@ -447,9 +447,10 @@ function diaryMonthView(memory, { cls, course, month, disciplinaId = '', student
     }
     const wantedId = wanted ? canonical(wanted) : '';
 
-    // Registros de presença da turma no mês, por aluno e data.
+    // Registros de presença da turma no mês, por aluno e data (sem o arquivado na
+    // mesclagem de cadastros, que não conta: attendanceUtil.isArchivedAttendanceRecord).
     const records = (memory && Array.isArray(memory.attendance) ? memory.attendance : [])
-        .filter(record => isClassRecordInRange(record, cls, de, ate));
+        .filter(record => isClassRecordInRange(record, cls, de, ate) && !attendanceUtil.isArchivedAttendanceRecord(record));
     const byStudentDay = new Map();
     records.forEach(record => {
         if (attendanceUtil.isIgnoredNonSchoolRecord(record)) return;

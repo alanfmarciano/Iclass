@@ -182,6 +182,10 @@ const DIRECT_WRITE_MARKERS = [
     // reativar, publicar de novo e "Conta na média" mudam a média (gravam assignments e,
     // com a linha da tarefa no plano, classes).
     /only:[^;\n]*['"]assignments['"]/,
+    // Mesclar cadastros (C22 / P4-S4): as notas de prova e a presença do que sai mudam de
+    // dono no lugar (e-mail, número da tentativa, presença do mesmo dia arquivada), sem
+    // push nem atribuição da coleção; o sinal é a própria função.
+    /\bmergeStudentRecords\(/,
 ];
 
 const UTILS_DIR = path.join(__dirname, '../../backend/utils');

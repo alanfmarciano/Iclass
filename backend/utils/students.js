@@ -48,6 +48,22 @@ function isMergedStudent(student) {
 // Motivo da mudança de situação (Desligar aluno, Reativar, bulk-status): opcional, até
 // 500 caracteres depois de aparar.
 const STATUS_REASON_MAX = 500;
+// O cadastro em que um mesclado foi parar, seguindo mergedInto em cadeia (A mesclado em
+// B, B mesclado em C: C). null quando o caminho não leva a um cadastro que não foi
+// mesclado (id que não existe mais, volta em círculo). Cadastro não mesclado: ele mesmo.
+function mergeTargetOf(students, student) {
+    const all = Array.isArray(students) ? students : [];
+    let current = student;
+    const seen = new Set();
+    while (isMergedStudent(current)) {
+        if (seen.has(current)) return null;
+        seen.add(current);
+        const id = current.mergedInto.trim();
+        current = all.find(item => item && item.id === id) || null;
+    }
+    return current || null;
+}
+
 function cleanStatusReason(value) {
     return typeof value === 'string' ? value.trim().slice(0, STATUS_REASON_MAX) : '';
 }
@@ -406,6 +422,7 @@ module.exports = {
     ANONYMIZED_STATUS,
     isAnonymizedStudent,
     isMergedStudent,
+    mergeTargetOf,
     STATUS_REASON_MAX,
     cleanStatusReason,
     applyStudentStatus,
