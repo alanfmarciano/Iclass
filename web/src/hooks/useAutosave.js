@@ -6,7 +6,7 @@ import { AUTOSAVE_TIMEOUT_MS } from '../lib/requestTimeouts'
 // menu, de unidade ou fechar a aba descartava o que o aluno escreveu.
 //
 // useAutosave({ value, saveKey, save, delayMs = 1500, enabled = true })
-//   => { status, savedAt, error, pendente, flush, retry }
+//   => { status, savedAt, error, pendente, flush, retry, discard }
 //
 // - value: o texto na tela. saveKey: a chave em que ele é gravado (a unidade). A chave é
 //   presa no momento da digitação: o texto digitado na unidade A vai para A mesmo que a
@@ -24,6 +24,10 @@ import { AUTOSAVE_TIMEOUT_MS } from '../lib/requestTimeouts'
 //   pendente: há texto que o servidor ainda não confirmou (status diferente de 'salvo').
 // - flush(): grava já o que está pendente e devolve uma promessa de true (tudo gravado) ou
 //   false. retry(): o "Tentar de novo" do SaveStatus.
+// - discard(): o "Sair sem salvar" do UnsavedChangesDialog (a guarda chama pelo onDiscard).
+//   O texto pendente deixa de ir sozinho: nem na pausa, nem na nova tentativa, nem com
+//   keepalive quando a tela sai. Uma gravação que já estava no ar não tem como voltar. Se o
+//   aluno ficar e digitar de novo, o texto novo volta a ser gravado normalmente.
 //
 // Sozinho, o hook também grava com keepalive quando a aba fica escondida (o celular troca
 // de aplicativo, o aluno fecha a aba) e quando o componente sai da tela, e tenta de novo a
@@ -74,6 +78,8 @@ export function useAutosave({ value, saveKey = '', save, delayMs = AUTOSAVE_DELA
   // O que está na tela agora (para conferir depois de cada gravação).
   const latestRef = useRef({ key, value: text })
   const runningRef = useRef(null)
+  // Textos que o aluno escolheu não gravar ("Sair sem salvar"), por chave.
+  const discardedRef = useRef(new Map())
   const againRef = useRef(false)
   const errorRef = useRef(null)
   const savedAtRef = useRef(null)
@@ -190,6 +196,7 @@ export function useAutosave({ value, saveKey = '', save, delayMs = AUTOSAVE_DELA
     clearTimeout(timerRef.current)
     timerRef.current = null
     for (const [saveKeyNow, saveValue] of Array.from(pendingRef.current.entries())) {
+      if (discardedRef.current.get(saveKeyNow) === saveValue) continue
       let request
       try { request = Promise.resolve(saveRef.current(saveValue, saveKeyNow, { keepalive: true })) } catch (error) { request = Promise.reject(error) }
       request.then(() => {
@@ -230,6 +237,7 @@ export function useAutosave({ value, saveKey = '', save, delayMs = AUTOSAVE_DELA
     }
     if (pendingRef.current.get(key) === text) return
     pendingRef.current.set(key, text)
+    discardedRef.current.delete(key)
     clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => { timerRef.current = null; runSaves() }, delayRef.current)
     refresh()
@@ -276,5 +284,16 @@ export function useAutosave({ value, saveKey = '', save, delayMs = AUTOSAVE_DELA
     return runSaves()
   }, [refresh, runSaves])
 
-  return { status: view.status, savedAt: view.savedAt, error: view.error, pendente: view.status !== 'salvo', flush, retry }
+  // "Sair sem salvar": para a pausa e a nova tentativa e marca o que está pendente para
+  // não ir com keepalive quando a tela sair logo em seguida (antes ia, e o texto que o
+  // aluno disse não querer era gravado se a rede tivesse voltado).
+  const discard = useCallback(() => {
+    clearTimeout(timerRef.current)
+    clearTimeout(retryTimerRef.current)
+    timerRef.current = null
+    retryTimerRef.current = null
+    discardedRef.current = new Map(pendingRef.current)
+  }, [])
+
+  return { status: view.status, savedAt: view.savedAt, error: view.error, pendente: view.status !== 'salvo', flush, retry, discard }
 }

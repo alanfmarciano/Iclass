@@ -333,6 +333,56 @@ describe('[UC-CADERNO-003] Caderno do aluno: salva sozinho e avisa ao sair', () 
     expect(container.querySelector('#nb').value).toBe('Texto que não pode sumir')
   })
 
+  // Revisão 2 do AG4: "Sair sem salvar" ainda mandava o texto com keepalive quando a tela
+  // saía, e com a rede de volta gravava o que o aluno disse não querer.
+  it('"Sair sem salvar" sai sem gravar o texto pendente, mesmo com a rede de volta', async () => {
+    const offline = Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true })
+    apiPost.mockImplementation(async (url) => {
+      if (url === '/api/student/notes/get') return { note: '' }
+      throw offline
+    })
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Não quero guardar isto' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Ir para a Início' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    await within(dialog).findByRole('alert')
+    const tentativas = saveCalls().length
+    // A rede voltou enquanto o diálogo estava aberto.
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sair sem salvar' }))
+    expect(await screen.findByText('Página inicial')).toBeInTheDocument()
+    await act(async () => {})
+    expect(saveCalls()).toHaveLength(tentativas)
+    expect(saveCalls().some(([, , options]) => options && options.keepalive)).toBe(false)
+  })
+
+  // Revisão 2 do AG4: dois cliques no "Sair" com a gravação no ar encerravam a sessão duas vezes.
+  it('dois cliques no "Sair" com a gravação no ar gravam uma vez e saem uma vez só', async () => {
+    let finish
+    apiPost.mockImplementation((url) => {
+      if (url === '/api/student/notes/get') return Promise.resolve({ note: '' })
+      return new Promise((resolve) => { finish = () => resolve({ success: true }) })
+    })
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Dois cliques em Sair' } })
+    const logout = vi.fn()
+    let first
+    let second
+    act(() => { first = afterUnsavedChangesCheck(logout) })
+    await waitFor(() => expect(saveCalls()).toHaveLength(1))
+    act(() => { second = afterUnsavedChangesCheck(logout) })
+    expect(second).toBe(first)
+    await act(async () => { finish() })
+    await expect(first).resolves.toBe(true)
+    await expect(second).resolves.toBe(true)
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(saveCalls()).toHaveLength(1)
+  })
+
   // Revisão do AG4: "Sair" logo depois de digitar encerrava a sessão antes de gravar e o
   // texto se perdia sem aviso. O portal (StudentShell) chama afterUnsavedChangesCheck antes
   // do logout: a nota vai para o servidor com a sessão ainda aberta, e só então sai.

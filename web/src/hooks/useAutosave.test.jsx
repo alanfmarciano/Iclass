@@ -196,6 +196,28 @@ describe('[UC-CADERNO-003] useAutosave: salva sozinho na pausa da digitação', 
     expect(save).toHaveBeenCalledTimes(2)
   })
 
+  // Revisão 2 do AG4: "Sair sem salvar" (a guarda chama discard) ainda mandava o texto com
+  // keepalive quando a tela saía.
+  it('discard ("Sair sem salvar"): o pendente não vai na pausa, nem com keepalive ao sair; texto digitado depois vai', async () => {
+    const { result, update, save, unmount } = setup()
+    update({ value: 'não quero guardar' })
+    act(() => { result.current.discard() })
+    act(() => { vi.advanceTimersByTime(AUTOSAVE_DELAY_MS * 2) })
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    expect(save).not.toHaveBeenCalled()
+
+    const second = setup()
+    second.update({ value: 'descartado' })
+    act(() => { second.result.current.discard() })
+    second.update({ value: 'descartado e depois mudei de ideia' })
+    second.unmount()
+    expect(second.save).toHaveBeenCalledTimes(1)
+    expect(second.save).toHaveBeenCalledWith('descartado e depois mudei de ideia', 'A', { keepalive: true })
+
+    unmount()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('pagehide (fechar ou recarregar a aba) grava com keepalive; sem pendência, nada', () => {
     const { update, save } = setup()
     act(() => { window.dispatchEvent(new Event('pagehide')) })

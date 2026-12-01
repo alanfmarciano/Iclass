@@ -20,7 +20,8 @@ import { UNIT_PARAM } from '../unitLinks'
 //   falhava deixava o campo vazio e o Salvar apagava a nota);
 // - grava 1,5 s depois da última tecla (useAutosave), na chave em que o texto foi digitado;
 // - sair da tela (menu, voltar, outra unidade) grava antes; se não der, o diálogo
-//   "Você tem anotações não salvas" pergunta (useUnsavedChangesGuard, contrato M-GUARDA);
+//   "Você tem anotações não salvas" pergunta (useUnsavedChangesGuard, contrato M-GUARDA),
+//   e "Sair sem salvar" não grava mais nada ao sair (autosave.discard);
 // - na pré-visualização como aluno lê e não grava nada.
 // Mesmas rotas e tetos de antes (notes/get e notes/save, 50.000 caracteres, H9b).
 export const NOTE_LEAVE_TITLE = 'Você tem anotações não salvas'
@@ -60,7 +61,7 @@ export function useNotaDoCaderno({ email, moduleKey, preview = false, sameScreen
   }, [email])
 
   const autosave = useAutosave({ value: note, saveKey: moduleKey, save, enabled: loaded && !preview })
-  const guard = useUnsavedChangesGuard({ when: !preview && autosave.pendente, message: NOTE_LEAVE_MESSAGE, onSave: autosave.flush, saveFirst: true, sameScreen })
+  const guard = useUnsavedChangesGuard({ when: !preview && autosave.pendente, message: NOTE_LEAVE_MESSAGE, onSave: autosave.flush, saveFirst: true, sameScreen, onDiscard: autosave.discard })
   return { note, setNote, loaded, loadError, reload: load, autosave, guard }
 }
 

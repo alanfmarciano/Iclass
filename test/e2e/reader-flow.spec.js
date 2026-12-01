@@ -413,3 +413,66 @@ test('[UC-CADERNO-003] Sair logo depois de digitar grava antes; "Tirar destaque"
         await context.close();
     }
 });
+
+// Revisão 2 do AG4: (1) "Sair sem salvar" ainda mandava o texto com keepalive quando a tela
+// saía, e com a rede de volta gravava o que o aluno disse não querer; (2) dois cliques em
+// "Sair" com a gravação no ar encerravam a sessão duas vezes.
+test('[UC-CADERNO-003] "Sair sem salvar" não grava ao sair; dois cliques em Sair encerram a sessão uma vez', async ({ browser, request }) => {
+    test.setTimeout(90000);
+    const { context, page } = await entrarComoAluno(browser, { viewport: { width: 1280, height: 900 } });
+    const gravacoes = [];
+    const saidas = [];
+    page.on('request', (pedido) => {
+        if (pedido.url().endsWith('/api/student/notes/save')) gravacoes.push(JSON.parse(pedido.postData() || '{}').note);
+        if (pedido.url().endsWith('/api/student/logout')) saidas.push(pedido.url());
+    });
+    const notaGeral = async () => {
+        const login = await request.post('/api/student/login', { data: { email: 'aluno@teste.local', password: 'teste' } });
+        const token = (await login.json()).sessionToken;
+        const lida = await request.post('/api/student/notes/get', { headers: { 'x-session-token': token }, data: { email: 'aluno@teste.local', moduleKey: 'geral' } });
+        expect(lida.ok(), await lida.text()).toBeTruthy();
+        return (await lida.json()).note;
+    };
+    try {
+        await page.goto('/aluno/caderno');
+        const campo = page.getByRole('textbox', { name: 'Minhas anotações' });
+        await campoPronto(page, campo);
+        await campo.fill('Texto que fica guardado.');
+        await expect(page.getByText(/^Salvo às \d{2}:\d{2}\.$/)).toBeVisible({ timeout: 10000 });
+
+        // (1) Rede caída, sair pelo menu: o diálogo pergunta. A rede volta com o diálogo aberto
+        // e o aluno escolhe "Sair sem salvar": nada mais é gravado.
+        await page.route('**/api/student/notes/save', (route) => route.abort('failed'));
+        await campo.fill('Rascunho que o aluno não quer guardar.');
+        await expect(page.getByText(/Não foi possível salvar: sem conexão com o servidor/)).toBeVisible({ timeout: 10000 });
+        await page.getByRole('link', { name: 'Início' }).first().click();
+        const dialogo = page.getByRole('dialog', { name: 'Você tem anotações não salvas' });
+        await expect(dialogo).toBeVisible({ timeout: 10000 });
+        await page.unroute('**/api/student/notes/save');
+        const antes = gravacoes.length;
+        await dialogo.getByRole('button', { name: 'Sair sem salvar' }).click();
+        await expect(page).toHaveURL(/\/aluno$/);
+        await page.getByRole('link', { name: 'Caderno' }).first().click();
+        await campoPronto(page, campo);
+        await expect(campo).toHaveValue('Texto que fica guardado.');
+        // O campo reaberto vem do servidor (notes/get). Sem conferir pelo login de fora aqui:
+        // entrar de novo como o mesmo aluno encerraria a sessão desta janela.
+        expect(gravacoes.slice(antes)).toEqual([]);
+
+        // (2) Gravação lenta (1,2 s no servidor) e dois cliques em Sair: grava uma vez e
+        // encerra a sessão uma vez.
+        await page.route('**/api/student/notes/save', async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            await route.continue();
+        });
+        await campo.fill('Dois cliques em Sair.');
+        // Os dois cliques no mesmo instante (o segundo antes de o diálogo "Salvando antes de
+        // sair…" cobrir a tela).
+        await page.getByRole('button', { name: 'Sair', exact: true }).first().evaluate((botao) => { botao.click(); botao.click(); });
+        await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
+        expect(saidas).toHaveLength(1);
+        expect(await notaGeral()).toBe('Dois cliques em Sair.');
+    } finally {
+        await context.close();
+    }
+});

@@ -16,8 +16,8 @@ function Where() {
   return <p data-testid="local">{`${location.pathname}${location.search}${location.hash}`}</p>
 }
 
-function Tela({ when, onSave, saveFirst, sameScreen }) {
-  const guard = useUnsavedChangesGuard({ when, onSave, saveFirst, sameScreen })
+function Tela({ when, onSave, saveFirst, sameScreen, onDiscard }) {
+  const guard = useUnsavedChangesGuard({ when, onSave, saveFirst, sameScreen, onDiscard })
   return (
     <div>
       <Link to="/aluno/inicio">Início</Link>
@@ -65,6 +65,29 @@ describe('[UC-CADERNO-003] useUnsavedChangesGuard + UnsavedChangesDialog', () =>
 
     fireEvent.click(screen.getByRole('link', { name: 'Início' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sair sem salvar' }))
+    expect(await screen.findByText('Página inicial')).toBeInTheDocument()
+  })
+
+  // Revisão 2 do AG4: "Sair sem salvar" avisa quem salva sozinho (onDiscard), para o texto
+  // não ir com keepalive quando a tela sai; "Continuar aqui" e "Salvar e sair" não avisam.
+  it('"Sair sem salvar" chama onDiscard antes de sair; "Continuar aqui" e "Salvar e sair" não', async () => {
+    const onDiscard = vi.fn()
+    const onSave = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    renderGuard({ when: true, onSave, saveFirst: true, onDiscard })
+    fireEvent.click(screen.getByRole('link', { name: 'Início' }))
+    let dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('alert')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(onDiscard).not.toHaveBeenCalled()
+
+    onSave.mockReset()
+    onSave.mockResolvedValue(false)
+    fireEvent.click(screen.getByRole('link', { name: 'Início' }))
+    dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('alert')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sair sem salvar' }))
+    expect(onDiscard).toHaveBeenCalledTimes(1)
     expect(await screen.findByText('Página inicial')).toBeInTheDocument()
   })
 
@@ -221,6 +244,32 @@ describe('[UC-CADERNO-003] useUnsavedChangesGuard + UnsavedChangesDialog', () =>
       fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar e sair' }))
       await expect(result).resolves.toBe(true)
       expect(onSave).toHaveBeenCalledTimes(1)
+      expect(sair).toHaveBeenCalledTimes(1)
+    })
+
+    // Revisão 2 do AG4: o segundo clique encadeava outro logout no mesmo pedido.
+    it('dois pedidos de Sair com a gravação no ar rodam o sair uma vez; depois de "Continuar aqui", o próximo Sair vale de novo', async () => {
+      let finish
+      const sair = vi.fn()
+      const onSave = vi.fn(() => new Promise((resolve) => { finish = resolve }))
+      renderGuard({ when: true, onSave, saveFirst: true })
+      let first
+      let second
+      act(() => { first = afterUnsavedChangesCheck(sair) })
+      act(() => { second = afterUnsavedChangesCheck(sair) })
+      expect(second).toBe(first)
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+      await act(async () => { finish(false) })
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+      await expect(first).resolves.toBe(false)
+      expect(sair).not.toHaveBeenCalled()
+
+      onSave.mockImplementation(() => Promise.resolve(true))
+      let third
+      act(() => { third = afterUnsavedChangesCheck(sair) })
+      expect(third).not.toBe(first)
+      await expect(third).resolves.toBe(true)
       expect(sair).toHaveBeenCalledTimes(1)
     })
 

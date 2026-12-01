@@ -6,7 +6,7 @@ import { hasActiveSession } from '../lib/api'
 // junta o useLeaveGuard do G3 e o useUnsavedChangesGuard do G4). Quem tem formulário ou
 // texto longo usa só este hook com o <UnsavedChangesDialog/>; nada de beforeunload próprio.
 //
-// const guard = useUnsavedChangesGuard({ when, message, onSave, saveFirst })
+// const guard = useUnsavedChangesGuard({ when, message, onSave, saveFirst, onDiscard })
 // <UnsavedChangesDialog {...guard} title="Você tem anotações não salvas" />
 //
 // - when: há algo que se perderia ao sair. Enquanto for true, sair da tela pelo portal
@@ -20,12 +20,16 @@ import { hasActiveSession } from '../lib/api'
 //   o Caderno). Deu certo, a saída segue sem diálogo; se demorar mais que
 //   SAVE_FIRST_DIALOG_MS, o diálogo aparece mostrando que está salvando; se falhar, o
 //   diálogo aparece com o erro e as três escolhas.
+// - onDiscard(): opcional; roda quando o aluno escolhe "Sair sem salvar", logo antes de a
+//   saída seguir. Quem salva sozinho (useAutosave) passa o discard, para o texto pendente
+//   não ir com keepalive quando a tela sair (o botão diz "sem salvar").
 // - sameScreen(atual, próximo): opcional; devolve true quando a mudança de endereço não
 //   sai da tela (no leitor: tirar o destaque da busca muda o ?busca= e continua na mesma
 //   unidade). Essas mudanças passam sem gravar nem perguntar.
 // - "Sair" (encerrar a sessão): o portal chama afterUnsavedChangesCheck(sair) antes de
 //   encerrar, e a guarda faz o mesmo que numa saída pelo menu (grava antes; se não der,
-//   pergunta), com a sessão ainda aberta. Sessão já encerrada (sessão revogada, o tempo
+//   pergunta), com a sessão ainda aberta. Dois cliques no "Sair" enquanto a gravação
+//   está no ar rodam o sair uma vez só. Sessão já encerrada (sessão revogada, o tempo
 //   acabou): a ida ao login passa sem perguntar, como na prova online (não há mais como
 //   gravar).
 //
@@ -41,6 +45,9 @@ const NO_BLOCKER = Object.freeze({ state: 'unblocked', proceed: undefined, reset
 // Guardas com algo pendente agora (when true), na ordem em que ficaram pendentes. Cada uma
 // guarda a função que pede a saída (promessa de true = pode sair).
 const pendingGuards = new Set()
+// Saída pelo "Sair" em andamento (grava ou pergunta): outro pedido enquanto ela não acaba
+// espera a mesma, sem encadear um segundo sair.
+let exitInFlight = null
 
 export function hasUnsavedChanges() {
   return pendingGuards.size > 0
@@ -50,19 +57,28 @@ export function hasUnsavedChanges() {
 // depois de digitar no Caderno encerrava a sessão e o texto se perdia sem aviso. Sem nada
 // pendente, action roda na hora; com algo pendente, cada guarda grava antes (ou pergunta, se
 // não der) e action só roda quando todas deixarem. "Continuar aqui" cancela. Devolve uma
-// promessa de true quando action rodou.
+// promessa de true quando action rodou. Chamado de novo antes de a saída acabar (dois
+// cliques no "Sair" com a gravação no ar), devolve a mesma promessa e não roda o segundo
+// action (antes o logout ia duas vezes).
 export function afterUnsavedChangesCheck(action) {
+  if (exitInFlight) return exitInFlight
   if (!pendingGuards.size) {
     action()
     return Promise.resolve(true)
   }
   const requests = Array.from(pendingGuards)
-  return requests
+  const run = requests
     .reduce((chain, request) => chain.then((ok) => (ok ? request() : false)), Promise.resolve(true))
     .then((ok) => {
+      exitInFlight = null
       if (ok) action()
       return ok
+    }, (error) => {
+      exitInFlight = null
+      throw error
     })
+  exitInFlight = run
+  return run
 }
 
 function useOptionalBlocker(shouldBlock) {
@@ -73,13 +89,15 @@ function useOptionalBlocker(shouldBlock) {
   return dataRouter ? useBlocker(shouldBlock) : NO_BLOCKER
 }
 
-export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT_MESSAGE, onSave, saveFirst = false, sameScreen } = {}) {
+export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT_MESSAGE, onSave, saveFirst = false, sameScreen, onDiscard } = {}) {
   const whenRef = useRef(!!when)
   whenRef.current = !!when
   const onSaveRef = useRef(onSave)
   onSaveRef.current = onSave
   const sameScreenRef = useRef(sameScreen)
   sameScreenRef.current = sameScreen
+  const onDiscardRef = useRef(onDiscard)
+  onDiscardRef.current = onDiscard
   const [saving, setSaving] = useState(false)
   const [showDialog, setShowDialog] = useState(false)
   const [error, setError] = useState('')
@@ -212,7 +230,11 @@ export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT
     if (current.state === 'blocked' && typeof current.reset === 'function') current.reset()
   }, [settleRequest])
 
-  const leave = useCallback(() => { proceed() }, [proceed])
+  // "Sair sem salvar": avisa quem salva sozinho (onDiscard) e deixa a saída seguir.
+  const leave = useCallback(() => {
+    if (typeof onDiscardRef.current === 'function') onDiscardRef.current()
+    proceed()
+  }, [proceed])
 
   const saveAndLeave = useCallback(() => runSave(), [runSave])
 
