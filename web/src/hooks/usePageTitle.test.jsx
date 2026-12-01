@@ -79,6 +79,26 @@ describe('[UC-CASCA-002] pageTitle e usePageTitle: título da aba "Página · Es
     expect(document.title).toBe('Prova: Lógica de Programação · Escola Técnica Modelo')
   })
 
+  it('o título que muda numa tela montada escreve a aba uma vez só, sem passar pela casca', () => {
+    const proto = Object.getOwnPropertyDescriptor(Document.prototype, 'title')
+    const escritas = []
+    Object.defineProperty(document, 'title', {
+      configurable: true,
+      get() { return proto.get.call(this) },
+      set(v) { escritas.push(v); proto.set.call(this, v) },
+    })
+    try {
+      const { rerender } = render(<Casca pagina="Alunos" />)
+      expect(document.title).toBe('Alunos · Escola Técnica Modelo')
+      escritas.length = 0
+      rerender(<Casca pagina="Alunos (3)" />)
+      expect(escritas).toEqual(['Alunos (3) · Escola Técnica Modelo'])
+    } finally {
+      delete document.title
+    }
+    expect(document.title).toBe('Alunos (3) · Escola Técnica Modelo')
+  })
+
   it('a página dentro da casca vence a casca, mesmo com o efeito da casca rodando depois', () => {
     render(<Casca pagina="Provas" />)
     expect(currentPageTitle()).toBe('Provas')

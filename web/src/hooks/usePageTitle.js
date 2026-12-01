@@ -11,10 +11,14 @@ import { claimPageTitle, nextPageTitleId, releasePageTitle } from '../lib/pageTi
 // O id sai na primeira renderização, que vai da casca para dentro: a página dentro da
 // casca (e a página nova depois de trocar de rota) tem id maior e vence, mesmo com os
 // efeitos rodando de dentro para fora.
+//
+// Dois efeitos: o primeiro atualiza o título (troca de título escreve a aba uma vez só, sem
+// passar pelo título da casca no meio); o segundo só solta o pedido quando a tela sai. O
+// primeiro vem antes, então no StrictMode (monta, desmonta, monta) o pedido volta.
 export function usePageTitle(title) {
   const [id] = useState(nextPageTitleId)
   useEffect(() => {
     claimPageTitle(id, title)
-    return () => releasePageTitle(id)
   }, [id, title])
+  useEffect(() => () => releasePageTitle(id), [id])
 }

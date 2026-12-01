@@ -3,7 +3,12 @@
 // Antes, document.title era sempre "IClass" ou o nome da escola em todas as telas: quem usa
 // leitor de tela não ouvia para onde tinha ido, e com várias abas abertas não dava para
 // achar a da Chamada. Agora o título é "Página · Escola" (por exemplo "Alunos · Escola
-// Técnica Modelo"), e só este módulo escreve document.title:
+// Técnica Modelo"), e o document.title passa a ser escrito só por este módulo. Hoje ainda
+// escrevem direto o BrandingProvider e algumas telas públicas (BemVindoPage, ValidarPage,
+// LicencasPage, CertificadoPage, AjudaAlunoPage, PrimeiroAcessoPage, LegalDocumentPage):
+// quando o BrandingProvider passar a chamar setBrandName (B1), essas telas precisam passar
+// para o usePageTitle junto, senão a marca que carrega depois sobrescreve o título delas.
+// As funções:
 // - setBrandName(nome): o nome da escola (o BrandingProvider chama quando a marca carrega,
 //   no B1). Vazio volta para "IClass";
 // - setPageTitle(título): o título de base, para quem está fora do React; vale quando

@@ -1,3 +1,4 @@
+import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ANNOUNCE_DELAY_MS, announce, clearAnnouncements } from './announce'
 
@@ -161,6 +162,23 @@ describe('[UC-CASCA-001] announce: regiões polite e assertive sob demanda no bo
     expect(region('assertive').textContent).toBe('')
   })
 
+  it('clearAnnouncements({ removeRegions: true }) tira as regiões do body e cancela o pendente', () => {
+    announce('Salvo.')
+    announce('Tempo esgotado.', { politeness: 'assertive' })
+    clearAnnouncements({ removeRegions: true })
+    expect(region('polite')).toBeNull()
+    expect(region('assertive')).toBeNull()
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS * 2)
+    // O aviso cancelado não recria a região.
+    expect(region('polite')).toBeNull()
+    expect(region('assertive')).toBeNull()
+    // A próxima chamada cria de novo, uma região só.
+    announce('Salvo de novo.')
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+    expect(regions('polite')).toHaveLength(1)
+    expect(region('polite')).toHaveTextContent('Salvo de novo.')
+  })
+
   it('clearAnnouncements sem nenhuma região não cria nada nem quebra', () => {
     expect(() => clearAnnouncements()).not.toThrow()
     expect(region('polite')).toBeNull()
@@ -182,5 +200,42 @@ describe('[UC-CASCA-001] announce: regiões polite e assertive sob demanda no bo
     vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
     expect(regions('polite')).toHaveLength(1)
     expect(region('polite').textContent).toBe('Durante a espera.')
+  })
+})
+
+// O setup dos testes (web/src/test/setup.js) tira as regiões do <body> entre um teste e
+// outro: sem isso, a região vazia do teste anterior faz um getByRole('status') ou
+// getByRole('alert') sem nome achar dois elementos no teste seguinte (ExamRunner, AppShell).
+// Os dois casos rodam em ordem e de propósito sem limpeza própria.
+describe('[UC-CASCA-001] announce: a região não passa de um teste para o outro', () => {
+  it('1º teste: anuncia nas duas regiões e não limpa', () => {
+    vi.useFakeTimers()
+    try {
+      announce('Salvo às 10:00.')
+      announce('Tempo esgotado.', { politeness: 'assertive' })
+      vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+      expect(screen.getByRole('status')).toHaveTextContent('Salvo às 10:00.')
+      expect(screen.getByRole('alert')).toHaveTextContent('Tempo esgotado.')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('2º teste: nenhuma região sobrou e o role=status/role=alert da tela é o único', () => {
+    expect(document.body.querySelector('[data-anunciador]')).toBeNull()
+    const status = document.createElement('p')
+    status.setAttribute('role', 'status')
+    status.textContent = 'Salvo às 10:00'
+    const alerta = document.createElement('p')
+    alerta.setAttribute('role', 'alert')
+    alerta.textContent = 'Sem conexão'
+    document.body.append(status, alerta)
+    try {
+      expect(screen.getByRole('status')).toBe(status)
+      expect(screen.getByRole('alert')).toBe(alerta)
+    } finally {
+      status.remove()
+      alerta.remove()
+    }
   })
 })

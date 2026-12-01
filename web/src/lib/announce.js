@@ -24,7 +24,8 @@
 //   na mesma região antes da espera: vale a última (o leitor de tela só leria uma);
 // - mensagem vazia só limpa a região; texto com quebras e espaços repetidos vira uma linha;
 // - clearAnnouncements() limpa as duas regiões e cancela o que estava para ser escrito
-//   (troca de usuário, fim da prova, testes);
+//   (troca de usuário, fim da prova); clearAnnouncements({ removeRegions: true }) também
+//   tira as regiões do <body> (entre um teste e outro, no web/src/test/setup.js);
 // - ninguém cria outro aria-live global: os toasts mantêm as regiões visíveis deles.
 // Sem document (servidor, testes de Node), tudo é ignorado em silêncio.
 
@@ -112,11 +113,16 @@ export function announce(message, { politeness } = {}) {
   return true
 }
 
-// Limpa as duas regiões e cancela o que ainda ia ser escrito.
-export function clearAnnouncements() {
+// Limpa as duas regiões e cancela o que ainda ia ser escrito. Com { removeRegions: true }
+// também tira as regiões do <body> (o setup dos testes usa entre um teste e outro, para a
+// região role=status/role=alert vazia não sobrar para o teste seguinte); a próxima chamada
+// de announce cria de novo.
+export function clearAnnouncements({ removeRegions = false } = {}) {
   ANNOUNCE_POLITENESS.forEach((level) => {
     cancelPending(level)
     const region = findRegion(level)
-    if (region) region.textContent = ''
+    if (!region) return
+    if (removeRegions) region.remove()
+    else region.textContent = ''
   })
 }
