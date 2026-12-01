@@ -129,11 +129,13 @@ function Spinner(props) {
 }
 
 // O mesmo cabeçalho do CardHeader, com o título focável pelo programa (tabIndex -1) para
-// receber o foco quando "Tentar de novo" dá certo e o botão sai da tela.
+// receber o foco quando "Tentar de novo" dá certo e o botão sai da tela. O tamanho do título
+// é em rem (text-base, 1rem = os 16px do CardHeader), para acompanhar a escala de fonte do
+// aluno (data-font-scale, contrato C-MODOS: texto novo sem text-[Npx]).
 function MateriaisHeader({ titleRef, subtitle }) {
   return (
     <div className="px-5 pt-5 pb-3">
-      <h2 ref={titleRef} tabIndex={-1} className="rounded-sm text-[16px] font-semibold tracking-[-0.015em] text-text">{MATERIAIS_TITLE}</h2>
+      <h2 ref={titleRef} tabIndex={-1} className="rounded-sm text-base font-semibold tracking-[-0.015em] text-text">{MATERIAIS_TITLE}</h2>
       {subtitle && <p className="text-sm text-muted mt-0.5">{subtitle}</p>}
     </div>
   )

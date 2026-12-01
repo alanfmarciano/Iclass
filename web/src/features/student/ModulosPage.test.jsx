@@ -1173,6 +1173,26 @@ describe('[UC-PACOTE-006] Módulos do aluno · "Materiais deste módulo" no leit
     expect(libraryCalls()).toHaveLength(2)
   })
 
+  // Revisão do AG11 (contrato C-MODOS): o título do cartão estava em text-[16px], que não
+  // acompanha a escala de fonte do aluno (data-font-scale). Texto novo só em rem.
+  it('o texto do cartão não fixa px (text-[Npx]): título em rem, na lista e no aviso de erro', async () => {
+    const pxClass = /(^|\s)text-\[\d+(\.\d+)?px\]/
+    const semPx = (card) => [card, ...card.querySelectorAll('*')].filter((node) => pxClass.test(node.getAttribute('class') || ''))
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    const title = within(card).getByRole('heading', { name: 'Materiais deste módulo' })
+    expect(title).toHaveClass('text-base')
+    expect(semPx(card)).toEqual([])
+    cleanup()
+
+    library = async () => { throw new Error('Servidor fora do ar') }
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const errorCard = await screen.findByTestId('materiais-do-modulo')
+    expect(errorCard).toHaveTextContent('Não foi possível carregar os materiais deste módulo.')
+    expect(within(errorCard).getByRole('heading', { name: 'Materiais deste módulo' })).toHaveClass('text-base')
+    expect(semPx(errorCard)).toEqual([])
+  })
+
   // Revisão do AG11: depois de um erro, "Tentar de novo" desmontava o cartão durante a
   // releitura e o foco de quem usa o teclado caía no <body>; o aviso não era anunciado.
   it('"Tentar de novo" pelo teclado: o cartão fica montado, o foco não se perde e o estado é anunciado', async () => {
