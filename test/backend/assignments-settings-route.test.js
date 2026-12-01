@@ -41,7 +41,6 @@ const audits = () => (db.memory.auditLogs || []).filter(entry => entry.action ==
 test.before(async () => { await db.init(); app = createApp(); });
 test.beforeEach(() => { seed(); });
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1000));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

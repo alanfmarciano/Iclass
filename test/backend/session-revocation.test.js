@@ -73,7 +73,6 @@ test.beforeEach(() => {
 });
 test.after(async () => {
     security.cancelLoginLogSave();
-    await new Promise(resolve => setTimeout(resolve, 500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

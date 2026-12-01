@@ -69,7 +69,6 @@ test('liberar o foco sem aluno ou prova responde com a mensagem em português co
         .send({})
         .expect(400);
     assert.equal(question.body.error, 'Texto da questão é obrigatório.');
-    await new Promise(resolve => setTimeout(resolve, 300));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

@@ -97,7 +97,6 @@ test.before(async () => {
 });
 test.beforeEach(() => seed());
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -591,7 +590,11 @@ test('[UC-TENTATIVA-005] a trava pelo outro aparelho só sai pelo professor: sa�
 
     // Depois da liberação do professor, a perda de foco volta a travar com o motivo dela.
     await admin(request(app).post('/api/admin/unlock-student-focus')).send({ studentEmail: ALICE, studentClass, courseId, examKey, applicationId: application.id }).expect(200);
-    await new Promise(resolve => setTimeout(resolve, 1100)); // fora da deduplicação de 1 s do mesmo evento
+    // Fora da deduplicação de 1 s do mesmo evento: os registros da Alice passam a ser de
+    // 1,1 s atrás (no lugar de uma pausa fixa de 1,1 s).
+    (db.memory.proctoringLogs || []).forEach(log => {
+        if (log.studentEmail === ALICE) log.timestamp = Number(log.timestamp || 0) - 1100;
+    });
     await asStudent(request(app).post('/api/student/log-activity'), ALICE).send({
         email: ALICE, studentClass, courseId, examKey, applicationId: application.id, attemptId: state.attemptId,
         eventType: 'tab_blur', details: 'Janela perdeu o foco',

@@ -58,6 +58,7 @@ Cada execução grava `test-results/ultimo-relatorio.html` e `test-results/resum
 - **Isolamento**: cada teste monta seu próprio estado; não dependa de ordem de execução nem de dados de outro teste.
 - **Nomeação**: backend `assunto.test.js` em `test/backend/`; frontend `Componente.test.jsx` ao lado do componente; E2E `fluxo.spec.js` em `test/e2e/`.
 - **E2E** sobe servidor local isolado (ver `test/e2e/start-test-server.js`) em `TEST_MODE`, usando o seed controlado.
+- **Sem pausa fixa** (ENG-14, guarda `test/backend/test-sem-pausas.test.js`): espere o estado, não o relógio. No backend, `db.close()` já grava o que falta e espera a fila de gravação, e `await db.flush()` espera as gravações pedidas até ali; regra que depende do tempo recebe o `now` ou tem o `Date.now` adiantado no teste. Na E2E, `test/e2e/support/esperas.js` espera os pedidos (`esperarResposta(page, '/api/student/autosave-progress')`, `contarRespostas(page, '/api/student/sync').esperar(n)`) no lugar de `page.waitForTimeout`. Pausa de 700 ms ou mais só com `// pausa necessária: <motivo>` (por exemplo, conferir que nada é enviado durante um tempo).
 
 ## O que testar ao contribuir
 

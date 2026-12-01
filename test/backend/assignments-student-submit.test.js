@@ -125,7 +125,6 @@ test.before(async () => {
 });
 test.beforeEach(() => { seed(); });
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 300));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -384,8 +383,10 @@ test('D8: atraso medido pela chegada do pedido; aceitar marca atrasada; bloquear
         const due = Date.now() + 400;
         const slow = task({ title: 'Prazo apertado', dueAt: due, latePolicy: { mode: 'bloquear', penaltyPerDayPct: 0, penaltyMaxPct: 0 } });
         db.memory.assignments = [slow];
+        // O arquivo só termina de chegar depois do prazo: espera o relógio passar do
+        // prazo (no lugar de uma pausa fixa de 700 ms).
         assignmentFiles.validateReceivedFile = async (...args) => {
-            await new Promise(resolve => setTimeout(resolve, 700));
+            while (Date.now() <= due) await new Promise(resolve => setTimeout(resolve, 10));
             return original(...args);
         };
         const res = await submit(ANA, slow.id, { files: [['ultimo-minuto.pdf', PDF]] });

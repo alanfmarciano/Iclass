@@ -68,7 +68,6 @@ test.before(async () => {
 });
 
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -437,8 +436,11 @@ test('[UC-TENTATIVA-001] cronômetro coletivo pausado: quem ainda não começou 
     const read = async () => Object.fromEntries(await Promise.all([ana, bruno, carla]
         .map(async student => [student.email, (await monitorRow(student, application.id)).timerRemaining])));
     const first = await read();
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    const second = await read();
+    // A segunda leitura 1,1 s depois, com o relógio do servidor adiantado (sem pausa fixa).
+    const realNow = Date.now;
+    Date.now = () => realNow() + 1100;
+    let second;
+    try { second = await read(); } finally { Date.now = realNow; }
     assert.ok(Math.abs(first[ana.email] - 25 * 60) <= 2, `Ana: ${first[ana.email]}`);
     // Antes o Bruno aparecia com 20 min (contados desde o início, sem a pausa) e
     // continuava descendo durante a pausa.

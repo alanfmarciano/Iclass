@@ -157,7 +157,6 @@ async function seedKeystrokes() {
 test.before(async () => { await db.init(); app = createApp(); });
 test.beforeEach(async () => { seed(); await seedKeystrokes(); });
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 300));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

@@ -547,7 +547,6 @@ const { createApp } = require(${JSON.stringify(path.join(__dirname, '..', '..', 
     const response = await request(app).post('/api/test/seed').send({});
     if (response.status >= 400) throw new Error('seed: ' + response.status + ' ' + JSON.stringify(response.body));
     process.stdout.write(JSON.stringify({ evaluations: db.memory.evaluations, submissions: db.memory.submissions, examApplications: db.memory.examApplications, classes: db.memory.classes }));
-    await new Promise(resolve => setTimeout(resolve, 500));
     await db.close();
     process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });
