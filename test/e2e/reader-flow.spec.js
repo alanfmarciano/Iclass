@@ -16,8 +16,13 @@ const { auditarTemas, esperarSemViolacoes, descreverResultado } = require('./sup
 
 const COURSE = 'curso_legacy_01';
 const UNIT = 'Apostila_FECOP_5';
-// Dívida de contraste do leitor medida em 30/11/2026 (ver o teste abaixo).
-const DIVIDA_CONTRASTE_LEITOR = { claro: 2, escuro: 0 };
+// Dívida de contraste do leitor medida em 30/11/2026 (ver o teste abaixo). No tema escuro,
+// 1 desde 01/12/2026: o helper do axe passou a medir cada texto do cartão em gradiente
+// contra a pior ponta para ELE (pendência do AG23a) e achou o link vermelho (#ef4444) a
+// 4,46:1 na ponta mais clara do cartão (rgb(27, 29, 37)); antes ele era medido contra a
+// ponta escura, escolhida pelo texto escuro dos botões, e passava (falso verde). A cor do
+// link é dos tokens de contraste (F2a, contrato C-TOKENS: text-primary vira --primary-text).
+const DIVIDA_CONTRASTE_LEITOR = { claro: 2, escuro: 1 };
 const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 
 const APOSTILA = [

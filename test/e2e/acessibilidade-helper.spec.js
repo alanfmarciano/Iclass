@@ -453,3 +453,103 @@ test('[UC-ACESSIBILIDADE-001] auditarTela audita o conteúdo dos iframes e avisa
     // A neutralização saiu também de dentro do quadro.
     expect(await page.frameLocator('#material').locator('body').evaluate(corpo => getComputedStyle(corpo).backgroundImage)).toContain('linear-gradient');
 });
+
+// Pendência do AG23a (fase4-pre, AGpend): o quadro era auditado como uma página de topo. Um
+// simulador sem <title> nem lang, o visor de PDF do Chromium e o iframe que não carregou
+// (vídeo sem internet) davam document-title, html-has-lang e meta-viewport que não são do
+// IClass. Agora o quadro passa só pelas regras de conteúdo, e o visor de PDF e a página de
+// erro do navegador ficam em naoAuditados com o motivo.
+const PDF_DE_TESTE = Buffer.from([
+    '%PDF-1.4',
+    '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+    '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+    '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj',
+    'trailer<</Root 1 0 R>>',
+    '%%EOF',
+].join('\n'));
+const SIMULADOR_SEM_CABECALHO = '<meta name="viewport" content="width=device-width, user-scalable=no">'
+    + '<p>Simulador sem título e sem idioma.</p>'
+    + '<img id="sem-alt" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="16" height="16">';
+const TELA_COM_QUADROS_DE_FORA = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Tela com quadros de fora</title>
+<style>body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; } iframe { width: 600px; height: 160px; border: 1px solid #767676; }</style>
+</head><body><main>
+  <h1>Tela com quadros de fora</h1>
+  <iframe title="Simulador" id="simulador" srcdoc="${atributo(SIMULADOR_SEM_CABECALHO)}"></iframe>
+  <iframe title="Apostila em PDF" id="pdf" src="http://material.teste/apostila.pdf"></iframe>
+  <iframe title="Vídeo" id="video" src="http://127.0.0.1:9/embed/video"></iframe>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela roda só as regras de conteúdo nos iframes e deixa o visor de PDF e o quadro que não carregou de fora, com o motivo', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route('http://material.teste/**', route => route.fulfill({ status: 200, contentType: 'application/pdf', body: PDF_DE_TESTE }));
+    await page.setContent(TELA_COM_QUADROS_DE_FORA);
+    await expect(page.frameLocator('#simulador').locator('#sem-alt')).toBeAttached();
+    // O quadro do vídeo cai na página de erro do navegador; o do PDF abre o visor.
+    await expect.poll(() => page.frames().map(quadro => quadro.url()).filter(url => url.startsWith('chrome-error:') || url.endsWith('.pdf')).length).toBeGreaterThanOrEqual(2);
+
+    const resultado = await auditarTela(page, 'Tela com quadros de fora');
+    const detalhe = descreverResultado(resultado);
+    // Do simulador, só o que é conteúdo: a imagem sem texto alternativo.
+    expect(resultado.porRegra, detalhe).toEqual({ 'image-alt': 1 });
+    expect(resultado.violacoes[0].alvos).toEqual(['#simulador #sem-alt']);
+    for (const regra of ['document-title', 'html-has-lang', 'meta-viewport']) expect(resultado.porRegra[regra], detalhe).toBeUndefined();
+    expect(resultado.quadros.total, detalhe).toBe(3);
+    expect(resultado.quadros.auditados, detalhe).toBe(1);
+    expect(resultado.quadros.naoAuditados, detalhe).toEqual([
+        expect.stringMatching(/^#pdf \(http:\/\/material\.teste\/apostila\.pdf\): visor de PDF/),
+        expect.stringMatching(/^#video \(chrome-error:.*\): o quadro não carregou/),
+    ]);
+    expect(detalhe).toContain('iframes: 1 de 3 auditados; sem auditoria: #pdf');
+
+    // As regras pedidas pelo spec continuam valendo dentro do quadro.
+    const semImagem = await auditarTela(page, 'Tela com quadros de fora, sem image-alt', { regras: { 'image-alt': { enabled: false } } });
+    expect(semImagem.violacoes, descreverResultado(semImagem)).toEqual([]);
+});
+
+// Pendência do AG23a (fase4-pre, AGpend): no fundo só de gradiente, a cor sólida era uma só
+// para o elemento, escolhida juntando as cores de todos os textos de dentro. No cartão que vai
+// do branco ao cinza-escuro, com um texto preto e um quase branco, o branco é o pior para o
+// texto claro: o texto preto era medido contra o branco e passava (falso verde). Agora cada texto
+// é medido contra a pior parada para ele.
+const TELA_GRADIENTE_DOIS_TEXTOS = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Gradiente com dois textos</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; }
+  .faixa { padding: 8px; color: #000; background-image: linear-gradient(90deg, #ffffff, #333333); }
+  .claro { color: #eeeeee; }
+  .fundo-proprio { background-color: #1e3a8a; color: #fff; padding: 2px 4px; }
+</style></head>
+<body><main>
+  <h1>Gradiente com dois textos</h1>
+  <div class="faixa" id="faixa">Rótulo preto <strong class="claro" id="destaque-branco">e destaque branco</strong></div>
+  <div class="faixa" id="cartao">
+    <p id="titulo-preto">Título preto</p>
+    <p class="claro" id="subtitulo-branco">Subtítulo branco</p>
+    <p><span class="fundo-proprio" id="etiqueta">Etiqueta com fundo próprio</span></p>
+  </div>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela mede cada texto de um fundo só de gradiente contra a pior parada para ele', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(TELA_GRADIENTE_DOIS_TEXTOS);
+
+    const resultado = await auditarTela(page, 'Gradiente com dois textos');
+    const detalhe = descreverResultado(resultado);
+    // Os quatro textos falham, cada um na sua ponta do gradiente (o preto no cinza-escuro, o
+    // claro no branco); a etiqueta com fundo próprio passa.
+    expect(resultado.porRegra, detalhe).toEqual({ 'color-contrast': 4 });
+    expect([...resultado.violacoes[0].alvos].sort()).toEqual(['#destaque-branco', '#faixa', '#subtitulo-branco', '#titulo-preto']);
+    expect(resultado.contraste.incompletos, detalhe).toBe(0);
+
+    // Durante a neutralização: o elemento fica com a pior parada para o texto dele (o preto,
+    // no cinza-escuro) e só o filho cujo texto tem outra pior parada ganha cor própria (o
+    // claro, no branco); o título preto mede contra a cor do cartão. Depois, nada fica no style.
+    const ids = ['faixa', 'destaque-branco', 'cartao', 'titulo-preto', 'subtitulo-branco', 'etiqueta'];
+    await ligarNeutralizacao(page);
+    const durante = await page.evaluate(lista => lista.map(id => getComputedStyle(document.getElementById(id)).backgroundColor), ids);
+    await desligarNeutralizacao(page);
+    expect(durante).toEqual(['rgb(51, 51, 51)', 'rgb(255, 255, 255)', 'rgb(51, 51, 51)', 'rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)', 'rgb(30, 58, 138)']);
+    const depois = await page.evaluate(lista => lista.map(id => document.getElementById(id).getAttribute('style')), ids);
+    expect(depois).toEqual([null, null, null, null, null, null]);
+});

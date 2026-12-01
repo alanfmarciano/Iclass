@@ -20,7 +20,9 @@
 //   5. roda o axe (regras WCAG 2.0, 2.1 e 2.2 nível A e AA) pelo evaluate do Playwright, e
 //      não por <script> inline: a CSP do IClass (script-src 'self') recusa script inline e a
 //      auditoria precisa rodar com a CSP de verdade ligada. O axe também entra em cada
-//      iframe da página, e o conteúdo deles é auditado junto (quadros diz quantos);
+//      iframe da página, só com as regras de conteúdo (as de documento, como título e
+//      idioma, são da página de fora), e o conteúdo deles é auditado junto (quadros diz
+//      quantos; o visor de PDF e o quadro que não carregou ficam de fora, com o motivo);
 //   6. rola por partes as regiões com rolagem lateral (tabelas largas no celular) e mede de
 //      novo o contraste do que estava fora da parte visível (a largura da janela não muda);
 //   7. tira a neutralização (as animações de CSS retomam do ponto em que estavam, sem a tela
@@ -193,7 +195,9 @@ function neutralizarNoQuadro(css) {
   // contraste com as cores de texto que ele tem dentro (paradas semitransparentes entram
   // misturadas ao que está atrás). Camada que some no transparente (brilho no canto, grade
   // de linhas finas) é enfeite por cima da cor de base e fica de fora; imagem (url) também,
-  // porque não tem cor para tirar.
+  // porque não tem cor para tirar. Cada texto é medido contra a pior parada para ele: o
+  // elemento fica com a cor do texto direto dele, e o filho sem fundo próprio que tem texto
+  // ganha a cor dele (dois textos de cores diferentes no mesmo cartão, duas medidas).
   const tela = document.createElement('canvas');
   tela.width = 1;
   tela.height = 1;
@@ -266,13 +270,50 @@ function neutralizarNoQuadro(css) {
     for (let i = pilha.length - 1; i >= 0; i -= 1) base = misturar(pilha[i], base);
     return base;
   };
-  const coresDeTexto = elemento => {
-    const cores = new Map([[getComputedStyle(elemento).color, null]]);
+  // Fundo próprio: cor com alguma opacidade ou imagem (gradiente ou url). O texto debaixo
+  // dele é medido contra esse fundo, não contra o gradiente de um ancestral.
+  const temFundoProprio = elemento => {
+    const estilo = getComputedStyle(elemento);
+    return paraRgba(estilo.backgroundColor)[3] > 0 || estilo.backgroundImage !== 'none';
+  };
+  // Quem segura o fundo de cada texto do elemento de gradiente: o próprio elemento (texto
+  // direto nele) ou o elemento pai do texto, quando nada entre os dois tem fundo próprio.
+  // Cada um leva as cores de texto dele; o elemento leva também a própria cor. Texto de
+  // MathML ou SVG fica com o primeiro ancestral HTML (o <p> da fórmula): fundo pintado em
+  // cada <mi> o axe não lê direito (contraste "incompleto" em cada letra), e o <text> do
+  // SVG nem pinta fundo de CSS.
+  const HTML = 'http://www.w3.org/1999/xhtml';
+  const donosDosTextos = elemento => {
+    const donos = new Map([[elemento, new Set([getComputedStyle(elemento).color])]]);
     const passeio = document.createTreeWalker(elemento, NodeFilter.SHOW_TEXT);
     for (let no = passeio.nextNode(), vistos = 0; no && vistos < 500; no = passeio.nextNode(), vistos += 1) {
-      if (no.textContent.trim() && no.parentElement) cores.set(getComputedStyle(no.parentElement).color, null);
+      let dono = no.parentElement;
+      if (!no.textContent.trim() || !dono) continue;
+      let coberto = false;
+      for (let atual = dono; atual && atual !== elemento; atual = atual.parentElement) {
+        if (temFundoProprio(atual)) { coberto = true; break; }
+      }
+      if (coberto) continue;
+      const cor = getComputedStyle(dono).color;
+      while (dono !== elemento && dono.parentElement && dono.namespaceURI !== HTML) dono = dono.parentElement;
+      if (!donos.has(dono)) donos.set(dono, new Set());
+      donos.get(dono).add(cor);
     }
-    return [...cores.keys()].map(paraRgba).filter(cor => cor[3] > 0);
+    return donos;
+  };
+  // A parada de pior contraste para estas cores de texto.
+  const piorParada = (candidatos, cores) => {
+    const textos = [...cores].map(paraRgba).filter(cor => cor[3] > 0);
+    let escolhido = candidatos[0];
+    let pior = Infinity;
+    for (const candidato of candidatos) {
+      const menor = textos.length ? Math.min(...textos.map(texto => contraste(texto, candidato))) : Infinity;
+      if (menor < pior) {
+        pior = menor;
+        escolhido = candidato;
+      }
+    }
+    return escolhido;
   };
   for (const elemento of document.querySelectorAll('*')) {
     const estilo = getComputedStyle(elemento);
@@ -295,17 +336,22 @@ function neutralizarNoQuadro(css) {
       }
       candidatos = [...proximos.values()].slice(0, 64);
     }
-    const textos = coresDeTexto(elemento);
-    let escolhido = candidatos[0];
-    let pior = Infinity;
-    for (const candidato of candidatos) {
-      const menor = Math.min(...textos.map(texto => contraste(texto, candidato)));
-      if (menor < pior) {
-        pior = menor;
-        escolhido = candidato;
-      }
+    // Cada texto contra a pior parada para ELE (pendência do AG23a): com uma cor só para o
+    // elemento inteiro, escolhida juntando as cores de todos os textos, o texto preto de
+    // um cartão que vai do branco ao cinza-escuro era medido contra o branco, porque o
+    // texto branco do mesmo cartão fica pior ali, e passava (falso verde). O texto direto no
+    // elemento fica com a cor do elemento; o de dentro de um filho sem fundo próprio, com uma
+    // cor só dele, posta no filho.
+    // O filho só ganha cor própria quando a pior parada dele é outra: o resto mede contra a
+    // cor do elemento, como antes, sem fundo pintado a mais.
+    const donos = donosDosTextos(elemento);
+    const doElemento = piorParada(candidatos, donos.get(elemento));
+    substituto.set(elemento, doElemento);
+    for (const [dono, cores] of donos) {
+      if (dono === elemento) continue;
+      const cor = piorParada(candidatos, cores);
+      if (cor.join(',') !== doElemento.join(',')) substituto.set(dono, cor);
     }
-    substituto.set(elemento, escolhido);
   }
   const fundos = [];
   for (const [elemento, cor] of substituto) {
@@ -424,7 +470,49 @@ const MAXIMO_POSICOES_ROLAGEM_LATERAL = 40;
 // seletor do iframe na frente do alvo ('#material #texto'). O quadro entra quando o iframe
 // está dentro do que se audita (incluir/excluir valem para o elemento iframe). Quadro que não
 // roda o axe (iframe com sandbox sem allow-scripts, PDF) fica em quadros.naoAuditados.
+//
+// O quadro não é uma página: título, idioma do <html>, meta viewport e os pontos de
+// referência da página são da página de fora (o nome do quadro é o title do <iframe>, que a
+// regra frame-title já confere). Por isso o axe roda nos quadros só com as regras de
+// conteúdo (pendência do AG23a): sem as regras de documento abaixo, um simulador sem <title>
+// ou o visor de PDF davam document-title, html-has-lang e meta-viewport que não são do IClass.
+// E o que não é conteúdo de ninguém fica de fora, com o motivo em naoAuditados: o visor de
+// PDF do navegador (o documento do PDF e os quadros do visor dentro dele), a página de erro
+// do navegador no quadro que não carregou (vídeo do YouTube sem internet na sala ou no CI) e
+// os quadros internos do navegador (chrome://, chrome-extension://).
 const ESPERA_AXE_QUADRO = 10000;
+const REGRAS_DE_DOCUMENTO = Object.freeze([
+  'document-title',
+  'html-has-lang',
+  'html-lang-valid',
+  'html-xml-lang-mismatch',
+  'meta-viewport',
+  'meta-viewport-large',
+  'meta-refresh',
+  'meta-refresh-no-exceptions',
+  'bypass',
+  'landmark-one-main',
+  'landmark-no-duplicate-banner',
+  'landmark-no-duplicate-contentinfo',
+  'landmark-no-duplicate-main',
+  'page-has-heading-one',
+  'region',
+]);
+
+// Por que o quadro não é conteúdo para auditar (null = é). Olha só o próprio quadro.
+async function motivoDeNaoAuditar(quadro) {
+  const endereco = quadro.url() || '';
+  if (/^chrome-error:/i.test(endereco)) return 'o quadro não carregou (página de erro do navegador, sem rede ou endereço fora do ar)';
+  if (/^(chrome|chrome-extension|chrome-untrusted|devtools|edge|about:blank#blocked)/i.test(endereco)) return 'quadro interno do navegador (visor de PDF ou página do próprio navegador)';
+  let tipo = '';
+  try {
+    tipo = await quadro.evaluate(() => document.contentType);
+  } catch (erro) {
+    return null;
+  }
+  if (/^application\/pdf$/i.test(tipo || '')) return 'visor de PDF do navegador (o PDF não é página HTML para o axe)';
+  return null;
+}
 
 async function carregarAxe(quadro) {
   if (!(await quadro.evaluate(() => !!window.axe))) await quadro.evaluate(axeSource);
@@ -469,7 +557,19 @@ async function seletorDoQuadro(quadro, { excluir, incluir }) {
 async function auditarQuadros(page, { tags, excluir, incluir, regras }) {
   const quadros = { total: 0, auditados: 0, naoAuditados: [] };
   const resultados = [];
+  // Motivo de cada quadro, guardado: o quadro de dentro de um que fica de fora (os quadros
+  // do visor de PDF) não conta de novo.
+  const motivos = new Map();
+  const motivoDe = async quadro => {
+    if (!motivos.has(quadro)) motivos.set(quadro, await motivoDeNaoAuditar(quadro));
+    return motivos.get(quadro);
+  };
   for (const quadro of quadrosDaPagina(page).slice(1)) {
+    let dentroDeOutroForaDaAuditoria = false;
+    for (let acima = quadro.parentFrame(); acima && acima.parentFrame(); acima = acima.parentFrame()) {
+      if (await motivoDe(acima)) { dentroDeOutroForaDaAuditoria = true; break; }
+    }
+    if (dentroDeOutroForaDaAuditoria) continue;
     let localizacao;
     try {
       localizacao = await seletorDoQuadro(quadro, { excluir, incluir });
@@ -480,14 +580,22 @@ async function auditarQuadros(page, { tags, excluir, incluir, regras }) {
     if (!localizacao) continue;
     const { prefixo, rodaScript } = localizacao;
     quadros.total += 1;
+    const motivo = !rodaScript ? 'o iframe tem sandbox sem allow-scripts' : await motivoDe(quadro);
+    if (motivo) {
+      quadros.naoAuditados.push(`${prefixo.join(' ')} (${quadro.url() || 'sem endereço'}): ${motivo}`);
+      continue;
+    }
     try {
-      if (!rodaScript) throw new Error('o iframe tem sandbox sem allow-scripts');
       await carregarAxe(quadro);
       let prazo;
-      const rodada = quadro.evaluate(async ({ tagsAxe, regrasAxe }) => {
+      const rodada = quadro.evaluate(async ({ tagsAxe, regrasAxe, regrasDeDocumento }) => {
+        // As regras pedidas pelo spec valem também no quadro, menos as de documento.
+        const conhecidas = new Set(window.axe.getRules().map(regra => regra.ruleId));
+        const desligadas = {};
+        for (const id of regrasDeDocumento) if (conhecidas.has(id)) desligadas[id] = { enabled: false };
         const r = await window.axe.run(document, {
           runOnly: { type: 'tag', values: tagsAxe },
-          ...(regrasAxe ? { rules: regrasAxe } : {}),
+          rules: { ...(regrasAxe || {}), ...desligadas },
           iframes: false,
         });
         // Só o que o resumo usa: alvo e o motivo de cada verificação.
@@ -501,7 +609,7 @@ async function auditarQuadros(page, { tags, excluir, incluir, regras }) {
           }),
         });
         return { violations: r.violations.map(enxugar), passes: r.passes.map(enxugar), incomplete: r.incomplete.map(enxugar) };
-      }, { tagsAxe: tags, regrasAxe: regras || null });
+      }, { tagsAxe: tags, regrasAxe: regras || null, regrasDeDocumento: REGRAS_DE_DOCUMENTO });
       rodada.catch(() => {});
       const resultado = await Promise.race([
         rodada,
@@ -513,7 +621,7 @@ async function auditarQuadros(page, { tags, excluir, incluir, regras }) {
       resultados.push(resultado);
       quadros.auditados += 1;
     } catch (erro) {
-      quadros.naoAuditados.push(`${prefixo.join(' ')} (${quadro.url() || 'sem endereço'})`);
+      quadros.naoAuditados.push(`${prefixo.join(' ')} (${quadro.url() || 'sem endereço'}): ${(erro && erro.message ? erro.message : String(erro)).split('\n')[0]}`);
     }
   }
   return { quadros, resultados };
@@ -803,7 +911,7 @@ function descreverResultado(resultado) {
   ];
   if (quadros && quadros.total) {
     const fora = quadros.naoAuditados.length
-      ? `; sem auditoria (o quadro não aceitou o axe): ${quadros.naoAuditados.join(' | ')}`
+      ? `; sem auditoria: ${quadros.naoAuditados.join(' | ')}`
       : '';
     linhas.push(`  iframes: ${quadros.auditados} de ${quadros.total} auditados${fora}`);
   }
