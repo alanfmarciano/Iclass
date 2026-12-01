@@ -512,7 +512,14 @@ function planMerge(memory, { keepId, mergeId } = {}) {
         if (!closedDays.has(cls)) closedDays.set(cls, { changed: 0, added: 0 });
         closedDays.get(cls)[field] += 1;
     };
-    attendancePlan.changedDays.forEach(({ after, courseId }) => closedDay(findClass(memory, text(after.studentClass), courseId), 'changed'));
+    // Dia sem curso nos dois registros: como no newDays, toda turma com aquele nome em que a
+    // frequência conta o registro (attendanceClasses), não só a primeira da lista (J4: com a
+    // turma aberta antes da encerrada de mesmo nome, a mesclagem passava e mudava a
+    // frequência da encerrada).
+    attendancePlan.changedDays.forEach(({ after, courseId }) => {
+        const classes = courseId ? [findClass(memory, text(after.studentClass), courseId)] : attendanceClasses(memory, after, [fica, sai]);
+        classes.forEach(cls => closedDay(cls, 'changed'));
+    });
     attendancePlan.newDays.forEach(({ record }) => attendanceClasses(memory, record, [fica, sai]).forEach(cls => closedDay(cls, 'added')));
     closedDays.forEach(({ changed, added }, cls) => {
         const parts = [];

@@ -1207,6 +1207,45 @@ test('[UC-IDENT-004] presença sem curso numa turma encerrada de nome repetido b
     assert.equal(open.body.conflitos.some(item => item.bloqueia), false, JSON.stringify(open.body.conflitos));
 });
 
+// Regressão (J4, rodada de ajuste 1): o mesmo defeito no dia que os dois têm. Os dois
+// registros sem curso, no mesmo dia; o do duplicado (chamada, falta) pesa mais que o do que
+// fica (login, presente). findClass pegava a primeira 9ENC da lista: com a aberta do outro
+// curso antes da encerrada, a mesclagem passava e a frequência da encerrada ia de 100 a 0.
+test('[UC-IDENT-004] presença sem curso no mesmo dia, turma encerrada de nome repetido: bloqueia seja qual for a ordem das turmas', async () => {
+    const { classAttendanceByEmail } = require('../../backend/utils/gradebook.js');
+    db.memory.courses.push({ id: 'curso-outro', name: 'Outro curso', structure: [] });
+    const closed = db.memory.classes.find(item => item.name === CLOSED_CLASS && item.courseId === COURSE);
+    closed.encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
+    const other = { name: CLOSED_CLASS, courseId: 'curso-outro', period: 'Noite' };
+    const history = [{ schemaVersion: 1, courseId: COURSE, name: CLOSED_CLASS, ate: '2026-06-30', motivo: 'turma_encerrada' }];
+    findStudent(FICA.email).historicoMatriculas = history.map(item => ({ ...item }));
+    findStudent(SAI.email).historicoMatriculas = [...(findStudent(SAI.email).historicoMatriculas || []), ...history.map(item => ({ ...item }))];
+    db.memory.attendance.push(
+        { id: 'att-9enc-dia-fica', studentEmail: FICA.email, studentClass: CLOSED_CLASS, date: '2026-05-04', status: 'presente', origin: 'login' },
+        { id: 'att-9enc-dia-sai', studentEmail: SAI.email, studentClass: CLOSED_CLASS, date: '2026-05-04', status: 'falta', origin: 'chamada', aulas: [{ ordem: 1, status: 'falta' }] },
+    );
+    const freq = () => JSON.stringify(classAttendanceByEmail(db.memory, { courseId: COURSE, studentClass: CLOSED_CLASS }).get(FICA.email));
+    const before = freq();
+    const withoutOther = db.memory.classes.filter(item => item !== closed);
+    for (const order of ['encerrada primeiro', 'aberta primeiro']) {
+        db.memory.classes = order === 'aberta primeiro' ? [...withoutOther, other, closed] : [...withoutOther, closed, other];
+        const pv = await preview({ keepId: FICA.id, mergeId: SAI.id });
+        const blocking = pv.body.conflitos.filter(item => item.bloqueia);
+        assert.deepEqual(blocking.map(item => item.tipo), ['presenca_turma_encerrada'], `${order}: ${JSON.stringify(pv.body.conflitos)}`);
+        assert.match(blocking[0].mensagem, /turma 9ENC .*passa a valer o registro do outro cadastro/, order);
+        const refused = await merge(confirmBody());
+        assert.equal(refused.status, 409, order);
+        assert.equal(refused.body.code, 'merge_blocked', order);
+        assert.equal(freq(), before, `${order}: a frequência da turma encerrada não muda`);
+    }
+
+    // Só a 9ENC do outro curso (de que nenhum dos dois é aluno) encerrada: não bloqueia.
+    delete closed.encerramento;
+    other.encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
+    const open = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    assert.equal(open.body.conflitos.some(item => item.tipo === 'presenca_turma_encerrada'), false, JSON.stringify(open.body.conflitos));
+});
+
 // Obrigatório da J4 (plano: "no C22, backup criado depois de uma mesclagem passa"), com as
 // partes da fase 3 juntas: grupos da turma, conversa, contato com o responsável, histórico
 // de matrícula de turma encerrada e anonimização depois. O backup feito em cada momento

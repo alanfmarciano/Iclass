@@ -193,6 +193,8 @@ Só com 3.5 sem diferença nas notas e na presença. A pasta de hoje fica exatam
 
 6.9. **Fazer:** trocar o computador de rede (outra Wi-Fi ou cabo) com o IClass ligado. **Deve acontecer:** em até 30 s o certificado do servidor é refeito sem reinstalar nada nos aparelhos; IP fora das faixas locais: **Sistema** > **Rede** diz que a conexão segura só funciona neste computador agora.
 
+6.10. **Fazer:** no Explorador, botão direito em `C:\IClass\dados\tls` > **Propriedades** > **Segurança** > **Avançadas** (ou, no Prompt de Comando, `icacls C:\IClass\dados\tls` e `icacls C:\IClass\dados\tls\ca.key.pem`). **Deve acontecer:** só o usuário que liga o IClass, os **Administradores** e o **SISTEMA** têm acesso à pasta e às chaves (`ca.key.pem`, `servidor.key.pem`); não aparecem **Usuários**, **Usuários autenticados** nem **Todos**. No Windows a proteção das chaves (a permissão 0600 que o IClass pede ao gravar) não vale: quem protege é a permissão da pasta. Pasta criada direto em `C:\` costuma herdar leitura para **Usuários** e **Usuários autenticados**; se aparecer outro grupo, anotar o que o `icacls` mostrou: é a decisão do `icacls` do Fechamento (nesta versão o IClass não muda as permissões sozinho).
+
 ---
 
 ## 7. Celulares de verdade na Wi-Fi da sala
@@ -319,6 +321,7 @@ A nuvem não roda Windows, PowerShell, Edge, Excel nem celulares de verdade. Est
 | Ligar junto com o Windows e não deixar dormir durante a prova | 5.8, 5.12, 5.13, 5.14 |
 | SmartScreen e a marca da internet | 2.2, 4.1 |
 | Nome na rede (`iclass.local`) nos aparelhos | 6.3, 6.4 |
+| Permissões NTFS da pasta das chaves da conexão segura (`dados\tls`) | 6.10 |
 | Celulares de verdade (Android, iPhone, foto HEIC, troca de rede, turma cheia) | 7.1 a 7.10 |
 | Windows Defender (EICAR, exclusão da pasta, arquivo preso) | 9.1, 9.2, 9.3, 9.6 |
 | Pendrive exFAT e HD externo como destino | 9.5 |
