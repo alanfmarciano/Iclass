@@ -67,14 +67,20 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    aviso do leitor (`key-points` ou `info` sozinho não viram); tabela com célula
    mesclada continua em HTML; link para um trecho da página (`#id`) vai para o título; e
    o texto com acentos trocados (UTF-8 lido como Latin-1) é corrigido (o código só é
-   corrigido quando a página toda estava trocada). Tudo isso fica no relatório ("Apostilas
-   convertidas de HTML"). Página com partes interativas (botões, campos de resposta,
-   trechos montados por programa) vira unidade só com o texto, e a página original também
-   vai, num ZIP escondido dos alunos, para a equipe; o botão que só mostrava uma resposta
-   escondida não conta (a resposta fica em "Mostrar conteúdo"). Página montada por
-   programa (sem texto no HTML) ou quase toda interativa (menos de 80 palavras sem os
-   botões e campos) não se converte: vai como ZIP escondido, com o aviso. Prefira sempre
-   o `.md`.
+   corrigido quando a página toda estava trocada). O texto que tem mais acentos certos
+   que trechos trocados (o que explica a troca e mostra o exemplo trocado de propósito)
+   fica como está, com um aviso para conferir; vale também para a apostila `.md`. Tudo
+   isso fica no relatório ("Apostilas convertidas de HTML"). Página com partes
+   interativas (botões, campos de resposta, trechos montados por programa) vira unidade
+   só com o texto, e a página original também vai, num ZIP escondido dos alunos, para a
+   equipe. Não contam: o botão que só mostrava uma resposta escondida (a resposta fica em
+   "Mostrar conteúdo") e a interface da página, que o leitor do IClass já tem: os botões e
+   campos do menu, do cabeçalho e do rodapé (`nav`, `header`, `footer`), a busca, o
+   "Copiar" ao lado do código e os botões de tema, impressão, fonte, Anterior e Próxima.
+   Página montada por programa (sem texto no HTML) ou quase toda interativa (campos de
+   resposta ou lugares que o script preenche, e menos de 80 palavras sem eles) não se
+   converte: vai como ZIP escondido, com o aviso, e o aviso do módulo diz que ele ficou
+   sem unidade. Prefira sempre o `.md`.
 4. **Links e imagens**: caminhos relativos à apostila (`imagens/fluxograma.svg`,
    `anexos/lista.pdf`, `../SA2_Variaveis/apostila.md`). Nome com espaço vai entre
    `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila
@@ -122,7 +128,9 @@ simuladores nunca viram módulo.
 Nada disso recusa a pasta: nome fora do padrão, ficha faltando ou link quebrado viram
 avisos no relatório da importação. Só é recusada a pasta sem nada para os alunos (sem
 apostila, PDF, planilha ou documento): imagens que nenhuma apostila cita e o material do
-professor, sozinhos, não formam um curso.
+professor, sozinhos, não formam um curso. A apostila HTML que não virou unidade (montada
+por programa, quase toda interativa ou importada sem o conversor) também não conta: vai
+escondida, e a pasta que só tinha ela é recusada, com o motivo.
 
 ## Refazer o manifesto
 

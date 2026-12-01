@@ -89,6 +89,8 @@ describe('[UC-PACOTE-005] títulos, entidades do HTML e manifesto (ajuste 2)', (
     const plan = await planUnitPackage(sourceFromMap({
       'U/FICHA_UC_RDX.md': enc(ficha),
       'U/SA1/celula.html': enc('<title>C&#233;lula &amp; n&uacute;cleo</title>'),
+      // Algo para os alunos: sem isso, a unidade só com a página que não virou unidade é recusada.
+      'U/SA1/anexos/lista.pdf': enc('%PDF-1.4\n'),
     }), { now: 0 })
     const item = plan.manifest.biblioteca.find((entry) => entry.originalName === 'celula.html.zip')
     expect(item).toMatchObject({ moduleId: 'RDX_SA1', hidden: true, name: 'Célula & núcleo (HTML)' })

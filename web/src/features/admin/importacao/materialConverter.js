@@ -11,7 +11,8 @@
 //   programa (javascript:, também escrito 'java&#9;script:') sai do link, da imagem, do
 //   vídeo e do áudio. O iframe vira link (D16 do desenho: "iframe trocado por link");
 // - página com partes interativas (botões, campos, trechos montados por script): a original
-//   fica guardada para a equipe (guardarOriginal); quase toda interativa, não vira unidade;
+//   fica guardada para a equipe (guardarOriginal); quase toda interativa, não vira unidade.
+//   Os botões da interface (menu, tema, Copiar, Anterior/Próxima, busca) não contam;
 // - imagens embutidas (data:) e SVG escritos no meio da página viram arquivos (o plano põe
 //   em midia/imagens, junto das outras imagens da apostila: o SVG não é aceito em
 //   midia/uploads), com o nome pelo sha256, sem repetir a mesma imagem;
@@ -29,7 +30,8 @@
 // relatório da importação. Sem pacote npm e sem nenhum nome de escola.
 import { htmlToMarkdown } from '../../../lib/markdownSerializer.js'
 import { HEADING_ID_PREFIX, headingSlug } from '../../../lib/contentMarkdown.js'
-import { decodeText, htmlTitle } from './materialText.js'
+import { decodeText, htmlTitle, isMixedMojibake } from './materialText.js'
+import { calloutTypeOf, dropCalloutLabel, labelType } from './materialCallouts.js'
 import { sha256HexSync } from './sha256.js'
 import { signatureMatches } from './zipWriter.js'
 
@@ -64,32 +66,6 @@ const KEPT_ATTRS = {
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML'
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
-// Tipos de aviso do leitor (contentMarkdown.js, AVISOS) pelas classes da caixa. Cada classe
-// conta inteira ('caixa-dica', 'callout-warning'), nunca uma palavra solta do meio dela
-// ('key-points', 'success-story' e 'error-page-wrapper' não são caixas de destaque). As
-// palavras fortes bastam sozinhas ('dica', 'warning'); as fracas ('info', 'key', 'error')
-// só valem numa caixa ('alert-info', 'alert alert-danger', 'notification is-warning').
-const CALLOUT_WORDS = {
-  NOTE: { forte: ['nota', 'note', 'observacao', 'lembrete', 'curiosidade'], fraca: ['notes', 'info', 'informacao', 'information', 'obs', 'saiba', 'secondary', 'primary'] },
-  TIP: { forte: ['dica', 'dicas', 'tip', 'tips', 'hint', 'sugestao'], fraca: ['success', 'sucesso'] },
-  IMPORTANT: { forte: ['importante', 'important', 'essencial'], fraca: ['destaque', 'key'] },
-  WARNING: { forte: ['atencao', 'warning'], fraca: ['warn'] },
-  CAUTION: { forte: ['cuidado', 'caution', 'perigo', 'danger', 'proibido'], fraca: ['error', 'erro'] },
-}
-const CALLOUT_BY_WORD = new Map(Object.entries(CALLOUT_WORDS).flatMap(([type, { forte, fraca }]) => [
-  ...forte.map((word) => [word, { type, forte: true }]),
-  ...fraca.map((word) => [word, { type, forte: false }]),
-]))
-// Palavras de caixa ('alert', 'callout', 'box'...) e modificadores ('is-', 'bg-') que podem
-// vir junto da palavra do tipo na mesma classe.
-const BOX_WORDS = new Set(['alert', 'alerta', 'aviso', 'callout', 'admonition', 'box', 'caixa', 'bloco', 'quadro', 'notice', 'notification'])
-const CLASS_MODIFIERS = new Set(['is', 'bg', 'bs', 'has'])
-// Caixa sem tipo: 'alerta', 'alert' e 'aviso' viram atenção; as outras, nota.
-const GENERIC_WARNING = new Set(['alerta', 'alert', 'aviso'])
-const CALLOUT_TITLES = { NOTE: ['nota', 'note', 'observacao', 'obs', 'info'], TIP: ['dica', 'tip'], IMPORTANT: ['importante', 'important'], WARNING: ['atencao', 'aviso', 'warning', 'alerta'], CAUTION: ['cuidado', 'caution', 'perigo'] }
-const CALLOUT_BLOCK_TAGS = new Set(['div', 'aside', 'section', 'blockquote', 'p'])
-const LABEL_HOLDERS = new Set(['strong', 'b', 'em', 'i', 'span', 'p', 'div', 'h3', 'h4', 'h5', 'h6'])
-
 const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/pjpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg' }
 // Imagem embutida maior que isto fica de fora (o pacote inteiro tem limite próprio).
 const MAX_EMBEDDED_IMAGE = 20 * 1024 * 1024
@@ -102,9 +78,9 @@ const NAV_TEXT = /^[\s←→«»‹›<>|·•\-–—]*(?:voltar(?:\s+(?:ao|par
 const NAV_SEPARATORS = /^[\s←→«»‹›<>|·•\-–—]*$/
 // Letras que denunciam o UTF-8 relido como Latin-1 (a conta de verdade é a do decodeText).
 const MOJIBAKE_HINT = /[ÂÃâïð-ô]/
-// Página que é quase toda interativa (exercício montado por programa): com menos palavras que
-// isto depois de tirar os botões, campos e scripts, não vira unidade (o plano guarda a página
-// como veio, escondida dos alunos).
+// Página que é quase toda interativa (exercício montado por programa): com campos de resposta
+// ou lugares que o script preenchia e menos palavras que isto depois de tirar os botões,
+// campos e scripts, não vira unidade (o plano guarda a página como veio, escondida dos alunos).
 const MIN_WORDS_INTERACTIVE = 80
 // Esquemas de endereço que abrem no navegador do aluno (o resto sai ou vira texto).
 const WEB_SCHEMES = new Set(['http', 'https', 'ftp', 'mailto', 'tel'])
@@ -114,7 +90,7 @@ const tagOf = (node) => (node && node.nodeType === ELEMENT ? node.localName.toLo
 const isBlank = (node) => node.nodeType === TEXT && !node.data.trim()
 const inMath = (el) => el.namespaceURI === MATHML_NS || !!(el.closest && el.closest('math'))
 const isInlineNode = (node) => node.nodeType === TEXT || (node.nodeType === ELEMENT && (INLINE.has(tagOf(node)) || tagOf(node) === 'math'))
-const fold = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const fold = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
 function count(stats, key, amount = 1) {
   if (key) stats.set(key, (stats.get(key) || 0) + amount)
@@ -141,26 +117,44 @@ export function urlKind(url) {
 }
 const isPageAddress = (url) => urlKind(url) === 'relativo' || /^(?:https?:)?\/\//i.test(url)
 
-// Partes da página que só funcionam com programa: campos e botões (o botão que só mostrava
-// um trecho escondido conta à parte, porque o trecho fica em "Mostrar conteúdo") e, quando a
-// página tem script, os lugares vazios que ele preenchia ('<div id="quiz"></div>').
-function interactiveParts(body) {
+// Partes da página que só funcionam com programa: campos de resposta e botões (o botão que só
+// mostrava um trecho escondido conta à parte, porque o trecho fica em "Mostrar conteúdo") e,
+// quando a página tem script, os lugares vazios que ele preenchia ('<div id="quiz"></div>').
+// Não contam os botões e campos da interface da página, que o leitor do IClass já tem ou não
+// precisa: os do menu, do cabeçalho e do rodapé (nav, header, footer, barra de ferramentas),
+// a busca, o "Copiar" ao lado do código e os de tema, impressão, fonte e navegação.
+const INTERFACE_AREA = 'nav, header, footer, search, [role="navigation"], [role="toolbar"], [role="banner"], [role="contentinfo"], [role="menubar"], [role="menu"], [role="search"]'
+const INTERFACE_BUTTON = /(?:^|[^a-z])(?:copiar|copy|clipboard|tema|theme|escuro|claro|dark|light|contraste|contrast|imprimir|print|menu|hamburger|fechar|close|voltar|topo|top|anterior|proxim[ao]|next|prev|previous|fonte|font|zoom|aumentar|diminuir|fullscreen|tela cheia|compartilhar|share|sumario|indice|buscar|busca|search|pesquisar)(?:$|[^a-z])/
+const INTERFACE_PLACE = /(?:^|[^a-z])(?:menu|nav|navbar|navegacao|sidebar|toc|sumario|indice|busca|search|header|footer|cabecalho|rodape|topo|tema|theme)(?:$|[^a-z])/
+const isInterfaceButton = (el) => {
+  const near = [el.previousElementSibling, el.nextElementSibling].some((sibling) => tagOf(sibling) === 'pre' || !!(sibling && sibling.querySelector && sibling.querySelector('pre')))
+  if (near || el.closest('pre') || (el.parentElement && el.parentElement.querySelector(':scope > pre'))) return true
+  return INTERFACE_BUTTON.test(fold([el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('class'), el.getAttribute('id'), el.getAttribute('value')].filter(Boolean).join(' ')))
+}
+
+function interactiveParts(doc, body) {
   let campos = 0
   let botoes = 0
+  let interface_ = 0
   body.querySelectorAll('button, select, textarea, canvas, input, [contenteditable]').forEach((el) => {
     if (inMath(el)) return
     const type = (el.getAttribute('type') || '').toLowerCase()
     if (tagOf(el) === 'input' && (type === 'hidden' || (type === 'checkbox' && el.closest('li')))) return
-    if (tagOf(el) === 'button' || (tagOf(el) === 'input' && ['button', 'submit', 'reset'].includes(type))) botoes += 1
+    const button = tagOf(el) === 'button' || (tagOf(el) === 'input' && ['button', 'submit', 'reset', 'image'].includes(type))
+    if (el.closest(INTERFACE_AREA) || (tagOf(el) === 'input' && type === 'search') || (button && isInterfaceButton(el))) interface_ += 1
+    else if (button) botoes += 1
     else campos += 1
   })
   let vazios = 0
-  if (body.querySelector('script')) {
+  if (doc.querySelector('script')) {
     body.querySelectorAll('div[id], section[id], main[id], article[id], ul[id], ol[id], table[id], tbody[id], form[id], p[id]').forEach((el) => {
-      if (!(el.textContent || '').trim() && !el.querySelector('img, svg, video, audio, iframe, object, embed, picture, math')) vazios += 1
+      if (el.closest(INTERFACE_AREA) || (el.textContent || '').trim() || el.querySelector('img, svg, video, audio, iframe, object, embed, picture, math')) return
+      // O menu, o sumário e a busca que o script monta ('<div id="menu">') são interface.
+      if (INTERFACE_PLACE.test(fold(`${el.getAttribute('id')} ${el.getAttribute('class') || ''}`))) return
+      vazios += 1
     })
   }
-  return { campos, botoes, vazios }
+  return { campos, botoes, vazios, interface: interface_ }
 }
 
 // Texto de um bloco de código com a quebra das linhas (<br> e um bloco por linha).
@@ -196,68 +190,6 @@ function languageOf(pre, code) {
   return ''
 }
 
-// Tipo de aviso de uma caixa pela class, role e data-*; null quando não é caixa de destaque.
-function calloutTypeOf(el) {
-  if (!CALLOUT_BLOCK_TAGS.has(tagOf(el))) return null
-  // Seção inteira da página (com título grande ou tabela) não é caixa de destaque.
-  if (el.querySelector('h1, h2, table') || (el.textContent || '').length > 3000) return null
-  const declared = fold([el.getAttribute('data-callout'), el.getAttribute('data-type')].filter(Boolean).join(' ')).trim()
-  if (CALLOUT_BY_WORD.has(declared)) return CALLOUT_BY_WORD.get(declared).type
-  const tokens = fold(el.getAttribute('class')).split(/\s+/).map((token) => token.split(/[^a-z0-9]+/).filter(Boolean)).filter((parts) => parts.length)
-  const isAffix = (part) => BOX_WORDS.has(part) || CLASS_MODIFIERS.has(part)
-  // Classe que só diz "caixa" ('alert', 'callout', 'bs-callout').
-  const boxClass = tokens.find((parts) => parts.every(isAffix) && parts.some((part) => BOX_WORDS.has(part)))
-  for (const parts of tokens) {
-    const rest = parts.filter((part) => !isAffix(part))
-    const entry = rest.length === 1 ? CALLOUT_BY_WORD.get(rest[0]) : null
-    if (entry && (entry.forte || boxClass || parts.some((part) => BOX_WORDS.has(part)))) return entry.type
-  }
-  const role = (el.getAttribute('role') || '').toLowerCase()
-  if (role === 'note') return 'NOTE'
-  if (role === 'alert' || (boxClass && boxClass.some((part) => GENERIC_WARNING.has(part)))) return 'WARNING'
-  return boxClass ? 'NOTE' : null
-}
-
-// O rótulo repetido no começo da caixa ("Atenção:" numa caixa de atenção) sai: o leitor já
-// escreve o título do aviso.
-function firstLabel(box) {
-  const walker = box.ownerDocument.createTreeWalker(box, 4)
-  let node = walker.nextNode()
-  while (node && !node.data.trim()) node = walker.nextNode()
-  const match = node && /^\s*([\p{L}]+)\s*([:!.–—-]?)\s*/u.exec(node.data)
-  if (!match) return null
-  const type = Object.keys(CALLOUT_TITLES).find((key) => CALLOUT_TITLES[key].includes(fold(match[1])))
-  return type ? { node, match, type } : null
-}
-
-// Caixa de nota ('alert-info') cujo rótulo diz outro tipo ("Dica:") fica com o tipo do rótulo.
-function labelType(box, type) {
-  const label = firstLabel(box)
-  return label && type === 'NOTE' ? label.type : type
-}
-
-function dropCalloutLabel(box, type) {
-  const label = firstLabel(box)
-  if (!label || label.type !== type) return
-  const { node, match } = label
-  // O rótulo sozinho num elemento ('<strong>Dica:</strong>', '<h4>Atenção</h4>'): o elemento sai.
-  for (let holder = node.parentElement; holder && holder !== box; holder = holder.parentElement) {
-    if (!LABEL_HOLDERS.has(tagOf(holder))) break
-    if (fold(holder.textContent).replace(/[^\p{L}]+/gu, '') === fold(match[1])) {
-      const next = holder.nextSibling
-      holder.remove()
-      if (next && next.nodeType === TEXT) next.data = capitalized(next.data.replace(/^\s*[:!.–—-]?\s*/, ''))
-      return
-    }
-  }
-  if (!match[2]) return
-  // "Atenção: em Python..." fica "Em Python...".
-  node.data = capitalized(node.data.slice(match[0].length))
-}
-
-function capitalized(text) {
-  return text.charAt(0).toLocaleUpperCase('pt-BR') + text.slice(1)
-}
 
 // Caixa sem papel: sai e o conteúdo fica. Só texto numa linha vira parágrafo; misturado
 // com blocos, cada trecho de texto vira um parágrafo (senão as linhas grudariam).
@@ -371,7 +303,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   const anchorHeading = new Map() // id de uma caixa que saiu -> o primeiro título dela
   const fixText = (value) => {
     if (!MOJIBAKE_HINT.test(value)) return value
-    const decoded = decodeText(new TextEncoder().encode(value))
+    const decoded = decodeText(new TextEncoder().encode(value), { checkMixed: false })
     if (decoded.suspect) mojibakeSuspect += 1
     if (decoded.text !== value) mojibakeFixed += 1
     return decoded.text
@@ -388,7 +320,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   }
 
   // 0. Partes interativas (antes de saírem): decidem se a página original fica guardada.
-  const parts = interactiveParts(body)
+  const parts = interactiveParts(doc, body)
 
   // 1. O que roda programa ou só traz o visual (contado no documento inteiro, com o <head>).
   doc.querySelectorAll(Object.keys(REMOVED).join(', ')).forEach((el) => {
@@ -510,7 +442,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     img.setAttribute('src', src)
     const alt = (img.getAttribute('alt') ?? img.getAttribute('title') ?? '').replace(/\s+/g, ' ').trim()
     if (!alt) noAlt += 1
-    img.setAttribute('alt', fixText(alt))
+    img.setAttribute('alt', alt)
     stats.imagens += 1
   })
 
@@ -667,16 +599,25 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   // 12. Texto: espaços como o navegador mostra (fora do código) e acentos trocados de volta.
   // O código (exemplo de codificação, com o acento trocado de propósito) só é corrigido
   // quando o resto da página também tinha acentos trocados (a página toda foi relida errado).
+  // Página com mais acentos certos que trechos trocados (o texto que explica a troca e mostra
+  // o exemplo, isMixedMojibake) fica como está, com um aviso para conferir.
   const textWalker = doc.createTreeWalker(body, 4)
   const codeNodes = []
+  const textNodes = []
   for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) {
     const inPre = !!(node.parentElement && node.parentElement.closest('pre'))
     if (!inPre) node.data = node.data.replace(/[ \t\r\n\f]+/g, ' ')
     if (node.parentElement && node.parentElement.closest('pre, code, kbd, samp')) codeNodes.push(node)
-    else node.data = fixText(node.data)
+    else textNodes.push(node)
   }
-  body.querySelectorAll('[title]').forEach((el) => el.setAttribute('title', fixText(el.getAttribute('title'))))
-  if (mojibakeFixed) codeNodes.forEach((node) => { node.data = fixText(node.data) })
+  const labelled = Array.from(body.querySelectorAll('[title], img[alt]'))
+  const pageText = [...textNodes.map((node) => node.data), ...labelled.map((el) => `${el.getAttribute('title') || ''} ${el.getAttribute('alt') || ''}`)].join(' ')
+  const mixedText = isMixedMojibake(pageText)
+  if (!mixedText) {
+    textNodes.forEach((node) => { node.data = fixText(node.data) })
+    labelled.forEach((el) => ['title', 'alt'].forEach((name) => { if (el.hasAttribute(name)) el.setAttribute(name, fixText(el.getAttribute(name))) }))
+    if (mojibakeFixed) codeNodes.forEach((node) => { node.data = fixText(node.data) })
+  }
 
   // 13. Link para um trecho da página (#id): o id que o leitor dá ao título (sec-<slug>,
   // com -2, -3 quando o título se repete, como o addHeadingIds do contentMarkdown.js).
@@ -746,11 +687,13 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     throw new Error('a página não tem texto (o conteúdo dela é montado por programa)')
   }
   // Exercício interativo: o botão que só mostrava um trecho escondido não conta (o trecho
-  // ficou em "Mostrar conteúdo").
+  // ficou em "Mostrar conteúdo"), nem os da interface da página (interactiveParts). Só é
+  // recusada a página curta com campos de resposta ou lugares que o script preenchia: um botão
+  // sozinho (abertura curta de uma situação de aprendizagem com "Conferir") não a recusa.
   const interativo = parts.campos + parts.vazios + Math.max(0, parts.botoes - hiddenKept)
   const words = ((body.textContent || '').match(/[\p{L}\p{N}]+/gu) || []).length
-  if (interativo && words < MIN_WORDS_INTERACTIVE) {
-    throw new Error('a página é quase toda interativa, com botões, campos ou partes montadas por programa, e o texto que sobra sem elas não forma uma apostila')
+  if (parts.campos + parts.vazios && words < MIN_WORDS_INTERACTIVE) {
+    throw new Error('a página é quase toda interativa, com campos de resposta ou partes montadas por programa, e o texto que sobra sem elas não forma uma apostila')
   }
   stats.tabelasHtml = (markdown.match(/^\s*<table\b/gim) || []).length
 
@@ -769,6 +712,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   if (lostAnchors) aviso('conversao_link_interno', `Links para um trecho da página que não é um título: ${lostAnchors}; viraram só texto.`)
   if (stats.tabelasHtml) aviso('conversao_tabela_html', `Tabelas que ficaram em HTML (célula mesclada ou lista dentro da célula): ${stats.tabelasHtml}. O aluno vê igual; no Editor, essa apostila abre em Markdown.`)
   if (mojibakeFixed && !mojibakeSuspect) aviso('codificacao_trocada', 'A página tinha acentos trocados (texto UTF-8 relido como Latin-1); os acentos foram corrigidos.', 'aviso')
+  if (mixedText) aviso('codificacao_mista', 'A página tem trechos que parecem acentos trocados (texto UTF-8 relido como Latin-1), mas o resto dos acentos está certo; o texto ficou como estava (pode ser um exemplo de propósito). Confira esses trechos no leitor.', 'info')
   if (mojibakeSuspect) aviso('codificacao_duvidosa', 'A página parece ter acentos trocados (texto UTF-8 relido como Latin-1) que não puderam ser corrigidos; confira os acentos.', 'aviso')
 
   return {

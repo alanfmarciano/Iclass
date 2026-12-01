@@ -395,3 +395,119 @@ describe('[UC-PACOTE-005] conversor: página interativa, endereços e caixas (aj
     expect(trocada.report.avisos.filter((item) => item.codigo === 'codificacao_trocada')).toEqual([expect.objectContaining({ caminho: 'SA1/f.html', nivel: 'aviso' })])
   })
 })
+
+// Ajuste 2 da revisão do AG9b: os botões e campos da interface da página (menu, tema,
+// Anterior/Próxima, busca, Copiar ao lado do código, Imprimir) não tornam a apostila
+// interativa; a unidade cuja apostila HTML não virou unidade não fica vazia calada; o texto
+// que explica a troca de acentos não é "consertado".
+describe('[UC-PACOTE-005] conversor: interface da página, módulo vazio e acentos de exemplo (ajuste 2)', () => {
+  const ABERTURA = '<h1>Apresentação</h1><p>Nesta situação de aprendizagem você vai montar uma rede pequena com dois computadores e um switch, e testar a comunicação entre eles.</p>'
+  const plan = (map, options = {}) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, enc(value)]))), { now: 0, ...options })
+  const interfaceOnly = (result) => {
+    expect(result.guardarOriginal).toBe(false)
+    expect(codes(result)).not.toContain('conversao_interativo')
+    expect(result.avisos.filter((item) => item.codigo === 'conversao_removido').every((item) => item.nivel === 'info')).toBe(true)
+  }
+
+  it('abertura curta com o botão de tema no cabeçalho, ou com busca e Anterior/Próxima no menu, vira unidade', () => {
+    const tema = convert(`<html><head><title>Intro</title></head><body><header><button id="tema">Tema escuro</button></header>${ABERTURA}<script>1</script></body></html>`)
+    expect(tema.markdown).toContain('# Apresentação\n\nNesta situação de aprendizagem')
+    interfaceOnly(tema)
+    const menu = convert(`<nav><input type="search" placeholder="Buscar"><button>Anterior</button><button>Próxima</button></nav>${ABERTURA}`)
+    expect(menu.markdown).toContain('# Apresentação')
+    interfaceOnly(menu)
+    // Fora do menu também: tema, impressão, fonte e busca pelo nome, pela classe ou pelo rótulo.
+    const soltos = convert(`${ABERTURA}<p><button class="btn-print">Imprimir</button> <button aria-label="Aumentar fonte">A+</button> <input type="button" value="Modo escuro"> <input type="search"></p><div id="menu"></div><header><div id="busca"></div></header><script>1</script>`)
+    interfaceOnly(soltos)
+  })
+
+  it('o botão Copiar ao lado do código não marca a página como interativa (o leitor já tem o próprio)', () => {
+    const result = convert(`<nav><a href="../index.html">Índice</a></nav><h1>Laços</h1><p>${LOREM}</p><div class="code"><button class="copy">Copiar</button><pre><code class="language-python">for i in range(3):\n    print(i)</code></pre></div>`)
+    expect(result.markdown).toContain('```python\nfor i in range(3):\n    print(i)\n```')
+    expect(result.markdown).not.toMatch(/Copiar/)
+    interfaceOnly(result)
+  })
+
+  it('só campo de resposta ou lugar que o script preenche recusa a página curta; um botão sozinho guarda a original', () => {
+    const botao = convert(`${ABERTURA}<button onclick="conferir()">Conferir</button>`)
+    expect(botao.markdown).toContain('# Apresentação')
+    expect(botao.guardarOriginal).toBe(true)
+    expect(() => convert(`${ABERTURA}<input type="text" name="resposta">`)).toThrow(/quase toda interativa/)
+    // O script no <head> também conta para o lugar vazio que ele preenchia.
+    expect(() => convert(`<html><head><script src="quiz.js"></script></head><body>${ABERTURA}<div id="quiz"></div></body></html>`)).toThrow(/quase toda interativa/)
+  })
+
+  it('pelo plano: a SA com a abertura curta e o botão de tema vira módulo com unidade, sem ZIP escondido', async () => {
+    const result = await plan({
+      'U/FICHA_UC_Z.md': 'Sigla: Z\n',
+      'U/SA1/a.md': '# Primeira\n\nTexto.\n',
+      'U/SA2/apostila.html': `<!doctype html><html><head><meta charset="utf-8"><title>Apresentação</title></head><body><header><button id="tema">Tema escuro</button></header>${ABERTURA}<script>1</script></body></html>`,
+    })
+    expect(result.manifest.curso.structure.map((module) => module.units.map((unit) => unit.name))).toEqual([['Primeira'], ['Apresentação']])
+    expect(result.manifest.biblioteca).toEqual([])
+    ;['conversao_falhou', 'conversao_interativo', 'html_original_guardado', 'modulo_sem_apostila'].forEach((codigo) => expect(result.report.avisos.map((item) => item.codigo)).not.toContain(codigo))
+  })
+
+  it('a SA cuja apostila HTML não virou unidade avisa que o módulo ficou vazio para os alunos', async () => {
+    const result = await plan({
+      'U/FICHA_UC_Z.md': 'Sigla: Z\n',
+      'U/SA1/a.md': '# Primeira\n\nTexto.\n',
+      'U/SA2/quiz.html': '<title>Quiz</title><h1>Quiz</h1><p>Responda:</p><div id="quiz"></div><script src="quiz.js"></script>',
+    })
+    expect(result.manifest.curso.structure[1]).toMatchObject({ id: 'Z_SA2', units: [] })
+    const vazio = result.report.avisos.find((item) => item.codigo === 'modulo_sem_apostila')
+    expect(vazio).toMatchObject({ caminho: 'SA2', nivel: 'aviso' })
+    expect(vazio.mensagem).toContain('tem apostila, mas nenhuma virou unidade de leitura')
+    expect(vazio.mensagem).toContain('o módulo ficou vazio para os alunos')
+    expect(vazio.mensagem).not.toContain('não tem apostila')
+    expect(reportToText(result.report)).toContain('ficou vazio para os alunos')
+  })
+
+  it('a unidade cuja única apostila é montada por programa é recusada (nada para os alunos), com o motivo', async () => {
+    const error = await plan({
+      'U/FICHA_UC_Z.md': 'Sigla: Z\n',
+      'U/SA1/apostila.html': '<html><head><title>App</title></head><body><div id="app"></div><script src="app.js"></script></body></html>',
+      'U/SA1/app.js': 'x',
+    }).catch((caught) => caught)
+    expect(error).toMatchObject({ code: 'no_units', message: expect.stringContaining('A apostila em HTML da pasta não pôde virar unidade') })
+    expect(error.report.avisos.find((item) => item.codigo === 'conversao_falhou').mensagem).toContain('não tem texto')
+    // Com um PDF para os alunos, a pasta entra (o módulo só com o arquivo para baixar).
+    const comPdf = await plan({
+      'U/FICHA_UC_Z.md': 'Sigla: Z\n',
+      'U/SA1/apostila.html': '<html><head><title>App</title></head><body><div id="app"></div><script src="app.js"></script></body></html>',
+      'U/SA1/anexos/lista.pdf': '%PDF-1.4\n',
+    })
+    expect(comPdf.report.avisos.find((item) => item.codigo === 'modulo_sem_apostila').mensagem).toContain('o módulo entrou só com os arquivos para baixar (1 na Biblioteca dele).')
+  })
+
+  it('o texto que explica a troca de acentos (com o exemplo trocado) fica como está, com aviso de conferir', async () => {
+    const html = `<h1>Codificação</h1><p>Quando o arquivo é relido errado, o "é" aparece como "${broken('é')}" e o "ç" como "${broken('ç')}".</p>`
+    const result = convert(html)
+    expect(result.markdown).toContain(`o "é" aparece como "${broken('é')}" e o "ç" como "${broken('ç')}".`)
+    expect(codes(result)).toContain('codificacao_mista')
+    expect(codes(result)).not.toContain('codificacao_trocada')
+    // A página toda trocada (com um acento certo de uma entidade) continua corrigida.
+    const toda = convert(`<h1>${broken('Informação')}</h1><p>${broken('Não é só a função')} &eacute; ${broken('ação')}.</p>`)
+    expect(toda.markdown).toBe('# Informação\n\nNão é só a função é ação.\n')
+    expect(codes(toda)).toContain('codificacao_trocada')
+    // Pelo plano, numa apostila .md: o mesmo texto fica como está, com um aviso só.
+    const md = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': `# Codificação\n\nO "é" aparece como "${broken('é')}" quando o arquivo é relido.\n` })
+    expect(dec(md.files.find((file) => file.caminho.startsWith('conteudo/')).data)).toContain(`"${broken('é')}"`)
+    expect(md.report.avisos.filter((item) => item.codigo.startsWith('codificacao'))).toEqual([expect.objectContaining({ codigo: 'codificacao_mista', caminho: 'SA1/a.md', nivel: 'info' })])
+    // E pela página HTML no plano: o aviso do conversor, sem repetir o da leitura do arquivo.
+    const pagina = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/cod.html': `<title>Codificação</title>${html}` })
+    expect(pagina.report.avisos.filter((item) => item.codigo.startsWith('codificacao'))).toEqual([expect.objectContaining({ codigo: 'codificacao_mista', caminho: 'SA1/cod.html' })])
+  })
+})
+
+// Regra R8 do plano da fase 4: arquivo acima de 800 linhas não cresce. Os da importação
+// nasceram abaixo disso e ficam abaixo (quem precisar de espaço extrai um módulo, como o
+// materialCallouts.js e o unitHtmlApostilas.js).
+describe('importação de material: tamanho dos arquivos (regra R8)', () => {
+  it('nenhum arquivo da pasta importacao passa de 800 linhas', () => {
+    const big = nodeFs.readdirSync(here).filter((name) => name.endsWith('.js'))
+      .map((name) => [name, nodeFs.readFileSync(nodePath.join(here, name), 'utf8').split('\n').length - 1])
+      .filter(([, lines]) => lines > 800)
+    expect(big).toEqual([])
+  })
+})

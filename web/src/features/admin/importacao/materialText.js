@@ -161,6 +161,17 @@ const MOJIBAKE_PIECE = new RegExp(MOJIBAKE_PIECE_SOURCE, 'g')
 // acento, também conta).
 const HAS_MOJIBAKE = new RegExp(MOJIBAKE_PIECE_SOURCE)
 
+// Texto com acentos certos e só alguns trechos trocados: mais letras acentuadas certas (fora
+// dos trechos trocados) que trechos trocados. É o texto que explica a troca e mostra o exemplo
+// trocado de propósito; o texto relido errado não tem acento certo (ou quase nenhum, de uma
+// entidade do HTML). Nesse caso nada é trocado e quem chama avisa para conferir.
+export function isMixedMojibake(text) {
+  const pieces = (String(text).match(MOJIBAKE_PIECE) || []).length
+  if (!pieces) return false
+  const genuine = (String(text).replace(MOJIBAKE_PIECE, ' ').match(/[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]/g) || []).length
+  return genuine > pieces
+}
+
 // O trecho de volta aos bytes e relido como UTF-8; null quando não dá.
 function repairWhole(text) {
   const back = legacyBytes(text)
@@ -183,10 +194,12 @@ function repairPieces(text) {
 // texto trocado que tem também uma seta, um emoji ou um acento já certo (que não cabem no
 // Latin-1) volta igual, e um 'É' seguido de aspas no texto certo não vira outra letra. Se
 // ainda sobrar rastro de acento trocado, suspect: true (o plano avisa).
-// Devolve { text, encoding: 'utf-8'|'utf-16le'|'utf-16be'|'windows-1252', repaired, suspect? }.
+// Devolve { text, encoding: 'utf-8'|'utf-16le'|'utf-16be'|'windows-1252', repaired, suspect?, mixed? }.
 // Com { repair: false }, o texto volta como está (o conversor de HTML desfaz a troca trecho a
-// trecho, fora dos exemplos de código).
-export function decodeText(data, { repair = true } = {}) {
+// trecho, fora dos exemplos de código). Texto com mais acentos certos que trechos trocados
+// (isMixedMojibake: o texto que explica a troca) também volta como está, com mixed: true;
+// { checkMixed: false } desliga essa conta (o conversor a faz na página inteira).
+export function decodeText(data, { repair = true, checkMixed = true } = {}) {
   const bytes = bytesOf(data)
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes.subarray(2)), encoding: 'utf-16le', repaired: false }
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes.subarray(2)), encoding: 'utf-16be', repaired: false }
@@ -198,6 +211,8 @@ export function decodeText(data, { repair = true } = {}) {
     return { text: new TextDecoder('windows-1252').decode(body), encoding: 'windows-1252', repaired: false }
   }
   if (!repair || !HAS_MOJIBAKE.test(text)) return { text, encoding: 'utf-8', repaired: false }
+  // Texto certo que explica a troca (com o exemplo trocado de propósito) fica como está.
+  if (checkMixed && isMixedMojibake(text)) return { text, encoding: 'utf-8', repaired: false, mixed: true }
   // Até três voltas: o texto que passou duas vezes pela troca volta nas duas.
   let current = text
   for (let round = 0; round < 3 && HAS_MOJIBAKE.test(current); round += 1) {

@@ -617,8 +617,11 @@ describe('[UC-PACOTE-005] pasta dentro de pasta, versões da apostila e material
     expect(plan.manifest.curso.structure.map((module) => module.units.map((unit) => unit.name))).toEqual([['Cabos'], ['Programação']])
     expect(plan.report.avisos.find((item) => item.codigo === 'outra_versao')).toMatchObject({ nivel: 'info', caminho: 'SA1/apostila-standalone.html' })
     expect(plan.manifest.biblioteca.find((item) => item.originalName === 'apostila_exemplo_v2_professor.html.zip')).toMatchObject({ moduleId: 'RDX_SA2', hidden: true, name: 'Programação (Versão do professor)' })
-    const semConversor = await planUnitPackage(sourceFromMap(files), { now: 0, convertHtml: null })
-    expect(codes(semConversor).filter((code) => code === 'html_sem_conversor')).toHaveLength(2)
+    // Sem conversor, nenhuma apostila vira unidade e não sobra nada para os alunos: a pasta é
+    // recusada (no_units), com o motivo de cada apostila no relatório que vai junto do erro.
+    const semConversor = await planUnitPackage(sourceFromMap(files), { now: 0, convertHtml: null }).catch((error) => error)
+    expect(semConversor).toMatchObject({ code: 'no_units', message: expect.stringContaining('As 2 apostilas em HTML da pasta não puderam virar unidade') })
+    expect(semConversor.report.avisos.filter((item) => item.codigo === 'html_sem_conversor')).toHaveLength(2)
   })
 
   it('HTML com outro nome e o mesmo título do Markdown é versão dele', async () => {

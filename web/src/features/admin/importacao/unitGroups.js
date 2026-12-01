@@ -141,8 +141,13 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
 const quoted = (names) => names.map((name) => `"${shortPath(name)}"`).join(', ')
 
 // Erro da pasta sem nada para os alunos (o plano também usa, depois de montar a Biblioteca).
-export function noUnits(report, rotulos, prefix) {
-  const error = new Error(`Nada para importar para os alunos. A pasta precisa ter pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...) com a apostila em Markdown (.md) ou HTML, ou ao menos um arquivo para os alunos (PDF, planilha, documento). Imagens que nenhuma apostila cita e o material do professor, sozinhos, não formam um curso.`)
+// htmlFalhou: apostilas HTML da pasta que não viraram unidade (sem conversor ou a conversão
+// falhou; o motivo de cada uma está nos avisos do relatório, que vai junto do erro).
+export function noUnits(report, rotulos, prefix, htmlFalhou = 0) {
+  const html = htmlFalhou
+    ? ` ${htmlFalhou === 1 ? 'A apostila em HTML da pasta não pôde virar unidade' : `As ${htmlFalhou} apostilas em HTML da pasta não puderam virar unidade`} (o motivo está no relatório); salve em Markdown (.md) para importar.`
+    : ''
+  const error = new Error(`Nada para importar para os alunos. A pasta precisa ter pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...) com a apostila em Markdown (.md) ou HTML, ou ao menos um arquivo para os alunos (PDF, planilha, documento). Imagens que nenhuma apostila cita e o material do professor, sozinhos, não formam um curso.${html}`)
   error.code = 'no_units'
   error.report = report
   return error

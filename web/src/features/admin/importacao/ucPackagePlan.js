@@ -47,12 +47,13 @@ import { bytesOf } from './sha256.js'
 import { isSystemPath } from './zipReader.js'
 import { DEFAULT_PROFILE } from './perfis/index.js'
 import { unitHref } from '../../student/unitLinks.js'
-import { URL_SCHEME, baseName, clip, codeOf, compareNames, decodeText, dirName, firstHeading, foldName, formatCount, foldWithMap, htmlLocalReferences, htmlTitle, humanize, humanizeFileName, isPlainObject, joinRelative, lookupKey, moduleName, rewriteMarkdownReferences, shortPath, slugSegment, splitTarget, stemOf, uniqueName } from './materialText.js'
+import { URL_SCHEME, baseName, clip, codeOf, compareNames, decodeText, dirName, firstHeading, foldName, formatCount, foldWithMap, htmlTitle, humanize, humanizeFileName, isPlainObject, joinRelative, lookupKey, moduleName, rewriteMarkdownReferences, shortPath, slugSegment, splitTarget, stemOf, uniqueName } from './materialText.js'
 import { LAYOUTS, checkFolderManifest, chooseFicha, commonRoot, fichaNameMatcher, fileRoles, firstInteger, validateProfile } from './unitFolder.js'
 import { leaveOut, warn } from './unitReport.js'
 import { assemblePackageFiles } from './unitPackageFiles.js'
 import { groupUnitFolders, noUnits } from './unitGroups.js'
 import { HTML_EXTENSIONS, MARKDOWN_EXTENSIONS, chooseApostilas } from './unitApostilas.js'
+import { convertHtmlApostilas, placeHtmlApostilas } from './unitHtmlApostilas.js'
 
 // Um ponto de entrada só para a tela de importação (A5) e para os testes.
 export { LAYOUTS, parseFicha, parseFolderManifest, sourceFromFiles, sourceFromMap, sourceFromZip, validateProfile } from './unitFolder.js'
@@ -94,12 +95,12 @@ const MAX_UPLOAD_NAME = 200
 // para outra ({ de, para }, chaves): se a prévia do servidor disser que renomeou chaves,
 // esses links apontariam para a unidade antiga, e a tela monta o pacote de novo (outra
 // etiqueta) antes de importar. Lança TypeError só para perfil ou fonte inválidos
-// e Error (code 'no_units') só quando a pasta não tem nenhum arquivo que possa entrar no
-// curso (unitGroups.js).
+// e Error (code 'no_units') só quando a pasta não tem nada para os alunos: nenhuma apostila
+// que virou unidade nem arquivo visível na Biblioteca (unitGroups.js).
 export async function planUnitPackage(source, options = {}) {
   const prepared = validateProfile(options.profile || DEFAULT_PROFILE)
   const { rotulos } = prepared
-  let convertHtml = typeof options.convertHtml === 'function' ? options.convertHtml : null
+  const convertHtml = typeof options.convertHtml === 'function' ? options.convertHtml : null
   const defaultConverter = options.convertHtml === undefined && typeof DOMParser !== 'undefined'
   const limits = { ...COURSE_PACKAGE_LIMITS, ...(isPlainObject(options.limits) ? options.limits : {}) }
   const now = Number.isFinite(options.now) ? options.now : Date.now()
@@ -187,6 +188,8 @@ export async function planUnitPackage(source, options = {}) {
       warn(report, 'codificacao', `O arquivo "${shortPath(file.caminho)}" não estava em UTF-8; foi lido como Windows-1252 (confira os acentos).`, { caminho: file.caminho })
     } else if (decoded.suspect) {
       warn(report, 'codificacao_duvidosa', `O arquivo "${shortPath(file.caminho)}" parece ter acentos trocados (texto UTF-8 relido como Latin-1)${decoded.repaired ? ' e só parte deles pôde ser corrigida' : ' que não puderam ser corrigidos'}; confira os acentos e, se puder, salve o arquivo de novo em UTF-8.`, { caminho: file.caminho })
+    } else if (decoded.mixed) {
+      warn(report, 'codificacao_mista', `O arquivo "${shortPath(file.caminho)}" tem trechos que parecem acentos trocados (texto UTF-8 relido como Latin-1), mas o resto dos acentos está certo; o texto ficou como estava (pode ser um exemplo de propósito). Confira esses trechos no leitor.`, { caminho: file.caminho, nivel: 'info' })
     } else if (decoded.repaired) {
       warn(report, 'codificacao_trocada', `O arquivo "${shortPath(file.caminho)}" tinha os acentos trocados (texto UTF-8 relido como Latin-1); os acentos foram corrigidos.`, { caminho: file.caminho })
     }
@@ -343,64 +346,8 @@ export async function planUnitPackage(source, options = {}) {
   }
 
   // Apostilas HTML: convertidas antes das outras (os links de uma apostila para outra
-  // precisam saber se a outra virou unidade).
-  const virtualFiles = new Map() // caminho (lookupKey) -> { caminho, data, virtual: true }
-  let builtInConverter = null
-  for (const module of modules) {
-    for (const apostila of module.apostilas) {
-      if (!apostila.html) continue
-      const htmlText = await readText(apostila.file)
-      if (htmlText === null) { apostila.skip = true; continue }
-      apostila.htmlText = htmlText
-      apostila.title = htmlTitle(htmlText)
-      if (!convertHtml && defaultConverter) {
-        convertHtml = (await import('./materialConverter.js')).convertHtml
-        builtInConverter = convertHtml
-      }
-      if (!convertHtml) { apostila.fallback = 'sem_conversor'; continue }
-      const folder = dirName(apostila.file.caminho)
-      // O conversor do IClass recebe a página sem a troca de acentos desfeita: ele desfaz no
-      // texto, mas não no exemplo de código de uma página que no resto está certa.
-      const ours = convertHtml === builtInConverter
-      const rawBytes = ours ? await tryRead(apostila.file) : null
-      const rawHtml = rawBytes ? decodeText(rawBytes, { repair: false }).text : htmlText
-      try {
-        const result = await convertHtml({
-          html: rawHtml,
-          caminho: apostila.file.caminho,
-          ler: async (relative) => {
-            const target = joinRelative(folder, splitTarget(relative).path)
-            const file = target !== null ? index.get(lookupKey(target)) : null
-            return file ? tryRead(file) : null
-          },
-        })
-        if (!result || typeof result.markdown !== 'string') throw new Error('o conversor não devolveu o texto')
-        apostila.markdown = result.markdown
-        // Página com partes interativas: a original também fica, escondida dos alunos.
-        apostila.keepOriginal = result.guardarOriginal === true
-        ;(Array.isArray(result.arquivos) ? result.arquivos : []).forEach((extra) => {
-          const caminho = extra && joinRelative(folder, String(extra.caminho || ''))
-          if (!caminho) return
-          virtualFiles.set(lookupKey(caminho), { caminho, data: bytesOf(extra.data), virtual: true })
-        })
-        // Os acentos trocados da página: vale o aviso do conversor, não o da leitura do arquivo.
-        const fileKey = shortPath(apostila.file.caminho)
-        for (let position = report.avisos.length - 1; ours && position >= 0; position -= 1) {
-          const item = report.avisos[position]
-          if (item.caminho === fileKey && ['codificacao_trocada', 'codificacao_duvidosa'].includes(item.codigo)) report.avisos.splice(position, 1)
-        }
-        ;(Array.isArray(result.avisos) ? result.avisos : []).forEach((item) => {
-          const mensagem = typeof item === 'string' ? item : item && item.mensagem
-          if (mensagem) warn(report, (item && item.codigo) || 'conversao', `${shortPath(apostila.file.caminho)}: ${mensagem}`, { caminho: apostila.file.caminho, nivel: (item && item.nivel) || 'aviso' })
-        })
-        if (isPlainObject(result.relatorio)) report.conversoes.push({ ...result.relatorio, caminho: shortPath(apostila.file.caminho) })
-        warn(report, 'html_convertido', `A apostila "${shortPath(apostila.file.caminho)}" só existia em HTML e foi convertida em Markdown (sem os programas e o visual próprio da página); confira no leitor antes de liberar para a turma.`, { caminho: apostila.file.caminho, nivel: 'info' })
-      } catch (error) {
-        apostila.fallback = 'falhou'
-        apostila.erro = error && error.message ? String(error.message).slice(0, 200) : ''
-      }
-    }
-  }
+  // precisam saber se a outra virou unidade; unitHtmlApostilas.js).
+  const virtualFiles = await convertHtmlApostilas({ modules, converter: convertHtml, useDefault: defaultConverter, readText, tryRead, index, report })
 
   // Chaves das unidades (antes de reescrever os links entre as apostilas).
   for (const module of modules) {
@@ -421,71 +368,12 @@ export async function planUnitPackage(source, options = {}) {
     }
   }
 
-  // HTML sem conversor (ou que o conversor não leu): ZIP com o que a página usa, na
-  // Biblioteca do módulo, escondido dos alunos.
-  const localTargets = (htmlText, caminho) => {
-    const folder = dirName(caminho)
-    const out = []
-    htmlLocalReferences(htmlText).forEach((raw) => {
-      const { path } = splitTarget(raw)
-      if (!path || URL_SCHEME.test(path) || path.startsWith('/') || path.startsWith('#')) return
-      const target = joinRelative(folder, path)
-      const file = target !== null ? index.get(lookupKey(target)) : null
-      if (file && !out.includes(file)) out.push(file)
-    })
-    return out
-  }
-  const htmlSupport = new Set()
-  for (const module of modules) {
-    for (const apostila of module.apostilas) {
-      if (!apostila.htmlText) continue
-      // O que a página usa (estilo, programa, fonte e imagem) vai no ZIP dela; anexos que ela
-      // só cita (PDF, planilha) continuam na Biblioteca.
-      const used = localTargets(apostila.htmlText, apostila.file.caminho).filter((file) => {
-        const ext = extensionOf(file.caminho)
-        return HTML_SUPPORT_EXTENSIONS.has(ext) || IMAGE_EXTENSIONS.has(ext) || OTHER_IMAGE_EXTENSIONS.has(ext)
-      })
-      used.forEach((file) => htmlSupport.add(file))
-      if (!apostila.fallback && !(apostila.keepOriginal && apostila.key)) continue
-      const members = [apostila.file, ...used.filter((file) => !roleOf.has(file))]
-      const title = apostila.title || humanize(stemOf(baseName(apostila.file.caminho)))
-      if (!apostila.fallback) {
-        // Convertida, mas com partes interativas: a página original vai para a equipe, e o
-        // arquivo continua sendo a unidade (os links das outras apostilas levam a ela).
-        const unitRole = roleOf.get(apostila.file)
-        addLibrary({
-          moduleId: module.id,
-          members,
-          zip: true,
-          hidden: true,
-          name: clip(`${title} (página original)`, 200),
-          originalName: `${baseName(apostila.file.caminho)}.zip`,
-          description: 'Página original da apostila, com as partes interativas (botões, campos de resposta, programa) que a unidade de leitura não tem. Escondida dos alunos; abra o ZIP no computador para usar.',
-          filename: uploadNameFor(apostila.file.caminho, '.zip'),
-          origem: apostila.file.caminho,
-        })
-        roleOf.set(apostila.file, unitRole)
-        warn(report, 'html_original_guardado', `A apostila "${shortPath(apostila.file.caminho)}" tinha partes interativas que não estão na unidade; a página original foi guardada no curso como ZIP, escondida dos alunos (veja "Só para a equipe").`, { caminho: apostila.file.caminho })
-        continue
-      }
-      addLibrary({
-        moduleId: module.id,
-        members,
-        zip: true,
-        hidden: true,
-        name: clip(`${title} (HTML)`, 200),
-        originalName: `${baseName(apostila.file.caminho)}.zip`,
-        description: 'Apostila em HTML guardada como veio, escondida dos alunos. Para virar unidade, salve-a em Markdown (.md) ou importe a pasta de novo pelo navegador.',
-        filename: uploadNameFor(apostila.file.caminho, '.zip'),
-        origem: apostila.file.caminho,
-      })
-      if (apostila.fallback === 'sem_conversor') {
-        warn(report, 'html_sem_conversor', `A apostila "${shortPath(apostila.file.caminho)}" só existe em HTML e não foi convertida nesta importação (a conversão estava desligada ou o programa não lê HTML). Ela foi guardada no curso como ZIP, escondida dos alunos (veja "Só para a equipe"); para virar unidade, salve-a em Markdown (.md) ou importe a pasta de novo pelo navegador.`, { caminho: apostila.file.caminho })
-      } else {
-        warn(report, 'conversao_falhou', `A apostila "${shortPath(apostila.file.caminho)}" não pôde ser convertida${apostila.erro ? ` (${apostila.erro})` : ''}; foi guardada no curso como ZIP, escondida dos alunos (veja "Só para a equipe"). Para virar unidade, salve-a em Markdown (.md).`, { caminho: apostila.file.caminho })
-      }
-    }
-  }
+  // HTML sem conversor (ou que o conversor não leu) e página original da convertida com partes
+  // interativas: ZIP com o que a página usa, na Biblioteca do módulo, escondido dos alunos.
+  const htmlSupport = placeHtmlApostilas({
+    modules, index, roleOf, addLibrary, uploadNameFor, report,
+    isPageSupport: (file) => [HTML_SUPPORT_EXTENSIONS, IMAGE_EXTENSIONS, OTHER_IMAGE_EXTENSIONS].some((set) => set.has(extensionOf(file.caminho))),
+  })
 
   // Biblioteca: versão do professor, simuladores, anexos e o que sobrou de cada módulo,
   // depois as pastas e os arquivos soltos da raiz (Biblioteca do curso).
@@ -719,15 +607,21 @@ export async function planUnitPackage(source, options = {}) {
     module.units = units
   }
 
-  // Módulo sem unidade (o aviso diz o que entrou nele) e unidade sem nada para os alunos
-  // (recusada, como a pasta vazia: unitGroups.js).
+  // Módulo sem unidade (o aviso diz o que entrou nele, também quando a apostila HTML não virou
+  // unidade) e unidade sem nada para os alunos (recusada, como a pasta vazia: unitGroups.js).
+  // Só conta a apostila que virou unidade: a guardada num ZIP escondido não é dos alunos.
   const forStudents = (module) => library.filter((item) => item.moduleId === module.id && !item.hidden && !item.dropped).length
-  modules.filter((module) => !module.units.length && !module.apostilas.length).forEach((module) => {
+  modules.filter((module) => !module.units.length).forEach((module) => {
     const visible = forStudents(module)
-    warn(report, 'modulo_sem_apostila', `A pasta "${shortPath(module.group.folder || root || '.')}" não tem apostila (.md ou .html fora das pastas de anexos, imagens e do professor); ${visible ? `o módulo entrou só com os arquivos para baixar (${formatCount(visible)} na Biblioteca dele).` : 'o módulo entrou sem nada que os alunos vejam; confira a pasta.'}`, { caminho: module.group.folder })
+    const pasta = `A pasta "${shortPath(module.group.folder || root || '.')}"`
+    warn(report, 'modulo_sem_apostila', `${module.apostilas.length
+      ? `${pasta} tem apostila, mas nenhuma virou unidade de leitura (o motivo está no aviso de cada uma)`
+      : `${pasta} não tem apostila (.md ou .html fora das pastas de anexos, imagens e do professor)`}; ${visible
+      ? `o módulo entrou só com os arquivos para baixar (${formatCount(visible)} na Biblioteca dele).`
+      : 'o módulo ficou vazio para os alunos (só tem o que está escondido deles); confira a pasta.'}`, { caminho: module.group.folder })
   })
-  if (!modules.some((module) => module.units.length || module.apostilas.length || forStudents(module)) && !library.some((item) => item.moduleId === '' && !item.hidden)) {
-    throw noUnits(report, rotulos, prepared.profile.modulos.prefixos[0])
+  if (!modules.some((module) => module.units.length || forStudents(module)) && !library.some((item) => item.moduleId === '' && !item.hidden)) {
+    throw noUnits(report, rotulos, prepared.profile.modulos.prefixos[0], modules.reduce((sum, module) => sum + module.apostilas.filter((apostila) => apostila.html).length, 0))
   }
 
   // Imagens que nenhuma apostila cita ficam de fora (o servidor também não grava mídia sem dono).
