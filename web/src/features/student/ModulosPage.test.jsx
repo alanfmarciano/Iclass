@@ -11,7 +11,7 @@ import { sameUnitScreen } from './leitor/NotaDaUnidade'
 import { resetSchoolTimeZoneCache } from '../../components/ui/SaveStatus'
 import { markdownToHtml } from '../../lib/contentMarkdown'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), released: {} }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), released: {}, preview: null }))
 
 vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post }, hasActiveSession: () => true }))
 vi.mock('./useStudent', () => ({ useStudent: () => ({ email: 'ana@x.local', name: 'Ana', studentClass: '1DES', courseId: 'DES' }) }))
@@ -19,6 +19,8 @@ vi.mock('../../hooks/useApi', () => ({
   useApi: () => ({ data: { releasedItems: mocks.released, completedUnits: {} }, loading: false, error: null, refetch: vi.fn() }),
 }))
 vi.mock('../../context/ToastProvider', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }))
+// Pré-visualização como aluno: null (aluno de verdade), salvo nos testes que a ligam.
+vi.mock('../../hooks/usePreview', () => ({ usePreview: () => mocks.preview }))
 
 const courseData = {
   Apostila_DES_1: '# Unidade 1\n\nTexto da apostila.',
@@ -57,6 +59,7 @@ beforeEach(() => {
   resetSchoolTimeZoneCache()
   clearCourseContentCache()
   mocks.released = { Apostila_DES_1: true, Apostila_DES_2: true, Apostila_DES_3: false }
+  mocks.preview = null
   Element.prototype.scrollIntoView = vi.fn()
   mocks.get.mockImplementation(async (url) => {
     if (url.startsWith('/api/data.js')) return `const courseData = ${JSON.stringify(courseData)};`
@@ -1045,5 +1048,131 @@ describe('[UC-CONTEUDO-003] Módulos do aluno · código realçado com "Linguage
     expect(screen.getByTestId('aviso-copiar')).toHaveTextContent('')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pronto' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+})
+
+// Fase 4, AG11 (G3-L4 do desenho; L4U e contradição X11 do plano): o PDF e os anexos da
+// situação de aprendizagem chegam ao aluno pela Biblioteca do curso. O leitor mostra o
+// cartão "Materiais deste módulo" com os itens da Biblioteca (/api/student/library, a
+// mesma regra de quem vê da página Biblioteca) cujo moduleId é o do módulo da unidade.
+describe('[UC-PACOTE-006] Módulos do aluno · "Materiais deste módulo" no leitor', () => {
+  const MATERIAIS_DATA = {
+    Apostila_DES_1: '# Unidade 1\n\nTexto da apostila.',
+    Apostila_DES_2: '# Unidade 2\n\nSegunda unidade do módulo 1.',
+    Apostila_DES_4: '# Unidade 4\n\nTexto do módulo 2.',
+    Apostila_DES_5: '# Unidade 5\n\nTexto do módulo 3.',
+    courses: [{ id: 'DES', structure: [
+      { id: 'M1', name: 'SA1 Redes', units: [
+        { id: '1', name: 'Introdução', apostilaKey: 'Apostila_DES_1' },
+        { id: '2', name: 'Redes locais', apostilaKey: 'Apostila_DES_2' },
+      ] },
+      { id: 'M2', name: 'SA2 Servidores', units: [{ id: '4', name: 'Servidores', apostilaKey: 'Apostila_DES_4' }] },
+      { id: 'M3', name: 'SA3 Sem material', units: [{ id: '5', name: 'Sem anexos', apostilaKey: 'Apostila_DES_5' }] },
+    ] }],
+  }
+  // Como a rota devolve: o arquivo com ?access= (a sessão do pedido), o link de fora como
+  // está, o moduleId ('' = Geral) e a matéria. Escondidos (versão do professor) e itens de
+  // outra turma nunca vêm (studentLibrary.js, testado no servidor).
+  const LIBRARY = [
+    { id: 'lib_sheet', kind: 'file', type: 'sheet', name: 'Planilha de medições', url: '/uploads/medicoes.xlsx?access=tok', moduleId: 'M1', description: 'Dados para o exercício 3.' },
+    { id: 'lib_pdf10', kind: 'file', type: 'pdf', name: 'SA10 anexo', url: '/uploads/sa10.pdf?access=tok', moduleId: 'M1' },
+    { id: 'lib_pdf', kind: 'file', type: 'pdf', name: 'SA1 apostila em PDF', url: '/uploads/sa1.pdf?access=tok', moduleId: 'M1' },
+    { id: 'lib_link', kind: 'link', type: 'link', name: 'Simulador de sub-redes', url: 'https://exemplo.org/simulador', moduleId: 'M1' },
+    { id: 'lib_m2', kind: 'file', type: 'doc', name: 'Roteiro do servidor', url: '/uploads/roteiro.docx?access=tok', moduleId: 'M2' },
+    { id: 'lib_geral', kind: 'file', type: 'pdf', name: 'Regulamento geral', url: '/uploads/regulamento.pdf?access=tok', moduleId: '' },
+  ]
+  let library
+
+  beforeEach(() => {
+    mocks.released = { Apostila_DES_1: true, Apostila_DES_2: true, Apostila_DES_4: true, Apostila_DES_5: true }
+    library = async () => LIBRARY
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => {
+      if (url.startsWith('/api/data.js')) return `const courseData = ${JSON.stringify(MATERIAIS_DATA)};`
+      if (url.startsWith('/api/student/library')) return library(url)
+      return base(url, options)
+    })
+  })
+
+  function libraryCalls() {
+    return mocks.get.mock.calls.filter(([url]) => url.startsWith('/api/student/library'))
+  }
+
+  it('lista só os itens da Biblioteca do módulo da unidade, em ordem de nome, com abrir o PDF, baixar e o link de fora', async () => {
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    expect(within(card).getByRole('heading', { name: 'Materiais deste módulo' })).toBeInTheDocument()
+    expect(card).toHaveTextContent('Arquivos e links de SA1 Redes na Biblioteca.')
+    // A mesma rota (e o mesmo contexto) da página Biblioteca.
+    expect(libraryCalls()[0][0]).toBe('/api/student/library?courseId=DES&studentClass=1DES')
+    const names = within(card).getAllByRole('listitem').map((li) => li.querySelector('a').textContent.replace(/\s*\(.*\)$/, ''))
+    expect(names).toEqual(['Planilha de medições', 'SA1 apostila em PDF', 'SA10 anexo', 'Simulador de sub-redes'])
+    expect(card).not.toHaveTextContent('Roteiro do servidor')
+    expect(card).not.toHaveTextContent('Regulamento geral')
+
+    // PDF: abre no leitor de PDF do navegador (?preview=1, inline) numa nova aba; "Baixar" ao lado.
+    const pdf = within(card).getByRole('link', { name: 'SA1 apostila em PDF (PDF, abre em nova aba)' })
+    expect(pdf).toHaveAttribute('href', '/uploads/sa1.pdf?access=tok&preview=1')
+    expect(pdf).toHaveAttribute('target', '_blank')
+    expect(pdf).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(card).getByRole('link', { name: 'Baixar SA1 apostila em PDF' })).toHaveAttribute('href', '/uploads/sa1.pdf?access=tok')
+    // Planilha: baixa (o servidor manda como anexo), sem nova aba.
+    const sheet = within(card).getByRole('link', { name: 'Planilha de medições (Planilha, baixar arquivo)' })
+    expect(sheet).toHaveAttribute('href', '/uploads/medicoes.xlsx?access=tok')
+    expect(sheet).not.toHaveAttribute('target')
+    expect(card).toHaveTextContent('Dados para o exercício 3.')
+    // Link de fora: nova aba, sem levar a página do IClass junto (noopener).
+    const site = within(card).getByRole('link', { name: 'Simulador de sub-redes (Link, abre em nova aba)' })
+    expect(site).toHaveAttribute('href', 'https://exemplo.org/simulador')
+    expect(site).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(card).queryByRole('link', { name: /^Baixar Simulador/ })).toBeNull()
+    expect(within(card).getByRole('link', { name: 'Ver tudo na Biblioteca' })).toHaveAttribute('href', '/aluno/biblioteca')
+  })
+
+  it('a próxima unidade de outro módulo troca a lista sem pedir a Biblioteca de novo; módulo sem material não mostra o cartão', async () => {
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    expect(card).toHaveTextContent('SA1 apostila em PDF')
+    fireEvent.click(screen.getByRole('link', { name: /Próxima/ }))
+    expect(await screen.findByText('Texto do módulo 2.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('materiais-do-modulo')).toHaveTextContent('Roteiro do servidor'))
+    expect(screen.getByTestId('materiais-do-modulo')).not.toHaveTextContent('SA1 apostila em PDF')
+    expect(screen.getByTestId('materiais-do-modulo')).toHaveTextContent('Arquivos e links de SA2 Servidores na Biblioteca.')
+    fireEvent.click(screen.getByRole('link', { name: /Próxima/ }))
+    expect(await screen.findByText('Texto do módulo 3.')).toBeInTheDocument()
+    expect(screen.queryByTestId('materiais-do-modulo')).toBeNull()
+    expect(screen.queryByText('Materiais deste módulo')).toBeNull()
+    expect(libraryCalls()).toHaveLength(1)
+  })
+
+  it('Biblioteca vazia ou resposta fora do formato: o leitor abre sem o cartão', async () => {
+    library = async () => ({})
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    expect(await screen.findByText('Texto da apostila.')).toBeInTheDocument()
+    await waitFor(() => expect(libraryCalls()).toHaveLength(1))
+    await act(async () => {})
+    expect(screen.queryByTestId('materiais-do-modulo')).toBeNull()
+  })
+
+  it('erro ao ler a Biblioteca: o cartão avisa e "Tentar de novo" lê outra vez', async () => {
+    library = async () => { throw new Error('Servidor fora do ar') }
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    expect(card).toHaveTextContent('Não foi possível carregar os materiais deste módulo.')
+    library = async () => LIBRARY
+    fireEvent.click(within(card).getByRole('button', { name: 'Tentar de novo' }))
+    await waitFor(() => expect(screen.getByTestId('materiais-do-modulo')).toHaveTextContent('SA1 apostila em PDF'))
+    expect(libraryCalls()).toHaveLength(2)
+  })
+
+  it('na pré-visualização como aluno o cartão só lê: lista e abre o material, e nada é gravado', async () => {
+    mocks.preview = { token: 'tok-previa', rotulo: 'Pré-visualização como aluno de 1DES', origem: '/turmas', expiraEm: Date.now() + 3600000 }
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    expect(within(card).getByRole('link', { name: 'SA1 apostila em PDF (PDF, abre em nova aba)' })).toHaveAttribute('href', '/uploads/sa1.pdf?access=tok&preview=1')
+    expect(within(card).queryByRole('button')).toBeNull()
+    expect(within(card).queryByText('Desativado na pré-visualização')).toBeNull()
+    // Só a leitura do caderno da unidade sai por POST; nenhum registro de acesso.
+    expect(mocks.post.mock.calls.map(([url]) => url).filter((url) => url !== '/api/student/notes/get')).toEqual([])
   })
 })

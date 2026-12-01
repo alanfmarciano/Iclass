@@ -27,6 +27,7 @@ import { schoolFromBranding } from '../../lib/printDocument'
 import SumarioUnidade from './leitor/SumarioUnidade'
 import NavegacaoUnidades, { PosicaoUnidade, unitNeighbors } from './leitor/NavegacaoUnidades'
 import NotaDaUnidade from './leitor/NotaDaUnidade'
+import MateriaisDoModulo from './leitor/MateriaisDoModulo'
 import { enhanceContent } from './leitor/enhanceContent'
 import {
   annotationIdForNew,
@@ -655,6 +656,9 @@ export default function ModulosPage() {
 
         <div className="space-y-4">
           <SumarioUnidade html={html} articleRef={articleRef} variant="computador" />
+          {/* PDF e anexos do módulo pela Biblioteca (fase 4, AG11; L4U): itens com o moduleId
+              do módulo da unidade aberta; só leitura, também na pré-visualização. */}
+          <MateriaisDoModulo courseId={courseId} studentClass={studentClass} moduleId={openUnit.moduleKey} moduleTitle={openUnit.moduleTitle} />
           {/* Caderno da unidade que se salva sozinho (fase 4, AG4; UXA-18): uma nota por
               unidade (key), presa à unidade em que foi digitada. */}
           <NotaDaUnidade key={openUnit.key} unitKey={openUnit.key} email={email} preview={!!preview} />
