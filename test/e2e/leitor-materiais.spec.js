@@ -143,3 +143,57 @@ test('[UC-PACOTE-006] "Materiais deste módulo": só a Biblioteca do módulo, PD
         await context.close();
     }
 });
+
+// Revisão do AG11: com a Biblioteca fora do ar, "Tentar de novo" pelo teclado não pode
+// derrubar o foco no <body>. O cartão fica montado durante a releitura (botão ocupado, com
+// o foco), o aviso sai numa região de status e, quando a lista chega, o foco vai ao título.
+test('[UC-PACOTE-006] "Materiais deste módulo" com erro: "Tentar de novo" pelo teclado mantém o foco e anuncia o estado', async ({ browser }) => {
+    test.setTimeout(120000);
+    const { context, page } = await entrarComoAluno(browser);
+    try {
+        let pedidos = 0;
+        let soltar;
+        const segura = new Promise((resolve) => { soltar = resolve; });
+        await page.route('**/api/student/library?*', async (route) => {
+            pedidos += 1;
+            if (pedidos === 1 || pedidos === 2) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'fora do ar' }) });
+            await segura;
+            return route.continue();
+        });
+        await page.goto(`/aluno/modulos?unidade=${UNIT}`);
+        await expect(page.locator('article.prose-iclass')).toBeVisible({ timeout: 15000 });
+        const cartao = page.getByTestId('materiais-do-modulo');
+        const aviso = cartao.getByRole('status');
+        await expect(aviso).toHaveText('Não foi possível carregar os materiais deste módulo. Eles também ficam na Biblioteca.', { timeout: 15000 });
+        for (const resultado of await auditarTemas(page, 'Materiais deste módulo com erro a 375 px', { incluir: ['[data-testid="materiais-do-modulo"]'] })) {
+            esperarSemViolacoes(resultado);
+        }
+
+        // Falha de novo: o foco fica no botão e o aviso volta.
+        const botao = cartao.getByRole('button', { name: 'Tentar de novo' });
+        await botao.focus();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => pedidos).toBe(2);
+        await expect(aviso).toHaveText(/Não foi possível carregar/);
+        await expect(botao).toBeFocused();
+
+        // Releitura pendente: cartão na tela, botão ocupado e ainda com o foco.
+        await page.keyboard.press('Enter');
+        await expect(aviso).toHaveText('Carregando os materiais deste módulo de novo...');
+        await expect(botao).toHaveAttribute('aria-busy', 'true');
+        await expect(botao).toBeFocused();
+        await page.keyboard.press('Enter');
+        expect(pedidos).toBe(3);
+
+        // A lista chega: o foco vai ao título do cartão (não ao <body>).
+        soltar();
+        await expect(cartao.getByRole('listitem').first()).toBeVisible({ timeout: 15000 });
+        await expect(cartao.getByRole('heading', { name: 'Materiais deste módulo' })).toBeFocused();
+        expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+        // O próximo Tab segue para o primeiro link do cartão.
+        await page.keyboard.press('Tab');
+        await expect(cartao.getByRole('listitem').first().getByRole('link').first()).toBeFocused();
+    } finally {
+        await context.close();
+    }
+});

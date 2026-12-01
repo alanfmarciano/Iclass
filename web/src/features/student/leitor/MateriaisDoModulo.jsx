@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Download, ExternalLink, File, FileArchive, FileSpreadsheet, FileText, Film, Globe, Image as ImageIcon, Library, RotateCw } from 'lucide-react'
-import { Card, CardBody, CardHeader } from '../../../components/ui/Card'
+import { Download, ExternalLink, File, FileArchive, FileSpreadsheet, FileText, Film, Globe, Image as ImageIcon, Library, Loader2, RotateCw } from 'lucide-react'
+import { Card, CardBody } from '../../../components/ui/Card'
 import { Button } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
 import { compareText } from '../../../lib/textSearch'
@@ -17,6 +17,11 @@ import { compareText } from '../../../lib/textSearch'
 // (o link leva o token da prévia, que a rota de download aceita).
 // O cartão só aparece quando o módulo tem material; a lista é lida uma vez por turma
 // enquanto o leitor está aberto (trocar de unidade no mesmo leitor só refaz o filtro).
+// Erro e "Tentar de novo" pelo teclado: o cartão continua montado enquanto relê (o botão
+// fica ocupado, sem perder o foco), o aviso sai numa região role="status" (o leitor de tela
+// ouve "Carregando de novo..." e, se falhar outra vez, o aviso de novo) e, quando a lista
+// chega, o foco vai para o título do cartão; se o módulo não tiver material, o cartão diz
+// isso em vez de sumir com o foco.
 
 export const MATERIAIS_TITLE = 'Materiais deste módulo'
 
@@ -116,19 +121,49 @@ function MaterialItem({ item }) {
   )
 }
 
-export default function MateriaisDoModulo({ courseId, studentClass, moduleId, moduleTitle }) {
-  const [state, setState] = useState({ status: 'loading', list: [] })
-  const requestRef = useRef(0)
+const ERROR_TEXT = 'Não foi possível carregar os materiais deste módulo. Eles também ficam na Biblioteca.'
+const RETRYING_TEXT = 'Carregando os materiais deste módulo de novo...'
 
-  const load = useCallback(async () => {
+function Spinner(props) {
+  return <Loader2 {...props} className="animate-spin" />
+}
+
+// O mesmo cabeçalho do CardHeader, com o título focável pelo programa (tabIndex -1) para
+// receber o foco quando "Tentar de novo" dá certo e o botão sai da tela.
+function MateriaisHeader({ titleRef, subtitle }) {
+  return (
+    <div className="px-5 pt-5 pb-3">
+      <h2 ref={titleRef} tabIndex={-1} className="rounded-sm text-[16px] font-semibold tracking-[-0.015em] text-text">{MATERIAIS_TITLE}</h2>
+      {subtitle && <p className="text-sm text-muted mt-0.5">{subtitle}</p>}
+    </div>
+  )
+}
+
+export default function MateriaisDoModulo({ courseId, studentClass, moduleId, moduleTitle }) {
+  // status: loading (primeira leitura ou troca de turma), ready, error, retrying (releitura
+  // pedida em "Tentar de novo", com o cartão de erro ainda montado). retriedFor: o módulo em
+  // que a releitura deu certo (o cartão fica, mesmo sem material, para não sumir com o foco).
+  const [state, setState] = useState({ status: 'loading', list: [], retriedFor: null })
+  const requestRef = useRef(0)
+  const titleRef = useRef(null)
+  const focusTitleRef = useRef(false)
+  const moduleRef = useRef(moduleId)
+  moduleRef.current = moduleId
+
+  const load = useCallback(async ({ retry = false } = {}) => {
     const requestId = ++requestRef.current
-    if (!courseId || !studentClass) { setState({ status: 'ready', list: [] }); return }
-    setState((current) => ({ status: 'loading', list: current.list }))
+    if (!courseId || !studentClass) { setState({ status: 'ready', list: [], retriedFor: null }); return }
+    setState((current) => (retry ? { status: 'retrying', list: [], retriedFor: null } : { status: 'loading', list: current.list, retriedFor: null }))
     try {
       const r = await api.get(`/api/student/library?courseId=${encodeURIComponent(courseId)}&studentClass=${encodeURIComponent(studentClass)}`)
-      if (requestId === requestRef.current) setState({ status: 'ready', list: Array.isArray(r) ? r : [] })
+      if (requestId !== requestRef.current) return
+      // O botão "Tentar de novo" vai sair da tela: se o foco estava nele (ou no cartão),
+      // passa para o título do cartão depois de desenhar a lista.
+      const card = titleRef.current && titleRef.current.closest('[data-testid="materiais-do-modulo"]')
+      if (retry && card && card.contains(document.activeElement)) focusTitleRef.current = true
+      setState({ status: 'ready', list: Array.isArray(r) ? r : [], retriedFor: retry ? moduleRef.current : null })
     } catch {
-      if (requestId === requestRef.current) setState({ status: 'error', list: [] })
+      if (requestId === requestRef.current) setState({ status: 'error', list: [], retriedFor: null })
     }
   }, [courseId, studentClass])
 
@@ -137,28 +172,56 @@ export default function MateriaisDoModulo({ courseId, studentClass, moduleId, mo
     return () => { requestRef.current += 1 }
   }, [load])
 
+  useEffect(() => {
+    if (!focusTitleRef.current || state.status !== 'ready') return
+    focusTitleRef.current = false
+    if (titleRef.current) titleRef.current.focus()
+  }, [state])
+
+  const retry = useCallback(() => {
+    // Enquanto relê, o botão fica ocupado (aria-disabled, sem disabled, para não tirar o foco).
+    if (state.status === 'retrying') return
+    load({ retry: true })
+  }, [load, state.status])
+
   const items = useMemo(() => moduleMaterials(state.list, moduleId), [state.list, moduleId])
 
-  if (state.status === 'error') {
+  if (state.status === 'error' || state.status === 'retrying') {
+    const retrying = state.status === 'retrying'
     return (
       <Card data-testid="materiais-do-modulo">
-        <CardHeader title={MATERIAIS_TITLE} />
+        <MateriaisHeader titleRef={titleRef} />
         <CardBody className="space-y-3">
-          <p className="text-sm text-muted">Não foi possível carregar os materiais deste módulo. Eles também ficam na Biblioteca.</p>
-          <Button size="sm" variant="secondary" icon={RotateCw} onClick={load}>Tentar de novo</Button>
+          <p role="status" className="text-sm text-muted">{retrying ? RETRYING_TEXT : ERROR_TEXT}</p>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={retrying ? Spinner : RotateCw}
+            aria-disabled={retrying || undefined}
+            aria-busy={retrying || undefined}
+            className={retrying ? 'cursor-progress' : undefined}
+            onClick={retry}
+          >
+            Tentar de novo
+          </Button>
         </CardBody>
       </Card>
     )
   }
-  if (items.length === 0) return null
+  const keepEmpty = state.status === 'ready' && state.retriedFor != null && state.retriedFor === moduleId
+  if (items.length === 0 && !keepEmpty) return null
 
   return (
     <Card data-testid="materiais-do-modulo">
-      <CardHeader title={MATERIAIS_TITLE} subtitle={moduleTitle ? `Arquivos e links de ${moduleTitle} na Biblioteca.` : 'Arquivos e links do módulo na Biblioteca.'} />
+      <MateriaisHeader titleRef={titleRef} subtitle={items.length === 0 ? null : (moduleTitle ? `Arquivos e links de ${moduleTitle} na Biblioteca.` : 'Arquivos e links do módulo na Biblioteca.')} />
       <CardBody>
-        <ul className="divide-y divide-border">
-          {items.map((item) => <MaterialItem key={item.id || item.url} item={item} />)}
-        </ul>
+        {items.length === 0 ? (
+          <p className="text-sm text-muted">Este módulo não tem materiais na Biblioteca.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {items.map((item) => <MaterialItem key={item.id || item.url} item={item} />)}
+          </ul>
+        )}
         <Link to="/aluno/biblioteca" className="mt-3 inline-flex items-center gap-1.5 rounded-sm text-sm text-muted underline underline-offset-2 hover:text-text">
           <Library size={14} aria-hidden="true" /> Ver tudo na Biblioteca
         </Link>

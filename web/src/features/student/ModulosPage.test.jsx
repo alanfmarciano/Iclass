@@ -1154,6 +1154,14 @@ describe('[UC-PACOTE-006] Módulos do aluno · "Materiais deste módulo" no leit
     expect(screen.queryByTestId('materiais-do-modulo')).toBeNull()
   })
 
+  // Promessa que o teste resolve ou rejeita quando quiser (a releitura fica pendente).
+  function pendente() {
+    let resolve
+    let reject
+    const promise = new Promise((ok, fail) => { resolve = ok; reject = fail })
+    return { promise, resolve, reject }
+  }
+
   it('erro ao ler a Biblioteca: o cartão avisa e "Tentar de novo" lê outra vez', async () => {
     library = async () => { throw new Error('Servidor fora do ar') }
     renderAt('/aluno/modulos?unidade=Apostila_DES_1')
@@ -1163,6 +1171,74 @@ describe('[UC-PACOTE-006] Módulos do aluno · "Materiais deste módulo" no leit
     fireEvent.click(within(card).getByRole('button', { name: 'Tentar de novo' }))
     await waitFor(() => expect(screen.getByTestId('materiais-do-modulo')).toHaveTextContent('SA1 apostila em PDF'))
     expect(libraryCalls()).toHaveLength(2)
+  })
+
+  // Revisão do AG11: depois de um erro, "Tentar de novo" desmontava o cartão durante a
+  // releitura e o foco de quem usa o teclado caía no <body>; o aviso não era anunciado.
+  it('"Tentar de novo" pelo teclado: o cartão fica montado, o foco não se perde e o estado é anunciado', async () => {
+    library = async () => { throw new Error('Servidor fora do ar') }
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    const aviso = within(card).getByRole('status')
+    expect(aviso).toHaveTextContent('Não foi possível carregar os materiais deste módulo. Eles também ficam na Biblioteca.')
+    const botao = within(card).getByRole('button', { name: 'Tentar de novo' })
+    botao.focus()
+    expect(document.activeElement).toBe(botao)
+
+    // Releitura pendente: o cartão e o botão continuam na tela, com o foco, ocupados.
+    const primeira = pendente()
+    library = () => primeira.promise
+    fireEvent.click(botao)
+    await waitFor(() => expect(within(screen.getByTestId('materiais-do-modulo')).getByRole('status')).toHaveTextContent('Carregando os materiais deste módulo de novo...'))
+    expect(screen.getByTestId('materiais-do-modulo')).toBe(card)
+    expect(document.activeElement).toBe(botao)
+    expect(botao).not.toBeDisabled()
+    expect(botao).toHaveAttribute('aria-busy', 'true')
+    expect(botao).toHaveAttribute('aria-disabled', 'true')
+    // Outro Enter enquanto relê não pede de novo.
+    fireEvent.click(botao)
+    expect(libraryCalls()).toHaveLength(2)
+
+    // Falhou outra vez: o aviso volta na região de status e o foco continua no botão.
+    await act(async () => { primeira.reject(new Error('Ainda fora do ar')) })
+    expect(within(card).getByRole('status')).toHaveTextContent('Não foi possível carregar os materiais deste módulo.')
+    expect(document.activeElement).toBe(botao)
+    expect(botao).not.toHaveAttribute('aria-busy')
+
+    // Agora deu certo: a lista aparece e o foco vai para o título do cartão.
+    const segunda = pendente()
+    library = () => segunda.promise
+    fireEvent.click(botao)
+    await waitFor(() => expect(libraryCalls()).toHaveLength(3))
+    expect(document.activeElement).toBe(botao)
+    await act(async () => { segunda.resolve(LIBRARY) })
+    const atual = screen.getByTestId('materiais-do-modulo')
+    expect(atual).toHaveTextContent('SA1 apostila em PDF')
+    expect(document.activeElement).toBe(within(atual).getByRole('heading', { name: 'Materiais deste módulo' }))
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('"Tentar de novo" com a Biblioteca sem material do módulo: o cartão diz isso e fica com o foco no título', async () => {
+    library = async () => { throw new Error('Servidor fora do ar') }
+    renderAt('/aluno/modulos?unidade=Apostila_DES_5')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    const botao = within(card).getByRole('button', { name: 'Tentar de novo' })
+    botao.focus()
+    library = async () => LIBRARY
+    fireEvent.click(botao)
+    await waitFor(() => expect(screen.getByTestId('materiais-do-modulo')).toHaveTextContent('Este módulo não tem materiais na Biblioteca.'))
+    expect(document.activeElement).toBe(within(screen.getByTestId('materiais-do-modulo')).getByRole('heading', { name: 'Materiais deste módulo' }))
+    expect(within(screen.getByTestId('materiais-do-modulo')).getByRole('link', { name: 'Ver tudo na Biblioteca' })).toHaveAttribute('href', '/aluno/biblioteca')
+  })
+
+  it('"Tentar de novo" com o mouse (foco fora do cartão) não puxa o foco para o título', async () => {
+    library = async () => { throw new Error('Servidor fora do ar') }
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const card = await screen.findByTestId('materiais-do-modulo')
+    library = async () => LIBRARY
+    fireEvent.click(within(card).getByRole('button', { name: 'Tentar de novo' }))
+    await waitFor(() => expect(screen.getByTestId('materiais-do-modulo')).toHaveTextContent('SA1 apostila em PDF'))
+    expect(document.activeElement).not.toBe(within(screen.getByTestId('materiais-do-modulo')).getByRole('heading', { name: 'Materiais deste módulo' }))
   })
 
   it('na pré-visualização como aluno o cartão só lê: lista e abre o material, e nada é gravado', async () => {
