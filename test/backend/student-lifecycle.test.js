@@ -98,7 +98,6 @@ test.before(async () => {
 });
 test.beforeEach(() => { seed(); });
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -148,7 +147,7 @@ test('[UC-ENCERRADOS-001] desligar grava quando, quem e o motivo; o aluno não e
     assert.equal(row.by, 'admin@vida.local');
     assert.equal(row.reason, 'Mudou de cidade');
     assert.equal(row.anonymized, false);
-    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1 });
+    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
     assert.deepEqual(row.classes, [{ name: CLASS, courseId: COURSE }]);
     assert.ok('lastBackupAt' in list.body);
 });
@@ -226,7 +225,7 @@ test('[UC-ENCERRADOS-002] anonimizar tira os dados pessoais de tudo e guarda not
     assert.equal(res.status, 200, res.body.error);
     assert.match(res.body.email, /^anonimizado-[0-9a-f]{12}@anonimizado\.invalid$/);
     assert.match(res.body.name, /^Aluno anonimizado [0-9A-F]{6}$/);
-    assert.deepEqual(res.body.kept, { submissions: 1, attendance: 2, certificates: 1 });
+    assert.deepEqual(res.body.kept, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
     assert.ok(res.body.anonymizedAt > 0);
     // Memória e teclas numa transação só (um ciclo de gravação).
     assert.equal(db.storageStatus().savesSinceBoot - cyclesBefore, 1);
@@ -287,7 +286,7 @@ test('[UC-ENCERRADOS-002] anonimizar tira os dados pessoais de tudo e guarda not
     assert.equal(row.status, 'Anonimizado');
     assert.equal(row.anonymizedAt, res.body.anonymizedAt);
     assert.equal(row.matricula, '');
-    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1 });
+    assert.deepEqual(row.counts, { submissions: 1, attendance: 2, certificates: 1, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
 
     // O e-mail antigo fica livre para um cadastro novo.
     const again = await admin(request(app).post('/api/admin/student/create'))
@@ -323,7 +322,12 @@ test('[UC-ENCERRADOS-002] cadastro anonimizado não é editado, reativado, nem a
 
     const gone = await purge({ email: pseudo, confirm: 'APAGAR', reason: 'Fim do prazo legal' });
     assert.equal(gone.status, 200, gone.body.error);
-    assert.deepEqual(gone.body.removed, { submissions: 1, attendance: 2, certificates: 1 });
+    // B16 (P4-S11, D12): o certificado fica sem dado pessoal e é contado em 'kept'.
+    assert.deepEqual(gone.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(gone.body.kept, { certificates: 1 });
+    assert.equal(db.memory.certificates.length, 1);
+    assert.equal(db.memory.certificates[0].studentEmail, '');
+    assert.equal(db.memory.certificates[0].code, 'CERT-1');
     assert.equal(findStudent(pseudo), undefined);
     assert.equal(db.memory.submissions.filter(item => item.student.email === pseudo).length, 0);
     const entry = db.memory.auditLogs.find(item => item.action === 'student_purged');
@@ -418,10 +422,17 @@ test('[UC-ENCERRADOS-002] apagar de vez remove o cadastro e deixa a auditoria se
     await desligar({ emails: [ANA.email], status: 'Concluído', reason: 'Formou' }).expect(200);
     const res = await purge({ email: ANA.email, confirm: 'APAGAR', reason: `Matrícula da ${ANA.name} feita por engano` });
     assert.equal(res.status, 200, res.body.error);
-    assert.deepEqual(res.body.removed, { submissions: 1, attendance: 2, certificates: 1 });
+    // B16 (P4-S11, D12): o certificado não sai; fica sem e-mail, marcado como cadastro
+    // apagado, e a contagem dele vai para 'kept' (resposta e auditoria).
+    assert.deepEqual(res.body.removed, { submissions: 1, attendance: 2, classGroups: 0, conversations: 0, assignmentSubmissions: 0, guardianContacts: 0, historicoMatriculas: 1 } /* C10, C12, C13 e B19: Trabalhos entregues, Grupos de alunos, Conversas com professores e Contatos com responsáveis sempre contados; B10: o desligamento levou a matrícula para o histórico */);
+    assert.deepEqual(res.body.kept, { certificates: 1 });
+    assert.match(res.body.message, /certificados emitidos ficam guardados sem o nome/);
     assert.equal(findStudent(ANA.email), undefined);
     assert.equal(db.memory.attendance.length, 1);
-    assert.equal(db.memory.certificates.length, 0);
+    assert.equal(db.memory.certificates.length, 1);
+    assert.equal(db.memory.certificates[0].code, 'CERT-1');
+    assert.equal(db.memory.certificates[0].studentEmail, '');
+    assert.equal(db.memory.certificates[0].cadastroApagado, true);
     const dump = JSON.stringify(db.memory);
     [ANA.email, ANA.name, ANA.matricula, ANA.phone].forEach(value => assert.ok(!dump.includes(value), `sobrou "${value}"`));
     const entry = db.memory.auditLogs.find(item => item.action === 'student_purged');
@@ -429,6 +440,8 @@ test('[UC-ENCERRADOS-002] apagar de vez remove o cadastro e deixa a auditoria se
     // Decisões §12 (sobra do H7c): "da <nome>" vira "de aluno" (antes "da aluno").
     assert.equal(entry.reason, 'Matrícula de aluno feita por engano');
     assert.ok(!entry.studentEmail);
+    assert.deepEqual(entry.details.kept, { certificates: 1 });
+    assert.equal('certificates' in entry.details.removed, false);
 });
 
 test('[UC-ENCERRADOS-003] aluno desligado antes da atualização: data pela auditoria na chamada e em Cadastros encerrados', async () => {
@@ -495,6 +508,35 @@ test('scrubReason tira e-mail, nome e matrícula sem pegar pedaço de palavra', 
     });
     // Decisões §12 (sobra do H7c): sem o "()" que a matrícula deixava.
     assert.equal(out, 'aluno e aluno; Anabela fica');
+});
+
+// Rodada 2 do C13: sem nenhum termo, o texto volta como veio (antes a arrumação juntava
+// espaços, tirava "( )" e a indentação de qualquer texto).
+test('scrubReason sem nome, e-mail nem matrícula no texto devolve o texto sem mudar a forma', () => {
+    const text = 'Lista:\n    1.  primeiro  item\n    2.  segundo ( ) ok ! ';
+    assert.equal(scrubReason(text, { emails: ['ana@x.local'], names: ['Ana Souza'], matriculas: ['MAT-1'] }), text);
+    // A arrumação vale só em volta da troca (J2, pendência do C13): o parêntese que a troca
+    // esvaziou sai; o "( )" que o texto já tinha e os espaços duplos longe da troca ficam.
+    assert.equal(scrubReason('Falei com Ana Souza (MAT-1)', { names: ['Ana Souza'], matriculas: ['MAT-1'] }), 'Falei com aluno');
+    assert.equal(scrubReason('Falei com Ana Souza  ( )  ok', { names: ['Ana Souza'] }), 'Falei com aluno ( )  ok');
+});
+
+test('scrubReason tira o nome e a matrícula colados a pontuação ("-Bruno", "@Ana", "...Ana", "Nota_Ana_final", "mat.MAT-a1") e arruma só em volta (J2, pendência do C13)', () => {
+    const opts = { emails: ['ana@x.local'], names: ['Ana Conceição Souza-Lima', 'Ana', 'Conceição', 'Souza-Lima', 'Souza', 'Lima', 'Bruno'], matriculas: ['MAT-a1'], replacement: 'aluno', foldAccents: true };
+    const tabela = [
+        ['Presentes:\n-Ana Conceição\n-Bruno', 'Presentes:\n-aluno aluno\n-aluno'],
+        ['Bom dia...Ana, tudo bem?', 'Bom dia...aluno, tudo bem?'],
+        ['Falei com @Ana hoje.', 'Falei com @aluno hoje.'],
+        ['Nota_Ana_final', 'Nota_aluno_final'],
+        ['Matrícula MAT-a1 e mat.MAT-a1', 'Matrícula e mat.'],
+        ['Conceic\u0327a\u0303o decomposto.', 'aluno decomposto.'],
+        ['Oi Ana!\n    1.  item  com  espaço', 'Oi aluno!\n    1.  item  com  espaço'],
+        ['Falei da Ana hoje', 'Falei de aluno hoje'],
+        ['ana@x.local e ANA@X.LOCAL', 'aluno e aluno'],
+        // O e-mail só casa inteiro; outro nome com as mesmas letras dentro fica.
+        ['Joana e Mariana vieram', 'Joana e Mariana vieram'],
+    ];
+    for (const [entrada, saida] of tabela) assert.equal(scrubReason(entrada, opts), saida, JSON.stringify(entrada));
 });
 
 // Decisões §12 (sobras do H7c). Antes: a anonimização apagava o antes/depois de toda
@@ -569,4 +611,38 @@ test('[UC-ENCERRADOS-002] anonimizar dá nome neutro aos arquivos da pasta manda
     const visible = `${JSON.stringify(trash.body)}\n${trashDiskText()}\n${fs.readdirSync(root, { recursive: true }).join('\n')}`;
     ['ana', 'Ana', 'atestado-', 'foto', 'ficha', 'LEIA'].forEach(value => assert.ok(!visible.includes(value), `sobrou "${value}" nos nomes`));
     clearFiles();
+});
+
+// A9, ajuste 2 (P3-S4a): o texto livre do professor que a entrega guarda (motivo da
+// anulação por cola e do desfazer, comentários e motivos da correção, motivo da mudança
+// de nota) pode citar o aluno. Anonimizar tira o nome, o e-mail e a matrícula dele e
+// deixa o resto; pontos, decisão e nota ficam.
+test('[UC-ENCERRADOS-002] anonimizar tira o nome do aluno do motivo da anulação e dos comentários da correção', async () => {
+    const sub = db.memory.submissions.find(item => item.id === 'sub-ana');
+    sub.integrity = {
+        decisao: 'zero', motivo: `A ${ANA.name} colou pelo celular`, por: 'prof@vida.local', em: 1,
+        anteriores: [{ decisao: 'desconsiderar', motivo: `Aninha trocou de prova (${ANA.matricula})`, por: 'prof@vida.local', em: 0, desfeitaEm: 1, desfeitaPor: 'prof@vida.local', motivoDesfeita: `Engano: não era a ${ANA.name}` }],
+    };
+    sub.correcao = {
+        situacao: 'concluida', versao: 3, comentarioGeral: `Boa prova, ${ANA.name}!`, concluidaPor: 'prof@vida.local',
+        itens: { 2: { pontos: 1.5, comentario: `Faltou exemplo, Aninha (${ANA.email})`, rubrica: { ideia: 1 }, motivo: 'Revisão pedida', por: 'prof@vida.local', em: 1 } },
+    };
+    sub.scoreHistory = [{ at: '2026-03-02T00:00:00.000Z', from: 50, to: 80, reason: `Pedido de revisão da ${ANA.name}`, by: 'prof@vida.local' }];
+    await desligar({ emails: [ANA.email], status: 'Evadido', reason: 'Parou de vir' }).expect(200);
+    const res = await anonymize({ email: ANA.email, confirm: 'anonimizar', reason: 'Pedido da família' }).expect(200);
+    const kept = db.memory.submissions.find(item => item.id === 'sub-ana');
+    const text = JSON.stringify(kept);
+    for (const personal of [ANA.name, 'Aninha', ANA.email, ANA.matricula]) assert.equal(text.includes(personal), false, personal);
+    assert.match(kept.integrity.motivo, /colou pelo celular/);
+    assert.ok(kept.integrity.motivo.includes(res.body.name), 'o nome vira o pseudônimo');
+    assert.equal(kept.integrity.decisao, 'zero');
+    assert.match(kept.integrity.anteriores[0].motivo, /trocou de prova/);
+    assert.match(kept.integrity.anteriores[0].motivoDesfeita, /^Engano: não era/);
+    assert.match(kept.correcao.comentarioGeral, /^Boa prova/);
+    assert.deepEqual([kept.correcao.itens[2].pontos, kept.correcao.itens[2].rubrica, kept.correcao.itens[2].motivo, kept.correcao.versao], [1.5, { ideia: 1 }, 'Revisão pedida', 3]);
+    assert.match(kept.correcao.itens[2].comentario, /^Faltou exemplo/);
+    assert.match(kept.scoreHistory[0].reason, /^Pedido de revisão/);
+    assert.deepEqual([kept.scoreHistory[0].from, kept.scoreHistory[0].to, kept.score], [50, 80, 80]);
+    // A entrega de outro aluno não muda.
+    assert.equal(db.memory.submissions.find(item => item.id === 'sub-bruno').student.name, 'Bruno Alves');
 });

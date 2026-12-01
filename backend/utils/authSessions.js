@@ -180,12 +180,22 @@ function markStudentPresence(memory, email, lastSeen = Date.now()) {
 
 // Sessão única: um login novo substitui a sessão anterior do mesmo e-mail (o token do
 // outro aparelho deixa de valer). Devolve o token cru, que só vai na resposta.
-function createStudentSession(memory, email, { ip = '', now = Date.now(), origin = DEFAULT_ORIGIN } = {}) {
+// userAgent: o navegador do login, cortado em 120 caracteres (P3-S13: o outro login durante
+// a prova registra o aparelho de antes e o de agora).
+const SESSION_USER_AGENT_MAX = 120;
+
+function sessionUserAgent(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim().slice(0, SESSION_USER_AGENT_MAX).trim();
+}
+
+function createStudentSession(memory, email, { ip = '', now = Date.now(), origin = DEFAULT_ORIGIN, userAgent = '' } = {}) {
     const normalizedEmail = normalizeEmail(email);
     assertStorableEmail(normalizedEmail);
     const token = newSessionToken();
     if (!memory.sessions || typeof memory.sessions !== 'object') memory.sessions = {};
     const session = { tokenHash: hashSessionToken(token), createdAt: now, lastSeen: now, lastActivityAt: now, ip: String(ip || '') };
+    const agent = sessionUserAgent(userAgent);
+    if (agent) session.userAgent = agent;
     if (origin && origin !== DEFAULT_ORIGIN) session.origin = String(origin);
     // O token do outro aparelho fica com o motivo 'replaced': o pedido seguinte dele recebe
     // o 401 'replaced' também nas rotas sem e-mail (antes, 400 "E-mail do estudante é
@@ -200,7 +210,7 @@ function createStudentSession(memory, email, { ip = '', now = Date.now(), origin
 // { sessionRevoked: true, reason }). A sessão revogada sai da memória e da tabela, e o
 // pedido seguinte do token antigo cairia no "sessão expirada" genérico: o aluno cuja senha
 // o professor redefiniu lia "Sessão expirada" em vez do motivo. Aqui fica só o sha256 do
-// token e o motivo ('logout', 'password_reset', 'password_changed' ou 'replaced', quando um
+// token e o motivo ('logout', 'password_reset', 'password_changed', 'ended_elsewhere' ou 'replaced', quando um
 // login novo da mesma conta substituiu a sessão), por no máximo o prazo absoluto da sessão
 // e até 5.000 entradas (a mais antiga sai primeiro).
 // Gravado junto com as sessões (frente do H3, sobra da J2): cada motivo vira uma linha de
@@ -210,7 +220,9 @@ function createStudentSession(memory, email, { ip = '', now = Date.now(), origin
 // reinício, o aluno da senha redefinida lia "Sessão expirada". A versão anterior lê essa
 // linha como ilegível e a descarta (sem erro).
 const RECENT_REVOCATIONS_MAX = 5000;
-const REVOCATION_REASONS = Object.freeze(['logout', 'password_reset', 'password_changed', 'replaced']);
+// 'ended_elsewhere' (fase 3, UXI-07): "Sair dos outros aparelhos" em Minha conta do
+// instrutor. A versão 281029f descarta a linha com esse motivo (parseRevocationRow).
+const REVOCATION_REASONS = Object.freeze(['logout', 'password_reset', 'password_changed', 'replaced', 'ended_elsewhere']);
 const recentRevocations = new Map(); // sha256 do token → { reason, at }
 
 function rememberRevocation(hash, reason, now = Date.now()) {
@@ -410,6 +422,16 @@ function revokeAdminSessions(memory, email, { exceptToken, reason, now = Date.no
     return removed;
 }
 
+// Quantas sessões de instrutor o e-mail tem gravadas (válidas ou vencidas), sem mexer em
+// nada. O primeiro acesso (utils/setupState.js, A20) usa para saber se a admin@local já
+// foi aberta com a senha temporária.
+function adminSessionCount(memory, email) {
+    const map = memory && memory.adminSessions;
+    const normalizedEmail = normalizeEmail(email);
+    if (!map || typeof map !== 'object' || !normalizedEmail) return 0;
+    return Object.keys(map).filter(key => isAdminSessionValue(map[key]) && map[key].email.toLowerCase() === normalizedEmail).length;
+}
+
 // Consulta, sem efeito colateral: { ok: true, key, email, session, account } ou
 // { ok: false, reason } com reason 'missing' (token desconhecido), 'invalid' (chave
 // gravada com valor que não é sessão), 'expired', 'idle' (só com options.idleMs) ou
@@ -429,10 +451,176 @@ function checkAdminSessionToken(raw, now = Date.now(), options = {}) {
     return { ok: true, key, email, session, account };
 }
 
-// Todas as sessões saem (memória nova, restauração de backup).
+// Todas as sessões saem (memória nova, restauração de backup). As pré-visualizações
+// (memory.previewSessions) saem junto: restaurar um backup encerra as prévias.
 function clearSessions(memory) {
     memory.sessions = {};
     memory.adminSessions = {};
+    delete memory.previewSessions;
+}
+
+// ---------------------------------------------------------------------------
+// Pré-visualização como aluno (fase 3, P5-S6a, CRIT-08)
+//
+// Sessão de leitura que o instrutor abre para ver o portal de uma turma como um aluno
+// dela (POST /api/admin/preview-sessions). Fica só na memória, em memory.previewSessions
+// (fora do registro de tabelas, do backup e da tabela auth_sessions): reinício e
+// restauração de backup encerram as prévias. Como nas outras sessões, a chave é o sha256
+// do token; o token cru só vai na resposta. Cada prévia:
+// { id, adminSessionHash, adminEmail, accountStamp, courseId, studentClass, groupId,
+//   studentEmail ('previa-<hex>@previa.invalid'), createdAt, expiresAt }.
+// Ela vale enquanto: está no prazo (60 min), a sessão de instrutor que a abriu existe
+// (Sair ou troca de senha em outro aparelho a encerram) e a senha da conta não mudou
+// (accountStamp, conferido em utils/previewAccess.js). Usá-la não muda nada aqui: a
+// leitura do portal na prévia não pode alterar a memória.
+// Quando a sessão do instrutor sai (Sair, troca de senha, conta apagada), a prévia fica
+// no mapa até o prazo dela, já sem valer: assim o portal recebe o motivo certo
+// ('admin_session' ou 'account') em vez de 'missing'. Ela sai na limpeza da próxima
+// prévia aberta (prunePreviewSessions) ou no limite de 500; o encerramento explícito
+// (POST /api/admin/preview-sessions/end) e a restauração tiram na hora.
+// ---------------------------------------------------------------------------
+const PREVIEW_TTL_MS = 60 * 60 * 1000;
+const PREVIEW_MAX_PER_ADMIN_SESSION = 5;
+const PREVIEW_MAX_TOTAL = 500;
+const PREVIEW_EMAIL_DOMAIN = 'previa.invalid';
+
+function previewMap(memory, { create = false } = {}) {
+    if (!memory || typeof memory !== 'object') return null;
+    const current = memory.previewSessions;
+    if (current && typeof current === 'object' && !Array.isArray(current)) return current;
+    if (!create) return null;
+    memory.previewSessions = {};
+    return memory.previewSessions;
+}
+
+function isPreviewValue(value) {
+    return !!(value && typeof value === 'object' && typeof value.adminSessionHash === 'string' && value.adminSessionHash
+        && typeof value.studentEmail === 'string' && value.studentEmail);
+}
+
+// sha256 do token da sessão de instrutor deste pedido ('' sem sessão gravada).
+function adminSessionHashOf(memory, rawAdminToken) {
+    const entry = adminSessionEntry(memory, rawAdminToken);
+    return entry && isAdminSessionValue(entry.value) ? adminKeyHash(entry.key) : '';
+}
+
+// Sessão de instrutor pelo sha256 do token: chave 'h:' + hash ou, no legado, a chave
+// igual ao token cru cujo hash bate. null quando ela não existe mais.
+function adminSessionByHash(memory, hash) {
+    const map = memory && memory.adminSessions;
+    if (!hash || !HASH_PATTERN.test(hash) || !map || typeof map !== 'object') return null;
+    const key = ADMIN_KEY_PREFIX + hash;
+    const direct = ownValue(map, key);
+    if (direct !== undefined) return isAdminSessionValue(direct) ? { key, session: direct } : null;
+    for (const legacyKey of Object.keys(map)) {
+        if (legacyKey.startsWith(ADMIN_KEY_PREFIX) || isInheritedKey(legacyKey)) continue;
+        if (adminKeyHash(legacyKey) === hash) return isAdminSessionValue(map[legacyKey]) ? { key: legacyKey, session: map[legacyKey] } : null;
+    }
+    return null;
+}
+
+// Prévias vencidas ou ilegíveis saem (chamado ao abrir uma prévia nova, nunca numa leitura).
+function prunePreviewSessions(memory, now = Date.now()) {
+    const map = previewMap(memory);
+    if (!map) return 0;
+    let removed = 0;
+    Object.keys(map).forEach(key => {
+        const value = map[key];
+        if (!isPreviewValue(value) || !(Number(value.expiresAt) > now)) {
+            delete map[key];
+            removed += 1;
+        }
+    });
+    return removed;
+}
+
+// Abre uma prévia para a sessão de instrutor do token adminToken. Devolve { token,
+// session } (token cru só para a resposta) ou lança TypeError sem sessão de instrutor.
+// Cada sessão de instrutor guarda até 5 prévias (a mais antiga sai) e a memória até 500.
+function createPreviewSession(memory, { adminToken, courseId, studentClass, groupId = null, accountStamp = '', now = Date.now() } = {}) {
+    const entry = adminSessionEntry(memory, adminToken);
+    if (!entry || !isAdminSessionValue(entry.value)) throw new TypeError('Sessão de instrutor inválida para a pré-visualização.');
+    const adminSessionHash = adminKeyHash(entry.key);
+    const map = previewMap(memory, { create: true });
+    prunePreviewSessions(memory, now);
+    const byCreation = (a, b) => Number(map[a].createdAt || 0) - Number(map[b].createdAt || 0);
+    const own = Object.keys(map).filter(key => map[key].adminSessionHash === adminSessionHash).sort(byCreation);
+    while (own.length >= PREVIEW_MAX_PER_ADMIN_SESSION) delete map[own.shift()];
+    const all = Object.keys(map).sort(byCreation);
+    while (all.length >= PREVIEW_MAX_TOTAL) delete map[all.shift()];
+
+    const token = newSessionToken();
+    const session = {
+        id: `prev_${now}_${crypto.randomBytes(3).toString('hex')}`,
+        adminSessionHash,
+        adminEmail: entry.value.email.toLowerCase(),
+        accountStamp: String(accountStamp || ''),
+        courseId: String(courseId || ''),
+        studentClass: String(studentClass || ''),
+        groupId: groupId ? String(groupId) : null,
+        studentEmail: `previa-${crypto.randomBytes(8).toString('hex')}@${PREVIEW_EMAIL_DOMAIN}`,
+        createdAt: now,
+        expiresAt: now + PREVIEW_TTL_MS,
+    };
+    map[hashSessionToken(token)] = session;
+    return { token, session };
+}
+
+// { hash, session, adminSession } da prévia deste token, ou { reason } quando ela não vale:
+// 'missing' (token desconhecido), 'expired' (passou dos 60 min) ou 'admin_session' (a
+// sessão do instrutor que a abriu acabou: saiu da memória ou passou do prazo absoluto,
+// como em checkAdminSessionToken). Sem efeito colateral: não apaga nem atualiza nada (a
+// conferência da conta, da permissão e da turma é de utils/previewAccess.js). Antes, a
+// sessão do painel vencida pelo prazo e ainda não removida (limpeza de 15 min ou pedido
+// do painel com aquele token) mantinha a prévia aberta.
+function findPreviewSession(memory, raw, now = Date.now(), { absoluteTtlMs = sessionAbsoluteTtlMs() } = {}) {
+    const hash = hashSessionToken(raw);
+    const map = previewMap(memory);
+    const session = hash && map ? ownValue(map, hash) : undefined;
+    if (!isPreviewValue(session)) return { reason: 'missing' };
+    if (!(Number(session.expiresAt) > now)) return { reason: 'expired', hash, session };
+    const admin = adminSessionByHash(memory, session.adminSessionHash);
+    if (!admin || isSessionExpired(admin.session, now, absoluteTtlMs)) return { reason: 'admin_session', hash, session };
+    return { hash, session, adminSession: admin.session };
+}
+
+// A prévia ainda no prazo do aluno virtual deste e-mail ('previa-<hex>@previa.invalid'),
+// ou null. Só leitura: os leitores de grupo (utils/classGroups.js) usam para saber o grupo
+// escolhido ao abrir a prévia quando só têm o e-mail (liberação, avisos, calendário).
+function previewSessionOfStudentEmail(memory, email, now = Date.now()) {
+    const map = previewMap(memory);
+    const wanted = normalizeEmail(email);
+    if (!map || !wanted || !wanted.endsWith(`@${PREVIEW_EMAIL_DOMAIN}`)) return null;
+    for (const key of Object.keys(map)) {
+        const value = map[key];
+        if (isPreviewValue(value) && value.studentEmail === wanted && Number(value.expiresAt) > now) return value;
+    }
+    return null;
+}
+
+// Encerra a prévia deste token. Com adminToken, só se ela é da mesma conta.
+function endPreviewSession(memory, raw, { adminEmail } = {}) {
+    const hash = hashSessionToken(raw);
+    const map = previewMap(memory);
+    const session = hash && map ? ownValue(map, hash) : undefined;
+    if (!isPreviewValue(session)) return false;
+    if (adminEmail && session.adminEmail !== normalizeEmail(adminEmail)) return false;
+    delete map[hash];
+    return true;
+}
+
+// Encerra todas as prévias da conta (e-mail do instrutor). Devolve quantas saíram.
+function endPreviewSessionsOf(memory, adminEmail) {
+    const map = previewMap(memory);
+    const email = normalizeEmail(adminEmail);
+    if (!map || !email) return 0;
+    let removed = 0;
+    Object.keys(map).forEach(key => {
+        if (isPreviewValue(map[key]) && map[key].adminEmail !== email) return;
+        delete map[key];
+        removed += 1;
+    });
+    return removed;
 }
 
 // Limpeza periódica: remove as sessões que passaram do prazo absoluto (aluno e
@@ -490,6 +678,8 @@ function persistedSessionRows(memory) {
         if (!hash || !createdAt || !email || isInheritedKey(email)) return;
         const value = { kind: 'student', email, createdAt };
         if (session.ip) value.ip = String(session.ip);
+        // Navegador do login (P3-S13). A versão 281029f ignora o campo ao ler a linha.
+        if (session.userAgent) value.userAgent = sessionUserAgent(session.userAgent);
         if (session.origin && session.origin !== DEFAULT_ORIGIN) value.origin = String(session.origin);
         push(hash, value);
     });
@@ -519,7 +709,7 @@ function parseSessionRow(row) {
     const email = normalizeEmail(value.email);
     const createdAt = validTimestamp(value.createdAt);
     if (!email || isInheritedKey(email) || !createdAt) return null;
-    return { hash, kind: value.kind, email, createdAt, ip: value.ip ? String(value.ip) : '', origin: value.origin ? String(value.origin) : '' };
+    return { hash, kind: value.kind, email, createdAt, ip: value.ip ? String(value.ip) : '', userAgent: sessionUserAgent(value.userAgent), origin: value.origin ? String(value.origin) : '' };
 }
 
 // A linha gravada ({ key, value }, value em texto JSON ou objeto) é de uma sessão desta
@@ -622,7 +812,8 @@ function restoreSessions(memory, rows, options = {}) {
             result.dropped += 1;
             if (previous.createdAt >= createdAt) return;
         }
-        students.set(parsed.email, { tokenHash: parsed.hash, createdAt, lastSeen: null, lastActivityAt: now, ip: parsed.ip, ...origin });
+        const agent = parsed.userAgent ? { userAgent: parsed.userAgent } : {};
+        students.set(parsed.email, { tokenHash: parsed.hash, createdAt, lastSeen: null, lastActivityAt: now, ip: parsed.ip, ...agent, ...origin });
     });
     students.forEach((session, email) => { memory.sessions[email] = session; });
     result.students = students.size;
@@ -655,8 +846,18 @@ module.exports = {
     createAdminSession,
     revokeAdminSession,
     revokeAdminSessions,
+    adminSessionCount,
     checkAdminSessionToken,
     clearSessions,
+    PREVIEW_TTL_MS,
+    PREVIEW_EMAIL_DOMAIN,
+    previewSessionOfStudentEmail,
+    adminSessionHashOf,
+    createPreviewSession,
+    findPreviewSession,
+    endPreviewSession,
+    endPreviewSessionsOf,
+    prunePreviewSessions,
     pruneExpiredSessions,
     persistedSessionRows,
     sessionRowBelongsTo,

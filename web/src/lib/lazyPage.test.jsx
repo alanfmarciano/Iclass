@@ -328,11 +328,41 @@ describe('[UC-DESEMPENHO-001] lazyPage: telas sob demanda e recarga depois de um
     const screens = staticImports.filter((specifier) => /^\.\/features\/|^\.\/components\/layout\//.test(specifier))
     expect(screens).toEqual(['./features/LoginPage'])
     const lazyScreens = [...appSource.matchAll(/lazyPage\(\(\) => import\('([^']+)'\)/g)].map((match) => match[1])
-    // 28 telas do instrutor (a Auditoria entrou no H7a-2, a Privacidade (LGPD) no H8a-1, o
-    // Endereço da sala em tela cheia no H6a e Cadastros encerrados no H7c), 10 do aluno (com
+    // 29 telas do instrutor (a Auditoria entrou no H7a-2, a Privacidade (LGPD) no H8a-1, o
+    // Endereço da sala em tela cheia no H6a, Cadastros encerrados no H7c e Minha conta do
+    // instrutor no B1 da fase 3, UXI-07), 10 do aluno (com
     // Minha conta, H5a, e Meus dados, H8c), a prova, a página pública dos Termos e da
-    // Privacidade (H8a-1), o guia público do certificado (/certificado, H6c) e os 3 layouts.
-    expect(lazyScreens.length).toBe(44)
+    // Privacidade (H8a-1), o guia público do certificado (/certificado, H6c), os 3 layouts
+    // e as duas telas da Ajuda (/ajuda no painel e /ajuda/aluno pública, fase 3 A1), mais
+    // a lista e o formulário de Tarefas do professor (fase 3 C7) e o detalhe com as
+    // entregas e a correção (fase 3 C8), e as Atividades do aluno, a lista e a página de
+    // uma atividade (fase 3 C9), os Grupos da turma (fase 3 C12) e as duas telas de
+    // Mensagens, a do painel e a do aluno (fase 3 C14), a Busca do aluno (fase 3 C16) e a
+    // tela Corrigir provas de Resultados (fase 3 A18) e a página pública do primeiro acesso
+    // (/primeiro-acesso, fase 3 A20) e o assistente de primeiro uso (/bem-vindo, fase 3 A21)
+    // e a página pública das licenças (/licencas, fase 3 A21b). Mais a página pública
+    // /validar do certificado de conclusão (fase 3 B17), a Frequência do aluno (fase 3 B18) e a
+    // tela Relatórios do painel (fase 3 B14).
+    expect(lazyScreens.length).toBe(63)
+    expect(lazyScreens).toContain('./features/PrimeiroAcessoPage')
+    expect(lazyScreens).toContain('./features/LicencasPage')
+    expect(lazyScreens).toContain('./features/admin/BemVindoPage')
+    expect(lazyScreens).toContain('./features/admin/CorrecaoPage')
+    expect(lazyScreens).toContain('./features/ValidarPage')
+    expect(lazyScreens).toContain('./features/student/FrequenciaPage')
+    expect(lazyScreens).toContain('./features/admin/RelatoriosPage')
+    expect(lazyScreens).toContain('./features/student/BuscaPage')
+    expect(lazyScreens).toContain('./features/admin/MensagensPage')
+    expect(lazyScreens).toContain('./features/student/MensagensPage')
+    expect(lazyScreens).toContain('./features/admin/GruposPage')
+    expect(lazyScreens).toContain('./features/student/AtividadesPage')
+    expect(lazyScreens).toContain('./features/student/AtividadeDetalhePage')
+    expect(lazyScreens).toContain('./features/help/AjudaPage')
+    expect(lazyScreens).toContain('./features/admin/TarefasPage')
+    expect(lazyScreens).toContain('./features/admin/tarefas/TarefaForm')
+    expect(lazyScreens).toContain('./features/admin/TarefaDetalhePage')
+    expect(lazyScreens).toContain('./features/help/AjudaAlunoPage')
+    expect(lazyScreens).toContain('./features/admin/MinhaContaPage')
     expect(lazyScreens).toContain('./features/CertificadoPage')
     expect(lazyScreens).toContain('./features/admin/EnderecoSalaPage')
     expect(lazyScreens).toContain('./features/student/MeusDadosPage')

@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ClipboardList, Eye, History, KeyRound, LockOpen, MessageSquare, Pencil, ShieldAlert, ShieldCheck, Trash2, Unlock, UserMinus, UserPlus } from 'lucide-react'
+import { ClipboardList, Download, Eye, FileSpreadsheet, History, KeyRound, LockOpen, MessageSquare, Pencil, ShieldAlert, ShieldCheck, Trash2, Unlock, UserMinus, UserPlus, UsersRound } from 'lucide-react'
 import { DataTable } from '../../components/ui/Table'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -12,6 +12,10 @@ import { StudentCloseDialog } from './StudentCloseDialog'
 import { isAnonymizedStatus, isClosedStatus } from './studentDeletion'
 import { StudentPasswordResetDialog, TemporaryPasswordNotice } from './StudentPasswordDialogs'
 import { StudentAuditPanel } from './StudentAuditPanel'
+import { StudentCertificates } from './StudentCertificates'
+import { useBranding } from '../../context/BrandingProvider'
+import StudentImportWizard from './StudentImportWizard'
+import { AcademicGradeBadge, historyGrade } from './AcademicGradeBadge'
 import { LoginProtectionBadge, UNLOCK_LOGIN_HINT } from './loginProtection'
 import { passwordHint } from '../../lib/passwordPolicy'
 import { OBSERVATION_TEXT_MAX_CHARS, SHORT_TEXT_COUNTER_FROM } from '../../lib/textLimits'
@@ -19,11 +23,15 @@ import { PageState } from '../../components/ui/PageState'
 import { Switch } from '../../components/ui/Switch'
 import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
-import { fmtGrade, gradeOf } from '../../lib/grades'
+import { csvCell } from '../../lib/csv'
+import { criterioOf, fmtGrade, gradeOf, gradeTone } from '../../lib/grades'
 import { useToast } from '../../context/ToastProvider'
 import { useAuth } from '../../context/AuthProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
+import { groupsPath } from './grupos/groupsPath'
 import { acceptanceText, birthDateText, isMinorBirthDate, todayIso } from '../../lib/legalAcceptance'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
+import { displayEmail, isPlaceholderEmail, studentFormIdentity, studentFormProblem, studentIdentityPayload, studentLoginLabel, studentRouteKey } from '../../lib/studentProfile'
 
 const STATUS_OPTIONS = ['Ativo', 'Inativo', 'Bloqueado', 'Concluído', 'Transferido', 'Evadido']
 const STATUS_TONE = {
@@ -52,7 +60,7 @@ function displayName(s) {
 
 function emptyForm() {
   return {
-    name: '', nomeSocial: '', email: '', matricula: '', phone: '', status: 'Ativo', birthDate: '',
+    name: '', nomeSocial: '', email: '', semEmail: false, matricula: '', phone: '', status: 'Ativo', birthDate: '',
     studentPassword: '', requirePasswordChange: true, unidade: '', courseId: '', classes: [],
     guardian: { name: '', phone: '', email: '', parentesco: '', observacao: '' },
     accessibility: { fonteAmpliada: false, altoContraste: false, reducaoAnimacoes: false, leitorTela: false, tempoAdicional: false, tempoAdicionalPercent: 0, observacao: '' },
@@ -62,13 +70,39 @@ function emptyForm() {
 export default function AlunosPage() {
   const { auth } = useAuth()
   const { courseId: activeCourseId, courseName, className: activeClassName } = useAdminWorkspace()
+  const branding = useBranding()?.branding
   const nav = useNavigate()
-  const isProfessor = auth.accountRole === 'professor'
+  // Conta com escopo (não é administrador pleno): dados de acessibilidade só leitura e sem
+  // desligar aluno, como o professor de antes. Auditoria, segurança e certificados seguem
+  // a permissão de cada um (contrato C2 do P4).
+  const isProfessor = !isFullAdmin(auth)
+  const canAudit = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.AUDIT_VIEW)
+  const canSecurity = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_SECURITY)
+  const canCertificates = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_CERTIFICATES)
+  // Criar, alterar e redefinir a senha do aluno pedem students.edit (D16 do P4): a
+  // Coordenação (só consulta) e o Professor auxiliar não têm, e o servidor responde 403.
+  const canEditStudent = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_EDIT)
+  // Importar planilha (C20 / P4-S6): students.import (professor na turma dele, secretaria e
+  // administrador). A Coordenação e o Professor auxiliar não têm.
+  const canImport = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_IMPORT)
+  // O histórico de provas da turma vem de Resultados (page.results): sem ela, nem a
+  // consulta nem o botão Histórico (a Secretaria e o Professor auxiliar).
+  const canResults = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_RESULTS)
+  // Liberações lê a estrutura do curso (page.editor) e grava a liberação (page.materials):
+  // o Professor auxiliar, a Secretaria e a Coordenação não têm e o servidor respondia 403.
+  const canRelease = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_EDITOR) && canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_MATERIALS)
+  // Conta só de consulta (Coordenação): lê as observações sem o formulário de registrar
+  // (o servidor responde 403 read_only_account).
+  const readOnlyAccount = auth?.readOnly === true
   const contextQuery = new URLSearchParams({ courseId: activeCourseId, studentClass: activeClassName }).toString()
   const { data: students, loading, error, refetch } = useApi(`/api/admin/students?${contextQuery}`)
   const { data: classes } = useApi(`/api/admin/classes?${contextQuery}`)
   const { data: courses } = useApi('/api/courses')
-  const submissions = useApi(`/api/admin/submissions?${contextQuery}`)
+  const submissions = useApi(canResults ? `/api/admin/submissions?${contextQuery}` : null)
+  // Critério do curso ativo (C1 do P2, B9): a cor da nota no Histórico segue a média
+  // mínima do curso (sem critérios ligados, 6,0). Mesma permissão do histórico.
+  const criteriaApi = useApi(canResults && activeCourseId ? `/api/admin/grading/criteria?courseId=${encodeURIComponent(activeCourseId)}` : null)
+  const courseCriterio = criterioOf(criteriaApi.data)
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyForm())
   const [menuRow, setMenuRow] = useState(null)
@@ -91,7 +125,21 @@ export default function AlunosPage() {
   const [releaseItems, setReleaseItems] = useState([])
   const [released, setReleased] = useState({})
   const [saving, setSaving] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  // Seleção em lote na lista da turma (C20 / P4-S6, UXI-18): matricular em outra turma,
+  // mudar a situação e exportar só os escolhidos. A linha é do e-mail, como no Diretório.
+  const [selectedIds, setSelectedIds] = useState([])
+  const [bulkOpen, setBulkOpen] = useState(null) // 'turma' | 'situacao'
+  const [bulkValue, setBulkValue] = useState('')
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkMsg, setBulkMsg] = useState(null)
+  // Para matricular em outra turma é preciso a lista de todas as turmas da conta (a de
+  // cima vem recortada pela turma aberta); só é pedida quando o diálogo abre.
+  const allClasses = useApi(bulkOpen === 'turma' ? '/api/admin/classes' : null)
   const toast = useToast()
+
+  // Trocar de turma no topo começa uma seleção nova.
+  useEffect(() => { setSelectedIds([]); setBulkOpen(null); setBulkMsg(null) }, [activeCourseId, activeClassName])
 
   const courseClasses = useMemo(() => (classes || []).filter((c) => c.courseId === activeCourseId && c.name === activeClassName), [classes, activeCourseId, activeClassName])
   const courseClassNames = useMemo(() => new Set(courseClasses.map((c) => c.name)), [courseClasses])
@@ -120,7 +168,7 @@ export default function AlunosPage() {
 
   function payloadFrom(v, isEdit) {
     const base = {
-      name: v.name, nomeSocial: v.nomeSocial, email: v.email, matricula: v.matricula,
+      name: v.name, nomeSocial: v.nomeSocial, ...studentIdentityPayload(v), matricula: v.matricula,
       phone: v.phone, guardianPhone: v.guardian?.phone || '', status: v.status, birthDate: v.birthDate || '',
       unidade: v.unidade, classes: v.classes, studentClass: v.classes[0], guardian: v.guardian, accessibility: v.accessibility,
     }
@@ -131,12 +179,13 @@ export default function AlunosPage() {
   }
 
   async function create() {
-    if (!form.name || !form.email || form.classes.length === 0) return toast.error('Preencha nome, e-mail e ao menos uma turma')
+    const problem = studentFormProblem(form)
+    if (problem) return toast.error(problem)
     setSaving(true)
     try {
       const created = await api.post('/api/admin/student/create', payloadFrom(form, false))
       toast.success('Aluno cadastrado')
-      if (created?.temporaryPassword) setCreatedPassword({ email: form.email, password: created.temporaryPassword, mustChangePassword: created.mustChangePassword !== false, deferred: created.passwordChangeDeferred === true })
+      if (created?.temporaryPassword) setCreatedPassword({ email: studentLoginLabel(form), password: created.temporaryPassword, mustChangePassword: created.mustChangePassword !== false, deferred: created.passwordChangeDeferred === true })
       setOpen(false)
       setForm(emptyForm())
       refetch()
@@ -144,7 +193,8 @@ export default function AlunosPage() {
   }
 
   async function saveEdit() {
-    if (!edit.name || !edit.email || edit.classes.length === 0) return toast.error('Informe nome, e-mail e turmas')
+    const problem = studentFormProblem(edit)
+    if (problem) return toast.error(problem)
     setSaving(true)
     try {
       await api.post('/api/admin/student/update', payloadFrom(edit, true))
@@ -189,17 +239,6 @@ export default function AlunosPage() {
 
   async function markPresence() {
     try { await api.post('/api/admin/student/attendance/mark', { email: profile.email, studentClass: studentClassNames(profile)[0] || '' }); toast.success('Presença registrada'); refreshAcademic(profile.email) }
-    catch (e) { toast.error(e.message) }
-  }
-
-  async function issueCert() {
-    if (!profileCourseName) return toast.error('Aluno sem curso definido para o certificado')
-    try { await api.post('/api/admin/student/certificates/issue', { email: profile.email, courseName: profileCourseName }); toast.success('Certificado emitido'); refreshAcademic(profile.email) }
-    catch (e) { toast.error(e.message) }
-  }
-
-  async function revokeCert(id) {
-    try { await api.post('/api/admin/student/certificates/revoke', { id }); toast.success('Certificado cancelado'); refreshAcademic(profile.email) }
     catch (e) { toast.error(e.message) }
   }
 
@@ -275,6 +314,54 @@ export default function AlunosPage() {
     } catch (e) { toast.error(e.message) } finally { setUnlocking(false) }
   }
 
+  const courseNameById = useMemo(() => new Map((courses || []).map((course) => [course.id, course.name])), [courses])
+  // Turmas para "Matricular em outra turma": todas as da conta, menos a aberta.
+  const otherClasses = useMemo(() => (allClasses.data || [])
+    .filter((c) => !(c.courseId === activeCourseId && c.name === activeClassName)), [allClasses.data, activeCourseId, activeClassName])
+  const tableRows = useMemo(() => filteredStudents.map((s, i) => ({ id: s.email || i, ...s, emailShown: displayEmail(s.email) })), [filteredStudents])
+  // A seleção vale só para quem está na lista (depois de um lote ou de recarregar, quem saiu
+  // da turma sai da seleção).
+  const selectedRows = useMemo(() => {
+    const wanted = new Set(selectedIds)
+    return tableRows.filter((row) => wanted.has(row.id))
+  }, [tableRows, selectedIds])
+
+  const openBulk = (kind) => { setBulkOpen(kind); setBulkValue(''); setBulkMsg(null) }
+  async function applyBulk() {
+    if (!bulkValue || !selectedRows.length) return
+    setBulkBusy(true); setBulkMsg(null)
+    try {
+      const emails = selectedRows.map((row) => row.email)
+      let res
+      if (bulkOpen === 'turma') {
+        // Turma vai com o curso: o mesmo nome de turma pode existir em mais de um curso.
+        const sep = bulkValue.indexOf('::')
+        res = await api.post('/api/admin/student/bulk-enroll', { emails, courseId: bulkValue.slice(0, sep), className: bulkValue.slice(sep + 2) })
+      } else {
+        res = await api.post('/api/admin/student/bulk-status', { emails, status: bulkValue })
+      }
+      setBulkMsg({ ok: true, text: `${res.updated} ${res.updated === 1 ? 'aluno atualizado' : 'alunos atualizados'}.`, skipped: res.skipped || [] })
+      setSelectedIds([])
+      setBulkOpen(null)
+      refetch()
+    } catch (e) {
+      setBulkMsg({ ok: false, text: e.message })
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  // Exporta os selecionados (CSV com BOM, para o Excel ler os acentos).
+  function exportSelected() {
+    const head = ['Nome', 'Nome social', 'E-mail', 'Matrícula', 'Turmas', 'Situação']
+    const body = selectedRows.map((s) => [s.name || '', s.nomeSocial || '', displayEmail(s.email), s.matricula || '', studentClassNames(s).join(' | '), s.status || 'Ativo'])
+    const csv = [head, ...body].map((line) => line.map(csvCell).join(';')).join('\r\n')
+    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' }))
+    const a = document.createElement('a')
+    a.href = url; a.download = 'alunos-selecionados.csv'; a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   const columns = [
     { key: 'name', label: 'Nome', render: (r) => (
       <div className="flex items-center gap-2">
@@ -284,7 +371,7 @@ export default function AlunosPage() {
         {r.recoveryRequested && <Badge tone="warning" className="whitespace-nowrap">Pediu nova senha</Badge>}
         <LoginProtectionBadge protection={r.loginProtection} />
       </div>) },
-    { key: 'email', label: 'E-mail', render: (r) => <span className="text-muted">{r.email}</span> },
+    { key: 'email', label: 'E-mail', render: (r) => <span className={isPlaceholderEmail(r.email) ? 'text-subtle italic' : 'text-muted'}>{displayEmail(r.email)}</span> },
     { key: 'matricula', label: 'Matrícula', render: (r) => <span className="text-muted">{r.matricula || '-'}</span> },
     { key: 'studentClass', label: 'Turmas', render: (r) => studentClassNames(r).filter((name) => !activeCourseId || courseClassNames.has(name)).join(', ') || '-' },
     { key: 'status', label: 'Situação', render: (r) => <Badge tone={STATUS_TONE[r.status] || 'neutral'}>{r.status || 'Ativo'}</Badge> },
@@ -295,25 +382,85 @@ export default function AlunosPage() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div><h1 className="text-2xl font-bold text-text">Alunos</h1><p className="text-sm text-muted">{filteredStudents.length} contas em {courseName || activeCourseId} · {activeClassName}</p></div>
-        <Button icon={UserPlus} onClick={() => { setForm({ ...emptyForm(), courseId: activeCourseId, classes: [activeClassName] }); setOpen(true) }}>Novo aluno</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeCourseId && activeClassName && <Button variant="secondary" icon={UsersRound} onClick={() => nav(groupsPath(activeCourseId, activeClassName), { state: { voltar: '/alunos' } })}>Grupos</Button>}
+          {canImport && activeCourseId && activeClassName && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importar planilha</Button>}
+          {canEditStudent && <Button icon={UserPlus} onClick={() => { setForm({ ...emptyForm(), courseId: activeCourseId, classes: [activeClassName] }); setOpen(true) }}>Novo aluno</Button>}
+        </div>
       </div>
+
+      {bulkMsg && !bulkOpen && (
+        <div role="status" className={`px-4 py-3 rounded-xl text-sm ${bulkMsg.ok ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
+          {bulkMsg.text}
+          {bulkMsg.skipped?.length > 0 && (
+            <ul className="mt-1 text-xs opacity-90">
+              {bulkMsg.skipped.map((s, i) => <li key={i}>{displayEmail(s.email)}: {s.reason}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+
       <PageState loading={loading} error={error} onRetry={refetch}>
-        <DataTable columns={columns} rows={filteredStudents.map((s, i) => ({ id: s.email || i, ...s }))}
-          searchKeys={['name', 'nomeSocial', 'email', 'matricula', 'studentClass']} rowActions={(r) => setMenuRow(r)} onRowClick={(r) => nav('/alunos/' + encodeURIComponent(r.email))}
-          emptyTitle="Nenhum aluno" emptyDesc="Cadastre o primeiro aluno." />
+        <DataTable columns={columns} rows={tableRows}
+          searchKeys={['name', 'nomeSocial', 'emailShown', 'matricula', 'studentClass']} rowActions={(r) => setMenuRow(r)} onRowClick={(r) => nav('/alunos/' + studentRouteKey(r))}
+          selectable selectedIds={selectedIds} onSelectionChange={setSelectedIds}
+          emptyTitle="Nenhum aluno" emptyDesc={canImport ? 'Cadastre o primeiro aluno ou importe a planilha da turma.' : 'Cadastre o primeiro aluno.'} />
       </PageState>
+
+      {/* Barra de ações em lote, depois da lista e presa ao rodapé da tela (lote-barra em
+          index.css). Exportar vale para quem vê a lista (a Coordenação só consulta e
+          exporta); matricular e mudar a situação pedem students.edit. */}
+      {selectedRows.length > 0 && (
+        <div className="lote-barra space-y-2 px-4 py-3 rounded-xl bg-surface border border-primary" role="region" aria-label="Ações em lote">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-text">{selectedRows.length} {selectedRows.length === 1 ? 'aluno selecionado' : 'alunos selecionados'}</span>
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelectedIds([])}>Limpar seleção</Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEditStudent && <Button size="sm" variant="secondary" onClick={() => openBulk('turma')}>Matricular em outra turma</Button>}
+            {canEditStudent && <Button size="sm" variant="secondary" onClick={() => openBulk('situacao')}>Mudar situação</Button>}
+            <Button size="sm" variant="secondary" icon={Download} onClick={exportSelected}>Exportar</Button>
+          </div>
+        </div>
+      )}
+
+      <Modal open={!!bulkOpen} onClose={() => setBulkOpen(null)}
+        title={bulkOpen === 'turma' ? 'Matricular em outra turma' : 'Mudar situação'}
+        description={`${selectedRows.length} ${selectedRows.length === 1 ? 'aluno selecionado' : 'alunos selecionados'}.${bulkOpen === 'turma' ? ' Eles continuam nesta turma.' : ''}`}
+        footer={<>
+          <Button variant="ghost" onClick={() => setBulkOpen(null)}>Cancelar</Button>
+          <Button onClick={applyBulk} loading={bulkBusy} disabled={!bulkValue}>Aplicar</Button>
+        </>}>
+        {bulkOpen === 'turma' ? (
+          <Select label="Turma de destino" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} disabled={allClasses.loading}>
+            <option value="">{allClasses.loading ? 'Carregando turmas…' : 'Selecione…'}</option>
+            {otherClasses.map((c) => <option key={`${c.courseId}::${c.name}`} value={`${c.courseId}::${c.name}`}>{c.name}{courseNameById.get(c.courseId) ? ` · ${courseNameById.get(c.courseId)}` : ''}</option>)}
+          </Select>
+        ) : (
+          <Select label="Nova situação" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
+            <option value="">Selecione…</option>
+            {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+          </Select>
+        )}
+        {bulkOpen === 'turma' && allClasses.data && !otherClasses.length && <p className="mt-3 text-sm text-muted">Não há outra turma disponível para a sua conta.</p>}
+        {allClasses.error && bulkOpen === 'turma' && <p className="mt-3 text-sm text-danger">{allClasses.error.message || String(allClasses.error)}</p>}
+        {bulkMsg && !bulkMsg.ok && <p className="mt-3 text-sm text-danger">{bulkMsg.text}</p>}
+      </Modal>
+
+      <StudentImportWizard open={importOpen} onClose={() => setImportOpen(false)} onImported={() => refetch()}
+        courseId={activeCourseId} studentClass={activeClassName} courseName={courseName} />
 
       <Modal open={open} onClose={() => setOpen(false)} title="Novo aluno" description="Cadastre uma conta de aluno."
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button><Button loading={saving} onClick={create}>Salvar aluno</Button></>}>
         <StudentFormTabs value={form} onChange={setForm} classes={classes || []} courses={courses || []} onToggleClass={(name) => toggleClass('form', name)} passwordField="studentPassword" passwordLabel="Senha inicial (opcional)" accessibilityReadOnly={isProfessor} />
       </Modal>
 
-      <Modal open={!!edit} onClose={() => setEdit(null)} title="Editar aluno" description={edit?.originalEmail}
+      <Modal open={!!edit} onClose={() => setEdit(null)} title="Editar aluno" description={edit ? displayEmail(edit.originalEmail) : ''}
         footer={<><Button variant="ghost" onClick={() => setEdit(null)}>Cancelar</Button><Button loading={saving} onClick={saveEdit}>Salvar alterações</Button></>}>
         {edit && <StudentFormTabs value={edit} onChange={setEdit} classes={classes || []} courses={courses || []} onToggleClass={(name) => toggleClass('edit', name)} accessibilityReadOnly={isProfessor} />}
       </Modal>
 
-      <Modal open={!!menuRow} onClose={() => setMenuRow(null)} title={menuRow ? displayName(menuRow) : ''} description={menuRow?.email}>
+      <Modal open={!!menuRow} onClose={() => setMenuRow(null)} title={menuRow ? displayName(menuRow) : ''} description={menuRow ? displayEmail(menuRow.email) : ''}>
         {menuRow?.loginProtection && (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted">
             <LoginProtectionBadge protection={menuRow.loginProtection} />
@@ -321,25 +468,25 @@ export default function AlunosPage() {
           </div>
         )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {!isAnonymizedStatus(menuRow?.status) && <Button variant="secondary" icon={Pencil} onClick={() => { setEdit({ ...emptyForm(), ...menuRow, originalEmail: menuRow.email, classes: studentClassNames(menuRow), courseId: ((classes || []).find((c) => studentClassNames(menuRow).includes(c.name))?.courseId) || activeCourseId, guardian: menuRow.guardian || { name: '', phone: '', email: '', parentesco: '' } }); setMenuRow(null) }}>Editar</Button>}
-          <Button variant="secondary" icon={History} onClick={() => { setHistory(menuRow); setMenuRow(null) }}>Histórico</Button>
-          {!isProfessor && <Button variant="secondary" icon={ShieldAlert} onClick={() => { openAudit(menuRow); setMenuRow(null) }}>Auditoria</Button>}
-          {!isProfessor && <Button variant="secondary" icon={ShieldCheck} onClick={() => { openSecurity(menuRow); setMenuRow(null) }}>Segurança</Button>}
+          {canEditStudent && !isAnonymizedStatus(menuRow?.status) && <Button variant="secondary" icon={Pencil} onClick={() => { setEdit({ ...emptyForm(), ...menuRow, ...studentFormIdentity(menuRow), classes: studentClassNames(menuRow), courseId: ((classes || []).find((c) => studentClassNames(menuRow).includes(c.name))?.courseId) || activeCourseId, guardian: menuRow.guardian || { name: '', phone: '', email: '', parentesco: '' } }); setMenuRow(null) }}>Editar</Button>}
+          {canResults && <Button variant="secondary" icon={History} onClick={() => { setHistory(menuRow); setMenuRow(null) }}>Histórico</Button>}
+          {canAudit && <Button variant="secondary" icon={ShieldAlert} onClick={() => { openAudit(menuRow); setMenuRow(null) }}>Auditoria</Button>}
+          {canSecurity && <Button variant="secondary" icon={ShieldCheck} onClick={() => { openSecurity(menuRow); setMenuRow(null) }}>Segurança</Button>}
           <Button variant="secondary" icon={MessageSquare} onClick={() => { openObs(menuRow); setMenuRow(null) }}>Observações</Button>
-          <Button variant="secondary" icon={Unlock} onClick={() => { openRelease(menuRow); setMenuRow(null) }}>Liberações</Button>
-          {!isAnonymizedStatus(menuRow?.status) && <Button variant="secondary" icon={KeyRound} onClick={() => { setReset({ email: menuRow.email }); setMenuRow(null) }}>Redefinir senha</Button>}
+          {canRelease && <Button variant="secondary" icon={Unlock} onClick={() => { openRelease(menuRow); setMenuRow(null) }}>Liberações</Button>}
+          {canEditStudent && !isAnonymizedStatus(menuRow?.status) && <Button variant="secondary" icon={KeyRound} onClick={() => { setReset({ email: menuRow.email, matricula: menuRow.matricula || '' }); setMenuRow(null) }}>Redefinir senha</Button>}
           {menuRow?.loginProtection && <Button variant="secondary" icon={LockOpen} loading={unlocking} title={UNLOCK_LOGIN_HINT} onClick={() => unlockLogin(menuRow)}>Liberar login</Button>}
           {/* Desligar aluno (H7c): muda a situação; anonimizar ou apagar fica em Cadastros encerrados. */}
           {!isProfessor && menuRow && !isClosedStatus(menuRow.status) && <Button variant="destructive" icon={UserMinus} onClick={() => { setDel(menuRow); setMenuRow(null) }}>Desligar aluno</Button>}
         </div>
       </Modal>
 
-      <Modal open={!!history} onClose={() => setHistory(null)} title="Histórico do aluno" description={history?.email}>
+      <Modal open={!!history} onClose={() => setHistory(null)} title="Histórico do aluno" description={history ? displayEmail(history.email) : ''}>
         <div className="space-y-2">
           {filteredSubmissions.filter((s) => (s.studentEmail || s.student?.email || s.email)?.toLowerCase() === history?.email?.toLowerCase()).map((s, i) => (
             <div key={s.id || i} className="flex items-center justify-between rounded-md border border-border p-3 text-sm">
               <span className="text-text">{s.examKey}</span>
-              <Badge tone={gradeOf(s.score) >= 6 ? 'success' : 'warning'}>{fmtGrade(s.score)}</Badge>
+              <AcademicGradeBadge submission={historyGrade(s)} criterio={courseCriterio} />
             </div>
           ))}
           {!submissions.loading && filteredSubmissions.filter((s) => (s.studentEmail || s.student?.email || s.email)?.toLowerCase() === history?.email?.toLowerCase()).length === 0 && <p className="text-sm text-muted">Nenhum resultado encontrado.</p>}
@@ -348,11 +495,11 @@ export default function AlunosPage() {
 
       {/* O mesmo painel da ficha: a entrada sem campo do cadastro (como o "Redefinir
           senha") aparece pelo rótulo da ação, não como uma linha sem título. */}
-      <Modal open={!!audit} onClose={() => setAudit(null)} title="Auditoria do perfil" description={audit?.email}>
+      <Modal open={!!audit} onClose={() => setAudit(null)} title="Auditoria do perfil" description={audit ? displayEmail(audit.email) : ''}>
         <StudentAuditPanel rows={auditRows} />
       </Modal>
 
-      <Modal open={!!profile} onClose={() => setProfile(null)} title={profile ? displayName(profile) : 'Perfil'} description={profile?.email}>
+      <Modal open={!!profile} onClose={() => setProfile(null)} title={profile ? displayName(profile) : 'Perfil'} description={profile ? displayEmail(profile.email) : ''}>
         {profile && (
           <div className="space-y-3">
             <div className="flex items-center gap-3">
@@ -367,7 +514,7 @@ export default function AlunosPage() {
             <Section title="Dados básicos">
               <Row label="Nome completo" value={profile.name} />
               <Row label="Nome social" value={profile.nomeSocial} />
-              <Row label="E-mail/login" value={profile.email} />
+              <Row label="E-mail/login" value={displayEmail(profile.email)} />
               <Row label="Matrícula" value={profile.matricula} />
               <Row label="Telefone" value={profile.phone} />
             </Section>
@@ -400,7 +547,7 @@ export default function AlunosPage() {
               {profile.accessibilityNoteRestricted && <Row label="Observação" value="Restrita à coordenação" />}
             </Section>
 
-            {!isProfessor && (
+            {canSecurity && (
             <Section title="Segurança e privacidade">
               <Row label="Último login" value={profile.lastLoginAt ? new Date(profile.lastLoginAt).toLocaleString('pt-BR') : ''} />
               <Row label="Último acesso" value={profile.lastSeenAt ? new Date(profile.lastSeenAt).toLocaleString('pt-BR') : ''} />
@@ -415,13 +562,13 @@ export default function AlunosPage() {
                 <>
                   <Row label="Unidades concluídas" value={String(academic.progress?.completedCount ?? 0)} />
                   <p className="text-xs text-subtle mt-2 mb-1">Provas realizadas</p>
-                  {academic.submissions?.length ? (
+                  {academic.gradesHidden ? <p className="text-xs text-muted">As notas não aparecem para o seu papel.</p> : academic.submissions?.length ? (
                     <div className="space-y-1">
                       {academic.submissions.map((sb) => (
                         <div key={sb.id} className="flex items-center justify-between gap-2 text-xs rounded-md border border-border p-2">
                           <span className="text-text truncate">{sb.examKey}</span>
                           <span className="text-subtle whitespace-nowrap">{Number.isInteger(sb.correctCount) && Number.isInteger(sb.totalCount) ? `${sb.correctCount}/${sb.totalCount} · ` : ''}{sb.timestamp ? new Date(sb.timestamp).toLocaleDateString('pt-BR') : ''}</span>
-                          <Badge tone={gradeOf(sb.score) >= 6 ? 'success' : 'warning'}>{fmtGrade(sb.score)}</Badge>
+                          <AcademicGradeBadge submission={sb} criterio={sb.criterio} />
                         </div>
                       ))}
                     </div>
@@ -441,6 +588,8 @@ export default function AlunosPage() {
                     const aulas = Array.isArray(at.aulas) ? at.aulas : []
                     const faltas = aulas.filter((a) => a.status === 'falta' || a.status === 'justificada').length
                     const tone = faltas === 0 ? 'success' : faltas === aulas.length ? 'danger' : 'warning'
+                    // Presença automática do acesso num dia não letivo: fica, mas não conta.
+                    if (at.origin === 'login' && at.naoLetivoId) return <Badge key={at.id} tone="neutral">{at.date} · dia não letivo (não conta)</Badge>
                     const resumo = aulas.length ? (faltas === 0 ? 'presente' : `${faltas}/${aulas.length} falta`) : (at.origin === 'login' ? 'automática' : 'manual')
                     return <Badge key={at.id} tone={aulas.length ? tone : 'neutral'}>{at.date} · {resumo}</Badge>
                   })}
@@ -448,24 +597,13 @@ export default function AlunosPage() {
               )}
             </Section>
 
+            {/* Certificados (B17 / P4-S12): emitir com os requisitos, imprimir, cancelar com
+                motivo e gerar o documento do antigo; sem students.certificates, só a lista. */}
             <Section title="Certificados">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-subtle">{academic?.certificates?.length || 0} emitido(s)</span>
-                {!isProfessor && <Button size="sm" variant="secondary" onClick={issueCert}>Emitir certificado</Button>}
-              </div>
-              {academic?.certificates?.length ? (
-                <div className="space-y-1">
-                  {academic.certificates.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between gap-2 text-xs rounded-md border border-border p-2">
-                      <div className="min-w-0"><p className="text-text truncate">{c.courseName}</p><p className="text-subtle">{c.code}</p></div>
-                      <div className="flex items-center gap-2">
-                        <Badge tone={c.status === 'Emitido' ? 'success' : 'danger'}>{c.status}</Badge>
-                        {!isProfessor && c.status === 'Emitido' && <button onClick={() => revokeCert(c.id)} className="text-danger" title="Cancelar"><Trash2 size={14} /></button>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : <p className="text-xs text-muted">Nenhum certificado.</p>}
+              {!academic ? <p className="text-sm text-muted">Carregando…</p> : (
+                <StudentCertificates student={profile} certificates={academic.certificates} canManage={canCertificates}
+                  displayName={branding?.displayName || ''} onChanged={() => refreshAcademic(profile.email)} compact />
+              )}
             </Section>
 
             <Section title="Módulos acessados">
@@ -482,17 +620,20 @@ export default function AlunosPage() {
             </Section>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-              {!isAnonymizedStatus(profile?.status) && <Button variant="secondary" icon={Pencil} onClick={() => { setEdit({ ...emptyForm(), ...profile, originalEmail: profile.email, classes: studentClassNames(profile), courseId: ((classes || []).find((c) => studentClassNames(profile).includes(c.name))?.courseId) || activeCourseId, guardian: profile.guardian || { name: '', phone: '', email: '', parentesco: '' } }); setProfile(null) }}>Editar</Button>}
+              {canEditStudent && !isAnonymizedStatus(profile?.status) && <Button variant="secondary" icon={Pencil} onClick={() => { setEdit({ ...emptyForm(), ...profile, ...studentFormIdentity(profile), classes: studentClassNames(profile), courseId: ((classes || []).find((c) => studentClassNames(profile).includes(c.name))?.courseId) || activeCourseId, guardian: profile.guardian || { name: '', phone: '', email: '', parentesco: '' } }); setProfile(null) }}>Editar</Button>}
               <Button variant="secondary" icon={MessageSquare} onClick={() => { openObs(profile); setProfile(null) }}>Observações</Button>
-              {!isProfessor && <Button variant="secondary" icon={ShieldCheck} onClick={() => { openSecurity(profile); setProfile(null) }}>Segurança</Button>}
-              {!isProfessor && <Button variant="secondary" icon={ShieldAlert} onClick={() => { openAudit(profile); setProfile(null) }}>Auditoria</Button>}
+              {canSecurity && <Button variant="secondary" icon={ShieldCheck} onClick={() => { openSecurity(profile); setProfile(null) }}>Segurança</Button>}
+              {canAudit && <Button variant="secondary" icon={ShieldAlert} onClick={() => { openAudit(profile); setProfile(null) }}>Auditoria</Button>}
             </div>
           </div>
         )}
       </Modal>
 
-      <Modal open={!!obs} onClose={() => setObs(null)} title="Observações pedagógicas" description={obs?.email}>
+      <Modal open={!!obs} onClose={() => setObs(null)} title="Observações pedagógicas" description={obs ? displayEmail(obs.email) : ''}>
         <div className="space-y-4">
+          {readOnlyAccount ? (
+            <p className="text-sm text-muted">Sua conta consulta as observações, sem registrar.</p>
+          ) : (
           <div className="space-y-2 rounded-md border border-border p-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Select label="Categoria" value={obsForm.category} onChange={(e) => setObsForm({ ...obsForm, category: e.target.value, ...(OBS_SENSITIVE.has(e.target.value) ? { visibility: OBS_RESTRICTED } : {}) })}>
@@ -506,6 +647,7 @@ export default function AlunosPage() {
             <Textarea label="Observação" value={obsForm.text} onChange={(e) => setObsForm({ ...obsForm, text: e.target.value })} maxLength={OBSERVATION_TEXT_MAX_CHARS} counterFrom={SHORT_TEXT_COUNTER_FROM} />
             <div className="flex justify-end"><Button loading={obsSaving} onClick={addObs}>Registrar</Button></div>
           </div>
+          )}
           <div className="space-y-2 max-h-72 overflow-auto">
             {obsRows.map((o) => (
               <div key={o.id} className="rounded-md border border-border p-3">
@@ -528,7 +670,7 @@ export default function AlunosPage() {
         </div>
       </Modal>
 
-      <Modal open={!!security} onClose={() => setSecurity(null)} title="Segurança e privacidade" description={security?.email}>
+      <Modal open={!!security} onClose={() => setSecurity(null)} title="Segurança e privacidade" description={security ? displayEmail(security.email) : ''}>
         <div className="space-y-3 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-md border border-border p-3">
@@ -585,7 +727,7 @@ export default function AlunosPage() {
 
       <StudentCloseDialog student={del} onClose={() => setDel(null)} onDone={refetch} />
 
-      <StudentPasswordResetDialog email={reset?.email || null} onClose={() => setReset(null)} onDone={refetch} />
+      <StudentPasswordResetDialog email={reset?.email || null} matricula={reset?.matricula || ''} onClose={() => setReset(null)} onDone={refetch} />
       <TemporaryPasswordNotice open={!!createdPassword} email={createdPassword?.email} password={createdPassword?.password} mustChangePassword={createdPassword?.mustChangePassword} deferred={createdPassword?.deferred} onClose={() => setCreatedPassword(null)} />
     </div>
   )
@@ -620,9 +762,18 @@ export function StudentFormTabs({ value, onChange, classes, courses, schools, on
           <Input label="Nome completo" value={value.name} onChange={(e) => set({ name: e.target.value })} />
           <Input label="Nome social (opcional)" value={value.nomeSocial} onChange={(e) => set({ nomeSocial: e.target.value })} helper="Se preenchido, é exibido no lugar do nome completo." />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="E-mail/login" type="email" value={value.email} onChange={(e) => set({ email: e.target.value })} />
-            <Input label="Matrícula/código" value={value.matricula} onChange={(e) => set({ matricula: e.target.value })} />
+            {value.semEmail
+              ? <p className="text-sm text-muted self-end pb-2">Sem e-mail: o aluno entra com a matrícula.</p>
+              : <Input label="E-mail/login" type="email" value={value.email} onChange={(e) => set({ email: e.target.value })} />}
+            <Input label={value.semEmail ? 'Matrícula/código (obrigatória)' : 'Matrícula/código'} value={value.matricula} onChange={(e) => set({ matricula: e.target.value })}
+              helper="O aluno também pode entrar com a matrícula no lugar do e-mail." />
           </div>
+          {/* Aluno sem e-mail (C1 / P4-S3): o cadastro ganha um endereço interno que não
+              aparece em lugar nenhum; ganhar um e-mail depois é só desmarcar a caixa. */}
+          <label className="flex items-center gap-2 text-sm text-text">
+            <input type="checkbox" className="h-4 w-4" checked={!!value.semEmail} onChange={(e) => set({ semEmail: e.target.checked })} />
+            O aluno não tem e-mail
+          </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="Telefone" value={value.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="(11) 90000-0000" />
             <Select label="Status" value={value.status || 'Ativo'} onChange={(e) => set({ status: e.target.value })}>

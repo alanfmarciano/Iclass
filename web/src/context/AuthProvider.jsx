@@ -1,11 +1,13 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { api, setAdminAccessDeniedHandler, setAuthProvider, setPasswordChangeRequiredHandler } from '../lib/api'
+import { PREVIEW_ENDED_FALLBACK, PREVIEW_EXPIRED_TEXT, PREVIEW_HEADER, clearStoredPreview, previewFromResponse, readStoredPreview, setPreviewEndedHandler, storePreview } from '../lib/previewSession'
 import { revokedLogoutFromError } from '../lib/sessionRevoked'
-import { isStudentExamPath, shouldExpireForIdle } from '../lib/sessionActivity'
+import { clearExamTabAlive, examTabAliveElsewhere, isStudentExamPath, markExamTabAlive, shouldExpireForIdle } from '../lib/sessionActivity'
 import { clearAllExamDrafts } from '../lib/examDrafts'
 import { usePolling } from '../hooks/usePolling'
 import { useOnReconnect } from '../hooks/useServerConnection'
 import { reduceStoredStudentAuth, studentSessionProfile } from '../lib/studentProfile'
+import { adminAccountFields, isReadOnlyAccount } from '../lib/adminPermissions'
 
 const AuthCtx = createContext()
 const LS = 'iclass-v3-auth'
@@ -17,6 +19,11 @@ const REVALIDATE_MS = 60 * 1000        // checagem periódica de instância/serv
 const NET_FAIL_TOLERANCE = 3           // falhas de rede toleradas antes de considerar offline
 const SETTINGS_REFRESH_MS = 30 * 1000  // configurações públicas (tempo de sessão, manutenção)
 
+// localStorage, ou null quando o navegador o bloqueia (janela privada com dados bloqueados).
+function safeLocalStorage() {
+  try { return typeof window === 'undefined' ? null : window.localStorage } catch { return null }
+}
+
 export function AuthProvider({ children }) {
   // A sessão do aluno guardada por uma versão anterior trazia o cadastro inteiro: fica só
   // o perfil que o portal usa (H5b; SEG-10, SEG-16), e o efeito abaixo regrava.
@@ -25,6 +32,22 @@ export function AuthProvider({ children }) {
   })
   const [authReady, setAuthReady] = useState(false)
   const [maintenance, setMaintenance] = useState({ enabled: false, message: '' })
+  // Pré-visualização como aluno (C15 / P5-S6b, D21 do P5): só desta aba (sessionStorage),
+  // só da conta do painel que a abriu e dentro do prazo. A sessão do instrutor (auth) não
+  // muda: o portal na prévia vê o aluno virtual pelo PreviewStudentScope.
+  const [preview, setPreview] = useState(() => {
+    let stored = {}
+    try { stored = JSON.parse(localStorage.getItem(LS)) || {} } catch { stored = {} }
+    const found = stored.role === 'admin' && stored.adminSession ? readStoredPreview({ adminEmail: stored.email || '' }) : null
+    if (!found) clearStoredPreview()
+    return found
+  })
+  // Motivo do fim da prévia pelo servidor ou pelo prazo (a tela do painel mostra num aviso)
+  // e a tela do painel para onde o portal volta.
+  const [previewNotice, setPreviewNotice] = useState(null)
+  const [previewReturn, setPreviewReturn] = useState('/')
+  const previewRef = useRef(preview)
+  useEffect(() => { previewRef.current = preview }, [preview])
   const lastActivityRef = useRef(Date.now())
   const idleMsRef = useRef(IDLE_MS)
   const absMsRef = useRef(ABSOLUTE_MS)
@@ -59,7 +82,13 @@ export function AuthProvider({ children }) {
       else sessionStorage.removeItem('iclass-logout-message')
     } catch {}
     try { sessionStorage.removeItem('iclass-workspace-switch') } catch {}
+    // A prévia é da sessão do painel: o Sair do instrutor também a encerra no servidor.
+    clearStoredPreview()
+    previewRef.current = null
+    setPreview(null)
+    setPreviewNotice(null)
     clearAllExamDrafts() // cópia local das respostas da prova não fica para o próximo usuário
+    clearExamTabAlive(safeLocalStorage())
     try {
       const cur = JSON.parse(localStorage.getItem(LS)) || {}
       if (cur.role === 'admin' && cur.adminSession) {
@@ -149,11 +178,7 @@ export function AuthProvider({ children }) {
               loginAt: current.loginAt || Date.now(),
               serverInstanceId: who.instanceId || current.serverInstanceId,
               email: who.email || current.email,
-              accountRole: who.role || 'admin',
-              assignedClasses: who.assignedClasses || [],
-              assignedCourseIds: who.assignedCourseIds || [],
-              assignedSchoolIds: who.assignedSchoolIds || [],
-              additionalPermissions: who.additionalPermissions || [],
+              ...adminAccountFields(who),
               mustChangePassword: who.mustChangePassword === true,
               passwordChangeReason: who.mustChangePassword === true ? (who.passwordChangeReason || null) : null,
             }))
@@ -191,7 +216,15 @@ export function AuthProvider({ children }) {
       // Ler uma questão por vários minutos continua sendo atividade válida.
       // Mantém a sessão enquanto a rota protegida da prova estiver aberta.
       lastActivityRef.current = now
-    } else if (shouldExpireForIdle({ role: auth.role, pathname, idleForMs: now - lastActivityRef.current, idleLimitMs: idleMsRef.current })) {
+      // Outras abas do portal neste navegador não encerram a sessão da prova por inatividade.
+      markExamTabAlive(safeLocalStorage(), now)
+    } else if (shouldExpireForIdle({
+      role: auth.role,
+      pathname,
+      idleForMs: now - lastActivityRef.current,
+      idleLimitMs: idleMsRef.current,
+      examOpenElsewhere: auth.role === 'student' && examTabAliveElsewhere(safeLocalStorage(), now),
+    })) {
       doLogout('idle'); return true
     }
     if (auth.loginAt && now - auth.loginAt > absMsRef.current) { doLogout('expired'); return true }
@@ -228,6 +261,8 @@ export function AuthProvider({ children }) {
         const who = await api.get('/api/admin/whoami', requestOptions)
         setAuth((c) => (c.role === 'admin' ? {
           ...c,
+          // Papel e permissões podem ter mudado enquanto o servidor estava fora.
+          ...adminAccountFields(who),
           serverInstanceId: who.instanceId || instanceId,
           adminSession: who.sessionToken || c.adminSession,
           mustChangePassword: who.mustChangePassword === true,
@@ -296,11 +331,7 @@ export function AuthProvider({ children }) {
       email: who.email || fallbackEmail,
       activeCourse: null,
       activeWorkspace: null,
-      accountRole: who.role || 'admin',
-      assignedClasses: who.assignedClasses || [],
-      assignedCourseIds: who.assignedCourseIds || [],
-      assignedSchoolIds: who.assignedSchoolIds || [],
-      additionalPermissions: who.additionalPermissions || [],
+      ...adminAccountFields(who),
       mustChangePassword: who.mustChangePassword === true,
       passwordChangeReason: who.mustChangePassword === true ? (who.passwordChangeReason || null) : null,
       ...extra,
@@ -322,6 +353,15 @@ export function AuthProvider({ children }) {
     // sessão e o instanceId, como o whoami. Guardamos o token, nunca a senha.
     const who = await api.post('/api/session/admin-login', { email, password }, { auth: false })
     return establishAdminSession(who, email, { localSetupMode: false })
+  }, [establishAdminSession])
+
+  // Primeiro acesso (fase 3, A20 / P6-S6): cria o administrador de verdade no computador
+  // do IClass, sem a senha temporária; a resposta é a do admin-login (com o redirect).
+  const loginFirstAdmin = useCallback(async ({ nome, email, senha, aceitarLicenca = false }) => {
+    // aceitarLicenca (A21b): a caixa "Li e aceito a licença de uso" do primeiro acesso.
+    const who = await api.post('/api/setup/first-admin', { nome, email, senha, aceitarLicenca: aceitarLicenca === true }, { auth: false })
+    establishAdminSession(who, email, { localSetupMode: false })
+    return who
   }, [establishAdminSession])
 
   const loginAdminSetup = useCallback(async (token) => {
@@ -386,7 +426,30 @@ export function AuthProvider({ children }) {
     }))
   }, [])
 
-  const clearActiveWorkspace = useCallback((preservePath = true) => {
+  // Guarda de saída (A18): uma tela com mudanças não gravadas (Corrigir provas) registra
+  // aqui uma função guard(proceed). As saídas que não mudam o endereço, e por isso não
+  // passam pelo useBlocker nem pelo beforeunload da tela ("Trocar curso ou turma" e o
+  // "Sair" do topo), perguntam a ela antes: guard devolve true quando assumiu a saída (mostra
+  // o diálogo e chama proceed se a pessoa confirmar) e false quando não há o que perder.
+  // setLeaveGuard(guard) devolve a função que tira o registro (para o efeito da tela).
+  const leaveGuardRef = useRef(null)
+  const setLeaveGuard = useCallback((guard) => {
+    leaveGuardRef.current = typeof guard === 'function' ? guard : null
+    return () => { if (leaveGuardRef.current === guard) leaveGuardRef.current = null }
+  }, [])
+  // Devolve true quando saiu agora e false quando a tela segurou a saída para perguntar.
+  const leaveGuarded = useCallback((proceed) => {
+    const guard = leaveGuardRef.current
+    let held = false
+    if (guard) {
+      try { held = guard(proceed) === true } catch { held = false }
+    }
+    if (held) return false
+    proceed()
+    return true
+  }, [])
+
+  const doClearActiveWorkspace = useCallback((preservePath) => {
     try {
       if (preservePath !== false) sessionStorage.setItem('iclass-workspace-switch', '1')
       else sessionStorage.removeItem('iclass-workspace-switch')
@@ -394,16 +457,125 @@ export function AuthProvider({ children }) {
     setAuth((current) => ({ ...current, activeWorkspace: null, activeCourse: null }))
   }, [])
 
+  // clearActiveWorkspace(preservePath?, { force }?): "Trocar curso ou turma". O botão do
+  // topo passa o evento do clique (preservePath vira true). force pula a guarda de saída:
+  // só para a limpeza automática (o curso ou a turma sumiu, AdminCourseGate).
+  const clearActiveWorkspace = useCallback((preservePath = true, options = {}) => {
+    if (options && options.force === true) { doClearActiveWorkspace(preservePath); return true }
+    return leaveGuarded(() => doClearActiveWorkspace(preservePath))
+  }, [doClearActiveWorkspace, leaveGuarded])
+
+  // --- Pré-visualização como aluno (C15 / P5-S6b) --------------------------------------
+  // startPreview(resposta do POST /api/admin/preview-sessions, { origem }): grava a prévia
+  // nesta aba antes de mudar o estado (o lib/api.js lê o token de lá no pedido seguinte)
+  // e devolve a prévia. Quem chama leva para /aluno.
+  const startPreview = useCallback((response, { origem = '/' } = {}) => {
+    const next = previewFromResponse(response, { origem, adminEmail: authRef.current?.email || '' })
+    if (!next) throw new Error('O servidor não abriu a pré-visualização. Tente de novo.')
+    storePreview(next)
+    previewRef.current = next
+    setPreviewNotice(null)
+    setPreview(next)
+    return next
+  }, [])
+
+  // endPreview({ message, notifyServer }): fecha a prévia desta aba e devolve a tela do
+  // painel de onde ela veio (quem chama navega para lá). Avisa o servidor (best-effort,
+  // keepalive) com o cabeçalho da prévia e a sessão do painel; message (opcional) aparece
+  // como aviso no painel (fim pelo servidor ou pelo prazo).
+  const endPreview = useCallback(({ message = '', notifyServer = true } = {}) => {
+    const current = previewRef.current
+    clearStoredPreview()
+    previewRef.current = null
+    setPreview(null)
+    const origem = current?.origem || '/'
+    setPreviewReturn(origem)
+    if (message) setPreviewNotice({ message: String(message), at: Date.now() })
+    if (current && notifyServer) {
+      api.post('/api/admin/preview-sessions/end', {}, { keepalive: true, headers: { [PREVIEW_HEADER]: current.token } }).catch(() => {})
+    }
+    return origem
+  }, [])
+
+  const clearPreviewNotice = useCallback(() => setPreviewNotice(null), [])
+
+  // O servidor encerrou a prévia (401 preview_ended): volta ao painel com o motivo dele.
+  useEffect(() => {
+    setPreviewEndedHandler((data) => {
+      if (!previewRef.current) return
+      endPreview({ message: data?.error || PREVIEW_ENDED_FALLBACK, notifyServer: false })
+    })
+    return () => setPreviewEndedHandler(null)
+  }, [endPreview])
+
+  // Prazo da prévia (60 min): o relógio da aba fecha sem esperar o próximo pedido.
+  useEffect(() => {
+    if (!preview) return undefined
+    const wait = Math.max(0, Number(preview.expiraEm) - Date.now())
+    const timer = setTimeout(() => endPreview({ message: PREVIEW_EXPIRED_TEXT, notifyServer: false }), Math.min(wait, 2147483000))
+    return () => clearTimeout(timer)
+  }, [preview, endPreview])
+
   // logout(reason?, message?): reason só como texto (um onClick={logout} passaria o evento).
+  // O "Sair" da pessoa (sem reason: o onClick passa o evento) passa pela guarda de saída
+  // (A18) e devolve false quando a tela segurou a saída para perguntar; o fim da sessão
+  // pelo sistema (reason em texto: prazo, reinício, revogada) sai sempre.
   const logout = useCallback((reason, message) => {
-    doLogout(typeof reason === 'string' ? reason : undefined, typeof message === 'string' ? message : undefined)
-  }, [doLogout])
+    const why = typeof reason === 'string' ? reason : undefined
+    const text = typeof message === 'string' ? message : undefined
+    if (why) { doLogout(why, text); return true }
+    return leaveGuarded(() => doLogout(why, text))
+  }, [doLogout, leaveGuarded])
+
+  // Conta do painel só de consulta (Coordenação): as telas escondem os botões de gravar.
+  // Vem do readOnly do whoami e do login (adminAccountFields); o aluno nunca é.
+  const readOnly = auth?.role === 'admin' && isReadOnlyAccount(auth)
 
   return (
-    <AuthCtx.Provider value={{ auth, authReady, maintenance, loginAdmin, loginAdminSetup, loginLocalQuick, loginStudent, logout, endSessionFromError, setAuth, setActiveClass, setActiveCourse, setActiveWorkspace, clearActiveWorkspace, syncPasswordChange }}>
+    <AuthCtx.Provider value={{ auth, readOnly, authReady, maintenance, loginAdmin, loginAdminSetup, loginFirstAdmin, loginLocalQuick, loginStudent, logout, endSessionFromError, setAuth, setActiveClass, setActiveCourse, setActiveWorkspace, clearActiveWorkspace, setLeaveGuard, syncPasswordChange, preview, startPreview, endPreview, previewNotice, clearPreviewNotice, previewReturn }}>
       {children}
     </AuthCtx.Provider>
   )
 }
 
 export const useAuth = () => useContext(AuthCtx)
+
+// Portal do aluno na pré-visualização (C15 / P5-S6b, D21 do P5): as telas do aluno (dentro
+// do RequireRole('student')) leem useAuth() e veem o aluno virtual da prévia, com
+// auth.preview. A sessão do painel continua no AuthProvider, intocada:
+// - logout (o Sair do portal) e endSessionFromError (sessão recusada) fecham a prévia em
+//   vez de encerrar a sessão do instrutor;
+// - setAuth, setActiveClass e syncPasswordChange não fazem nada (a prévia tem uma turma só
+//   e não troca senha).
+export function PreviewStudentScope({ children }) {
+  const parent = useContext(AuthCtx)
+  const preview = parent?.preview || null
+  const value = useMemo(() => {
+    if (!parent || !preview) return parent
+    const aluno = preview.aluno || {}
+    const noop = () => {}
+    return {
+      ...parent,
+      auth: {
+        role: 'student',
+        email: aluno.email || '',
+        student: aluno,
+        activeClass: (aluno.classes || [])[0] || null,
+        serverInstanceId: parent.auth?.serverInstanceId || null,
+        loginAt: preview.iniciadaEm || Date.now(),
+        mustChangePassword: false,
+        passwordChangeReason: null,
+        preview,
+      },
+      logout: () => { parent.endPreview() },
+      endSessionFromError: async (err) => {
+        const data = err && err.data
+        parent.endPreview({ message: (data && data.code === 'preview_ended' && data.error) || PREVIEW_ENDED_FALLBACK, notifyServer: !(data && data.code === 'preview_ended') })
+      },
+      setAuth: noop,
+      setActiveClass: noop,
+      syncPasswordChange: noop,
+    }
+  }, [parent, preview])
+  return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>
+}

@@ -6,20 +6,23 @@ import { Card, CardBody } from '../../components/ui/Card'
 import { PageState } from '../../components/ui/PageState'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useApi } from '../../hooks/useApi'
+import { compareText, matchesSearch } from '../../lib/textSearch'
 import { useAuth } from '../../context/AuthProvider'
 import { usePreferences } from '../../context/PreferencesProvider'
+import { isFullAdmin } from '../../lib/adminPermissions'
+import { PreviewButton } from './PreviewLauncher'
+import { PrimeirosPassosCard } from './dashboard/PrimeirosPassosCard'
 
 // Telas do ambiente da instituição: abrem sem curso escolhido. Toda tela nova do grupo
 // Instituição ou Gestão acadêmica da Sidebar entra aqui também (senão o item do menu cai
 // no seletor de curso); o teste AdminCourseGate.test confere as duas listas.
-export const INSTITUTION_PATHS = ['/turmas', '/diretorio', '/escolas', '/identidade', '/admins', '/sistema', '/auditoria', '/lgpd', '/encerrados']
+// A Ajuda (fase 3, A1) e Minha conta (UXI-07, B1) abrem com ou sem curso escolhido: são
+// do painel e da conta, não da turma. Mensagens (fase 3, C14) abre nos dois modos: sem
+// turma, a lista é a de todas as turmas da conta (ou da escola, para o administrador).
+export const INSTITUTION_PATHS = ['/turmas', '/diretorio', '/escolas', '/identidade', '/admins', '/sistema', '/auditoria', '/lgpd', '/encerrados', '/ajuda', '/minha-conta', '/mensagens', '/relatorios']
 
 function isDeleted(course) {
   return course?.deleted === true || course?.status === 'deleted' || course?.status === 'inactive' || !!course?.deletedAt
-}
-
-function normalized(value) {
-  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 }
 
 function contextKey(courseId, className) {
@@ -76,6 +79,8 @@ function WorkspaceCard({ item, favorite, onFavorite, onOpen, onManage, isProfess
             >
               Entrar na turma
             </Button>
+            {/* Ver como aluno (fase 3, C15 / P5-S6b): o portal desta turma, sem entrar nela. */}
+            <PreviewButton courseId={course.id} studentClass={cls.name} courseName={course.name} variant="ghost" className="pointer-events-auto relative z-20 -mt-2 w-full" stopPropagation />
           </>
         ) : (
           <>
@@ -114,7 +119,7 @@ export function AdminCourseGate({ children }) {
 
   useEffect(() => {
     if (!workspace || courses.loading) return
-    if (!activeItem) clearActiveWorkspace(false)
+    if (!activeItem) clearActiveWorkspace(false, { force: true })
     else {
       const canonical = {
         courseId: activeItem.course.id,
@@ -139,11 +144,11 @@ export function AdminCourseGate({ children }) {
     return allItems.filter(item => item.cls && item.course.id === value).map(item => item.key)
   }))
 
-  const query = normalized(search)
+  // Busca sem acento e por palavras (lib/textSearch.js, CRIT-07).
   const filtered = allItems.filter(item => {
-    if (!query) return true
+    if (!search) return true
     const schoolName = schoolMap.get(item.course.schoolId) || ''
-    return normalized(`${item.course.name} ${item.course.id} ${item.course.description || ''} ${schoolName} ${item.cls?.name || ''} ${item.cls?.period || ''}`).includes(query)
+    return matchesSearch([item.course.name, item.course.id, item.course.description, schoolName, item.cls?.name, item.cls?.period], search)
   })
 
   const groups = (() => {
@@ -154,8 +159,8 @@ export function AdminCourseGate({ children }) {
       map.get(schoolId).items.push(item)
     })
     return [...map.values()]
-      .map(group => ({ ...group, items: group.items.sort((a, b) => `${a.course.name} ${a.cls?.name || ''}`.localeCompare(`${b.course.name} ${b.cls?.name || ''}`, 'pt-BR')) }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+      .map(group => ({ ...group, items: group.items.sort((a, b) => compareText(a.course.name, b.course.name) || compareText(a.cls?.name, b.cls?.name)) }))
+      .sort((a, b) => compareText(a.name, b.name))
   })()
 
   const favoriteItems = filtered.filter(item => item.cls && expandedFavoriteKeys.has(item.key))
@@ -196,7 +201,7 @@ export function AdminCourseGate({ children }) {
           onFavorite={toggleFavorite}
           onOpen={openWorkspace}
           onManage={course => navigate(`/turmas?courseId=${encodeURIComponent(course.id)}`)}
-          isProfessor={auth.accountRole === 'professor'}
+          isProfessor={!isFullAdmin(auth)}
         />
       ))}
     </div>
@@ -208,6 +213,10 @@ export function AdminCourseGate({ children }) {
         <h1 className="text-[2rem] font-semibold tracking-[-0.045em] text-text">Selecione o curso e a turma</h1>
         <p className="mt-1.5 text-sm text-muted">Escolha o contexto em que você deseja trabalhar.</p>
       </div>
+
+      {/* Na entrada do painel sem turma escolhida (a instalação nova cai aqui): os Primeiros
+          passos e, enquanto o assistente não foi feito nem pulado, o próprio assistente (A21). */}
+      {pathname === '/' && <PrimeirosPassosCard redirectWhenPending />}
 
       <PageState loading={courses.loading || schools.loading} error={courses.error || schools.error} onRetry={() => { courses.refetch(); schools.refetch() }}>
         <label className="relative block max-w-xl">

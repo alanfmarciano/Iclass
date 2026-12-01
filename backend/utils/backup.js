@@ -17,6 +17,7 @@ const store = require('./backupStore.js');
 const settingsUtil = require('./settings.js');
 const { recordAudit } = require('./audit.js');
 const { KEYSTROKE_TABLE, LEGACY_KEYSTROKE_TABLE } = require('./keystrokeStore.js');
+const { isFullAdmin } = require('./adminRoles.js');
 
 const { backupRefusal } = schema;
 const CONTENT_DIR = runtimePaths.CONTENT_DIR;
@@ -79,7 +80,24 @@ const COLLECTION_LABELS = {
     library: 'Biblioteca',
     examApplications: 'Aplicações de prova',
     legalDocuments: 'Termos e Privacidade',
+    // Fase 3 (fundação A0): as coleções novas do registro.
+    schemaMeta: 'Versão dos dados',
+    assignments: 'Tarefas',
+    assignmentSubmissions: 'Trabalhos entregues (registros)',
+    assignmentFileTombstones: 'Arquivos de entregas removidos',
+    assignmentBundleRewrites: 'Pacotes de curso a regravar (anonimização)',
+    academicTerms: 'Períodos letivos',
+    nonSchoolDays: 'Dias não letivos',
+    classDiary: 'Diário de classe',
+    classGroups: 'Grupos de alunos',
+    conversations: 'Conversas',
+    conversationMessages: 'Mensagens das conversas',
+    guardianContacts: 'Contatos com responsáveis',
 };
+
+// Nota da linha da prévia para a coleção de uma função que o backup ainda não tinha
+// (missing 'keep'): a de hoje fica.
+const KEPT_MISSING_NOTE = 'fica como está (o backup é de antes desta função)';
 
 function collectionLabel(collection) {
     return COLLECTION_LABELS[collection] || collection;
@@ -502,7 +520,7 @@ async function writeExternalCopy(job, { dbInfo, origem, now, settings }) {
 // Execução do backup (automático ou "Fazer backup agora"). Devolve { local, externo,
 // externoErro } (externoErro: a mensagem quando só a cópia externa falhou). Rejeita
 // quando a parte local falha (ou com 409 se outro backup está em andamento).
-async function runBackupJob({ origem = 'automatico', now = new Date() } = {}) {
+async function runBackupJob({ origem = 'automatico', now = new Date(), req = null, actor = 'sistema' } = {}) {
     return withBackupLock(origem, async job => {
         const settings = settingsUtil.backupSettings();
         const workDir = await newWorkDir();
@@ -553,12 +571,63 @@ async function runBackupJob({ origem = 'automatico', now = new Date() } = {}) {
                     result.externoErro = failureMessage(failed);
                     result.externoEtapa = failed.backupEtapa;
                 }
+                // Espelho dos arquivos das entregas (C11 / P1-i, D3 do P1): depois da cópia
+                // externa (deu certo ou não: o espaço que faltou ao ZIP completo pode sobrar
+                // para os arquivos novos), com a mesma trava. A falha dele nunca derruba o
+                // backup: vai para o estado próprio ('espelho') e para a fila.
+                result.espelho = await mirrorAssignmentsStep(job, { destino: settings.destino, now, req, actor });
             }
             return result;
         } finally {
             await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
         }
     });
+}
+
+// Etapa do espelho das entregas no runBackupJob: copia, marca as lápides que já valem no
+// destino (mirroredRemovalAt) e, quando algo mudou lá, grava 'assignment_files_mirrored'
+// (categoria backup; ator 'sistema' no automático, quem pediu no "Fazer backup agora").
+// Devolve { ok, copiados, bytes, removidosPorLapide } ou { ok: false, mensagem }.
+async function mirrorAssignmentsStep(job, { destino, now, req = null, actor = 'sistema' }) {
+    const mirror = require('./assignmentMirror.js');
+    const outcome = await mirror.runMirrorStep({ job, destino, memory: db.memory, now, failureMessage: mirrorFailureMessage });
+    if (!outcome.ok) return { ok: false, mensagem: outcome.mensagem, ...(outcome.interrompido ? { interrompido: true } : {}), ...(outcome.destinoFora ? { destinoFora: true } : {}) };
+    const { resumo } = outcome;
+    const marked = mirror.markTombstonesMirrored(db.memory, outcome.lapidesFeitas, now.getTime());
+    const copiados = resumo.copiados + resumo.corrigidos;
+    const changed = copiados > 0 || resumo.removidosPorLapide > 0;
+    if (changed) {
+        recordAudit(db.memory, {
+            req,
+            actor,
+            action: 'assignment_files_mirrored',
+            category: 'backup',
+            details: { copiados, bytes: resumo.bytes, removidosPorLapide: resumo.removidosPorLapide },
+        });
+    }
+    if (changed || marked.length) {
+        await db.save({ only: ['auditLogs'], changed: { assignmentFileTombstones: marked }, detached: true })
+            .catch(e => logError('espelho das entregas: gravação das lápides e da auditoria', e));
+    }
+    return { ok: true, copiados, bytes: resumo.bytes, removidosPorLapide: resumo.removidosPorLapide, arquivos: resumo.arquivos, diferentesDoRegistro: resumo.diferentesDoRegistro || 0 };
+}
+
+// Mensagem da falha do espelho: as recusas previstas (destino fora, sem espaço) com o
+// texto próprio; o resto como as do backup (sem caminho nem texto cru, contrato H9a).
+function mirrorFailureMessage(err) {
+    if (err && err.code === 'EMIRROR_VERIFY') return 'Uma cópia de trabalho gravada no destino externo não conferiu (SHA-256 diferente) e foi descartada; ela é refeita no próximo backup. Confira o pendrive ou HD.';
+    if (err && err.code === 'ENOSPC') return 'O destino externo ficou sem espaço durante a cópia dos trabalhos dos alunos.';
+    const message = failureMessage(err);
+    return message.replace('Falha inesperada ao gravar o backup', 'Falha inesperada ao copiar os trabalhos dos alunos').replace('Sem permissão para gravar o backup', 'Sem permissão para gravar a cópia dos trabalhos').replace('A pasta do backup não está acessível', 'A pasta da cópia dos trabalhos não está acessível');
+}
+
+// "Trazer arquivos do destino externo" (Sistema > Armazenamento, só administrador): com a
+// trava do backup (um backup ou restauração em andamento responde 409).
+// actor: quem pediu (deletedBy do arquivo daqui diferente do registro que vai para a lixeira).
+async function recoverAssignmentFilesFromDestination({ actor = '' } = {}) {
+    const { destino } = settingsUtil.backupSettings();
+    if (!destino) throw Object.assign(new Error('Configure o destino externo no cartão Backup antes de trazer arquivos de lá.'), { status: 409, code: 'no_destination' });
+    return withBackupLock('recuperar-entregas', job => require('./assignmentMirror.js').recoverAssignmentFiles({ destino, memory: db.memory, signal: job.controller.signal, actor }));
 }
 
 // Backup automático, conferido no boot e de hora em hora (server.js). Está devido quando
@@ -604,8 +673,113 @@ async function runAutomaticIfDue({ now = Date.now() } = {}) {
     if (result.externoErro) {
         recordAudit(db.memory, { actor: 'sistema', action: 'backup_auto_failed', category: 'backup', details: { etapa: result.externoEtapa || 'externo', error: result.externoErro } });
     }
+    // Destino desligado: a falha da cópia externa já registrou o motivo; o espelho, que
+    // falhou pela mesma causa, não repete a entrada (fica no estado e no cartão).
+    const sameCause = Boolean(result.externoErro && result.espelho && result.espelho.destinoFora);
+    if (result.espelho && !result.espelho.ok && !result.espelho.interrompido && !sameCause) {
+        recordAudit(db.memory, { actor: 'sistema', action: 'backup_auto_failed', category: 'backup', details: { etapa: 'espelho', error: result.espelho.mensagem } });
+    }
     await db.save({ detached: true }).catch(() => {});
     return { ran: true, reason: 'due', result };
+}
+
+// ---------------------------------------------------------------------------
+// Backup antes de atualizar os dados (fase 3, A0 / P6-S1: OPS-02, CONF-16)
+// ---------------------------------------------------------------------------
+// O boot (database.js init) chama createPreUpdateBackup quando há migração pendente num
+// banco que não é novo, ANTES do createTables e de qualquer gravação: a cópia é do arquivo
+// como a versão anterior deixou (db.snapshotRawTo), num ZIP formato 2 'pre-atualizacao'
+// (variante dados) em data/backups, conferido como a backup-cli confere (manifesto, CRC e
+// SHA-256 do banco, quick_check e contagens) e, com o destino externo da tela Sistema
+// conectado, uma cópia lá também (a falha dela só avisa). Sem espaço ou com falha: rejeita
+// com code 'ICLASS_PREUPDATE_BACKUP' e o boot sai com o código 2 sem gravar nada.
+// ICLASS_ATUALIZAR_SEM_BACKUP=1 (só o launcher oferece, depois de perguntar): migra sem o
+// backup e a auditoria registra backup_preupdate_skipped.
+// Retenção própria ('pre-atualizacao': 3 aqui e 3 no destino externo); a do automático
+// nunca apaga estes.
+const PREUPDATE_FREE_MARGIN_BYTES = 64 * 1024 * 1024;
+const UPDATES_FILE = 'atualizacoes.json';
+
+function preUpdateError(cause) {
+    const reason = cause && cause.preUpdateReason ? cause.preUpdateReason : failureMessage(cause);
+    const err = new Error(`Não foi possível fazer o backup antes de atualizar os dados: ${String(reason).replace(/\.$/, '')}. Nada foi alterado.`);
+    return Object.assign(err, { code: 'ICLASS_PREUPDATE_BACKUP', cause });
+}
+
+function configuredDestination(config) {
+    const settings = config && typeof config === 'object' && config.settings && typeof config.settings === 'object' ? config.settings : {};
+    const backup = settings.backup && typeof settings.backup === 'object' ? settings.backup : {};
+    return typeof backup.destino === 'string' ? backup.destino.trim() : '';
+}
+
+async function createPreUpdateBackup({ pendentes = [], de = null, para = '', config = null, now = new Date() } = {}) {
+    if (process.env.ICLASS_ATUALIZAR_SEM_BACKUP === '1') {
+        console.warn('⚠️ Atualizando os dados SEM o backup de antes (ICLASS_ATUALIZAR_SEM_BACKUP=1, pedido no launcher).');
+        return { skipped: true, motivo: 'pedido no launcher (ICLASS_ATUALIZAR_SEM_BACKUP=1)', pendentes, de, para };
+    }
+    console.log(`💾 Fazendo o backup antes de atualizar os dados (${pendentes.length} etapa${pendentes.length === 1 ? '' : 's'})...`);
+    try {
+        return await withBackupLock('pre-atualizacao', async job => {
+            const workDir = await newWorkDir();
+            try {
+                const dbInfo = await db.snapshotRawTo(path.join(workDir, 'database.db'));
+                await fs.promises.mkdir(BACKUPS_DIR, { recursive: true });
+                const needed = await archive.estimateBackupBytes('dados', dbInfo.bytes) + PREUPDATE_FREE_MARGIN_BYTES;
+                const free = await store.freeBytesAt(BACKUPS_DIR);
+                if (free !== null && free < needed) {
+                    throw Object.assign(new Error('sem espaço no disco'), {
+                        code: 'ENOSPC',
+                        preUpdateReason: `sem espaço no disco (são necessários cerca de ${megabytes(needed)} MB livres em ${BACKUPS_DIR} e há ${Math.floor(free / 1048576)} MB)`,
+                    });
+                }
+                const name = archive.backupFileName('pre-atualizacao', 'dados', now);
+                const saved = await saveZipInJob(job, { dir: BACKUPS_DIR, name, dbInfo, variante: 'dados', origem: 'pre-atualizacao', now });
+                // A mesma conferência da backup-cli (verificar): manifesto, CRC, e o banco
+                // de dentro do ZIP relido (quick_check, SHA-256 e contagens do manifesto).
+                try {
+                    await archive.verifyBackupZip(saved.file, { checkDbCrc: true, deep: true });
+                } catch (err) {
+                    await fs.promises.rm(saved.file, { force: true }).catch(() => {});
+                    await fs.promises.rm(`${saved.file}.sha256`, { force: true }).catch(() => {});
+                    throw Object.assign(err instanceof Error ? err : new Error(String(err)), { backupStage: 'verificacao' });
+                }
+                store.applyRetention(BACKUPS_DIR, { scope: 'local', protect: [saved.name] });
+                let externo = null;
+                const destino = configuredDestination(config);
+                if (destino) {
+                    try {
+                        const stat = await fs.promises.stat(destino);
+                        if (!stat.isDirectory()) throw new Error('não é pasta');
+                        const dir = store.externalDir(destino);
+                        await fs.promises.mkdir(dir, { recursive: true });
+                        const copy = await saveZipInJob(job, { dir, name, dbInfo, variante: 'dados', origem: 'pre-atualizacao', now, checkDbCrc: false });
+                        store.applyRetention(dir, { scope: 'externo', protect: [copy.name] });
+                        externo = { name: copy.name, pasta: dir };
+                    } catch (err) {
+                        console.warn(`⚠️ Backup antes de atualizar: a cópia no destino externo não foi feita (${failureMessage(err)}). O backup deste computador vale.`);
+                    }
+                }
+                console.log(`💾 Backup antes de atualizar criado e conferido: ${saved.name}${externo ? ` (cópia externa: ${externo.name})` : ''}`);
+                return { arquivo: saved.name, file: saved.file, bytes: saved.bytes, sha256: saved.sha256, destinoExterno: !!externo, pendentes, de, para };
+            } finally {
+                await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
+            }
+        });
+    } catch (err) {
+        logError('backup antes de atualizar os dados', err);
+        throw preUpdateError(err);
+    }
+}
+
+// data/backups/atualizacoes.json: cópia de schemaMeta.atualizacoes para o launcher ler
+// sem abrir o banco (voltar de versão, D11 do P6). Gravado em .tmp e renomeado.
+async function writeUpdatesFile(atualizacoes, dir = BACKUPS_DIR) {
+    await fs.promises.mkdir(dir, { recursive: true });
+    const file = path.join(dir, UPDATES_FILE);
+    const temporary = `${file}.tmp`;
+    await fs.promises.writeFile(temporary, JSON.stringify({ atualizacoes: Array.isArray(atualizacoes) ? atualizacoes : [] }, null, 2));
+    await archive.renameWithRetry(temporary, file);
+    return file;
 }
 
 function isoOrNull(ms) {
@@ -772,7 +946,7 @@ function validateRestoredAccounts(snapshot) {
     if (!Array.isArray(admins)) throw backupRefusal('Contas de acesso inválidas no backup.');
     const plain = admins.find(account => !account || !account.email || !db.isHashed(account.password));
     if (plain) throw backupRefusal(`O backup traz a conta ${(plain && plain.email) || 'sem e-mail'} sem senha protegida (texto puro). Restaure sem substituir as contas.`);
-    if (!admins.some(account => account.role !== 'professor')) throw backupRefusal('O backup não tem nenhuma conta de administrador. Restaure sem substituir as contas.');
+    if (!admins.some(account => isFullAdmin(account))) throw backupRefusal('O backup não tem nenhuma conta de administrador. Restaure sem substituir as contas.');
 }
 
 // O que foi restaurado, para o registro de auditoria e para a tela avisar das contas
@@ -831,17 +1005,10 @@ function restoredCollectionValue(entry, restored, { exact = false } = {}) {
 }
 
 // O que acontece com a coleção que FALTA no backup (laço genérico por modo do registro,
-// H4a, CONF-07): 'replace' fica vazia (a restauração substitui tudo, como a tela promete;
-// antes a atual ficava e misturava, por exemplo, as presenças antigas com as novas);
-// 'keep' (config, identidade visual, estrutura antiga) e 'merge' (auditoria, Termos)
-// ficam como estão. Exceções: as contas de acesso ficam (só mudam com replaceAccounts e
-// se o backup as traz) e as aplicações de prova seguem o caminho de versão anterior
-// (refeitas a partir das turmas do backup).
-function missingCollectionOutcome(entry) {
-    if (entry.collection === 'admins' || entry.collection === 'examApplications') return 'keep';
-    if (entry.restore === 'keep' || entry.restore === 'merge') return 'keep';
-    return 'empty';
-}
+// H4a, CONF-07; a opção missing da fase 3 vale primeiro): ver
+// backupSchema.missingCollectionOutcome.
+// A regra fica em utils/backupSchema.js (a backup-cli usa a mesma, sem o database.js).
+const { missingCollectionOutcome } = schema;
 
 // Aplica as coleções da memória do snapshot pelo modo de cada uma, roda os ganchos
 // pós-restauração (db.afterRestore: sessões zeradas, senhas antigas protegidas, regra de
@@ -852,11 +1019,17 @@ async function applySnapshot(snapshot, { replaceAccounts = false, exact = false 
     // A regra de rede e a configuração protegida de agora, lidas antes do laço: os ganchos
     // 'networkSettings' e 'protectedConfig' as põem de volta depois (decisões §7). Na volta
     // exata (exact) a cópia de antes já as traz.
+    // A0: a versão dos dados desta instalação e o id de cada aluno (e-mail -> id), também
+    // lidos antes do laço, para o gancho 'schemaMigrations' (o primeiro).
     const restoreContext = {
         keepNetwork: !exact,
         previousNetwork: db.currentNetworkSettings(db.memory),
         keepProtectedConfig: !exact,
         previousProtectedConfig: db.currentProtectedConfig(db.memory),
+        exact,
+        backupSchema: snapshot.data.schemaMeta,
+        previousSchemaMeta: db.currentSchemaMeta(db.memory),
+        previousStudentIds: db.currentStudentIds(db.memory),
     };
     db.COLLECTION_TABLES.forEach(entry => {
         // Tabela derivada (auth_sessions) não tem valor próprio na memória nem no backup:
@@ -895,6 +1068,7 @@ async function applySnapshot(snapshot, { replaceAccounts = false, exact = false 
     // segredo das alternativas da prova quando o do backup falta.
     await db.runAfterRestore(db.memory, restoreContext);
     await db.save();
+    await db.syncSchemaUserVersion();
     return applications;
 }
 
@@ -1450,7 +1624,8 @@ function currentCount(entry) {
 // pessoais (decisões do coordenador §3): o aluno anonimizado não está no backup com o
 // mesmo pseudônimo (anonymizedRef ou e-mail anonimizado). Backup sem a coleção de alunos
 // não traz ninguém de volta.
-function anonymizedReturning(backupStudents) {
+// currentStudents: os alunos de agora (a backup-cli passa os do banco atual, lidos à parte).
+function anonymizedReturning(backupStudents, currentStudents = db.memory.students) {
     if (!Array.isArray(backupStudents)) return 0;
     const backupRefs = new Set();
     const backupEmails = new Set();
@@ -1459,7 +1634,7 @@ function anonymizedReturning(backupStudents) {
         if (student.anonymizedRef) backupRefs.add(String(student.anonymizedRef));
         if (student.email) backupEmails.add(String(student.email).trim().toLowerCase());
     });
-    return (db.memory.students || []).filter(student => student && student.anonymizedAt
+    return (Array.isArray(currentStudents) ? currentStudents : []).filter(student => student && student.anonymizedAt
         && !(student.anonymizedRef && backupRefs.has(String(student.anonymizedRef)))
         && !backupEmails.has(String(student.email || '').trim().toLowerCase())).length;
 }
@@ -1489,8 +1664,18 @@ function buildPreview(prepared, snapshot) {
             : countValue(entry, data[entry.collection]);
         // Coleção juntada na restauração (auditoria, documentos legais): a de hoje não sai
         // (decisões §12, sobra do H4a: a linha dizia só os números).
-        return { colecao: entry.collection, rotulo: collectionLabel(entry.collection), backup, atual: currentCount(entry), ...(entry.restore === 'merge' ? { nota: 'mantida e somada à do backup' } : {}) };
+        const kept = backup === null && entry.missing === 'keep';
+        const nota = entry.collection === 'schemaMeta'
+            ? 'a desta instalação fica, e os dados do backup são atualizados para esta versão'
+            : (entry.restore === 'merge' ? 'mantida e somada à do backup' : (kept ? KEPT_MISSING_NOTE : null));
+        return { colecao: entry.collection, rotulo: collectionLabel(entry.collection), backup, atual: currentCount(entry), ...(nota ? { nota } : {}) };
     });
+    // Coleções das funções novas que o backup não traz (missing 'keep', A0): ficam como
+    // estão hoje. A backup-cli mostra a mesma lista antes de confirmar.
+    const ficamComoEstao = contagens.filter(item => {
+        const entry = BACKUP_TABLES.find(table => table.collection === item.colecao);
+        return item.backup === null && entry.missing === 'keep' && entry.collection !== 'schemaMeta' && item.atual > 0;
+    }).map(item => ({ colecao: item.colecao, rotulo: item.rotulo, atual: item.atual }));
     const ficaraoVazias = contagens.filter(item => {
         const entry = BACKUP_TABLES.find(table => table.collection === item.colecao);
         return item.backup === null && item.atual > 0 && missingCollectionOutcome(entry) === 'empty';
@@ -1499,6 +1684,9 @@ function buildPreview(prepared, snapshot) {
     const backupAccounts = Array.isArray(data.admins) ? data.admins : [];
     const anonymized = anonymizedReturning(data.students);
     const legacy = hasLegacyApplications(snapshot);
+    // Tarefas e entregas de hoje que o backup não tem (C11 / P1-i): os registros saem; os
+    // arquivos ficam em data/entregas, que a restauração nunca toca (contrato C7 do P1).
+    const entregas = require('./assignmentMirror.js').restorePreviewNotice(data, db.memory);
     return {
         formato: prepared.formato,
         variante: prepared.variante || null,
@@ -1508,6 +1696,7 @@ function buildPreview(prepared, snapshot) {
         contagens,
         arquivos: prepared.arquivos,
         ficaraoVazias,
+        ficamComoEstao,
         legado: legacy ? { aviso: LEGACY_BACKUP_WARNING } : null,
         contas: {
             noBackup: backupAccounts.length,
@@ -1515,7 +1704,8 @@ function buildPreview(prepared, snapshot) {
         },
         provasEmAndamento: activeApplicationsNow(),
         anonimizados: { quantidade: anonymized, aviso: anonymizedNotice(anonymized) },
-        avisos: [...prepared.warnings, ...(anonymized ? [anonymizedNotice(anonymized)] : [])],
+        entregas,
+        avisos: [...prepared.warnings, ...(anonymized ? [anonymizedNotice(anonymized)] : []), ...(entregas ? [entregas.aviso] : [])],
         integridade: prepared.formato === 'zip-2'
             ? { verificada: true, texto: 'Soma de verificação (SHA-256), integridade do banco e contagens conferidas.' }
             : { verificada: false, texto: 'sem soma de verificação (formato antigo)' },
@@ -1964,15 +2154,19 @@ async function fileLooksLikeBackup(filePath) {
 
 
 module.exports = {
+    createPreUpdateBackup,
+    writeUpdatesFile,
+    UPDATES_FILE,
     COLLECTIONS, LEGACY_BACKUP_WARNING, SAFETY_BACKUP_FAILED_MESSAGE, BACKUP_BUSY_MESSAGE, UPLOADS_INBOX_DIR,
     RESTORE_DIR, WORK_DIR, RESTORE_TOKEN_TTL_MS, hasLegacyApplications,
     buildDataSnapshot, buildFullDataSnapshot, validateDataSnapshot, restoreDataSnapshot,
     runAutomaticBackup, lastAutomaticBackupAt, createBackup, createSafetyBackup, pruneBackups, backupInProgress,
-    runBackupJob, runAutomaticIfDue, backupStatus, backupAlerts, listStoredBackups, resolveStoredBackup,
+    runBackupJob, runAutomaticIfDue, backupStatus, backupAlerts, listStoredBackups, resolveStoredBackup, recoverAssignmentFilesFromDestination,
     noteDestinationConfigured, settleForShutdown, removeActivePartialsSync, failureMessage, recoverInterruptedRestore, UNDO_DIR, UNDO_MARKER,
     clearUndoMarker, undoPending, RESTORE_UNDO_PENDING_MESSAGE, cleanStaleLeftovers, BOOT_LEFTOVER_RECHECK_MS, RESTORE_ABORTED_MESSAGE, EXTERNAL_ABORTED_MESSAGE,
     AUTO_DUE_MS, AUTO_DEFER_MAX_MS, ALERT_LATE_MS, ALERT_GRACE_UPTIME_MS,
     buildFullZipBuffer, streamFullZip, restoreFromFile, prepareRestore, applyPreparedRestore, discardPrepared,
     createRestoreToken, takeRestoreToken, sweepRestoreTokens, cleanWorkDirs, getZipLib,
-    fileLooksLikeBackup, mergeRowsByKey,
+    fileLooksLikeBackup, mergeRowsByKey, COLLECTION_LABELS, collectionLabel, missingCollectionOutcome,
+    anonymizedReturning, anonymizedNotice,
 };

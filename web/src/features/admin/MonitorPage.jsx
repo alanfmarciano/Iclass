@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, Ban, CheckCircle2, Clock, Eye, GitBranch, History, Keyboard, Library, ListFilter, MonitorPlay, Pause, Pencil, Play, Send, Square, Trash2, Unlock, Users } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Ban, CheckCircle2, Clock, Eye, GitBranch, History, Inbox, Keyboard, Library, ListFilter, MonitorPlay, Pause, Pencil, Play, PlusCircle, RotateCcw, Send, Square, Trash2, Unlock, Users } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -9,6 +9,7 @@ import { Input } from '../../components/ui/Input'
 import { Textarea } from '../../components/ui/Textarea'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Modal } from '../../components/ui/Modal'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { RoomAddressButton } from './RoomAddress'
 import { useApi } from '../../hooks/useApi'
@@ -19,15 +20,22 @@ import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { classTimeExtraFeedback, resolveMonitorTimer, rowStartedAttempt, rowTimerLabel } from './monitorTimer'
 import { attemptCountLabel, deliveryLabel, deliveryTone } from './attemptDelivery'
+import { MonitorRowMenu } from './MonitorRowMenu'
 import { liveCorrectionDraft } from './examTools'
 import { FinishApplicationModal } from './FinishApplicationModal'
 import { ApplicationTokenPanel } from './ApplicationTokenPanel'
 import { controlResultMessage } from './applicationControl'
 import { serverOutageNotices, withLiveOutagePauses } from './serverOutage'
+import { ApplicationScheduleBanner } from './ApplicationSchedule'
 import { StudentAnswersModal } from './StudentAnswersModal'
-import { LOG_INFO, buildAlerts, focusLogLabel, isSuspiciousItem, logLabel, suspiciousCount } from './monitorLogs'
+import { LOG_INFO, buildAlerts, countsAsFocusExit, focusLogLabel, isDeviceChangeItem, isSuspiciousItem, lockReasonLabel, logInfoFor, logLabel, sameIpLabel, sessionChangeText, sessionRowBadges, suspiciousCount } from './monitorLogs'
 import { csvCell } from '../../lib/csv'
 import { keystrokeColumnLabel, keystrokeLiveEmptyText, keystrokeLiveTitle, keystrokeWatchTitle, normalizeKeystrokeMode } from '../../lib/keystrokeModes'
+import { compareText, matchesSearch } from '../../lib/textSearch'
+import { answerSummary, questionTypeLabel } from './questionEditorModel'
+import { useAuth } from '../../context/AuthProvider'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission, canReadStudentGrades } from '../../lib/adminPermissions'
+import { displayEmail } from '../../lib/studentProfile'
 
 const ACTIVE_EXAM_STATUSES = new Set(['running', 'waiting', 'paused'])
 const ACTIVE_EXAM_STATUS_PRIORITY = { running: 0, waiting: 1, paused: 2 }
@@ -71,7 +79,7 @@ function applicationTime(application) {
   return Number.isFinite(parsed) ? parsed : 0
 }
 function keystrokeText(ev) {
-  if (ev.kind === 'clipboard') return ev.key === 'cut' ? '✂ recortar' : '⧉ copiar'
+  if (ev.kind === 'clipboard') return ev.key === 'cut' ? '✂ recortar' : ev.key === 'paste' ? '📋 colar' : '⧉ copiar'
   if (ev.kind === 'contextmenu') return '☰ menu (botão direito)'
   if (ev.mods) return `${ev.mods}+${(ev.key || '').toUpperCase()}`
   if (ev.key === ' ') return '␣ espaço'
@@ -116,8 +124,10 @@ const SHORTCUT_INFO = {
 const ALERT_LOG_TYPES = new Set(Object.keys(LOG_INFO))
 
 // Classifica um keystroke → { reason, label, icon, sev }. Char/key não são comandos.
-function classifyKeystroke(ev) {
+export function classifyKeystroke(ev) {
   if (ev.kind === 'clipboard') {
+    // Colar pelo menu da resposta escrita (fase 3, ajuste do A5): não é bloqueado.
+    if (ev.key === 'paste') return { reason: 'colar', ...SHORTCUT_INFO.colar }
     const cut = ev.key === 'cut'
     return { reason: 'clipboard', label: cut ? 'Recorte bloqueado' : 'Cópia bloqueada', icon: cut ? '✂' : '⧉', sev: 'high' }
   }
@@ -141,9 +151,13 @@ function buildItems(events, logs) {
     return { cat: 'cmd', kind: ev.kind, key: ev.key, mods: ev.mods, t, sig: info.reason, ...info, ev }
   })
   const lg = (logs || []).filter((l) => ALERT_LOG_TYPES.has(l.eventType)).map((l) => {
-    const info = LOG_INFO[l.eventType]
+    const info = logInfoFor(l)
     const label = logLabel(l)
-    return { cat: 'cmd', kind: 'focus', t: Number(l.timestamp) || 0, sig: ['exam_left', 'page_return'].includes(l.eventType) ? `${l.eventType}:${label}` : l.eventType, ...info, label, log: l }
+    // Outro login e troca de IP (P3-S13): cada registro fica separado, com o IP e o
+    // navegador de antes e de agora embaixo do rótulo.
+    const detail = sessionChangeText(l)
+    const sig = ['exam_left', 'page_return'].includes(l.eventType) ? `${l.eventType}:${label}` : (detail ? `${l.eventType}:${l.id || l.timestamp}` : l.eventType)
+    return { cat: 'cmd', kind: 'focus', t: Number(l.timestamp) || 0, sig, ...info, label, detail, log: l }
   })
   return [...ks, ...lg].sort((a, b) => a.t - b.t)
 }
@@ -172,7 +186,7 @@ function groupStream(items) {
 }
 
 function buildCounters(items) {
-  const c = { copy: 0, paste: 0, focus: 0, ia: 0, devtools: 0, menu: 0 }
+  const c = { copy: 0, paste: 0, focus: 0, ia: 0, devtools: 0, menu: 0, device: 0 }
   for (const it of items) {
     if (it.cat !== 'cmd') continue
     if (it.reason === 'copiar_recortar' || it.reason === 'clipboard') c.copy++
@@ -180,7 +194,9 @@ function buildCounters(items) {
     else if (it.reason === 'assistente_ia') c.ia++
     else if (it.reason === 'devtools') c.devtools++
     else if (it.reason === 'contextmenu') c.menu++
-    if (it.kind === 'focus' && it.pauses !== false) c.focus++
+    // O outro aparelho conta à parte: não é saída de foco (P3-S13).
+    if (isDeviceChangeItem(it)) c.device++
+    else if (countsAsFocusExit(it)) c.focus++
   }
   return c
 }
@@ -251,6 +267,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
     { n: counters.paste, l: 'Colagens sinalizadas', ic: '📋', tone: 'warning' },
     { n: counters.menu, l: 'Menu do botão direito', ic: '☰', tone: 'warning' },
     { n: focusExits, l: 'Saídas de foco', ic: '⇄', tone: 'warning' },
+    { n: counters.device, l: 'Entradas em outro aparelho', ic: '⇆', tone: 'danger' },
   ].filter((c) => c.n > 0)
 
   return (
@@ -324,6 +341,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
                             {a.kind === 'focus' && a.pauses === false && a.badge && <span className="text-[10px] font-semibold uppercase rounded-full px-2 py-0.5 bg-surface-2 text-subtle border border-border">{a.badge}</span>}
                           </div>
                           {(a.mods || a.key) && a.kind !== 'focus' && <div className="text-[11px] text-subtle mt-0.5 font-mono">{[a.mods, a.key].filter(Boolean).join('+')}</div>}
+                          {a.detail && <div className="text-[11px] text-muted mt-0.5 break-words" data-testid="session-change-detail">{a.detail}</div>}
                         </div>
                         <div className="font-mono text-[11px] text-subtle whitespace-nowrap">{hhmmss(a.lastT || a.t)}</div>
                       </div>
@@ -381,6 +399,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
                         {seg.count > 1 && <span className="font-mono text-[10px] font-bold rounded-full px-1.5 bg-surface-2 text-danger border border-danger/30">×{seg.count}</span>}
                         {(seg.mods || seg.key) && seg.kind !== 'focus' && <span className="font-mono text-[10px] text-subtle bg-surface border border-border rounded px-1.5">{[seg.mods, seg.key].filter(Boolean).join('+')}</span>}
                       </div>
+                      {seg.detail && <div className="text-[11px] text-muted mt-0.5 break-words">{seg.detail}</div>}
                     </div>
                     <div className="font-mono text-[11px] text-subtle whitespace-nowrap">{hhmmss(seg.t)}</div>
                   </div>
@@ -401,6 +420,21 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
 }
 
 export default function MonitorPage() {
+  const auth = useAuth()?.auth || {}
+  // "Ver respostas" mostra o gabarito e o acerto de cada questão (é nota): some para quem
+  // acompanha a prova sem ler nota (Professor auxiliar; o servidor responde 403).
+  const canSeeAnswers = canReadStudentGrades(auth)
+  // Liberar nota, Ver resultados, Analytics e corrigir, anular ou trocar questão mexem em
+  // nota (page.results; trocar também lê o banco de questões, page.exams). O Professor
+  // auxiliar acompanha a prova sem esses botões (o servidor responderia 403).
+  const canResults = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_RESULTS)
+  // A agenda da aplicação (POST .../schedule) é de page.exams e não vale para conta só de
+  // leitura: sem isso, o aviso do Monitor aparece sem os botões (P3-S12).
+  const canSchedule = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_EXAMS) && auth.readOnly !== true
+  const canReplaceQuestion = canResults && canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_EXAMS)
+  // A marca do gabarito em "Ver questão" (contestações) só para quem corrige a questão ou
+  // prepara a prova; o servidor manda a questão sem a correta para o Professor auxiliar.
+  const canSeeAnswerKey = canResults || canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_EXAMS)
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const { courseId: activeCourseId, courseName, className: activeClassName } = useAdminWorkspace()
@@ -421,6 +455,10 @@ export default function MonitorPage() {
   const [finishSummary, setFinishSummary] = useState(null)
   const [finishBusy, setFinishBusy] = useState(null)
   const [releaseBusy, setReleaseBusy] = useState(false)
+  // Diálogo aberto no lugar das caixas do navegador (C12 do P3, fundação C0a): o prompt e
+  // o confirm congelavam a página, e o polling do Monitor parava junto. { kind:
+  // 'message'|'time'|'version'|'release', email, name, value }.
+  const [actionDialog, setActionDialog] = useState(null)
   const [reportGroups, setReportGroups] = useState([])
   const [reportTotal, setReportTotal] = useState(0)
   const [previewIssue, setPreviewIssue] = useState(null)
@@ -458,6 +496,8 @@ export default function MonitorPage() {
   // outro navegador trocou o token, o painel deixa de mostrar o guardado nesta aba.
   const liveApplication = useMemo(() => (activeApplicationsRequest.data?.applications || []).find((item) => item.id === applicationId) || null, [activeApplicationsRequest.data, applicationId])
   const tokenIssuedAt = (liveApplication || selectedApplication)?.accessTokenIssuedAt || ''
+  // Versões que a aplicação tem (A, B...): o diálogo da versão só oferece essas (D20).
+  const monitorVersionLabels = (liveApplication || selectedApplication)?.versionLabels || EMPTY_LIST
   // Registro do teclado da aplicação (H8b): a coluna diz o que mostra ('nada': desligado).
   const keystrokeMode = normalizeKeystrokeMode((liveApplication || selectedApplication)?.keystrokeMode)
   // Aplicação de antes desta versão: o que ela já guardou é a digitação completa.
@@ -466,6 +506,18 @@ export default function MonitorPage() {
   // pausas da queda vêm da lista consultada a cada 5 s, porque a compensação acontece
   // no servidor.
   const outageNotice = useMemo(() => serverOutageNotices(liveApplication || selectedApplication), [liveApplication, selectedApplication])
+  // Agendamento (P3-S12): o servidor abre e fecha a aplicação agendada sozinho. A lista
+  // consultada a cada 5 s traz o status novo; a aplicação da tela passa a ele (e a turma é
+  // relida) para o Monitor mostrar "em andamento" ou "encerrada" sem recarregar a página.
+  useEffect(() => {
+    if (!liveApplication || !selectedApplication || liveApplication.id !== selectedApplication.id) return
+    if (liveApplication.status === selectedApplication.status && liveApplication.updatedAt === selectedApplication.updatedAt) return
+    setApplications((items) => items.map((item) => (item.id === liveApplication.id ? { ...item, ...liveApplication, agendaView: liveApplication.agendaView } : item)))
+    if (liveApplication.status !== selectedApplication.status) refetchClasses(true)
+  }, [liveApplication, selectedApplication, refetchClasses])
+  const scheduleApplication = liveApplication || selectedApplication
+  // Sorteio por aluno (P3-S11): vem na lista das aplicações (sorteioView).
+  const drawView = liveApplication?.sorteioView || selectedApplication?.sorteioView || null
   const selectedConfig = useMemo(() => {
     const current = selectedClass?.onlineExamConfigs?.[examKey] || {}
     if (!selectedApplication) return current
@@ -501,11 +553,10 @@ export default function MonitorPage() {
     .filter((item) => !['cancelled'].includes(item.status))
     .map((application) => ({ key: application.examKey, application, config: { status: application.status } })), [applications])
   const applicationCatalogGroups = useMemo(() => {
-    const query = applicationSearch.trim().toLocaleLowerCase('pt-BR')
     const groups = new Map()
     applicationCatalog
       .filter((application) => application.status !== 'cancelled')
-      .filter((application) => !query || `${application.studentClass || ''} ${application.examKey || ''} ${examStatusLabel(application.status)}`.toLocaleLowerCase('pt-BR').includes(query))
+      .filter((application) => matchesSearch([application.studentClass, application.examKey, examStatusLabel(application.status)], applicationSearch))
       .forEach((application) => {
         const key = `${application.courseId || ''}::${application.studentClass || 'Sem turma'}`
         if (!groups.has(key)) groups.set(key, { key, className: application.studentClass || 'Sem turma', applications: [] })
@@ -513,7 +564,7 @@ export default function MonitorPage() {
       })
     return [...groups.values()]
       .map((group) => ({ ...group, applications: group.applications.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)) }))
-      .sort((a, b) => a.className.localeCompare(b.className, 'pt-BR'))
+      .sort((a, b) => compareText(a.className, b.className))
   }, [applicationCatalog, applicationSearch])
 
   useEffect(() => {
@@ -691,7 +742,7 @@ export default function MonitorPage() {
   })
 
   function openKeystrokeWatch(row) {
-    setKeystrokeWatch({ email: row.email, name: row.name || row.email })
+    setKeystrokeWatch({ email: row.email, name: row.name || displayEmail(row.email) })
     setKeystrokeEvents([])
     setKeystrokeLogs(null)
     setKeystrokeLoading(true)
@@ -841,9 +892,9 @@ export default function MonitorPage() {
     return control('start')
   }
 
-  async function addTime(targetEmail = null, adjustmentMinutes = 5) {
+  async function addTime(targetEmail = null, adjustmentMinutes = 5, reason = '') {
     try {
-      const r = await api.post('/api/admin/adjust-student-time', { studentClass: className, courseId, examKey, applicationId, targetEmail, adjustmentMinutes })
+      const r = await api.post('/api/admin/adjust-student-time', { studentClass: className, courseId, examKey, applicationId, targetEmail, adjustmentMinutes, ...(reason ? { reason } : {}) })
       if (r?.appliesToNextAttempt) toast.info('Ajuste registrado: vale quando o aluno iniciar a tentativa.')
       else if (targetEmail) toast.success('Tempo do aluno ajustado')
       else {
@@ -855,15 +906,30 @@ export default function MonitorPage() {
     } catch (e) { toast.error(e.message) }
   }
 
-  async function broadcast(targetEmail = null) {
-    const messageText = prompt(targetEmail ? 'Mensagem para o aluno:' : 'Mensagem para a turma:')
+  function broadcast(targetEmail = null) {
+    setActionDialog({ kind: 'message', email: targetEmail, name: targetEmail ? studentLabel(targetEmail) : '', value: '' })
+  }
+
+  // Erro do envio aparece no próprio diálogo (ConfirmDialog), que continua aberto com o texto.
+  async function sendBroadcast(targetEmail, messageText) {
     if (!messageText) return
-    try {
-      await api.post('/api/admin/send-broadcast-message', { studentClass: className, courseId, examKey, applicationId, targetEmail, messageText })
-      toast.success('Aviso enviado')
-      loadMessageHistory()
-    }
-    catch (e) { toast.error(e.message) }
+    await api.post('/api/admin/send-broadcast-message', { studentClass: className, courseId, examKey, applicationId, targetEmail, messageText })
+    toast.success('Aviso enviado')
+    setActionDialog(null)
+    loadMessageHistory()
+  }
+
+  function studentLabel(email) {
+    const row = rows.find((item) => item.email === email)
+    return row?.name || displayEmail(email)
+  }
+
+  // Destino da mensagem individual no histórico: nome e e-mail, com 'sem e-mail' no lugar
+  // do endereço interno do aluno sem e-mail (C1 / P4-S3).
+  function messageTargetLabel(message) {
+    const name = message.targetName || rows.find((item) => item.email === message.targetEmail)?.name || ''
+    const shown = displayEmail(message.targetEmail)
+    return name ? `${name} (${shown})` : shown
   }
 
   async function loadMessageHistory() {
@@ -948,17 +1014,100 @@ export default function MonitorPage() {
     catch (e) { toast.error(e.message) }
   }
 
-  async function adjustOne(email) {
-    const minutes = Number(prompt('Minutos para adicionar ou remover:', '5'))
-    if (!Number.isFinite(minutes)) return
-    addTime(email, minutes)
+  // Cancelar não envia nada (com o prompt, Cancelar virava um ajuste de 0 minutos).
+  function adjustOne(email) {
+    setActionDialog({ kind: 'time', email, name: studentLabel(email), value: '5' })
   }
 
-  async function assignVersion(email) {
-    const version = prompt('Versão do aluno:', 'A')
+  async function confirmAdjustOne(reason) {
+    const minutes = parseAdjustMinutes(actionDialog?.value)
+    if (minutes === null) return
+    const email = actionDialog.email
+    setActionDialog(null)
+    await addTime(email, minutes, reason || '')
+  }
+
+  function assignVersion(email, currentVersion) {
+    setActionDialog({ kind: 'version', email, name: studentLabel(email), value: currentVersion || 'A', versions: monitorVersionLabels })
+  }
+
+  // Ações por aluno (P3-S8: AVA-14; D18 do P3): recolher a prova em andamento, reabrir a
+  // entrega e dar uma tentativa extra, todas pelo ConfirmDialog e pela rota attempt-action.
+  // O erro do servidor fica no diálogo (ele continua aberto); a tentativa vencida que o
+  // servidor entregou pelo fim do tempo fecha o diálogo com o aviso.
+  function openStudentAction(kind, row) {
+    const initial = kind === 'extra' ? '1' : kind === 'invalidate' ? 'zero' : ''
+    setActionDialog({ kind, email: row.email, name: row.name || displayEmail(row.email), value: initial, row })
+  }
+
+  async function confirmStudentAction(motivo) {
+    const dialog = actionDialog
+    if (!dialog) return
+    const action = { collect: 'recolher', reopen: 'reabrir', extra: 'tentativa_extra', invalidate: 'anular', undoInvalidate: 'desfazer_anulacao' }[dialog.kind]
+    const body = { action, studentEmail: dialog.email, ...(motivo ? { motivo } : {}) }
+    if (dialog.kind === 'invalidate') body.decisao = dialog.value === 'desconsiderar' ? 'desconsiderar' : 'zero'
+    if (dialog.kind === 'extra') {
+      const extra = parseExtraAttempts(dialog.value)
+      if (extra === null) return
+      body.extraAttempts = extra
+    }
+    let response
+    try {
+      response = await api.post(`/api/admin/exam-applications/${encodeURIComponent(applicationId)}/attempt-action`, body)
+    } catch (error) {
+      if (error?.data?.attemptFinalized) {
+        toast.info(error.message)
+        setActionDialog(null)
+        refreshMonitor()
+        return
+      }
+      throw error
+    }
+    const who = dialog.name || displayEmail(dialog.email)
+    if (dialog.kind === 'collect') {
+      const answered = Number(response?.submission?.answeredCount || 0)
+      toast.success(`Prova de ${who} recolhida com ${answered} ${answered === 1 ? 'resposta salva' : 'respostas salvas'}.`)
+    } else if (dialog.kind === 'reopen') {
+      const minutes = response?.state?.remainingMinutes
+      toast.success(minutes == null ? `Prova de ${who} reaberta.` : `Prova de ${who} reaberta com ${minutes} min para terminar.`)
+    } else if (dialog.kind === 'invalidate') {
+      const zero = response?.submission?.integrity === 'zero'
+      const collected = response?.submission?.recolhida ? 'A prova foi recolhida e a tentativa ' : 'A tentativa '
+      toast.success(`${collected}de ${who} foi anulada: ${zero ? 'vale nota zero' : 'não conta na nota'}.`)
+    } else if (dialog.kind === 'undoInvalidate') {
+      toast.success(`Anulação desfeita: a tentativa de ${who} volta a contar como antes.`)
+    } else {
+      const total = response?.maxAttempts
+      toast.success(total ? `${who} pode fazer ${total} tentativas nesta aplicação.` : `Tentativa extra registrada para ${who}.`)
+    }
+    setActionDialog(null)
+    refreshMonitor()
+  }
+
+  // Anular por cola e desfazer (P3-S4a) mexem na nota: só com Resultados (page.results), e
+  // também depois de encerrar a aplicação (o caso típico é descobrir depois).
+  function studentActions(row) {
+    if (selectedConfig.status === 'cancelled') return []
+    const invalidation = canResults ? [
+      row.canInvalidate && { id: 'invalidate', label: 'Anular tentativa', icon: Ban, onSelect: () => openStudentAction('invalidate', row) },
+      row.canUndoInvalidation && { id: 'undoInvalidate', label: 'Desfazer anulação', icon: RotateCcw, onSelect: () => openStudentAction('undoInvalidate', row) },
+    ] : []
+    if (applicationFinished) return invalidation.filter(Boolean)
+    return [
+      row.attemptInProgress && { id: 'collect', label: 'Recolher prova', icon: Inbox, onSelect: () => openStudentAction('collect', row) },
+      row.canReopen && { id: 'reopen', label: 'Reabrir prova', icon: RotateCcw, onSelect: () => openStudentAction('reopen', row) },
+      Number(row.maxAttempts) > 0 && row.activeStudent !== false && { id: 'extra', label: 'Dar tentativa extra', icon: PlusCircle, onSelect: () => openStudentAction('extra', row) },
+      ...invalidation,
+    ].filter(Boolean)
+  }
+
+  async function confirmAssignVersion() {
+    const version = normalizeVersionInput(actionDialog?.value)
     if (!version) return
-    try { await api.post('/api/admin/assign-student-version', { studentEmail: email, examKey, applicationId, version: version.toUpperCase() }); toast.success('Versão atribuída'); refreshMonitor() }
-    catch (e) { toast.error(e.message) }
+    await api.post('/api/admin/assign-student-version', { studentEmail: actionDialog.email, examKey, applicationId, version })
+    toast.success('Versão atribuída')
+    setActionDialog(null)
+    refreshMonitor()
   }
 
   async function loadAnalytics() {
@@ -975,10 +1124,14 @@ export default function MonitorPage() {
     navigate(qs ? `/resultados?${qs}` : '/resultados')
   }
 
+  // Liberar notas (D20 do P3): o diálogo diz quantas notas vão para os alunos e quantas
+  // ficam de fora por estarem aguardando a correção do professor; liberar manda só as
+  // contadas. Quem espera a correção vem do servidor (awaitingCorrection, pela mesma regra
+  // do calculador de notas: C1 do P3), nunca de correcao lido aqui: a entrega sem correcao
+  // com questão para revisar espera; a anulada por cola não espera (vale a decisão).
   async function releaseGrades() {
     if (!applicationId) return
-    if (!window.confirm('Liberar as notas desta aplicação para os alunos? Eles passarão a ver a nota no portal.')) return
-    setReleaseBusy(true)
+    setActionDialog({ kind: 'release', loading: true, ids: [], pendingCorrection: 0 })
     try {
       const params = new URLSearchParams()
       if (courseId) params.set('courseId', courseId)
@@ -986,15 +1139,34 @@ export default function MonitorPage() {
       // Só as entregas desta aplicação (antes vinham todas as da turma, com as questões).
       params.set('applicationId', applicationId)
       const list = await api.get(`/api/admin/submissions?${params.toString()}`)
-      const subs = Array.isArray(list) ? list : (list?.submissions || [])
-      const ids = subs
+      const subs = (Array.isArray(list) ? list : (list?.submissions || []))
         .filter((s) => String(s.applicationId || '') === String(applicationId) && s.gradePublished !== true)
-        .map((s) => s.id)
-      if (ids.length === 0) { toast.success('Nenhuma nota pendente para liberar.'); return }
+      const pending = subs.filter((s) => s.awaitingCorrection === true)
+      const ids = subs.filter((s) => !pending.includes(s)).map((s) => s.id)
+      setActionDialog((current) => current && current.kind === 'release' ? { ...current, loading: false, ids, pendingCorrection: pending.length } : current)
+    } catch (e) {
+      setActionDialog((current) => current && current.kind === 'release' ? { ...current, loading: false, loadError: e.message || 'Não foi possível contar as notas.' } : current)
+    }
+  }
+
+  async function confirmReleaseGrades() {
+    const ids = actionDialog?.ids || []
+    if (!applicationId || ids.length === 0) return
+    setReleaseBusy(true)
+    try {
       const res = await api.post('/api/admin/submissions/publish', { ids, published: true })
-      toast.success(`${res.updated ?? ids.length} nota(s) liberada(s) para os alunos.`)
-    } catch (e) { toast.error(e.message) }
-    finally { setReleaseBusy(false) }
+      let message = `${res.updated ?? ids.length} ${(res.updated ?? ids.length) === 1 ? 'nota liberada' : 'notas liberadas'} para os alunos.`
+      // O servidor confere de novo: a entrega que passou a aguardar correção depois da
+      // contagem (ou com nota inválida) fica de fora, e o professor fica sabendo.
+      const skippedPending = Number(res.skippedPendingCorrection || 0)
+      const skippedInvalid = Number(res.skippedInvalid || 0)
+      if (skippedPending) message += skippedPending === 1 ? ' 1 entrega aguarda correção e ficou de fora.' : ` ${skippedPending} entregas aguardam correção e ficaram de fora.`
+      if (skippedInvalid) message += skippedInvalid === 1 ? ' 1 entrega sem nota válida ficou de fora.' : ` ${skippedInvalid} entregas sem nota válida ficaram de fora.`
+      toast.success(message)
+      setActionDialog(null)
+    } finally {
+      setReleaseBusy(false)
+    }
   }
 
   const totalStudents = rows.length
@@ -1007,7 +1179,7 @@ export default function MonitorPage() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      <PageHeader title="Monitor Online" subtitle={`Acompanhe a prova em tempo real · ${courseName || activeCourseId} · ${activeClassName}.`}><RoomAddressButton /></PageHeader>
+      <PageHeader title="Monitor Online" helpTopic="monitor" subtitle={`Acompanhe a prova em tempo real · ${courseName || activeCourseId} · ${activeClassName}.`}><RoomAddressButton /></PageHeader>
       {activeApplications.length > 0 && (
         <section className="border-y border-success/45 bg-success-soft/20" aria-labelledby="active-monitor-applications-title">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -1144,10 +1316,32 @@ export default function MonitorPage() {
                     <span><strong>Aplicação encerrada.</strong> Os cronômetros foram congelados e o portal do aluno foi bloqueado. {finished} {finished === 1 ? 'entregou' : 'entregaram'} · {absent} {absent === 1 ? 'não entregou' : 'não entregaram'}.</span>
                   </div>
                 )}
-                {applicationPrepared && (
+                {applicationPrepared && scheduleApplication?.agendaView?.estado !== 'agendada' && (
                   <div className="mt-3 flex items-start gap-2 rounded-lg border border-warning/45 bg-warning-soft px-3 py-2.5 text-sm text-warning" role="status">
                     <AlertTriangle size={17} className="mt-0.5 shrink-0" />
                     <span><strong>Não visível aos alunos.</strong> “Preparar” monta a aplicação; o aviso só será enviado depois de clicar em “Iniciar prova e avisar alunos” ou “Sala de espera”.</span>
+                  </div>
+                )}
+                {drawView?.modo === 'por_aluno' && (
+                  <p className="mt-2 text-sm text-text" data-testid="monitor-draw">
+                    <strong>Sorteio por aluno:</strong> {drawSentence(drawView)} O progresso de cada um conta as questões que ele tirou.
+                  </p>
+                )}
+                {scheduleApplication?.agendaView && (
+                  <div className="mt-3">
+                    <ApplicationScheduleBanner
+                      application={scheduleApplication}
+                      toast={toast}
+                      canEdit={canSchedule}
+                      onChanged={(application) => {
+                        if (application) {
+                          setApplications((items) => items.map((item) => (item.id === application.id
+                            ? { ...item, status: application.status, updatedAt: application.updatedAt, agenda: application.agenda, agendaView: application.agendaView }
+                            : item)))
+                        }
+                        activeApplicationsRequest.refetch(true)
+                      }}
+                    />
                   </div>
                 )}
                 {outageNotice && (
@@ -1208,10 +1402,10 @@ export default function MonitorPage() {
           <div className="flex flex-wrap gap-2">
             {applicationFinished ? (
               <>
-                <Button icon={CheckCircle2} loading={releaseBusy} onClick={releaseGrades}>Liberar nota para o aluno</Button>
-                <Button variant="secondary" icon={ArrowRight} onClick={goToResults}>Ver resultados</Button>
+                {canResults && <Button icon={CheckCircle2} loading={releaseBusy} onClick={releaseGrades}>Liberar nota para o aluno</Button>}
+                {canResults && <Button variant="secondary" icon={ArrowRight} onClick={goToResults}>Ver resultados</Button>}
                 <Button variant="secondary" icon={History} onClick={openMessageHistory}>Histórico msgs</Button>
-                <Button variant="secondary" onClick={loadAnalytics}>Analytics</Button>
+                {canResults && <Button variant="secondary" onClick={loadAnalytics}>Analytics</Button>}
               </>
             ) : (
               <>
@@ -1221,7 +1415,7 @@ export default function MonitorPage() {
                 <Button variant="secondary" icon={Clock} onClick={() => addTime()}>+5 min</Button>
                 <Button variant="secondary" icon={Send} onClick={() => broadcast()}>Aviso turma</Button>
                 <Button variant="secondary" icon={History} onClick={openMessageHistory}>Histórico msgs</Button>
-                <Button variant="secondary" onClick={loadAnalytics}>Analytics</Button>
+                {canResults && <Button variant="secondary" onClick={loadAnalytics}>Analytics</Button>}
                 <Button variant="destructive" icon={Square} onClick={openFinishDecision}>Finalizar</Button>
               </>
             )}
@@ -1251,14 +1445,14 @@ export default function MonitorPage() {
                           </div>
                           <p className="mt-1 text-xs text-muted">{reasonSummary}</p>
                           <p className="mt-2 line-clamp-2 text-sm text-text">{group.question?.questionText || group.question?.text || 'Enunciado indisponível'}</p>
-                          <p className="mt-1 text-xs text-subtle">{group.reports.map((report) => report.studentName || report.studentEmail).join(', ')}</p>
+                          <p className="mt-1 text-xs text-subtle">{group.reports.map((report) => report.studentName || displayEmail(report.studentEmail)).join(', ')}</p>
                         </div>
                         <div className="flex flex-wrap gap-2">
                           <Button size="sm" variant="ghost" icon={Eye} onClick={() => setPreviewIssue(group)}>Ver questão</Button>
-                          <Button size="sm" variant="secondary" icon={Pencil} onClick={() => openCorrection(group)}>Corrigir</Button>
+                          {canResults && <Button size="sm" variant="secondary" icon={Pencil} onClick={() => openCorrection(group)}>Corrigir</Button>}
                           <Button size="sm" variant="secondary" loading={issueBusy === `dismiss-${group.questionNumber}`} onClick={() => dismissReports(group)}>Descartar</Button>
-                          <Button size="sm" variant="secondary" icon={Ban} onClick={() => setAnnulIssue({ group, mode: 'remover_do_total', reason: '' })}>Anular...</Button>
-                          <Button size="sm" icon={Library} onClick={() => openReplacement(group)}>Anular e substituir...</Button>
+                          {canResults && <Button size="sm" variant="secondary" icon={Ban} onClick={() => setAnnulIssue({ group, mode: 'remover_do_total', reason: '' })}>Anular...</Button>}
+                          {canReplaceQuestion && <Button size="sm" icon={Library} onClick={() => openReplacement(group)}>Anular e substituir...</Button>}
                         </div>
                       </div>
                     </div>
@@ -1275,6 +1469,9 @@ export default function MonitorPage() {
             <Card className="p-4"><div className="flex items-center justify-between gap-2"><span className="text-xs text-muted">Alertas</span><AlertTriangle className="h-4 w-4 text-warning" /></div><div className="text-2xl font-bold text-warning tabular-nums">{alerts}</div><p className="text-xs text-subtle">{absent} ausentes</p></Card>
           </div>
           {err && <p className="text-sm text-danger">Erro ao atualizar: {err.message}</p>}
+          {rows.some((r) => r.networkSharedIp) && (
+            <p className="text-xs text-subtle" role="note">A rede da sala mostra o mesmo endereço para todos: o aviso de IP repetido fica desligado nesta prova.</p>
+          )}
           <Card className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="text-left text-muted border-b border-border bg-surface-2">
@@ -1287,17 +1484,23 @@ export default function MonitorPage() {
                   const notStarted = rowTimerLabel(r, monitorTimer, fmt) === 'Não iniciou'
                   return (
                     <tr key={r.email || i} className="border-b border-border last:border-0">
-                      <td className="px-4 py-3"><div className="font-medium text-text">{r.name || r.email}</div><div className="text-xs text-muted">{r.email}</div></td>
-                      <td className="px-4 py-3 font-mono text-xs text-muted">{r.ip || '-'}</td>
+                      <td className="px-4 py-3"><div className="font-medium text-text">{r.name || displayEmail(r.email)}</div><div className="text-xs text-muted">{displayEmail(r.email)}</div></td>
+                      <td className="px-4 py-3">
+                        <span className="font-mono text-xs text-muted">{r.ip || '-'}</span>
+                        {sameIpLabel(r, (person) => person?.name || displayEmail(person?.email)) && (
+                          <p className="mt-1" title="Dois ou três alunos desta prova estão no mesmo endereço de rede, numa sala em que os outros têm endereços diferentes. Pode ser o mesmo aparelho."><Badge tone="warning">{sameIpLabel(r, (person) => person?.name || displayEmail(person?.email))}</Badge></p>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         <Badge tone={st[0]} dot>{st[1]}</Badge>
                         {attemptCountLabel(r) && <p className="mt-1 text-[11px] font-medium text-muted">{attemptCountLabel(r)}</p>}
                         {r.status === 'time_over' && <p className="mt-1 text-[11px] text-subtle">Entrega automática em instantes</p>}
                         {r.status === 'discarded' && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">Tentativa em andamento desconsiderada no encerramento</p>}
                         {r.status === 'finished' && deliveryLabel(r) && <p className={`mt-1 max-w-[220px] text-[11px] ${deliveryTone(r) === 'warning' ? 'text-warning' : 'text-subtle'}`}>{deliveryLabel(r)}</p>}
-                        {r.status !== 'finished' && r.reopenedAt && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">{r.focusLocked ? 'Reaberta com o tempo extra da turma: desbloqueie para o aluno continuar' : 'Reaberta com o tempo extra da turma'}</p>}
+                        {r.status !== 'finished' && r.reopenedAt && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">{reopenedRowLabel(r)}</p>}
+                        {INTEGRITY_ROW_LABELS[r.integrity] && <p className="mt-1"><Badge tone="danger">{INTEGRITY_ROW_LABELS[r.integrity]}</Badge></p>}
                       </td>
-                      <td className="px-4 py-3"><Button size="sm" variant="ghost" icon={GitBranch} onClick={() => assignVersion(r.email)}>{r.assignedVersion || 'A'}</Button></td>
+                      <td className="px-4 py-3"><Button size="sm" variant="ghost" icon={GitBranch} onClick={() => assignVersion(r.email, r.assignedVersion)}>{r.assignedVersion || 'A'}</Button></td>
                       <td className={`px-4 py-3 ${notStarted ? 'text-xs text-subtle whitespace-nowrap' : 'font-mono text-muted'}`}>{rowTimerLabel(r, monitorTimer, fmt)}</td>
                       <td className="px-4 py-3 font-mono text-muted">{r.progress || '-'}</td>
                       <td className="px-4 py-3">
@@ -1315,9 +1518,12 @@ export default function MonitorPage() {
                         {r.focusLocked ? (
                           <div>
                             <Badge tone="danger">Bloqueado</Badge>
-                            {r.focusLockReason && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">{r.focusLockReason}</p>}
+                            {r.focusLockReason && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">{lockReasonLabel(r.focusLockReason)}</p>}
                           </div>
                         ) : recentLogs.length > 0 ? <span className="text-xs text-muted">{recentLogs.join(' | ')}</span> : <span className="text-subtle">ok</span>}
+                        {sessionRowBadges(r).map((badge) => (
+                          <div key={badge.key} className="mt-1" title={badge.title}><Badge tone={badge.tone}>{badge.text}</Badge></div>
+                        ))}
                         {r.fullscreenUnsupported && (
                           <div className="mt-1" title="O navegador do aluno não permite tela cheia (iPhone). A prova seguiu sem ela; foco e aba continuam monitorados."><Badge tone="info">Sem tela cheia</Badge></div>
                         )}
@@ -1325,13 +1531,17 @@ export default function MonitorPage() {
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
                           {applicationFinished ? (
-                            <Button size="sm" variant="secondary" icon={Eye} onClick={() => setAnswersFor(r)}>Ver respostas</Button>
+                            <>
+                              {canSeeAnswers && <Button size="sm" variant="secondary" icon={Eye} onClick={() => setAnswersFor(r)}>Ver respostas</Button>}
+                              {studentActions(r).length > 0 && <MonitorRowMenu label={`Mais ações de ${r.name || displayEmail(r.email)}`} items={studentActions(r)} />}
+                            </>
                           ) : (
                             <>
-                              <Button size="sm" variant="secondary" icon={Eye} onClick={() => setAnswersFor(r)}>Ver respostas</Button>
+                              {canSeeAnswers && <Button size="sm" variant="secondary" icon={Eye} onClick={() => setAnswersFor(r)}>Ver respostas</Button>}
                               {r.focusLocked && <Button size="sm" variant="secondary" icon={Unlock} onClick={() => unlock(r.email)}>Foco</Button>}
                               <Button size="sm" variant="secondary" icon={Clock} onClick={() => adjustOne(r.email)}>Tempo</Button>
                               <Button size="sm" variant="secondary" icon={Send} onClick={() => broadcast(r.email)}>Msg</Button>
+                              <MonitorRowMenu label={`Mais ações de ${r.name || displayEmail(r.email)}`} items={studentActions(r)} />
                             </>
                           )}
                         </div>
@@ -1368,15 +1578,16 @@ export default function MonitorPage() {
               <div className="mt-3 space-y-2">
                 {(previewIssue.question?.alternatives || []).map((alternative, index) => {
                   const letter = String(alternative.letter || String.fromCharCode(65 + index)).toUpperCase()
-                  const correct = letter === String(previewIssue.question?.correctAnswer || '').toUpperCase() || alternative.isCorrect === true
+                  const correct = canSeeAnswerKey && (letter === String(previewIssue.question?.correctAnswer || '').toUpperCase() || alternative.isCorrect === true)
                   return <div key={letter} className={`rounded-md border p-3 text-sm ${correct ? 'border-success/50 bg-success-soft text-success' : 'border-border text-text'}`}><strong>{letter})</strong> {alternative.text} {correct && '— gabarito'}</div>
                 })}
               </div>
+              {!canSeeAnswerKey && <p className="mt-3 text-xs text-muted">O gabarito não aparece para o seu papel.</p>}
             </Card>
             <div className="space-y-2">
               {previewIssue.reports?.map((report) => (
                 <div key={report.id} className="rounded-md border border-border p-3 text-sm">
-                  <div className="flex flex-wrap items-center gap-2"><strong className="text-text">{report.studentName || report.studentEmail}</strong><Badge tone="warning">{REPORT_REASON_LABELS[report.reason] || report.reason}</Badge></div>
+                  <div className="flex flex-wrap items-center gap-2"><strong className="text-text">{report.studentName || displayEmail(report.studentEmail)}</strong><Badge tone="warning">{REPORT_REASON_LABELS[report.reason] || report.reason}</Badge></div>
                   {report.text && <p className="mt-2 text-muted">{report.text}</p>}
                 </div>
               ))}
@@ -1443,15 +1654,15 @@ export default function MonitorPage() {
           </div>
           <p className="text-xs text-subtle">O tempo extra compensa os alunos que já tinham respondido à questão anulada.</p>
           <div className="max-h-[380px] space-y-2 overflow-auto">
-            {bankQuestions.filter((question) => !replaceIssue.search || String(question.questionText || '').toLowerCase().includes(replaceIssue.search.toLowerCase())).map((question) => (
+            {bankQuestions.filter((question) => matchesSearch(question.questionText, replaceIssue.search)).map((question) => (
               <label key={question.key} className={`block cursor-pointer rounded-lg border p-3 ${replaceIssue.bankQuestionKey === question.key ? 'border-primary bg-primary-soft' : 'border-border hover:bg-surface-2'}`}>
                 <div className="flex items-start gap-3">
                   <input type="radio" name="replacement-question" className="mt-1" checked={replaceIssue.bankQuestionKey === question.key} onChange={() => setReplaceIssue((current) => ({ ...current, bankQuestionKey: question.key }))} />
-                  <div><p className="text-sm font-medium text-text">{question.questionText}</p><p className="mt-1 text-xs text-subtle">{question.category || 'Geral'} · gabarito {question.correctAnswer || '-'}</p></div>
+                  <div><p className="text-sm font-medium text-text">{question.questionText}</p><p className="mt-1 text-xs text-subtle">{questionTypeLabel(question.type)} · {question.category || 'Geral'} · resposta {answerSummary(question) || '-'}</p></div>
                 </div>
               </label>
             ))}
-            {bankQuestions.filter((question) => !replaceIssue.search || String(question.questionText || '').toLowerCase().includes(replaceIssue.search.toLowerCase())).length === 0 && (
+            {bankQuestions.filter((question) => matchesSearch(question.questionText, replaceIssue.search)).length === 0 && (
               <EmptyState icon={Library} title="Nenhuma questão compatível no banco" description="Importe ou crie questões em Provas antes de fazer a substituição." />
             )}
           </div>
@@ -1482,7 +1693,7 @@ export default function MonitorPage() {
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-text whitespace-pre-wrap">{m.messageText}</p>
                     <p className="text-xs text-subtle mt-1">
-                      {m.targetEmail ? `Aluno: ${m.targetEmail}` : 'Turma toda'} - {m.createdAt ? new Date(m.createdAt).toLocaleString('pt-BR') : new Date(Number(m.timestamp || Date.now())).toLocaleString('pt-BR')}
+                      {m.targetEmail ? `Aluno: ${messageTargetLabel(m)}` : 'Turma toda'} - {m.createdAt ? new Date(m.createdAt).toLocaleString('pt-BR') : new Date(Number(m.timestamp || Date.now())).toLocaleString('pt-BR')}
                     </p>
                   </div>
                   <Button size="sm" variant="ghost" icon={Trash2} onClick={() => deleteMessageHistory(m.id)}>Excluir</Button>
@@ -1511,6 +1722,248 @@ export default function MonitorPage() {
         applicationId={applicationId}
         onOpenResults={() => { setAnswersFor(null); goToResults() }}
       />
+      <MonitorActionDialog
+        dialog={actionDialog}
+        // Só quem está ativo: o Monitor lista também quem foi desligado ou anonimizado
+        // depois de entregar (activeStudent: false), e esses não recebem o aviso.
+        studentCount={rows.filter((item) => item && item.activeStudent !== false).length}
+        busy={releaseBusy}
+        onChange={(value) => setActionDialog((current) => current && { ...current, value })}
+        onClose={() => setActionDialog(null)}
+        onSendMessage={(text) => sendBroadcast(actionDialog?.email || null, text)}
+        onAdjustTime={confirmAdjustOne}
+        onAssignVersion={confirmAssignVersion}
+        onReleaseGrades={confirmReleaseGrades}
+        onStudentAction={confirmStudentAction}
+      />
     </div>
   )
+}
+
+// Limites do ajuste de tempo por aluno no diálogo (D20 do P3): de 30 minutos a menos a
+// 120 a mais, em minutos inteiros e diferente de zero.
+// O sorteio por aluno em uma frase (sorteioView do servidor). Um grupo sem filtro é a
+// montagem inteira: "cada aluno recebe 3 de 4 questões da montagem.".
+export function drawSentence(view) {
+  const grupos = Array.isArray(view?.grupos) ? view.grupos : []
+  const total = Number(view?.total) || 0
+  const noun = (count) => (count === 1 ? 'questão' : 'questões')
+  const unfiltered = (grupo) => !grupo?.filtro || Object.keys(grupo.filtro).length === 0
+  if (grupos.length === 1 && unfiltered(grupos[0])) {
+    return `cada aluno recebe ${grupos[0].quantidade} de ${grupos[0].disponiveis} ${noun(grupos[0].disponiveis)} da montagem.`
+  }
+  const partes = grupos.map((grupo) => `${grupo.quantidade} de ${grupo.disponiveis} ${grupo.descricao}`).join('; ')
+  return `cada aluno recebe ${total} ${noun(total)} da montagem (${partes}).`
+}
+
+export const ADJUST_MINUTES_MIN = -30
+export const ADJUST_MINUTES_MAX = 120
+export const MONITOR_MESSAGE_MAX = 500
+const VERSION_MAX_CHARS = 10
+
+export function parseAdjustMinutes(value) {
+  const text = String(value ?? '').trim().replace(/^\u2212/, '-')
+  if (!/^[+-]?\d+$/.test(text)) return null
+  const minutes = Number(text)
+  if (!Number.isInteger(minutes) || minutes === 0) return null
+  if (minutes < ADJUST_MINUTES_MIN || minutes > ADJUST_MINUTES_MAX) return null
+  return minutes
+}
+
+export function normalizeVersionInput(value) {
+  return String(value ?? '').trim().toUpperCase().slice(0, VERSION_MAX_CHARS)
+}
+
+// Modelos prontos do aviso (D20 do P3): um clique preenche o texto, que ainda pode ser
+// editado antes de enviar.
+export const MESSAGE_TEMPLATES = ['Faltam 10 minutos', 'Confira se respondeu todas', 'Levante a mão se precisar de ajuda']
+// Atalhos do ajuste de tempo (D20): trocam o valor do campo.
+export const ADJUST_PRESETS = [-5, 5, 10]
+const ADJUST_REASON_MAX = 300
+const STUDENT_ACTION_REASON_MAX = 500
+// Tentativas extras por vez no Monitor (o servidor recusa passar de 5 no total).
+export const EXTRA_ATTEMPTS_MAX = 5
+
+export function parseExtraAttempts(value) {
+  const text = String(value ?? '').trim()
+  if (!/^\d+$/.test(text)) return null
+  const count = Number(text)
+  return count >= 1 && count <= EXTRA_ATTEMPTS_MAX ? count : null
+}
+
+function minutesText(minutes) {
+  return `${minutes > 0 ? '+' : minutes < 0 ? '−' : ''}${Math.abs(minutes)} min`
+}
+
+// Entrega anulada por integridade (P3-S4a, P-B1): o que a linha do aluno mostra.
+const INTEGRITY_ROW_LABELS = {
+  zero: 'Tentativa anulada: nota zero',
+  desconsiderar: 'Tentativa anulada: não conta',
+}
+
+// Linha do aluno com a tentativa reaberta: pelo professor (Reabrir prova) ou pelo
+// "+N min" da turma.
+function reopenedRowLabel(row) {
+  const base = row.reopenedByInstructor ? 'Reaberta pelo professor' : 'Reaberta com o tempo extra da turma'
+  return row.focusLocked ? `${base}: desbloqueie para o aluno continuar` : base
+}
+
+// Os diálogos de ação do Monitor, todos no ConfirmDialog (C12): mensagem com modelos e o
+// destinatário, tempo com atalhos e motivo opcional, versão só entre as que existem,
+// liberar notas com a contagem (D20 do P3) e as ações por aluno (recolher, reabrir,
+// tentativa extra, anular e desfazer a anulação, D18).
+function MonitorActionDialog({ dialog, studentCount = 0, busy = false, onChange, onClose, onSendMessage, onAdjustTime, onAssignVersion, onReleaseGrades, onStudentAction }) {
+  const kind = dialog?.kind
+  const who = dialog?.name || displayEmail(dialog?.email || '')
+  if (kind === 'message') {
+    const text = String(dialog.value ?? '')
+    const recipient = dialog.email
+      ? `${who}${dialog.name && dialog.name !== dialog.email && displayEmail(dialog.email) !== dialog.name ? ` (${displayEmail(dialog.email)})` : ''}`
+      : `todos os alunos desta aplicação${studentCount ? ` (${studentCount})` : ''}`
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={() => onSendMessage(text.trim())} tone="primary"
+        title={dialog.email ? 'Mensagem para o aluno' : 'Aviso para a turma'}
+        message={dialog.email ? `Aparece na tela da prova de ${who}.` : 'Aparece na tela da prova de todos os alunos desta aplicação.'}
+        confirmLabel="Enviar" confirmDisabled={!text.trim()}>
+        <p className="text-sm text-text"><span className="font-medium">Para:</span> {recipient}</p>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Modelos prontos">
+          {MESSAGE_TEMPLATES.map((template) => (
+            <Button key={template} size="sm" variant="secondary" onClick={() => onChange(template)}>{template}</Button>
+          ))}
+        </div>
+        <Textarea label="Mensagem" value={text} maxLength={MONITOR_MESSAGE_MAX} counterFrom={Math.floor(MONITOR_MESSAGE_MAX * 0.9)}
+          onChange={(event) => onChange(event.target.value)} autoFocus className="min-h-[100px]"
+          placeholder="Escreva o aviso. Pode usar mais de uma linha." />
+      </ConfirmDialog>
+    )
+  }
+  if (kind === 'time') {
+    const minutes = parseAdjustMinutes(dialog.value)
+    const invalid = minutes === null
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onAdjustTime} tone="primary"
+        title="Ajustar o tempo do aluno" message={`Minutos a mais ou a menos para ${who}. Use um número negativo para tirar tempo.`}
+        confirmLabel="Ajustar tempo" confirmDisabled={invalid}
+        askReason reasonLabel="Motivo" reasonMaxLength={ADJUST_REASON_MAX} reasonPlaceholder="Ex.: laudo de tempo extra, problema no computador">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Atalhos de tempo">
+          {ADJUST_PRESETS.map((preset) => (
+            <Button key={preset} size="sm" variant={minutes === preset ? 'primary' : 'secondary'} aria-pressed={minutes === preset}
+              onClick={() => onChange(String(preset))}>{minutesText(preset)}</Button>
+          ))}
+        </div>
+        <Input label="Minutos" type="number" inputMode="numeric" min={ADJUST_MINUTES_MIN} max={ADJUST_MINUTES_MAX} step={1}
+          value={dialog.value ?? ''} onChange={(event) => onChange(event.target.value)}
+          error={invalid && String(dialog.value ?? '').trim() !== '' ? `Use um número inteiro de ${ADJUST_MINUTES_MIN} a ${ADJUST_MINUTES_MAX}, diferente de zero.` : undefined} />
+      </ConfirmDialog>
+    )
+  }
+  if (kind === 'version') {
+    const version = normalizeVersionInput(dialog.value)
+    const versions = Array.isArray(dialog.versions) ? dialog.versions.filter(Boolean) : []
+    // Aplicação com as versões conhecidas: só elas (a versão atual entra mesmo que a lista
+    // não a tenha, para não sumir do campo). Sem a lista (aplicação antiga), o campo livre.
+    const options = versions.length ? [...new Set([...versions, ...(version ? [version] : [])])] : []
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onAssignVersion} tone="primary"
+        title="Versão da prova do aluno" message={`A versão define a ordem das questões de ${who}.`}
+        confirmLabel="Atribuir versão" confirmDisabled={!version}>
+        {options.length
+          ? (
+            <Select label="Versão" value={version} autoFocus onChange={(event) => onChange(event.target.value)}>
+              {options.map((label) => <option key={label} value={label}>{`Versão ${label}`}</option>)}
+            </Select>
+          )
+          : <Input label="Versão" value={dialog.value ?? ''} maxLength={VERSION_MAX_CHARS} autoFocus onChange={(event) => onChange(event.target.value)} />}
+      </ConfirmDialog>
+    )
+  }
+  if (kind === 'collect') {
+    const answered = dialog.row?.progress ? ` (${dialog.row.progress} respondidas)` : ''
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onStudentAction} tone="danger"
+        title={`Recolher a prova de ${who}?`}
+        message={`A prova é entregue agora com as respostas que o servidor já salvou${answered}. O aluno vê a prova como entregue e não responde mais nesta tentativa. Se precisar, você pode reabrir depois, enquanto a prova estiver em andamento.`}
+        askReason reasonLabel="Motivo" reasonMaxLength={STUDENT_ACTION_REASON_MAX} confirmLabel="Recolher prova" />
+    )
+  }
+  if (kind === 'reopen') {
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onStudentAction} tone="primary"
+        title={`Reabrir a prova de ${who}?`}
+        message="A entrega volta para a mesma tentativa, com as respostas dela e o tempo que faltava quando foi entregue. Não conta como tentativa nova. O motivo fica no registro da aplicação."
+        requireReason reasonLabel="Motivo" reasonMaxLength={STUDENT_ACTION_REASON_MAX}
+        reasonPlaceholder="Ex.: o computador desligou, enviou sem querer" confirmLabel="Reabrir prova" />
+    )
+  }
+  if (kind === 'invalidate') {
+    const decision = dialog.value === 'desconsiderar' ? 'desconsiderar' : 'zero'
+    const inProgress = dialog.row?.attemptInProgress === true
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onStudentAction} tone="danger"
+        title={`Anular a tentativa de ${who}?`}
+        message={`${inProgress ? 'A prova está em andamento: ela é recolhida agora, com as respostas salvas, e essa tentativa fica anulada.' : 'A última entrega desta aplicação fica anulada.'} A nota gravada não é apagada: você pode desfazer depois, e a nota volta a ser a de antes. O motivo fica na Auditoria; com a nota publicada, o aluno vê só que a tentativa foi anulada.`}
+        requireReason reasonLabel="Motivo" reasonMaxLength={STUDENT_ACTION_REASON_MAX}
+        reasonPlaceholder="Ex.: consultou o celular durante a prova" confirmLabel="Anular tentativa">
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-text">O que acontece com a nota</legend>
+          {[
+            ['zero', 'Fica zero (recomendado)', 'A tentativa conta na nota com zero.'],
+            ['desconsiderar', 'Não conta', 'Como se o aluno não tivesse feito: a nota sai das médias. Ele pode fazer de novo com uma tentativa extra ou na segunda chamada.'],
+          ].map(([value, label, help]) => (
+            <label key={value} className="flex min-h-[44px] cursor-pointer items-start gap-2 rounded-md border border-border p-2">
+              <input type="radio" name="integrity-decision" value={value} checked={decision === value} onChange={() => onChange(value)} className="mt-1" />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-text">{label}</span>
+                <span className="block text-xs text-muted">{help}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </ConfirmDialog>
+    )
+  }
+  if (kind === 'undoInvalidate') {
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onStudentAction} tone="primary"
+        title={`Desfazer a anulação da tentativa de ${who}?`}
+        message="A tentativa anulada volta a contar com a nota que tinha. O motivo fica na Auditoria, junto do motivo da anulação."
+        requireReason reasonLabel="Motivo" reasonMaxLength={STUDENT_ACTION_REASON_MAX}
+        reasonPlaceholder="Ex.: anulei o aluno errado" confirmLabel="Desfazer anulação" />
+    )
+  }
+  if (kind === 'extra') {
+    const count = parseExtraAttempts(dialog.value)
+    const max = Number(dialog.row?.maxAttempts) || 0
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onStudentAction} tone="primary"
+        title={`Dar tentativa extra a ${who}?`}
+        message={`Só ${who} ganha a tentativa a mais nesta aplicação${max ? ` (hoje são ${max})` : ''}. As entregas anteriores continuam valendo como antes.`}
+        confirmLabel="Dar tentativa extra" confirmDisabled={count === null}
+        askReason reasonLabel="Motivo" reasonMaxLength={ADJUST_REASON_MAX}>
+        <Input label="Tentativas a mais" type="number" inputMode="numeric" min={1} max={EXTRA_ATTEMPTS_MAX} step={1} autoFocus
+          value={dialog.value ?? ''} onChange={(event) => onChange(event.target.value)}
+          error={count === null && String(dialog.value ?? '').trim() !== '' ? `Use um número inteiro de 1 a ${EXTRA_ATTEMPTS_MAX}.` : undefined} />
+      </ConfirmDialog>
+    )
+  }
+  if (kind === 'release') {
+    const ids = dialog.ids || []
+    const pending = Number(dialog.pendingCorrection || 0)
+    let message
+    if (dialog.loading) message = 'Contando as notas desta aplicação...'
+    else if (dialog.loadError) message = dialog.loadError
+    else if (ids.length === 0) message = pending ? `Nenhuma nota pronta para liberar: ${pending} ${pending === 1 ? 'entrega aguarda' : 'entregas aguardam'} correção.` : 'Nenhuma nota pendente para liberar.'
+    else {
+      message = ids.length === 1
+        ? '1 nota será liberada e o aluno passará a vê-la no portal.'
+        : `${ids.length} notas serão liberadas e os alunos passarão a vê-las no portal.`
+      if (pending) message += ` ${pending} ${pending === 1 ? 'entrega aguardando correção fica' : 'entregas aguardando correção ficam'} de fora.`
+    }
+    return (
+      <ConfirmDialog open onClose={onClose} onConfirm={onReleaseGrades} tone="primary" busy={busy}
+        title="Liberar as notas desta aplicação?" message={message}
+        confirmLabel="Liberar notas" confirmDisabled={!!dialog.loading || !!dialog.loadError || ids.length === 0} />
+    )
+  }
+  return null
 }

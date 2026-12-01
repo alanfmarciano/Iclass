@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AlunoDetailPage from './AlunoDetailPage'
 
@@ -294,7 +294,7 @@ describe('[UC-LGPD-011] Ficha do aluno · cópia dos dados pessoais', () => {
     renderDetail()
     await user.click(screen.getByRole('button', { name: 'Segurança' }))
     await user.click(screen.getByRole('button', { name: 'Imprimir' }))
-    await waitFor(() => expect(mocks.printDataExport).toHaveBeenCalledWith(EXPORT, win))
+    await waitFor(() => expect(mocks.printDataExport).toHaveBeenCalledWith(EXPORT, win, expect.objectContaining({ displayName: expect.any(String) })))
     expect(mocks.get).toHaveBeenCalledWith('/api/admin/lgpd/students/export?email=bia%40x.local&finalidade=imprimir')
   })
 
@@ -307,5 +307,212 @@ describe('[UC-LGPD-011] Ficha do aluno · cópia dos dados pessoais', () => {
     await user.click(screen.getByRole('button', { name: 'Imprimir' }))
     expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining('bloqueou a janela'))
     expect(mocks.get.mock.calls.some(([path]) => String(path).startsWith('/api/admin/lgpd/students/export'))).toBe(false)
+  })
+})
+
+describe('Ficha do aluno · professor auxiliar sem notas', () => {
+  it('[UC-PAPEIS-001] sem Resultados nem relatórios: sem Média, sem quadros de nota, sem Boletim e sem Auditoria nem Segurança', async () => {
+    mocks.auth = { accountRole: 'monitor', effectivePermissions: ['page.dashboard', 'page.classes', 'page.students', 'page.monitor'], roleLabel: 'Professor auxiliar' }
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/student/dashboard')) {
+        return {
+          gradesHidden: true,
+          kpis: { media: null, provasFeitas: 0, provasTotais: 4, frequencia: 90, progresso: 10 },
+          comparativo: { studentMedia: null, turmaMedia: null, studentFreq: 90, turmaFreq: 85, turmaSize: 12 },
+          risco: { level: 'baixo', reasons: [] },
+          engajamento: { weeks: [], diasAtivos: 3 },
+          streak: { atual: 1, recorde: 2 },
+          temporal: { mediaAtual: null, mediaAnterior: null, presencaAtual: 3, presencaAnterior: 2 },
+          modulos: [],
+        }
+      }
+      return fallback(path)
+    })
+    render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('As notas não aparecem para o seu papel.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Boletim (PDF)' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull()
+    expect(screen.queryByText('Evolução das notas')).toBeNull()
+    expect(screen.queryByText('Desempenho por módulo')).toBeNull()
+    expect(screen.queryByText(/Média \(mês atual vs anterior\)/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Auditoria' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Frequência' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Segurança' })).toBeNull()
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/student\/audit/))
+  })
+})
+
+describe('Ficha do aluno · critério de nota', () => {
+  function renderWith(criterio) {
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/student/academic')) {
+        return {
+          submissions: [{ id: 's1', examKey: 'Avaliacao_IRCOM_1', score: 55, timestamp: '2026-03-01T12:00:00.000Z' }],
+          progress: { completedCount: 0 }, moduleAccess: [], attendance: { count: 0, recent: [] }, certificates: [],
+        }
+      }
+      if (path.startsWith('/api/admin/student/dashboard')) {
+        return {
+          kpis: { media: 5.5, provasFeitas: 1, provasTotais: 1, frequencia: 90, progresso: 10 },
+          comparativo: {}, risco: { level: 'baixo', reasons: [] }, engajamento: { weeks: [] }, streak: {}, temporal: {}, modulos: [],
+          ...(criterio ? { criterio } : {}),
+        }
+      }
+      return fallback(path)
+    })
+    return render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('[UC-TENTATIVA-003] a cor da nota no Acadêmico segue o criterio que vem com a ficha (C1), não um 6 fixo', async () => {
+    const user = userEvent.setup()
+    renderWith({ mediaMinima: 5, mencoes: null, regraAntiga: true })
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/student\/dashboard/)))
+    await user.click(await screen.findByRole('button', { name: 'Acadêmico' }))
+    const linha = (await screen.findByText('Avaliacao_IRCOM_1')).closest('div').parentElement
+    await waitFor(() => expect(within(linha).getByText('5,5')).toHaveClass('text-success'))
+  })
+
+  it('[UC-TENTATIVA-003] sem criterio na resposta, a média mínima padrão (6,0): 5,5 fica em atenção', async () => {
+    const user = userEvent.setup()
+    renderWith(null)
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/admin\/student\/dashboard/)))
+    await user.click(await screen.findByRole('button', { name: 'Acadêmico' }))
+    const linha = (await screen.findByText('Avaliacao_IRCOM_1')).closest('div').parentElement
+    expect(within(linha).getByText('5,5')).toHaveClass('text-warning')
+  })
+})
+
+describe('Ficha do aluno · avaliação manual da turma', () => {
+  it('[UC-NOTAS-006] a nota de avaliação manual aparece pelo título, sem o id man_* nem o "módulo" do id', async () => {
+    // Antes a ficha mostrava "man_1795400571237_2ae278" no Acadêmico e na linha do tempo, e
+    // "1795400571237" no filtro de módulos e no gráfico.
+    const user = userEvent.setup()
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/student/academic')) {
+        return {
+          submissions: [
+            { id: 's1', examKey: 'Avaliacao_IRCOM_1', score: 70, timestamp: '2026-03-01T12:00:00.000Z' },
+            { id: 's2', examKey: 'man_1795400571237_2ae278', manual: true, examTitle: 'Seminário de redes', score: 95, timestamp: '2026-03-02T12:00:00.000Z' },
+          ],
+          progress: { completedCount: 0 }, moduleAccess: [], attendance: { count: 0, recent: [] }, certificates: [],
+        }
+      }
+      return fallback(path)
+    })
+    render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Seminário de redes · nota 9,5/)).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: '1795400571237' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Acadêmico' }))
+    expect(await screen.findByText('Seminário de redes')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/man_1795|1795400571237/)
+  })
+})
+
+// P4-S3 (fase 3): a ficha abre pelo id estável; o endereço antigo, com o e-mail, troca pelo
+// do id. O aluno sem e-mail aparece como "sem e-mail" e a tela segue mandando o endereço
+// interno nas rotas (é a chave do cadastro).
+describe('[UC-IDENT-001] ficha do aluno pelo id', () => {
+  function Where() {
+    const location = useLocation()
+    return <p data-testid="where">{location.pathname}</p>
+  }
+  function renderAt(url) {
+    return render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes><Route path="/alunos/:id" element={<><AlunoDetailPage /><Where /></>} /></Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('endereço antigo com o e-mail troca pelo do id', async () => {
+    mocks.students = [{ id: 'alu_00000000000000b1', name: 'Bia', email: 'bia@x.local', status: 'Ativo', classes: [{ name: '1DES', courseId: 'DES' }] }]
+    renderAt('/alunos/bia%40x.local')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/alunos/alu_00000000000000b1'))
+  })
+
+  it('aluno sem e-mail: "sem e-mail" na tela e o boletim pede pelo endereço interno', async () => {
+    const user = userEvent.setup()
+    const internal = 'aluno-alu_00000000000000f2@sem-email.invalid'
+    mocks.students = [{ id: 'alu_00000000000000f2', name: 'Bruno', email: internal, matricula: 'R7', status: 'Ativo', classes: [{ name: '1DES', courseId: 'DES' }] }]
+    renderAt('/alunos/alu_00000000000000f2')
+    expect(await screen.findByText(/sem e-mail/)).toBeTruthy()
+    expect(screen.queryByText(/sem-email\.invalid/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Boletim (PDF)' }))
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(`/api/admin/student/report?email=${encodeURIComponent(internal)}&courseId=DES&studentClass=1DES`))
+  })
+})
+
+describe('Ficha do aluno · avisar o responsável (B19)', () => {
+  it('[UC-RESPONSAVEL-003] a turma de onde o aluno saiu continua no seletor do histórico de contatos', async () => {
+    const user = userEvent.setup()
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/guardian-contacts?')) {
+        const params = new URLSearchParams(path.split('?')[1])
+        if (!params.get('studentClass')) {
+          return { success: true, contatos: [], turmas: [{ courseId: 'DES', studentClass: '1DES', curso: 'Técnico em Desenvolvimento', matriculado: true, contatos: 1 }, { courseId: 'DES', studentClass: '0DES', curso: 'Técnico em Desenvolvimento', matriculado: false, contatos: 1 }] }
+        }
+        if (params.get('studentClass') === '0DES') {
+          return { success: true, contatos: [{ id: 'gc_9_aaaaaa', canal: 'impresso', canalTexto: 'Bilhete impresso', motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-02-02', ate: '2026-02-02' }, registradoEm: Date.UTC(2026, 1, 2, 15) }] }
+        }
+        return { success: true, contatos: [] }
+      }
+      return fallback(path)
+    })
+    render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    const select = await screen.findByRole('combobox', { name: 'Turma do histórico de contatos' })
+    const former = await within(select).findByRole('option', { name: '0DES · Técnico em Desenvolvimento (saiu da turma)' })
+    expect(within(select).getAllByRole('option').at(-1)).toBe(former)
+    await user.selectOptions(select, former)
+    expect(await screen.findByText(/Bilhete impresso · Faltas/)).toBeInTheDocument()
+    expect(screen.getByText('O aluno não está mais nesta turma; o histórico continua aqui.')).toBeInTheDocument()
+    const call = mocks.get.mock.calls.map(([path]) => path).find((path) => path.includes('studentClass=0DES'))
+    expect(new URLSearchParams(call.split('?')[1]).get('email')).toBe('bia@x.local')
+  })
+
+  it('[UC-RESPONSAVEL-001] o cartão do responsável tem "Avisar responsável" e o histórico de contatos da turma', async () => {
+    const user = userEvent.setup()
+    const fallback = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path) => {
+      if (path.startsWith('/api/admin/guardian-contacts?')) {
+        return { success: true, contatos: [{ id: 'gc_1_aaaaaa', canal: 'telefone', canalTexto: 'Telefone', motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-03-02', ate: '2026-03-02' }, registradoEm: Date.UTC(2026, 2, 2, 15), registradoPorNome: 'Prof. Ana', observacao: 'Mãe atendeu.' }] }
+      }
+      if (path.startsWith('/api/admin/guardian-notices/student')) {
+        return { success: true, aviso: { aluno: { email: 'bia@x.local', nomeExibido: 'Bia' }, turma: { courseId: 'DES', studentClass: '1DES' }, responsavel: { nome: 'Rosa', temContato: true }, motivo: 'faltas', motivoTexto: 'Faltas', periodo: { de: '2026-03-01', ate: '2026-03-31' }, texto: 'Olá, Rosa.', links: {}, avisos: [] } }
+      }
+      return fallback(path)
+    })
+    render(
+      <MemoryRouter initialEntries={['/alunos/bia%40x.local']}>
+        <Routes><Route path="/alunos/:id" element={<AlunoDetailPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Telefone · Faltas/)).toBeInTheDocument()
+    expect(screen.getByText('Mãe atendeu.')).toBeInTheDocument()
+    const historyCall = mocks.get.mock.calls.map(([path]) => path).find((path) => path.startsWith('/api/admin/guardian-contacts?'))
+    expect(new URLSearchParams(historyCall.split('?')[1]).get('email')).toBe('bia@x.local')
+    await waitFor(() => expect(screen.getByRole('option', { name: '2RED · Técnico em Redes' })).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Avisar responsável' }))
+    const dialog = await screen.findByRole('dialog', { name: /Avisar o responsável · Bia/ })
+    expect(await within(dialog).findByDisplayValue('Olá, Rosa.')).toBeInTheDocument()
   })
 })

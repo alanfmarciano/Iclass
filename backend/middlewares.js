@@ -6,7 +6,11 @@ const {
     isProfessorAccount,
     canAccessAdminPermission,
     resolveAdminApiPermission,
+    resolveAdminApiExtraPermission,
+    trimAdminPath,
+    canonicalAdminPath,
 } = require('./utils/adminPermissions.js');
+const { isFullAdmin, accountScopeKind, readOnlyRefusal, outOfScopeMessage } = require('./utils/adminRoles.js');
 const { SERVER_INSTANCE_ID } = require('./utils/sessionConfig.js');
 const { effectiveStructure } = require('./utils/classContent.js');
 const { DATA_DIR } = require('./runtimePaths.js');
@@ -14,12 +18,25 @@ const { computeAttemptDeadline } = require('./utils/examDeadline.js');
 const { listExamApplications } = require('./utils/examApplications.js');
 const { keystrokeModeOf } = require('./utils/keystrokePolicy.js');
 const { examFamilyIndex } = require('./utils/examFamily.js');
+const { ensureAttemptDraw, isPerStudentDraw } = require('./utils/examDraw.js');
 const { answerIdScope, studentAlternatives, submissionWithSeenLetters } = require('./utils/examAnswerIds.js');
+const { integrityDecision, isAwaitingCorrection } = require('./utils/submissionAttempts.js');
+const { reviewRequestsForStudent } = require('./utils/examReviewRequests.js');
+const { answerKeyText } = require('./utils/examScoring.js');
 const { recordBackupAudit, isBackupRestoreRequest } = require('./utils/backupAudit.js');
 const { installProfessorResponseRedaction } = require('./utils/studentPrivacy.js');
 const { logError } = require('./utils/errorLog.js');
 const { DB_WRITE_ERROR_MESSAGE } = require('./utils/dbWriter.js');
 const { bindToRequestContext, noteRequestWriteFailure } = require('./utils/persistenceContext.js');
+const {
+    PREVIEW_READ_ONLY,
+    isPreviewReadRequest,
+    previewToken,
+    resolvePreviewSession,
+    sendPreviewEnded,
+} = require('./utils/previewAccess.js');
+const { findGroup, groupReleasedItemsFor } = require('./utils/classGroups.js');
+const { findConversation } = require('./utils/conversations.js');
 const {
     findStudentSession,
     studentSessionByEmail,
@@ -91,15 +108,66 @@ const REVOKED_SESSION_MESSAGES = Object.freeze({
     password_reset: 'A senha desta conta foi redefinida pelo professor. Entre de novo com a senha nova.',
     password_changed: 'A senha desta conta foi trocada em outro aparelho. Entre de novo com a senha nova.',
     replaced: 'Sessão encerrada porque a conta foi acessada em outro dispositivo. Faça login novamente.',
+    // "Sair dos outros aparelhos" em Minha conta do instrutor (UXI-07).
+    ended_elsewhere: 'Esta sessão foi encerrada pela própria conta em outro aparelho ("Sair dos outros aparelhos"). Faça login novamente.',
+});
+// Sessão do painel (instrutor): a senha é redefinida pelo administrador, não pelo
+// professor (UXI-07, POST /api/admin/accounts/reset-password).
+const REVOKED_INSTRUCTOR_SESSION_MESSAGES = Object.freeze({
+    password_reset: 'A senha desta conta foi redefinida pelo administrador. Entre de novo com a senha nova.',
 });
 
-function revokedSessionBody(token) {
+function revokedSessionBody(token, { instructor = false } = {}) {
     const reason = typeof token === 'string' && token ? revokedSessionReason(token) : null;
     if (!reason || !REVOKED_SESSION_MESSAGES[reason]) return null;
-    return { error: REVOKED_SESSION_MESSAGES[reason], sessionRevoked: true, reason };
+    const error = (instructor && REVOKED_INSTRUCTOR_SESSION_MESSAGES[reason]) || REVOKED_SESSION_MESSAGES[reason];
+    return { error, sessionRevoked: true, reason };
+}
+
+// Pré-visualização como aluno (P5-S6a): a prévia deste pedido, conferida sem efeito
+// colateral (utils/previewAccess.js), ou { ok: false, reason }.
+function checkPreviewToken(raw, now = Date.now()) {
+    return resolvePreviewSession(db.memory, raw, { now, canAccessClass: adminCanAccessClass });
+}
+
+// Pedido do portal com x-preview-session: monta o aluno virtual da turma (D19 do P5) sem
+// tocar em nada (sem presença, touchSession, IP ou troca de senha). Fora da lista branca,
+// 403 preview_read_only, também quando o router não passou pelo previewSessionGuard.
+function validatePreviewSession(req, res, next, token) {
+    if (!isPreviewReadRequest(req)) return res.status(403).json({ ...PREVIEW_READ_ONLY });
+    const preview = checkPreviewToken(token);
+    if (!preview.ok) return sendPreviewEnded(res, preview.reason);
+    const student = preview.student;
+    const claimed = [
+        req.body && req.body.email,
+        req.body && req.body.student && req.body.student.email,
+        req.query && req.query.email,
+    ].filter(Boolean).map(value => String(value).trim().toLowerCase());
+    if (claimed.some(value => value !== student.email)) {
+        return res.status(403).json({ error: 'A identidade informada não corresponde à sessão autenticada.' });
+    }
+    req.preview = true;
+    req.previewSession = {
+        id: preview.session.id,
+        courseId: preview.cls.courseId,
+        studentClass: preview.cls.name,
+        groupId: preview.session.groupId || null,
+        adminEmail: preview.session.adminEmail,
+    };
+    req.auth = { role: 'student', email: student.email, student, preview: true };
+    req.studentEmail = student.email;
+    req.studentAccount = student;
+    req.studentSession = null;
+    req.studentPasswordChange = { required: false };
+    req.studentSessionToken = null;
+    return next();
 }
 
 function validateStudentSession(req, res, next) {
+    // Pré-visualização: o cabeçalho x-preview-session vale mais que o token de aluno.
+    const previewHeader = previewToken(req);
+    if (previewHeader) return validatePreviewSession(req, res, next, previewHeader);
+
     const claimedEmails = [
         req.body && req.body.email,
         req.body && req.body.student && req.body.student.email,
@@ -165,9 +233,14 @@ function validateStudentSession(req, res, next) {
     // O token (aleatório, um por login) já prova a identidade. Um IP diferente é registrado,
     // mas não derruba a sessão: celular que troca de Wi-Fi para 4G ou recebe outro
     // IP do roteador perdia a prova no meio.
+    // Com uma tentativa aberta, quem registra a troca no Monitor (ip_changed) são as rotas
+    // da prova (sync, autosave-progress, log-activity), que já gravam proctoringLogs: aqui
+    // só fica a anotação do pedido (req.sessionIpChange, utils/examSessionIntegrity.js).
+    let sessionIpChange = null;
     if (sessionIp && sessionIp !== clientIp) {
         console.warn(`[SESSÃO] IP mudou para ${normalizedEmail}: ${sessionIp} -> ${clientIp}`);
         session.ip = clientIp;
+        sessionIpChange = { ipAntes: sessionIp, ipDepois: clientIp };
     }
 
     const nowTs = Date.now();
@@ -226,6 +299,9 @@ function validateStudentSession(req, res, next) {
     // Sessão do aparelho (o mesmo token do login): a regra de foco da saída da página
     // confere que quem volta à prova é a mesma sessão (utils/examFocusRules.js).
     req.studentSessionToken = providedToken;
+    // IP deste pedido e a troca vista agora (P3-S13: outro login e troca de IP na prova).
+    req.clientIp = clientIp;
+    req.sessionIpChange = sessionIpChange;
 
     // Devolve o que o próximo passo devolver: a promessa de um callback assíncrono
     // chega a quem chamou (validateAnySession, Express 5), e o erro não fica solto.
@@ -239,6 +315,13 @@ function validateStudentSession(req, res, next) {
 // absoluto e de conta que ainda existe; antes, o token vencido ou de conta apagada
 // continuava entrando aqui. O aluno segue para a validação completa (validateStudentSession).
 function resolveRequester(req) {
+    // Pré-visualização (P5-S6a): com x-preview-session o pedido é do aluno virtual da
+    // prévia, mesmo com outro token junto; validateStudentSession monta o aluno.
+    const preview = previewToken(req);
+    if (preview) {
+        const check = checkPreviewToken(preview);
+        return check.ok ? { role: 'student', email: check.student.email, preview: true } : null;
+    }
     const adminToken = String(req.get('x-admin-session') || '');
     const admin = adminToken ? checkAdminSessionToken(adminToken) : null;
     if (admin && admin.ok) {
@@ -257,13 +340,17 @@ function resolveRequester(req) {
 // conferirem a matrícula na turma antes de devolver qualquer dado de prova.
 function validateAnySession(req, res, next) {
     const requester = resolveRequester(req);
+    if (!requester && previewToken(req)) {
+        if (!isPreviewReadRequest(req)) return res.status(403).json({ ...PREVIEW_READ_ONLY });
+        return sendPreviewEnded(res, checkPreviewToken(previewToken(req)).reason);
+    }
     if (!requester) {
         // Sessão encerrada há pouco por uma ação (Sair, "Redefinir senha", troca de senha):
         // o 401 diz o motivo (H5b). Com token (de aluno ou de instrutor) que o servidor não
         // conhece mais: sessão vencida, como nas outras validações; sem token nenhum:
         // 'missing'. O ?sessionToken= da URL não vale mais (H5b, SEG-16).
         const revokedBody = revokedSessionBody(String(req.get('x-session-token') || ''))
-            || revokedSessionBody(String(req.get('x-admin-session') || ''));
+            || revokedSessionBody(String(req.get('x-admin-session') || ''), { instructor: true });
         if (revokedBody) return res.status(401).json(revokedBody);
         const presented = [req.get('x-admin-session'), req.get('x-session-token')]
             .some(value => typeof value === 'string' && value !== '');
@@ -274,7 +361,9 @@ function validateAnySession(req, res, next) {
         return next();
     }
     return validateStudentSession(req, res, () => {
-        req.requester = { role: 'student', email: req.studentEmail };
+        req.requester = req.preview
+            ? { role: 'student', email: req.studentEmail, preview: true }
+            : { role: 'student', email: req.studentEmail };
         return next();
     });
 }
@@ -426,7 +515,7 @@ function sanitizeOnlineExamConfigsForStudent(onlineExamConfigs) {
 }
 
 function validateRequestedAdminContext(req, res, account) {
-    if (!isProfessorAccount(account)) return true;
+    if (accountScopeKind(account) === 'tudo') return true;
     const body = req.body || {};
     const query = req.query || {};
     let courseId = String(body.courseId || query.courseId || '').trim();
@@ -559,6 +648,22 @@ function resolveAdminSession(req, now = Date.now()) {
     return check.ok ? { token, session: check.session } : null;
 }
 
+// Recusa 403 do painel antes da rota. Restauração de backup recusada aqui (pelo guarda
+// ou pela conta só de consulta) também é evento de segurança: fica no histórico de
+// backup, como as recusas da própria rota.
+function refuseAdminRequest(req, res, account, body) {
+    if (!isBackupRestoreRequest(req)) return res.status(403).json(body);
+    try {
+        recordBackupAudit(req, account, 'backup_restore_failed', {
+            error: `Tentativa de restauração recusada: ${String(body.error || '').slice(0, 200)}`,
+        });
+    } catch (_) { /* o registro não pode impedir a recusa */ }
+    return Promise.resolve()
+        .then(() => db.save())
+        .catch(() => {})
+        .then(() => res.status(403).json(body));
+}
+
 function validateAdmin(req, res, callback) {
     // 1) Preferir sessao de instrutor via TOKEN (nao expoe a senha no cliente).
     // A sessão é procurada pelo hash do token (utils/authSessions.js); '__proto__' não é
@@ -573,7 +678,7 @@ function validateAdmin(req, res, callback) {
         if (!check.ok) {
             // Sessão encerrada há pouco por uma ação (troca de senha em outro aparelho,
             // Sair): o 401 diz o motivo.
-            const revokedBody = REVOKED_SESSION_MESSAGES[check.reason] ? revokedSessionBody(adminSessionToken) : null;
+            const revokedBody = REVOKED_SESSION_MESSAGES[check.reason] ? revokedSessionBody(adminSessionToken, { instructor: true }) : null;
             if (revokedBody) return res.status(401).json(revokedBody);
             persistSessionRevocation(revokeAdminSession(db.memory, adminSessionToken));
             if (check.reason === 'account_missing') {
@@ -587,6 +692,11 @@ function validateAdmin(req, res, callback) {
         const cfg = readJSON(CONFIG_FILE);
         req.adminAccount = tokenAdmin;
         req.adminConfig = cfg;
+        // Conta só de consulta (Coordenação, D17 do P4): nenhum POST, PUT ou DELETE, em
+        // /api/admin ou fora dele (fórum, logout), salvo o autoatendimento da própria conta.
+        // A tentativa de restaurar backup recusada aqui continua no histórico de segurança.
+        const readOnly = readOnlyRefusal(req, tokenAdmin);
+        if (readOnly) return refuseAdminRequest(req, res, tokenAdmin, readOnly);
         if (!validateRequestedAdminContext(req, res, tokenAdmin)) return;
         installProfessorResponseRedaction(res, tokenAdmin);
         return runGuarded(req, res, callback, [cfg, tokenAdmin]);
@@ -629,8 +739,11 @@ function validateAdminPermission(req, res, permission, callback) {
     });
 }
 
+// Escopo (D18 do P4): as turmas e os cursos atribuídos só valem para papel de escopo
+// 'turmas' (professor, professor auxiliar); as escolas atribuídas valem para 'turmas' e
+// 'escolas' (secretaria, coordenação). O administrador ('tudo') não precisa de nenhum.
 function adminAssignedClasses(account) {
-    if (!isProfessorAccount(account) || !Array.isArray(account.assignedClasses)) return [];
+    if (accountScopeKind(account) !== 'turmas' || !Array.isArray(account.assignedClasses)) return [];
     return account.assignedClasses
         .filter(value => value && typeof value === 'object')
         .map(value => ({ courseId: String(value.courseId || '').trim(), className: String(value.className || value.name || '').trim() }))
@@ -638,7 +751,9 @@ function adminAssignedClasses(account) {
 }
 
 function normalizedAssignmentIds(account, field) {
-    if (!isProfessorAccount(account) || !Array.isArray(account && account[field])) return [];
+    const scope = accountScopeKind(account);
+    if (scope === 'tudo' || !Array.isArray(account && account[field])) return [];
+    if (field !== 'assignedSchoolIds' && scope !== 'turmas') return [];
     return [...new Set(account[field].map(value => String(value || '').trim()).filter(Boolean))];
 }
 
@@ -662,7 +777,7 @@ function studentClassNames(student) {
 }
 
 function adminCanAccessClass(account, className, courseId) {
-    if (!isProfessorAccount(account)) return true;
+    if (accountScopeKind(account) === 'tudo') return true;
     const normalizedName = String(className || '').trim();
     let normalizedCourse = String(courseId || '').trim();
     if (!normalizedCourse) {
@@ -677,7 +792,7 @@ function adminCanAccessClass(account, className, courseId) {
 }
 
 function adminAllowedCourseIds(account) {
-    if (!isProfessorAccount(account)) return new Set((db.memory.courses || []).map(course => course.id));
+    if (accountScopeKind(account) === 'tudo') return new Set((db.memory.courses || []).map(course => course.id));
     const schoolIds = new Set(adminAssignedSchoolIds(account));
     const ids = new Set([
         ...adminAssignedCourseIds(account),
@@ -690,12 +805,12 @@ function adminAllowedCourseIds(account) {
 }
 
 function adminCanAccessCourse(account, courseId) {
-    if (!isProfessorAccount(account)) return true;
+    if (accountScopeKind(account) === 'tudo') return true;
     return adminAllowedCourseIds(account).has(String(courseId || '').trim());
 }
 
 function adminCanAccessStudent(account, student) {
-    if (!isProfessorAccount(account)) return true;
+    if (accountScopeKind(account) === 'tudo') return true;
     const entries = student && Array.isArray(student.classes) && student.classes.length
         ? student.classes
         : (student && student.studentClass ? [student.studentClass] : []);
@@ -706,7 +821,7 @@ function adminCanAccessStudent(account, student) {
 }
 
 function adminAllowedSchoolIds(account) {
-    if (!isProfessorAccount(account)) return new Set((db.memory.schools || []).map(s => s.id));
+    if (accountScopeKind(account) === 'tudo') return new Set((db.memory.schools || []).map(s => s.id));
     const courseIds = adminAllowedCourseIds(account);
     const ids = new Set(adminAssignedSchoolIds(account));
     (db.memory.courses || []).forEach(c => { if (courseIds.has(String(c.id)) && c.schoolId) ids.add(String(c.schoolId)); });
@@ -714,12 +829,12 @@ function adminAllowedSchoolIds(account) {
 }
 
 function adminCanAccessSchool(account, schoolId) {
-    if (!isProfessorAccount(account)) return true;
+    if (accountScopeKind(account) === 'tudo') return true;
     return adminAllowedSchoolIds(account).has(String(schoolId || '').trim());
 }
 
 function filterSchoolsForAdmin(schools, account) {
-    return isProfessorAccount(account) ? (schools || []).filter(s => adminCanAccessSchool(account, s.id)) : (schools || []);
+    return accountScopeKind(account) !== 'tudo' ? (schools || []).filter(s => adminCanAccessSchool(account, s.id)) : (schools || []);
 }
 
 function courseContainsItem(course, itemKey) {
@@ -732,22 +847,22 @@ function courseContainsItem(course, itemKey) {
 }
 
 function adminCanAccessItem(account, itemKey) {
-    if (!isProfessorAccount(account) || !itemKey) return true;
+    if (accountScopeKind(account) === 'tudo' || !itemKey) return true;
     const matchingCourses = (db.memory.courses || []).filter(course => courseContainsItem(course, itemKey));
     if (matchingCourses.length === 0) return true;
     return matchingCourses.some(course => adminCanAccessCourse(account, course.id));
 }
 
 function filterClassesForAdmin(classes, account) {
-    return isProfessorAccount(account) ? (classes || []).filter(cls => adminCanAccessClass(account, cls.name, cls.courseId)) : (classes || []);
+    return accountScopeKind(account) !== 'tudo' ? (classes || []).filter(cls => adminCanAccessClass(account, cls.name, cls.courseId)) : (classes || []);
 }
 
 function filterStudentsForAdmin(students, account) {
-    return isProfessorAccount(account) ? (students || []).filter(student => adminCanAccessStudent(account, student)) : (students || []);
+    return accountScopeKind(account) !== 'tudo' ? (students || []).filter(student => adminCanAccessStudent(account, student)) : (students || []);
 }
 
 function filterSubmissionsForAdmin(submissions, account) {
-    if (!isProfessorAccount(account)) return submissions || [];
+    if (accountScopeKind(account) === 'tudo') return submissions || [];
     return (submissions || []).filter(submission => {
         const className = submission && submission.student && submission.student.studentClass;
         const courseId = submission && submission.student && submission.student.courseId;
@@ -778,6 +893,11 @@ function findScopedStudentEmail(pathName, req) {
     if (/^\/(student(?:\/.*)?|reset-password|delete-student|submissions(?:\/.*)?)$/.test(pathName)) {
         return body.originalEmail || body.email || query.email;
     }
+    // Aviso ao responsável e registro do contato (fase 3, B19): o aluno da query ou do
+    // corpo (email). O lote (emails) confere aluno por aluno na rota.
+    if (/^\/(guardian-notices\/student|guardian-contacts)$/.test(pathName)) {
+        return body.email || query.email;
+    }
     if (/^\/(monitor-review|exam-keystrokes)\//.test(pathName)) {
         return query.studentEmail || query.email;
     }
@@ -785,10 +905,14 @@ function findScopedStudentEmail(pathName, req) {
 }
 
 function validateProfessorRequestScope(req, account) {
-    if (!isProfessorAccount(account)) return null;
+    if (accountScopeKind(account) === 'tudo') return null;
     const body = req.body || {};
     const query = req.query || {};
-    const pathName = req.path || '/';
+    // pathName compara (minúsculas, sem barra no fim, como o Express casa a rota); os ids
+    // do caminho saem de rawPath, que guarda a caixa. Assim '/Courses/<id>/Structure', que
+    // o guarda reconhece e a rota roda, não escapa da conferência do curso.
+    const rawPath = trimAdminPath(req.path);
+    const pathName = canonicalAdminPath(req.path);
 
     const classNames = [body.studentClass, body.className, body.targetClass, query.studentClass, query.className]
         .filter(Boolean)
@@ -800,13 +924,34 @@ function validateProfessorRequestScope(req, account) {
     if (/^\/class\/(toggle-registration|delete)$/.test(pathName) && body.name) {
         classNames.push(String(body.name).trim());
     }
-    const pathClass = pathName.match(/^\/(?:monitor-status|monitor-review|export-grades|exam-analytics|proctoring-logs|exam-keystrokes)\/([^/]+)/);
+    const pathClass = rawPath.match(/^\/(?:monitor-status|monitor-review|export-grades|exam-analytics|proctoring-logs|exam-keystrokes)\/([^/]+)/i);
     if (pathClass) classNames.push(safeDecode(pathClass[1]));
-    const applicationPath = pathName.match(/^\/exam-applications\/([^/]+)/);
+    const applicationPath = rawPath.match(/^\/exam-applications\/([^/]+)/i);
     if (applicationPath) {
         const application = (db.memory.examApplications || []).find(item => item.id === safeDecode(applicationPath[1]));
         if (application && !adminCanAccessClass(account, application.studentClass, application.courseId)) {
-            return 'A aplicação solicitada não pertence às turmas atribuídas a esta conta.';
+            return outOfScopeMessage(account, 'A aplicação solicitada');
+        }
+    }
+    // Grupo de alunos pelo caminho (fase 3, P5-S4): a turma do registro do grupo, como a
+    // da aplicação acima. Grupo que não existe segue para a rota (404).
+    const groupPath = rawPath.match(/^\/class-groups\/([^/]+)\/[^/]+$/i);
+    if (groupPath) {
+        const group = findGroup(db.memory, safeDecode(groupPath[1]));
+        if (group && !adminCanAccessClass(account, group.studentClass, group.courseId)) {
+            return outOfScopeMessage(account, 'O grupo solicitado');
+        }
+    }
+    // Conversa com aluno pelo caminho (fase 3, P5-S7a): a turma do registro da conversa,
+    // para o participante. Quem não participa segue para a rota, que responde 404 (sigilo:
+    // outro professor não sabe se a conversa existe).
+    const conversationPath = rawPath.match(/^\/conversations\/([^/]+)\/[^/]+$/i);
+    if (conversationPath) {
+        const conversation = findConversation(db.memory, safeDecode(conversationPath[1]));
+        const instructorEmail = conversation && conversation.instrutor ? String(conversation.instrutor.email || '').trim().toLowerCase() : '';
+        if (conversation && instructorEmail && instructorEmail === String(account.email || '').trim().toLowerCase()
+            && !adminCanAccessClass(account, conversation.studentClass, conversation.courseId)) {
+            return outOfScopeMessage(account, 'A conversa solicitada');
         }
     }
     const requestedCourseId = body.courseId || query.courseId || null;
@@ -825,32 +970,40 @@ function validateProfessorRequestScope(req, account) {
             && requestedClasses.length === currentClasses.length
             && requestedClasses.every((value, index) => value === currentClasses[index]);
     }
-    if (forbiddenClass && !keepsExistingStudentClasses) return 'A turma solicitada não está atribuída a esta conta.';
+    if (forbiddenClass && !keepsExistingStudentClasses) {
+        return accountScopeKind(account) === 'escolas'
+            ? outOfScopeMessage(account, 'A turma solicitada')
+            : 'A turma solicitada não está atribuída a esta conta.';
+    }
 
     const courseIds = [body.courseId, query.courseId].filter(Boolean).map(value => String(value).trim());
-    // Curso pelo caminho: estrutura, alterar e excluir (/courses/:id) e duplicar (a
-    // origem do /clone também precisa estar no escopo; SEG-12).
-    const pathCourse = pathName.match(/^\/courses\/([^/]+)(?:\/(?:structure|clone))?$/);
+    // Curso pelo caminho: estrutura, alterar e excluir (/courses/:id), duplicar (a
+    // origem do /clone também precisa estar no escopo; SEG-12) e exportar o pacote do
+    // curso (/package, P4-S14).
+    const pathCourse = rawPath.match(/^\/courses\/([^/]+)(?:\/(?:structure|clone|package))?$/i);
     if (pathCourse) courseIds.push(safeDecode(pathCourse[1]));
     const forbiddenCourse = courseIds.filter(Boolean).find(courseId => !adminCanAccessCourse(account, courseId));
-    if (forbiddenCourse) return 'O curso solicitado não pertence às turmas atribuídas a esta conta.';
+    if (forbiddenCourse) return outOfScopeMessage(account, 'O curso solicitado');
 
     const itemKeys = [body.itemKey, body.examKey, body.sourceExamKey, query.examKey].filter(Boolean);
-    if (pathName === '/question-bank/delete' && body.key) {
-        const question = (db.memory.questionBank || []).find(item => item.key === body.key);
-        if (question && question.sourceExamKey) itemKeys.push(question.sourceExamKey);
+    // Item do banco que veio de uma prova: alterar, arquivar e excluir só dentro do escopo
+    // da prova de origem (fase 3, P3-S9a; antes só a exclusão conferia, e o update mudava
+    // item que o GET nem mostrava ao professor). Item null na lista (dado antigo) não conta.
+    if (/^\/question-bank\/(?:delete|update|archive)$/.test(pathName) && typeof body.key === 'string' && body.key) {
+        const question = (Array.isArray(db.memory.questionBank) ? db.memory.questionBank : []).find(item => item && item.key === body.key);
+        if (question && typeof question.sourceExamKey === 'string' && question.sourceExamKey) itemKeys.push(question.sourceExamKey);
     }
-    const itemPath = pathName.match(/^\/(?:material|evaluation)\/([^/]+)/);
+    const itemPath = rawPath.match(/^\/(?:material|evaluation)\/([^/]+)/i);
     if (itemPath) itemKeys.push(safeDecode(itemPath[1]));
     const forbiddenItem = itemKeys.find(itemKey => !adminCanAccessItem(account, itemKey));
-    if (forbiddenItem) return 'O conteúdo solicitado não pertence às turmas atribuídas a esta conta.';
+    if (forbiddenItem) return outOfScopeMessage(account, 'O conteúdo solicitado');
 
     const scopedEmail = findScopedStudentEmail(pathName, req);
     if (scopedEmail) {
         const normalizedEmail = String(scopedEmail).trim().toLowerCase();
         const student = (db.memory.students || []).find(item => item.email && item.email.toLowerCase() === normalizedEmail);
         if (student && !adminCanAccessStudent(account, student)) {
-            return 'O aluno solicitado não pertence às turmas atribuídas a esta conta.';
+            return outOfScopeMessage(account, 'O aluno solicitado');
         }
     }
 
@@ -863,30 +1016,27 @@ function validateProfessorRequestScope(req, account) {
 
 function adminRbacGuard(req, res, next) {
     return validateAdmin(req, res, (config, matchedAdmin) => {
+        // Decide sobre o caminho como o Express casa a rota (caixa e barra final).
         const permission = resolveAdminApiPermission(req.method, req.path);
-        // Restauração de backup recusada aqui (antes da rota) também é evento de
-        // segurança: fica no histórico de backup, como as recusas da própria rota.
-        const refuse = body => {
-            if (!isBackupRestoreRequest(req)) return res.status(403).json(body);
-            try {
-                recordBackupAudit(req, matchedAdmin, 'backup_restore_failed', {
-                    error: `Tentativa de restauração recusada: ${String(body.error || '').slice(0, 200)}`,
-                });
-            } catch (_) { /* o registro não pode impedir a recusa */ }
-            return Promise.resolve()
-                .then(() => db.save())
-                .catch(() => {})
-                .then(() => res.status(403).json(body));
-        };
+        const refuse = body => refuseAdminRequest(req, res, matchedAdmin, body);
         // Troca de senha pedida (H5a; com TEST_MODE, só a senha temporária do launcher).
         const passwordChange = adminPasswordChangeState(matchedAdmin);
-        if (passwordChange.required && !['/whoami', '/change-password'].includes(req.path)) {
+        if (passwordChange.required && !['/whoami', '/change-password'].includes(canonicalAdminPath(req.path))) {
             return refuse(passwordChangeRequiredBody(passwordChange.reason));
         }
-        if (permission === undefined && isProfessorAccount(matchedAdmin)) {
-            return refuse({ error: 'Esta operação administrativa não está liberada para professores.' });
+        // Rota sem regra no catálogo: só o administrador pleno passa (o teste de catálogo
+        // exige regra para toda rota de /api/admin).
+        if (permission === undefined && !isFullAdmin(matchedAdmin)) {
+            return refuse({ error: isProfessorAccount(matchedAdmin)
+                ? 'Esta operação administrativa não está liberada para professores.'
+                : 'Esta operação administrativa é só do administrador.' });
         }
         if (!canAccessAdminPermission(matchedAdmin, permission)) {
+            return refuse({ error: 'Sua conta não possui permissão para esta operação.' });
+        }
+        // Ação do corpo que pede mais que a regra (anular no attempt-action pede page.results).
+        const extraPermission = resolveAdminApiExtraPermission(req.method, req.path, req.body);
+        if (extraPermission && !canAccessAdminPermission(matchedAdmin, extraPermission)) {
             return refuse({ error: 'Sua conta não possui permissão para esta operação.' });
         }
         const scopeError = validateProfessorRequestScope(req, matchedAdmin);
@@ -1000,6 +1150,36 @@ function sanitizeEvaluationForStudent(evaluation) {
 }
 
 // Sanitização de Submissão para Aluno
+// Campos da questão que vão para a revisão do aluno com o gabarito liberado (D12 do P3).
+// Tipos de questão com resposta digitada (fase 3, P3-S1).
+const TYPED_ANSWER_TYPES = new Set(['numeric', 'short_answer', 'essay']);
+
+function studentReviewQuestionFields(question) {
+    const out = {};
+    if (!question || typeof question !== 'object') return out;
+    if (typeof question.type === 'string' && question.type) out.type = question.type;
+    const points = Number(question.points);
+    if (Number.isFinite(points) && points > 0) out.points = points;
+    if (typeof question.explanation === 'string' && question.explanation.trim()) out.explanation = question.explanation;
+    if (Array.isArray(question.rubric) && question.rubric.length) {
+        out.rubric = question.rubric
+            .filter(item => item && typeof item === 'object')
+            .map(item => ({ id: String(item.id || ''), nome: String(item.nome || ''), pontos: Number(item.pontos) || 0 }));
+    }
+    if (question.numeric && typeof question.numeric === 'object' && typeof question.numeric.unit === 'string' && question.numeric.unit) {
+        out.unit = question.numeric.unit;
+    }
+    // O valor certo da numérica e as respostas aceitas da resposta curta, como texto
+    // ("3,5 (± 0,1) ms", "rede ou network"): com o gabarito liberado o aluno vê o que
+    // valia, como vê a letra certa nas de escolha (A18, ajuste 2; antes ficava "-"). A
+    // resposta esperada da dissertativa continua só do professor.
+    if (question.type === 'numeric' || question.type === 'short_answer') {
+        const key = answerKeyText(question, question.type);
+        if (key) out.answerKeyText = key;
+    }
+    return out;
+}
+
 function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
     // Letras como o aluno viu na tela (posição na versão dele), não as originais (AVA-05).
     const submission = submissionWithSeenLetters(rawSubmission);
@@ -1008,11 +1188,41 @@ function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
     const rawScore = submission && submission.score;
     const scoreValue = typeof rawScore === 'number' ? rawScore : Number(rawScore);
     const scoreValid = rawScore !== null && rawScore !== undefined && rawScore !== '' && Number.isFinite(scoreValue) && scoreValue >= 0 && scoreValue <= 100;
-    const gradePublished = submission && submission.gradePublished === true && scoreValid;
+    // Fase 3 (P3-S4a): a entrega que espera a correção do professor nunca mostra nota ao
+    // aluno, nem a parcial das objetivas (P-B6): ele vê "Aguardando correção". A anulada
+    // por integridade mostra a decisão com a nota publicada ('zero' vale 0;
+    // 'desconsiderar' não tem nota).
+    const decision = integrityDecision(submission);
+    const awaiting = decision === null && isAwaitingCorrection(submission);
+    const gradePublished = submission && submission.gradePublished === true && scoreValid && !awaiting && decision !== 'desconsiderar';
     // scoreHistory (notas anteriores de cada recorreção) é do professor: revelava a
-    // nota antes da publicação.
-    const { examSnapshot, scoreHistory, ...submissionWithoutSnapshot } = submission || {};
+    // nota antes da publicação. correcao e integrity (rascunho e motivos do professor)
+    // saem e voltam só com o que o aluno pode ver, mais abaixo.
+    const { examSnapshot, scoreHistory, correcao, integrity, pedidosRevisao, ...submissionWithoutSnapshot } = submission || {};
     const safeGrade = { ...submissionWithoutSnapshot, gradePublished };
+    // Pedidos de revisão da nota (P3-S5 / A19): os do aluno, com a resposta do professor,
+    // sem a conta de quem respondeu.
+    if (Array.isArray(pedidosRevisao) && pedidosRevisao.length) {
+        safeGrade.pedidosRevisao = reviewRequestsForStudent(submission);
+    }
+    if (awaiting) safeGrade.aguardandoCorrecao = true;
+    // A anulação é decisão sobre a nota: o aluno fica sabendo com a nota publicada.
+    if (decision && submission.gradePublished === true) safeGrade.anulada = decision;
+    if (gradePublished && decision === 'zero') {
+        safeGrade.score = 0;
+        if (safeGrade.pointsEarned !== undefined) safeGrade.pointsEarned = 0;
+        // Os acertos da tentativa anulada não valem: "1/2 acertos" ao lado da nota 0
+        // desmentiria a decisão. A correção de cada questão (certa ou errada, com o
+        // gabarito liberado) continua, sem os pontos.
+        delete safeGrade.correctCount;
+        delete safeGrade.totalCount;
+        delete safeGrade.consolidatedScore;
+    }
+    // Comentário geral da correção concluída: com a nota publicada (D12).
+    const finishedCorrection = !awaiting && correcao && typeof correcao === 'object' && !Array.isArray(correcao) ? correcao : null;
+    if (gradePublished && finishedCorrection && typeof finishedCorrection.comentarioGeral === 'string' && finishedCorrection.comentarioGeral.trim()) {
+        safeGrade.comentarioGeral = finishedCorrection.comentarioGeral;
+    }
     // Registro da entrega do servidor que o envio atrasado substituiu: é auditoria do
     // professor e guarda a nota daquela versão, então nunca vai para o aluno.
     delete safeGrade.serverFinalization;
@@ -1021,10 +1231,15 @@ function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
     delete safeGrade.reopenableState;
     delete safeGrade.reopenedFrom;
     delete safeGrade.restoredAfterDiscard;
+    // Quem recolheu a prova no Monitor (P3-S8): registro do professor.
+    delete safeGrade.collectedBy;
     if (!gradePublished) {
         delete safeGrade.score;
         delete safeGrade.correctCount;
         delete safeGrade.totalCount;
+        // Pontos da entrega (fase 3, P3-S1): são a nota também.
+        delete safeGrade.pointsEarned;
+        delete safeGrade.pointsPossible;
         delete safeGrade.consolidatedScore;
         safeGrade.countsTowardResult = false;
     }
@@ -1032,6 +1247,10 @@ function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
         // Gabarito liberado: expõe o conteúdo das questões (enunciado + alternativas)
         // a partir do examSnapshot para permitir a visualização completa da prova.
         // O snapshot em si não é devolvido; apenas os campos necessários e seguros.
+        // Com o gabarito vêm também a explicação, o tipo, os pontos e os critérios da
+        // rubrica de cada questão (D12 do P3), e o gabarito da numérica e da resposta curta
+        // como texto (answerKeyText); a resposta esperada da dissertativa continua só do
+        // professor.
         const snapshotQuestions = Array.isArray(examSnapshot?.questions) ? examSnapshot.questions : [];
         if (snapshotQuestions.length) {
             safeGrade.examQuestions = snapshotQuestions.map(question => ({
@@ -1042,18 +1261,63 @@ function sanitizeSubmissionForStudent(rawSubmission, canViewAnswerKey) {
                         letter: String(alt?.letter || '').toUpperCase(),
                         text: typeof alt?.text === 'string' ? alt.text : ''
                     }))
-                    : []
+                    : [],
+                ...studentReviewQuestionFields(question),
             }));
+        }
+        // Pontos, comentário e rubrica da correção do professor, por questão: só da
+        // correção concluída (o rascunho não vai) e com a nota publicada (os pontos são a
+        // nota). Esperando correção, nenhum ponto vai: a parte objetiva seria a nota parcial.
+        const allItems = correcao && typeof correcao === 'object' && correcao.itens && typeof correcao.itens === 'object' && !Array.isArray(correcao.itens)
+            ? correcao.itens
+            : {};
+        const items = finishedCorrection && gradePublished ? allItems : {};
+        if (Array.isArray(safeGrade.gradedAnswers)) {
+            safeGrade.gradedAnswers = safeGrade.gradedAnswers.map(answer => {
+                if (!answer || typeof answer !== 'object') return answer;
+                const copy = { ...answer };
+                // Anulada com 'zero': os pontos de cada questão não valem (a nota é 0).
+                if (decision === 'zero') delete copy.pointsEarned;
+                if (!gradePublished) {
+                    // Os pontos de cada questão são a nota: só com ela publicada. A
+                    // questão que o professor corrigiu (ou que espera por ele) também não
+                    // diz se ficou certa antes disso.
+                    delete copy.pointsEarned;
+                    delete copy.pending;
+                    const manual = allItems[answer.questionNumber] || allItems[String(answer.questionNumber)];
+                    if (awaiting || copy.type === 'essay' || (manual && typeof manual === 'object')) delete copy.isCorrect;
+                }
+                const item = items[answer.questionNumber] || items[String(answer.questionNumber)];
+                if (item && typeof item === 'object') {
+                    if (typeof item.comentario === 'string' && item.comentario.trim()) copy.comentario = item.comentario;
+                    if (item.rubrica && typeof item.rubrica === 'object' && !Array.isArray(item.rubrica)) copy.rubrica = { ...item.rubrica };
+                }
+                return copy;
+            });
         }
         return safeGrade;
     }
 
+    // Sem gabarito, a unidade da numérica (o aluno já a via na prova) acompanha a resposta
+    // dele: "3,5 ms", e não só "3,5" (A18). O tipo vai só nas questões digitadas, para a
+    // tela mostrar a resposta escrita; as de letra continuam só com a letra.
+    const unitByNumber = new Map();
+    (Array.isArray(examSnapshot?.questions) ? examSnapshot.questions : []).forEach(question => {
+        const unit = question?.numeric && typeof question.numeric.unit === 'string' ? question.numeric.unit.trim() : '';
+        if (unit) unitByNumber.set(Number(question?.originalNumber ?? question?.number), unit);
+    });
     return {
         ...safeGrade,
         gradedAnswers: Array.isArray(submission.gradedAnswers)
             ? submission.gradedAnswers.map(ans => ({
                 questionNumber: ans.questionNumber,
-                studentChoice: ans.studentChoice || null
+                ...(TYPED_ANSWER_TYPES.has(ans.type) ? { type: ans.type } : {}),
+                ...(ans.type === 'numeric' && unitByNumber.has(Number(ans.questionNumber)) ? { unit: unitByNumber.get(Number(ans.questionNumber)) } : {}),
+                studentChoice: ans.studentChoice || null,
+                // Tipos da fase 3 (P3-S1): a resposta do próprio aluno (várias corretas e
+                // digitada), sem gabarito nem pontos.
+                ...(Array.isArray(ans.studentChoices) && ans.studentChoices.length ? { studentChoices: ans.studentChoices } : {}),
+                ...(ans.studentResponse != null && ans.studentResponse !== '' ? { studentResponse: String(ans.studentResponse) } : {}),
             }))
             : []
     };
@@ -1168,6 +1432,16 @@ function getReleasedItemsForClass(cls, studentEmail) {
     });
 
     const normalizedEmail = (studentEmail || '').trim().toLowerCase();
+    // Fusão (P5-S5, D18): turma -> grupos do aluno (liberado em qualquer grupo vence) ->
+    // exceção individual. Sem grupos (ou sem groupReleasedItems), o mesmo de antes.
+    if (normalizedEmail && cls.groupReleasedItems) {
+        const examKeys = new Set();
+        courseStructure.forEach(mod => (mod.units || mod.items || []).forEach(u => { if (u.avaliacaoKey) examKeys.add(u.avaliacaoKey); }));
+        Object.entries(groupReleasedItemsFor(db.memory, cls, normalizedEmail)).forEach(([key, value]) => {
+            // A prova online não se libera por grupo (D18): só o "Para quem" da aplicação.
+            if (!examKeys.has(key)) released[key] = value;
+        });
+    }
     if (normalizedEmail && cls.studentReleasedItems && cls.studentReleasedItems[normalizedEmail]) {
         Object.assign(released, cls.studentReleasedItems[normalizedEmail]);
     }
@@ -1315,6 +1589,8 @@ function initializeExamState(state, onlineConfig) {
         state.assignedVersion = 'A';
         state.versionAssigned = false;
         state.assignedQuestionNumbers = null;
+        state.drawSeed = null;
+        state.drawGroups = null;
         state.individualTimeAdjustment = 0;
         state.tokenValidated = false;
         state.focusLocked = false;
@@ -1331,6 +1607,15 @@ function initializeExamState(state, onlineConfig) {
     const assigned = String(state.assignedVersion || 'A').toUpperCase();
     const snapshot = snapshots.find(item => String(item && item.version || 'A').toUpperCase() === assigned)
         || snapshots[0];
+
+    // Sorteio por aluno (P3-S11, D24): as questões desta tentativa saem do pool da aplicação
+    // pela semente guardada nela (utils/examDraw.js); a mesma semente dá o mesmo sorteio.
+    const drawApplication = state.applicationId
+        ? (db.memory.examApplications || []).find(item => item && item.id === state.applicationId) || null
+        : null;
+    if (drawApplication && isPerStudentDraw(drawApplication) && ensureAttemptDraw(state, drawApplication, snapshot)) {
+        changed = true;
+    }
 
     if (!Array.isArray(state.assignedQuestionNumbers) && snapshot && Array.isArray(snapshot.questions)) {
         state.assignedQuestionNumbers = snapshot.questions
@@ -1393,6 +1678,7 @@ module.exports = {
     DB_CLASSES_FILE,
     DB_ADMINS_FILE,
     normalizeIp,
+    checkPreviewToken,
     validateStudentSession,
     resolveRequester,
     validateAnySession,
@@ -1402,6 +1688,8 @@ module.exports = {
     validateAdminPermission,
     adminRbacGuard,
     isProfessorAccount,
+    isFullAdmin,
+    accountScopeKind,
     adminAssignedCourseIds,
     adminAssignedSchoolIds,
     adminAssignedClassNames,

@@ -9,9 +9,12 @@ const { parseEvaluationMarkdown } = require('./utils/parser.js');
 const runtimePaths = require('./runtimePaths.js');
 const { resolveInside } = require('./utils/safePath.js');
 const { BUILD_ID_HEADER, currentBuildId, verifyBuild } = require('./utils/buildIntegrity.js');
-const { studentBelongsToClass, getReleasedItemsForClass, isProfessorAccount, resolveAdminSession, assignRequestId } = require('./middlewares.js');
+const { studentBelongsToClass, getReleasedItemsForClass, resolveAdminSession, assignRequestId, canStudentViewAnswerKey, checkPreviewToken } = require('./middlewares.js');
+const { previewSessionGuard, PREVIEW_HEADER } = require('./utils/previewAccess.js');
+const { isFullAdmin } = require('./utils/adminRoles.js');
 const { crashLogPath, logError } = require('./utils/errorLog.js');
 const { safeImageSegments, studentHasApprovedClass, uploadReferencedInReleasedContent, uploadAttachedToContent } = require('./utils/contentMedia.js');
+const { studentCanSeeExamUpload } = require('./utils/examMedia.js');
 const { fileLooksLikeBackup } = require('./utils/backup.js');
 const { studentCanDownloadLibraryFile } = require('./utils/studentLibrary.js');
 const { createPersistenceContext } = require('./utils/persistenceContext.js');
@@ -20,12 +23,15 @@ const { SERVER_INSTANCE_ID, SESSION_RESUME_MAX_DOWNTIME_MS } = require('./utils/
 const { compressTextResponses } = require('./utils/httpCompression.js');
 const { serveBuildAssets, sendAssetNotFound, setNoStore } = require('./utils/staticAssets.js');
 const serverLifecycle = require('./utils/serverLifecycle.js');
+const { keepAwake } = require('./utils/keepAwake.js');
 const { SYNCED_FOLDER_WARNING } = require('./utils/syncedFolder.js');
-const { createNetworkPolicy, networkHttpsStatus, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
+const { createNetworkPolicy, networkHttpsStatus, studentNameUrl, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
 const { consoleLines, createAddressWatcher, networkAddresses, WATCH_INTERVAL_MS: NETWORK_WATCH_INTERVAL_MS } = require('./utils/networkAddresses.js');
 const { createDualServer } = require('./utils/dualListener.js');
 const secureConnection = require('./utils/secureConnection.js');
 const { SERVER_RENEW_BEFORE_MS } = require('./utils/tlsCertificates.js');
+const mdns = require('./utils/mdnsResponder.js');
+const { recordAudit } = require('./utils/audit.js');
 const { securityHeaders } = require('./utils/securityHeaders.js');
 
 // Registro de falhas do servidor: o único é utils/errorLog.js (data/crash.log, 5 MB), e o
@@ -113,7 +119,12 @@ app.use((req, res, next) => {
 app.use(compressTextResponses({ minBytes: 1024, maxBytes: 32 * 1024 * 1024, level: 6 }));
 const adminJsonParser = express.json({ limit: ADMIN_JSON_LIMIT });
 const defaultJsonParser = express.json({ limit: DEFAULT_JSON_LIMIT });
+// Primeiro acesso (A20): rota pública, até 4 KB contados no que chega (vale também para o
+// envio em pedaços, sem Content-Length), com ou sem sessão.
+const { isFirstAdminPath, FIRST_ADMIN_MAX_BODY_BYTES } = require('./routes/setupMode.js');
+const firstAdminJsonParser = express.json({ limit: FIRST_ADMIN_MAX_BODY_BYTES });
 function jsonParserFor(req) {
+    if (isFirstAdminPath(req.path)) return firstAdminJsonParser;
     if (resolveAdminSession(req)) return adminJsonParser;
     return defaultJsonParser;
 }
@@ -173,11 +184,19 @@ async function sendControlledFile(baseDir, relativePath, req, res) {
     // Só sessão gravada, dentro do prazo e de conta que existe (utils/authSessions.js):
     // '?access=__proto__' entregava arquivo protegido, e o token de instrutor vencido ou
     // de conta apagada continuava abrindo arquivo. O aluno precisa de conta ativa.
+    // Pré-visualização como aluno (P5-S6a): o token da prévia (no cabeçalho, que vale mais
+    // que os outros, ou no ?access= do link da biblioteca) abre o que o aluno virtual da
+    // turma abriria, pelas mesmas regras do aluno.
+    const previewHeader = String(req.get(PREVIEW_HEADER) || '');
     const now = Date.now();
-    const adminCheck = accessToken ? checkAdminSessionToken(accessToken, now) : null;
+    const adminCheck = accessToken && !previewHeader ? checkAdminSessionToken(accessToken, now) : null;
     const adminSession = adminCheck && adminCheck.ok ? adminCheck.session : null;
-    const studentCheck = accessToken && !adminSession ? checkStudentSessionToken(accessToken, now) : null;
-    const studentEmail = studentCheck && studentCheck.ok ? studentCheck.email : undefined;
+    const studentCheck = accessToken && !previewHeader && !adminSession ? checkStudentSessionToken(accessToken, now) : null;
+    const realStudentEmail = studentCheck && studentCheck.ok ? studentCheck.email : undefined;
+    const previewCandidate = previewHeader || (!adminSession && !realStudentEmail ? accessToken : '');
+    const previewCheck = previewCandidate ? checkPreviewToken(previewCandidate, now) : null;
+    const previewStudent = previewCheck && previewCheck.ok ? previewCheck.student : null;
+    const studentEmail = previewStudent ? previewStudent.email : realStudentEmail;
     const publicBrandingFile = baseDir === runtimePaths.UPLOADS_DIR && Object.values(db.memory.branding || {}).some(value => {
         if (typeof value !== 'string' || !value.startsWith('/uploads/')) return false;
         return path.basename(value.split('?')[0]) === filename;
@@ -196,7 +215,7 @@ async function sendControlledFile(baseDir, relativePath, req, res) {
         // turma ou link de material com '/uploads/<nome>.json'), então o vínculo não basta.
         const sessionEmail = adminSession ? String(adminSession.email || '').toLowerCase() : '';
         const account = sessionEmail ? (db.memory.admins || []).find(item => item && item.email && item.email.toLowerCase() === sessionEmail) : null;
-        const isAdministrator = !!account && !isProfessorAccount(account);
+        const isAdministrator = !!account && isFullAdmin(account);
         if (!isAdministrator) {
             let backupLike = true;
             try { backupLike = await fileLooksLikeBackup(target); } catch (error) { backupLike = true; }
@@ -206,7 +225,8 @@ async function sendControlledFile(baseDir, relativePath, req, res) {
         }
     }
     if (studentEmail && !adminSession && !publicBrandingFile) {
-        const student = (db.memory.students || []).find(item => item.email && item.email.toLowerCase() === studentEmail.toLowerCase());
+        const student = previewStudent
+            || (db.memory.students || []).find(item => item.email && item.email.toLowerCase() === studentEmail.toLowerCase());
         if (isContentImage) {
             // Imagens das apostilas: aluno com matrícula aprovada (UXA-09).
             if (!studentHasApprovedClass(student, studentBelongsToClass)) return res.status(403).json({ error: 'Arquivo não disponível para alunos.' });
@@ -221,10 +241,16 @@ async function sendControlledFile(baseDir, relativePath, req, res) {
             } else {
                 // Upload sem item de biblioteca só sai para o aluno quando é imagem citada
                 // numa apostila liberada para a turma dele (imagem inserida pelo editor,
-                // UXA-X2). Sem esse guard, qualquer upload era servido a qualquer aluno.
-                const allowed = INLINE_IMAGE_EXTENSIONS.includes(ext) && await uploadReferencedInReleasedContent({
+                // UXA-X2) ou numa questão de prova que ele pode ver agora: a da tentativa
+                // aberta dele, ou a de uma entrega dele com o gabarito liberado (D11 do P3,
+                // utils/examMedia.js). Sem esse guard, qualquer upload era servido a
+                // qualquer aluno; sem a regra da prova, a imagem da questão não aparecia.
+                const image = INLINE_IMAGE_EXTENSIONS.includes(ext);
+                const allowed = image && (await uploadReferencedInReleasedContent({
                     student, studentEmail, filename, studentBelongsToClass, getReleasedItemsForClass,
-                });
+                }) || studentCanSeeExamUpload({
+                    student, studentEmail, filename, studentBelongsToClass, canViewAnswerKey: canStudentViewAnswerKey,
+                }));
                 if (!allowed) return res.status(403).json({ error: 'Arquivo não disponível para alunos.' });
             }
         }
@@ -275,7 +301,13 @@ app.use((req, res, next) => {
     const isStudentFlow = req.path.startsWith('/api/student') || req.path.startsWith('/api/forum')
         || req.path === '/api/ping' || req.path === '/data.js' || req.path === '/api/data.js'
         || (/^\/[^/]+\.md$/.test(req.path) && !isAuthenticatedAdmin);
-    if (isStudentFlow && st.maintenance && st.maintenance.enabled && !isAuthenticatedAdmin) {
+    // A pré-visualização (P5-S6a) é do instrutor: com a prévia válida, ele vê o portal
+    // também em manutenção (o cliente não manda x-admin-session nas rotas do aluno, D21);
+    // o previewSessionGuard, logo abaixo, continua só deixando passar a leitura.
+    const maintenanceOn = !!(st.maintenance && st.maintenance.enabled);
+    const previewHeader = maintenanceOn && isStudentFlow && !isAuthenticatedAdmin ? String(req.get(PREVIEW_HEADER) || '') : '';
+    const isInstructorPreview = !!previewHeader && checkPreviewToken(previewHeader).ok;
+    if (isStudentFlow && maintenanceOn && !isAuthenticatedAdmin && !isInstructorPreview) {
         return res.status(503).json({ error: st.maintenance.message || 'Sistema em manutenção.', maintenance: true });
     }
     next();
@@ -283,15 +315,30 @@ app.use((req, res, next) => {
 
 // Camada 5.3: toda rota /api/admin exige autenticação, capability e escopo.
 app.use('/api/admin', adminRbacGuard);
+// Pré-visualização como aluno (P5-S6a): com x-preview-session, só as rotas de leitura de
+// utils/previewAccess.js (PREVIEW_READ_ROUTES) passam; as outras respondem 403
+// preview_read_only. Antes de proctoringRoutes, porque log-activity grava.
+app.use(previewSessionGuard);
 app.use(proctoringRoutes);
 // Modo teste (ativo só com TEST_MODE=1)
 const testRoutes = require('./routes/testmode.js');
 app.use(testRoutes);
 const setupModeRoutes = require('./routes/setupMode.js');
 app.use(setupModeRoutes);
+// Rotas públicas da fase 3 (sem login, fora de /api/admin): /iclass-licencas.txt (A21b) e a
+// validação do certificado (B16 / P4-S11), com limite de consultas por IP. Depois de
+// setupModeRoutes e antes de commonRoutes e privacy.js (ordem_no_createApp do plano;
+// test/backend/public-routes.test.js).
+app.use(require('./routes/public.js'));
 app.use(commonRoutes);
 // Termos e Privacidade (H8a-1): rotas públicas e, no H8a-2, as do aluno; antes das do aluno.
 app.use(require('./routes/privacy.js'));
+// Rotas novas do aluno da fase 3 (ordem_no_createApp do plano), antes de student.js:
+// tarefas do aluno (C5 / P1-c; router próprio, com multer e os limites da tarefa), parte
+// acadêmica (P2) e comunicação e turma (P5: os grupos do aluno no P5-S4).
+app.use(require('./routes/studentAssignments.js').createStudentAssignmentsRouter());
+app.use(require('./routes/studentAcademic.js'));
+app.use(require('./routes/studentMessages.js'));
 app.use(studentRoutes);
 app.use(adminRoutes);
 
@@ -349,6 +396,22 @@ function resumeSessions(run) {
     return result;
 }
 
+// Depois do init (A0): o console diz o que a atualização fez, e data/backups/
+// atualizacoes.json recebe o histórico (o launcher lê sem abrir o banco). Falha ao gravar
+// o arquivo só avisa.
+function reportSchemaUpdate() {
+    const info = db.schemaBootInfo();
+    if (!info || !info.atualizacao) return;
+    const steps = info.aplicadasAgora.length;
+    if (!info.bancoNovo) {
+        const what = steps ? `${steps} etapa${steps === 1 ? '' : 's'}` : 'nenhuma etapa nova';
+        console.log(`🔄 Dados atualizados para a versão ${info.atualizacao.para || 'atual'}: ${what}${info.atualizacao.backup ? ` (backup de antes: ${info.atualizacao.backup})` : ''}.`);
+    }
+    const meta = db.memory.schemaMeta;
+    require('./utils/backup.js').writeUpdatesFile(meta && Array.isArray(meta.atualizacoes) ? meta.atualizacoes : [])
+        .catch(err => console.warn(`⚠️ Não foi possível gravar data/backups/atualizacoes.json: ${(err && err.code) || (err && err.message) || err}`));
+}
+
 // Estado do servidor antes de atender (H3b, ordem do boot): banco, tempo fora do ar,
 // sessões, migração do fórum, lixeira, devolução do tempo das provas em andamento,
 // gravação, primeira varredura do fim do tempo e heartbeat, nesta ordem. A devolução vem
@@ -358,13 +421,18 @@ function resumeSessions(run) {
 async function prepareServer() {
     // 1) Banco (carga e migrações). A falha aqui sai com o código próprio (H3c,
     // describeBootFailure): banco danificado 3, as outras 1 (o supervisor tenta de novo).
+    // Fase 3 (A0): antes de qualquer gravação o init lê a versão dos dados (schema_meta);
+    // banco de versão mais nova sai com 2; com migração pendente, o backup
+    // 'pre-atualizacao' conferido (fase 'backup-atualizacao'; falha: saída 2 sem gravar
+    // nada) e depois as migrações do registro (fase 'migrando'), gravadas uma vez.
     serverLifecycle.setBootPhase('loading');
     try {
-        await db.init();
+        await db.init({ onPhase: phase => serverLifecycle.setBootPhase(phase) });
     } catch (err) {
         if (err && typeof err === 'object') err.bootStage = 'database';
         throw err;
     }
+    reportSchemaUpdate();
     serverLifecycle.setBootPhase('restoring');
     // Restauração de backup interrompida no meio (o processo caiu durante o applyRestore;
     // decisões §12): o marcador em data/.restauracao/desfazer está lá, e tudo volta ao que
@@ -426,6 +494,38 @@ async function prepareServer() {
     sweepTrash();
     serverLifecycle.registerTimer('trash', setInterval(sweepTrash, 6 * 3600000));
 
+    // 5b) Envios de tarefa que caíram no meio (fase 3, P1): o que sobrou em
+    // data/entregas/.recebendo com mais de 1 h sai. Arrumação de arquivo, não migração;
+    // nunca toca os arquivos já gravados das entregas. Falha aqui não impede o boot.
+    try {
+        const removed = await require('./utils/assignmentFiles.js').cleanupReceivingDir();
+        if (removed) console.log(`🧹 Entregas: ${removed} envio(s) interrompido(s) removido(s) de .recebendo.`);
+    } catch (e) { logCrash('limpeza de envios interrompidos', e); }
+
+    // 5b2) Pacotes de curso excluído com a regravação do anonimizar/apagar de vez ainda
+    // pendente (fase 3, C18, LGPD): a fila gravada no banco (assignmentBundleRewrites) é
+    // relida e cada regravação é tentada de novo; a que falhar de novo fica e é tentada
+    // depois da próxima gravação. Antes a pendência ficava só na memória e se perdia com o
+    // servidor desligado, e restaurar o curso trazia de volta a entrega do aluno
+    // anonimizado. Falha aqui não impede o boot.
+    try {
+        const lifecycle = require('./utils/assignmentLifecycle.js');
+        const queued = Array.isArray(db.memory[lifecycle.BUNDLE_QUEUE]) ? db.memory[lifecycle.BUNDLE_QUEUE].length : 0;
+        if (queued) {
+            const result = lifecycle.processPendingBundleRewrites(db.memory, { save: options => db.save(options), afterNextCommit: db.afterNextCommit });
+            await result.gravacao;
+            console.log(`🔒 Pacotes de curso: ${result.feitas} regravação(ões) pendente(s) concluída(s)${result.pendentes ? `, ${result.pendentes} ainda pendente(s)` : ''}.`);
+        }
+    } catch (e) { logCrash('regravação pendente de pacote de curso', e); }
+
+    // 5c) Importação de pacote de curso que caiu no meio (fase 3, A14): a pasta de
+    // trabalho .pacote-<id> dentro de content/ e de uploads/ sai no boot, inteira (nenhuma
+    // importação está rodando agora). Só a pasta de trabalho: nada fora dela é tocado.
+    try {
+        const removed = require('./utils/coursePackage.js').cleanStaleStaging(undefined, Date.now(), 0);
+        if (removed) console.log(`🧹 Pacote de curso: ${removed} pasta(s) de importação interrompida removida(s).`);
+    } catch (e) { logCrash('limpeza de importações de pacote interrompidas', e); }
+
     // 6) e 7) O tempo em que o servidor ficou fora do ar (do último heartbeat até agora)
     // vira pausa das provas em andamento, até 15 min (utils/serverLifecycle.js), e é
     // gravado antes da primeira varredura. Falha de gravação não impede o boot: a memória
@@ -439,12 +539,34 @@ async function prepareServer() {
     // respostas salvas, mesmo que o aluno nunca mais sincronize (sem rede, sem bateria).
     // No boot também recupera tentativas 'expired' deixadas por versões antigas.
     const { settleExpiredAttempts } = require('./utils/examDeadline.js');
+    // 8b) Agendamento de prova e de material (P3-S12, D25 a D27; contrato C10): na mesma
+    // volta, depois da devolução do tempo parado e antes do fim do tempo das tentativas, a
+    // aplicação agendada abre (ou fica "perdida", D26: o servidor estava desligado em toda
+    // a janela), fecha entregando o que foi salvo e o material agendado é liberado. A
+    // primeira volta é a do boot: o servidor que ligou no meio da janela abre a prova na
+    // hora e avisa o professor no "Precisa de você".
+    const examSchedule = require('./utils/examSchedule.js');
+    function sweepSchedules() {
+        try {
+            const outcome = examSchedule.sweepSchedules(db.memory, { now: Date.now() });
+            // A hora real do que saiu depois do horário (servidor desligado) vai no log (A18).
+            examSchedule.sweepLogLines(outcome).forEach(line => console.log(line));
+            (outcome.errors || []).forEach(item => logCrash('agendamento da prova ' + item.applicationId, new Error(item.error || 'falha')));
+            return outcome.changed;
+        } catch (e) {
+            logCrash('agendamento de prova e de material', e);
+            return false;
+        }
+    }
     function sweepExpiredAttempts() {
         try {
             // Computador suspenso ou processo parado desde a última volta: o tempo parado
             // é devolvido antes de qualquer tentativa ser finalizada.
             serverLifecycle.detectGap(Date.now());
-            const { finalized, discarded, changed } = settleExpiredAttempts(db.memory);
+            const scheduleChanged = sweepSchedules();
+            const settled = settleExpiredAttempts(db.memory);
+            const { finalized, discarded } = settled;
+            const changed = settled.changed || scheduleChanged;
             const recovered = finalized.filter(item => item.recoveredAfterFinish).length;
             if (finalized.length > recovered) console.log('⏱️  Fim do tempo: ' + (finalized.length - recovered) + ' tentativa(s) entregue(s) automaticamente.');
             // Tentativas sem entrega deixadas por versões antigas em aplicações já encerradas:
@@ -457,6 +579,10 @@ async function prepareServer() {
             // crash.log pelo motor (uma linha por minuto) e é regravada sozinha.
             if (changed) db.save({ detached: true }).catch(err => { if (!err || err.code !== 'ICLASS_DB_WRITE') logCrash('finalização de tentativas vencidas', err); });
         } catch (e) { logCrash('finalização de tentativas vencidas', e); }
+        // Com prova em andamento, o computador não dorme (A17 / P6-S5, D13): o pedido ao
+        // Windows abre na primeira aplicação em andamento e fecha depois da última (fora
+        // do Windows não faz nada). Na mesma volta do timer, depois das contas da agenda.
+        try { keepAwake.sync(db.memory); } catch (e) { logCrash('computador acordado durante a prova', e); }
     }
     serverLifecycle.setBootPhase('checking');
     sweepExpiredAttempts();
@@ -594,7 +720,7 @@ const BOOT_HTML = `<!doctype html>
 // app; /api/health com a fase do boot; o resto de /api com 503 {starting:true} e
 // Retry-After 3; as páginas com o aviso "iniciando" em HTML que se recarrega sozinho.
 function createBootApp() {
-    const { startingHealthBody, handleSystemControl } = require('./routes/systemHealth.js');
+    const { startingHealthBody, handleControlStatus, handleSystemControl } = require('./routes/systemHealth.js');
     const { errorHandler } = require('./middlewares.js');
     const boot = express();
     boot.disable('x-powered-by');
@@ -605,6 +731,8 @@ function createBootApp() {
     // A rota de controle do launcher vale também durante o boot: parar ou reiniciar um
     // servidor que ainda carrega o banco sem precisar do taskkill.
     boot.post('/api/system/control', express.json({ limit: '1kb' }), handleSystemControl);
+    // E a situação para o launcher (A16): a fase do boot, sem provas nem alunos ainda.
+    boot.get('/api/system/control/status', handleControlStatus);
     boot.get('/api/health', (req, res) => {
         res.set('Cache-Control', 'no-store');
         res.set('Retry-After', '3');
@@ -634,6 +762,25 @@ function describeBootFailure(cause, err, { port = PORT } = {}) {
     const code = err && typeof err === 'object' ? String(err.code || '') : '';
     const detail = err && typeof err === 'object' && err.message ? err.message : String(err);
     if (cause === 'build') {
+        // Pacote de release (A15, D14 do P6): o web/dist não bate com o release-manifest.json.
+        // Compilar não resolve (o pacote nem tem web/src): o caminho é reinstalar a versão.
+        if (code === 'ICLASS_BUILD_TAMPERED') {
+            const details = err && err.details && typeof err.details === 'object' ? err.details : {};
+            const listed = [
+                ...(Array.isArray(details.faltando) ? details.faltando.map(file => `${file} (faltando)`) : []),
+                ...(Array.isArray(details.alterados) ? details.alterados.map(file => `${file} (alterado)`) : []),
+            ];
+            const more = listed.length > 3 ? ` e mais ${listed.length - 3}` : '';
+            const files = listed.length ? `\n   Arquivos: ${listed.slice(0, 3).join(', ')}${more}.` : '';
+            return { exitCode: EXIT_CODES.CONFIG, kind: 'boot-build', message: `⛔ ${detail}${files}` };
+        }
+        if (code === 'ICLASS_BUILD_NO_SOURCE') {
+            return {
+                exitCode: EXIT_CODES.CONFIG,
+                kind: 'boot-build',
+                message: '⛔ Esta pasta do IClass está incompleta: não tem o código da interface (web/src) nem o release-manifest.json do pacote. Reinstale o IClass pelo pacote ou baixe o código de novo.',
+            };
+        }
         const what = code === 'ICLASS_BUILD_OUTDATED'
             ? 'O site do IClass está desatualizado: o código foi atualizado e o site não foi compilado de novo.'
             : 'O site do IClass não está compilado (falta a pasta web/dist ou ela está incompleta).';
@@ -649,6 +796,17 @@ function describeBootFailure(cause, err, { port = PORT } = {}) {
         return { exitCode: EXIT_CODES.CONFIG, kind: 'listen', message: `⛔ Não foi possível abrir a porta ${port} (${code || detail}). Confira a configuração de rede e abra de novo.` };
     }
     const dbFile = path.join(runtimePaths.DATA_DIR, 'database.db');
+    // Versão dos dados (A0, CONF-16): nada foi gravado em nenhum dos três casos.
+    if (code === 'ICLASS_SCHEMA_NEWER' || code === 'ICLASS_PREUPDATE_BACKUP') {
+        return { exitCode: EXIT_CODES.CONFIG, kind: 'database', message: `⛔ ${detail}` };
+    }
+    if (code === 'ICLASS_MIGRATION_FAILED') {
+        return {
+            exitCode: EXIT_CODES.CONFIG,
+            kind: 'database',
+            message: `⛔ ${detail} Nada foi gravado: os dados continuam como a versão anterior deixou, e o backup de antes da atualização está em data/backups (pre-atualizacao_*). Avise o suporte do IClass.`,
+        };
+    }
     if (DB_CORRUPT_CODES.has(code)) {
         return {
             exitCode: EXIT_CODES.DB_CORRUPT,
@@ -752,6 +910,7 @@ function printBanner(port) {
             error: secureConnection.isAvailable() ? null : secureConnection.unavailableText(),
             ips: secureConnection.serverIps(),
         },
+        name: nameForConsole(port),
         link: url => link(url),
     }).forEach(line => console.log(line));
     console.log(`===========================================`);
@@ -797,9 +956,9 @@ function reconcileSecureConnectionCa() {
 // volta, o certificado que vence em menos de 30 dias é renovado, e a conexão segura que
 // não pôde ser preparada no boot é tentada de novo.
 // Com TEST_MODE=1, ICLASS_TEST_NETWORK_WATCH_MS encurta o intervalo (conferência ao vivo).
-function refreshSecureConnection(server, addresses, reason) {
+function refreshSecureConnection(server, addresses, reason, refreshFn = () => secureConnection.refresh({ addresses })) {
     const wasAvailable = secureConnection.isAvailable();
-    const material = secureConnection.refresh({ addresses });
+    const material = refreshFn();
     if (material && server && typeof server.updateTls === 'function') {
         server.updateTls(material);
         warnCaRecreated(material);
@@ -807,11 +966,112 @@ function refreshSecureConnection(server, addresses, reason) {
         if (!wasAvailable) {
             console.log('🔒 Conexão segura (https) disponível agora.');
         } else {
-            console.log(`🔒 Certificado do servidor refeito (${reason}): ${material.server.ips.join(', ')}. Os aparelhos não precisam instalar nada de novo.`);
+            const names = material.server.names.filter(name => name !== 'localhost');
+            console.log(`🔒 Certificado do servidor refeito (${reason}): ${[...names, ...material.server.ips].join(', ')}. Os aparelhos não precisam instalar nada de novo.`);
         }
     } else if (!secureConnection.isAvailable() && wasAvailable !== secureConnection.isAvailable()) {
         console.warn(`⚠️ ${secureConnection.unavailableText()}`);
     }
+}
+
+// Nome na rede (A21c / P6-S8, D19): o responder mDNS (utils/mdnsResponder.js) anuncia
+// '<nome>.local' (settings.network.hostname, padrão iclass) com o IP de cada adaptador.
+// Desligado em TEST_MODE, com ICLASS_MDNS=0 e nos testes (node --test), a não ser com
+// ICLASS_MDNS=1; a porta UDP é a 5353 (ICLASS_MDNS_PORT troca, para testes e conferência
+// ao vivo). A falha de abrir a porta deixa o estado 'indisponivel' e o servidor segue (o
+// QR com o IP continua valendo).
+// Cada mudança de estado:
+// - certificado do servidor com o nome em uso (ativo) ou sem nome (desligado, conflito,
+//   indisponível), trocado a quente; durante a sondagem fica o de antes;
+// - uma linha no console (depois do banner, que já mostra o estado do boot);
+// - nome em uso por outro computador: mdns_name_conflict na auditoria, no máximo um a
+//   cada 10 min.
+const NAME_CONFLICT_AUDIT_MS = 10 * 60 * 1000;
+let nameConsoleReady = false;
+let lastNameConsoleKey = null;
+let lastNameConflictAuditAt = 0;
+let nameServiceStopping = false;
+
+// TEST_MODE, ICLASS_MDNS=0 e o `node --test` desligam; ICLASS_MDNS=1 liga (regras em
+// mdns.disabledByEnvironment).
+function mdnsDisabledBy() {
+    return mdns.disabledByEnvironment(process.env);
+}
+
+function mdnsPort() {
+    const raw = process.env.ICLASS_MDNS_PORT;
+    const value = Number(raw);
+    return raw !== undefined && raw !== '' && Number.isInteger(value) && value >= 0 && value <= 65535 ? value : mdns.MDNS_PORT;
+}
+
+// Só nos testes (TEST_MODE=1): ICLASS_TEST_MDNS_SINK=host:porta manda os pacotes do
+// anúncio para esse endereço em vez do grupo multicast (sem entrar no grupo), para o teste
+// do servidor de verdade ouvir a sondagem, o anúncio e a despedida sem depender da rede.
+function mdnsTestSink() {
+    if (process.env.TEST_MODE !== '1') return null;
+    const match = /^([0-9.]+):(\d+)$/.exec(String(process.env.ICLASS_TEST_MDNS_SINK || ''));
+    return match ? { joinMulticast: false, multicastAddress: match[1], multicastPort: Number(match[2]) } : null;
+}
+
+function nameForConsole(port) {
+    return { ...mdns.service.status(), url: studentNameUrl(port) };
+}
+
+function syncCertificateName(server, current) {
+    if (current.estado === 'sondando') return;
+    const name = current.estado === 'ativo' ? current.emUso : null;
+    const addresses = networkAddresses({ port: 0 }).addresses;
+    refreshSecureConnection(server, addresses, 'nome na rede', () => secureConnection.syncLocalName(name, { addresses }));
+}
+
+function onNameState(port, server, current) {
+    if (nameServiceStopping) return;
+    try { syncCertificateName(server, current); } catch (err) { logCrash('nome na rede: certificado', err); }
+    if (!nameConsoleReady || current.estado === 'sondando') return;
+    const key = `${current.estado}|${current.emUso || ''}`;
+    if (key === lastNameConsoleKey) return;
+    lastNameConsoleKey = key;
+    const line = current.estado === 'desligado'
+        ? 'Nome na rede desligado: os aparelhos entram pelo endereço com o IP ou pelo QR code.'
+        : require('./utils/networkAddresses.js').nameLine(nameForConsole(port), url => url);
+    if (line) console.log(line.startsWith('⚠️') ? line : `📡 ${line}`);
+}
+
+function recordNameConflict(info) {
+    const now = Date.now();
+    if (now - lastNameConflictAuditAt < NAME_CONFLICT_AUDIT_MS) return;
+    lastNameConflictAuditAt = now;
+    try {
+        recordAudit(db.memory, {
+            actor: 'sistema',
+            action: 'mdns_name_conflict',
+            category: 'system',
+            details: { pedido: info.pedido, emUso: info.emUso || null, ip: info.ip || null },
+        });
+        db.save({ only: ['auditLogs'], detached: true }).catch(err => logCrash('nome na rede: auditoria', err));
+    } catch (err) {
+        logCrash('nome na rede: auditoria', err);
+    }
+}
+
+// Liga o responder com o settings.network de agora e espera a sondagem (até 1,5 s) para o
+// banner já mostrar o estado.
+async function startNameService(port, server) {
+    const network = settingsUtil.networkSettings();
+    try {
+        await mdns.service.start({
+            hostname: network.hostname,
+            enabled: network.mdns,
+            disabledBy: mdnsDisabledBy(),
+            port: mdnsPort(),
+            onState: current => onNameState(port, server, current),
+            onConflict: recordNameConflict,
+            ...(mdnsTestSink() || {}),
+        });
+    } catch (err) {
+        logCrash('nome na rede', err);
+    }
+    lastNameConsoleKey = `${mdns.service.status().estado}|${mdns.service.status().emUso || ''}`;
 }
 
 function startNetworkWatcher(port, server) {
@@ -822,6 +1082,8 @@ function startNetworkWatcher(port, server) {
         scheme: () => (studentsHttpsEnabled() ? 'https' : 'http'),
         onChange: current => {
             refreshSecureConnection(server, current.addresses, 'endereço da rede mudou');
+            // Nome na rede: entra no grupo pelos adaptadores novos e sonda de novo.
+            try { mdns.service.networkChanged(); } catch (err) { logCrash('nome na rede', err); }
             // Rede nova fora das faixas locais: o https por IP não abre nos outros aparelhos.
             const network = networkHttpsStatus();
             if (secureConnection.isAvailable() && !network.usable) {
@@ -832,6 +1094,9 @@ function startNetworkWatcher(port, server) {
     serverLifecycle.registerTimer('network-watch', setInterval(() => {
         const changed = watcher.check();
         if (changed) return;
+        // A cada volta, refaz a entrada no grupo do mDNS (o Wi-Fi que caiu e voltou tira o
+        // computador do grupo sem mudar o IP).
+        try { mdns.service.refreshMemberships(); } catch (err) { logCrash('nome na rede', err); }
         if (!secureConnection.isAvailable() || secureConnection.serverExpiresBefore(SERVER_RENEW_BEFORE_MS)) {
             refreshSecureConnection(server, watcher.current().addresses, 'renovação antes de vencer');
         }
@@ -930,6 +1195,8 @@ async function performShutdown({ restart = false, reason = 'stop' } = {}) {
         process.exit(EXIT_CODES.ERROR);
     }, serverLifecycle.SHUTDOWN_TIMEOUT_MS);
     serverLifecycle.clearTimers();
+    // O pedido para o computador não dormir sai junto com os timers (A17).
+    try { keepAwake.stop(); } catch (e) { /* desligando */ }
     // Ainda no boot: a memória pode não estar carregada, e uma gravação completa agora
     // apagaria do disco o que não foi lido. Sai sem gravar (o que o boot já gravou foi em
     // transações completas) e sem marcar parada limpa: o heartbeat para (stopHeartbeat),
@@ -962,8 +1229,15 @@ async function performShutdown({ restart = false, reason = 'stop' } = {}) {
         .then(settled => {
             if (settled.aborted) console.warn('⚠️ Backup em andamento interrompido pelo desligamento; o arquivo pela metade foi apagado.');
         }, err => logCrash('desligamento (backup em andamento)', err));
+    // Nome na rede: a despedida (TTL 0) sai junto com o fechamento da porta, para os
+    // aparelhos esquecerem o nome na hora (teto de 1 s).
+    // Desligando: o anúncio sai (goodbye), mas o certificado fica como está (o próximo boot
+    // o reaproveita com o nome) e o console não ganha a linha "Nome na rede desligado".
+    nameServiceStopping = true;
+    const nameStopped = withTimeout(mdns.service.stop(), 1000).catch(err => logCrash('desligamento (nome na rede)', err));
     try { await closeHttpServer(serverInstance, { hold: backupSettled }); } catch (err) { logCrash('desligamento (porta)', err); }
     await backupSettled;
+    await nameStopped;
     try {
         await (reason === 'fatal' ? withTimeout(db.close(), FATAL_SHUTDOWN_SAVE_MS) : db.close());
     } catch (err) {
@@ -1048,7 +1322,9 @@ async function startServer({ port = PORT, host = '0.0.0.0' } = {}) {
     // Conexão segura (H6c): a CA e o certificado do servidor (DATA_DIR/tls) antes de abrir a
     // porta, para o https valer desde o "iniciando". Falhou? Sobe só em http, com o motivo
     // no console e em Sistema → Rede: o servidor nunca deixa de subir por causa do https.
-    const tls = secureConnection.prepare({ addresses: networkAddresses({ port: Number(port) }).addresses });
+    // keepLocalNames: o nome na rede da execução anterior (A21c) fica no certificado até o
+    // mDNS dizer qual nome está em uso, sem refazer o certificado a cada boot.
+    const tls = secureConnection.prepare({ addresses: networkAddresses({ port: Number(port) }).addresses, keepLocalNames: true });
     if (!tls) console.warn(`⚠️ ${secureConnection.unavailableText()} O IClass segue só em http.`);
     warnCaRecreated(tls);
     // http e https na mesma porta, com o mesmo handler trocável (utils/dualListener.js).
@@ -1060,7 +1336,9 @@ async function startServer({ port = PORT, host = '0.0.0.0' } = {}) {
     }
     serverInstance.on('error', err => logCrash('servidor http/https', err));
     const actualPort = serverInstance.address() && serverInstance.address().port;
-    serverLifecycle.writeControlToken();
+    // O token da rota de controle e o runtime/servidor.json (pid e porta de verdade, que o
+    // launcher lê para achar este servidor, A16).
+    serverLifecycle.writeControlToken({ port: actualPort, version: require('../package.json').version });
     console.log(`⏳ Carregando os dados do IClass (porta ${actualPort} já respondendo "iniciando")...`);
 
     let prepared;
@@ -1082,7 +1360,11 @@ async function startServer({ port = PORT, host = '0.0.0.0' } = {}) {
     const { sessions: restored } = prepared || {};
     const resumed = restored || {};
     serverLifecycle.markReady({ sessionsRestored: { students: resumed.students || 0, admins: resumed.admins || 0, dropped: resumed.dropped || 0 } });
+    // Nome na rede (A21c): depois da porta e dos dados (ordem do createApp, P6-S8).
+    await startNameService(actualPort, serverInstance);
+    if (serverLifecycle.shutdownRequested()) return serverInstance;
     printBanner(actualPort);
+    nameConsoleReady = true;
     startNetworkWatcher(actualPort, serverInstance);
     if (serverLifecycle.isSupervised()) console.log('🔁 Reinício automático ligado (supervisor).');
     sendToSupervisor({ type: 'ready', instanceId: SERVER_INSTANCE_ID, port: actualPort, pid: process.pid });

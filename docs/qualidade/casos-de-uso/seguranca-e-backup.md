@@ -74,3 +74,12 @@ O cartão Backup lista os backups deste computador e do destino externo. Baixar 
 
 O backup do boot, o "Fazer backup agora" e o Compactar usam o `VACUUM` do sqlite, que falha se houver uma consulta em andamento na mesma conexão. O launcher e o Reiniciar consultam o `/api/health` durante a subida, o cartão Saúde consulta o banco e o Monitor lê as teclas ao vivo; nada disso pode fazer o backup falhar. Toda leitura direta do banco conta até o sqlite responder, o `VACUUM` espera essas leituras acabarem (as novas esperam o `VACUUM` terminar) e, se ainda assim o sqlite responder "SQL statements in progress", tenta de novo até 5 vezes, com 200 ms entre as tentativas.
 
+
+## UC-BACKUP-008 — Dias não letivos na restauração
+
+- Estado: automatizado
+- Atores: administrador
+- Tela: `/sistema` (restaurar backup)
+- Testes: `academic-calendar.test.js`
+
+Restaurar um backup de antes da fase 3 (sem `nonSchoolDays`) mantém os dias não letivos de hoje (`missing: 'keep'`), e a normalização `2026-11-p2-presenca-dia-nao-letivo` marca a presença do login desse backup que cai num dia cadastrado (fica fora da frequência, sem ser apagada). Backup com os dias os traz, e a marca acompanha: a do dia que saiu é tirada.

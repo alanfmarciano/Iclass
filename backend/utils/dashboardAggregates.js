@@ -8,10 +8,19 @@
 // em ms. Toda normalização acontece AQUI, na entrada — nunca no consumidor.
 
 const attendanceUtil = require('./attendance.js');
+const academicCalendar = require('./academicCalendar.js');
 const { buildGradeGroups, scopeSubmissionsToContext } = require('./gradebook.js');
 const { studentSessionByEmail } = require('./authSessions.js');
+const { daysWithoutAccess, moduleAccessIndex, studentCountsForAccess } = require('./studentLastAccess.js');
+const schoolTime = require('./schoolTime.js');
+const { collectInstructorQueue } = require('./studentFeeds.js');
+const { applicationParticipant } = require('./examApplications.js');
+const { isClosedStudentStatus } = require('./students.js');
 
 const DIA_MS = 86400000;
+// "Sem acesso há 14 dias ou mais" do cartão Engajamento (o relatório "Sem acesso há N dias"
+// com N = 14).
+const SEM_ACESSO_DIAS = 14;
 const AULA_PADRAO_MIN = 50; // grade só tem o início; o fim é o início da próxima ou +50min
 const ONLINE_JANELA_MIN = 5;
 const ACTIVE_APP = new Set(['waiting', 'running', 'paused']);
@@ -46,16 +55,29 @@ function evalTitle(memory, examKey) {
     return (ev && (ev.title || ev.titulo)) || examKey;
 }
 
-// Registros de chamada de hoje para a turma (origin 'chamada', alunos do escopo).
+// Registros de chamada de hoje para a turma (origin 'chamada', alunos do escopo), sem o
+// arquivado na mesclagem de cadastros (C22).
 function chamadaHoje(memory, cls, emails, today) {
-    return (memory.attendance || []).filter(r => r.date === today && r.origin === 'chamada'
+    return (memory.attendance || []).filter(r => r.date === today && r.origin === 'chamada' && !attendanceUtil.isArchivedAttendanceRecord(r)
         && (!cls || !r.studentClass || r.studentClass === cls.name)
         && emails.has(lower(r.studentEmail)));
 }
-function chamadaStatusHoje(memory, cls, emails, today) {
+// Situação da chamada de hoje: 'concluida', 'rascunho' ou 'nao_lancada'. Chamada da turma
+// inteira concluída vale como antes. Chamada por grupo (P5-S5: registro com grupoId) só
+// conclui o dia quando todo aluno ativo da turma tem a chamada concluída; senão fica
+// 'rascunho' com parcial (faltam: quantos alunos ativos ainda sem chamada concluída).
+function chamadaResumoHoje(memory, cls, students, today) {
+    const emails = emailSet(students);
     const recs = chamadaHoje(memory, cls, emails, today);
-    if (recs.some(r => r.concluida)) return 'concluida';
-    return recs.length ? 'rascunho' : 'nao_lancada';
+    const concluded = recs.filter(r => r.concluida);
+    if (concluded.some(r => !r.grupoId)) return { status: 'concluida', parcial: false, faltam: 0 };
+    if (concluded.length) {
+        const done = new Set(concluded.map(r => lower(r.studentEmail)));
+        const faltam = students.filter(s => s && s.email && !isClosedStudentStatus(s.status) && !done.has(lower(s.email))).length;
+        if (!faltam) return { status: 'concluida', parcial: false, faltam: 0 };
+        return { status: 'rascunho', parcial: true, faltam };
+    }
+    return { status: recs.length ? 'rascunho' : 'nao_lancada', parcial: false, faltam: 0 };
 }
 
 // Aplicações da turma (courseId é opcional em aplicações antigas).
@@ -72,7 +94,10 @@ function computeNow({ memory, cls, course, students, today, nowMin, now }) {
     const cfg = attendanceUtil.effectiveAttendanceConfig(cls);
     const discMap = discNameMap(course);
     const emails = emailSet(students);
-    const grade = cls ? attendanceUtil.gradeForDate(cls, today) : [];
+    // Hoje pelo calendário (FUN-15): em dia não letivo ou fora do período letivo não há
+    // aula em curso, e naoLetivo diz por quê ("Hoje não tem aula: <nome>").
+    const hoje = cls ? academicCalendar.dayStatus(memory, cls, today) : null;
+    const grade = hoje ? hoje.aulas : [];
 
     const bounds = grade.map((a, i) => {
         const ini = attendanceUtil.hhmmToMin(a.inicio);
@@ -81,7 +106,8 @@ function computeNow({ memory, cls, course, students, today, nowMin, now }) {
         return { ...a, iniMin: ini, fimMin: fim };
     });
     const emCurso = bounds.find(a => a.iniMin != null && nowMin >= a.iniMin && nowMin < a.fimMin);
-    const chamadaStatus = chamadaStatusHoje(memory, cls, emails, today);
+    const chamada = chamadaResumoHoje(memory, cls, students, today);
+    const chamadaStatus = chamada.status;
 
     const aula = emCurso ? {
         ordem: emCurso.ordem,
@@ -91,19 +117,26 @@ function computeNow({ memory, cls, course, students, today, nowMin, now }) {
         fim: minToHHMM(emCurso.fimMin),
         toleranciaMin: cfg.toleranciaMin,
         chamadaStatus,
+        // Chamada feita só para um grupo (P5-S5): o resto da turma ainda falta.
+        ...(chamada.parcial ? { chamadaParcial: true } : {}),
     } : null;
 
     // Fora de horário: aponta a próxima aula (hoje mais tarde, ou nos próximos 7 dias).
+    // O dia não letivo com grade não conta nos 7 (a próxima aula pula o feriado e o
+    // recesso), até 60 dias à frente.
     let proximaAula = null;
     if (!emCurso && cls) {
         const depois = bounds.find(a => a.iniMin != null && a.iniMin > nowMin);
         if (depois) {
             proximaAula = { data: today, inicio: depois.inicio || '', nome: aulaNome(discMap, depois) };
         } else {
-            for (let d = 1; d <= 7 && !proximaAula; d++) {
+            let limite = 7;
+            for (let d = 1; d <= limite && d <= 60 && !proximaAula; d++) {
                 const ds = addDays(today, d);
-                const g = attendanceUtil.gradeForDate(cls, ds);
+                const dia = academicCalendar.dayStatus(memory, cls, ds);
+                const g = dia.aulas;
                 if (g.length) proximaAula = { data: ds, inicio: g[0].inicio || '', nome: aulaNome(discMap, g[0]) };
+                else if (dia.naoLetivo && dia.aulasGrade.length) limite++;
             }
         }
     }
@@ -112,12 +145,18 @@ function computeNow({ memory, cls, course, students, today, nowMin, now }) {
     const ativa = apps.find(a => ACTIVE_APP.has(a.status));
     let aplicacao = null;
     if (ativa) {
+        // Aplicação só para alguns alunos (segunda chamada, lista escolhida; P3-S7): o
+        // total é o da lista e só contam as entregas desta aplicação.
+        const restrita = Array.isArray(ativa.participants);
+        const alvo = restrita ? students.filter(s => applicationParticipant(ativa, s.email)) : students;
+        const alvoEmails = restrita ? emailSet(alvo) : emails;
         const entregues = new Set((memory.submissions || [])
-            .filter(s => s.examKey === ativa.examKey && s.student && emails.has(lower(s.student.email)))
+            .filter(s => s.examKey === ativa.examKey && s.student && alvoEmails.has(lower(s.student.email))
+                && (!restrita || s.applicationId === ativa.id))
             .map(s => lower(s.student.email))).size;
         aplicacao = {
             id: ativa.id, examKey: ativa.examKey, titulo: evalTitle(memory, ativa.examKey),
-            status: ativa.status, entregues, total: students.length, endsAt: ativa.endsAt || null,
+            status: ativa.status, entregues, total: alvo.length, endsAt: ativa.endsAt || null,
         };
     }
     // `startsAt` da aplicação, nunca o estado ativo da turma — database.js reseta
@@ -142,12 +181,23 @@ function computeNow({ memory, cls, course, students, today, nowMin, now }) {
         if (ultimoAcessoAt == null || ts > ultimoAcessoAt) ultimoAcessoAt = ts;
     });
 
-    return { aula, proximaAula, aplicacao, proximaAplicacao, online: { count, janelaMin: ONLINE_JANELA_MIN, ultimoAcessoAt } };
+    return {
+        aula, proximaAula, aplicacao, proximaAplicacao,
+        online: { count, janelaMin: ONLINE_JANELA_MIN, ultimoAcessoAt },
+        // Hoje é dia não letivo para a turma ({ id, nome, tipo, tipoRotulo, inicio, fim,
+        // escopo }) ou null; foraDoPeriodo: hoje está fora do período letivo dela.
+        naoLetivo: hoje ? hoje.naoLetivo : null,
+        foraDoPeriodo: !!(hoje && hoje.foraDoPeriodo),
+    };
 }
 
 // ---------------------------------------------------------------------------
 // PRECISA DE VOCÊ — cada item é uma pendência com destino clicável.
-// `canSeeMatriculas` vem da rota (admin pleno); snooze é aplicado na rota.
+// `viewer` (fase 3, P5-S7a): a conta de quem vê, para os provedores cujo item é da conta
+// (as conversas com mensagem nova são do instrutor da conversa); sem ele, eles não entram.
+// `canSeeMatriculas` vem da rota (quem aprova matrícula); `pendingEnrollments`, quando
+// vem, é a contagem já filtrada pelo escopo de quem vê (Secretaria: só os cursos das
+// escolas dela) e substitui a soma dos pedidos de `students`; snooze é aplicado na rota.
 // `extras` (contrato da fase 2): blocos montados pela rota, cada um já filtrado pelo
 // escopo de quem vê. storage (H1-c): { freeBytes, allocatedBytes } quando o banco tem
 // espaço a recuperar e quem vê é administrador (db.storageStatus().compactSuggested).
@@ -158,20 +208,28 @@ function computeNow({ memory, cls, course, students, today, nowMin, now }) {
 // mesmo IP, esses dois só para administrador.
 // backup (H4b, OPS-03): { falha, atrasado, externoAtrasado, semDestino } de
 // utils/backup.js backupAlerts, só para administrador com system.manage.
+// entregas (C11 / P1-i): { semCopia, diferentes, espelhoFalhou, discoBaixo } de
+// utils/assignmentMirror.js queueAlerts, só para administrador.
 // ---------------------------------------------------------------------------
-function computeQueue({ memory, cls, course, students, today, now, canSeeMatriculas }, extras = {}) {
+function computeQueue({ memory, cls, course, students, today, now, canSeeMatriculas, pendingEnrollments, viewer = null }, extras = {}) {
     const emails = emailSet(students);
     const items = [];
 
-    // 1. Chamada de hoje não concluída (só em dia letivo).
-    const grade = cls ? attendanceUtil.gradeForDate(cls, today) : [];
+    // 1. Chamada de hoje não concluída (só em dia letivo: no feriado, no recesso e fora do
+    // período letivo da turma o painel não cobra a chamada; FUN-15). Turma encerrada (B10)
+    // não recebe mais chamada: o painel não cobra.
+    const grade = cls && !academicCalendar.isClassClosed(cls) ? academicCalendar.lessonsForDate(memory, cls, today) : [];
     if (grade.length && students.length) {
-        const status = chamadaStatusHoje(memory, cls, emails, today);
+        const { status, parcial, faltam } = chamadaResumoHoje(memory, cls, students, today);
         if (status !== 'concluida') {
+            const aulas = `${grade.length} ${grade.length === 1 ? 'aula' : 'aulas'} na grade de hoje`;
             items.push({
                 id: 'chamada_pendente', tipo: 'chamada_pendente',
-                titulo: status === 'rascunho' ? 'Chamada de hoje salva como rascunho' : 'Chamada de hoje não lançada',
-                detalhe: `${grade.length} ${grade.length === 1 ? 'aula' : 'aulas'} na grade de hoje · Chamada`,
+                titulo: parcial ? 'Chamada de hoje feita só para parte da turma'
+                    : status === 'rascunho' ? 'Chamada de hoje salva como rascunho' : 'Chamada de hoje não lançada',
+                detalhe: parcial
+                    ? `${aulas} · ${faltam} ${faltam === 1 ? 'aluno ainda sem chamada' : 'alunos ainda sem chamada'} · Chamada`
+                    : `${aulas} · Chamada`,
                 count: grade.length, tone: 'danger', href: '/chamada', permissao: 'page.dashboard',
             });
         }
@@ -214,15 +272,15 @@ function computeQueue({ memory, cls, course, students, today, now, canSeeMatricu
         });
     }
 
-    // 4. Matrículas pendentes — visível apenas para administrador pleno.
+    // 4. Matrículas pendentes — só para quem aprova (administrador e Secretaria).
     if (canSeeMatriculas) {
-        const pendentes = students.reduce((sum, s) =>
+        const pendentes = Number.isFinite(pendingEnrollments) ? pendingEnrollments : students.reduce((sum, s) =>
             sum + ((s.enrollmentRequests || []).filter(r => r.status === 'pending').length), 0);
         if (pendentes) {
             items.push({
                 id: 'matriculas', tipo: 'matriculas',
                 titulo: 'Solicitações de matrícula pendentes',
-                detalhe: 'visível apenas para administrador · Matrículas',
+                detalhe: 'aguardando aprovação · Matrículas',
                 count: pendentes, tone: 'early', href: '/matriculas', permissao: 'page.students',
             });
         }
@@ -231,16 +289,22 @@ function computeQueue({ memory, cls, course, students, today, now, canSeeMatricu
     // 5. Conteúdo bloqueado de unidade com prova agendada em até 7 dias — o único
     // cruzamento (releasedItems × examApplications.startsAt) que nenhuma tela faz.
     if (cls && course) {
+        // A prova agendada (P3-S12) conta pelo horário de abrir; o material com liberação
+        // agendada para antes da prova não está "bloqueado".
+        const opensAt = a => Number(a.startsAt) || (a.agenda && a.agenda.perdida !== true ? Number(a.agenda.abreEm) : 0);
         const emBreve = classApplications(memory, cls, course).filter(a =>
             ['prepared', 'waiting'].includes(a.status)
-            && Number(a.startsAt) > now && Number(a.startsAt) <= now + 7 * DIA_MS);
+            && opensAt(a) > now && opensAt(a) <= now + 7 * DIA_MS);
         const released = cls.releasedItems || {};
+        const scheduled = cls.releaseSchedule && typeof cls.releaseSchedule === 'object' ? cls.releaseSchedule : {};
         let bloqueados = 0; let unidade = '';
         emBreve.forEach(app => {
             (course.structure || []).forEach(mod => (mod.units || []).forEach(unit => {
                 if (unit.avaliacaoKey !== app.examKey) return;
                 const keys = [unit.apostilaKey, ...(unit.files || []).map(f => f.key)].filter(Boolean);
-                const faltam = keys.filter(k => !released[k]).length;
+                const releasesBefore = k => Object.prototype.hasOwnProperty.call(scheduled, k)
+                    && Number(scheduled[k] && scheduled[k].at) > 0 && Number(scheduled[k].at) <= opensAt(app);
+                const faltam = keys.filter(k => !released[k] && !releasesBefore(k)).length;
                 if (faltam) { bloqueados += faltam; unidade = unit.name || unidade; }
             }));
         });
@@ -296,7 +360,26 @@ function computeQueue({ memory, cls, course, students, today, now, canSeeMatricu
 
     // 9. Backup (H4b, OPS-03): falha, atraso, cópia externa atrasada e destino externo não
     // configurado. Só administrador (a rota manda null para os outros).
-    backupQueueItems(extras && extras.backup).forEach(item => items.push(item));
+    // Sem destino externo, o "Backup só neste computador" fala também dos trabalhos dos
+    // alunos (a mesma causa não vira dois itens).
+    const entregasExtras = extras && extras.entregas;
+    const semCopiaJunto = !!(entregasExtras && entregasExtras.semCopia && extras.backup && extras.backup.semDestino);
+    backupQueueItems(extras && extras.backup, { semCopia: semCopiaJunto ? entregasExtras.semCopia : null }).forEach(item => items.push(item));
+
+    // 9b. Arquivos das entregas de tarefa (C11 / P1-i): sem cópia fora deste computador,
+    // falha da cópia no destino externo e pouco espaço no disco para os envios.
+    assignmentStorageQueueItems(semCopiaJunto ? { ...entregasExtras, semCopia: null } : entregasExtras).forEach(item => items.push(item));
+
+    // 10. Pendências dos provedores da fase 3 (entregas para corrigir, correção
+    // pendente, revisão aberta, chamada não cobrada...), depois das de hoje
+    // (utils/studentFeeds.js). Sem provedor, a fila é a de antes. Cada item do provedor
+    // traz a permissão (permissao); com extras.canAccess (a rota da fila e a do sino
+    // passam a de quem vê), fica de fora o item de quem não a tem. Os itens de hoje
+    // continuam como eram (cada bloco acima já decide quem os vê).
+    const canAccess = extras && typeof extras.canAccess === 'function' ? extras.canAccess : null;
+    collectInstructorQueue({ memory, cls, course, students, emails, today, now, canSeeMatriculas: !!canSeeMatriculas, viewer })
+        .filter(item => !canAccess || canAccess(item.permissao, item))
+        .forEach(item => items.push(item));
 
     return items;
 }
@@ -306,8 +389,9 @@ function plural(count, one, many) {
 }
 
 // Itens do backup. count: dias desde o último sucesso (mínimo 1). Falha e atraso não se
-// adiam (adiavel: false); "sem destino" adia 24 h, como os outros.
-function backupQueueItems(backup) {
+// adiam (adiavel: false); "sem destino" adia 24 h, como os outros. semCopia (C11 / P1-i):
+// os trabalhos dos alunos que também estão só aqui, no texto do "sem destino".
+function backupQueueItems(backup, { semCopia = null } = {}) {
     if (!backup || typeof backup !== 'object') return [];
     const items = [];
     const common = { href: '/sistema', permissao: 'system.manage' };
@@ -340,11 +424,73 @@ function backupQueueItems(backup) {
         });
     }
     if (backup.semDestino) {
+        const arquivos = semCopia ? Math.max(1, Number(semCopia.arquivos) || 1) : 0;
         items.push({
             id: 'backup_sem_destino', tipo: 'backup_sem_destino',
-            titulo: 'Backup só neste computador',
-            detalhe: 'Escolha um pendrive, HD externo ou pasta de rede para uma cópia fora daqui · Sistema → Backup',
+            titulo: arquivos ? 'Backup e trabalhos dos alunos só neste computador' : 'Backup só neste computador',
+            detalhe: arquivos
+                ? `Os trabalhos dos alunos (${plural(arquivos, 'arquivo', 'arquivos')}, ${sizeText(semCopia.bytes)}) também não têm cópia fora daqui; o backup não os leva. Escolha um pendrive, HD externo ou pasta de rede · Sistema → Backup`
+                : 'Escolha um pendrive, HD externo ou pasta de rede para uma cópia fora daqui · Sistema → Backup',
             count: Math.max(1, Number(backup.semDestino.dias) || 1), tone: 'warning', ...common,
+        });
+    }
+    return items;
+}
+
+// Tamanho para o texto da fila: 1 KB, 640 KB, 12,4 MB, 3,2 GB (o mesmo arredondamento do
+// cartão Armazenamento; 272 bytes não viram "1 MB").
+function sizeText(bytes) {
+    const value = Math.max(0, Number(bytes) || 0);
+    const decimal = n => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    if (Math.round(value / 1024) < 1000) return `${Math.max(1, Math.round(value / 1024)).toLocaleString('pt-BR')} KB`;
+    if (Math.round((value / (1024 * 1024)) * 10) / 10 < 1000) return `${decimal(value / (1024 * 1024))} MB`;
+    return `${decimal(value / (1024 * 1024 * 1024))} GB`;
+}
+
+// Itens das entregas de tarefa. A falha da cópia e o disco que já recusa envios não se
+// adiam; "sem cópia" e "pouco espaço" adiam 24 h, como os outros.
+function assignmentStorageQueueItems(entregas) {
+    if (!entregas || typeof entregas !== 'object') return [];
+    const items = [];
+    const common = { href: '/sistema', permissao: 'system.manage' };
+    if (entregas.semCopia) {
+        const arquivos = Math.max(1, Number(entregas.semCopia.arquivos) || 1);
+        items.push({
+            id: 'entregas_sem_copia', tipo: 'entregas_sem_copia',
+            titulo: 'Trabalhos dos alunos sem cópia fora deste computador',
+            detalhe: `${plural(arquivos, 'arquivo', 'arquivos')} (${sizeText(entregas.semCopia.bytes)}) só neste computador; o backup não leva os trabalhos. Escolha um pendrive ou HD externo · Sistema → Backup`,
+            count: arquivos, tone: 'warning', ...common,
+        });
+    }
+    if (entregas.diferentes) {
+        // Arquivo deste computador que não confere com o registro da entrega (disco
+        // estragado, programa que regravou, ransomware): o espelho não o copia e mantém a
+        // cópia boa no destino; "Trazer arquivos" troca o daqui por ela.
+        const arquivos = Math.max(1, Number(entregas.diferentes.arquivos) || 1);
+        items.push({
+            id: 'entregas_arquivo_diferente', tipo: 'entregas_arquivo_diferente',
+            titulo: arquivos === 1 ? 'Trabalho de aluno diferente do que foi enviado' : 'Trabalhos de alunos diferentes do que foi enviado',
+            detalhe: `${plural(arquivos, 'arquivo', 'arquivos')} deste computador não ${arquivos === 1 ? 'confere' : 'conferem'} com o registro da entrega (disco com defeito ou programa que alterou ${arquivos === 1 ? 'o arquivo' : 'os arquivos'}). ${entregas.diferentes.podeTrazer ? 'A cópia do pendrive ou HD não foi trocada; use "Trazer arquivos do destino externo"' : 'Confira o disco deste computador'} · Sistema → Armazenamento`,
+            count: arquivos, tone: 'danger', ...common,
+        });
+    }
+    if (entregas.espelhoFalhou) {
+        const message = String(entregas.espelhoFalhou.mensagem || '').trim();
+        items.push({
+            id: 'entregas_espelho_falhou', tipo: 'entregas_espelho_falhou',
+            titulo: 'A cópia dos trabalhos dos alunos no destino externo falhou',
+            detalhe: `${message || 'Veja o motivo no cartão Armazenamento'} · Sistema → Armazenamento`,
+            count: 1, tone: 'danger', adiavel: false, ...common,
+        });
+    }
+    if (entregas.discoBaixo) {
+        const recusando = entregas.discoBaixo.recusando === true;
+        const freeMb = Math.max(0, Math.floor((Number(entregas.discoBaixo.freeBytes) || 0) / (1024 * 1024)));
+        items.push({
+            id: 'entregas_disco_baixo', tipo: 'entregas_disco_baixo',
+            titulo: recusando ? 'Disco cheio: os alunos não conseguem enviar trabalhos' : 'Pouco espaço no disco para os trabalhos dos alunos',
+            detalhe: `${sizeText(entregas.discoBaixo.freeBytes)} livres; abaixo de ${sizeText(entregas.discoBaixo.minFreeBytes)} os envios são recusados. Libere espaço no disco deste computador · Sistema → Armazenamento`,
+            count: freeMb, tone: recusando ? 'danger' : 'warning', ...(recusando ? { adiavel: false } : {}), ...common,
         });
     }
     return items;
@@ -416,7 +562,12 @@ function securityQueueItems(security) {
 // PULSO — 3 métricas com tendência (janela móvel de 30 dias vs. 30 anteriores).
 // Série: 6 fatias de 5 dias, para a sparkline ter eixo temporal real.
 // ---------------------------------------------------------------------------
-function computeTrends({ memory, students, course, cls, now }) {
+// withGrades === false (conta que não lê nota, como o Professor auxiliar;
+// canReadStudentGrades em adminPermissions.js): a média das provas sai vazia (valores
+// null, base zerada) e a resposta leva gradesHidden: true; frequência, disciplinas e
+// engajamento ficam iguais. timezone: o fuso da escola para os dias sem acesso (padrão:
+// o de Sistema, schoolTime.js).
+function computeTrends({ memory, students, course, cls, now, withGrades = true, timezone = undefined }) {
     const emails = emailSet(students);
     const courseId = course ? String(course.id) : '';
     const inWin = (ts, startDaysAgo, endDaysAgo) =>
@@ -460,7 +611,7 @@ function computeTrends({ memory, students, course, cls, now }) {
         (memory.submissions || []).filter(s => s.student && emails.has(lower(s.student.email))),
         { courseId, studentClass: cls ? cls.name : '', students: memory.students || [], classes: memory.classes || [] },
     );
-    const gradedGroups = buildGradeGroups(subsScoped).filter(group => group.score !== null);
+    const gradedGroups = withGrades ? buildGradeGroups(subsScoped).filter(group => group.score !== null) : [];
     const mediaOf = (groups) => {
         if (!groups.length) return null;
         return Math.round(groups.reduce((a, group) => a + group.score, 0) / groups.length / 10 * 10) / 10;
@@ -480,14 +631,15 @@ function computeTrends({ memory, students, course, cls, now }) {
     const engAnterior = distinctIn(14, 7);
     const engSerie = [];
     for (let i = 5; i >= 0; i--) engSerie.push({ label: sliceLabel(i * 7 + 7), valor: distinctIn(i * 7 + 7, i * 7) });
-    const lastAccessOf = (s) => {
-        const acc = accScoped.filter(m => lower(m.studentEmail) === lower(s.email)).map(m => tsOf(m.timestamp));
-        const login = tsOf(s.lastLoginAt) || tsOf(s.lastSeenAt);
-        return Math.max(login || 0, ...(acc.length ? acc : [0])) || null;
-    };
-    const semAcessoMais14d = students.filter(s => {
-        const ts = lastAccessOf(s);
-        return ts == null || now - ts > 14 * DIA_MS;
+    // Sem acesso há 14 dias ou mais: a mesma conta do relatório "Sem acesso há N dias" com
+    // N = 14 (utils/studentLastAccess.js): o último acesso (login, apostila aberta e presença
+    // da sessão do portal), os dias de calendário da escola até hoje e só os alunos ativos
+    // (o cadastro desligado ou anonimizado não entra no portal e não conta aqui).
+    const accessIndex = moduleAccessIndex(memory, emails);
+    const hoje = schoolTime.schoolDateOf(now, timezone);
+    const semAcessoMais14d = students.filter(studentCountsForAccess).filter(s => {
+        const { days } = daysWithoutAccess(memory, s, { index: accessIndex, hoje, fuso: timezone });
+        return days === null || days >= SEM_ACESSO_DIAS;
     }).length;
 
     // ---- Frequência por disciplina (D5: condicionada à cobertura) ----
@@ -514,6 +666,7 @@ function computeTrends({ memory, students, course, cls, now }) {
 
     const round1 = v => v == null ? null : Math.round(v * 10) / 10;
     return {
+        ...(withGrades ? {} : { gradesHidden: true }),
         disciplinas,
         frequencia: {
             atual: freqAtual, anterior: freqAnterior,

@@ -22,6 +22,8 @@ vi.mock('../../hooks/useAdminWorkspace', () => ({
 }))
 vi.mock('../../hooks/useApi', () => ({
   useApi: (path) => {
+    // Consulta desligada (useApi(null), como a lista de todas as turmas antes do lote).
+    if (!path) return { data: null, loading: false, error: null, refetch: vi.fn() }
     if (path.startsWith('/api/admin/students')) return { data: mocks.students, loading: false, error: null, refetch: mocks.refetch }
     if (path.startsWith('/api/admin/accounts')) return { data: mocks.accounts, loading: false, error: null, refetch: mocks.refetch }
     if (path.startsWith('/api/admin/classes')) return { data: [{ name: '1DES', courseId: 'DES' }], loading: false, error: null, refetch: vi.fn() }

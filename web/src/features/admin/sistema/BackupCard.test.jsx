@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BackupCard, DESTINATION_DATA_WARNING, DOWNLOAD_PASSWORD_REASON, backupBand } from './BackupCard'
+import { BackupCard, DESTINATION_DATA_WARNING, DOWNLOAD_PASSWORD_REASON, backupBand, serverBackupMessage } from './BackupCard'
 import { ActionQueue } from '../dashboard/ActionQueue'
 
 const HOUR = 3600000
@@ -159,6 +159,19 @@ describe('BackupCard', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirme a senha para baixar' })).not.toBeInTheDocument())
   })
 
+  it('[UC-BACKUP-006] backups da atualização e de antes de mesclar cadastros aparecem com nome em português, não com o código', () => {
+    setData({ list: { ...LIST, itens: [
+      { local: 'servidor', nome: 'pre-atualizacao_dados_2026-11-30T08-00-00-000Z.zip', origem: 'pre-atualizacao', variante: 'dados', formato: 'zip-2', bytes: 1024, criadoEm: '2026-11-30T08:00:00.000Z' },
+      { local: 'servidor', nome: 'antes-mesclagem_dados_2026-11-30T09-00-00-000Z.zip', origem: 'antes-mesclagem', variante: 'dados', formato: 'zip-2', bytes: 1024, criadoEm: '2026-11-30T09:00:00.000Z' },
+    ] } })
+    render(<BackupCard isAdmin />)
+    const list = screen.getByRole('list', { name: 'Lista de backups' })
+    const [first, second] = within(list).getAllByRole('listitem')
+    expect(first).toHaveTextContent('· Antes da atualização · só os dados')
+    expect(second).toHaveTextContent('· Antes de mesclar cadastros · só os dados')
+    expect(list).not.toHaveTextContent(/· pre-atualizacao|· antes-mesclagem/)
+  })
+
   it('[UC-BACKUP-006] restaurar da lista abre a prévia do backup escolhido', async () => {
     mocks.post.mockResolvedValue({ success: true, token: 't', formato: 'zip-2', variante: 'completo', geradoEm: '2026-11-11T08:00:00Z', contagens: [{ colecao: 'auditLogs', rotulo: 'Auditoria', backup: 10, atual: 12, nota: 'mantida e somada à do backup' }], arquivos: { inclui: ['data/uploads'], quantidade: 3, bytes: 1024 }, ficaraoVazias: [], provasEmAndamento: [], avisos: [], contas: { noBackup: 1, foraDaqui: 0 }, integridade: { verificada: true, texto: 'ok' } })
     const user = userEvent.setup()
@@ -201,5 +214,16 @@ describe('ActionQueue: itens do backup', () => {
     render(<ActionQueue items={items} onOpen={() => {}} onSnooze={() => {}} />)
     expect(screen.queryByRole('button', { name: 'Adiar "O backup falhou" por 24 horas' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Adiar "Backup só neste computador" por 24 horas' })).toBeInTheDocument()
+  })
+  it('[UC-ARMAZENAMENTO-002] "Fazer backup agora" avisa quando a cópia dos trabalhos dos alunos falhou e conta os copiados', () => {
+    expect(serverBackupMessage({ fileName: 'a.zip', externo: { fileName: 'b.zip' }, espelho: { ok: false, erro: 'Espaço insuficiente no destino externo para a cópia dos trabalhos dos alunos.' } }))
+      .toEqual({ tone: 'warning', text: 'Backup feito neste computador e no destino externo, mas a cópia dos trabalhos dos alunos falhou: Espaço insuficiente no destino externo para a cópia dos trabalhos dos alunos.' })
+    expect(serverBackupMessage({ fileName: 'a.zip', externo: { fileName: 'b.zip' }, espelho: { ok: true, copiados: 12 } }))
+      .toEqual({ tone: 'success', text: 'Backup feito neste computador e no destino externo (b.zip). 12 arquivos novos de trabalhos copiados para lá.' })
+    expect(serverBackupMessage({ fileName: 'a.zip', externo: { fileName: 'b.zip' }, espelho: { ok: true, copiados: 0 } }).text).toBe('Backup feito neste computador e no destino externo (b.zip).')
+    // C11, ajuste 2: o arquivo daqui diferente do registro não vai para o destino e o aviso diz.
+    expect(serverBackupMessage({ fileName: 'a.zip', externo: { fileName: 'b.zip' }, espelho: { ok: true, copiados: 0, diferentes: 1 } }))
+      .toEqual({ tone: 'warning', text: 'Backup feito neste computador e no destino externo (b.zip). 1 arquivo de trabalho deste computador não confere com o registro da entrega e ficou de fora da cópia; veja o cartão Armazenamento.' })
+    expect(serverBackupMessage({ fileName: 'a.zip', externoErro: 'O destino externo não está acessível.' }).tone).toBe('warning')
   })
 })

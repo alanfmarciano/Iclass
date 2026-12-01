@@ -37,3 +37,104 @@ Um professor atribuído só à turma 1DES de um curso com duas turmas (1DES e 2D
 
 ### Segurança e bordas
 Antes, o professor da 1DES lia a mensagem privada enviada a um aluno da 2DES, apagava as mensagens de todas as turmas com um corpo vazio, via as dúvidas (com e-mail) da 2DES e alterava ou excluía curso de outra coordenação.
+
+## UC-CONTA-001 — Minha conta do instrutor
+
+- Estado: automatizado
+- Atores: qualquer conta do painel (administrador, professor, Secretaria, Coordenação)
+- Telas: avatar do topo (menu Minha conta · Sair) e `/minha-conta`
+- APIs: `POST /api/admin/account/profile`, `POST /api/admin/account/end-other-sessions`, `POST /api/admin/change-password`
+- Testes: `admin-own-account.test.js`, `MinhaContaPage.test.jsx`, `AccountMenu.test.jsx`
+
+### Dado
+Um professor com a conta aberta em dois computadores (o da sala e o de casa).
+
+### Então
+- O avatar do topo mostra as iniciais do nome ("Maria da Silva Souza" vira "MS"; sem nome, as do e-mail) e abre o menu com Minha conta e Sair.
+- Em Minha conta, o professor corrige o próprio nome; o e-mail e o papel aparecem só para ler (quem muda é o administrador, em Contas). Nome vazio é recusado no campo; o nome novo aparece no topo na hora.
+- "Alterar senha" pede a senha atual; as outras sessões da conta saem.
+- "Sair dos outros aparelhos" pergunta antes, na janela do IClass; confirmado, o outro computador recebe "Esta sessão foi encerrada pela própria conta em outro aparelho" no pedido seguinte, e este continua conectado.
+- A Coordenação (só consulta) também usa Minha conta: é autoatendimento.
+
+### Segurança e bordas
+A rota do nome muda só a conta da sessão (um `email` no corpo não troca de conta). Nome igual ao atual não grava nem vai para a auditoria.
+
+## UC-CONTA-002 — Redefinir a senha de outra conta do painel
+
+- Estado: automatizado
+- Atores: administrador
+- Tela: `/admins/:email` (botão "Redefinir senha")
+- API: `POST /api/admin/accounts/reset-password`
+- Testes: `admin-own-account.test.js`, `AdminEditPage.test.jsx`
+
+### Dado
+Um professor que esqueceu a senha e já errou cinco vezes (login em espera).
+
+### Então
+- O administrador abre a conta e usa "Redefinir senha": por padrão o IClass gera uma senha temporária e mostra uma vez, com Copiar; ou o administrador digita uma senha (com a política do instrutor).
+- A senha antiga deixa de valer, o login em espera é liberado e o professor sai dos aparelhos onde estava conectado ("A senha desta conta foi redefinida pelo administrador").
+- No próximo acesso o professor escolhe uma senha só dele, informando a temporária como senha atual.
+- A auditoria (segurança) registra quem redefiniu, para qual conta e de que jeito, sem a senha.
+
+### Segurança e bordas
+A própria conta não é redefinida por aqui (a troca é em Minha conta, com a senha atual). Quem não gerencia contas recebe 403, e o botão não aparece para ele.
+
+## UC-PAPEIS-001 — Cada papel faz só o que é dele
+
+- Estado: automatizado
+- Atores: administrador, professor, professor auxiliar, Secretaria, Coordenação
+- Telas: todo o painel
+- APIs: toda rota de `/api/admin` (guarda `resolveAdminApiPermission`)
+- Testes: `admin-roles-matrix.test.js`, `professor-auxiliar-sem-notas.test.js`, `AlunoDetailPage.test.jsx`, `MonitorPage.test.jsx`, `DashboardPage.test.jsx`, `AlunosPage.test.jsx`, `AlunosGlobalPage.test.jsx`, `AlunoGlobalEditPage.test.jsx`, `adminPermissions.test.js`
+
+### Dado
+O catálogo único de papéis (`backend/utils/adminRoles.js`): Administrador, Professor, Professor auxiliar (pronto e escondido na criação de conta), Secretaria e Coordenação.
+
+### Então
+- Para cada papel e cada rota de `/api/admin`, o guarda deixa passar exatamente as permissões do papel, também com outra caixa ou com a barra no fim no caminho.
+- A Secretaria recebe 403 em backup, restauração, reset da sala, identidade, provas, Monitor, editor e contas.
+- A Coordenação recebe 403 `read_only_account` em todo pedido que grava, fora do autoatendimento da própria conta.
+- O Professor auxiliar faz a chamada e acompanha a prova no Monitor sem mudar nota, sem provas, sem conteúdo e sem alterar cadastro de aluno; não lê nota em lugar nenhum (`gradesHidden`, 403 `grades_hidden` na revisão da prova) nem gabarito.
+
+## UC-PAPEIS-002 — Escopo por escola
+
+- Estado: automatizado
+- Atores: Secretaria, Coordenação
+- Telas: `/diretorio`, `/turmas`, `/matriculas`
+- Testes: `admin-roles-matrix.test.js`
+
+Secretaria e Coordenação da escola A não veem aluno, turma, curso nem escola da escola B; sem escola atribuída, nada. A Secretaria (`enrollments.approve`) vê, aprova e recusa só os pedidos de matrícula de curso das escolas dela, e a fila do Dashboard conta só esses; o professor não vê pedidos. O que era só do administrador (laudo de acessibilidade, situação do backup) continua só dele. Papel desconhecido gravado na conta não recebe permissão nenhuma.
+
+## UC-PAPEIS-003 — "Não é professor" nunca vira "é administrador"
+
+- Estado: automatizado
+- Atores: servidor e telas
+- Testes: `admin-roles-matrix.test.js`, `adminPermissions.test.js`
+
+Teste de guarda: nenhum arquivo do backend usa `isProfessorAccount` nem `role === 'professor'` como "é administrador" (a única exceção é a contagem de professores da turma), e nenhuma tela de `web/src` usa `accountRole !== 'professor'` para isso. "Só administrador" é `isFullAdmin`; as listas de professores usam `isProfessorRoleAccount` (contrato C2 do P4).
+
+## UC-PAPEIS-004 — A tela segue as permissões do servidor
+
+- Estado: automatizado
+- Atores: qualquer conta do painel
+- Telas: `/login`, menu do painel e as telas que gravam
+- APIs: `GET /api/admin/whoami`, `POST /api/session/admin-login`, `GET /api/admin/roles`
+- Testes: `professor-permissions-snapshot.test.js`, `admin-roles-matrix.test.js`, `Sidebar.professor.test.jsx`, `adminPermissions.test.js`, `AuthProvider.test.jsx`, `ResultadosPage.test.jsx`, `ChamadaPage.test.jsx`, `ForumPage.test.jsx`, `AvisosPage.test.jsx`, `CalendarioPage.test.jsx`, `DashboardPage.test.jsx`
+
+O login e o whoami mandam `effectivePermissions`, `scopeKind`, `readOnly` e `roleLabel`, e o menu usa só essa lista: o professor de hoje continua vendo tudo o que via antes da fase 3. A conta só de consulta (Coordenação) abre Resultados, Chamada, Fórum, Avisos e Calendário sem nenhum botão de gravar (`canWriteAdminPermission`).
+
+## UC-PAPEIS-005 — Criar conta com papel e escopo
+
+- Estado: automatizado
+- Atores: administrador
+- Tela: `/admins` (Nova conta, Editar)
+- APIs: `POST /api/admin/accounts/create|update`, `GET /api/admin/roles`
+- Testes: `admin-roles-matrix.test.js`, `AdminEditPage.test.jsx`, `adminPermissions.test.js`
+
+### Quando
+O administrador clica em **Nova conta**, preenche nome, e-mail e senha (10 caracteres ou mais), escolhe o **Papel** "Secretaria" e marca as **Escolas atribuídas**.
+
+### Então
+- O papel é uma lista com a frase de cada papel do catálogo; o Professor auxiliar só aparece na conta que já o tem.
+- Secretaria e Coordenação recebem escolas; o professor, turmas. Trocar de papel tira a permissão extra que o papel novo não aceita.
+- A última conta de administrador não perde o papel. Backup só com contas de outros papéis não substitui as contas. O boot mantém os papéis (conta sem papel continua administrador).

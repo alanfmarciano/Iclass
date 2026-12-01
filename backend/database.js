@@ -3,8 +3,10 @@ const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 const crypto = require('crypto');
 const os = require('os');
-const { parseEvaluationMarkdown } = require('./utils/parser.js');
+const { parseEvaluationMarkdownWithWarnings } = require('./utils/parser.js');
+const { legacyDemoStructure } = require('./utils/demoCourse.js');
 const { normalizeAdditionalPermissions } = require('./utils/adminPermissions.js');
+const { ADMIN_ROLE_IDS, roleScopeKind } = require('./utils/adminRoles.js');
 const { normalizeStoredStudentClasses } = require('./utils/students.js');
 const {
     ACTIVE_APPLICATION_STATUSES,
@@ -24,6 +26,8 @@ const { logError } = require('./utils/errorLog.js');
 const { syncedFolderInfo } = require('./utils/syncedFolder.js');
 const { clearRevokedSessionReasons, clearSessions, persistedRevocationRows, persistedSessionRows, revokeAdminSessions, revokeStudentSession, sessionRowBelongsTo } = require('./utils/authSessions.js');
 const dbFile = require('./utils/dbFile.js');
+const schemaMigrations = require('./utils/schemaMigrations.js');
+const setupState = require('./utils/setupState.js');
 
 function legacyHashPassword(password) {
     const salt = 'senai_salt_4.0_!@#';
@@ -252,7 +256,9 @@ function syncAdminClassAssignments() {
     const allAssignments = allClassAssignments();
     let changed = false;
     (memoryDB.admins || []).forEach(admin => {
-        if (!admin || admin.role === 'professor') return;
+        // Só o administrador pleno (escopo 'tudo') recebe todas as turmas; os papéis da
+        // fase 3 (professor auxiliar, secretaria, coordenação) seguem o escopo do papel.
+        if (!admin || roleScopeKind(admin.role || 'admin') !== 'tudo') return;
         if (!Array.isArray(admin.assignedClasses) || JSON.stringify(admin.assignedClasses) !== JSON.stringify(allAssignments)) {
             admin.assignedClasses = allAssignments.map(item => ({ ...item }));
             changed = true;
@@ -278,10 +284,11 @@ function syncProfessorAssignmentReferences() {
     let changed = false;
 
     (memoryDB.admins || []).forEach(account => {
-        if (!account || account.role !== 'professor') return;
+        const scope = account ? roleScopeKind(account.role || 'admin') : 'tudo';
+        if (!account || scope === 'tudo') return;
         const nextSchools = [...new Set((account.assignedSchoolIds || []).map(value => String(value || '').trim()).filter(id => id && schoolIds.has(id)))];
-        const nextCourses = [...new Set((account.assignedCourseIds || []).map(value => String(value || '').trim()).filter(id => id && courseIds.has(id)))];
-        const nextClasses = uniqueSortedAssignments((account.assignedClasses || [])
+        const nextCourses = scope !== 'turmas' ? [] : [...new Set((account.assignedCourseIds || []).map(value => String(value || '').trim()).filter(id => id && courseIds.has(id)))];
+        const nextClasses = scope !== 'turmas' ? [] : uniqueSortedAssignments((account.assignedClasses || [])
             .filter(value => value && typeof value === 'object')
             .map(value => ({ courseId: String(value.courseId || '').trim(), className: String(value.className || value.name || '').trim() }))
             .filter(value => classKeys.has(`${value.courseId}::${value.className}`)));
@@ -354,6 +361,13 @@ function classStorageKey(cls) {
 // - backup: vai no backup (padrão true);
 // - restore: 'replace' (o backup substitui), 'merge' (junta com a atual), 'keep' (fica
 //   a atual quando falta no backup) ou 'reset' (volta vazia); padrão 'replace';
+// - missing (fase 3, A0): o que a restauração faz quando o backup NÃO traz a coleção.
+//   'keep' fica a atual (coleção de uma função que o backup antigo ainda não tinha:
+//   restaurar um backup de antes da atualização não apaga as tarefas, as conversas ou o
+//   diário criados depois); 'empty' fica vazia. Sem o campo valem as regras de antes
+//   (backupSchema.missingCollectionOutcome: 'replace' fica vazia, 'keep' e 'merge' ficam).
+//   Vale nos dois caminhos: a tela Sistema (backup.js applySnapshot) e a backup-cli, que
+//   copia do banco de antes (o que foi para a quarentena) as coleções 'keep' ausentes;
 // - legacyTable (só 'store'): a tabela antiga que a migração do boot esvazia; continua
 //   sendo criada (schema) e é desta entrada;
 // - rows (só 'derived'): rows(memory) devolve as linhas [chave, texto JSON]. Com restore
@@ -427,6 +441,32 @@ const COLLECTION_TABLES = Object.freeze([
     // regravados a cada save. Na restauração, junta por id: restaurar um backup anterior
     // (ou de versão antiga, sem a coleção) não apaga o texto que os alunos aceitaram.
     tableEntry('legalDocuments', 'legal_documents', 'array', 'id', { restore: 'merge' }),
+    // Fase 3 (fundação A0): as tabelas novas entram todas aqui de uma vez, vazias (CREATE
+    // TABLE IF NOT EXISTS), para as trilhas só escreverem a lógica da sua coleção.
+    // Versão dos dados (P6, utils/schemaMigrations.js): { aplicadas, atualizacoes,
+    // versaoApp }. Vai no backup (o backup diz de que esquema é); na restauração fica a
+    // desta instalação e o gancho 'schemaMigrations' completa as aplicadas e regrava.
+    tableEntry('schemaMeta', 'schema_meta', 'singleton', 'default', { restore: 'keep', missing: 'keep', empty: () => schemaMigrations.emptySchemaMeta() }),
+    // Tarefas e entregas de trabalho (P1). Os arquivos ficam em data/entregas, fora do ZIP.
+    tableEntry('assignments', 'assignments', 'array', 'id', { missing: 'keep' }),
+    tableEntry('assignmentSubmissions', 'assignment_submissions', 'array', 'id', { missing: 'keep' }),
+    // Lápides dos arquivos de entrega removidos (P1): chave fileId, sem id próprio.
+    tableEntry('assignmentFileTombstones', 'assignment_file_tombstones', 'array', 'fileId', { append: true, restore: 'merge' }),
+    // Regravações pendentes dos pacotes de curso excluído (C18, LGPD): a mudança do
+    // anonimizar/apagar de vez que ainda não chegou ao curso.json do pacote (só ids e o
+    // pseudônimo), relida no boot. Na restauração junta com a de agora (o pacote fica em
+    // cursos_arquivados, que a restauração não troca): restaurar não perde a pendência.
+    tableEntry('assignmentBundleRewrites', 'assignment_bundle_rewrites', 'array', 'id', { restore: 'merge', missing: 'keep' }),
+    // Períodos letivos e dias não letivos (P2).
+    tableEntry('academicTerms', 'academic_terms', 'array', 'id', { missing: 'keep' }),
+    tableEntry('nonSchoolDays', 'non_school_days', 'array', 'id', { missing: 'keep' }),
+    // Diário de classe (P4).
+    tableEntry('classDiary', 'class_diary', 'array', 'id', { missing: 'keep' }),
+    // Grupos, conversas e contatos com responsáveis (P5).
+    tableEntry('classGroups', 'class_groups', 'array', 'id', { missing: 'keep' }),
+    tableEntry('conversations', 'conversations', 'array', 'id', { missing: 'keep' }),
+    tableEntry('conversationMessages', 'conversation_messages', 'array', 'id', { append: true, missing: 'keep' }),
+    tableEntry('guardianContacts', 'guardian_contacts', 'array', 'id', { append: true, missing: 'keep' }),
 ]);
 
 // Tabelas que o registro deixa fora do backup (backup: false): a cópia do banco para o
@@ -492,7 +532,8 @@ function currentNetworkSettings(memory = memoryDB) {
 }
 
 // Configuração protegida de agora (H4a): settings.backup (a rotina de backup deste
-// computador, que um backup de outro computador não pode trocar) e o segredo que embaralha
+// computador, que um backup de outro computador não pode trocar), settings.install (a
+// identidade desta instalação, fase 3, A1 / P6-S2, contrato C5) e o segredo que embaralha
 // os identificadores das alternativas da prova (config.examAnswerSecret). Lida antes da
 // restauração e posta de volta pelo gancho 'protectedConfig'.
 function currentProtectedConfig(memory = memoryDB) {
@@ -500,6 +541,8 @@ function currentProtectedConfig(memory = memoryDB) {
     const settings = config.settings && typeof config.settings === 'object' ? config.settings : {};
     return {
         backup: settings.backup === undefined ? undefined : structuredClone(settings.backup),
+        install: settings.install && typeof settings.install === 'object' && !Array.isArray(settings.install) ? structuredClone(settings.install) : undefined,
+        setup: settings.setup && typeof settings.setup === 'object' && !Array.isArray(settings.setup) ? structuredClone(settings.setup) : undefined,
         examAnswerSecret: typeof config.examAnswerSecret === 'string' ? config.examAnswerSecret : undefined,
     };
 }
@@ -515,17 +558,78 @@ function keepProtectedConfig(memory, context = {}) {
     const settings = config.settings && typeof config.settings === 'object' ? config.settings : (config.settings = {});
     if (previous.backup === undefined) delete settings.backup;
     else settings.backup = structuredClone(previous.backup);
+    // A identidade desta instalação fica a de agora. Sem uma de antes (banco de antes da
+    // migração '2026-11-p6-instalacao'), fica a que a migração acabou de dar à memória
+    // restaurada: identidade nunca é apagada.
+    if (previous.install !== undefined) settings.install = structuredClone(previous.install);
+    // A configuração inicial desta instalação (settings.setup, A20 / P6-S6) também fica a
+    // de agora. Depois, a mesma conferência da migração '2026-11-p6-setup-migrado': um
+    // backup em uso restaurado numa instalação nova antes do primeiro acesso deixa de pedir
+    // o primeiro acesso e o assistente (o banco agora tem cursos e contas). Sem uma de antes,
+    // fica a que a normalização deu à memória restaurada. O andamento do assistente e dos
+    // Primeiros passos vem com os dados (A21 ajuste 1): um backup de um IClass em uso
+    // restaurado numa instalação nova, depois do primeiro acesso, não leva o administrador
+    // do backup ao /bem-vindo nem mostra o cartão (setupState.mergeRestoredSetup).
+    if (previous.setup !== undefined) {
+        const restoredSetup = settings.setup && typeof settings.setup === 'object' && !Array.isArray(settings.setup) ? settings.setup : null;
+        settings.setup = setupState.mergeRestoredSetup(structuredClone(previous.setup), restoredSetup);
+    }
+    setupState.markSetupOfExistingData(memory, { now: Date.now() });
+    // O "Licenciado para" da instalação nova que já aceitou a licença e recebeu o assistente
+    // concluído com o nome da instituição (A21b ajuste 2, CRIT-12): o /primeiro-acesso que o
+    // launcher abre grava o aceite sem nome e, depois, a backup-cli traz o backup do
+    // computador antigo. Só quando ainda não há (utils/setupChecklist.js).
+    const licenciadoPara = require('./utils/setupChecklist.js').fillLicensedToFromInstitution(memory);
+    if (licenciadoPara) {
+        require('./utils/audit.js').recordAudit(memory, {
+            actor: 'sistema',
+            action: 'license_holder_set',
+            category: 'system',
+            details: { licenciadoPara, origem: 'restauracao' },
+        });
+    }
     if ((typeof config.examAnswerSecret !== 'string' || config.examAnswerSecret.length < 32)
         && typeof previous.examAnswerSecret === 'string' && previous.examAnswerSecret.length >= 32) {
         config.examAnswerSecret = previous.examAnswerSecret;
     }
 }
 
-// Ganchos pós-restauração, numa declaração só (trilhas A e B da J2): sessões, senhas
-// antigas, rede e configuração protegida (H4a). Cada gancho recebe a memória já
-// restaurada e o contexto da restauração (utils/backup.js applySnapshot). Valem para
-// todos os formatos: JSON, ZIP formato 1 e ZIP formato 2.
+// Alunos da memória com id (e-mail em minúsculas -> id), lidos antes da restauração: o
+// gancho 'schemaMigrations' passa o mapa às migrações e às normalizações
+// (context.previousStudentIds), para o aluno que o backup traz sem id reaproveitar o id do
+// mesmo e-mail (ensureStudentIds, P4-S3). Na backup-cli vem do banco que foi para a
+// quarentena.
+function currentStudentIds(memory = memoryDB) {
+    const ids = new Map();
+    (Array.isArray(memory && memory.students) ? memory.students : []).forEach(student => {
+        if (!student || typeof student.email !== 'string' || typeof student.id !== 'string' || !student.id) return;
+        const email = student.email.trim().toLowerCase();
+        if (email && !ids.has(email)) ids.set(email, student.id);
+    });
+    return ids;
+}
+
+// Versão dos dados de agora (lida antes do laço da restauração): o histórico de
+// atualizações desta instalação fica (schemaMeta tem restore 'keep').
+function currentSchemaMeta(memory = memoryDB) {
+    return memory && memory.schemaMeta !== undefined ? structuredClone(memory.schemaMeta) : undefined;
+}
+
+// Gancho 'schemaMigrations' (A0, CONF-16): as migrações de memória que faltam ao backup
+// (context.backupSchema; sem ele, a base 281029f) e as normalizações de todo boot rodam
+// sobre a memória restaurada, com db.save bloqueado; schemaMeta fica com a lista completa
+// e a auditoria com schema_migrated_on_restore. A volta exata (context.exact) não roda nada.
+function runRestoreSchemaMigrations(memory, context = {}) {
+    return schemaMigrations.afterRestore(memory, context, { guard: guardMigration });
+}
+
+// Ganchos pós-restauração, numa declaração só (trilhas A e B da J2): versão dos dados
+// (fase 3, A0: sempre o primeiro, para os outros já verem os dados no formato de agora),
+// sessões, senhas antigas, rede e configuração protegida (H4a). Cada gancho recebe a
+// memória já restaurada e o contexto da restauração (utils/backup.js applySnapshot e a
+// backup-cli). Valem para todos os formatos: JSON, ZIP formato 1 e ZIP formato 2.
 const AFTER_RESTORE_HOOKS = [
+    { name: 'schemaMigrations', run: runRestoreSchemaMigrations },
     { name: 'authSessions', run: resetAuthSessions },
     { name: 'legacyPasswordHashes', run: memory => upgradeLegacyPasswordHashes(memory) },
     { name: 'networkSettings', run: keepCurrentNetworkSettings },
@@ -731,10 +835,21 @@ async function checkDatabaseIntegrity() {
 
 // Integridade, PRAGMAs e tabelas, uma vez: o init e o primeiro ciclo de gravação esperam.
 // Se falhar (disco), a próxima tentativa recomeça.
+// prepareConnection: só a integridade e as PRAGMAs (o init lê schema_meta e faz o backup
+// 'pre-atualizacao' antes do createTables, que já criaria as tabelas novas no arquivo).
+let connectionPrepared = null;
+function prepareConnection() {
+    if (!connectionPrepared) {
+        connectionPrepared = connectionOpened.then(checkDatabaseIntegrity).then(configureConnection);
+        connectionPrepared.catch(() => { connectionPrepared = null; });
+    }
+    return connectionPrepared;
+}
+
 let connectionReady = null;
 function ensureConnection() {
     if (!connectionReady) {
-        connectionReady = connectionOpened.then(checkDatabaseIntegrity).then(configureConnection).then(createTables);
+        connectionReady = prepareConnection().then(createTables);
         connectionReady.catch(() => { connectionReady = null; });
     }
     return connectionReady;
@@ -893,11 +1008,52 @@ async function loadDerivedTables() {
     }
 }
 
+// Arquivo da senha temporária da admin@local (bootstrap): só existe até o administrador de
+// verdade ser criado (A20 / P6-S6, SEG-21).
+function bootstrapCredentialFile() {
+    return path.join(DATA_DIR, setupState.BOOTSTRAP_CREDENTIAL_FILE);
+}
+
+// Apaga o bootstrap-admin.txt (A20 / P6-S6: SEG-21, D16 do P6) e registra
+// bootstrap_credential_removed na auditoria (sem gravar: quem chama grava). quando:
+// 'primeiro-acesso' (POST /api/setup/first-admin), 'troca-de-senha' (a admin@local trocou a
+// senha temporária) ou 'migracao' (boot com o arquivo sobrando de uma senha que já não
+// vale). Sem o arquivo, nada muda. Falha ao apagar não derruba quem chamou: fica no
+// crash.log e a auditoria não diz que apagou. Devolve true se apagou.
+function removeBootstrapCredential(memory = memoryDB, { quando, req, actor } = {}) {
+    const file = bootstrapCredentialFile();
+    if (!fs.existsSync(file)) return false;
+    try {
+        fs.rmSync(file, { force: true });
+    } catch (err) {
+        logError('[BANCO] apagar a senha inicial (bootstrap-admin.txt)', err);
+        return false;
+    }
+    if (fs.existsSync(file)) return false;
+    require('./utils/audit.js').recordAudit(memory, {
+        req,
+        actor: actor || 'sistema',
+        action: 'bootstrap_credential_removed',
+        category: 'security',
+        details: { quando },
+    });
+    return true;
+}
+
+// O arquivo sobrou de uma senha que já não vale? A admin@local não existe mais ou já não
+// tem a troca obrigatória (trocou a senha temporária). Conferido em todo boot: o banco da
+// versão 281029f, que nunca apagava o arquivo, e a 281029f aberta de novo depois da
+// atualização.
+function bootstrapCredentialIsStale(memory = memoryDB) {
+    const account = setupState.findBootstrapAccount(memory);
+    return !account || account.mustChangePassword !== true;
+}
+
 function bootstrapAdminPassword() {
     if (process.env.TEST_MODE === '1') return 'admin';
     const configured = String(process.env.ICLASS_BOOTSTRAP_ADMIN_PASSWORD || '').trim();
     if (configured) return configured;
-    const file = path.join(DATA_DIR, 'bootstrap-admin.txt');
+    const file = bootstrapCredentialFile();
     if (fs.existsSync(file)) {
         const match = fs.readFileSync(file, 'utf8').match(/^Senha temporária:\s*(.+)$/m);
         if (match) return match[1].trim();
@@ -908,8 +1064,32 @@ function bootstrapAdminPassword() {
     return generated;
 }
 
-// Inicializa Defaults se o banco de dados estiver vazio
+// Itens liberados do curso legado (só no modo demonstração).
+function legacyReleasedItems() {
+    const items = {};
+    ['FUTEC', 'FECOP', 'IRCOM'].forEach(m => {
+        for (let i = 1; i <= 5; i++) {
+            items[`Apostila_${m}_${i}`] = true;
+            items[`Avaliacao_${m}_${i}`] = false;
+        }
+    });
+    return items;
+}
+
+// Inicializa Defaults se o banco de dados estiver vazio.
+// Instalação limpa (A20 / P6-S6: OPS-09, UXI-04; D15 do P6): fora do TEST_MODE, só nascem
+// a conta admin@local (com a troca obrigatória e a senha temporária no
+// bootstrap-admin.txt, até o primeiro acesso), a escola padrão "Minha instituição" e o
+// config vazio (releasedItems {}). Sem o curso legado, sem as turmas 1DES/2DES (que
+// nasciam com autocadastro aberto) e sem a identidade de demonstração (nome "IClass" e o
+// vermelho): a marca nasce só com a cor neutra NEUTRAL_PRIMARY_COLOR (o nome segue o padrão
+// de fábrica de utils/branding.js até a escola mudar). Todo banco que já existe tem a marca
+// gravada pelo seed antigo, então a cor dele não muda. Também não recria o curso legado num
+// banco em que os cursos foram apagados. Com TEST_MODE=1 tudo continua como antes: o seed e os testes de ponta a
+// ponta dependem de curso_legacy_01 e 1DES.
+const NEUTRAL_PRIMARY_COLOR = '#2563eb';
 function populateDefaultsIfEmpty() {
+    const demoSeed = process.env.TEST_MODE === '1';
     if (memoryDB.admins.length === 0) {
         const initialPassword = bootstrapAdminPassword();
         memoryDB.admins = [{
@@ -938,15 +1118,11 @@ function populateDefaultsIfEmpty() {
         saveToDisk();
     }
     
-    if (memoryDB.classes.length === 0) {
-        const defaultReleasedItems = {};
-        const modules = ['FUTEC', 'FECOP', 'IRCOM'];
-        modules.forEach(m => {
-            for (let i = 1; i <= 5; i++) {
-                defaultReleasedItems[`Apostila_${m}_${i}`] = true;
-                defaultReleasedItems[`Avaliacao_${m}_${i}`] = false;
-            }
-        });
+    if (demoSeed && memoryDB.classes.length === 0) {
+        const defaultReleasedItems = legacyReleasedItems();
+        // Turmas da primeira instalação: nascem agora, com a marca do relatório de
+        // liberações (utils/releaseBaseline.js).
+        const firstInstallAt = new Date().toISOString();
         memoryDB.classes = [
             { 
                 name: '1DES', 
@@ -955,7 +1131,8 @@ function populateDefaultsIfEmpty() {
                 registrationEnabled: true,
                 activeExamKey: null,
                 activeExamQuestionCount: 20,
-                releasedItems: { ...defaultReleasedItems }
+                releasedItems: { ...defaultReleasedItems },
+                releaseBaseline: { at: firstInstallAt, origem: 'turma_nova' }
             },
             { 
                 name: '2DES', 
@@ -964,25 +1141,23 @@ function populateDefaultsIfEmpty() {
                 registrationEnabled: true,
                 activeExamKey: null,
                 activeExamQuestionCount: 20,
-                releasedItems: { ...defaultReleasedItems }
+                releasedItems: { ...defaultReleasedItems },
+                releaseBaseline: { at: firstInstallAt, origem: 'turma_nova' }
             }
         ];
     }
 
-    if (Object.keys(memoryDB.branding).length === 0) {
-        memoryDB.branding = {
-            id: 'default',
-            institutionName: 'IClass',
-            primaryColor: '#ef4444',
-            logoUrl: ''
-        };
+    if (Object.keys(memoryDB.branding || {}).length === 0) {
+        memoryDB.branding = demoSeed
+            ? { id: 'default', institutionName: 'IClass', primaryColor: '#ef4444', logoUrl: '' }
+            : { id: 'default', primaryColor: NEUTRAL_PRIMARY_COLOR };
     }
 
     // Fase I.1: garante uma escola padrão e vincula cursos sem schoolId a ela.
     if (!Array.isArray(memoryDB.schools) || memoryDB.schools.length === 0) {
         memoryDB.schools = [{
             id: 'escola_default',
-            name: (memoryDB.branding && memoryDB.branding.institutionName) || 'Minha Instituição',
+            name: (memoryDB.branding && memoryDB.branding.institutionName) || (demoSeed ? 'Minha Instituição' : 'Minha instituição'),
             info: {},
             branding: {},
             createdAt: Date.now()
@@ -991,60 +1166,21 @@ function populateDefaultsIfEmpty() {
     const defaultSchoolId = (memoryDB.schools[0] && memoryDB.schools[0].id) || 'escola_default';
     (memoryDB.courses || []).forEach(c => { if (c && !c.schoolId) c.schoolId = defaultSchoolId; });
 
-    if (memoryDB.courses.length === 0) {
+    if (demoSeed && memoryDB.courses.length === 0) {
         // Migration will populate structure if it comes from legacy courseStructure
         memoryDB.courses = [
             {
                 id: 'curso_legacy_01',
                 name: 'Curso Técnico em TI (Legado)',
                 description: 'Curso original contendo os módulos FUTEC, FECOP e IRCOM.',
-                structure: memoryDB.courseStructure && memoryDB.courseStructure.length > 0 ? [...memoryDB.courseStructure] : [
-                    {
-                        id: 'FUTEC',
-                        name: 'FUTEC — Fund. de TI (80h)',
-                        units: [
-                            { id: "1", name: "Sistemas Operacionais + Dispositivos", apostilaKey: "Apostila_FUTEC_1", avaliacaoKey: "Avaliacao_FUTEC_1", files: [] },
-                            { id: "2", name: "Indústria 4.0 + Internet", apostilaKey: "Apostila_FUTEC_2", avaliacaoKey: "Avaliacao_FUTEC_2", files: [] },
-                            { id: "3", name: "Hardware + BIOS/UEFI + Periféricos", apostilaKey: "Apostila_FUTEC_3", avaliacaoKey: "Avaliacao_FUTEC_3", files: [] },
-                            { id: "4", name: "Instalação de Windows Server + KMS", apostilaKey: "Apostila_FUTEC_4", avaliacaoKey: "Avaliacao_FUTEC_4", files: [] },
-                            { id: "5", name: "CLI de Linux + Permissões + FHS", apostilaKey: "Apostila_FUTEC_5", avaliacaoKey: "Avaliacao_FUTEC_5", files: [] }
-                        ]
-                    },
-                    {
-                        id: 'FECOP',
-                        name: 'FECOP — Colab. e Prod. (120h)',
-                        units: [
-                            { id: "1", name: "Produtividade + Office 365", apostilaKey: "Apostila_FECOP_1", avaliacaoKey: "Avaliacao_FECOP_1", files: [] },
-                            { id: "2", name: "Active Directory + LDAP + Grupos/GPO", apostilaKey: "Apostila_FECOP_2", avaliacaoKey: "Avaliacao_FECOP_2", files: [] },
-                            { id: "3", name: "Serviços em Nuvem + AWS/Azure", apostilaKey: "Apostila_FECOP_3", avaliacaoKey: "Avaliacao_FECOP_3", files: [] },
-                            { id: "4", name: "Políticas Corporativas + Auditoria/Logs", apostilaKey: "Apostila_FECOP_4", avaliacaoKey: "Avaliacao_FECOP_4", files: [] },
-                            { id: "5", name: "Trabalho Remoto + VPN + Segurança", apostilaKey: "Apostila_FECOP_5", avaliacaoKey: "Avaliacao_FECOP_5", files: [] }
-                        ]
-                    },
-                    {
-                        id: 'IRCOM',
-                        name: 'IRCOM — Inst. Rec. Comp. (120h)',
-                        units: [
-                            { id: "1", name: "Planejamento de Instalação + Requisitos", apostilaKey: "Apostila_IRCOM_1", avaliacaoKey: "Avaliacao_IRCOM_1", files: [] },
-                            { id: "2", name: "CLP (PLC) + Redes Industriais", apostilaKey: "Apostila_IRCOM_2", avaliacaoKey: "Avaliacao_IRCOM_2", files: [] },
-                            { id: "3", name: "Protocolos Industriais + Modbus/OPC-UA", apostilaKey: "Apostila_IRCOM_3", avaliacaoKey: "Avaliacao_IRCOM_3", files: [] },
-                            { id: "4", name: "Comissionamento de Sistemas + Testes", apostilaKey: "Apostila_IRCOM_4", avaliacaoKey: "Avaliacao_IRCOM_4", files: [] },
-                            { id: "5", name: "Manutenção Preventiva e Corretiva", apostilaKey: "Apostila_IRCOM_5", avaliacaoKey: "Avaliacao_IRCOM_5", files: [] }
-                        ]
-                    }
-                ]
+                structure: memoryDB.courseStructure && memoryDB.courseStructure.length > 0 ? [...memoryDB.courseStructure] : legacyDemoStructure()
             }
         ];
     }
 
     const fallbackCourseId = memoryDB.courses[0] && memoryDB.courses[0].id ? memoryDB.courses[0].id : 'curso_legacy_01';
-    const fallbackReleasedItems = {};
-    ['FUTEC', 'FECOP', 'IRCOM'].forEach(m => {
-        for (let i = 1; i <= 5; i++) {
-            fallbackReleasedItems[`Apostila_${m}_${i}`] = true;
-            fallbackReleasedItems[`Avaliacao_${m}_${i}`] = false;
-        }
-    });
+    // Turma sem a lista de liberados: as unidades do curso legado só no modo demonstração.
+    const fallbackReleasedItems = demoSeed ? legacyReleasedItems() : {};
 
     memoryDB.classes.forEach(cls => {
         if (!cls.courseId) cls.courseId = fallbackCourseId;
@@ -1054,20 +1190,18 @@ function populateDefaultsIfEmpty() {
         if (typeof cls.registrationEnabled !== 'boolean') cls.registrationEnabled = true;
     });
 
-    if (!memoryDB.config || !memoryDB.config.releasedItems) {
-        const defaultReleasedItems = {};
-        const modules = ['FUTEC', 'FECOP', 'IRCOM'];
-        modules.forEach(m => {
-            for (let i = 1; i <= 5; i++) {
-                defaultReleasedItems[`Apostila_${m}_${i}`] = true;
-                defaultReleasedItems[`Avaliacao_${m}_${i}`] = false;
-            }
-        });
+    if (demoSeed && (!memoryDB.config || !memoryDB.config.releasedItems)) {
         memoryDB.config = {
             adminPassword: bootstrapAdminPassword(),
             activeExamKey: null,
-            releasedItems: defaultReleasedItems
+            releasedItems: legacyReleasedItems()
         };
+    } else if (!demoSeed) {
+        // Fora do modo demonstração, o config vazio: sem o campo adminPassword (a senha
+        // antiga do config, que ninguém lê, recriava o bootstrap-admin.txt) e sem trocar o
+        // config que já existe (as configurações de Sistema ficam).
+        if (!memoryDB.config || typeof memoryDB.config !== 'object' || Array.isArray(memoryDB.config)) memoryDB.config = { activeExamKey: null };
+        if (!memoryDB.config.releasedItems || typeof memoryDB.config.releasedItems !== 'object') memoryDB.config.releasedItems = {};
     }
 }
 
@@ -1329,8 +1463,114 @@ function rebuildExamApplicationsFromClasses({ backupAt = null } = {}) {
     return { discarded, rebuilt: memoryDB.examApplications.length };
 }
 
-async function init() {
-    // PRAGMAs (busy_timeout, WAL, synchronous) e tabelas do registro.
+// Versão dos dados lida no boot (A0): o que faltava, o que foi aplicado e o backup
+// 'pre-atualizacao' (server.js prepareServer escreve data/backups/atualizacoes.json e o
+// console; o cartão Sobre do A1 lê daqui).
+let bootSchemaInfo = null;
+
+function schemaBootInfo() {
+    return bootSchemaInfo ? structuredClone(bootSchemaInfo) : null;
+}
+
+// Leitura direta do arquivo antes de qualquer gravação do boot: as tabelas que existem
+// (banco novo = nenhuma do registro), a versão dos dados (schema_meta) e o destino
+// externo do backup (config), para o backup 'pre-atualizacao' (a memória ainda não foi
+// carregada).
+async function readBootSchema() {
+    const existing = new Set(await dbFile.tableNames(sqliteDb));
+    const bancoNovo = !COLLECTION_TABLES.some(entry => MEMORY_KINDS.has(entry.kind) && existing.has(entry.table));
+    const stored = await schemaMigrations.readSchemaMetaOn(sqliteDb);
+    let config = null;
+    if (existing.has('config')) {
+        try {
+            const row = await dbFile.getOn(sqliteDb, "SELECT value FROM config WHERE key = 'app_config'");
+            config = row && row.value ? JSON.parse(row.value) : null;
+        } catch (e) { config = null; }
+    }
+    return { bancoNovo, stored, config, plan: schemaMigrations.planSchema(stored.value) };
+}
+
+function runOnConnection(connection, sql, params = []) {
+    return new Promise((resolve, reject) => connection.run(sql, params, err => (err ? reject(err) : resolve())));
+}
+
+// Uma migração de tipo 'sql' (tabelas próprias, kind 'store'): numa transação, dentro da
+// fila de gravação. sql.run/get/all na conexão do banco.
+function runSqlMigration(row) {
+    return writer.runExclusive(async connection => {
+        await runOnConnection(connection, 'BEGIN IMMEDIATE');
+        try {
+            const changed = await guardMigration(row, () => row.run({
+                run: (sql, params = []) => runOnConnection(connection, sql, params),
+                get: (sql, params = []) => dbFile.getOn(connection, sql, params),
+                all: (sql, params = []) => dbFile.allOn(connection, sql, params),
+            }));
+            await runOnConnection(connection, 'COMMIT');
+            return changed;
+        } catch (err) {
+            await runOnConnection(connection, 'ROLLBACK').catch(() => {});
+            throw err;
+        }
+    });
+}
+
+// PRAGMA user_version = quantidade de migrações aplicadas (só espelho; o VACUUM INTO do
+// backup carrega o cabeçalho). Falha não impede nada.
+async function syncSchemaUserVersion() {
+    const meta = schemaMigrations.normalizeSchemaMeta(memoryDB.schemaMeta);
+    const count = meta.aplicadas.length;
+    try {
+        const row = await getSql('PRAGMA user_version');
+        if (row && Number(Object.values(row)[0]) === count) return count;
+        await writer.runExclusive(connection => runOnConnection(connection, `PRAGMA user_version = ${Math.max(0, Math.floor(count))}`));
+    } catch (e) {
+        logError('[BANCO] espelho da versão dos dados (user_version)', e);
+    }
+    return count;
+}
+
+// options (A0, CONF-16):
+// - beforeMigrate(info): o backup 'pre-atualizacao', chamado antes do createTables e de
+//   qualquer gravação quando há migração pendente num banco que não é novo. Sem a opção,
+//   o de utils/backup.js (createPreUpdateBackup); false: sem backup (só testes). A falha
+//   rejeita o init sem gravar nada (saída 2 no boot);
+// - schema: 'boot' (padrão) roda as migrações e as normalizações; 'restore' (backup-cli
+//   depois de trocar o banco) deixa tudo para o gancho 'schemaMigrations';
+// - onPhase(fase): 'backup-atualizacao' e 'migrando' (serverLifecycle.setBootPhase).
+async function init(options = {}) {
+    const schemaMode = options.schema === 'restore' ? 'restore' : 'boot';
+    const onPhase = typeof options.onPhase === 'function' ? options.onPhase : () => {};
+    const startedAt = Date.now();
+    // Integridade e PRAGMAs (busy_timeout, WAL, synchronous).
+    await prepareConnection();
+    // 0. Versão dos dados, direto do arquivo, antes de qualquer gravação (A0).
+    const boot = await readBootSchema();
+    const plan = boot.plan;
+    let preUpdate = null;
+    if (schemaMode === 'boot') {
+        if (plan.unknown.length) {
+            const newer = schemaMigrations.newerDatabaseError(plan);
+            // Bancos de teste de outros ramos: só o aviso.
+            if (process.env.TEST_MODE !== '1') throw newer;
+            console.warn(`⚠️ ${newer.message} (TEST_MODE: seguindo assim mesmo.)`);
+        }
+        if (plan.pending.length && boot.stored.unreadable) {
+            console.warn('⚠️ A linha da versão dos dados (schema_meta) está ilegível: as migrações rodam de novo (são idempotentes).');
+        }
+        if (plan.pending.length && !boot.bancoNovo && options.beforeMigrate !== false) {
+            onPhase('backup-atualizacao');
+            const backupFn = typeof options.beforeMigrate === 'function'
+                ? options.beforeMigrate
+                : info => require('./utils/backup.js').createPreUpdateBackup(info);
+            preUpdate = await backupFn({
+                pendentes: plan.pending.map(row => row.id),
+                de: plan.versaoApp,
+                para: schemaMigrations.appVersion(),
+                config: boot.config,
+            });
+        }
+    }
+    // Tabelas do registro (CREATE TABLE IF NOT EXISTS: as novas nascem vazias).
     await ensureConnection();
 
     // 1. Executa migrações de arquivos JSON legados se houverem
@@ -1379,12 +1619,17 @@ async function init() {
     // Migração de contas administrativas e senhas legadas.
     // Fase 5.1: contas sem papel (ou com papel desconhecido) continuam sendo
     // administradores. O shape normalizado também é persistido no SQLite.
+    // Fase 3 (FUN-13): os papéis do catálogo (adminRoles.js) ficam como estão; o escopo
+    // de cada um decide o que se normaliza: turmas, cursos e escolas para 'turmas'
+    // (professor, monitor), só escolas para 'escolas' (secretaria, coordenação).
     let needsSave = migrateLegacyExamApplications();
     if (memoryDB.admins && Array.isArray(memoryDB.admins)) {
         memoryDB.admins.forEach(admin => {
             if (!admin) return;
 
-            const normalizedRole = admin.role === 'professor' ? 'professor' : 'admin';
+            const storedRole = typeof admin.role === 'string' ? admin.role.trim().toLowerCase() : '';
+            const normalizedRole = storedRole && ADMIN_ROLE_IDS.includes(storedRole) ? storedRole : 'admin';
+            const roleScope = roleScopeKind(normalizedRole);
             if (admin.role !== normalizedRole) {
                 admin.role = normalizedRole;
                 needsSave = true;
@@ -1392,7 +1637,7 @@ async function init() {
 
             const unresolved = [];
             const normalizedAssignedClasses = [];
-            if (normalizedRole === 'professor' && Array.isArray(admin.assignedClasses)) {
+            if (roleScope === 'turmas' && Array.isArray(admin.assignedClasses)) {
                 admin.assignedClasses.forEach(value => {
                     if (value && typeof value === 'object') {
                         const courseId = String(value.courseId || '').trim();
@@ -1408,9 +1653,9 @@ async function init() {
                     else if (className) unresolved.push(className);
                 });
             }
-            const uniqueAssignments = normalizedRole === 'professor'
+            const uniqueAssignments = roleScope === 'turmas'
                 ? uniqueSortedAssignments(normalizedAssignedClasses)
-                : allClassAssignments();
+                : (roleScope === 'tudo' ? allClassAssignments() : []);
             if (!Array.isArray(admin.assignedClasses) || JSON.stringify(admin.assignedClasses) !== JSON.stringify(uniqueAssignments)) {
                 admin.assignedClasses = uniqueAssignments;
                 needsSave = true;
@@ -1420,10 +1665,10 @@ async function init() {
             const validCourseIds = new Set((memoryDB.courses || [])
                 .filter(course => course && !course.deleted && course.status !== 'deleted' && course.status !== 'inactive')
                 .map(course => String(course.id)));
-            const normalizedSchoolIds = normalizedRole === 'professor'
+            const normalizedSchoolIds = roleScope !== 'tudo'
                 ? [...new Set((admin.assignedSchoolIds || []).map(value => String(value || '').trim()).filter(id => id && validSchoolIds.has(id)))]
                 : [];
-            const normalizedCourseIds = normalizedRole === 'professor'
+            const normalizedCourseIds = roleScope === 'turmas'
                 ? [...new Set((admin.assignedCourseIds || []).map(value => String(value || '').trim()).filter(id => id && validCourseIds.has(id)))]
                 : [];
             if (!Array.isArray(admin.assignedSchoolIds) || JSON.stringify(admin.assignedSchoolIds) !== JSON.stringify(normalizedSchoolIds)) {
@@ -1439,8 +1684,8 @@ async function init() {
                 needsSave = true;
             }
 
-            const normalizedAdditionalPermissions = normalizedRole === 'professor'
-                ? normalizeAdditionalPermissions(admin.additionalPermissions)
+            const normalizedAdditionalPermissions = roleScope !== 'tudo'
+                ? normalizeAdditionalPermissions(admin.additionalPermissions, normalizedRole)
                 : [];
             if (!Array.isArray(admin.additionalPermissions) || JSON.stringify(admin.additionalPermissions) !== JSON.stringify(normalizedAdditionalPermissions)) {
                 admin.additionalPermissions = normalizedAdditionalPermissions;
@@ -1495,9 +1740,45 @@ async function init() {
         memoryDB.config.examAnswerSecret = crypto.randomBytes(32).toString('hex');
         needsSave = true;
     }
+    // Migrações do registro (A0, backend/migrations/index.js) que faltam, na ordem, e as
+    // normalizações de todo boot, com db.save bloqueado; tudo entra na mesma gravação das
+    // normalizações acima. Erro numa delas: nada da memória é gravado (saída 2).
+    if (schemaMode === 'boot') {
+        if (plan.pending.length && !boot.bancoNovo) onPhase('migrando');
+        const applied = await schemaMigrations.applyOnBoot(memoryDB, {
+            plan,
+            now: Date.now(),
+            guard: guardMigration,
+            runSql: runSqlMigration,
+            bancoNovo: boot.bancoNovo,
+            preUpdate,
+            startedAt,
+        });
+        if (applied.changed) needsSave = true;
+        bootSchemaInfo = {
+            bancoNovo: boot.bancoNovo,
+            pendentes: plan.pending.map(row => row.id),
+            desconhecidas: plan.unknown.slice(),
+            aplicadasAgora: applied.ran.map(item => item.id),
+            atualizacao: applied.entry,
+            backup: preUpdate,
+        };
+    } else {
+        bootSchemaInfo = { bancoNovo: boot.bancoNovo, pendentes: plan.pending.map(row => row.id), desconhecidas: plan.unknown.slice(), aplicadasAgora: [], atualizacao: null, backup: null, restauracao: true };
+    }
+    // Senha inicial que sobrou no disco (A20 / P6-S6, SEG-21): a admin@local já trocou a
+    // senha temporária, ou não existe mais (o banco do Alan, da versão 281029f, que nunca
+    // apagava o arquivo). Conferido em todo boot, não só uma vez: a 281029f aberta de novo
+    // depois da atualização também não apaga. Entra na mesma gravação (auditoria
+    // bootstrap_credential_removed, quando 'migracao').
+    if (schemaMode === 'boot' && bootstrapCredentialIsStale(memoryDB)
+        && removeBootstrapCredential(memoryDB, { quando: 'migracao' })) {
+        needsSave = true;
+    }
     if (needsSave) {
         await saveToDisk();
     }
+    if (schemaMode === 'boot') await syncSchemaUserVersion();
 
     // 4. Migração das avaliações do disco se não houver nenhuma cadastrada no DB
     if (Object.keys(memoryDB.evaluations).length === 0) {
@@ -1511,7 +1792,9 @@ async function init() {
                 if (fs.existsSync(mdPath)) {
                     try {
                         const mdContent = fs.readFileSync(mdPath, 'utf8');
-                        const parsed = parseEvaluationMarkdown(mdContent, examKey);
+                        const { evaluation: parsed, avisos } = parseEvaluationMarkdownWithWarnings(mdContent, examKey);
+                        // Alternativa ou gabarito fora de a-e não some em silêncio (ENG-02).
+                        avisos.forEach(aviso => console.warn(`[PROVA] ${examKey}: ${aviso}`));
                         if (parsed) {
                             evaluations[examKey] = parsed;
                         }
@@ -1625,7 +1908,33 @@ if (process.env.NODE_TEST_CONTEXT) {
 // desconhecido lança TypeError na hora. Dentro de um pedido, a resposta espera o COMMIT
 // (utils/persistenceContext.js), a não ser com detached: true (presença automática, timers).
 // A promessa rejeita com DbWriteError (code 'ICLASS_DB_WRITE') quando não deu para gravar.
+// Migração do registro rodando (A0): db.save lança erro na hora. A migração é pura; a
+// gravação é uma só, no fim (init ou a restauração).
+// A trava vale só enquanto fn roda: a de memória é síncrona (nenhum outro pedido grava no
+// meio); a de tipo 'sql' (só no boot, sem pedidos) pode devolver promessa.
+let migrationGuard = null;
+
+function guardMigration(row, fn) {
+    const previous = migrationGuard;
+    migrationGuard = row;
+    let result;
+    try {
+        result = fn();
+    } catch (err) {
+        migrationGuard = previous;
+        throw err;
+    }
+    if (result && typeof result.then === 'function') {
+        return Promise.resolve(result).finally(() => { migrationGuard = previous; });
+    }
+    migrationGuard = previous;
+    return result;
+}
+
 function saveToDisk(options) {
+    if (migrationGuard) {
+        throw new Error(`A migração "${migrationGuard.nome}" (${migrationGuard.id}) tentou gravar no banco: migração não pode gravar (a gravação é uma só, no fim).`);
+    }
     const scope = writer.scopeFromOptions(options);
     const detached = !!(options && typeof options === 'object' && options.detached === true);
     return requestSave(scope, { detached });
@@ -1878,6 +2187,24 @@ async function snapshotTo(file) {
     return { ...info, ms };
 }
 
+// Cópia do arquivo como está, para o backup 'pre-atualizacao' (A0): no boot, antes do
+// createTables e antes de a memória ser carregada, sem passar pela fila de gravação (não
+// há nada nela ainda, e o db.save do snapshotTo gravaria a memória vazia). Mesma saída do
+// snapshotTo (sem as sessões, conferida pelo quick_check).
+async function snapshotRawTo(file) {
+    const target = path.resolve(String(file || ''));
+    if (!file || fs.existsSync(target)) throw new Error(`O arquivo da cópia do banco já existe ou não foi informado: ${target}`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const started = Date.now();
+    await prepareConnection();
+    await vacuumExclusive(() => new Promise((resolve, reject) => {
+        sqliteDb.run('VACUUM INTO ?', [target], err => (err ? reject(err) : resolve()));
+    }), { beforeRetry: () => fs.rmSync(target, { force: true }) });
+    await dbFile.clearTablesInCopy(target, TABLES_OUTSIDE_BACKUP);
+    const info = await dbFile.inspectDatabaseFile(target);
+    return { ...info, ms: Date.now() - started };
+}
+
 // Rede de segurança da gravação parcial (H1-c, DES-01): de 10 em 10 min (timer registrado
 // no server.js), se houve gravação parcial desde a última completa, uma gravação completa
 // assim que a fila esvaziar (ou depois de 30 s, na fila mesmo assim). Ela leva ao disco o
@@ -2058,6 +2385,10 @@ module.exports = {
     takeBootAuthSessionRows,
     // Encerra as sessões de uma conta, também as do boot ainda não retomadas.
     revokeAccountSessions,
+    // Senha inicial da admin@local no disco (A20 / P6-S6, SEG-21): o arquivo e quem o apaga
+    // (primeiro acesso e troca da senha temporária).
+    bootstrapCredentialFile,
+    removeBootstrapCredential,
     // Ganchos pós-restauração ({ name, run }) e quem os roda (utils/backup.js).
     afterRestore: AFTER_RESTORE_HOOKS,
     runAfterRestore,
@@ -2070,10 +2401,20 @@ module.exports = {
     // consistente pelo VACUUM INTO (H4a).
     readStoredData,
     snapshotTo,
+    snapshotRawTo,
+    // Versão dos dados (A0): o que o boot leu e aplicou, o espelho em user_version e o
+    // que a restauração guarda antes do laço (gancho 'schemaMigrations').
+    schemaBootInfo,
+    syncSchemaUserVersion,
+    currentStudentIds,
+    currentSchemaMeta,
     get dbPath() { return dbPath; },
     save: saveToDisk,
     // Resolve quando toda gravação pedida até agora terminou (com sucesso ou não).
     flush: () => writer.flush(),
+    // fn roda uma vez depois do próximo COMMIT que der certo (efeitos em disco que esperam
+    // uma gravação que falhou; utils/studentLifecycle.js). false com o banco fechado.
+    afterNextCommit: fn => writer.afterNextCommit(fn),
     // VACUUM e VACUUM INTO só por aqui: fn(conexão) roda com a fila de gravação parada.
     runExclusive: fn => writer.runExclusive(fn),
     close,

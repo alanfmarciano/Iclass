@@ -143,6 +143,60 @@ test('[UC-DASH-002] queue: chamada concluída não gera pendência', () => {
     assert.ok(!items.some(i => i.id === 'chamada_pendente'));
 });
 
+test('[UC-DASH-002] [UC-GRUPO-003] queue: chamada concluída só para um grupo não dá a turma como feita', () => {
+    const memory = baseMemory();
+    const rec = (email, extra = {}) => ({ id: `t_${email}`, studentEmail: email, courseId: 'TI', studentClass: '1DES', date: TODAY, origin: 'chamada', concluida: true, aulas: [], ...extra });
+    // Metade do laboratório (grupo) concluída: o resto da turma ainda falta.
+    memory.attendance.push(rec('a@t.local', { grupoId: 'grp_1_aaaaaa' }), rec('b@t.local', { grupoId: 'grp_1_aaaaaa' }));
+    let item = computeQueue({ ...scopeOf(memory), canSeeMatriculas: false }).find(i => i.id === 'chamada_pendente');
+    assert.ok(item, 'a chamada do outro grupo continua cobrada');
+    assert.equal(item.titulo, 'Chamada de hoje feita só para parte da turma');
+    assert.match(item.detalhe, /1 aluno ainda sem chamada/);
+    let now = computeNow(scopeOf(memory));
+    assert.equal(now.aula.chamadaStatus, 'rascunho');
+    assert.equal(now.aula.chamadaParcial, true);
+
+    // Cadastro encerrado não é cobrado; o outro grupo concluído fecha a turma.
+    memory.students[2].status = 'Inativo';
+    assert.ok(!computeQueue({ ...scopeOf(memory), canSeeMatriculas: false }).some(i => i.id === 'chamada_pendente'));
+    memory.students[2].status = 'Ativo';
+    memory.attendance.push(rec('c@t.local', { grupoId: 'grp_1_bbbbbb' }));
+    assert.ok(!computeQueue({ ...scopeOf(memory), canSeeMatriculas: false }).some(i => i.id === 'chamada_pendente'));
+    now = computeNow(scopeOf(memory));
+    assert.equal(now.aula.chamadaStatus, 'concluida');
+    assert.equal(now.aula.chamadaParcial, undefined);
+
+    // Chamada da turma inteira concluída (sem grupoId) vale como antes, mesmo com alguém sem registro.
+    memory.attendance = memory.attendance.filter(r => r.date !== TODAY);
+    memory.attendance.push(rec('a@t.local'));
+    assert.ok(!computeQueue({ ...scopeOf(memory), canSeeMatriculas: false }).some(i => i.id === 'chamada_pendente'));
+});
+
+test('[UC-DASH-005] dia não letivo: a fila não cobra chamada, a faixa "Agora" diz por quê e a próxima aula pula o feriado', () => {
+    const memory = baseMemory();
+    memory.nonSchoolDays = [{ id: 'nl_hoje', inicio: TODAY, tipo: 'feriado', nome: 'Feriado municipal', escopo: 'instituicao' }];
+    const items = computeQueue({ ...scopeOf(memory), canSeeMatriculas: false });
+    assert.ok(!items.some(i => i.id === 'chamada_pendente'), 'no feriado não há chamada a lançar');
+    const now = computeNow(scopeOf(memory));
+    assert.equal(now.aula, null, 'às 09:00 do feriado nenhuma aula está em curso');
+    assert.equal(now.naoLetivo && now.naoLetivo.nome, 'Feriado municipal');
+    assert.equal(now.foraDoPeriodo, false);
+    assert.equal(now.proximaAula && now.proximaAula.data, '2026-07-16', 'a próxima aula é a do dia seguinte');
+    assert.equal(now.proximaAula.inicio, '08:00');
+
+    // Recesso de três dias (hoje, amanhã e depois): a próxima aula é a do quarto dia.
+    memory.nonSchoolDays = [{ id: 'nl_rec', inicio: TODAY, fim: '2026-07-17', tipo: 'recesso', nome: 'Recesso', escopo: 'curso', courseId: 'TI' }];
+    const recesso = computeNow(scopeOf(memory));
+    assert.equal(recesso.naoLetivo.nome, 'Recesso');
+    assert.equal(recesso.proximaAula && recesso.proximaAula.data, '2026-07-18');
+    assert.ok(!computeQueue({ ...scopeOf(memory), canSeeMatriculas: false }).some(i => i.id === 'chamada_pendente'));
+
+    // Feriado de outra turma não muda nada.
+    memory.nonSchoolDays = [{ id: 'nl_outra', inicio: TODAY, tipo: 'feriado', nome: 'Só da 2DES', escopo: 'turma', courseId: 'TI', studentClass: '2DES' }];
+    assert.ok(computeQueue({ ...scopeOf(memory), canSeeMatriculas: false }).some(i => i.id === 'chamada_pendente'));
+    assert.equal(computeNow(scopeOf(memory)).naoLetivo, null);
+});
+
 test('[UC-DASH-003] trends: janelas móveis de 30 dias e "sem dado" nunca vira zero', () => {
     const memory = baseMemory();
     const t = computeTrends({ memory, students: memory.students, course: memory.courses[0], now: NOW });
@@ -156,6 +210,27 @@ test('[UC-DASH-003] trends: janelas móveis de 30 dias e "sem dado" nunca vira z
     assert.equal(t.engajamento.semAcessoMais14d, 1, 'c@ está sem acesso há 20 dias');
     assert.equal(t.frequencia.serie.length, 6);
     assert.equal(t.media.serie.length, 6);
+});
+
+test('[UC-DASH-003] trends: "sem acesso há 14 dias ou mais" conta só alunos ativos e os dias de calendário da escola (o relatório "Sem acesso há N dias" com 14)', () => {
+    const memory = baseMemory();
+    const DIA = 86400000;
+    memory.students.push(
+        // Desligados e anonimizado, sem acesso há muito tempo: não entram no portal e não contam.
+        { email: 'd@t.local', name: 'Aluno D', status: 'Inativo', classes: [{ name: '1DES', courseId: 'TI' }], lastLoginAt: NOW - 40 * DIA },
+        { email: 'e@t.local', name: 'Aluno E', status: 'Transferido', classes: [{ name: '1DES', courseId: 'TI' }] },
+        { email: 'f@t.local', name: 'Aluno F', status: 'Anonimizado', anonymizedAt: '2026-06-01T00:00:00Z', classes: [{ name: '1DES', courseId: 'TI' }] },
+        // Ativo: login em 01/07 às 23:00 (São Paulo), 13 dias e 10 horas antes de agora, mas
+        // 14 dias de calendário: conta, como no relatório com dias=14 (antes, com a conta em
+        // horas, ficava de fora no Dashboard e entrava no relatório).
+        { email: 'g@t.local', name: 'Aluno G', status: 'Ativo', classes: [{ name: '1DES', courseId: 'TI' }], lastLoginAt: Date.parse('2026-07-02T02:00:00Z') },
+        // Ativo: login em 02/07 (13 dias de calendário): não conta.
+        { email: 'h@t.local', name: 'Aluno H', status: 'Ativo', classes: [{ name: '1DES', courseId: 'TI' }], lastLoginAt: Date.parse('2026-07-02T12:00:00Z') },
+    );
+    const t = computeTrends({ memory, students: memory.students, course: memory.courses[0], now: NOW, timezone: 'America/Sao_Paulo' });
+    // c@ (20 dias) e g@ (14 dias de calendário); d@, e@ e f@ ficam de fora.
+    assert.equal(t.engajamento.semAcessoMais14d, 2);
+    assert.equal(t.engajamento.total, memory.students.length, 'o total do cartão continua com todos os alunos do escopo');
 });
 
 test('[UC-DASH-003] trends: a média das provas usa a nota consolidada (várias tentativas contam uma vez)', () => {

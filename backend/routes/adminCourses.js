@@ -8,6 +8,14 @@
 // - só os campos permitidos são gravados: nome, descrição, escola (que o professor não
 //   muda), identidade visual e restaurar um curso excluído. A estrutura continua só pela
 //   rota /api/admin/courses/:id/structure;
+// - permitirImpressao (fase 3, C17 / P5-S3; UXA-14, D25 do P5): o aluno pode imprimir ou
+//   salvar em PDF a apostila no leitor. Ausente vale true (curso de antes desta versão,
+//   pergunta P-C4 com a resposta recomendada); false esconde o botão e a folha de
+//   impressão do leitor mostra só "Impressão desativada pela escola.";
+// - certificado (fase 3, B16 / P4-S11, FUN-07): a configuração do certificado do curso
+//   ({ habilitado, cargaHoraria, exigirAprovacao, exigirFrequencia }, conferida por
+//   utils/certificates.js parseCourseCertificateConfig; null volta ao padrão). Entra na
+//   auditoria só quando o curso tem a configuração (curso de antes fica igual);
 // - cada mudança fica na trilha de auditoria (course_created, course_updated,
 //   course_deleted; o curso duplicado é course_cloned, na rota /clone de admin.js).
 // As rotas antigas de escrita em /api/courses respondem 410 (common.js). Os campos que a
@@ -16,14 +24,15 @@ const express = require('express');
 const db = require('../database.js');
 const {
     validateAdminPermission,
-    isProfessorAccount,
     adminAssignedSchoolIds,
     adminCanAccessCourse,
 } = require('../middlewares.js');
+const { isFullAdmin, accountScopeKind, outOfScopeMessage } = require('../utils/adminRoles.js');
 const { recordAudit } = require('../utils/audit.js');
 const { extractBranding, validateBrandingPatch } = require('../utils/branding.js');
-const { isCourseDeleted } = require('../utils/contentAccess.js');
+const { coursePrintAllowed, isCourseDeleted } = require('../utils/contentAccess.js');
 const { isInheritedKey } = require('../utils/ownEntry.js');
+const { parseCourseCertificateConfig } = require('../utils/certificates.js');
 
 // O código do curso entra em nomes de arquivo do conteúdo duplicado
 // (<chave>_<código>.md) e em chaves de mapa: só letras sem acento, números, '-' e '_'.
@@ -64,6 +73,11 @@ function parseSchoolId(value) {
     return { value: value.trim() };
 }
 
+function parsePrintAllowed(value) {
+    if (typeof value !== 'boolean') return { error: 'Informe se o aluno pode imprimir a apostila (sim ou não).' };
+    return { value };
+}
+
 function schoolExists(schoolId) {
     return (db.memory.schools || []).some(school => school && String(school.id) === schoolId);
 }
@@ -93,6 +107,8 @@ function courseAuditView(course) {
         status: course.status || 'active',
         deleted: course.deleted === true,
         deletedAt: course.deletedAt || null,
+        permitirImpressao: coursePrintAllowed(course),
+        ...(course.certificado && typeof course.certificado === 'object' ? { certificado: { ...course.certificado } } : {}),
     };
 }
 
@@ -124,11 +140,15 @@ function createAdminCoursesRouter() {
             if (school.error) return sendFieldError(res, school.error, 'schoolId');
             // O professor só cria curso numa escola atribuída a ele: fora dela, o curso
             // nasceria fora do escopo da própria conta.
-            if (isProfessorAccount(matchedAdmin) && !adminAssignedSchoolIds(matchedAdmin).includes(school.value)) {
+            if (accountScopeKind(matchedAdmin) !== 'tudo' && !adminAssignedSchoolIds(matchedAdmin).includes(school.value)) {
                 return sendFieldError(res, 'Você só pode criar curso numa escola atribuída à sua conta.', 'schoolId', 403);
             }
             if (school.value && !schoolExists(school.value)) return sendFieldError(res, 'Escola não encontrada.', 'schoolId');
+            const printAllowed = body.permitirImpressao === undefined ? null : parsePrintAllowed(body.permitirImpressao);
+            if (printAllowed && printAllowed.error) return sendFieldError(res, printAllowed.error, 'permitirImpressao');
             if (body.branding !== undefined && rejectInvalidCourseBranding(res, body.branding)) return;
+            const certificado = body.certificado === undefined ? null : parseCourseCertificateConfig(body.certificado);
+            if (certificado && certificado.error) return sendFieldError(res, certificado.error, certificado.field);
             if (!Array.isArray(db.memory.courses)) db.memory.courses = [];
             if (findCourseIndex(id) !== -1) return sendFieldError(res, 'Já existe um curso com esse código.', 'id');
 
@@ -143,6 +163,8 @@ function createAdminCoursesRouter() {
                 deleted: false,
                 deletedAt: null,
             };
+            if (printAllowed) course.permitirImpressao = printAllowed.value;
+            if (certificado && certificado.value && Object.keys(certificado.value).length) course.certificado = certificado.value;
             if (body.branding !== undefined) course.branding = extractBranding(body.branding);
             db.memory.courses.push(course);
             const brandingKeys = changedBrandingKeys({}, course.branding);
@@ -166,7 +188,7 @@ function createAdminCoursesRouter() {
             const index = findCourseIndex(courseId);
             if (index === -1) return res.status(404).json({ error: 'Curso não encontrado.' });
             if (!adminCanAccessCourse(matchedAdmin, courseId)) {
-                return res.status(403).json({ error: 'O curso solicitado não pertence às turmas atribuídas a esta conta.' });
+                return res.status(403).json({ error: outOfScopeMessage(matchedAdmin, 'O curso solicitado') });
             }
             const course = db.memory.courses[index];
             const body = req.body || {};
@@ -186,7 +208,7 @@ function createAdminCoursesRouter() {
                 if (school.error) return sendFieldError(res, school.error, 'schoolId');
                 // A mesma escola (a tela manda a atual junto com o nome) não é mudança.
                 if (school.value !== String(course.schoolId || '')) {
-                    if (isProfessorAccount(matchedAdmin)) {
+                    if (!isFullAdmin(matchedAdmin)) {
                         return sendFieldError(res, 'Só o administrador pode mudar a escola do curso.', 'schoolId', 403);
                     }
                     if (!school.value) return sendFieldError(res, 'Escolha a escola do curso.', 'schoolId');
@@ -194,7 +216,17 @@ function createAdminCoursesRouter() {
                     patch.schoolId = school.value;
                 }
             }
+            if (body.permitirImpressao !== undefined) {
+                const printAllowed = parsePrintAllowed(body.permitirImpressao);
+                if (printAllowed.error) return sendFieldError(res, printAllowed.error, 'permitirImpressao');
+                patch.permitirImpressao = printAllowed.value;
+            }
             if (body.branding !== undefined && rejectInvalidCourseBranding(res, body.branding)) return;
+            let certificado;
+            if (body.certificado !== undefined) {
+                certificado = parseCourseCertificateConfig(body.certificado);
+                if (certificado.error) return sendFieldError(res, certificado.error, certificado.field);
+            }
             // Restaurar um curso excluído ("Restaurar" em Cursos e turmas).
             if (isCourseDeleted(course) && (body.deleted === false || body.status === 'active')) {
                 patch.status = 'active';
@@ -207,6 +239,12 @@ function createAdminCoursesRouter() {
             const previousBranding = { ...(course.branding || {}) };
             const updated = { ...course, ...patch, id: course.id };
             if (body.branding !== undefined) updated.branding = { ...previousBranding, ...extractBranding(body.branding) };
+            // Certificado em merge com o que já estava; null (ou objeto vazio) volta ao padrão.
+            if (certificado) {
+                const merged = certificado.value === null ? {} : { ...(course.certificado || {}), ...certificado.value };
+                if (Object.keys(merged).length) updated.certificado = merged;
+                else delete updated.certificado;
+            }
             const after = courseAuditView(updated);
             const brandingKeys = changedBrandingKeys(previousBranding, updated.branding);
             const changed = JSON.stringify(before) !== JSON.stringify(after) || brandingKeys.length > 0;
@@ -235,7 +273,7 @@ function createAdminCoursesRouter() {
             const index = findCourseIndex(courseId);
             if (index === -1) return res.status(404).json({ error: 'Curso não encontrado.' });
             if (!adminCanAccessCourse(matchedAdmin, courseId)) {
-                return res.status(403).json({ error: 'O curso solicitado não pertence às turmas atribuídas a esta conta.' });
+                return res.status(403).json({ error: outOfScopeMessage(matchedAdmin, 'O curso solicitado') });
             }
             const course = db.memory.courses[index];
             // Já excluído: nada muda (nem a data da exclusão) e nada vai para a trilha.

@@ -8,14 +8,16 @@ const {
     issueAdminSession,
     SERVER_INSTANCE_ID,
 } = require('../middlewares.js');
-const { parseAdditionalPermissions, isProfessorAccount } = require('../utils/adminPermissions.js');
+const { parseAdditionalPermissions, normalizeAdditionalPermissions, adminAccessSummary, adminRoleCatalogForScreen } = require('../utils/adminPermissions.js');
+const { ADMIN_ROLE_IDS, ROLE_CATALOG, isFullAdmin, accountRoleId, roleScopeKind } = require('../utils/adminRoles.js');
 const { revokeAdminSession, revokeAdminSessions } = require('../utils/authSessions.js');
 const { attemptPasswordLogin, logRole } = require('../utils/passwordLogin.js');
 const loginGuard = require('../utils/loginGuard.js');
 const { recordLoginLog } = require('../utils/security.js');
-const { passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
+const { generateTemporaryPassword, passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const { adminPasswordChangeState, passwordChangeRuleActive, passwordChanged, requirePasswordChange } = require('../utils/passwordChange.js');
 const { body, bool, dict, either, list, shape, str } = require('../utils/inputSchema.js');
+const setupState = require('../utils/setupState.js');
 
 // Entrada do login e das contas (fase 2, H9b: ENG-03, ENG-04): tipo e tamanho
 // (utils/inputSchema.js), a partir do que LoginPage, AdminEditPage e PasswordChangeForm
@@ -57,6 +59,12 @@ const ACCOUNT_SCHEMAS = {
     update: body(accountFields()),
     delete: body({ email: accountEmailField() }),
     changePassword: body({ currentPassword: accountPasswordField('senha atual'), newPassword: accountPasswordField('nova senha') }),
+    // Minha conta do instrutor (UXI-07): o próprio nome e "Sair dos outros aparelhos".
+    profile: body({ name: str({ max: 120, nullable: true, label: 'nome' }) }),
+    endOtherSessions: body({}),
+    // "Redefinir senha" de outra conta, pelo administrador (UXI-07): senha vazia gera
+    // uma temporária.
+    resetPassword: body({ email: accountEmailField(), newPassword: accountPasswordField('nova senha') }),
     logout: body({}),
     preferences: body({}),
 };
@@ -67,25 +75,50 @@ function jsonBytes(value) {
 }
 
 // Gestão de contas (criar/editar/excluir) é exclusiva de administradores.
-// Backstop além do RBAC: mesmo que a capability accounts.manage vaze para um
-// professor, o handler recusa — impede criar conta admin ou auto-promoção.
+// Backstop além do RBAC: mesmo que a capability accounts.manage vaze para outro
+// papel, o handler recusa — impede criar conta admin ou auto-promoção.
 function requireAdminManager(res, requester) {
-    if (isProfessorAccount(requester)) {
+    if (!isFullAdmin(requester)) {
         res.status(403).json({ error: 'Apenas administradores podem gerenciar contas.' });
         return false;
     }
     return true;
 }
 
-const ADMIN_ACCOUNT_ROLES = new Set(['admin', 'professor']);
+// Papéis do catálogo (backend/utils/adminRoles.js, FUN-13): admin, professor, monitor
+// (Professor auxiliar), secretaria e coordenacao.
+const ADMIN_ACCOUNT_ROLES = new Set(ADMIN_ROLE_IDS);
+// Papel oculto (hoje o professor auxiliar, por decisão do plano; sem notas desde o B1:
+// professor-auxiliar-sem-notas.test.js)
+// fica fora da criação de conta também pela API, não só na tela: não aparece na lista do
+// erro e não é aceito como papel novo. A conta que já tem o papel (gravada antes ou vinda
+// de backup) continua editável sem trocar de papel.
+const HIDDEN_ACCOUNT_ROLES = new Map(ROLE_CATALOG.filter(role => role.oculto).map(role => [role.id, role]));
+const ROLE_CHOICES_TEXT = ROLE_CATALOG.filter(role => !role.oculto).map(role => `${role.id} (${role.rotulo})`).join(', ');
 
-function parseAdminAccountRole(value, fallback = 'admin') {
+function parseAdminAccountRole(value, fallback = 'admin', currentRole = null) {
     if (value === undefined || value === null || String(value).trim() === '') {
         return { ok: true, role: fallback };
     }
     const role = String(value).trim().toLowerCase();
-    if (!ADMIN_ACCOUNT_ROLES.has(role)) return { ok: false, error: 'Papel inválido. Use admin ou professor.' };
+    if (!ADMIN_ACCOUNT_ROLES.has(role)) return { ok: false, error: `Papel inválido. Use um destes: ${ROLE_CHOICES_TEXT}.` };
+    if (HIDDEN_ACCOUNT_ROLES.has(role) && role !== currentRole) {
+        return { ok: false, error: `O papel ${HIDDEN_ACCOUNT_ROLES.get(role).rotulo} ainda não está disponível. Use um destes: ${ROLE_CHOICES_TEXT}.` };
+    }
     return { ok: true, role };
+}
+
+// Papel que a conta tem hoje, para o padrão da edição (papel desconhecido gravado vale
+// como administrador, como no boot).
+function storedAccountRole(account) {
+    return accountRoleId(account) || 'admin';
+}
+
+// A conta da sessão, na lista gravada (Minha conta: nome e sessões da própria conta).
+function ownAccount(sessionAccount) {
+    const email = String((sessionAccount && sessionAccount.email) || '').toLowerCase();
+    if (!email) return null;
+    return (db.memory.admins || []).find(item => item && item.email && item.email.toLowerCase() === email) || null;
 }
 
 function parseAssignedClasses(value) {
@@ -185,6 +218,9 @@ function adminSessionPayload(account, sessionToken) {
         assignedCourseIds: Array.isArray(account.assignedCourseIds) ? account.assignedCourseIds : [],
         assignedClasses: Array.isArray(account.assignedClasses) ? account.assignedClasses : [],
         additionalPermissions: Array.isArray(account.additionalPermissions) ? account.additionalPermissions : [],
+        // Papéis (D18 do P4): o que a conta pode, calculado pelo servidor, para a tela não
+        // recalcular (effectivePermissions), o escopo, se é só de consulta e o rótulo.
+        ...adminAccessSummary(account),
         mustChangePassword: passwordChange.required === true,
         ...(passwordChange.required ? { passwordChangeReason: passwordChange.reason } : {}),
         sessionToken,
@@ -237,6 +273,12 @@ function createAdminAccountsRouter() {
                 return listed;
             }));
         });
+    });
+
+    // Catálogo dos papéis (FUN-13) para a tela de contas: rótulo, descrição, escopo,
+    // permissões padrão e concedíveis (só as que existem) e se é só de consulta.
+    router.get('/api/admin/roles', (req, res) => {
+        validateAdmin(req, res, () => res.json({ success: true, roles: adminRoleCatalogForScreen() }));
     });
 
     // Liberar login de uma conta de instrutor (H5b; SEG-06): depois de muitas senhas
@@ -305,27 +347,25 @@ function createAdminAccountsRouter() {
             if (!parsedSchools.ok) return res.status(400).json({ error: parsedSchools.error });
             const parsedCourses = parseAssignmentIds(req.body.assignedCourseIds, 'Cursos atribuídos');
             if (!parsedCourses.ok) return res.status(400).json({ error: parsedCourses.error });
-            const parsedPermissions = parseAdditionalPermissions(req.body.additionalPermissions);
+            const role = parsedRole.role;
+            const scope = roleScopeKind(role);
+            const parsedPermissions = role === 'admin'
+                ? { ok: true, permissions: [] }
+                : parseAdditionalPermissions(req.body.additionalPermissions, role);
             if (!parsedPermissions.ok) return res.status(400).json({ error: parsedPermissions.error });
 
-            const role = parsedRole.role;
-            let assignedClasses = parsedClasses.classes || [];
-            let assignedSchoolIds = parsedSchools.ids || [];
-            let assignedCourseIds = parsedCourses.ids || [];
+            // Escopo pelo papel: turmas, cursos e escolas para professor e professor
+            // auxiliar; só escolas para secretaria e coordenação; nada para o administrador.
+            let assignedClasses = scope === 'turmas' ? (parsedClasses.classes || []) : [];
+            let assignedSchoolIds = scope === 'tudo' ? [] : (parsedSchools.ids || []);
+            let assignedCourseIds = scope === 'turmas' ? (parsedCourses.ids || []) : [];
             let additionalPermissions = parsedPermissions.permissions || [];
-            if (role === 'professor') {
-                const invalid = findUnknownAssignedClass(assignedClasses);
-                if (invalid) return res.status(400).json({ error: `Turma inexistente: ${invalid.className}.` });
-                const invalidSchool = findUnknownSchool(assignedSchoolIds);
-                if (invalidSchool) return res.status(400).json({ error: `Escola inexistente: ${invalidSchool}.` });
-                const invalidCourse = findUnknownCourse(assignedCourseIds);
-                if (invalidCourse) return res.status(400).json({ error: `Curso inexistente: ${invalidCourse}.` });
-            } else {
-                assignedClasses = [];
-                assignedSchoolIds = [];
-                assignedCourseIds = [];
-                additionalPermissions = [];
-            }
+            const invalid = findUnknownAssignedClass(assignedClasses);
+            if (invalid) return res.status(400).json({ error: `Turma inexistente: ${invalid.className}.` });
+            const invalidSchool = findUnknownSchool(assignedSchoolIds);
+            if (invalidSchool) return res.status(400).json({ error: `Escola inexistente: ${invalidSchool}.` });
+            const invalidCourse = findUnknownCourse(assignedCourseIds);
+            if (invalidCourse) return res.status(400).json({ error: `Curso inexistente: ${invalidCourse}.` });
 
             const admins = readJSON(DB_ADMINS_FILE);
             const normalizedEmail = email.trim().toLowerCase();
@@ -377,7 +417,7 @@ function createAdminAccountsRouter() {
 
             const nextName = req.body.name === undefined ? (account.name || '') : String(req.body.name).trim();
             if (!nextName) return res.status(400).json({ error: 'Nome da conta não pode ficar vazio.' });
-            const parsedRole = parseAdminAccountRole(req.body.role, account.role === 'professor' ? 'professor' : 'admin');
+            const parsedRole = parseAdminAccountRole(req.body.role, storedAccountRole(account), storedAccountRole(account));
             if (!parsedRole.ok) return res.status(400).json({ error: parsedRole.error });
             const parsedClasses = parseAssignedClasses(req.body.assignedClasses);
             if (!parsedClasses.ok) return res.status(400).json({ error: parsedClasses.error });
@@ -385,32 +425,42 @@ function createAdminAccountsRouter() {
             if (!parsedSchools.ok) return res.status(400).json({ error: parsedSchools.error });
             const parsedCourses = parseAssignmentIds(req.body.assignedCourseIds, 'Cursos atribuídos');
             if (!parsedCourses.ok) return res.status(400).json({ error: parsedCourses.error });
-            const parsedPermissions = parseAdditionalPermissions(req.body.additionalPermissions);
+            const nextRole = parsedRole.role;
+            const nextScope = roleScopeKind(nextRole);
+            const sameRole = nextRole === storedAccountRole(account);
+            // Tirar o papel de administrador da última conta de administrador deixaria a
+            // instalação sem ninguém para contas, backup e restauração.
+            if (isFullAdmin(account) && nextRole !== 'admin'
+                && admins.filter(item => isFullAdmin(item)).length <= 1) {
+                return res.status(400).json({ error: 'Não é possível tirar o papel de administrador da única conta de administrador.', field: 'role' });
+            }
+            const parsedPermissions = nextRole === 'admin'
+                ? { ok: true, permissions: [] }
+                : parseAdditionalPermissions(req.body.additionalPermissions, nextRole);
             if (!parsedPermissions.ok) return res.status(400).json({ error: parsedPermissions.error });
 
-            const nextRole = parsedRole.role;
-            const nextAssignedClasses = nextRole === 'professor'
-                ? (parsedClasses.classes === undefined ? (Array.isArray(account.assignedClasses) ? account.assignedClasses : []) : parsedClasses.classes)
-                : [];
-            const nextAssignedSchoolIds = nextRole === 'professor'
-                ? (parsedSchools.ids === undefined ? (Array.isArray(account.assignedSchoolIds) ? account.assignedSchoolIds : []) : parsedSchools.ids)
-                : [];
-            const nextAssignedCourseIds = nextRole === 'professor'
-                ? (parsedCourses.ids === undefined ? (Array.isArray(account.assignedCourseIds) ? account.assignedCourseIds : []) : parsedCourses.ids)
-                : [];
+            // O que não veio no pedido fica como está, se o escopo do papel o aceita; ao trocar
+            // de papel, as permissões extras de antes só ficam se o papel novo as aceitar.
+            const keep = (parsed, field) => (parsed === undefined ? (Array.isArray(account[field]) ? account[field] : []) : parsed);
+            const nextAssignedClasses = nextScope === 'turmas' ? keep(parsedClasses.classes, 'assignedClasses') : [];
+            const nextAssignedSchoolIds = nextScope === 'tudo' ? [] : keep(parsedSchools.ids, 'assignedSchoolIds');
+            const nextAssignedCourseIds = nextScope === 'turmas' ? keep(parsedCourses.ids, 'assignedCourseIds') : [];
             const invalid = findUnknownAssignedClass(nextAssignedClasses);
-            if (nextRole === 'professor' && invalid) {
+            if (invalid) {
                 return res.status(400).json({ error: `Turma inexistente: ${invalid.className}.` });
             }
             const invalidSchool = findUnknownSchool(nextAssignedSchoolIds);
-            if (nextRole === 'professor' && invalidSchool) return res.status(400).json({ error: `Escola inexistente: ${invalidSchool}.` });
+            if (invalidSchool) return res.status(400).json({ error: `Escola inexistente: ${invalidSchool}.` });
             const invalidCourse = findUnknownCourse(nextAssignedCourseIds);
-            if (nextRole === 'professor' && invalidCourse) return res.status(400).json({ error: `Curso inexistente: ${invalidCourse}.` });
-            const nextAdditionalPermissions = nextRole === 'professor'
-                ? (parsedPermissions.permissions === undefined
-                    ? (Array.isArray(account.additionalPermissions) ? account.additionalPermissions : [])
-                    : parsedPermissions.permissions)
-                : [];
+            if (invalidCourse) return res.status(400).json({ error: `Curso inexistente: ${invalidCourse}.` });
+            let nextAdditionalPermissions = [];
+            if (nextRole !== 'admin') {
+                if (parsedPermissions.permissions !== undefined) nextAdditionalPermissions = parsedPermissions.permissions;
+                else {
+                    const current = Array.isArray(account.additionalPermissions) ? account.additionalPermissions : [];
+                    nextAdditionalPermissions = sameRole ? current : normalizeAdditionalPermissions(current, nextRole);
+                }
+            }
 
             const accountBefore = accountAuditSnapshot(account);
             account.name = nextName;
@@ -469,7 +519,9 @@ function createAdminAccountsRouter() {
             const email = String(req.body.email || '').trim().toLowerCase();
             if (!email) return res.status(400).json({ error: 'Professor não informado.' });
             const account = (db.memory.admins || []).find(item => item && String(item.email || '').toLowerCase() === email);
-            if (!account || account.role !== 'professor') return res.status(404).json({ error: 'Professor não encontrado.' });
+            // Turmas, cursos e escolas atribuídos: papéis de escopo 'turmas' (professor e
+            // professor auxiliar).
+            if (!account || roleScopeKind(storedAccountRole(account)) !== 'turmas') return res.status(404).json({ error: 'Professor não encontrado.' });
 
             const parsedSchools = parseAssignmentIds(req.body.assignedSchoolIds, 'Escolas atribuídas');
             const parsedCourses = parseAssignmentIds(req.body.assignedCourseIds, 'Cursos atribuídos');
@@ -512,8 +564,8 @@ function createAdminAccountsRouter() {
 
             const admins = readJSON(DB_ADMINS_FILE);
             const target = admins.find(account => account.email && account.email.toLowerCase() === targetEmail);
-            const adminCount = admins.filter(account => !account.role || account.role === 'admin').length;
-            if (target && (!target.role || target.role === 'admin') && adminCount <= 1) {
+            const adminCount = admins.filter(account => isFullAdmin(account)).length;
+            if (target && isFullAdmin(target) && adminCount <= 1) {
                 return res.status(400).json({ error: 'Não é possível excluir o único administrador cadastrado.' });
             }
             const filtered = admins.filter(account => !account.email || account.email.toLowerCase() !== targetEmail);
@@ -557,8 +609,11 @@ function createAdminAccountsRouter() {
             // confere senha: scrypt assíncrono (DES-07) e o mesmo teto por IP do login do
             // instrutor, para a sessão roubada não testar senhas sem limite (429).
             let storedBefore = matchedAdmin.password;
+            // Senha redefinida pelo administrador (UXI-07, 'reset'): a temporária é a senha
+            // atual, como na troca do aluno.
             const needsCurrent = matchedAdmin.mustChangePassword !== true
-                || matchedAdmin.passwordChangeReason === 'created' || matchedAdmin.passwordChangeReason === 'weak';
+                || matchedAdmin.passwordChangeReason === 'created' || matchedAdmin.passwordChangeReason === 'weak'
+                || matchedAdmin.passwordChangeReason === 'reset';
             if (needsCurrent && (typeof currentPassword !== 'string' || !currentPassword.trim())) {
                 return res.status(400).json({ success: false, error: 'Informe a senha atual.', currentPasswordRequired: true, field: 'currentPassword' });
             }
@@ -601,8 +656,135 @@ function createAdminAccountsRouter() {
                 targetEmail: matchedAdmin.email,
                 details: { forced, endedSessions },
             });
+            // A admin@local trocou a senha temporária (caminho antigo, sem o primeiro
+            // acesso): o bootstrap-admin.txt sai do disco na mesma gravação (A20 / P6-S6,
+            // SEG-21; auditoria bootstrap_credential_removed, quando 'troca-de-senha').
+            // Na instalação nova, essa troca também cria o administrador de verdade:
+            // setup.administradorEm (o primeiro acesso deixa de valer).
+            if (setupState.isBootstrapAccount(matchedAdmin)) {
+                if (forced) setupState.markAdministratorCreated(db.memory);
+                db.removeBootstrapCredential(db.memory, { quando: 'troca-de-senha', req, actor: matchedAdmin });
+            }
             await db.save();
             res.json({ success: true, message: 'Senha atualizada com sucesso!', endedSessions });
+        });
+    });
+
+    // Minha conta (UXI-07): cada conta do painel, de qualquer papel, corrige o próprio
+    // nome. A Coordenação (só consulta) também: é autoatendimento (READ_ONLY_EXCEPTIONS de
+    // adminRoles.js). E-mail e papel continuam com o administrador (Contas).
+    router.post('/api/admin/account/profile', ACCOUNT_SCHEMAS.profile, (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            const account = ownAccount(matchedAdmin);
+            if (!account) return res.status(404).json({ error: 'Conta não encontrada.' });
+            const name = typeof req.body.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
+            if (!name) return res.status(400).json({ success: false, error: 'Informe o seu nome.', field: 'name' });
+            const before = account.name || '';
+            if (before === name) return res.json({ success: true, name, changed: false });
+            account.name = name;
+            recordAudit(db.memory, {
+                req,
+                actor: account,
+                action: 'account_profile_updated',
+                category: 'account',
+                targetEmail: account.email,
+                field: 'name',
+                before: { name: before },
+                after: { name },
+            });
+            await db.save({ only: ['admins', 'auditLogs'] });
+            res.json({ success: true, name, changed: true });
+        });
+    });
+
+    // "Sair dos outros aparelhos" (UXI-07): encerra as outras sessões desta conta (outro
+    // navegador, outro computador); a deste pedido continua. O aparelho de lá recebe 401
+    // { sessionRevoked: true, reason: 'ended_elsewhere' } no pedido seguinte.
+    router.post('/api/admin/account/end-other-sessions', ACCOUNT_SCHEMAS.endOtherSessions, (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            const account = ownAccount(matchedAdmin);
+            if (!account) return res.status(404).json({ error: 'Conta não encontrada.' });
+            const endedSessions = revokeAdminSessions(db.memory, account.email, {
+                exceptToken: req.adminSessionToken,
+                reason: 'ended_elsewhere',
+            });
+            recordAudit(db.memory, {
+                req,
+                actor: account,
+                action: 'account_sessions_ended',
+                category: 'account',
+                targetEmail: account.email,
+                details: { endedSessions },
+            });
+            await db.save({ only: ['authSessions', 'auditLogs'] });
+            res.json({
+                success: true,
+                endedSessions,
+                message: endedSessions
+                    ? `${endedSessions === 1 ? '1 outro aparelho saiu' : `${endedSessions} outros aparelhos saíram`} desta conta.`
+                    : 'Nenhum outro aparelho estava com esta conta aberta.',
+            });
+        });
+    });
+
+    // "Redefinir senha" de outra conta do painel (UXI-07), só pelo administrador
+    // (accounts.manage e requireAdminManager): sem newPassword o servidor gera uma senha
+    // temporária (xxxxx-xxxxx) e a devolve só nesta resposta; digitada, passa pela
+    // política de senha do instrutor. Nos dois casos a conta troca a senha no próximo
+    // acesso ('reset', com a temporária como senha atual), as sessões abertas dela acabam
+    // (401 password_reset no pedido seguinte) e o atraso de login é liberado. A auditoria
+    // (account_password_reset, categoria segurança) nunca leva a senha. A própria conta
+    // troca a senha em Minha conta, com a senha atual.
+    router.post('/api/admin/accounts/reset-password', ACCOUNT_SCHEMAS.resetPassword, (req, res) => {
+        validateAdmin(req, res, async (config, currentAdmin) => {
+            if (!requireAdminManager(res, currentAdmin)) return;
+            const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+            if (!email) return res.status(400).json({ success: false, error: 'Informe o e-mail da conta.', field: 'email' });
+            if (email === String(currentAdmin.email || '').toLowerCase()) {
+                return res.status(400).json({ success: false, error: 'Para trocar a sua própria senha, use Minha conta.', field: 'email' });
+            }
+            const findAccount = () => (db.memory.admins || []).find(item => item && item.email && item.email.toLowerCase() === email);
+            const target = findAccount();
+            if (!target) return res.status(404).json({ error: 'Conta não encontrada.' });
+            const typed = typeof req.body.newPassword === 'string' ? req.body.newPassword.trim() : '';
+            let temporaryPassword = null;
+            if (typed) {
+                const policy = validateNewPassword(typed, { kind: 'instructor', email: target.email, name: target.name });
+                if (!policy.ok) return res.status(400).json(passwordPolicyRefusal(policy, 'newPassword'));
+            } else {
+                temporaryPassword = generateTemporaryPassword();
+            }
+            // Hash com o scrypt assíncrono (DES-07); a conta é procurada de novo depois da
+            // espera (pode ter sido excluída no meio).
+            const passwordHash = await db.hashPasswordAsync(typed || temporaryPassword);
+            const account = findAccount();
+            if (!account) return res.status(404).json({ error: 'Conta não encontrada.' });
+            const now = Date.now();
+            account.password = passwordHash;
+            account.passwordChangedAt = new Date(now).toISOString();
+            requirePasswordChange(account, 'reset');
+            const endedSessions = revokeAdminSessions(db.memory, account.email, { reason: 'password_reset', now });
+            loginGuard.clear(loginGuard.accountKey('admin', account.email));
+            recordAudit(db.memory, {
+                req,
+                actor: currentAdmin,
+                action: 'account_password_reset',
+                category: 'security',
+                targetEmail: account.email,
+                details: { mode: typed ? 'typed' : 'generated', mustChangePassword: true, endedSessions },
+            }, { timestamp: now });
+            await db.save({ only: ['admins', 'authSessions', 'auditLogs'] });
+            // Com TEST_MODE (demonstração) a troca não é pedida: a resposta diz o que vale.
+            const changeRequired = passwordChangeRuleActive();
+            res.json({
+                success: true,
+                mustChangePassword: changeRequired,
+                endedSessions,
+                message: changeRequired
+                    ? 'Senha redefinida. No próximo acesso a pessoa vai escolher uma senha nova.'
+                    : 'Senha redefinida.',
+                ...(temporaryPassword ? { temporaryPassword } : {}),
+            });
         });
     });
 
@@ -622,6 +804,11 @@ function createAdminAccountsRouter() {
             // total passa de 64 KB.
             const checked = PREFERENCES_DICT.run(req.body, '', 'preferências');
             if (!checked.ok) return res.status(400).json({ success: false, error: checked.error, field: checked.field });
+            // "Receber mensagens de alunos" (fase 3, P5-S7a): só verdadeiro ou falso. Desligada,
+            // o professor sai da lista de quem o aluno escolhe para conversa nova.
+            if (Object.prototype.hasOwnProperty.call(req.body, 'messages.receive') && typeof req.body['messages.receive'] !== 'boolean') {
+                return res.status(400).json({ success: false, error: 'O campo "Receber mensagens de alunos" precisa ser sim ou não.', field: 'messages.receive' });
+            }
             const current = account.preferences && typeof account.preferences === 'object' && !Array.isArray(account.preferences) ? account.preferences : {};
             const merged = { ...current, ...req.body };
             const mergedBytes = jsonBytes(merged);
@@ -646,4 +833,4 @@ function createAdminAccountsRouter() {
     return router;
 }
 
-module.exports = { createAdminAccountsRouter };
+module.exports = { createAdminAccountsRouter, adminSessionPayload };

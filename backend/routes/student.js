@@ -30,15 +30,23 @@ const {
     getCourseItemKeys,
     validateAdmin,
     validateAdminPermission,
-    isProfessorAccount,
     adminCanAccessClass,
     adminCanAccessItem,
     sendInternalError
 } = require('../middlewares.js');
-const { extractStudentFields, validateStudentFields, DEFAULT_STATUS, studentClassEntries, primaryStudentClassName } = require('../utils/students.js');
+const { isFullAdmin, accountScopeKind, outOfScopeMessage } = require('../utils/adminRoles.js');
+const { extractStudentFields, validateStudentFields, DEFAULT_STATUS, studentClassEntries, primaryStudentClassName, isMergedStudent, mergeTargetOf } = require('../utils/students.js');
 const { recordLoginLog } = require('../utils/security.js');
 const legalAcceptance = require('../utils/legalAcceptance.js');
+const studentFeeds = require('../utils/studentFeeds.js');
+// Provedor do sino "Nota alterada" (gabarito corrigido depois da prova, P3-S6): registra-se
+// ao carregar, para o sino abaixo juntar os itens dele.
+require('../utils/gradeChangeNotices.js');
 const attendanceUtil = require('../utils/attendance.js');
+const { assertClassOpen, classOfSubmission, lessonsForDate, isClassClosed, CLASS_CLOSED_ATTEMPT_MESSAGE } = require('../utils/academicCalendar.js');
+const examReviewRequests = require('../utils/examReviewRequests.js');
+const { studentCalendarEvents, upcomingNonSchoolDayEvents } = require('../utils/calendarFeed.js');
+const examSchedule = require('../utils/examSchedule.js');
 const settingsUtil = require('../utils/settings.js');
 const { CONTENT_DIR } = require('../runtimePaths.js');
 const { parseEvaluationMarkdown } = require('../utils/parser.js');
@@ -47,21 +55,30 @@ const { normalizeExamToken } = require('../utils/examToken.js');
 const { effectiveStructure } = require('../utils/classContent.js');
 const {
     ACTIVE_APPLICATION_STATUSES,
+    applicationFinalidade,
+    applicationParticipant,
+    effectiveMaxAttempts,
     examStateKey,
+    extraAttemptsFor,
     findExamApplication,
     findOpenAttemptState,
     listExamApplications,
+    studentStartDeadlinePassed,
 } = require('../utils/examApplications.js');
+const { notParticipantResponse, startDeadlineResponse, studentStartDeadlineInfo } = require('../utils/examParticipants.js');
 const {
     countStudentExamAttempts,
     filterStudentExamAttempts,
     normalizeMaxAttempts,
 } = require('../utils/examAttempts.js');
-const { consolidateSubmissions, enrichSubmissionsWithAttemptResult, normalizeScore, roundGrade } = require('../utils/submissionAttempts.js');
-const { scopeSubmissionsToContext } = require('../utils/gradebook.js');
-const { createStudentSession, revokeStudentSession, pruneExpiredSessions, studentSessionByEmail } = require('../utils/authSessions.js');
+const { consolidateSubmissions, enrichSubmissionsWithAttemptResult, integrityDecision, isAwaitingCorrection, normalizeScore, roundGrade } = require('../utils/submissionAttempts.js');
+const { examTitle, recordGradeAudit, scopeSubmissionsToContext, manualAssessmentTitle, manualItemOfClass, structureModuleId } = require('../utils/gradebook.js');
+const { buildStudentGradesSummary } = require('../utils/studentReport.js');
+const { createStudentSession, hasSessionCredential, revokeStudentSession, pruneExpiredSessions, studentSessionByEmail } = require('../utils/authSessions.js');
+const { applicationSessionPolicy, lockedAttemptMessage, noteAttemptIp, noteSessionEnded, recordSessionReplaced, requestUserAgent } = require('../utils/examSessionIntegrity.js');
 const { attemptPasswordLogin } = require('../utils/passwordLogin.js');
-const { studentSessionProfile } = require('../utils/studentProfile.js');
+const { studentPhones, studentSessionProfile } = require('../utils/studentProfile.js');
+const studentIdentity = require('../utils/studentIdentity.js');
 const { passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const {
     passwordChangeRuleActive,
@@ -96,11 +113,17 @@ const {
 } = require('../utils/examDeadline.js');
 const { ensureLocalCopyKey, localCopyKeyFor, stateWithoutSecrets } = require('../utils/examLocalCopy.js');
 const { POSITION_LABELS, answerIdScope, decodeAttemptAnswers, stateForStudent } = require('../utils/examAnswerIds.js');
+const { hasEssayAwaitingTeacher, isAnswered } = require('../utils/examScoring.js');
 const { PAGE_RETURN_EVENT, pageExitReturnDecision, pageReturnDetails } = require('../utils/examFocusRules.js');
 const { attemptQuestionsAvailable, questionsForStudentAttempt } = require('../utils/attemptQuestions.js');
 const { visibleLibraryEntries } = require('../utils/studentLibrary.js');
 const { recordAudit } = require('../utils/audit.js');
+const { previewToken } = require('../utils/previewAccess.js');
 const { keystrokeModeOf } = require('../utils/keystrokePolicy.js');
+const { assignmentGradeEntries } = require('../utils/assignments.js');
+// Grupos da turma (P5-S5): aviso e evento com destino 'grupo' e a liberação por grupo no
+// painel (contrato "classGroups": grupos só por utils/classGroups.js).
+const groupRules = require('../utils/classGroups.js');
 const {
     attemptContextForStudent,
     collectiveTimeOverForNewAttempt,
@@ -170,6 +193,12 @@ const STUDENT_SCHEMAS = {
         reason: str({ max: 60, nullable: true, label: 'motivo' }),
         text: str({ max: 300, nullable: true, label: 'detalhe' }),
         questionNumber: int({ min: 1, max: 100000, coerce: true, nullable: true, label: 'questão' }),
+    }),
+    // Pedido de revisão da nota (fase 3, P3-S5 / A19): a questão (ou null, a prova toda) e
+    // o texto; o mínimo de letras é conferido na rota, com a mensagem dela.
+    reviewRequest: body({
+        questionNumber: int({ min: 1, max: 100000, coerce: true, nullable: true, emptyAsNull: true, label: 'questão' }),
+        texto: str({ max: 1000, nullable: true, label: 'pedido' }),
     }),
     submit: body({
         email: emailField(),
@@ -268,10 +297,13 @@ function ensureDailyLoginAttendance(rawEmail, { req = null, source = 'login' } =
             .map(entry => findClassByNameAndCourse(db.memory.classes || [], entry.name, entry.courseId)
                 || (db.memory.classes || []).find(c => String(c.name || '').toLowerCase() === entry.name.toLowerCase()
                     && (!entry.courseId || !c.courseId || String(c.courseId) === entry.courseId)))
-            .filter(cls => cls && studentBelongsToClass(student, cls));
+            // Turma encerrada (B10) não tem mais aula: o acesso não cria presença nela.
+            .filter(cls => cls && studentBelongsToClass(student, cls) && !isClassClosed(cls));
+        // As aulas de hoje pelo calendário (FUN-15): em dia não letivo e fora do período
+        // letivo da turma não há aula, e o acesso não cria presença nem falta.
         const classObj = candidates.find(cls => {
             const cfg = attendanceUtil.effectiveAttendanceConfig(cls);
-            return attendanceUtil.withinClassDayWindow(attendanceUtil.gradeForDate(cls, _today), cfg.toleranciaMin, horaAcesso);
+            return attendanceUtil.withinClassDayWindow(lessonsForDate(db.memory, cls, _today), cfg.toleranciaMin, horaAcesso);
         });
         if (!classObj) return false;
         const _cls = classObj.name;
@@ -283,7 +315,7 @@ function ensureDailyLoginAttendance(rawEmail, { req = null, source = 'login' } =
         if (_hasToday) return false;
         // Marca por aula conforme a hora do acesso + tolerância da turma.
         const cfg = attendanceUtil.effectiveAttendanceConfig(classObj);
-        const gradeAulas = attendanceUtil.gradeForDate(classObj, _today);
+        const gradeAulas = lessonsForDate(db.memory, classObj, _today);
         const aulas = attendanceUtil.deriveAulasFromArrival(gradeAulas, horaAcesso, cfg.toleranciaMin);
         db.memory.attendance.push({
             id: 'att_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -365,8 +397,10 @@ function attemptOutcomeFor(application, studentEmail, attemptId) {
         submittedAt: submission.timestamp || null,
         answeredCount: Number.isFinite(Number(submission.answeredCount))
             ? Number(submission.answeredCount)
-            : (submission.gradedAnswers || []).filter(item => item?.studentChoice).length,
+            : (submission.gradedAnswers || []).filter(isAnswered).length,
         lateBySeconds: Number(submission.lateBySeconds || 0),
+        // Dissertativa escrita esperando o professor (P-B6): a tela diz que ela será corrigida.
+        awaitingCorrection: hasEssayAwaitingTeacher(submission.gradedAnswers),
     };
 }
 
@@ -421,6 +455,10 @@ async function endStudentSession(req, res) {
     // O motivo fica guardado: o pedido seguinte do token antigo (outra aba) recebe 401
     // com reason 'logout'. A sessão sai também da tabela auth_sessions (H3a-2): sem a
     // gravação ela voltaria depois de um reinício do servidor.
+    // Com a prova em andamento, a tentativa guarda o aparelho que saiu: o login seguinte
+    // conta como outro aparelho (P3-S13, D28). Sem isso, "Sair" numa segunda aba e entrar
+    // em outro aparelho contornava a trava e o registro do outro login.
+    noteSessionEnded(db.memory, { email: req.studentEmail, session: req.studentSession, reason: 'logout' });
     revokeStudentSession(db.memory, req.studentEmail, { reason: 'logout' });
     await db.save();
     res.json({ success: true });
@@ -451,7 +489,8 @@ router.get('/api/classes', (req, res) => {
     const classes = readJSON(DB_CLASSES_FILE);
     const courses = db.memory.courses || [];
     const isCourseDeleted = (course) => course && (course.deleted === true || course.status === 'deleted' || course.status === 'inactive' || !!course.deletedAt);
-    const activeClasses = classes.filter(c => c.registrationEnabled).map(c => {
+    // Turma encerrada (B10) não recebe matrícula nova: some da lista do cadastro.
+    const activeClasses = classes.filter(c => c.registrationEnabled && !isClassClosed(c)).map(c => {
         const course = courses.find(course => course.id === c.courseId);
         if (!course || isCourseDeleted(course)) return null;
         return {
@@ -513,7 +552,15 @@ router.get('/api/status', validateAnySession, (req, res) => {
         examConfigs: cls.examConfigs || {},
         onlineExamConfigs: sanitizeOnlineExamConfigsForStudent(cls.onlineExamConfigs),
         releasedItems: isAdmin ? getReleasedItemsForClass(cls, studentEmail) : getStudentReleasedItems(cls, studentEmail),
-        releaseMeta: cls.releaseMeta || {}
+        releaseMeta: cls.releaseMeta || {},
+        // Liberações agendadas da turma (P3-S12, D27), só para o painel (Materiais).
+        ...(isAdmin ? { releaseSchedule: examSchedule.releaseScheduleView(cls, { memory: db.memory }) } : {}),
+        // Liberação por grupo (P5-S5): por item, os grupos ativos com ele liberado, e os
+        // grupos ativos da turma para o seletor "Liberar para um grupo" (só o painel).
+        ...(isAdmin ? {
+            groupReleases: groupRules.groupReleasesView(db.memory, cls),
+            grupos: groupRules.groupOptionsForClass(db.memory, cls).map(({ membros, ...group }) => group),
+        } : {}),
     });
 });
 
@@ -527,6 +574,10 @@ function studentApplicationLabel(application, cls) {
         const unit = (module?.units || []).find(item => item?.avaliacaoKey === application.examKey);
         if (unit?.name || unit?.title) return unit.name || unit.title;
     }
+    // Avaliação manual da turma (B6): o título dela, primeiro na turma do aluno.
+    const manual = manualAssessmentTitle(cls ? [cls] : [], application.examKey)
+        || manualAssessmentTitle(db.memory.classes || [], application.examKey);
+    if (manual) return manual;
     return String(application.examKey || 'Prova').replace(/_/g, ' ');
 }
 
@@ -555,9 +606,28 @@ const STUDENT_APPLICATION_FIELDS = [
     'updatedAt',
 ];
 
+// O aluno tem tentativa (aberta ou entregue) nesta aplicação? Quem tem continua vendo a
+// aplicação mesmo fora da lista de participantes (nunca some uma prova que ele fez).
+function hasOwnAttemptIn(application, studentEmail, cls) {
+    if (findOpenAttemptState(db.memory.studentExamState, { applicationId: application.id, studentEmail })) return true;
+    return countStudentExamAttempts(db.memory.submissions, {
+        studentEmail,
+        examKey: application.examKey,
+        courseId: application.courseId || cls?.courseId,
+        applicationId: application.id,
+    }) > 0;
+}
+
+// Aplicação que o aluno pode ver: está na lista dela (applicationParticipant; sem lista,
+// a turma inteira) ou já tem tentativa nela (P3-S7, D15).
+function applicationVisibleToStudent(application, studentEmail, cls) {
+    return applicationParticipant(application, studentEmail) || hasOwnAttemptIn(application, studentEmail, cls);
+}
+
 function applicationForStudent(application, cls, studentEmail) {
     const config = studentExamConfigSummary(cls.onlineExamConfigs?.[application.examKey]);
-    const maxAttempts = normalizeMaxAttempts(application.maxAttempts ?? config?.maxAttempts);
+    // O limite dele: o da aplicação mais as tentativas extras que o professor deu (D16).
+    const maxAttempts = effectiveMaxAttempts(application, studentEmail, config?.maxAttempts);
     const attemptsUsed = countStudentExamAttempts(db.memory.submissions, {
         studentEmail,
         examKey: application.examKey,
@@ -582,6 +652,9 @@ function applicationForStudent(application, cls, studentEmail) {
         attemptsUsed,
         maxAttempts,
         attemptsExhausted: maxAttempts !== null && attemptsUsed >= maxAttempts && !openAttempt,
+        // Para quem (P3-S7): a finalidade e, só do próprio aluno, o prazo para começar.
+        finalidade: applicationFinalidade(application),
+        ...studentStartDeadlineInfo(application, studentEmail, { openAttemptStarted: !!openAttempt?.state?.startedAt }),
     };
 }
 
@@ -609,17 +682,37 @@ router.get('/api/student/exam-applications', validateStudentSession, (req, res) 
             courseId: cls.courseId,
             statuses: ['waiting', 'running', 'paused'],
         }).map(application => ({ application, cls })))
-        .filter(({ application }) => {
+        .filter(({ application, cls }) => {
             if (seen.has(application.id)) return false;
             seen.add(application.id);
-            return true;
+            // Segunda chamada e lista escolhida: só quem está nela vê a aplicação.
+            return applicationVisibleToStudent(application, req.studentEmail, cls);
         })
         .sort((a, b) => String(b.application.createdAt || '').localeCompare(String(a.application.createdAt || '')))
         .map(({ application, cls }) => applicationForStudent(application, cls, req.studentEmail));
+    // Provas agendadas (P3-S12, D25): preparadas que abrem sozinhas, numa lista à parte
+    // ("Abre em 20/11 às 08:00 e fecha às 09:30"), sem questões, configuração nem token.
+    // A tela antiga, que só lê applications, continua sem vê-las.
+    const scheduledSeen = new Set();
+    const agendadas = scopedClasses
+        .flatMap(cls => examSchedule.studentScheduledApplications(db.memory, { cls, email: req.studentEmail }))
+        .filter(item => !scheduledSeen.has(item.id) && scheduledSeen.add(item.id))
+        .sort((a, b) => a.abreEm - b.abreEm)
+        .map(({ criadoEm, ...item }) => item);
 
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.json({ success: true, applications });
+    res.json({ success: true, applications, agendadas });
 });
+
+// Horário em que a aplicação agendada fecha sozinha, para a prova do aluno (P3-S12):
+// { scheduleCloseAt, scheduleCloseLabel } ou nada (sem agenda, "Não encerrar sozinha",
+// encerrada).
+function scheduleCloseInfo(application, now) {
+    if (!application) return {};
+    const closeAt = examSchedule.effectiveCloseAt(application, now);
+    if (!closeAt) return {};
+    return { scheduleCloseAt: closeAt, scheduleCloseLabel: examSchedule.formatWhen(closeAt) };
+}
 
 // Sincronização unificada durante a prova: estado, mensagens pop-up, configuração da
 // prova e itens liberados em UMA única requisição (reduz a carga de polling na rede
@@ -638,6 +731,7 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     try {
         const email = req.studentEmail;
+        const preview = req.preview === true;
         const studentClass = req.query.studentClass;
         const courseId = req.query.courseId;
         const examKey = (req.query.examKey || '').trim();
@@ -683,6 +777,9 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
         let finishOutcome = null;
         let attemptOutcome = null;
         let timeOver = false;
+        let startDeadlinePassedAt = null;
+        // A tentativa do aluno já começou (e está aberta): o prazo para começar não vale mais.
+        let openAttemptStarted = false;
         let localCopyKey = null;
         let questions = null;
         let questionsVersion = null;
@@ -701,10 +798,22 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
                 && onlineCfg?.applicationId !== application.id) {
                 studentConfigs[examKey] = { ...studentConfigs[examKey], applicationId: application.id, status: application.status, onlineActive: false };
             }
+            // Outro aparelho no meio da prova (P3-S13): as instruções dizem se a prova trava
+            // ou só avisa o professor (aplicação antiga: o padrão).
+            if (application && studentConfigs[examKey]) studentConfigs[examKey].sessionPolicy = applicationSessionPolicy(application);
             // Tentativa vencida vira entrega (com as respostas salvas) antes de qualquer
-            // outra decisão: assim ela conta como usada e nunca é recriada vazia.
-            settleStudentAttempt(application, email);
-            maxAttempts = normalizeMaxAttempts(application?.maxAttempts ?? onlineCfg?.maxAttempts);
+            // outra decisão: assim ela conta como usada e nunca é recriada vazia. Na
+            // pré-visualização (req.preview) o sync só lê: nada de entrega, tentativa,
+            // sorteio de versão, volta à página nem chave da cópia local.
+            if (!preview) settleStudentAttempt(application, email);
+            // Aplicação só para alguns alunos (segunda chamada, lista escolhida): quem não
+            // está na lista nem tem tentativa nela não sincroniza (nada é criado).
+            if (application && !applicationVisibleToStudent(application, email, cls)) {
+                return res.status(403).json(notParticipantResponse(application));
+            }
+            maxAttempts = application
+                ? effectiveMaxAttempts(application, email, onlineCfg?.maxAttempts)
+                : normalizeMaxAttempts(onlineCfg?.maxAttempts);
             attemptsUsed = countStudentExamAttempts(db.memory.submissions, {
                 studentEmail: email,
                 examKey,
@@ -718,6 +827,12 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
                 ? findOpenAttemptState(db.memory.studentExamState, { applicationId: application.id, studentEmail: email })
                 : null;
             timeOver = !!application && !openAttempt?.state?.startedAt && collectiveTimeOverForNewAttempt(application, email, Date.now(), openAttempt?.state || null);
+            // Prazo do aluno para começar (exceção por aluno, D16): passou e a tentativa não
+            // começou, então não há o que iniciar (a já começada continua).
+            openAttemptStarted = !!openAttempt?.state?.startedAt;
+            startDeadlinePassedAt = application && !openAttemptStarted
+                ? studentStartDeadlinePassed(application, email)
+                : null;
             const context = application
                 ? attemptContextForStudent({
                     application,
@@ -725,7 +840,7 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
                     examKey,
                     studentClass: cls.name,
                     courseId: cls.courseId,
-                    create: !attemptsExhausted && !timeOver && ['waiting', 'running', 'paused'].includes(application.status),
+                    create: !preview && !attemptsExhausted && !timeOver && !startDeadlinePassedAt && ['waiting', 'running', 'paused'].includes(application.status),
                 })
                 : attemptContextForStudent({ studentEmail: email, examKey });
             const stateKey = context.key || examStateKey({ studentEmail: email, examKey });
@@ -739,7 +854,7 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
             };
             // Sorteia a versão da prova (uma vez) quando ela está ativa e tem múltiplas versões.
             // Com aplicação, só uma tentativa de verdade é gravada (nunca um estado avulso).
-            if (onlineCfg && !attemptsExhausted && (!application || context.state) && initializeExamState(rawState, onlineCfg)) {
+            if (!preview && onlineCfg && !attemptsExhausted && (!application || context.state) && initializeExamState(rawState, onlineCfg)) {
                 rawState.studentEmail = email;
                 rawState.examKey = examKey;
                 rawState.studentClass = cls.name;
@@ -748,10 +863,15 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
                 db.memory.studentExamState[stateKey] = rawState;
                 db.save({ only: SYNC_SAVE_COLLECTIONS });
             }
-            if (application && context.state && applyPageReturn(rawState, { sessionToken: req.studentSessionToken, application, cls, examKey })) db.save({ only: SYNC_SAVE_COLLECTIONS });
+            if (!preview && application && context.state && applyPageReturn(rawState, { sessionToken: req.studentSessionToken, application, cls, examKey })) db.save({ only: SYNC_SAVE_COLLECTIONS });
+            // Troca de IP com a tentativa aberta (P3-S13, D28): registrada no Monitor uma vez
+            // por IP novo, sem travar (utils/examSessionIntegrity.js).
+            if (!preview && application && context.state && noteAttemptIp(db.memory, {
+                state: rawState, application, clientIp: req.clientIp, sessionIpChange: req.sessionIpChange, userAgent: requestUserAgent(req), sessionUserAgent: req.studentSession && req.studentSession.userAgent,
+            })) db.save({ only: SYNC_SAVE_COLLECTIONS });
             // Chave da cópia local cifrada (AVA-11): tentativas iniciadas antes desta
             // versão ganham a chave aqui. Ela só sai no campo próprio, para o dono.
-            if (application && context.state && ensureLocalCopyKey(rawState)) db.save({ only: SYNC_SAVE_COLLECTIONS });
+            if (!preview && application && context.state && ensureLocalCopyKey(rawState)) db.save({ only: SYNC_SAVE_COLLECTIONS });
             localCopyKey = application && context.state ? localCopyKeyFor(rawState) : null;
 
             // Não expõe a flag interna de validação de token nem a chave dentro do estado.
@@ -855,8 +975,21 @@ router.get('/api/student/sync', validateStudentSession, (req, res) => {
             tokenAccepted,
             questionReports,
             finishOutcome,
+            // Encerrada pela agenda no horário marcado (P3-S12): a tela final não diz que
+            // foi o professor.
+            ...(finishOutcome && application?.finishResolution?.reason === 'agendamento' ? { finishedBySchedule: true } : {}),
             attemptOutcome,
             timeOver,
+            // Fechamento automático da aplicação agendada (P3-S12): o cronômetro do aluno
+            // conta a duração dele, mas a prova é recolhida neste horário, então a tela
+            // mostra "Fecha às 09:30" (com o "+N min" e as pausas já contados).
+            ...scheduleCloseInfo(application, Date.now()),
+            // Prazo do aluno para começar já passou (exceção por aluno): a tela mostra o aviso.
+            startDeadlinePassed: !!startDeadlinePassedAt,
+            startDeadlineMessage: startDeadlinePassedAt ? startDeadlineResponse(startDeadlinePassedAt).error : null,
+            // Prazo do aluno para começar (exceção com prazo), para as instruções da prova.
+            // Com a tentativa já começada, nulo: ele continua a prova depois do prazo.
+            ...(application ? studentStartDeadlineInfo(application, email, { openAttemptStarted }) : { startDeadlineAt: null, startDeadlineLabel: null }),
             localCopyKey,
             // Prazo de guarda do monitoramento da prova (settings.retention, H8b), para as
             // instruções: 0 = sem prazo automático (até a escola apagar).
@@ -898,7 +1031,7 @@ router.post('/api/student/register', STUDENT_SCHEMAS.register, async (req, res) 
     if (!policy.ok) return res.status(400).json(passwordPolicyRefusal(policy));
 
     const classes = readJSON(DB_CLASSES_FILE);
-    const matchedClass = classes.find(c => c.name === studentClass && c.courseId === courseId && c.registrationEnabled);
+    const matchedClass = classes.find(c => c.name === studentClass && c.courseId === courseId && c.registrationEnabled && !isClassClosed(c));
     if (!matchedClass) {
         return res.status(400).json({ success: false, error: 'A turma selecionada não existe ou não está liberada para cadastro.', field: 'studentClass' });
     }
@@ -986,6 +1119,8 @@ router.post('/api/student/register', STUDENT_SCHEMAS.register, async (req, res) 
         createdAt: Date.now(),
         updatedAt: Date.now()
     };
+    // Id estável do aluno (C1 / P4-S3) desde o cadastro: as coleções novas gravam studentId.
+    studentIdentity.assignStudentId(db.memory, studentObj);
     currentStudents.push(studentObj);
     recordAudit(db.memory, {
         req,
@@ -1032,9 +1167,14 @@ function enrollmentPayload(student) {
 
 // Dados da conta para Minha conta (H5b; SEG-16): a matrícula não vai no perfil do login
 // (utils/studentProfile.js), que fica guardado no navegador; a tela a lê aqui, na hora.
+// Desde o B18 (P4-S13, FUN-17), também os telefones do aluno e do responsável e se ele pode
+// mudá-los (POST /api/student/profile, routes/studentAcademic.js). Na prévia, o aluno
+// virtual vem sem telefone e sem poder mudar.
 router.get('/api/student/account', validateStudentSession, (req, res) => {
     const student = req.studentAccount || {};
-    res.json({ success: true, matricula: typeof student.matricula === 'string' ? student.matricula : (student.matricula == null ? '' : String(student.matricula)) });
+    const phones = req.preview ? { phone: '', guardianPhone: '', podeAlterarTelefone: false } : studentPhones(req.studentAccount || null);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, matricula: typeof student.matricula === 'string' ? student.matricula : (student.matricula == null ? '' : String(student.matricula)), ...phones });
 });
 
 router.get('/api/student/enrollments', validateStudentSession, (req, res) => {
@@ -1044,7 +1184,7 @@ router.get('/api/student/enrollments', validateStudentSession, (req, res) => {
 router.post('/api/student/enrollments/request', validateStudentSession, STUDENT_SCHEMAS.enrollmentRequest, async (req, res) => {
     const courseId = String(req.body.courseId || '').trim();
     const studentClass = String(req.body.studentClass || '').trim();
-    const matchedClass = (db.memory.classes || []).find(item => item.courseId === courseId && item.name === studentClass && item.registrationEnabled);
+    const matchedClass = (db.memory.classes || []).find(item => item.courseId === courseId && item.name === studentClass && item.registrationEnabled && !isClassClosed(item));
     if (!matchedClass) return res.status(400).json({ error: 'A turma não está disponível para matrícula.' });
     const student = req.studentAccount;
     const memberships = Array.isArray(student.classes) ? student.classes : [];
@@ -1085,11 +1225,12 @@ router.post('/api/student/enrollments/cancel', validateStudentSession, STUDENT_S
 });
 
 // ===================== BIBLIOTECA DO ALUNO =====================
+// O aluno é o da sessão (req.studentAccount): na pré-visualização, o aluno virtual da turma
+// (contrato C4 do P5), que não está em db.memory.students.
 router.get('/api/student/library', validateStudentSession, (req, res) => {
-    const email = req.studentEmail;
     const courseId = String(req.query.courseId || '').trim();
     const studentClass = String(req.query.studentClass || '').trim();
-    const student = (db.memory.students || []).find(s => s.email && s.email.toLowerCase() === email);
+    const student = req.studentAccount;
     if (!student) return res.json([]);
     const cls = findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId);
     if (!cls || !studentBelongsToClass(student, cls)) return res.status(403).json({ error: 'Contexto de turma não autorizado.' });
@@ -1099,7 +1240,9 @@ router.get('/api/student/library', validateStudentSession, (req, res) => {
     // Mesma regra do download do arquivo (sendControlledFile em server.js).
     const list = visibleLibraryEntries(db.memory.library, courseId, studentClass);
     list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    const access = encodeURIComponent(String(req.get('x-session-token') || ''));
+    // O link do arquivo leva a sessão do pedido (a da prévia, na pré-visualização): o
+    // download (server.js sendControlledFile) confere a mesma regra da lista.
+    const access = encodeURIComponent(String((req.preview ? previewToken(req) : req.get('x-session-token')) || ''));
     res.json(list.map(e => ({
         id: e.id, name: e.name, url: e.kind === 'link' ? e.url : `${e.url}${e.url.includes('?') ? '&' : '?'}access=${access}`, type: e.type, kind: e.kind,
         description: e.description, tags: e.tags || [],
@@ -1116,6 +1259,8 @@ router.get('/api/student/library', validateStudentSession, (req, res) => {
 function announcementVisibleInContext(a, email, courseId, studentClass) {
     if (!a || a.kind === 'calendar') return false;
     if (a.target === 'todos') return true;
+    // Aviso para um grupo (P5-S5): só os membros atuais de um grupo ativo da turma.
+    if (a.target === 'grupo') return groupRules.groupTargetReaches(db.memory, a, { courseId, studentClass, email });
     if (a.target === 'turma') return String(a.targetValue || '') === studentClass && (!a.courseId || String(a.courseId) === courseId);
     if (a.target === 'curso') return String(a.targetValue || '') === courseId;
     if (a.target === 'aluno') return String(a.targetValue || '').toLowerCase() === email
@@ -1142,7 +1287,7 @@ router.get('/api/student/announcements', validateStudentSession, (req, res) => {
     const email = req.studentEmail;
     const courseId = String(req.query.courseId || '').trim();
     const studentClass = String(req.query.studentClass || '').trim();
-    const student = (db.memory.students || []).find(s => s.email && s.email.toLowerCase() === email);
+    const student = req.studentAccount;
     if (!student) return res.json([]);
     const cls = findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId);
     if (!cls || !studentBelongsToClass(student, cls)) return res.status(403).json({ error: 'Contexto de turma não autorizado.' });
@@ -1152,7 +1297,11 @@ router.get('/api/student/announcements', validateStudentSession, (req, res) => {
         return announcementVisibleInContext(a, email, courseId, studentClass);
     });
     list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
-    res.json(list.map(a => ({ id: a.id, title: a.title, message: a.message, priority: a.priority, pinned: a.pinned, createdAt: a.createdAt, authorName: a.authorName, read: (a.readBy || []).includes(email) })));
+    res.json(list.map(a => {
+        // Aviso de um grupo (P5-S5): o nome do grupo vai junto, para o selo em Avisos.
+        const grupo = a.target === 'grupo' ? groupRules.groupLabel(db.memory, a.targetValue) : null;
+        return { id: a.id, title: a.title, message: a.message, priority: a.priority, pinned: a.pinned, createdAt: a.createdAt, authorName: a.authorName, read: (a.readBy || []).includes(email), ...(grupo ? { grupo: grupo.nome } : {}) };
+    }));
 });
 
 router.post('/api/student/announcements/read', validateStudentSession, STUDENT_SCHEMAS.announcementRead, (req, res) => {
@@ -1168,33 +1317,15 @@ router.get('/api/student/calendar-events', validateStudentSession, (req, res) =>
     const email = req.studentEmail;
     const requestedCourse = String(req.query.courseId || '').trim();
     const requestedClass = String(req.query.studentClass || '').trim();
-    const student = (db.memory.students || []).find(s => s.email && s.email.toLowerCase() === email);
+    const student = req.studentAccount;
     if (!student) return res.json([]);
     const cls = findClassByNameAndCourse(db.memory.classes || [], requestedClass, requestedCourse);
     if (!cls || !studentBelongsToClass(student, cls)) return res.status(403).json({ error: 'Contexto de turma não autorizado.' });
-    const list = (db.memory.announcements || [])
-        .filter(item => {
-            if (item.kind !== 'calendar') return false;
-            if (requestedCourse && item.courseId !== requestedCourse) return false;
-            if (item.target === 'curso') return String(item.targetValue || '') === requestedCourse;
-            if (item.target === 'turma') return String(item.targetValue || '') === requestedClass && (!item.courseId || String(item.courseId) === requestedCourse);
-            return false;
-        })
-        .sort((a, b) => String(a.eventDate).localeCompare(String(b.eventDate)) || String(a.startTime || '').localeCompare(String(b.startTime || '')))
-        .map(item => ({
-            id: item.id,
-            title: item.title,
-            description: item.message || '',
-            eventDate: item.eventDate,
-            startTime: item.startTime || '',
-            endTime: item.endTime || '',
-            eventType: item.eventType || 'outro',
-            target: item.target,
-            targetValue: item.targetValue,
-            courseId: item.courseId,
-            authorName: item.authorName || '',
-        }));
-    res.json(list);
+    // Eventos do curso e da turma e, depois, os dos provedores da fase 3 (tarefas, dias
+    // não letivos, provas agendadas), na mesma ordem (utils/calendarFeed.js).
+    res.json(studentCalendarEvents(db.memory, {
+        student, email, cls, courseId: requestedCourse, studentClass: requestedClass,
+    }));
 });
 
 
@@ -1205,7 +1336,11 @@ router.post('/api/student/login', STUDENT_SCHEMAS.login, async (req, res) => {
     // A senha errada não espera o banco (H5b): a falha fica em loginLogs na memória e a
     // gravação é agrupada (no máximo uma a cada 60 s, utils/security.js). Antes cada
     // senha errada fazia um db.save() inteiro.
-    const login = await attemptPasswordLogin({ kind: 'student', email: req.body.email, password: req.body.password, req });
+    // 'E-mail ou matrícula' (C1 / P4-S3, D22): texto sem '@' é a matrícula, trocada aqui
+    // pelo e-mail da conta. Matrícula de ninguém ou repetida segue como veio e dá o mesmo
+    // erro (e o mesmo tempo) da senha errada; o atraso progressivo conta a conta achada.
+    const resolved = typeof req.body.email === 'string' ? studentIdentity.resolveStudentLogin(db.memory, req.body.email) : null;
+    const login = await attemptPasswordLogin({ kind: 'student', email: resolved ? resolved.login : req.body.email, password: req.body.password, req });
     if (!login.ok) return res.status(login.status).json(login.body);
     const student = login.account;
     const normalizedEmail = login.email;
@@ -1236,16 +1371,36 @@ router.post('/api/student/login', STUDENT_SCHEMAS.login, async (req, res) => {
     // Sessão única: gera um token novo a cada login. Logins anteriores (em outros
     // dispositivos) deixam de valer porque o token guardado neles passa a divergir.
     // O servidor guarda só o hash do token (utils/authSessions.js).
+    // Outro login no meio da prova (P3-S13, D28): a sessão que este login substitui (IP e
+    // navegador) vai para o registro da prova e, pela política da aplicação, a tentativa
+    // em andamento trava até o professor liberar (utils/examSessionIntegrity.js). Sem
+    // sessão de verdade antes (Sair, reinício longo) não há o que registrar.
+    const loginIp = normalizeIp(req.ip || req.socket.remoteAddress);
+    const loginUserAgent = requestUserAgent(req);
+    const replacedSession = studentSessionByEmail(db.memory, normalizedEmail);
+    const previousDevice = hasSessionCredential(replacedSession)
+        ? { ip: normalizeIp(replacedSession.ip), userAgent: replacedSession.userAgent || '' }
+        : null;
+    const loginNow = Date.now();
     const sessionToken = createStudentSession(db.memory, normalizedEmail, {
-        ip: normalizeIp(req.ip || req.socket.remoteAddress),
-        now: Date.now(),
+        ip: loginIp,
+        now: loginNow,
+        userAgent: loginUserAgent,
+    });
+    recordSessionReplaced(db.memory, {
+        email: normalizedEmail,
+        previous: previousDevice,
+        current: { ip: loginIp, userAgent: loginUserAgent },
+        now: loginNow,
     });
     const passwordChange = studentPasswordChangeState(db.memory, student, studentSessionByEmail(db.memory, normalizedEmail));
     // Rota quente no começo da aula (H1-c, DES-01): a conta (hora do login, hash novo,
     // troca obrigatória), o registro do login, a presença automática e a sessão gravada
     // (contrato: rota anotada que cria sessão leva 'authSessions'; a que audita leva
     // 'auditLogs').
-    await db.save({ only: ['students', 'loginLogs', 'attendance', 'authSessions', 'auditLogs'] });
+    // Com uma prova em andamento, o registro do outro login e a trava da tentativa
+    // (proctoringLogs, studentExamState) vão na mesma gravação.
+    await db.save({ only: ['students', 'loginLogs', 'attendance', 'authSessions', 'auditLogs', 'proctoringLogs', 'studentExamState'] });
 
     // Retorna dados do estudante sem expor o campo de senha
     const { password: _, ...safeStudent } = student;
@@ -1333,7 +1488,7 @@ router.post('/api/student/login', STUDENT_SCHEMAS.login, async (req, res) => {
 router.post('/api/student/recover', STUDENT_SCHEMAS.recover, (req, res) => {
     const { email } = req.body;
     if (!email) {
-        return res.status(400).json({ error: 'E-mail é obrigatório.' });
+        return res.status(400).json({ error: 'Informe o e-mail ou a matrícula.' });
     }
 
     // 30 pedidos a cada 10 min por IP (H5b, DES-X2).
@@ -1344,16 +1499,20 @@ router.post('/api/student/recover', STUDENT_SCHEMAS.recover, (req, res) => {
     }
 
     const students = readJSON(DB_STUDENTS_FILE);
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const student = students.find(s => s.email && s.email.toLowerCase() === normalizedEmail);
+    // E-mail ou matrícula, como no login (C1 / P4-S3): matrícula repetida não marca ninguém.
+    const normalizedEmail = studentIdentity.resolveStudentLogin(db.memory, String(email)).login.toLowerCase();
+    const found = students.find(s => s.email && s.email.toLowerCase() === normalizedEmail);
+    // E-mail de um cadastro mesclado em outro (C22): o pedido vai para o cadastro que
+    // ficou, o único que entra (o mesclado não tem senha).
+    const student = found && isMergedStudent(found) ? mergeTargetOf(students, found) : found;
 
-    // Resposta igual com ou sem cadastro: não revela quais e-mails existem.
+    // Resposta igual com ou sem cadastro: não revela quais e-mails ou matrículas existem.
     if (student) {
         student.recoveryRequested = true;
         writeJSON(DB_STUDENTS_FILE, students);
     }
 
-    res.json({ success: true, message: 'Se o e-mail estiver cadastrado, o instrutor receberá a solicitação.' });
+    res.json({ success: true, message: 'Se houver um cadastro com este e-mail ou matrícula, o instrutor receberá a solicitação.' });
 });
 
 
@@ -1414,6 +1573,9 @@ router.post('/api/student/exam-applications/:applicationId/start-attempt', valid
     if (!cls || !studentBelongsToClass(req.studentAccount, cls)) {
         return res.status(403).json({ error: 'Aplicação não autorizada para este estudante.' });
     }
+    // Turma encerrada (B10): a prova não aceita tentativa (o encerramento recusa turma com
+    // prova aberta; isto cobre a aba antiga e o banco que chegou assim).
+    if (!assertClassOpen(cls, { res, message: CLASS_CLOSED_ATTEMPT_MESSAGE })) return;
     const config = cls.onlineExamConfigs?.[application.examKey];
     const now = Date.now();
     // Uma tentativa vencida nunca ganha prazo novo: vira entrega com as respostas salvas.
@@ -1433,12 +1595,15 @@ router.post('/api/student/exam-applications/:applicationId/start-attempt', valid
         return res.status(409).json({ error: 'A prova está pausada pelo professor.', paused: true });
     }
     // Encerrada ou cancelada: a prova já foi aplicada (link salvo, aba antiga). Antes a
-    // mensagem dizia que ela "ainda não foi iniciada".
+    // mensagem dizia que ela "ainda não foi iniciada"; a encerrada pela agenda fala do
+    // horário marcado, e não do professor (A18).
     if (['finished', 'cancelled'].includes(application.status)) {
-        return res.status(409).json({ error: 'Esta aplicação já foi encerrada pelo professor.', applicationClosed: true });
+        return res.status(409).json(examSchedule.closedResponse(application, { now }));
     }
     if (!mayStart || !config?.onlineActive) {
-        return res.status(409).json({ error: 'A prova ainda não foi iniciada pelo professor.', notStarted: true });
+        // Agendada (P3-S12) ou na sala de espera: a mensagem fala do horário marcado, e não
+        // do professor (que não precisa iniciar); a agenda perdida pede o professor (A18).
+        return res.status(409).json(examSchedule.notStartedResponse(application, { now }));
     }
 
     const previousAttempts = filterStudentExamAttempts(db.memory.submissions, {
@@ -1447,7 +1612,18 @@ router.post('/api/student/exam-applications/:applicationId/start-attempt', valid
         courseId: application.courseId,
         applicationId: application.id,
     });
-    const maxAttempts = normalizeMaxAttempts(application.maxAttempts);
+    const openBefore = findOpenAttemptState(db.memory.studentExamState, { applicationId: application.id, studentEmail: req.studentEmail });
+    // Segunda chamada e lista escolhida (P3-S7): só quem está na lista começa. A tentativa
+    // já aberta continua sempre.
+    if (!openBefore && !applicationParticipant(application, req.studentEmail)) {
+        return res.status(403).json(notParticipantResponse(application));
+    }
+    // Prazo do aluno para começar (exceção por aluno, D16): vale para a tentativa que
+    // ainda não começou.
+    const startDeadlinePassedAt = openBefore?.state?.startedAt ? null : studentStartDeadlinePassed(application, req.studentEmail, now);
+    if (startDeadlinePassedAt) return res.status(409).json(startDeadlineResponse(startDeadlinePassedAt));
+    // O limite dele: o da aplicação mais as tentativas extras (D16).
+    const maxAttempts = effectiveMaxAttempts(application, req.studentEmail);
     if (maxAttempts !== null && previousAttempts.length >= maxAttempts) {
         return res.status(403).json({
             error: 'Limite de tentativas atingido.',
@@ -1625,6 +1801,52 @@ router.post('/api/student/report-question', validateStudentSession, STUDENT_SCHE
     res.status(201).json({ success: true, report });
 });
 
+// Pedido de revisão da nota (fase 3, P3-S5 / A19: AVA-07; D13 do desenho do P3): depois
+// de a nota ser publicada, até 7 dias, um pedido aberto por vez em cada entrega, ligado
+// ou não a uma questão. Só o dono da entrega pede (403 para a entrega de outro aluno);
+// 409 com a nota não publicada, fora do prazo ou com um pedido aberto. O professor responde
+// na tela Corrigir (adminCorrections.js). A auditoria guarda a questão, não o texto.
+router.post('/api/student/submissions/:id/review-request', validateStudentSession, STUDENT_SCHEMAS.reviewRequest, async (req, res) => {
+    const submissions = db.memory.submissions || [];
+    const submission = submissions.find(item => item && String(item.id) === String(req.params.id));
+    if (!submission) return res.status(404).json({ success: false, error: 'Entrega não encontrada.' });
+    const owner = String(submission.student?.email || '').trim().toLowerCase();
+    if (!owner || owner !== req.studentEmail) {
+        return res.status(403).json({ success: false, error: 'Esta entrega não é sua.' });
+    }
+    // Turma encerrada não recebe pedido de revisão (B10; contrato C5), com o texto para o
+    // aluno (o padrão do assertClassOpen manda reabrir a turma, coisa do professor).
+    if (!assertClassOpen(classOfSubmission(db.memory, submission), { res, message: examReviewRequests.REFUSALS.class_closed })) return;
+    // Um aberto por prova (P-B2) e só a tentativa que conta: as outras tentativas do aluno
+    // na mesma prova e a conta das tentativas (examReviewRequests.reviewContext).
+    const context = examReviewRequests.reviewContext(submissions, submission);
+    const added = examReviewRequests.addReviewRequest(submission, {
+        questionNumber: req.body.questionNumber,
+        texto: req.body.texto,
+        now: Date.now(),
+        ...context,
+    });
+    if (!added.ok) return res.status(added.status).json(added.body);
+    const title = examTitle(submission.examKey, { evaluations: db.memory.evaluations || {}, classes: db.memory.classes || [] });
+    recordGradeAudit(db.memory, {
+        req,
+        actor: req.studentEmail,
+        submission,
+        action: 'grade_review_requested',
+        field: added.request.questionNumber ? `Questão ${added.request.questionNumber}` : 'Prova toda',
+        oldValue: title,
+        newValue: 'pedido de revisão aberto',
+        details: { requestId: added.request.id, questionNumber: added.request.questionNumber },
+    });
+    // submissions só cresce (append): a entrega antiga mudada vai pela gravação completa.
+    await db.save();
+    res.status(201).json({
+        success: true,
+        pedido: examReviewRequests.reviewRequestsForStudent({ pedidosRevisao: [added.request] })[0],
+        revisao: examReviewRequests.reviewEligibility(submission, { ...examReviewRequests.reviewContext(submissions, submission), classClosed: isClassClosed(classOfSubmission(db.memory, submission)) }),
+    });
+});
+
 router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submit, async (req, res) => {
     const { student = {}, studentClass: bodyStudentClass, courseId: bodyCourseId, examKey, applicationId, attemptId, answers: rawAnswers, questionNumbers, examConfigVersion, auto } = req.body;
     if (!examKey || !rawAnswers || typeof rawAnswers !== 'object' || Array.isArray(rawAnswers)) {
@@ -1684,7 +1906,9 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
         // O servidor já tinha entregue no fim do tempo com as respostas salvas; o envio
         // automático do navegador (respostas congeladas no zero) ainda vale dentro da
         // janela de tolerância e fica marcado com o atraso.
-        if (application && canReplaceServerFinalization(previousSameAttempt, { auto: auto === true, answers, now: nowTs })) {
+        // Turma encerrada (B10): a entrega do servidor fica como está (o envio atrasado não
+        // troca nota numa turma encerrada) e o aluno recebe a confirmação de sempre.
+        if (application && !isClassClosed(cls) && canReplaceServerFinalization(previousSameAttempt, { auto: auto === true, answers, now: nowTs })) {
             replaceServerFinalization(previousSameAttempt, {
                 application,
                 onlineConfig,
@@ -1702,6 +1926,7 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
                 gradePublished: false,
                 answeredCount: previousSameAttempt.answeredCount,
                 lateBySeconds: Number(previousSameAttempt.lateBySeconds || 0),
+                awaitingCorrection: hasEssayAwaitingTeacher(previousSameAttempt.gradedAnswers),
                 message: 'Prova enviada após o fim do tempo. O atraso fica registrado para o professor.',
                 examConfigVersion: previousSameAttempt.examConfigVersion || null,
             });
@@ -1714,7 +1939,8 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
             finalizedByServer: previousSameAttempt.submissionSource === SERVER_DEADLINE_SOURCE,
             answeredCount: Number.isFinite(Number(previousSameAttempt.answeredCount))
                 ? Number(previousSameAttempt.answeredCount)
-                : (previousSameAttempt.gradedAnswers || []).filter(item => item?.studentChoice).length,
+                : (previousSameAttempt.gradedAnswers || []).filter(isAnswered).length,
+            awaitingCorrection: hasEssayAwaitingTeacher(previousSameAttempt.gradedAnswers),
             message: 'Esta tentativa já havia sido enviada.',
             examConfigVersion: previousSameAttempt.examConfigVersion || null,
         });
@@ -1733,7 +1959,9 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
     if (onlineConfig.onlineActive !== true || (!emAndamento && !applicationPaused)) {
         return res.status(403).json({ error: 'Esta prova online ainda não está em andamento para a sua turma.' });
     }
-    const maxAttempts = normalizeMaxAttempts(onlineConfig.maxAttempts);
+    // Com as tentativas extras do aluno nesta aplicação (exceção por aluno, D16).
+    const baseMaxAttempts = normalizeMaxAttempts(onlineConfig.maxAttempts);
+    const maxAttempts = baseMaxAttempts === null ? null : baseMaxAttempts + (application ? extraAttemptsFor(application, studentEmail) : 0);
     if (maxAttempts !== null && previousAttempts.length >= maxAttempts) {
         return res.status(403).json({
             error: 'Limite de tentativas atingido.',
@@ -1790,13 +2018,14 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
         if (finalized) await db.save();
         return res.status(408).json({
             error: finalized
-                ? 'O tempo acabou com a prova bloqueada por perda de foco. As respostas salvas antes do bloqueio foram entregues automaticamente.'
+                ? lockedAttemptMessage(lockedState, 'deadline')
                 : 'O prazo da prova terminou.',
             deadlineExceeded: true,
             focusLocked: true,
             finalizedByServer: !!finalized,
             submissionId: finalized?.id || null,
             answeredCount: finalized ? finalized.answeredCount : null,
+            awaitingCorrection: finalized ? hasEssayAwaitingTeacher(finalized.gradedAnswers) : false,
         });
     }
     const lateDecision = lateSubmitDecision({ overdueMs: timing.overdueMs, auto: auto === true });
@@ -1815,6 +2044,7 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
             finalizedByServer: !!finalized,
             submissionId: finalized?.id || null,
             answeredCount: finalized ? finalized.answeredCount : null,
+            awaitingCorrection: finalized ? hasEssayAwaitingTeacher(finalized.gradedAnswers) : false,
         });
     }
 
@@ -1831,8 +2061,9 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
 
     if (lockedState.focusLocked === true) {
         return res.status(423).json({
-            error: 'Sua prova foi bloqueada por perda de foco. Aguarde o professor desbloquear pelo monitor.',
-            focusLocked: true
+            error: lockedAttemptMessage(lockedState, 'submit'),
+            focusLocked: true,
+            focusLockReason: lockedState.focusLockReason || '',
         });
     }
 
@@ -1928,9 +2159,10 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
     });
     submissionObj.answeredCount = countAnswers(answers);
     markLateSubmission(submissionObj, { deadlineAt: timing.deadlineAt, lateMs: lateDecision.lateMs });
-    // Entrega automática do fim do tempo: guarda a tentativa para o "+N min" da turma
-    // poder reabri-la logo depois do fim do tempo.
-    if (auto === true && application) {
+    // Guarda a tentativa na entrega para ela poder voltar à prova: a do fim do tempo pelo
+    // "+N min" da turma, e qualquer uma pelo "Reabrir" do professor no Monitor (P3-S8,
+    // AVA-14: enviada por engano). Nunca vai para o aluno.
+    if (application && ACTIVE_APPLICATION_STATUSES.has(application.status)) {
         const reopenable = attemptStateForReopen(lockedState);
         if (reopenable) submissionObj.reopenableState = reopenable;
     }
@@ -1956,7 +2188,12 @@ router.post('/api/student/submit', validateStudentSession, STUDENT_SCHEMAS.submi
         attemptId: submissionObj.attemptId,
         answeredCount: submissionObj.answeredCount,
         lateBySeconds: Number(submissionObj.lateBySeconds || 0),
-        message: 'Prova enviada. A nota será exibida após a publicação do professor.',
+        // Prova com dissertativa escrita (P3-S2, P-B6): "Sua prova foi entregue. As
+        // dissertativas serão corrigidas." A nota só sai depois da correção e da publicação.
+        awaitingCorrection: hasEssayAwaitingTeacher(submissionObj.gradedAnswers),
+        message: hasEssayAwaitingTeacher(submissionObj.gradedAnswers)
+            ? 'Sua prova foi entregue. As dissertativas serão corrigidas.'
+            : 'Prova enviada. A nota será exibida após a publicação do professor.',
         examConfigVersion: currentExamConfigVersion
     });
 });
@@ -1972,30 +2209,46 @@ router.post('/api/student/my-submissions', validateStudentSession, STUDENT_SCHEM
     const submissions = readJSON(DB_SUBMISSIONS_FILE);
     const normalizedEmail = email.trim().toLowerCase();
     
+    // Todas as entregas do aluno, fora do recorte da turma: o pedido de revisão é um aberto
+    // por prova (reviewContext procura as outras tentativas da mesma prova).
+    const allOwnSubmissions = submissions.filter(s => s.student && s.student.email && s.student.email.toLowerCase() === normalizedEmail);
     // Mesmo recorte do painel do aluno e do boletim: registro antigo sem curso entra
     // no curso da matrícula do aluno naquela turma (antes ficava fora desta lista e a
     // "Média das consideradas" divergia da média do painel).
     const ownSubmissions = scopeSubmissionsToContext(
-        submissions.filter(s => s.student && s.student.email && s.student.email.toLowerCase() === normalizedEmail),
+        allOwnSubmissions,
         { courseId, studentClass, students: db.memory.students || [], classes: db.memory.classes || [] },
     );
     const publishedResultById = new Map(
         enrichSubmissionsWithAttemptResult(ownSubmissions.filter(item => item.gradePublished === true))
             .map(item => [String(item.id), item])
     );
+    // Nota de avaliação manual arquivada (classes[].avaliacao.manuais com arquivadoEm, B6 /
+    // P2-S3) fica guardada e aparece na lista, mas sai da média, como no Início, no boletim
+    // e no resumo de notas (conta única do gradebook.js): sem nota consolidada e fora do
+    // resultado, com assessmentArchived para a tela dizer "Fora da média".
+    const isArchivedManual = examKey => !!(manualItemOfClass(cls, examKey) || {}).arquivadoEm;
     const mySubmissions = ownSubmissions
-        .map(s => ({
-            ...s,
-            resultStatus: s.resultStatus === 'archived' ? 'archived' : 'considered',
-            aggregationPolicy: publishedResultById.get(String(s.id))?.aggregationPolicy || s.aggregationPolicy || 'highest',
-            consolidatedScore: publishedResultById.get(String(s.id))?.consolidatedScore ?? null,
-            countsTowardResult: publishedResultById.get(String(s.id))?.countsTowardResult === true,
-        }))
+        .map(s => {
+            const archivedAssessment = isArchivedManual(s.examKey);
+            const published = publishedResultById.get(String(s.id));
+            return {
+                ...s,
+                resultStatus: s.resultStatus === 'archived' ? 'archived' : 'considered',
+                aggregationPolicy: published?.aggregationPolicy || s.aggregationPolicy || 'highest',
+                consolidatedScore: archivedAssessment ? null : (published?.consolidatedScore ?? null),
+                countsTowardResult: !archivedAssessment && published?.countsTowardResult === true,
+                ...(archivedAssessment ? { assessmentArchived: true } : {}),
+            };
+        })
         .map(s => {
             const canViewAnswerKey = canStudentViewAnswerKey(s, normalizedEmail);
             const sanitized = {
                 ...sanitizeSubmissionForStudent(s, canViewAnswerKey),
                 answerKeyReleased: canViewAnswerKey,
+                // Pedido de revisão (P3-S5 / A19): se o aluno pode pedir agora, até quando e,
+                // quando não pode, o motivo (a tela mostra o botão ou o aviso).
+                revisao: examReviewRequests.reviewEligibility(s, { ...examReviewRequests.reviewContext(allOwnSubmissions, s), classClosed: isClassClosed(classOfSubmission(db.memory, s)) }),
                 // Nome legível da prova (o aluno via a chave técnica "Avaliacao_FUTEC_1").
                 examTitle: studentApplicationLabel({ examKey: s.examKey }, cls)
             };
@@ -2089,8 +2342,12 @@ router.get('/api/student/notifications', validateStudentSession, (req, res) => {
     // com o mesmo recorte de contexto da tela Notas (my-submissions): registro antigo sem
     // curso ou turma entra só no contexto da matrícula do aluno. Antes ele aparecia no sino
     // de todas as turmas do aluno, e o clique levava a uma tela Notas sem aquela nota.
+    // Fase 3 (P3-S4a): a nota que o aluno não vê também não avisa: a anulada com
+    // 'desconsiderar' (não tem nota) e a que voltou a aguardar a correção do professor
+    // (sanitizeSubmissionForStudent mostra as duas sem nota).
     scopeSubmissionsToContext(
         (db.memory.submissions || []).filter(s => s && s.gradePublished === true && normalizeScore(s.score) !== null
+            && integrityDecision(s) !== 'desconsiderar' && (integrityDecision(s) === 'zero' || !isAwaitingCorrection(s))
             && String(s.student?.email || '').toLowerCase() === email),
         { courseId, studentClass: className, students: db.memory.students || [], classes: db.memory.classes || [] },
     )
@@ -2100,6 +2357,8 @@ router.get('/api/student/notifications', validateStudentSession, (req, res) => {
         });
 
     listExamApplications(db.memory.examApplications, { studentClass: cls.name, courseId: cls.courseId, statuses: ['waiting', 'running', 'paused'] })
+        // Segunda chamada e lista escolhida: o sino só toca para quem está na lista.
+        .filter(application => applicationVisibleToStudent(application, email, cls))
         .forEach(application => {
             const at = Date.parse(application.startedAt || application.updatedAt || application.createdAt) || 0;
             items.push({
@@ -2109,12 +2368,25 @@ router.get('/api/student/notifications', validateStudentSession, (req, res) => {
             });
         });
 
+    // Itens dos provedores da fase 3 (tarefas, mensagens, revisão de nota...), depois
+    // dos de hoje; a ordem e o limite de 30 valem para todos (utils/studentFeeds.js).
+    studentFeeds.collectStudentNotifications({
+        memory: db.memory, student, email, cls, courseId, studentClass: className, seenAt, today, now: Date.now(),
+    }).forEach(item => items.push(item));
+
     items.sort((a, b) => b.at - a.at);
     const limited = items.slice(0, 30);
     res.set('Cache-Control', 'no-store');
     // legalVersion: os documentos publicados agora ("<termos>|<política>"); o portão de
     // primeiro acesso do portal compara com o que guardou (decisões §12, sobra do H8a-2).
-    res.json({ success: true, items: limited, unread: limited.filter(item => item.unread).length, legalVersion: legalAcceptance.publishedLegalVersion(db.memory) });
+    // mensagensNovas: conversas com mensagem nova do professor, contadas ANTES do corte de
+    // 30 itens (o número do menu Mensagens não pode baixar porque avisos e notas mais novos
+    // empurraram a conversa antiga para fora da lista do sino; revisão do C14).
+    res.json({
+        success: true, items: limited, unread: limited.filter(item => item.unread).length,
+        mensagensNovas: items.filter(item => item && item.type === 'mensagem').length,
+        legalVersion: legalAcceptance.publishedLegalVersion(db.memory),
+    });
 });
 
 // "Marcar como lidas" (UXA-X3): carimbo para dúvidas, notas e provas e leitura dos
@@ -2154,7 +2426,7 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
     const email = req.studentEmail;
     const courseId = String(req.query.courseId || '').trim();
     const className = String(req.query.studentClass || '').trim();
-    const student = (db.memory.students || []).find(item => item.email && item.email.toLowerCase() === email);
+    const student = req.studentAccount;
     if (!student) return res.status(404).json({ error: 'Aluno não encontrado.' });
 
     const classes = readJSON(DB_CLASSES_FILE);
@@ -2171,14 +2443,30 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
         { courseId, studentClass: className, students: db.memory.students || [], classes: db.memory.classes || [] },
     );
 
+    // Notas pela conta única do boletim (contrato C1 do P2; B6): a média geral, a média de
+    // cada módulo (com a avaliação manual ligada ao módulo) e a situação saem do resumo de
+    // notas do aluno (só o publicado), o mesmo de GET /api/student/grades-summary. Nota de
+    // avaliação manual arquivada fica guardada e sai da média, como no boletim.
+    const gradesCls = (db.memory.classes || []).find(item => item.name === cls.name && String(item.courseId || '') === String(cls.courseId || '')) || cls;
+    const gradesSummary = buildStudentGradesSummary(db.memory, { email, course, cls: gradesCls, hoje: settingsUtil.today() });
+    // Critérios ligados pela mesma conta do resumo (turma encerrada: os copiados no
+    // encerramento, B10), não pelo curso de agora.
+    const withCriteria = !!course && gradesSummary.regraAntiga === false;
+    const isArchivedManual = examKey => !!(manualItemOfClass(gradesCls, examKey) || {}).arquivadoEm;
+
     const modules = structure.map((module, moduleIndex) => {
         const units = module.units || module.items || [];
         const unitKeys = units.map(unit => unit.apostilaKey || unit.key).filter(Boolean);
-        const examKeys = new Set(units.map(unit => unit.avaliacaoKey).filter(Boolean));
+        const moduleId = structureModuleId(module, moduleIndex);
+        const examKeys = new Set([
+            ...units.map(unit => unit.avaliacaoKey).filter(Boolean),
+            ...gradesSummary.itens.filter(item => item.origem !== 'prova' && item.moduloId === moduleId).map(item => item.id),
+        ]);
         const moduleSubmissions = submissions.filter(item => examKeys.has(item.examKey));
-        const published = moduleSubmissions.filter(item => item.gradePublished === true && Number.isFinite(Number(item.score)));
-        const consolidated = consolidateSubmissions(published).filter(item => item.score != null);
-        const note = consolidated.length ? roundGrade(consolidated.reduce((sum, item) => sum + Number(item.score), 0) / consolidated.length) : null;
+        // As médias do resumo seguem a ordem da estrutura (o módulo "Outras avaliações" vem
+        // depois dos da estrutura).
+        const summaryModule = gradesSummary.modulos[moduleIndex];
+        const note = summaryModule && summaryModule.id === moduleId ? summaryModule.media : null;
         const done = unitKeys.filter(key => completed[key]).length;
         return {
             id: module.id || module.key || `module_${moduleIndex}`,
@@ -2191,17 +2479,17 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
         };
     });
 
-    const publishedSubmissions = consolidateSubmissions(submissions.filter(item => item.gradePublished === true && Number.isFinite(Number(item.score))))
+    const publishedSubmissions = consolidateSubmissions(submissions.filter(item => item.gradePublished === true && Number.isFinite(Number(item.score)) && !isArchivedManual(item.examKey)))
         .filter(item => item.score != null);
     const totalUnits = structure.flatMap(module => module.units || module.items || []).map(unit => unit.apostilaKey || unit.key).filter(Boolean);
     const completedCount = totalUnits.filter(key => completed[key]).length;
     const availableUnits = totalUnits.filter(key => released[key] === true);
     const pendingCount = availableUnits.filter(key => !completed[key]).length;
-    const attendance = (db.memory.attendance || []).filter(item => item.studentEmail === email && (!className || !item.studentClass || item.studentClass === className));
-    // Dedup por data (chamada > manual > login) e frequência por aula, geral —
-    // mesmo motor do admin. null quando não há aulas lançadas.
-    const attendanceRows = attendanceUtil.dedupeByDate(attendance);
-    const frequency = attendanceUtil.computeAttendanceStats(attendanceRows).frequenciaGeral;
+    // Frequência geral pela mesma conta do boletim e da página Frequência (B18 / P4-S13): as
+    // presenças da turma do curso (classAttendanceByEmail: registro de outro curso não
+    // entra), dedup por data (chamada > manual > login) e frequência por aula. null quando
+    // não há aulas lançadas. O cartão do Início mostra o mesmo número da página.
+    const frequency = gradesSummary.frequencia;
 
     const unitInfo = new Map();
     structure.forEach(module => (module.units || module.items || []).forEach(unit => {
@@ -2220,18 +2508,24 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
         || (item.target === 'turma' && classNames.has(item.targetValue) && (!item.courseId || courseIds.has(item.courseId)))
         || (item.target === 'aluno' && String(item.targetValue || '').toLowerCase() === email
             && (!item.courseId || String(item.courseId) === courseId)
-            && (!item.studentClass || String(item.studentClass) === className));
+            && (!item.studentClass || String(item.studentClass) === className))
+        // Aviso ou evento para um grupo (P5-S5): só os membros atuais.
+        || (item.target === 'grupo' && groupRules.groupTargetReaches(db.memory, item, { courseId, studentClass: className, email }));
     const today = settingsUtil.today();
     const announcements = (db.memory.announcements || [])
         .filter(item => item.kind !== 'calendar' && visibleTarget(item) && (!item.expiresAt || item.expiresAt >= today))
         .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
         .slice(0, 3)
         .map(item => ({ id: item.id, title: item.title, message: item.message, createdAt: item.createdAt, priority: item.priority }));
+    // Próximos compromissos: os eventos do calendário e, desde o B7 (P2-S6, FUN-15), os dias
+    // não letivos da turma que ainda não acabaram (o recesso em andamento também), como
+    // "Sem aula", com o mesmo id do calendário do aluno (nao-letivo:<id>).
     const calendar = (db.memory.announcements || [])
         .filter(item => item.kind === 'calendar' && visibleTarget(item) && item.eventDate >= today)
+        .map(item => ({ id: item.id, title: item.title, eventDate: item.eventDate, startTime: item.startTime || '', eventType: item.eventType || 'outro' }))
+        .concat(upcomingNonSchoolDayEvents(db.memory, gradesCls, today))
         .sort((a, b) => String(a.eventDate).localeCompare(String(b.eventDate)) || String(a.startTime || '').localeCompare(String(b.startTime || '')))
-        .slice(0, 4)
-        .map(item => ({ id: item.id, title: item.title, eventDate: item.eventDate, startTime: item.startTime || '', eventType: item.eventType || 'outro' }));
+        .slice(0, 4);
 
     res.json({
         courseName: course?.name || courseId,
@@ -2240,7 +2534,9 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
         completedCount,
         totalUnits: totalUnits.length,
         // Mesmo arredondamento do boletim, do quadro e das planilhas (roundGrade).
-        overallNote: publishedSubmissions.length ? roundGrade(publishedSubmissions.reduce((sum, item) => sum + Number(item.score), 0) / publishedSubmissions.length) : null,
+        // Com critérios, a média final; sem eles, a média de sempre (a do boletim).
+        overallNote: gradesSummary.mediaFinal,
+        ...(withCriteria ? { situacao: gradesSummary.situacao, situacaoRotulo: gradesSummary.situacaoRotulo, mencao: gradesSummary.mencao } : {}),
         frequency,
         pendingCount,
         continueItem,
@@ -2250,8 +2546,15 @@ router.get('/api/student/dashboard', validateStudentSession, (req, res) => {
         performance: publishedSubmissions
             .map(group => {
                 const latest = [...group.attempts].sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0))[0] || {};
-                return { id: latest.id, examKey: latest.examKey, timestamp: latest.timestamp, note: roundGrade(group.score) };
+                // Avaliação manual (B6): leva o título, para o gráfico não mostrar o id.
+                const manualTitle = manualAssessmentTitle([gradesCls], latest.examKey);
+                return { id: latest.id, examKey: latest.examKey, ...(manualTitle ? { title: manualTitle } : {}), timestamp: latest.timestamp, note: roundGrade(group.score) };
             })
+            // A nota devolvida das tarefas (C18 / P1-j), na hora da devolução: a mesma de
+            // assignmentGradeEntries (só a devolvida, já com o desconto de atraso). A tarefa com
+            // "Conta na média" desmarcado vai marcada (foraDaMedia), como em Minhas notas.
+            .concat(assignmentGradeEntries(db.memory, { courseId: String(gradesCls.courseId || courseId || ''), studentClass: gradesCls.name, students: [email], published: true })
+                .map(entry => ({ id: entry.columnId, examKey: entry.assignmentId, title: `Tarefa: ${entry.title}`, timestamp: entry.returnedAt, note: roundGrade(entry.score), ...(entry.countsInAverage === false ? { foraDaMedia: true } : {}) })))
             .sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0))
             .slice(-5)
             .map(({ timestamp, ...item }) => item),
@@ -2397,7 +2700,8 @@ router.get('/api/student/annotations', validateStudentSession, (req, res) => {
 // 'Authorization: email:senha' não identifica instrutor (SEG-03).
 router.use('/api/forum', (req, res, next) => {
     const hasAdminCredentials = !!req.headers['x-admin-session'];
-    if (!hasAdminCredentials) return validateStudentSession(req, res, next);
+    // Pré-visualização: o cabeçalho da prévia vale mais que a sessão do painel.
+    if (!hasAdminCredentials || previewToken(req)) return validateStudentSession(req, res, next);
     return validateAdminPermission(req, res, 'page.forum', (config, matchedAdmin) => {
         let key = (req.body && req.body.key) || (req.query && req.query.key);
         if (!key && req.body && req.body.commentId) {
@@ -2405,20 +2709,23 @@ router.use('/api/forum', (req, res, next) => {
             key = comment && comment.key;
         }
         if (key && !adminCanAccessItem(matchedAdmin, key)) {
-            return res.status(403).json({ error: 'O tópico solicitado não pertence às turmas atribuídas a esta conta.' });
+            return res.status(403).json({ error: outOfScopeMessage(matchedAdmin, 'O tópico solicitado') });
         }
         req.auth = { role: 'admin', email: matchedAdmin.email, admin: matchedAdmin };
         next();
     });
 });
 
-function inferLegacyForumContext(comment) {
+// Dúvida antiga sem turma: a turma inferida pelo aluno fica gravada na dúvida (quem chama
+// grava). persist: false (pré-visualização) só calcula, sem mudar a dúvida.
+function inferLegacyForumContext(comment, { persist = true } = {}) {
     if (comment?.courseId || comment?.studentClass) return comment ? { courseId: String(comment.courseId || ''), studentClass: String(comment.studentClass || '') } : null;
     const student = (db.memory.students || []).find(item => String(item.email || '').toLowerCase() === String(comment?.studentEmail || '').toLowerCase());
     if (!student) return null;
     const matches = (db.memory.classes || []).filter(cls => studentBelongsToClass(student, cls))
         .filter(cls => comment.key === 'geral' || getCourseItemKeys(cls).has(comment.key));
     if (matches.length !== 1) return null;
+    if (!persist) return { courseId: String(matches[0].courseId || ''), studentClass: String(matches[0].name || '') };
     comment.courseId = String(matches[0].courseId || '');
     comment.studentClass = String(matches[0].name || '');
     return { courseId: comment.courseId, studentClass: comment.studentClass };
@@ -2451,7 +2758,7 @@ function adminForumContextAllowed(req, matchedAdmin, comment) {
 // turma que se possa inferir fica escondida do professor; o administrador vê todas.
 // Devolve também se a inferência gravou a turma numa dúvida antiga (quem chama grava).
 function forumCommentVisibleToAdmin(account, comment) {
-    if (!isProfessorAccount(account)) return { visible: true, migrated: false };
+    if (accountScopeKind(account) === 'tudo') return { visible: true, migrated: false };
     const wasLegacy = !!comment && !comment.courseId && !comment.studentClass;
     const context = comment ? inferLegacyForumContext(comment) : null;
     return {
@@ -2474,6 +2781,7 @@ router.get('/api/forum', (req, res) => {
     }
 
     let migrated = false;
+    const persist = req.preview !== true;
     const comments = db.memory.forum.filter(c => c.key === key && !c.deleted).filter(c => {
         if (req.auth.role === 'admin') {
             const scope = forumCommentVisibleToAdmin(req.auth.admin, c);
@@ -2482,8 +2790,8 @@ router.get('/api/forum', (req, res) => {
         }
         if (!courseId && !studentClass) return true;
         const wasLegacy = !c.courseId && !c.studentClass;
-        const context = inferLegacyForumContext(c);
-        if (wasLegacy && context) migrated = true;
+        const context = inferLegacyForumContext(c, { persist });
+        if (wasLegacy && context && persist) migrated = true;
         return !!context && context.courseId === courseId && context.studentClass === studentClass;
     }).map(c => {
         const own = req.auth.role === 'admin' || String(c.studentEmail || '').toLowerCase() === req.auth.email;
@@ -2751,7 +3059,7 @@ router.post('/api/admin/forum/all', (req, res) => {
         // Professor: só as dúvidas das turmas dele, uma a uma (SEG-11). Antes o filtro era
         // pelo curso do tópico, e sem turma no pedido vinham as dúvidas (com e-mail) de
         // todas as turmas; o tópico 'geral' não pertence a curso nenhum e passava sempre.
-        let comments = isProfessorAccount(matchedAdmin)
+        let comments = accountScopeKind(matchedAdmin) !== 'tudo'
             ? (db.memory.forum || []).filter(comment => {
                 if (!comment || !adminCanAccessItem(matchedAdmin, comment.key)) return false;
                 const scope = forumCommentVisibleToAdmin(matchedAdmin, comment);
@@ -2780,7 +3088,7 @@ router.post('/api/admin/forum/resolve', (req, res) => {
         const comment = (db.memory.forum || []).find(c => c.id === commentId);
         if (!comment) return res.status(404).json({ error: 'Dúvida não encontrada.' });
         if (!adminForumContextAllowed(req, matchedAdmin, comment)) return res.status(403).json({ error: 'Dúvida fora do contexto ativo.' });
-        if (isProfessorAccount(matchedAdmin) && !adminCanAccessItem(matchedAdmin, comment.key)) return res.status(403).json({ error: 'Sem acesso a esta dúvida.' });
+        if (!adminCanAccessItem(matchedAdmin, comment.key)) return res.status(403).json({ error: 'Sem acesso a esta dúvida.' });
         if (resolved) {
             comment.status = 'resolvida';
             comment.resolvedBy = matchedAdmin.email;
@@ -2803,7 +3111,7 @@ router.post('/api/admin/forum/faq', (req, res) => {
         const comment = (db.memory.forum || []).find(c => c.id === commentId);
         if (!comment) return res.status(404).json({ error: 'Dúvida não encontrada.' });
         if (!adminForumContextAllowed(req, matchedAdmin, comment)) return res.status(403).json({ error: 'Dúvida fora do contexto ativo.' });
-        if (isProfessorAccount(matchedAdmin) && !adminCanAccessItem(matchedAdmin, comment.key)) return res.status(403).json({ error: 'Sem acesso a esta dúvida.' });
+        if (!adminCanAccessItem(matchedAdmin, comment.key)) return res.status(403).json({ error: 'Sem acesso a esta dúvida.' });
         comment.isFaq = !!faq;
         comment.faqBy = faq ? matchedAdmin.email : null;
         comment.faqAt = faq ? new Date().toISOString() : null;
@@ -2819,7 +3127,7 @@ router.post('/api/admin/forum/restore', (req, res) => {
         const comment = (db.memory.forum || []).find(c => c.id === commentId);
         if (!comment) return res.status(404).json({ error: 'Dúvida não encontrada.' });
         if (!adminForumContextAllowed(req, matchedAdmin, comment)) return res.status(403).json({ error: 'Dúvida fora do contexto ativo.' });
-        if (isProfessorAccount(matchedAdmin) && !adminCanAccessItem(matchedAdmin, comment.key)) return res.status(403).json({ error: 'Sem acesso a esta dúvida.' });
+        if (!adminCanAccessItem(matchedAdmin, comment.key)) return res.status(403).json({ error: 'Sem acesso a esta dúvida.' });
         if (replyId) {
             const reply = (comment.replies || []).find(r => r.id === replyId);
             if (!reply) return res.status(404).json({ error: 'Resposta não encontrada.' });
@@ -2836,7 +3144,7 @@ router.post('/api/admin/forum/restore', (req, res) => {
 
 router.post('/api/admin/forum/purge', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
-        if (isProfessorAccount(matchedAdmin)) return res.status(403).json({ error: 'Apenas administradores podem apagar definitivamente.' });
+        if (!isFullAdmin(matchedAdmin)) return res.status(403).json({ error: 'Apenas administradores podem apagar definitivamente.' });
         const { commentId, replyId } = req.body;
         const idx = (db.memory.forum || []).findIndex(c => c.id === commentId);
         if (idx === -1) return res.status(404).json({ error: 'Dúvida não encontrada.' });

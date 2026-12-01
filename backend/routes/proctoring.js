@@ -20,11 +20,13 @@ const {
     findOpenAttemptState,
 } = require('../utils/examApplications.js');
 const { attemptContextForStudent, newAttemptGate } = require('../utils/studentAttemptContext.js');
+const { notParticipantResponse, startDeadlineResponse } = require('../utils/examParticipants.js');
 const { SERVER_FINALIZE_DELAY_MS, attemptOverdueMs, settleExpiredAttempts } = require('../utils/examDeadline.js');
 const { OPEN_APPLICATION_STATUSES } = require('../utils/examFinish.js');
 const { stateWithoutSecrets } = require('../utils/examLocalCopy.js');
 const { answerIdScope, decodeAttemptAnswers, stateForStudent } = require('../utils/examAnswerIds.js');
-const { keepPageExitOnLock, markPageExit } = require('../utils/examFocusRules.js');
+const { keepPageExitOnLock, lockedByOtherDevice, markPageExit } = require('../utils/examFocusRules.js');
+const { lockedAttemptMessage, noteAttemptIp, requestUserAgent } = require('../utils/examSessionIntegrity.js');
 const { FIELD_LIMITS: KEYSTROKE_FIELD_LIMITS } = require('../utils/keystrokeStore.js');
 const { body, bool, either, list, num, shape, str } = require('../utils/inputSchema.js');
 const { filterKeystrokeEvents, keystrokeModeOf, normalizeEventKind } = require('../utils/keystrokePolicy.js');
@@ -226,6 +228,12 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         };
         
         db.memory.proctoringLogs.push(logEntry);
+        // Troca de IP com a tentativa aberta (P3-S13): registrada uma vez por IP novo.
+        if (application && context.state) {
+            noteAttemptIp(db.memory, {
+                state: context.state, application, clientIp: req.clientIp, sessionIpChange: req.sessionIpChange, userAgent: requestUserAgent(req), sessionUserAgent: req.studentSession && req.studentSession.userAgent, now: logEntry.timestamp,
+            });
+        }
         // Perda de foco trava só a tentativa ABERTA do aluno. Sem tentativa aberta (o
         // evento chegou depois da entrega, ou antes de existir tentativa) fica só o log:
         // antes era gravado um estado avulso travado, que o sync seguinte adotava como
@@ -234,18 +242,25 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         if (FOCUS_LOCK_EVENTS.has(normalizedEventType) && context.key && context.state) {
             const stateKey = context.key;
             const existing = context.state;
-            // Saída da PÁGINA (recarregar, fechar): a mesma sessão que volta logo à
-            // tentativa destrava sozinha (regra única em utils/examFocusRules.js).
-            if (normalizedEventType === 'exam_left' && req.body.pageExit === true) {
-                markPageExit(existing, { sessionToken: req.studentSessionToken, now: logEntry.timestamp });
+            if (lockedByOtherDevice(existing)) {
+                // Já travada porque a conta entrou em outro aparelho (P3-S13): o evento fica
+                // só no registro. A trava continua a do outro aparelho (motivo, hora e
+                // evento): a saída da página não vira volta que destrava sozinha, e a
+                // recusa e o Monitor não passam a dizer "perda de foco".
             } else {
-                keepPageExitOnLock(existing, logEntry.timestamp);
+                // Saída da PÁGINA (recarregar, fechar): a mesma sessão que volta logo à
+                // tentativa destrava sozinha (regra única em utils/examFocusRules.js).
+                if (normalizedEventType === 'exam_left' && req.body.pageExit === true) {
+                    markPageExit(existing, { sessionToken: req.studentSessionToken, now: logEntry.timestamp });
+                } else {
+                    keepPageExitOnLock(existing, logEntry.timestamp);
+                }
+                existing.focusLocked = true;
+                existing.focusLockedAt = logEntry.timestamp;
+                existing.focusLockReason = logEntry.details || normalizedEventType;
+                existing.focusLockEventId = logEntry.id;
+                existing.focusUnlockedAt = null;
             }
-            existing.focusLocked = true;
-            existing.focusLockedAt = logEntry.timestamp;
-            existing.focusLockReason = logEntry.details || normalizedEventType;
-            existing.focusLockEventId = logEntry.id;
-            existing.focusUnlockedAt = null;
             db.memory.studentExamState[stateKey] = existing;
         }
         // Rota quente (H1-c, DES-01): grava só o log novo e o estado da tentativa. As
@@ -428,10 +443,15 @@ router.post('/api/student/autosave-progress', validateStudentSession, PROCTORING
         if (overdueMs !== null && overdueMs > 0) {
             return res.status(408).json({ error: 'O prazo da prova terminou.', deadlineExceeded: true });
         }
-        if (existing.focusLocked === true && Date.now() - Number(existing.focusLockedAt || 0) > FOCUS_LOCK_SAVE_GRACE_MS) {
+        // A folga cobre o rascunho do MESMO aparelho que já estava a caminho quando a prova
+        // travou. Na trava pelo outro aparelho (P3-S13) não há folga: o aparelho antigo já
+        // não tem sessão, e a folga só abriria a escrita para o aparelho novo.
+        if (existing.focusLocked === true && (lockedByOtherDevice(existing)
+            || Date.now() - Number(existing.focusLockedAt || 0) > FOCUS_LOCK_SAVE_GRACE_MS)) {
             return res.status(423).json({
-                error: 'Sua prova está bloqueada por perda de foco. Aguarde o professor desbloquear pelo monitor.',
+                error: lockedAttemptMessage(existing, 'autosave'),
                 focusLocked: true,
+                focusLockReason: existing.focusLockReason || '',
             });
         }
         // O navegador manda o identificador opaco de cada alternativa (AVA-05); o estado
@@ -457,8 +477,15 @@ router.post('/api/student/autosave-progress', validateStudentSession, PROCTORING
             savedAt: new Date().toISOString()
         };
 
-        // Rota quente (H1-c, DES-01): o rascunho mexe só no estado da tentativa.
-        await db.save({ only: ['studentExamState', 'authSessions'] });
+        // Troca de IP com a tentativa aberta (P3-S13): registrada uma vez por IP novo, no
+        // estado da tentativa (sessionIps) e no registro da prova.
+        const ipNoted = application
+            ? noteAttemptIp(db.memory, { state: db.memory.studentExamState[key], application, clientIp: req.clientIp, sessionIpChange: req.sessionIpChange, userAgent: requestUserAgent(req), sessionUserAgent: req.studentSession && req.studentSession.userAgent })
+            : false;
+
+        // Rota quente (H1-c, DES-01): o rascunho mexe só no estado da tentativa (e no
+        // registro da prova, quando o IP mudou).
+        await db.save({ only: ipNoted ? ['studentExamState', 'proctoringLogs', 'authSessions'] : ['studentExamState', 'authSessions'] });
         res.json({ success: true });
     } catch (err) {
         return sendInternalError(err, req, res);
@@ -718,9 +745,11 @@ router.post('/api/student/validate-exam-token', validateStudentSession, PROCTORI
                 // Sem tentativa aberta, a nova só nasce quando o aluno pode começar (as
                 // mesmas regras do sync); senão nada é gravado.
                 const gate = newAttemptGate(application, { studentEmail: normalizedEmail, onlineConfig: cfg, courseId: cls.courseId });
+                if (gate.notParticipant) return res.status(403).json(notParticipantResponse(application));
                 if (!gate.applicationActive) {
                     return res.status(409).json({ error: 'A prova ainda não começou. Aguarde o professor iniciar a aplicação.', notStarted: true });
                 }
+                if (gate.startDeadlinePassedAt) return res.status(409).json(startDeadlineResponse(gate.startDeadlinePassedAt));
                 if (gate.attemptsExhausted) {
                     return res.status(403).json({
                         error: 'Limite de tentativas atingido.',

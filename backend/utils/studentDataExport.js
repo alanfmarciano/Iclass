@@ -20,11 +20,13 @@
 // Não grava nada e não lê o banco: recebe a memória (db.memory) e as teclas da prova já
 // buscadas (db.keystrokes.findByEmails), porque elas moram em tabela própria.
 const { stripSecrets, normalizeAuditEntry, auditEntryWithoutSecrets } = require('./audit.js');
-const { studentEmailOwnership } = require('./gradebook.js');
+const { studentEmailOwnership, manualAssessmentTitle } = require('./gradebook.js');
 const { normalizeEmail, studentClassEntries, isAnonymizedStudent, AUDITABLE_FIELDS } = require('./students.js');
 const legal = require('./legalDocuments.js');
 const { studentCourseId } = require('./legalAcceptance.js');
 const { keystrokeModeOf, keystrokeModeIsLegacy, KEYSTROKE_MODE_LABELS } = require('./keystrokePolicy.js');
+const studentData = require('./studentDataHandlers.js');
+const studentIdentity = require('./studentIdentity.js');
 
 const EXPORT_TYPE = 'iclass-dados-pessoais';
 const EXPORT_FORMAT_VERSION = 1;
@@ -463,6 +465,9 @@ function examTitleOf(memory, student, examKey) {
             || unitNameIn(courses.get(courseId) && courses.get(courseId).structure, examKey);
         if (found) return String(found);
     }
+    // Avaliação manual da turma (B6, classes[].avaliacao.manuais): o título dela.
+    const manual = manualAssessmentTitle(list(memory.classes), examKey);
+    if (manual) return manual;
     return String(examKey).replace(/_/g, ' ');
 }
 
@@ -492,7 +497,7 @@ function institutionOf(memory, student) {
     };
 }
 
-function sectionCounts(data) {
+function sectionCounts(data, extraKeys = []) {
     const size = value => (Array.isArray(value) ? value.length : isPlainObject(value) ? Object.keys(value).length : 0);
     const out = {
         submissions: size(data.submissions),
@@ -510,6 +515,8 @@ function sectionCounts(data) {
     };
     if (data.audit) out.audit = size(data.audit);
     if (data.openAttempts) out.openAttempts = size(data.openAttempts);
+    // Seções das coleções novas (handlers): itens da lista ou chaves do objeto.
+    extraKeys.forEach(key => { out[key] = size(data[key]); });
     return out;
 }
 
@@ -537,6 +544,8 @@ function buildStudentDataExport(memory, email, { audience = 'aluno', keystrokes 
         acceptances: acceptancesSection(student, audience),
         submissions: submissionsSection(memory, ownership, wanted, audience),
         attendance: ownedList(memory, 'attendance', ownership, audience),
+        // Na versão do aluno, o handler dos certificados (utils/certificates.js, B16) troca
+        // esta seção pela dele, sem o que é só da escola; a do administrador fica esta.
         certificates: ownedList(memory, 'certificates', ownership, audience),
         observations: observationsSection(memory, ownership, audience),
         progress: byEmailSection(memory, 'progress', ownership, audience),
@@ -557,16 +566,31 @@ function buildStudentDataExport(memory, email, { audience = 'aluno', keystrokes 
         data.openAttempts = openAttemptsSection(memory, ownership);
         data.audit = auditEntries.map(auditEntryWithoutSecrets);
     }
+    // Seções das coleções novas da fase 3 (tarefas, grupos, conversas...), cada uma pelo
+    // handler dela, depois das de hoje (utils/studentDataHandlers.js). O handler recebe
+    // a versão (audience) e devolve só o que ela pode ver.
+    const extra = studentData.hasStudentDataHandlers('exportSection')
+        ? studentData.exportStudentDataSections(memory, studentData.studentContextFrom(student, ownership), audience)
+        : {};
+    Object.keys(extra).forEach(key => { data[key] = extra[key]; });
+    // Nome em português e colunas de cada seção nova, para a versão para imprimir (só
+    // quando há seção nova: sem handler, o arquivo é o de antes).
+    const extraSections = studentData.studentDataSectionsMeta(extra);
+    if (extraSections.length) data.extraSections = extraSections;
     data.examTitles = examTitlesSection(memory, student, data);
-    data.counts = sectionCounts(data);
-    return data;
+    data.counts = sectionCounts(data, Object.keys(extra));
+    // Aluno sem e-mail (C1 / P4-S3, D23): o endereço interno nunca sai no arquivo; onde ele
+    // apareceria (perfil, registros, auditoria) fica 'sem e-mail'.
+    return studentIdentity.maskPlaceholderEmailsDeep(data);
 }
 
 // Nome do arquivo: meus-dados-AAAA-MM-DD.json (aluno) ou dados-<e-mail>-AAAA-MM-DD.json.
 function exportFileName(audience, email, today) {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(today || '')) ? today : new Date().toISOString().slice(0, 10);
     if (audience !== 'admin') return `meus-dados-${day}.json`;
-    const safe = normalizeEmail(email).replace(/[^a-z0-9._-]+/g, '_').slice(0, 80) || 'aluno';
+    // Aluno sem e-mail: o nome leva só o id (aluno-alu_...), nunca o endereço interno.
+    const base = studentIdentity.isPlaceholderEmail(email) ? normalizeEmail(email).split('@')[0] : normalizeEmail(email);
+    const safe = base.replace(/[^a-z0-9._-]+/g, '_').slice(0, 80) || 'aluno';
     return `dados-${safe}-${day}.json`;
 }
 
@@ -576,6 +600,7 @@ module.exports = {
     STUDENT_NOTICE,
     ADMIN_NOTICE,
     buildStudentDataExport,
+    cleanExportRecord: clean,
     exportFileName,
     withoutActors,
 };

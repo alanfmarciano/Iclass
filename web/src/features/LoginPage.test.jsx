@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Fase 2, H6b (SEG-03): a tela de login conta, na aba do instrutor, como o painel do
@@ -177,6 +177,27 @@ describe('[UC-REDE-001] login do instrutor conforme o aparelho', () => {
     expect(screen.getByRole('button', { name: 'Professor' })).toBeEnabled()
     expect(screen.queryByTestId('quick-admin-refused')).toBeNull()
   })
+
+  // J4: o clique no acesso rápido pede ao seed só o que falta; antes, cada clique (em outro
+  // aparelho) desfazia a segunda chamada em andamento e as correções da demonstração.
+  it('[UC-PROVA-005] o acesso rápido chama o seed com completar (só o que falta)', async () => {
+    mocks.get.mockImplementation(async (path) => {
+      if (path === '/api/connection') return mocks.connection
+      if (path === '/api/test-mode') return { enabled: true }
+      return []
+    })
+    mocks.post.mockImplementation(async (path) => (path === '/api/test/seed' ? {
+      admin: { email: 'admin@teste.local', password: 'teste' },
+      professor: { email: 'professor@teste.local', password: 'teste' },
+      student: { email: 'aluno@teste.local', password: 'teste' },
+    } : {}))
+    mocks.loginAdmin.mockResolvedValue({})
+    const user = userEvent.setup()
+    renderLogin()
+    await user.click(await screen.findByRole('button', { name: 'Professor' }))
+    await waitFor(() => expect(mocks.loginAdmin).toHaveBeenCalledWith('professor@teste.local', 'teste'))
+    expect(mocks.post).toHaveBeenCalledWith('/api/test/seed', { completar: true }, { auth: false })
+  })
 })
 
 // Fase 2, H5a (UXA-13): o cadastro diz como é uma senha aceita, sem caixa rolável no
@@ -198,7 +219,7 @@ describe('[UC-SENHA-001] cadastro e pedido de nova senha', () => {
     const user = userEvent.setup()
     renderLogin()
     await user.click(screen.getByRole('button', { name: 'Senha' }))
-    await user.type(screen.getByLabelText('E-mail'), 'ana@escola.local')
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escola.local')
     await user.click(screen.getByRole('button', { name: /Solicitar nova senha/ }))
     expect(await screen.findByTestId('recover-sent')).toHaveTextContent('Pedido enviado. Avise o professor: ele vai gerar uma senha temporária para você. No próximo acesso, entre com ela e escolha uma senha nova.')
     expect(mocks.post).toHaveBeenCalledWith('/api/student/recover', { email: 'ana@escola.local' }, { auth: false })
@@ -218,7 +239,7 @@ describe('[UC-AUTH-002] login com atraso por senha errada', () => {
     mocks.loginStudent.mockRejectedValueOnce(delayedError()).mockRejectedValueOnce(Object.assign(new Error('E-mail ou senha incorretos'), { status: 401, data: {} }))
     const user = userEvent.setup()
     renderLogin()
-    await user.type(screen.getByLabelText('E-mail'), 'ana@escola.local')
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escola.local')
     await user.type(screen.getByLabelText('Senha'), 'errada-123')
     await user.click(screen.getByRole('button', { name: /Entrar como aluno/ }))
     expect(await screen.findByTestId('login-delayed')).toHaveTextContent(DELAYED)
@@ -237,7 +258,7 @@ describe('[UC-AUTH-002] login com atraso por senha errada', () => {
     mocks.loginStudent.mockRejectedValueOnce(Object.assign(new Error('E-mail ou senha incorretos'), { status: 401, data: {} }))
     const user = userEvent.setup()
     renderLogin()
-    await user.type(screen.getByLabelText('E-mail'), 'ana@escola.local')
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escola.local')
     await user.type(screen.getByLabelText('Senha'), 'errada-123')
     await user.click(screen.getByRole('button', { name: /Entrar como aluno/ }))
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('E-mail ou senha incorretos'))
@@ -323,7 +344,7 @@ describe('[UC-REDE-005] login com a conexão segura', () => {
     try {
       const user = userEvent.setup()
       renderLogin()
-      await user.type(screen.getByLabelText('E-mail'), 'aluno@teste.local')
+      await user.type(screen.getByLabelText('E-mail ou matrícula'), 'aluno@teste.local')
       await user.type(screen.getByLabelText('Senha'), 'teste')
       await user.click(screen.getByRole('button', { name: /Entrar como aluno/ }))
       await waitFor(() => expect(assign).toHaveBeenCalledWith('https://192.168.0.10:3000/login'))
@@ -341,7 +362,7 @@ describe('[UC-REDE-005] login com a conexão segura', () => {
     try {
       const user = userEvent.setup()
       renderLogin()
-      await user.type(screen.getByLabelText('E-mail'), 'aluno@teste.local')
+      await user.type(screen.getByLabelText('E-mail ou matrícula'), 'aluno@teste.local')
       await user.type(screen.getByLabelText('Senha'), 'teste')
       await user.click(screen.getByRole('button', { name: /Entrar como aluno/ }))
       await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Abra o endereço seguro para entrar.'))
@@ -450,5 +471,68 @@ describe('[UC-LGPD-006] cadastro com data de nascimento, responsável e aceite d
     expect(screen.getByRole('checkbox')).not.toBeChecked()
     await waitFor(() => expect(mocks.get.mock.calls.filter(([path]) => path.startsWith('/api/legal/documents')).length).toBe(before + 1))
     expect(mocks.loginStudent).not.toHaveBeenCalled()
+  })
+})
+
+// P4-S3 (fase 3): o aluno entra pelo e-mail ou pela matrícula. O campo do aluno é de texto
+// (aceita "2024 001"), o do instrutor e o do cadastro continuam de e-mail.
+describe('[UC-IDENT-002] login do aluno pela matrícula', () => {
+  it('o campo do aluno aceita a matrícula e manda o texto como está; o do instrutor segue de e-mail', async () => {
+    mocks.loginStudent.mockResolvedValue({})
+    const user = userEvent.setup()
+    renderLogin()
+    const field = screen.getByLabelText('E-mail ou matrícula')
+    expect(field).toHaveAttribute('type', 'text')
+    expect(field).toHaveAttribute('autocomplete', 'username')
+    await user.type(field, '2024 001')
+    await user.type(screen.getByLabelText('Senha'), 'Quadro-Verde-2024')
+    await user.click(screen.getByRole('button', { name: /Entrar como aluno/ }))
+    await waitFor(() => expect(mocks.loginStudent).toHaveBeenCalledWith('2024 001', 'Quadro-Verde-2024'))
+    await user.click(screen.getByRole('button', { name: 'Cadastro' }))
+    expect(screen.getByLabelText('E-mail')).toHaveAttribute('type', 'email')
+    expect(screen.queryByLabelText('E-mail ou matrícula')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Instrutor' }))
+    expect(screen.getByLabelText('E-mail')).toHaveAttribute('type', 'email')
+  })
+
+  it('pedido de nova senha pela matrícula', async () => {
+    mocks.post.mockResolvedValue({ success: true })
+    const user = userEvent.setup()
+    renderLogin()
+    await user.click(screen.getByRole('button', { name: 'Senha' }))
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'R7')
+    await user.click(screen.getByRole('button', { name: /Solicitar nova senha/ }))
+    await screen.findByTestId('recover-sent')
+    expect(mocks.post).toHaveBeenCalledWith('/api/student/recover', { email: 'R7' }, { auth: false })
+  })
+})
+
+describe('[UC-PRIMEIROUSO-002] instalação nova: a tela de entrada leva ao primeiro acesso', () => {
+  function renderWithRoutes() {
+    return render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/primeiro-acesso" element={<p>Página do primeiro acesso</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('com o primeiro acesso pendente neste computador, vai para /primeiro-acesso', async () => {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path, options) => (path === '/api/setup/state' ? { primeiroAcesso: true, esteComputador: true } : base(path, options)))
+    renderWithRoutes()
+    expect(await screen.findByText('Página do primeiro acesso')).toBeInTheDocument()
+    expect(mocks.get).toHaveBeenCalledWith('/api/setup/state', { auth: false, background: true })
+  })
+
+  it('com o IClass já configurado, fica na tela de entrada', async () => {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (path, options) => (path === '/api/setup/state' ? { primeiroAcesso: false, esteComputador: true } : base(path, options)))
+    renderWithRoutes()
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/api/setup/state', { auth: false, background: true }))
+    expect(screen.queryByText('Página do primeiro acesso')).toBeNull()
+    expect(screen.getByRole('button', { name: /Entrar como aluno/ })).toBeInTheDocument()
   })
 })

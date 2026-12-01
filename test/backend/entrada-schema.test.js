@@ -66,7 +66,6 @@ test.before(async () => {
 test.beforeEach(() => openSessions());
 
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 300));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -99,6 +98,14 @@ test('[UC-ERRO-003] inputSchema: números, lista de valores, listas, objetos, ma
     assert.equal(number.run('7a', 'n').error, 'O campo "questão" está em formato inválido.');
     assert.equal(number.run(0, 'n').error, 'O campo "questão" deve estar entre 1 e 100.');
     assert.equal(schema.int().run(1.5, 'n').ok, false);
+    // emptyAsNull: o campo numérico vazio vale null (só com nullable); sem a opção, é tipo errado.
+    const optional = schema.int({ coerce: true, nullable: true, emptyAsNull: true, label: 'carga' });
+    assert.deepEqual(optional.run('', 'c'), { ok: true, value: null });
+    assert.deepEqual(optional.run('   ', 'c'), { ok: true, value: null });
+    assert.deepEqual(optional.run(' 12 ', 'c'), { ok: true, value: 12 });
+    assert.equal(optional.run('x', 'c').ok, false);
+    assert.equal(schema.int({ coerce: true, nullable: true, label: 'carga' }).run('', 'c').ok, false);
+    assert.equal(schema.int({ coerce: true, emptyAsNull: true, label: 'carga' }).run('', 'c').ok, false);
     assert.equal(schema.num().run(1.5, 'n').ok, true);
     assert.equal(schema.bool().run('true', 'b').ok, false);
 
@@ -158,6 +165,26 @@ test('[UC-ERRO-003] body(): corpo que não é objeto recebe 400 sem campo; campo
     middleware(req, responder(), () => { next = true; });
     assert.equal(next, true);
     assert.deepEqual(req.body, { name: 'Ana', outro: 1 });
+});
+
+test('[UC-ERRO-003] query(): parâmetros da URL conferidos numa cópia; erro com o campo enviado', () => {
+    const checker = schema.query({ numbers: schema.str({ max: 20, pattern: /^\d+(?:,\d+)*$/, label: 'questões' }), page: schema.int({ coerce: true, label: 'página' }) });
+    const responder = () => {
+        const out = {};
+        return { out, status(code) { out.status = code; return this; }, json(payload) { out.body = payload; return this; } };
+    };
+    const query = Object.assign(Object.create(null), { numbers: ' 1,2 ', page: '3', outro: 'x' });
+    const req = { query };
+    const params = checker.check(req, responder());
+    assert.deepEqual({ ...params }, { numbers: '1,2', page: 3, outro: 'x' });
+    assert.equal(req.query.numbers, ' 1,2 ', 'req.query fica como veio (o Express 5 lê de novo a cada acesso)');
+    const bad = responder();
+    assert.equal(checker.check({ query: { numbers: '1;2' } }, bad), null);
+    assert.deepEqual(bad.out, { status: 400, body: { success: false, error: 'O campo "questões" tem caracteres não permitidos.', field: 'numbers' } });
+    const badPage = responder();
+    assert.equal(checker.check({ query: { page: 'dois' } }, badPage), null);
+    assert.equal(badPage.out.body.field, 'page');
+    assert.deepEqual({ ...checker.check({}, responder()) }, {}, 'sem query nenhuma');
 });
 
 // ---------------------------------------------------------------- rotas do aluno e públicas

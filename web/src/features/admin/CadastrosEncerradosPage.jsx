@@ -17,8 +17,10 @@ import { useToast } from '../../context/ToastProvider'
 import {
   ANONYMIZED_STATUS, CLOSE_STATUS_OPTIONS, LIFECYCLE_REASON_MIN, STATUS_REASON_MAX,
   STUDENT_ANONYMIZE_KEEPS, STUDENT_ANONYMIZE_REMOVES, STUDENT_DB_LEFTOVER_NOTE, STUDENT_DELETE_KEEPS, STUDENT_DELETE_REMOVES,
-  backupReminder, sameStatus,
+  backupReminder, extraCountsText, sameStatus,
 } from './studentDeletion'
+import { matchesSearch } from '../../lib/textSearch'
+import { displayEmail } from '../../lib/studentProfile'
 
 // Cadastros encerrados (H7c; FUN-03, decisão 4 do Alan), só do administrador. Lista quem
 // foi desligado (Inativo, Transferido, Evadido, Concluído) e os anonimizados, do mais
@@ -26,7 +28,8 @@ import {
 // (guarda notas, presença e certificados sem os dados pessoais) ou Apagar de vez. Nada
 // disso acontece sozinho depois de um prazo. Os filtros (situação e "encerrados há mais
 // de N anos") rodam no navegador; cadastro desligado antes da atualização sem data na
-// auditoria aparece como "data não registrada".
+// auditoria aparece como "data não registrada". O cadastro mesclado em outro (C22) diz em
+// quem e não tem Reativar (o servidor também recusa).
 const YEAR_MS = 365.25 * 24 * 60 * 60 * 1000
 const STATUS_TONE = { Inativo: 'neutral', 'Concluído': 'success', Transferido: 'warning', Evadido: 'warning', [ANONYMIZED_STATUS]: 'neutral' }
 // Tom pela situação sem acento nem maiúscula (situação antiga "Concluido" ou "inativo").
@@ -73,14 +76,13 @@ export default function CadastrosEncerradosPage() {
   const items = useMemo(() => (Array.isArray(closed.data?.items) ? closed.data.items : []), [closed.data])
   const years = minYears === '' ? null : Math.max(0, Number(minYears) || 0)
   const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase()
     return items.filter((row) => {
       if (status && !sameStatus(row.status, status)) return false
       if (years !== null) {
         const age = yearsSince(row.since, now)
         if (age === null || age < years) return false
       }
-      if (term && ![row.name, row.nomeSocial, row.email, row.matricula].some((value) => String(value || '').toLowerCase().includes(term))) return false
+      if (!matchesSearch([row.name, row.nomeSocial, row.email, row.matricula], query)) return false
       return true
     })
   }, [items, status, years, query, now])
@@ -146,24 +148,26 @@ export default function CadastrosEncerradosPage() {
             {filtered.map((row) => {
               const age = yearsSince(row.since, now)
               const counts = row.counts || {}
+              const extraCounts = extraCountsText(counts, closed.data?.countLabels)
               return (
                 <Card key={row.email} className="p-4 space-y-3" data-testid="cadastro-encerrado">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-semibold text-text break-words">{row.nomeSocial || row.name}</p>
-                      <p className="text-sm text-muted break-all">{row.email}{row.matricula ? ` · matrícula ${row.matricula}` : ''}</p>
+                      <p className="text-sm text-muted break-all">{displayEmail(row.email)}{row.matricula ? ` · matrícula ${row.matricula}` : ''}</p>
                     </div>
                     <Badge tone={toneOf(row.status)}>{row.status}</Badge>
                   </div>
                   <div className="text-sm text-text space-y-1">
                     <p>{row.since ? `Encerrado em ${fmtDate(row.since)} (${ageText(age)})` : 'Encerrado em data não registrada'}{row.by ? ` por ${row.by}` : ''}.</p>
                     {row.anonymized && row.anonymizedAt && <p>Anonimizado em {fmtDate(row.anonymizedAt)}.</p>}
+                    {row.mergedInto && <p data-testid="cadastro-mesclado">Mesclado{row.mergedIntoName ? <> em <b>{row.mergedIntoName}</b></> : ' em outro cadastro'}{row.mergedAt ? ` em ${fmtDate(row.mergedAt)}` : ''}: as notas, a presença e o resto estão no cadastro que ficou.</p>}
                     {row.reason && <p className="text-muted break-words">Motivo: {row.reason}</p>}
                     {Array.isArray(row.classes) && row.classes.length > 0 && <p className="text-muted break-words">Turmas: {row.classes.map((entry) => entry.name).join(', ')}</p>}
-                    <p className="text-muted">Guardados: {plural(counts.submissions || 0, 'nota', 'notas')}, {plural(counts.attendance || 0, 'presença', 'presenças')}, {plural(counts.certificates || 0, 'certificado', 'certificados')}.</p>
+                    <p className="text-muted">Guardados: {plural(counts.submissions || 0, 'nota', 'notas')}, {plural(counts.attendance || 0, 'presença', 'presenças')}, {plural(counts.certificates || 0, 'certificado', 'certificados')}{extraCounts ? `, ${extraCounts}` : ''}.</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {!row.anonymized && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => open('reactivate', row)}>Reativar</Button>}
+                    {!row.anonymized && !row.mergedInto && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => open('reactivate', row)}>Reativar</Button>}
                     {!row.anonymized && <Button size="sm" variant="secondary" icon={ShieldOff} onClick={() => open('anonymize', row)}>Anonimizar</Button>}
                     <Button size="sm" variant="destructive" icon={Trash2} onClick={() => open('purge', row)}>Apagar de vez</Button>
                   </div>
@@ -174,7 +178,7 @@ export default function CadastrosEncerradosPage() {
         )}
       </PageState>
 
-      <Modal open={!!action} onClose={close} title={spec ? `${spec.title}: ${action.row.nomeSocial || action.row.name}?` : ''} description={action?.row.email}
+      <Modal open={!!action} onClose={close} title={spec ? `${spec.title}: ${action.row.nomeSocial || action.row.name}?` : ''} description={action ? displayEmail(action.row.email) : undefined}
         footer={<>
           <Button variant="ghost" onClick={close} disabled={busy}>Cancelar</Button>
           <Button variant={action?.mode === 'reactivate' ? 'primary' : 'destructive'} onClick={confirm} loading={busy} disabled={!canConfirm}>{spec?.confirm}</Button>

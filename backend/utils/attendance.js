@@ -16,9 +16,47 @@ function configDefault() {
     return { toleranciaMin: 10, limiarRiscoPct: 75, grade: {} };
 }
 
-// Normaliza a lista de disciplinas de um curso (id único, nome, cor opcional).
-function sanitizeDisciplinas(input) {
+// Normaliza a lista de disciplinas de um curso: id único, nome e cor opcional e, desde a
+// fase 3 (B5 / P2-S7, FUN-05; D16 do P2), carga horária (horas, inteiro de 0 a 2000),
+// professor responsável (texto informativo, até 80) e os módulos do curso que são desta
+// disciplina (ids, para a nota do módulo contar na disciplina). previous (opcional): a
+// lista gravada. Campo AUSENTE no item enviado fica como estava na disciplina de mesmo id
+// (a tela de antes manda só id, nome e cor e não apaga a carga horária); null, texto
+// vazio ou lista vazia apagam. Disciplina sem os campos novos sai como sempre saiu
+// ({ id, nome, cor }). Devolve a lista ou null (entrada que não é lista). Quem confere se
+// os módulos existem e se um módulo está em duas disciplinas é disciplinasModuleProblem.
+const DISCIPLINA_CARGA_MAX = 2000;
+const DISCIPLINA_PROFESSOR_MAX = 80;
+const DISCIPLINA_MODULOS_MAX = 60;
+const DISCIPLINA_MODULO_MAX = 200;
+
+const hasOwn = (object, key) => !!object && typeof object === 'object' && Object.prototype.hasOwnProperty.call(object, key);
+
+function readCargaHoraria(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = typeof value === 'string' && /^\s*\d{1,6}\s*$/.test(value) ? Number(value) : value;
+    return Number.isInteger(number) && number >= 0 && number <= DISCIPLINA_CARGA_MAX ? number : null;
+}
+
+function readModulos(value) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    value.forEach(item => {
+        const id = typeof item === 'string' || typeof item === 'number' ? String(item).trim().slice(0, DISCIPLINA_MODULO_MAX) : '';
+        if (id && !out.includes(id) && out.length < DISCIPLINA_MODULOS_MAX) out.push(id);
+    });
+    return out;
+}
+
+function readProfessor(value) {
+    return typeof value === 'string' ? value.trim().slice(0, DISCIPLINA_PROFESSOR_MAX) : '';
+}
+
+function sanitizeDisciplinas(input, previous) {
     if (!Array.isArray(input)) return null;
+    const before = new Map((Array.isArray(previous) ? previous : [])
+        .filter(d => d && typeof d === 'object' && d.id)
+        .map(d => [String(d.id).trim().toUpperCase(), d]));
     const seen = new Set();
     const out = [];
     for (const d of input) {
@@ -27,9 +65,53 @@ function sanitizeDisciplinas(input) {
         if (!id || !nome || seen.has(id)) continue;
         seen.add(id);
         const cor = /^#[0-9a-fA-F]{6}$/.test((d && d.cor) || '') ? d.cor : '';
-        out.push({ id, nome, cor });
+        const item = { id, nome, cor };
+        const old = before.get(id);
+        const pick = field => (hasOwn(d, field) ? d[field] : (old ? old[field] : undefined));
+        const cargaHoraria = readCargaHoraria(pick('cargaHoraria'));
+        if (cargaHoraria !== null) item.cargaHoraria = cargaHoraria;
+        const professor = readProfessor(pick('professor'));
+        if (professor) item.professor = professor;
+        const modulos = readModulos(pick('modulos'));
+        if (modulos.length) item.modulos = modulos;
+        out.push(item);
     }
     return out;
+}
+
+// Os módulos das disciplinas: o módulo NOVO numa disciplina (que ela não tinha gravado)
+// precisa existir no curso (moduleIds, os ids da estrutura do curso e das turmas dele) e
+// cada módulo fica em uma disciplina só. input é a lista do pedido; disciplinas, a lista
+// já normalizada; previous, a lista gravada antes. O módulo que a disciplina já tinha e
+// que saiu da estrutura (ou mudou de id) não é recusado nem tirado: a tela que manda a
+// lista inteira de volta (o assistente de horários, com os módulos que course-summaries
+// devolveu) continua salvando sem que ninguém tenha mexido naquele módulo. Devolve null
+// ou { error, field }.
+function disciplinasModuleProblem(input, disciplinas, moduleIds, previous) {
+    const known = moduleIds instanceof Set ? moduleIds : new Set(moduleIds || []);
+    const savedModules = new Map((Array.isArray(previous) ? previous : [])
+        .filter(d => d && typeof d === 'object' && d.id)
+        .map(d => [String(d.id).trim().toUpperCase(), new Set(readModulos(d.modulos))]));
+    const sentIndex = new Map();
+    (Array.isArray(input) ? input : []).forEach((d, index) => {
+        const id = String((d && d.id) || '').trim().toUpperCase().slice(0, 16);
+        if (id && !sentIndex.has(id)) sentIndex.set(id, { index, sent: hasOwn(d, 'modulos') });
+    });
+    const owner = new Map();
+    for (const disciplina of (disciplinas || [])) {
+        const where = sentIndex.get(disciplina.id) || { index: 0, sent: false };
+        const saved = savedModules.get(disciplina.id) || new Set();
+        for (const modulo of (disciplina.modulos || [])) {
+            if (where.sent && !known.has(modulo) && !saved.has(modulo)) {
+                return { error: `O módulo "${modulo}" não existe neste curso (disciplina ${disciplina.nome}).`, field: `disciplinas[${where.index}].modulos` };
+            }
+            if (owner.has(modulo)) {
+                return { error: `O módulo "${modulo}" já está na disciplina ${owner.get(modulo)}. Cada módulo fica em uma disciplina só.`, field: `disciplinas[${where.index}].modulos` };
+            }
+            owner.set(modulo, disciplina.nome);
+        }
+    }
+    return null;
 }
 
 // Normaliza os modelos de grade reutilizáveis de um curso. Cada modelo guarda o
@@ -123,7 +205,9 @@ function weekdayOf(dateStr) {
     return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay();
 }
 
-// Grade (array de aulas) de uma turma numa data. [] se dia não letivo.
+// Grade da semana (array de aulas) de uma turma numa data: só o dia da semana. O
+// calendário (dia não letivo, período letivo) fica em academicCalendar.lessonsForDate,
+// que é quem as rotas chamam (teste de guarda em academic-calendar.test.js).
 function gradeForDate(cls, dateStr) {
     const cfg = effectiveAttendanceConfig(cls);
     const wd = weekdayOf(dateStr);
@@ -238,12 +322,44 @@ function recordHasPresence(rec) {
     return recordAulas(rec).some(a => a.status === 'presente');
 }
 
+// Presença automática do login num dia não letivo (D13 do P2, FUN-15): o registro fica
+// (nunca apagar dados sozinho), com a marca naoLetivoId posta por
+// academicCalendar.syncNonSchoolDayMarks, e não conta na frequência. Só o do login: a
+// chamada e a marcação individual feitas num feriado foram lançadas de propósito.
+function isIgnoredNonSchoolRecord(rec) {
+    return !!rec && rec.origin === 'login' && !!String(rec.naoLetivoId || '').trim();
+}
+
+// Registro arquivado na mesclagem de cadastros (fase 3, C22 / P4-S4; regra de colisão
+// de studentDataHandlers): o do cadastro que saiu, num dia (curso, turma e data) em que o
+// cadastro que ficou já tinha registro de peso igual ou maior (ORIGIN_RANK). Ele fica na
+// coleção (nunca apagar), com archived, archivedAt e mergedFrom, e fica fora da conta:
+// dedupeByDate, computeAttendanceStats e effectiveDayRecord o ignoram, a Chamada não o
+// mostra nem o substitui, e a exportação o traz marcado como fora da frequência. Assim o
+// registro que vale no dia não depende da ordem da lista, que muda ao reiniciar o
+// servidor ou restaurar um backup (a gravação mantém a linha antiga no lugar).
+function isArchivedAttendanceRecord(rec) {
+    return !!rec && typeof rec === 'object' && rec.archived === true;
+}
+
+// O registro conta na frequência? Não contam o do login em dia não letivo
+// (isIgnoredNonSchoolRecord) e o arquivado na mesclagem (isArchivedAttendanceRecord).
+function countsInAttendance(rec) {
+    return !!rec && !isIgnoredNonSchoolRecord(rec) && !isArchivedAttendanceRecord(rec);
+}
+
 // Mantém 1 registro por curso/turma/data, preferindo a chamada do professor
 // sobre marca manual e login automático. Evita dupla contagem na frequência.
+// O registro do login em dia não letivo e o arquivado na mesclagem ficam de fora
+// (countsInAttendance).
 const ORIGIN_RANK = { chamada: 3, manual: 2, login: 1 };
+function originRank(rec) {
+    return (rec && ORIGIN_RANK[rec.origin]) || 0;
+}
 function dedupeByDate(records) {
     const best = new Map();
     (records || []).forEach(r => {
+        if (!countsInAttendance(r)) return;
         const key = `${r.courseId || ''}::${r.studentClass || ''}::${r.date || r.id}`;
         const cur = best.get(key);
         if (!cur || (ORIGIN_RANK[r.origin] || 0) >= (ORIGIN_RANK[cur.origin] || 0)) best.set(key, r);
@@ -255,11 +371,13 @@ const _freqPct = (p, f) => (p + f) ? Math.round((p / (p + f)) * 100) : null;
 
 // Estatística de frequência por aula: geral + por disciplina.
 // Denominador = aulas lançadas que contam (presente + falta não abonada).
-// Aulas abonadas ficam de fora do numerador e do denominador.
+// Aulas abonadas ficam de fora do numerador e do denominador, e o registro do login em
+// dia não letivo e o arquivado na mesclagem também (countsInAttendance).
 function computeAttendanceStats(records) {
     let presentes = 0, faltasContam = 0;
     const disc = {};
     (records || []).forEach(rec => {
+        if (!countsInAttendance(rec)) return;
         const just = rec.justificativa || null;
         recordAulas(rec).forEach(a => {
             const did = a.disciplinaId || '';
@@ -414,11 +532,12 @@ function describe(rec) {
 }
 
 // O registro que vale naquele dia (o mesmo que dedupeByDate escolhe): a chamada sobre a
-// marcação manual, a manual sobre a do login; empate, o último da lista.
+// marcação manual, a manual sobre a do login; empate, o último da lista. O arquivado na
+// mesclagem nunca vale (isArchivedAttendanceRecord).
 function effectiveDayRecord(records) {
     let best = null;
     (records || []).forEach(r => {
-        if (!r || typeof r !== 'object') return;
+        if (!r || typeof r !== 'object' || isArchivedAttendanceRecord(r)) return;
         if (!best || (ORIGIN_RANK[r.origin] || 0) >= (ORIGIN_RANK[best.origin] || 0)) best = r;
     });
     return best;
@@ -572,12 +691,12 @@ function closedStudentListedOn({ hasRecord = false, date, statusChangedAt, timez
 
 module.exports = {
     WEEKDAYS, HHMM_RE, AULA_STATUS, JUST_TIPOS,
-    configDefault, sanitizeDisciplinas, sanitizeGradeTemplates, sanitizeAttendanceConfig,
+    configDefault, sanitizeDisciplinas, disciplinasModuleProblem, DISCIPLINA_CARGA_MAX, sanitizeGradeTemplates, sanitizeAttendanceConfig,
     effectiveAttendanceConfig, weekdayOf, gradeForDate,
     hhmmToMin, deriveAulasFromArrival, aulaCountsAsFalta, recordAulas,
     classDayWindow, withinClassDayWindow,
     sanitizeAulas, sanitizeJustificativa, recordHasPresence, computeAttendanceStats,
-    dedupeByDate,
+    dedupeByDate, isIgnoredNonSchoolRecord, isArchivedAttendanceRecord, countsInAttendance, ORIGIN_RANK, originRank,
     ATTENDANCE_EDIT_SESSION_MS, attendanceSnapshot, statusKey, describe, effectiveDayRecord,
     shouldAuditAttendanceChange, attendanceBaseVersion, attendanceBaseVersionFields,
     attendanceCarryOver, formatDateBR, recordAttendanceAudit,

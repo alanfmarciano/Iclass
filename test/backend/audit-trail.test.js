@@ -453,6 +453,15 @@ const MAY_ALTER = {
     'backend/database.js': '*',
     'backend/utils/gradebook.js': ['anonymizeStudentAuditTrail'],
     'backend/routes/admin.js': ['renameStudentEmailEverywhere'],
+    // Anonimizar e apagar de vez o aluno (C10): tira o texto livre das entradas das
+    // entregas de tarefa dele, como anonymizeStudentAuditTrail faz com nome e e-mail.
+    'backend/utils/assignmentLifecycle.js': ['scrubSubmissionAuditText'],
+    // Anonimizar e apagar de vez o aluno (C13): o motivo de encerrar/reabrir as conversas
+    // dele (conversation_*) perde o nome ou sai, como as entregas do C10.
+    'backend/utils/conversations.js': ['scrubConversationAudit'],
+    // Apagar de vez o aluno (B16): a justificativa e o motivo do cancelamento dos
+    // certificados dele (certificate_issued/certificate_revoked) viram texto fixo.
+    'backend/utils/certificates.js': ['purgeCertificateAuditTexts'],
 };
 // Onde entra entrada sem o recordAudit: o próprio audit.js, a carga do banco e a
 // restauração (backup.js, que junta a trilha do backup com a atual por mergeAuditTrails).
@@ -675,7 +684,6 @@ const asAdmin = req => req.set('x-admin-session', adminToken).set('User-Agent', 
 test.before(async () => { await db.init(); app = createApp(); });
 test.beforeEach(() => { seed(); });
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -743,7 +751,12 @@ test('[UC-AUDITORIA-001] turma com prova preparada com token: a auditoria guarda
     const tokenHash = hashExamToken('PROVA');
     const cls = db.memory.classes[0];
     assert.equal(cls.onlineExamConfigs.Avaliacao_A.accessTokenHash, tokenHash, 'o campo real que a turma guarda');
-    assert.equal(cls.examHistory.Avaliacao_A[0].accessToken, 'PROVA');
+    // Desde o P3-S8 (D19) o histórico guarda só tokenEnabled, nunca o token em texto. A
+    // entrada é posta como a versão anterior gravava (antes da migração) para o teste
+    // continuar conferindo que o token do histórico não vai para a auditoria.
+    assert.equal(Object.prototype.hasOwnProperty.call(cls.examHistory.Avaliacao_A[0], 'accessToken'), false);
+    assert.equal(cls.examHistory.Avaliacao_A[0].tokenEnabled, true);
+    cls.examHistory.Avaliacao_A[0].accessToken = 'PROVA';
 
     const updated = await asAdmin(request(app).post('/api/admin/class/update')).send({ name: '1AUD', courseId, period: 'Manhã' });
     assert.equal(updated.status, 200, updated.body.error);

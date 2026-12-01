@@ -71,7 +71,6 @@ test.before(async () => {
 });
 
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -95,11 +94,13 @@ async function createHistory(studentClass, key = examKey) {
             examKey: key,
             type: 'online',
             questionNumbers: [1, 2],
+            // Enunciado e alternativas como estão na avaliação (a variante editada tem outro
+            // enunciado): desde o P3-S11 o servidor confere cada questão com ela (D23).
             printSnapshot: [{
                 version: 'A',
                 questions: [1, 2].map(number => ({
                     originalNumber: number,
-                    text: `Questão ${number}`,
+                    text: db.memory.evaluations[key]?.questions?.[number - 1]?.text || `Questão ${number}`,
                     alternatives: ['A', 'B', 'C'].map(letter => ({ letter, text: `Alternativa ${letter}` })),
                 })),
             }],
@@ -249,6 +250,9 @@ test('[UC-APLICACAO-001] controle antigo por turma encerra salvando as respostas
     const saved = db.memory.submissions.find(item => item.attemptId === started.attemptId);
     assert.ok(saved, 'a tentativa em andamento virou entrega');
     assert.equal(saved.submissionSource, 'instructor_finish');
+    // Encerrada pelo professor: não ganha a marca do fechamento da agenda (P3-S12).
+    assert.equal(saved.autoSubmittedByInstructor, true);
+    assert.equal(saved.finishedBySchedule, undefined);
     assert.equal(openStatesOf(bruno, application.id).length, 0);
 });
 
@@ -292,6 +296,8 @@ test('[UC-APLICACAO-001] liberar em lote não cria aplicação nem reabre prova;
 
     // O professor libera o gabarito pela chave própria: a aluna vê a correção publicada.
     await admin('post', '/api/admin/release-item').send({ studentClass: classA, courseId, itemKey: answerKey, released: true }).expect(200);
+    // Liberação individual do Bruno também (não muda o que ele vê: a turma já está liberada).
+    await admin('post', '/api/admin/release-item').send({ studentClass: classA, courseId, itemKey: answerKey, released: true, studentEmail: bruno.email }).expect(200);
     let anaView = (await mySubmissions(ana)).body.submissions.find(item => item.id === anaSubmission.id);
     assert.equal(anaView.answerKeyReleased, true);
     assert.equal(anaView.gradedAnswers[0].correctAnswer !== undefined, true);
@@ -312,9 +318,27 @@ test('[UC-APLICACAO-001] liberar em lote não cria aplicação nem reabre prova;
 
     // Nova aplicação da mesma prova: o gabarito volta a ficar bloqueado e não sai para ninguém.
     const historyId = await createHistory(classA);
+    const hiddenBefore = db.memory.auditLogs.filter(entry => entry.action === 'content_hidden').length;
     const second = await prepare(classA, historyId).expect(201);
     assert.equal(second.body.answerKeyLocked, true);
     assert.equal(classOf(classA).releasedItems[answerKey], false);
+    assert.equal(classOf(classA).studentReleasedItems[bruno.email][answerKey], false);
+    // A trava fica na auditoria como o interruptor de Materiais (D8 do P4): content_hidden
+    // com o motivo, para a turma e para o Bruno (a liberação dele também caiu), na mesma
+    // gravação; o relatório de liberações mostra "Escondido" como último evento.
+    const locks = db.memory.auditLogs.filter(entry => entry.action === 'content_hidden').slice(hiddenBefore);
+    assert.deepEqual(locks.map(entry => [entry.studentClass, entry.studentEmail || '', entry.field, entry.details.motivo, entry.details.para, entry.category]), [
+        [classA, '', answerKey, 'nova_aplicacao', 'turma', 'content'],
+        [classA, bruno.email, answerKey, 'nova_aplicacao', 'aluno', 'content'],
+    ]);
+    assert.equal(locks[0].actor, adminEmail);
+    const report = await admin('get', `/api/admin/reports/liberacoes?courseId=${courseId}&studentClass=${encodeURIComponent(classA)}`).expect(200);
+    const gabaritoRows = report.body.relatorio.linhas.filter(row => row.tipo === 'Gabarito' && row.quando);
+    assert.deepEqual(gabaritoRows.slice(0, 2).map(row => [row.acao, row.para]).sort(), [
+        ['Escondido (nova aplicação da prova)', 'Aluno 2'],
+        ['Escondido (nova aplicação da prova)', 'Turma'],
+    ]);
+    assert.ok(gabaritoRows.some(row => row.acao === 'Liberado' && row.para === 'Turma'), 'a liberação de antes continua no histórico');
     const lockedRelease = await admin('post', '/api/admin/release-item').send({ studentClass: classA, courseId, itemKey: answerKey, released: true }).expect(409);
     assert.match(lockedRelease.body.error, /gabarito/i);
     await admin('post', '/api/admin/release-item').send({ studentClass: classA, courseId, itemKey: answerKey, released: true, studentEmail: ana.email }).expect(409);
@@ -877,10 +901,18 @@ test('[UC-APLICACAO-001] o gabarito segue a família da prova: a variante "só d
 
     // Nova aplicação (da variante): a trava pega a família inteira.
     const historyId = await createHistory(classA, variantKey);
+    const hiddenBefore = db.memory.auditLogs.filter(entry => entry.action === 'content_hidden').length;
     const second = await prepare(classA, historyId, variantKey).expect(201);
     assert.equal(second.body.answerKeyLocked, true);
     assert.equal(classOf(classA).releasedItems[variantAnswerKey], false);
     assert.equal(classOf(classA).releasedItems[answerKey], false);
+    // Auditoria da trava (D8 do P4): uma entrada para a turma, pela chave que Materiais
+    // mostra (a da variante), com a família que mudou junto.
+    const locks = db.memory.auditLogs.filter(entry => entry.action === 'content_hidden').slice(hiddenBefore);
+    assert.equal(locks.length, 1, JSON.stringify(locks));
+    assert.equal(locks[0].field, variantAnswerKey);
+    assert.equal(locks[0].details.motivo, 'nova_aplicacao');
+    assert.deepEqual([...locks[0].details.chaves].sort(), [answerKey, variantAnswerKey].sort());
     assert.equal((await anaView()).answerKeyReleased, false);
     assert.equal((await anaStatus())[answerKey], false);
 

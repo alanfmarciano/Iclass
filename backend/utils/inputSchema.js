@@ -16,6 +16,7 @@
 //   anotação usam `trim: false`. O tamanho é o .length do texto (como o maxLength do
 //   navegador), contado depois de aparar.
 // - Número que a tela manda como texto usa `coerce: true` (o número volta para req.body).
+//   Com `emptyAsNull: true` (e `nullable: true`), o texto vazio ou só com espaços vale null.
 //
 // Uso:
 //   const { body, str, int } = require('../utils/inputSchema.js');
@@ -105,6 +106,9 @@ function numberCheck(integer) {
         let number = value;
         if (opts.coerce && typeof value === 'string') {
             const text = value.trim();
+            // emptyAsNull (com nullable): o campo numérico vazio da tela ('' ou só espaços)
+            // vale null, igual a apagar o valor; sem a opção, o texto vazio é tipo errado.
+            if (!text && opts.emptyAsNull && opts.nullable) return pass(null);
             const shape = integer ? /^-?\d{1,15}$/ : /^-?(?:\d{1,15}(?:\.\d+)?|\.\d+)$/;
             if (!shape.test(text)) return fail(field, MESSAGES.invalid(label));
             number = Number(text);
@@ -120,12 +124,12 @@ function numberCheck(integer) {
     };
 }
 
-// Inteiro: { min, max, coerce, nullable, required, label }.
+// Inteiro: { min, max, coerce, nullable, emptyAsNull, required, label }.
 function int(options = {}) {
     return validator('int', options, numberCheck(true));
 }
 
-// Número (com casas decimais): { min, max, coerce, nullable, required, label }.
+// Número (com casas decimais): { min, max, coerce, nullable, emptyAsNull, required, label }.
 function num(options = {}) {
     return validator('num', options, numberCheck(false));
 }
@@ -266,6 +270,24 @@ function body(fields) {
     return middleware;
 }
 
+// Parâmetros da URL de uma rota GET: query({ campo: str(...) }). Mesmas regras do corpo;
+// como o Express 5 lê req.query de novo a cada acesso, o valor normalizado não volta para
+// req.query: .check(req, res) devolve uma cópia conferida, ou null depois de responder o
+// 400 { success:false, error, field } (para usar dentro do callback de validateAdmin).
+function query(fields) {
+    const check = (req, res) => {
+        const source = req.query && typeof req.query === 'object' ? req.query : {};
+        const copy = { ...source };
+        const problem = checkFields(copy, fields, '');
+        if (problem) {
+            res.status(400).json({ success: false, error: problem.error, field: problem.field });
+            return null;
+        }
+        return copy;
+    };
+    return { check, fields };
+}
+
 // Chave de unidade, tópico ou caderno (apostilaKey, 'geral'): letras (com acento),
 // números, espaço, _ . : e -, até 200 caracteres.
 const KEY_PATTERN = /^[\p{L}\p{N} _.:-]{1,200}$/u;
@@ -284,6 +306,7 @@ module.exports = {
     list,
     num,
     oneOf,
+    query,
     shape,
     str,
 };

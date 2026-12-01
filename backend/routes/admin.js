@@ -33,10 +33,61 @@ const {
     sendRouteError,
     validateAdminPermission
 } = require('../middlewares.js');
-const { parseEvaluationMarkdown } = require('../utils/parser.js');
-const { gradeAttempt, correctAnswerFor } = require('../utils/examGrading.js');
+const { importWarningsFor, parseEvaluationMarkdown, parseEvaluationMarkdownWithWarnings } = require('../utils/parser.js');
+const { gradeAttempt, correctAnswerFor, newCorrection } = require('../utils/examGrading.js');
+const { isPerStudentDraw } = require('../utils/examDraw.js');
 const { alternativeLabelsMode, seenAlternativeLetter, seenLetterFor } = require('../utils/examAnswerIds.js');
-const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
+const { DEFAULT_POINTS, answerKeyText, describeAnswer, isAnswered, questionType } = require('../utils/examScoring.js');
+
+// Resposta de uma questão para a revisão do professor (contrato C3 do P3): tipo, texto da
+// resposta pelas letras que o aluno viu, resposta digitada e pontos. labelsRecord diz que
+// letras o aluno viu (a entrega ou a tentativa).
+function reviewAnswerFields(labelsRecord, question, graded, rawAlternatives) {
+    const type = graded?.type || questionType(question);
+    const seen = letter => seenLetterFor(labelsRecord, { alternatives: rawAlternatives }, letter);
+    const seenGraded = graded ? {
+        ...graded,
+        type,
+        studentChoice: graded.studentChoice ? seen(String(graded.studentChoice).toUpperCase()) : null,
+        studentChoices: Array.isArray(graded.studentChoices) ? graded.studentChoices.map(letter => seen(String(letter).toUpperCase())).sort() : [],
+    } : null;
+    const correctLetters = Array.isArray(graded?.correctAnswers) ? graded.correctAnswers : [];
+    return {
+        type,
+        answerText: seenGraded ? describeAnswer(question, seenGraded) : '',
+        // Gabarito das questões sem letra (A18): o professor vê o que valia na revisão e no
+        // Monitor (estas rotas já exigem quem lê nota).
+        answerKeyText: answerKeyText(question, type),
+        studentChoices: seenGraded ? seenGraded.studentChoices : [],
+        studentResponse: graded && graded.studentResponse != null ? String(graded.studentResponse) : null,
+        correctAnswersSeen: correctLetters.map(letter => seen(String(letter).toUpperCase())).sort(),
+        ...reviewPoints(graded),
+        pending: graded?.pending === true,
+    };
+}
+
+// Alternativa certa na revisão: a letra única (studentChoice/correctAnswer) ou, em várias
+// corretas, uma das letras de correctAnswers (antes nenhuma aparecia como certa, A18).
+function alternativeIsCorrect(canonicalLetter, correctAnswer, graded, alternative) {
+    if (canonicalLetter === correctAnswer || alternative?.isCorrect === true) return true;
+    return Array.isArray(graded?.correctAnswers) && graded.correctAnswers.map(letter => String(letter).toUpperCase()).includes(canonicalLetter);
+}
+
+// Pontos da questão na revisão. Entrega de antes do A2 não guardou pontos: vale como uma
+// correta de 1 ponto (D1), pelo isCorrect e pela anulação gravados nela, como a nota dela
+// foi calculada (mesmo que a questão valha outros pontos hoje).
+function reviewPoints(graded) {
+    if (!graded) return { pointsEarned: null, pointsPossible: null };
+    const finite = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+    if (finite(graded.pointsEarned) && finite(graded.pointsPossible)) {
+        return { pointsEarned: Number(graded.pointsEarned), pointsPossible: Number(graded.pointsPossible) };
+    }
+    if (graded.annulled && graded.annulmentMode === 'remover_do_total') return { pointsEarned: 0, pointsPossible: 0 };
+    return { pointsEarned: graded.isCorrect === true ? DEFAULT_POINTS : 0, pointsPossible: DEFAULT_POINTS };
+}
+const { canAccessAdminPermission, canReadStudentGrades, hasAdminCapability } = require('../utils/adminPermissions.js');
+const { canReadExamVersions, classWithoutAnswerKeys, onlineExamConfigWithoutAnswerKeys } = require('../utils/examAnswerKeyView.js');
+const { isFullAdmin, isReadOnlyAccount, accountScopeKind, outOfScopeMessage } = require('../utils/adminRoles.js');
 const { stripFileAccessTokens } = require('../utils/contentMedia.js');
 const {
     DEFAULT_STATUS,
@@ -52,38 +103,58 @@ const {
     normalizeClassEntriesForStorage,
     isClosedStudentStatus,
     isAnonymizedStudent,
+    isMergedStudent,
     applyStudentStatus,
     cleanStatusReason,
     STATUS_REASON_MAX,
     lastStatusChangeIndex,
     studentStatusSince,
+    NO_EMAIL_MATRICULA_REQUIRED,
+    NO_EMAIL_MATRICULA_REPEATED,
 } = require('../utils/students.js');
 
 // Recusas do cadastro anonimizado (H7c).
 const ANONYMIZED_EDIT_REFUSAL = 'Este cadastro foi anonimizado e não pode ser alterado.';
+// Cadastro mesclado em outro (C22 / P4-S4): o duplicado que saiu da mesclagem não volta a
+// ser editado, ter senha, ser matriculado nem reativado; tudo dele foi para o que ficou.
+const MERGED_EDIT_REFUSAL = 'Este cadastro foi mesclado em outro e não pode ser alterado. Abra o cadastro que ficou.';
+const MERGED_SKIP_REASON = 'Cadastro mesclado em outro.';
 const ANONYMIZED_STATUS_REFUSAL = 'A situação Anonimizado só é aplicada em Cadastros encerrados.';
 const { recordAudit, auditTimestamp, normalizeAuditEntry, auditEntryWithoutSecrets } = require('../utils/audit.js');
+// Grupos da turma (P5-S5): aviso e evento com destino 'grupo' e a chamada por grupo
+// (contrato "classGroups": grupos só por utils/classGroups.js).
+const groupRules = require('../utils/classGroups.js');
 const { generateTemporaryPassword, passwordPolicyRefusal, validateNewPassword } = require('../utils/passwordPolicy.js');
 const { passwordChangeRuleActive, requirePasswordChange, studentHasExamInProgress, studentHasOpenAttempt } = require('../utils/passwordChange.js');
+const { sessionEventsSummary, sharedIpSummary } = require('../utils/examSessionIntegrity.js');
 const { extractBranding, extractInstitutional, validateBrandingPatch } = require('../utils/branding.js');
-const { VALID_POLICIES, calculateAttemptResult, enrichSubmissionsWithAttemptResult, normalizeScore } = require('../utils/submissionAttempts.js');
+const setupChecklist = require('../utils/setupChecklist.js');
+const { VALID_POLICIES, calculateAttemptResult, effectiveScore, enrichSubmissionsWithAttemptResult, integrityDecision, isAwaitingCorrection, normalizeScore } = require('../utils/submissionAttempts.js');
 const {
     MANUAL_TYPES,
-    buildClassGradebook,
     buildCsv,
-    buildStudentReportModules,
+    MANUAL_TYPE_LABELS,
     consolidatedStudentAverage,
+    isManualItemId,
+    newManualItemId,
+    manualAssessmentTitleForSubmission,
+    manualItemOfClass,
     createResolvedGroupKey,
     describeSubmissionGrade,
     examTitle,
     formatDateTimeBR,
     formatGradeBR,
     gradeCountsMismatch,
+    gradeCriterionFor,
+    attendanceAllowanceFor,
+    structureModuleIds,
     gradeFromScore,
     gradebookCsv,
+    gradebookXlsx,
     isEmptyInput,
     parseCountInput,
     parseGradeInput,
+    performanceBucket,
     recordGradeAudit,
     gradeChangeReason,
     safeFilePart,
@@ -92,14 +163,19 @@ const {
     scoreFromCounts,
     scoreFromGrade,
     structureExamIndex,
+    mergedStudentsOf,
 } = require('../utils/gradebook.js');
+const { XLSX_CONTENT_TYPE } = require('../utils/tabularFile.js');
+const { buildScopedClassGradebook, buildStudentReport } = require('../utils/studentReport.js');
 const { isStudentSessionOnline, sessionLastSeen } = require('../utils/studentSessions.js');
 const { revokeStudentSession, studentSessionByEmail } = require('../utils/authSessions.js');
 const loginGuard = require('../utils/loginGuard.js');
 const { redactSensitiveStudentData } = require('../utils/studentPrivacy.js');
 const {
     ACTIVE_APPLICATION_STATUSES,
+    applicationParticipant,
     applicationToOnlineConfig,
+    effectiveMaxAttempts,
     examStateKey,
     findExamApplication,
     findOpenAttemptState,
@@ -107,9 +183,11 @@ const {
     transitionExamApplication,
 } = require('../utils/examApplications.js');
 const { collectMonitorActivity, monitorKeystrokeEmail } = require('../utils/monitorActivity.js');
-const { attemptOverdueMs, countAnswers, deliveredWithoutAttemptsLeft, reopenDeadlineDeliveries, settleExpiredAttempts } = require('../utils/examDeadline.js');
+const { attemptOverdueMs, deliveredWithoutAttemptsLeft, dropReopenSnapshots, reopenDeadlineDeliveries, settleExpiredAttempts } = require('../utils/examDeadline.js');
 const { normalizeMaxAttempts } = require('../utils/examAttempts.js');
-const { planControlAction, resolveInProgressAttempts } = require('../utils/examFinish.js');
+const { controlActionCloses, planControlAction, resolveInProgressAttempts } = require('../utils/examFinish.js');
+const { withoutSealedToken } = require('../utils/examToken.js');
+const { activeStudent } = require('../utils/examParticipants.js');
 
 function rejectInvalidBranding(res, body) {
     const validationError = validateBrandingPatch(body);
@@ -140,6 +218,27 @@ const fileStore = require('../utils/storage.js');
 const settingsUtil = require('../utils/settings.js');
 const { computeStudentDashboard, studentOverview, buildOverviewIndex } = require('../utils/studentAnalytics.js');
 const { computeNow, computeQueue, computeTrends } = require('../utils/dashboardAggregates.js');
+const { assertClassOpen, classOfSubmission, classesOfSubmissions, dayStatus, weeklyLessons, termForClass, termSummary, normalizeTerm, submissionTerm, isClassClosed, classClosureView, CLASS_CLOSED_EXAM_MESSAGE } = require('../utils/academicCalendar.js');
+const enrollmentHistory = require('../utils/enrollmentHistory.js');
+// Datas da matrícula (B10 / P2-S9): o que muda as turmas do aluno passa por aqui, para a
+// matrícula nova ganhar 'desde' e a que saiu ir para o histórico (utils/enrollmentHistory.js).
+const CLOSED_CLASS_ENROLL_REFUSAL = require('../utils/academicCalendar.js').CLASS_CLOSED_ENROLL_MESSAGE;
+const CLOSED_CLASS_SETTINGS_REFUSAL = 'Esta turma foi encerrada: a grade da semana, a tolerância, o limiar de risco e o período letivo ficam como estavam. Para mudar, reabra a turma em Turmas.';
+const CLOSED_CLASS_DELETE_REFUSAL = 'Esta turma foi encerrada e não pode ser excluída. Para excluir, reabra a turma em Turmas (com o motivo).';
+function enrollmentChange(student, nextEntries) {
+    return enrollmentHistory.applyClassMembershipChange(db.memory, student, nextEntries, { today: settingsUtil.today(), isClosed: isClassClosed });
+}
+function withEnrollmentChange(record, change) {
+    const out = { ...record, classes: change.classes };
+    if (change.historicoMatriculas !== undefined) out.historicoMatriculas = change.historicoMatriculas;
+    return out;
+}
+function enrollmentStatusChange(before, after) {
+    return enrollmentHistory.applyEnrollmentStatusChange(db.memory, before, after, { today: settingsUtil.today() });
+}
+const { schoolDateOf } = require('../utils/schoolTime.js');
+const { renameStudentData } = require('../utils/studentDataHandlers.js');
+const studentIdentity = require('../utils/studentIdentity.js');
 const attendanceUtil = require('../utils/attendance.js');
 const runtimePaths = require('../runtimePaths.js');
 const { isBlockedUploadName, validateUploadedFile } = require('../utils/uploadSecurity.js');
@@ -153,7 +252,27 @@ const { createAdminAuditRouter } = require('./adminAudit.js');
 const { createAdminPrivacyRouter } = require('./adminPrivacy.js');
 const { createAdminStudentRecordsRouter } = require('./adminStudentRecords.js');
 const { createAdminCoursesRouter, courseIdError, parseCourseName, schoolExists } = require('./adminCourses.js');
-const { body, either, list, shape, str } = require('../utils/inputSchema.js');
+const { createAdminAcademicRouter, resolveClassTermInput, CLASS_TERM_SCHEMA } = require('./adminAcademic.js');
+const { createAdminCorrectionsRouter } = require('./adminCorrections.js');
+const { nonSchoolDayCalendarItems } = require('../utils/calendarFeed.js');
+const { createAdminQuestionBankRouter } = require('./adminQuestionBank.js');
+const { createAdminGroupsRouter } = require('./adminGroups.js');
+const { createAdminPreviewRouter } = require('./adminPreview.js');
+const { createAdminMessagesRouter } = require('./adminMessages.js');
+const { createAdminGuardiansRouter } = require('./adminGuardians.js');
+const { createAdminAssignmentsRouter } = require('./adminAssignments.js');
+const { createAdminCoursePackageRouter } = require('./adminCoursePackage.js');
+const { createAdminDiaryRouter } = require('./adminDiary.js');
+// Certificado no servidor (B16 / P4-S11): rotas novas e o emissor das rotas antigas.
+const certificateRoutes = require('./adminCertificates.js');
+const { certificateRecordWithoutInternalText } = require('../utils/certificates.js');
+const { createAdminReportsRouter } = require('./adminReports.js');
+const { createAdminStudentImportRouter } = require('./adminStudentImport.js');
+const { createAdminGradeImportRouter } = require('./adminGradeImport.js');
+const { remapCourseKeys } = require('../utils/coursePackage.js');
+const { markReleaseBaseline } = require('../utils/releaseBaseline.js');
+const { body, bool, either, int, list, num, query, shape, str } = require('../utils/inputSchema.js');
+const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
@@ -167,23 +286,29 @@ const adminTextField = (max, label) => str({ max, nullable: true, label });
 // conferido por extractInstitutional e rejectInvalidBranding).
 const schoolInfoField = () => shape({}, { nullable: true, label: 'dados da escola' });
 const schoolBrandingField = () => shape({}, { nullable: true, label: 'identidade visual' });
-// Categoria do banco: a tela manda o tema da prova (ou o nome da unidade). O teto é o
-// mesmo do campo Tema do editor (500, com contador): o schema nunca recusa o que a tela
-// deixa digitar (decisões §12, sobra do H9b; antes eram 100).
-const QUESTION_CATEGORY_MAX_CHARS = 500;
-const questionBankFields = () => ({
-    key: adminIdField('questão'),
-    category: adminTextField(QUESTION_CATEGORY_MAX_CHARS, 'categoria'),
-    curriculumKey: adminTextField(100, 'componente curricular'),
-    type: adminTextField(40, 'tipo'),
-    questionText: adminTextField(10000, 'texto da questão'),
-    alternatives: list(either([str({ max: 2000 }), shape({})], { label: 'alternativas' }), { max: 10, nullable: true, label: 'alternativas' }),
-    correctAnswer: adminTextField(10, 'resposta correta'),
-    sourceExamKey: adminTextField(200, 'prova de origem'),
-    examKey: adminTextField(200, 'prova'),
+// Tema da prova: vira a categoria da questão salva no banco, com o mesmo teto (500, com
+// contador; decisões §12, sobra do H9b; routes/adminQuestionBank.js).
+const { QUESTION_CATEGORY_MAX_CHARS } = require('./adminQuestionBank.js');
+// Avaliação (POST e PUT /api/admin/evaluation, fase 3, P3-S1): tipo e tamanho de cada
+// campo da questão pelo schema do modelo (questionInputSchema, utils/questionModel.js, o
+// mesmo da correção ao vivo). Título, tema e rubrica geral não tinham limite na tela: os
+// tetos são largos.
+const evaluationQuestionField = () => questionInputSchema();
+const evaluationFields = () => ({
+    title: adminTextField(1000, 'título'),
+    theme: adminTextField(QUESTION_CATEGORY_MAX_CHARS, 'tema'),
+    rubric: str({ max: 200000, trim: false, nullable: true, label: 'rubrica' }),
+    questions: list(evaluationQuestionField(), { max: 1000, nullable: true, label: 'questões' }),
+    courseId: adminIdField('curso'),
+    studentClass: adminTextField(200, 'turma'),
+    moduleId: either([str({ max: 200, label: 'módulo' }), num({ label: 'módulo' })], { nullable: true, label: 'módulo' }),
+    scope: adminTextField(20, 'escopo'),
 });
 const ADMIN_SCHEMAS = {
+    evaluation: body(evaluationFields()),
     resetPassword: body({ email: adminEmailField(), newPassword: str({ max: 200, trim: false, nullable: true, label: 'nova senha' }) }),
+    // Ajuste de tempo do Monitor: o motivo é opcional (diálogo do tempo, D20 do P3).
+    adjustStudentTime: body({ reason: str({ max: 300, nullable: true, label: 'motivo' }) }),
     examStudent: body({
         studentEmail: adminEmailField('e-mail do aluno'),
         studentClass: adminTextField(200, 'turma'),
@@ -195,7 +320,14 @@ const ADMIN_SCHEMAS = {
     schoolCreate: body({ name: adminTextField(200, 'nome da escola'), info: schoolInfoField(), branding: schoolBrandingField() }),
     schoolUpdate: body({ id: adminIdField('escola'), name: adminTextField(200, 'nome da escola'), info: schoolInfoField(), branding: schoolBrandingField() }),
     schoolDelete: body({ id: adminIdField('escola') }),
-    certificateIssue: body({ email: adminEmailField(), courseName: adminTextField(200, 'curso'), courseId: adminIdField('curso') }),
+    certificateIssue: body({
+        email: adminEmailField(),
+        courseName: adminTextField(200, 'curso'),
+        courseId: adminIdField('curso'),
+        ignorarRequisitos: bool({ label: 'emitir mesmo assim' }),
+        justificativa: adminTextField(500, 'justificativa'),
+    }),
+    certificateRevoke: body({ id: adminIdField('certificado'), reason: adminTextField(500, 'motivo') }),
     observationCreate: body({
         email: adminEmailField(),
         category: adminTextField(100, 'categoria'),
@@ -210,7 +342,6 @@ const ADMIN_SCHEMAS = {
         visibility: adminTextField(100, 'visibilidade'),
         text: adminTextField(5000, 'observação'),
     }),
-    questionBank: body(questionBankFields()),
 };
 const {
     addExtraUnit,
@@ -281,7 +412,9 @@ function gradeScope(courseId, studentClass) {
 // ROTAS DE API DO INSTRUTOR (ADMINISTRADOR)
 // ----------------------------------------------------
 
-function enrollmentRows(courseId = '', studentClass = '') {
+// `account`: só os pedidos de curso do escopo de quem vê (a Secretaria vê as escolas
+// dela; o administrador, todos).
+function enrollmentRows(courseId = '', studentClass = '', account = null) {
     const courses = db.memory.courses || [];
     const classes = db.memory.classes || [];
     return (db.memory.students || []).flatMap(student => (student.enrollmentRequests || []).map(request => {
@@ -296,7 +429,8 @@ function enrollmentRows(courseId = '', studentClass = '') {
             courseName: course?.name || request.courseId,
             requestedPeriod: request.requestedPeriod || requestedClass?.period || '',
         };
-    })).filter(request => (!courseId || request.courseId === courseId)
+    })).filter(request => (!account || adminCanAccessCourse(account, request.courseId))
+        && (!courseId || request.courseId === courseId)
         && (!studentClass || request.requestedClassName === studentClass || request.assignedClassName === studentClass))
         .sort((a, b) => {
             if (a.status === 'pending' && b.status !== 'pending') return -1;
@@ -313,15 +447,29 @@ function findEnrollmentRequest(requestId) {
     return null;
 }
 
+// Aprovar matrícula (D16 do P4): o administrador e quem tiver enrollments.approve
+// (Secretaria); o professor continua sem. Quem não é o administrador só vê, aprova e
+// recusa pedido de curso do próprio escopo (as escolas da Secretaria).
+function canApproveEnrollments(account) {
+    return hasAdminCapability(account, 'enrollments.approve');
+}
+
+const ENROLLMENT_APPROVAL_DENIED = 'Sua conta não pode analisar pedidos de matrícula.';
+
+// Pedido de curso fora do escopo: a mesma recusa do guarda (403, sem dizer o que há lá).
+function enrollmentRequestOutOfScope(account, request) {
+    return !adminCanAccessCourse(account, request && request.courseId);
+}
+
 router.get('/api/admin/enrollment-requests', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
-        if (isProfessorAccount(matchedAdmin)) return res.status(403).json({ error: 'Aprovação de matrícula é exclusiva do administrador.' });
+        if (!canApproveEnrollments(matchedAdmin)) return res.status(403).json({ error: ENROLLMENT_APPROVAL_DENIED });
         const courseId = String(req.query.courseId || '').trim();
         const studentClass = String(req.query.studentClass || '').trim();
         if (studentClass && !findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId)) {
             return res.status(404).json({ error: 'Turma não encontrada.' });
         }
-        const rows = enrollmentRows(courseId, studentClass);
+        const rows = enrollmentRows(courseId, studentClass, matchedAdmin);
         res.json({ requests: rows, pendingCount: rows.filter(item => item.status === 'pending').length });
     });
 });
@@ -330,19 +478,33 @@ router.post('/api/admin/enrollment-requests/:id/approve', (req, res) => {
     // validateAdmin entrega (config, conta): com um só parâmetro a conta era o config e o
     // bloqueio de professor nunca valia.
     validateAdmin(req, res, async (config, matchedAdmin) => {
-        if (isProfessorAccount(matchedAdmin)) return res.status(403).json({ error: 'Aprovação de matrícula é exclusiva do administrador.' });
+        if (!canApproveEnrollments(matchedAdmin)) return res.status(403).json({ error: ENROLLMENT_APPROVAL_DENIED });
         const found = findEnrollmentRequest(req.params.id);
         if (!found) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+        if (enrollmentRequestOutOfScope(matchedAdmin, found.request)) {
+            return res.status(403).json({ error: outOfScopeMessage(matchedAdmin, 'O curso solicitado') });
+        }
         if (found.request.status !== 'pending') return res.status(409).json({ error: 'Esta solicitação já foi analisada.' });
+        // Cadastro mesclado em outro (C22) não é matriculado: a mesclagem passa os pedidos
+        // para o cadastro que ficou; este só aparece de dado antigo.
+        if (isMergedStudent(found.student)) {
+            return res.status(409).json({ success: false, code: 'student_merged', error: 'Este pedido é de um cadastro mesclado em outro: aprove o pedido no cadastro que ficou.' });
+        }
         const className = String(req.body.className || found.request.requestedClassName || '').trim();
         const cls = (db.memory.classes || []).find(item => item.courseId === found.request.courseId && item.name === className);
         if (!cls) return res.status(400).json({ error: 'Escolha uma turma válida deste curso.' });
+        // Turma encerrada (B10) não recebe matrícula nova.
+        if (!assertClassOpen(cls, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
         if (!Array.isArray(found.student.classes)) found.student.classes = [];
         const alreadyMember = found.student.classes.some(item => {
             if (item && typeof item === 'object') return item.courseId === cls.courseId && item.name === cls.name;
             return item === cls.name;
         });
-        if (!alreadyMember) found.student.classes.push({ name: cls.name, courseId: cls.courseId, period: cls.period || '' });
+        if (!alreadyMember) {
+            // Matrícula nova ganha 'desde' (B10); as que já estavam ficam como estão.
+            const change = enrollmentChange(found.student, [...found.student.classes, { name: cls.name, courseId: cls.courseId, period: cls.period || '' }]);
+            found.student.classes = change.classes;
+        }
         if (!found.student.studentClass) {
             found.student.studentClass = cls.name;
             found.student.period = cls.period || '';
@@ -372,9 +534,12 @@ router.post('/api/admin/enrollment-requests/:id/reject', (req, res) => {
     // validateAdmin entrega (config, conta): com um só parâmetro a conta era o config e o
     // bloqueio de professor nunca valia.
     validateAdmin(req, res, async (config, matchedAdmin) => {
-        if (isProfessorAccount(matchedAdmin)) return res.status(403).json({ error: 'Aprovação de matrícula é exclusiva do administrador.' });
+        if (!canApproveEnrollments(matchedAdmin)) return res.status(403).json({ error: ENROLLMENT_APPROVAL_DENIED });
         const found = findEnrollmentRequest(req.params.id);
         if (!found) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+        if (enrollmentRequestOutOfScope(matchedAdmin, found.request)) {
+            return res.status(403).json({ error: outOfScopeMessage(matchedAdmin, 'O curso solicitado') });
+        }
         if (found.request.status !== 'pending') return res.status(409).json({ error: 'Esta solicitação já foi analisada.' });
         const reason = String(req.body.reason || '').trim();
         if (!reason) return res.status(400).json({ error: 'Informe o motivo da recusa.' });
@@ -430,6 +595,7 @@ router.post('/api/admin/reset-password', ADMIN_SCHEMAS.resetPassword, (req, res)
         if (!target) return res.status(404).json({ error: 'Estudante não encontrado.' });
         // Cadastro anonimizado (H7c) não volta a ter acesso.
         if (isAnonymizedStudent(target)) return res.status(409).json({ success: false, code: 'student_anonymized', error: ANONYMIZED_EDIT_REFUSAL });
+        if (isMergedStudent(target)) return res.status(409).json({ success: false, code: 'student_merged', error: MERGED_EDIT_REFUSAL });
 
         const mode = typed ? 'typed' : 'generated';
         let temporaryPassword = null;
@@ -563,7 +729,22 @@ router.get('/api/admin/submissions', (req, res) => {
         // grosso da resposta (13,2 MB por turma num ano de dados, 1,96 MB sem ele).
         const enriched = enrichSubmissionsWithAttemptResult(scoped)
             .filter(item => !applicationId || String(item.applicationId || '') === applicationId);
-        res.json(enriched.map(({ examSnapshot, ...rest }) => rest));
+        // Avaliação manual da turma (man_*, B6 / P2-S3): o título vai junto (examTitle), para
+        // Resultados não mostrar o id técnico, e a avaliação arquivada vem marcada
+        // (assessmentArchived: a nota fica na lista e sai da média do aluno, como no quadro e
+        // no boletim); as provas continuam como sempre.
+        const archivedManual = (item) => {
+            const cls = (db.memory.classes || []).find(entry => entry && String(entry.name || '') === String(item.studentClass || item.student?.studentClass || '')
+                && String(entry.courseId || '') === String(item.courseId || item.student?.courseId || ''));
+            return !!(manualItemOfClass(cls, item.examKey) || {}).arquivadoEm;
+        };
+        res.json(enriched.map(({ examSnapshot, ...rest }) => (isManualItemId(rest.examKey)
+            ? {
+                ...rest,
+                examTitle: manualAssessmentTitleForSubmission(db.memory.classes || [], rest) || 'Avaliação da turma',
+                ...(archivedManual(rest) ? { assessmentArchived: true } : {}),
+            }
+            : rest)));
     });
 });
 
@@ -591,6 +772,8 @@ router.post('/api/admin/submissions/result-control', (req, res) => {
         const before = groupResult().find(item => String(item.id) === String(target.id));
         if (!['archive', 'restore', 'select', 'policy'].includes(action)) return res.status(400).json({ error: 'Ação de resultado inválida.' });
         if (action === 'policy' && !VALID_POLICIES.has(policy)) return res.status(400).json({ error: 'Regra de cálculo inválida.' });
+        // Turma encerrada não muda a composição da nota.
+        if (!assertClassOpen(classesOfSubmissions(db.memory, group.map(groups.resolved)), { res })) return;
         // Grupo com alguma tentativa já publicada: o aluno já viu a nota, então mudar a
         // composição pede o motivo (CONF-09). Conferido antes de mexer em qualquer coisa.
         const motive = gradeChangeReason(req.body, { required: group.some(item => item.gradePublished === true) });
@@ -626,7 +809,7 @@ router.post('/api/admin/submissions/result-control', (req, res) => {
 
         const refreshed = groupResult();
         const after = refreshed.find(item => String(item.id) === String(target.id));
-        const title = examTitle(target.examKey, { evaluations: db.memory.evaluations });
+        const title = examTitle(target.examKey, { evaluations: db.memory.evaluations, classes: db.memory.classes });
         const policyLabel = value => RESULT_POLICY_LABELS[value] || value || 'Melhor nota';
         const consolidated = item => (item && item.consolidatedScore != null ? formatGradeBR(item.consolidatedScore) : 'sem nota');
         const actionLabel = {
@@ -661,9 +844,14 @@ router.get('/api/admin/submissions/:id/review', (req, res) => {
         const gradedAnswers = Array.isArray(submission.gradedAnswers) ? submission.gradedAnswers : [];
         const gradedByNumber = new Map(gradedAnswers.map(answer => [Number(answer.questionNumber), answer]));
         const submittedNumbers = gradedAnswers.map(answer => Number(answer.questionNumber)).filter(Number.isFinite);
-        let snapshot = submission.examSnapshot && Array.isArray(submission.examSnapshot.questions)
+        // Cartão-resposta (prova impressa): a revisão mostra a versão impressa do histórico,
+        // como antes; as questões que a entrega guardou desde o P3-S4a (examSnapshot, para a
+        // correção do professor) só entram quando o histórico não tem a versão.
+        const ownSnapshot = submission.examSnapshot && Array.isArray(submission.examSnapshot.questions)
             ? submission.examSnapshot
             : null;
+        const cardEntry = submission.entryMode === 'card' && !submission.applicationId;
+        let snapshot = cardEntry ? null : ownSnapshot;
         let source = snapshot ? 'attempt' : null;
 
         if (!snapshot && submittedNumbers.length > 0) {
@@ -691,6 +879,10 @@ router.get('/api/admin/submissions/:id/review', (req, res) => {
                     break;
                 }
             }
+        }
+        if (!snapshot && ownSnapshot) {
+            snapshot = ownSnapshot;
+            source = 'attempt';
         }
 
         let questions = snapshot && Array.isArray(snapshot.questions) ? snapshot.questions : [];
@@ -721,6 +913,8 @@ router.get('/api/admin/submissions/:id/review', (req, res) => {
                     studentChoiceSeen: seenLetterFor(submission, { alternatives: rawAlternatives }, studentChoice),
                     correctAnswerSeen: seenLetterFor(submission, { alternatives: rawAlternatives }, correctAnswer),
                     isCorrect: graded.isCorrect === true,
+                    // Tipos da fase 3 (P3-S1): texto da resposta, pontos e "aguardando correção".
+                    ...reviewAnswerFields(submission, question, graded, rawAlternatives),
                     alternatives: rawAlternatives.map((alternative, alternativeIndex) => {
                         const canonicalLetter = String(alternative.letter || String.fromCharCode(65 + alternativeIndex)).toUpperCase();
                         return {
@@ -728,8 +922,9 @@ router.get('/api/admin/submissions/:id/review', (req, res) => {
                             letter: seenAlternativeLetter(submission, alternative, alternativeIndex),
                             canonicalLetter,
                             text: alternative.text ?? alternative.label ?? String(alternative),
-                            selectedByStudent: canonicalLetter === studentChoice,
-                            correct: canonicalLetter === correctAnswer || alternative.isCorrect === true
+                            selectedByStudent: canonicalLetter === studentChoice
+                                || (Array.isArray(graded.studentChoices) && graded.studentChoices.map(letter => String(letter).toUpperCase()).includes(canonicalLetter)),
+                            correct: alternativeIsCorrect(canonicalLetter, correctAnswer, graded, alternative)
                         };
                     })
                 };
@@ -776,6 +971,8 @@ router.post('/api/admin/submissions/publish', (req, res) => {
         if (ids.size === 0) return res.status(400).json({ error: 'Selecione ao menos uma nota.' });
         const submissions = readJSON(DB_SUBMISSIONS_FILE);
         const allowedIds = new Set(filterSubmissionsForAdmin(submissions, matchedAdmin).map(item => String(item.id)));
+        // Turma encerrada não publica nem oculta nota.
+        if (!assertClassOpen(classesOfSubmissions(db.memory, submissions.filter(item => ids.has(String(item.id)) && allowedIds.has(String(item.id)))), { res })) return;
         // Ocultar uma nota que o aluno já viu pede o motivo (CONF-09); publicar não. A
         // conferência vem antes de qualquer mudança: sem o motivo, nenhuma nota muda.
         const hidesPublished = !published && submissions.some(item => ids.has(String(item.id)) && allowedIds.has(String(item.id)) && item.gradePublished === true);
@@ -783,13 +980,22 @@ router.post('/api/admin/submissions/publish', (req, res) => {
         if (!motive.ok) return res.status(motive.status).json(motive.body);
         let updated = 0;
         let skippedInvalid = 0;
+        let skippedPendingCorrection = 0;
         submissions.forEach(item => {
             if (!ids.has(String(item.id)) || !allowedIds.has(String(item.id))) return;
             // Nota inválida (vazia ou fora de 0 a 10, de registros antigos) nunca é publicada.
             if (published && normalizeScore(item.score) === null) { skippedInvalid++; return; }
+            // Entrega esperando a correção do professor (P3-S4a, D7): a nota dela é só a das
+            // objetivas e não vai para o aluno até a correção ser concluída. A anulada por
+            // integridade não espera correção (vale a decisão do professor).
+            if (published && integrityDecision(item) === null && isAwaitingCorrection(item)) { skippedPendingCorrection++; return; }
             const wasPublished = item.gradePublished === true;
             item.gradePublished = published;
-            item.gradePublishedAt = published ? Date.now() : null;
+            // Publicar de novo uma nota que já estava publicada mantém a hora da publicação:
+            // é dela que contam o prazo do pedido de revisão (7 dias, P3-S5) e o aviso "Nota
+            // alterada" das mudanças depois dela (antes, a hora andava e a nota antiga
+            // voltava como novidade no sino do aluno).
+            item.gradePublishedAt = published ? (wasPublished && Number(item.gradePublishedAt) > 0 ? item.gradePublishedAt : Date.now()) : null;
             item.gradePublishedBy = published ? (matchedAdmin?.email || 'admin') : null;
             updated++;
             if (wasPublished !== published) {
@@ -799,14 +1005,14 @@ router.post('/api/admin/submissions/publish', (req, res) => {
                     submission: item,
                     action: published ? 'grade_publish' : 'grade_unpublish',
                     field: 'Publicação da nota',
-                    oldValue: `${describeSubmissionGrade(item, examTitle(item.examKey, { evaluations: db.memory.evaluations }))} · ${wasPublished ? 'publicada' : 'em revisão'}`,
+                    oldValue: `${describeSubmissionGrade(item, examTitle(item.examKey, { evaluations: db.memory.evaluations, classes: db.memory.classes }))} · ${wasPublished ? 'publicada' : 'em revisão'}`,
                     newValue: published ? 'publicada para o aluno' : 'oculta do aluno',
                     reason: motive.reason,
                 });
             }
         });
         writeJSON(DB_SUBMISSIONS_FILE, submissions);
-        res.json({ success: true, updated, published, skippedInvalid });
+        res.json({ success: true, updated, published, skippedInvalid, skippedPendingCorrection });
     });
 });
 
@@ -835,6 +1041,8 @@ router.post('/api/admin/submissions/delete', (req, res) => {
             ));
         }
         if (removed.length === 0) return res.status(404).json({ error: 'Tentativa não encontrada.' });
+        // Turma encerrada não perde nota.
+        if (!assertClassOpen(classesOfSubmissions(db.memory, removed), { res })) return;
         // Excluir uma nota que o aluno já viu pede o motivo (CONF-09), antes de excluir.
         const motive = gradeChangeReason(req.body, { required: removed.some(item => item.gradePublished === true) });
         if (!motive.ok) return res.status(motive.status).json(motive.body);
@@ -847,7 +1055,7 @@ router.post('/api/admin/submissions/delete', (req, res) => {
                 submission: item,
                 action: 'grade_delete',
                 field: 'Nota',
-                oldValue: `${describeSubmissionGrade(item, examTitle(item.examKey, { evaluations: db.memory.evaluations }))} · tentativa ${item.attemptNumber || 1}${item.gradePublished === true ? ' · publicada' : ''}`,
+                oldValue: `${describeSubmissionGrade(item, examTitle(item.examKey, { evaluations: db.memory.evaluations, classes: db.memory.classes }))} · tentativa ${item.attemptNumber || 1}${item.gradePublished === true ? ' · publicada' : ''}`,
                 newValue: 'registro excluído',
                 details: { deletedSubmission: item },
                 reason: motive.reason,
@@ -948,7 +1156,7 @@ router.get('/api/admin/submissions/deleted', (req, res) => {
                 studentEmail: email,
                 studentName: (student && student.name) || copy.student?.name || copy.studentName || email,
                 examKey: copy.examKey || '',
-                examTitle: examTitle(copy.examKey, { evaluations: db.memory.evaluations }),
+                examTitle: examTitle(copy.examKey, { evaluations: db.memory.evaluations, classes: db.memory.classes }),
                 applicationId: copy.applicationId || null,
                 attemptNumber: copy.attemptNumber || 1,
                 type: copy.type || '',
@@ -998,6 +1206,8 @@ router.post('/api/admin/submissions/restore', (req, res) => {
             restoredBy: matchedAdmin?.email || 'admin',
         };
         if (restored.student) restored.student.name = student.name || restored.student.name;
+        // Turma encerrada não recebe a nota de volta.
+        if (!assertClassOpen(classOfSubmission(db.memory, restored), { res })) return;
         const submissions = readJSON(DB_SUBMISSIONS_FILE);
 
         // A nota volta para o grupo de tentativas como ele está hoje: enquanto ela
@@ -1034,7 +1244,7 @@ router.post('/api/admin/submissions/restore', (req, res) => {
             action: 'grade_restore',
             field: 'Nota',
             oldValue: 'registro excluído',
-            newValue: `${describeSubmissionGrade(restored, examTitle(restored.examKey, { evaluations: db.memory.evaluations }))} · restaurada da lixeira (${restored.gradePublished === true ? 'publicada' : 'em revisão'})${notes.length ? ` · ${notes.join(' · ')}` : ''}`,
+            newValue: `${describeSubmissionGrade(restored, examTitle(restored.examKey, { evaluations: db.memory.evaluations, classes: db.memory.classes }))} · restaurada da lixeira (${restored.gradePublished === true ? 'publicada' : 'em revisão'})${notes.length ? ` · ${notes.join(' · ')}` : ''}`,
             details: { fromAuditId: entry.id },
         });
         writeJSON(DB_SUBMISSIONS_FILE, submissions);
@@ -1099,12 +1309,86 @@ router.get('/api/admin/submissions/manual-context', (req, res) => {
         const classes = readJSON(DB_CLASSES_FILE);
         const cls = findClassByNameAndCourse(classes, studentClass, courseId);
         if (!cls) return res.status(404).json({ error: 'Turma não encontrada neste curso.' });
+        // Avaliação manual da turma (B6): sem questões, só a nota (a tela esconde acertos e total).
+        if (isManualItemId(examKey)) {
+            const manual = manualItemOfClass(cls, examKey);
+            if (!manual || manual.arquivadoEm) return res.status(404).json({ error: 'Avaliação manual não encontrada nesta turma.' });
+            return res.json({
+                examKey, studentClass: cls.name, courseId: cls.courseId || courseId, manual: true, titulo: manual.titulo,
+                tipo: manual.tipo, tipoRotulo: MANUAL_TYPE_LABELS[manual.tipo] || MANUAL_TYPE_LABELS.outro,
+                questionCount: 0, defaultTotal: null, configuredCount: null, excludedCount: 0,
+            });
+        }
         const questions = loadManualExamQuestions(examKey);
         if (questions.length === 0) return res.status(404).json({ error: 'Avaliação não encontrada ou sem questões cadastradas.' });
         const { defaultTotal, questionCount, configuredCount, excludedCount } = manualExamTotals(cls, examKey, questions);
         res.json({ examKey, studentClass: cls.name, courseId: cls.courseId || courseId, questionCount, defaultTotal, configuredCount, excludedCount });
     });
 });
+
+// Avaliação de um lançamento de nota na turma, conferida igual no lançamento manual
+// (submissions/create) e na importação de notas por planilha (routes/adminGradeImport.js,
+// C21): a avaliação manual 'man_*' ativa da turma (B6) ou uma prova com questões que faz
+// parte do curso da turma (quando o curso tem provas na estrutura). questions: as questões
+// já carregadas (loadManualExamQuestions). Devolve { manualItem } (null para prova) ou
+// { error } (400). place: onde a turma está, na frase do erro.
+function launchExamForClass(cls, examKey, questions, { place = 'na turma do aluno' } = {}) {
+    if (isManualItemId(examKey)) {
+        const manualItem = manualItemOfClass(cls, examKey);
+        if (!manualItem) return { error: `Avaliação manual não encontrada ${place}.` };
+        if (manualItem.arquivadoEm) return { error: 'Esta avaliação manual está arquivada. Reative-a no plano de avaliação para lançar nota.' };
+        return { manualItem };
+    }
+    if (!Array.isArray(questions) || questions.length === 0) return { error: 'Avaliação não encontrada ou sem questões cadastradas.' };
+    if (cls) {
+        const course = getCourseForClass(cls);
+        const structure = effectiveStructure(course?.id || cls.courseId, cls.name)?.structure || course?.structure || [];
+        const courseHasExams = structure.some(mod => (mod.units || mod.items || []).some(unit => unit.avaliacaoKey));
+        if (courseHasExams && !isCourseExamKey(cls, examKey)) {
+            return { error: `Esta prova não faz parte do curso da turma${place === 'na turma do aluno' ? ' do aluno' : ''}.` };
+        }
+    }
+    return { manualItem: null };
+}
+
+// Entregas que o aluno já tem nesta avaliação, no curso (o grupo das tentativas do
+// lançamento manual: registro antigo sem curso entra junto).
+function previousLaunchAttempts(submissions, studentEmail, examKey, courseId) {
+    const email = String(studentEmail || '').trim().toLowerCase();
+    return (Array.isArray(submissions) ? submissions : []).filter(item =>
+        item.student?.email?.toLowerCase() === email &&
+        item.examKey === examKey &&
+        (!item.student?.courseId || !courseId || String(item.student.courseId) === String(courseId))
+    );
+}
+
+// Registro de uma nota lançada pelo professor (lançamento manual e importação de notas):
+// tentativa seguinte do grupo, a regra de cálculo que o grupo já tem (Melhor nota por
+// padrão), considerada e ainda não publicada. extra: campos do cartão-resposta e da
+// importação.
+function newLaunchedSubmission({ previousAttempts = [], student, examKey, score, correctCount = null, totalCount = null, gradedAnswers = [], extra = {}, type, entryMode, launchedBy }) {
+    const previousPolicy = [...previousAttempts].reverse().find(item => item.aggregationPolicy)?.aggregationPolicy || 'highest';
+    return {
+        id: 'sub_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9),
+        student,
+        examKey,
+        score,
+        correctCount,
+        totalCount,
+        gradedAnswers,
+        ...extra,
+        type,
+        entryMode,
+        launchedBy,
+        // Maior número + 1 (contar as tentativas repetia o número depois de uma exclusão).
+        attemptNumber: Math.max(previousAttempts.length, ...previousAttempts.map(item => Number(item.attemptNumber) || 0)) + 1,
+        resultStatus: 'considered',
+        aggregationPolicy: previousPolicy,
+        selectedForResult: false,
+        gradePublished: false,
+        timestamp: new Date().toISOString()
+    };
+}
 
 // Criar/Lançar registro de submissão manualmente pelo administrador.
 // Modo rápido: nota de 0 a 10 (aceita vírgula) e/ou acertos e total; sem nota,
@@ -1155,9 +1439,12 @@ router.post('/api/admin/submissions/create', (req, res) => {
         const studentClass = membership.name || '';
         const studentCourseId = membership.courseId || requestedCourse || registeredStudent.courseId || null;
 
+        // Avaliação manual da turma (trabalho, prática, seminário; B6 / P2-S3, D6 do P2):
+        // examKey 'man_*' do plano da turma do aluno. Não tem questões: só a nota.
+        const isManualItem = isManualItemId(examKey);
         // Busca informações sobre a avaliação para correção ou contagem
-        const questions = loadManualExamQuestions(examKey);
-        if (questions.length === 0) {
+        const questions = isManualItem ? [] : loadManualExamQuestions(examKey);
+        if (!isManualItem && questions.length === 0) {
             return res.status(400).json({ error: 'Avaliação não encontrada ou sem questões cadastradas.' });
         }
         const questionByNumber = new Map(questions.map(question => [question.originalNumber, question]));
@@ -1165,12 +1452,16 @@ router.post('/api/admin/submissions/create', (req, res) => {
         // Verifica configurações da prova para a turma
         const classes = readJSON(DB_CLASSES_FILE);
         const cls = findClassByNameAndCourse(classes, studentClass, studentCourseId) || classes.find(c => c.name === studentClass);
-        if (cls) {
-            const course = getCourseForClass(cls);
-            const structure = effectiveStructure(course?.id || cls.courseId, cls.name)?.structure || course?.structure || [];
-            const courseHasExams = structure.some(mod => (mod.units || mod.items || []).some(unit => unit.avaliacaoKey));
-            if (courseHasExams && !isCourseExamKey(cls, examKey)) {
-                return res.status(400).json({ error: 'Esta prova não faz parte do curso da turma do aluno.' });
+        // Turma encerrada não recebe lançamento.
+        if (!assertClassOpen(cls, { res })) return;
+        // A mesma conferência da importação de notas (routes/adminGradeImport.js).
+        const launchExam = launchExamForClass(cls, examKey, questions);
+        if (launchExam.error) return res.status(400).json({ error: launchExam.error });
+        const manualItem = launchExam.manualItem;
+        if (manualItem) {
+            const hasAnswers = answers && typeof answers === 'object' && !Array.isArray(answers) && Object.values(answers).some(letter => !isEmptyInput(letter));
+            if (hasAnswers || body.mode === 'card' || !isEmptyInput(body.correctCount) || !isEmptyInput(body.totalCount)) {
+                return res.status(400).json({ error: 'Avaliação manual recebe só a nota.' });
             }
         }
         const { availableQuestions, defaultTotal: totalCount } = manualExamTotals(cls, examKey, questions);
@@ -1181,6 +1472,8 @@ router.post('/api/admin/submissions/create', (req, res) => {
         let finalTotalCount = null;
         let gradedAnswers = [];
         let entryMode = 'quick';
+        // Cartão-resposta: pontos, questões da entrega e o que espera o professor.
+        let printedDetails = null;
 
         if (answers !== undefined && answers !== null && (typeof answers !== 'object' || Array.isArray(answers))) {
             return res.status(400).json({ error: 'Respostas do cartão em formato inválido.' });
@@ -1190,7 +1483,13 @@ router.post('/api/admin/submissions/create', (req, res) => {
             return res.status(400).json({ error: 'Marque ao menos uma resposta no cartão.' });
         }
 
-        if (answeredEntries.length > 0) {
+        if (manualItem) {
+            const gradeInput = parseGradeInput(body.grade);
+            if (gradeInput.error) return res.status(400).json({ error: gradeInput.error });
+            if (gradeInput.empty) return res.status(400).json({ error: 'Informe a nota (0 a 10).' });
+            finalScore = scoreFromGrade(gradeInput.value);
+            gradedAnswers = [];
+        } else if (answeredEntries.length > 0) {
             // Correção baseada no cartão-resposta (respostas fornecidas)
             entryMode = 'card';
             if (reqQuestionNumbers !== undefined && reqQuestionNumbers !== null && !Array.isArray(reqQuestionNumbers)) {
@@ -1245,25 +1544,30 @@ router.post('/api/admin/submissions/create', (req, res) => {
                     }
                 });
             }
-            finalTotalCount = selectedQuestions.length;
-            finalCorrectCount = 0;
-
-            selectedQuestions.forEach(q => {
-                const correctAnswer = correctAnswerFor(q);
-                const studentChoice = normalizedAnswers[q.originalNumber] || null;
-                const isCorrect = !!correctAnswer && studentChoice === correctAnswer;
-                if (isCorrect) {
-                    finalCorrectCount++;
-                }
-                gradedAnswers.push({
-                    questionNumber: q.originalNumber,
-                    studentChoice,
-                    correctAnswer,
-                    isCorrect
-                });
+            // Correção pelo corretor por tipo (examScoring, como a prova online), com a
+            // resposta no papel (P3-S4a): a letra marcada vale nas questões de escolha
+            // única; a dissertativa, a numérica, a resposta curta e a de várias corretas
+            // esperam o professor, e a entrega nasce com a correção pendente (fica fora
+            // das médias e da publicação até ele concluir). Com todas valendo 1 ponto, a
+            // nota é a de antes (acertos / total). As questões da entrega ficam guardadas
+            // (examSnapshot) para a correção recalcular a nota pelas mesmas questões.
+            const printedGrade = gradeAttempt({
+                onlineConfig: { versionSnapshots: [{ version: 'A', questions: selectedQuestions }] },
+                state: { assignedVersion: 'A', assignedQuestionNumbers: selectedQuestions.map(q => Number(q.originalNumber)) },
+                evaluation: null,
+                answers: normalizedAnswers,
+                onPaper: true,
             });
-
-            finalScore = scoreFromCounts(finalCorrectCount, finalTotalCount);
+            gradedAnswers = printedGrade.gradedAnswers;
+            finalTotalCount = printedGrade.totalCount;
+            finalCorrectCount = printedGrade.correctCount;
+            finalScore = printedGrade.score;
+            printedDetails = {
+                pointsEarned: printedGrade.pointsEarned,
+                pointsPossible: printedGrade.pointsPossible,
+                examSnapshot: printedGrade.examSnapshot,
+                pendingCount: printedGrade.pendingCount,
+            };
         } else {
             // Lançamento rápido: nota (0 a 10) e/ou acertos e total.
             const gradeInput = parseGradeInput(body.grade);
@@ -1302,33 +1606,28 @@ router.post('/api/admin/submissions/create', (req, res) => {
         };
 
         const submissions = readJSON(DB_SUBMISSIONS_FILE);
-        const previousAttempts = submissions.filter(item =>
-            item.student?.email?.toLowerCase() === studentEmail &&
-            item.examKey === examKey &&
-            (!item.student?.courseId || !studentCourseId || String(item.student.courseId) === String(studentCourseId))
-        );
-        const previousPolicy = [...previousAttempts].reverse().find(item => item.aggregationPolicy)?.aggregationPolicy || 'highest';
-
-        const submissionObj = {
-            id: 'sub_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9),
+        const submissionObj = newLaunchedSubmission({
+            previousAttempts: previousLaunchAttempts(submissions, studentEmail, examKey, studentCourseId),
             student: normalizedStudent,
             examKey,
             score: finalScore,
             correctCount: finalCorrectCount,
             totalCount: finalTotalCount,
             gradedAnswers,
-            type,
+            extra: {
+                ...(printedDetails ? {
+                    pointsEarned: printedDetails.pointsEarned,
+                    pointsPossible: printedDetails.pointsPossible,
+                    examSnapshot: printedDetails.examSnapshot,
+                    answersOnPaper: true,
+                    ...(printedDetails.pendingCount > 0 ? { correcao: newCorrection() } : {}),
+                } : {}),
+                ...(ignoredQuestionNumbers.length ? { ignoredQuestionNumbers } : {}),
+            },
+            type: manualItem ? 'manual' : type,
             entryMode,
             launchedBy: matchedAdmin?.email || 'admin',
-            ...(ignoredQuestionNumbers.length ? { ignoredQuestionNumbers } : {}),
-            // Maior número + 1 (contar as tentativas repetia o número depois de uma exclusão).
-            attemptNumber: Math.max(previousAttempts.length, ...previousAttempts.map(item => Number(item.attemptNumber) || 0)) + 1,
-            resultStatus: 'considered',
-            aggregationPolicy: previousPolicy,
-            selectedForResult: false,
-            gradePublished: false,
-            timestamp: new Date().toISOString()
-        };
+        });
 
         submissions.push(submissionObj);
         const ignoredNote = ignoredQuestionNumbers.length
@@ -1341,13 +1640,17 @@ router.post('/api/admin/submissions/create', (req, res) => {
             action: 'grade_create',
             field: 'Nota',
             oldValue: '',
-            newValue: `${describeSubmissionGrade(submissionObj, examTitle(examKey, { evaluations: db.memory.evaluations }))} · lançamento ${entryMode === 'card' ? 'pelo cartão-resposta' : 'manual'} (${type})${ignoredNote ? ` · ${ignoredNote}` : ''}`,
+            newValue: `${describeSubmissionGrade(submissionObj, manualItem ? manualItem.titulo : examTitle(examKey, { evaluations: db.memory.evaluations, classes: db.memory.classes }))} · lançamento ${entryMode === 'card' ? 'pelo cartão-resposta' : 'manual'} (${submissionObj.type})${printedDetails && printedDetails.pendingCount > 0 ? ' · aguardando correção' : ''}${ignoredNote ? ` · ${ignoredNote}` : ''}`,
         });
         writeJSON(DB_SUBMISSIONS_FILE, submissions);
 
+        const awaitingCorrection = !!(printedDetails && printedDetails.pendingCount > 0);
         res.json({
             success: true,
-            message: `Nota ${formatGradeBR(finalScore)} lançada para ${registeredStudent.name || studentEmail}.${ignoredNote ? ` Atenção: ${ignoredNote}.` : ''}`,
+            message: awaitingCorrection
+                ? `Respostas lançadas para ${registeredStudent.name || studentEmail}. ${printedDetails.pendingCount === 1 ? 'Uma questão aguarda' : `${printedDetails.pendingCount} questões aguardam`} a sua correção: a nota sai quando você concluir.${ignoredNote ? ` Atenção: ${ignoredNote}.` : ''}`
+                : `Nota ${formatGradeBR(finalScore)} lançada para ${registeredStudent.name || studentEmail}.${ignoredNote ? ` Atenção: ${ignoredNote}.` : ''}`,
+            awaitingCorrection,
             submissionId: submissionObj.id,
             score: finalScore,
             grade: gradeFromScore(finalScore),
@@ -1359,31 +1662,53 @@ router.post('/api/admin/submissions/create', (req, res) => {
 });
 
 // Obter alunos cadastrados e online
+// Ficha do aluno como a lista do painel mostra (GET /api/admin/students e
+// /api/admin/students/by-id/:id): sem senha, com presença, atraso de login e o aviso de
+// matrícula repetida (C1 / P4-S3: o login por matrícula fica indisponível para esses
+// cadastros; o Diretório avisa). repeated: studentIdentity.duplicateMatriculas, uma vez
+// por pedido.
+function adminStudentListEntry(s, matchedAdmin, { now = Date.now(), repeated = new Set() } = {}) {
+    // Só a presença (lastSeen): a sessão é { tokenHash, createdAt, lastSeen,
+    // lastActivityAt, ip } (utils/authSessions.js, sem o token cru), ou só
+    // { lastSeen } na semente do TEST_MODE. Também valem os formatos legados
+    // { token, lastSeen } e timestamp puro. Lida pelo authSessions (chave própria,
+    // e-mail em minúsculas).
+    const session = s.email ? studentSessionByEmail(db.memory, s.email) : null;
+    const lastSeen = sessionLastSeen(session);
+    const isOnline = isStudentSessionOnline(session, now);
+    const { password, sessionsInvalidBefore, ...safeStudent } = s;
+    const enriched = { ...redactSensitiveStudentData(safeStudent, matchedAdmin), isOnline, lastSeenAt: lastSeen || null };
+    // Atraso de login por senhas erradas (H5b): o selo e o "Liberar login" em Alunos.
+    const loginProtection = s.email ? loginGuard.protectionFor(loginGuard.accountKey('student', s.email), now) : null;
+    if (loginProtection) enriched.loginProtection = loginProtection;
+    const matricula = studentIdentity.normalizeMatricula(s.matricula);
+    if (matricula && repeated.has(matricula) && !isAnonymizedStudent(s) && !isMergedStudent(s)) enriched.matriculaRepetida = true;
+    return enriched;
+}
+
 router.get('/api/admin/students', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const students = readJSON(DB_STUDENTS_FILE);
         const now = Date.now();
-        const enrichedStudents = students.map(s => {
-            // Só a presença (lastSeen): a sessão é { tokenHash, createdAt, lastSeen,
-            // lastActivityAt, ip } (utils/authSessions.js, sem o token cru), ou só
-            // { lastSeen } na semente do TEST_MODE. Também valem os formatos legados
-            // { token, lastSeen } e timestamp puro. Lida pelo authSessions (chave própria,
-            // e-mail em minúsculas).
-            const session = s.email ? studentSessionByEmail(db.memory, s.email) : null;
-            const lastSeen = sessionLastSeen(session);
-            const isOnline = isStudentSessionOnline(session, now);
-            const { password, sessionsInvalidBefore, ...safeStudent } = s;
-            const enriched = { ...redactSensitiveStudentData(safeStudent, matchedAdmin), isOnline, lastSeenAt: lastSeen || null };
-            // Atraso de login por senhas erradas (H5b): o selo e o "Liberar login" em Alunos.
-            const loginProtection = s.email ? loginGuard.protectionFor(loginGuard.accountKey('student', s.email), now) : null;
-            if (loginProtection) enriched.loginProtection = loginProtection;
-            return enriched;
-        });
+        const repeated = studentIdentity.duplicateMatriculas(db.memory);
+        const enrichedStudents = students.map(s => adminStudentListEntry(s, matchedAdmin, { now, repeated }));
         const courseId = String(req.query.courseId || '').trim();
         const studentClass = String(req.query.studentClass || '').trim();
         res.json(filterStudentsForAdmin(enrichedStudents, matchedAdmin).filter(student => (
             (!courseId && !studentClass) || studentBelongsToClass(student, studentClass, courseId)
         )));
+    });
+});
+
+// Ficha de um aluno pelo id estável (C1 / P4-S3): a tela abre /alunos/:id e
+// /diretorio/:id sem o e-mail no endereço. Mesmo formato de um item de GET
+// /api/admin/students; escopo do professor pelas turmas do aluno.
+router.get('/api/admin/students/by-id/:id', (req, res) => {
+    validateAdmin(req, res, (config, matchedAdmin) => {
+        const student = studentIdentity.findStudentById(db.memory, String(req.params.id || ''));
+        if (!student) return res.status(404).json({ error: 'Aluno não encontrado.' });
+        if (!adminCanAccessStudent(matchedAdmin, student)) return res.status(403).json({ error: 'Aluno fora do seu escopo.' });
+        res.json(adminStudentListEntry(student, matchedAdmin, { repeated: studentIdentity.duplicateMatriculas(db.memory) }));
     });
 });
 
@@ -1396,10 +1721,17 @@ router.post('/api/admin/student/create', (req, res) => {
         let studentClasses = normalizeClassEntriesForStorage(Array.isArray(classes) ? classes : (studentClass ? [studentClass] : []));
 
         const fields = extractStudentFields(req.body);
+        // Aluno sem e-mail (C1 / P4-S3, D23): o e-mail fica em branco, a matrícula é
+        // obrigatória e o cadastro ganha o endereço interno aluno-<id>@sem-email.invalid.
+        const semEmail = req.body.semEmail === true;
+        if (semEmail) delete fields.email;
 
-        if (!fields.name || !fields.email || studentClasses.length === 0) {
-            const field = !fields.name ? 'name' : (!fields.email ? 'email' : 'classes');
-            return res.status(400).json({ success: false, error: 'Dados incompletos. Informe nome, e-mail e ao menos uma turma.', field });
+        if (!fields.name || (!semEmail && !fields.email) || studentClasses.length === 0) {
+            const field = !fields.name ? 'name' : (!semEmail && !fields.email ? 'email' : 'classes');
+            return res.status(400).json({ success: false, error: semEmail ? 'Dados incompletos. Informe nome e ao menos uma turma.' : 'Dados incompletos. Informe nome, e-mail e ao menos uma turma.', field });
+        }
+        if (semEmail && !fields.matricula) {
+            return res.status(400).json({ success: false, error: NO_EMAIL_MATRICULA_REQUIRED, field: 'matricula' });
         }
         // Senha inicial (H5a; UXA-13, SEG-06): em branco, o servidor gera uma temporária e a
         // devolve só nesta resposta; digitada, passa pela política. A caixa "Pedir troca no
@@ -1411,7 +1743,7 @@ router.post('/api/admin/student/create', (req, res) => {
         const typedPassword = typeof studentPassword === 'string' ? studentPassword.trim() : '';
         if (typedPassword) {
             const policy = validateNewPassword(typedPassword, {
-                kind: 'student', email: fields.email, name: fields.name, nomeSocial: fields.nomeSocial, matricula: fields.matricula,
+                kind: 'student', email: fields.email || '', name: fields.name, nomeSocial: fields.nomeSocial, matricula: fields.matricula,
             });
             if (!policy.ok) return res.status(400).json(passwordPolicyRefusal(policy, 'studentPassword'));
         }
@@ -1432,6 +1764,8 @@ router.post('/api/admin/student/create', (req, res) => {
             if (!matchedClass) {
                 return res.status(400).json({ success: false, error: `A turma ${className} não está pré-cadastrada no sistema.`, field: 'classes' });
             }
+            // Turma encerrada (B10) não recebe matrícula nova.
+            if (!assertClassOpen(matchedClass, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
         }
 
         const students = db.memory.students;
@@ -1445,7 +1779,7 @@ router.post('/api/admin/student/create', (req, res) => {
         const newStudent = {
             name: fields.name,
             nomeSocial: fields.nomeSocial || '',
-            email: fields.email,
+            email: fields.email || '',
             matricula: fields.matricula || '',
             phone: fields.phone || '',
             guardianPhone: fields.guardianPhone || '',
@@ -1455,9 +1789,9 @@ router.post('/api/admin/student/create', (req, res) => {
             status: fields.status || DEFAULT_STATUS, // Padrão: Ativo
             guardian: fields.guardian || null,
             // Dados de acessibilidade/saúde: só o administrador grava (SEG-04).
-            accessibility: isProfessorAccount(matchedAdmin) ? null : (fields.accessibility || null),
+            accessibility: isFullAdmin(matchedAdmin) ? (fields.accessibility || null) : null,
             password: passwordHash,
-            classes: studentClasses,
+            classes: enrollmentChange(null, studentClasses).classes,
             studentClass: classEntryName(studentClasses[0]), // Compatibilidade com submissões legadas (sempre o nome)
             period: fields.period || 'Tarde',
             loginTime: null,
@@ -1467,6 +1801,12 @@ router.post('/api/admin/student/create', (req, res) => {
             updatedAt: Date.now()
         };
         if (askPasswordChange) requirePasswordChange(newStudent, 'created');
+        // Id estável desde o cadastro (C1 / P4-S3): as coleções novas gravam studentId.
+        studentIdentity.assignStudentId(db.memory, newStudent);
+        if (semEmail) {
+            newStudent.email = studentIdentity.placeholderEmail(newStudent.id);
+            newStudent.semEmail = true;
+        }
         students.push(newStudent);
 
         recordStudentAudit(db.memory, {
@@ -1485,6 +1825,7 @@ router.post('/api/admin/student/create', (req, res) => {
         const mustChange = askPasswordChange && passwordChangeRuleActive();
         res.json({
             success: true,
+            id: newStudent.id,
             mustChangePassword: mustChange,
             passwordChangeDeferred: mustChange && studentHasExamInProgress(db.memory, newStudent.email, newStudent),
             ...(temporaryPassword ? { temporaryPassword } : {}),
@@ -1506,13 +1847,21 @@ router.post('/api/admin/student/update', (req, res) => {
 
         let studentClasses = normalizeClassEntriesForStorage(Array.isArray(classes) ? classes : (studentClass ? [studentClass] : []));
         const fields = extractStudentFields(req.body);
+        // Aluno sem e-mail (C1 / P4-S3, D23): semEmail true troca o e-mail pelo endereço
+        // interno (a matrícula passa a ser obrigatória); false com um e-mail de verdade é a
+        // troca de e-mail de sempre. Sem o campo (tela antiga), o cadastro sem e-mail
+        // continua assim enquanto o e-mail enviado for o interno dele.
+        const semEmailChoice = req.body.semEmail === true ? true : (req.body.semEmail === false ? false : undefined);
+        // O cadastro continua achado pelo e-mail de antes (originalEmail; no aluno sem
+        // e-mail, o endereço interno): é por ele que o guarda confere o escopo do professor.
+        const students = db.memory.students;
+        const originalEmailNorm = String(originalEmail || '').trim().toLowerCase();
 
-        if (!originalEmail || !fields.name || !fields.email || studentClasses.length === 0) {
-            return res.status(400).json({ error: 'Dados incompletos. Informe nome, e-mail e ao menos uma turma.' });
+        if (semEmailChoice === true) delete fields.email;
+        if (!originalEmailNorm || !fields.name || (semEmailChoice !== true && !fields.email) || studentClasses.length === 0) {
+            return res.status(400).json({ error: semEmailChoice === true ? 'Dados incompletos. Informe nome e ao menos uma turma.' : 'Dados incompletos. Informe nome, e-mail e ao menos uma turma.' });
         }
 
-        const students = db.memory.students;
-        const originalEmailNorm = originalEmail.trim().toLowerCase();
         const studentIndex = students.findIndex(s => s.email && s.email.toLowerCase() === originalEmailNorm);
 
         if (studentIndex === -1) {
@@ -1521,6 +1870,22 @@ router.post('/api/admin/student/update', (req, res) => {
         // Cadastro anonimizado (H7c) não é editado: os dados pessoais não voltam por aqui.
         if (isAnonymizedStudent(students[studentIndex])) {
             return res.status(409).json({ success: false, code: 'student_anonymized', error: ANONYMIZED_EDIT_REFUSAL });
+        }
+        if (isMergedStudent(students[studentIndex])) {
+            return res.status(409).json({ success: false, code: 'student_merged', error: MERGED_EDIT_REFUSAL });
+        }
+        const current = students[studentIndex];
+        const currentPlaceholder = studentIdentity.hasPlaceholderEmail(current);
+        if (semEmailChoice === true) {
+            if (!(fields.matricula !== undefined ? fields.matricula : current.matricula)) {
+                return res.status(400).json({ success: false, error: NO_EMAIL_MATRICULA_REQUIRED, field: 'matricula' });
+            }
+            if (!current.id) studentIdentity.assignStudentId(db.memory, current);
+            fields.email = currentPlaceholder ? String(current.email).trim().toLowerCase() : studentIdentity.placeholderEmail(current.id);
+        }
+        const keepsPlaceholder = studentIdentity.isPlaceholderEmail(fields.email) && fields.email === String(current.email || '').trim().toLowerCase();
+        if (keepsPlaceholder && fields.matricula !== undefined && !fields.matricula) {
+            return res.status(400).json({ success: false, error: NO_EMAIL_MATRICULA_REQUIRED, field: 'matricula' });
         }
         // 'Anonimizado' não se aplica por edição: só em Cadastros encerrados.
         if (fields.status !== undefined && isAnonymizedStudent({ status: fields.status })) {
@@ -1531,16 +1896,31 @@ router.post('/api/admin/student/update', (req, res) => {
         }
 
         // Validações (e-mail válido/único, matrícula única, telefones, status) ignorando o próprio.
-        const validation = validateStudentFields({ ...fields, classes: studentClasses }, students, originalEmailNorm);
+        const validation = validateStudentFields({ ...fields, classes: studentClasses }, students, originalEmailNorm, { allowPlaceholder: keepsPlaceholder || semEmailChoice === true });
         if (!validation.ok) {
             return res.status(400).json({ success: false, error: validation.error, field: validation.field });
+        }
+        // Virar 'sem e-mail' com a matrícula repetida de dados antigos (que a validação deixa
+        // passar quando não muda) deixaria o aluno sem nenhuma forma de entrar: o login por
+        // matrícula não vale para matrícula repetida. Recusa e pede outra matrícula.
+        if (semEmailChoice === true && !currentPlaceholder) {
+            const wanted = studentIdentity.normalizeMatricula(fields.matricula !== undefined ? fields.matricula : current.matricula);
+            const sharing = (studentIdentity.matriculaIndex(db.memory).get(wanted) || []).filter(other => other !== current);
+            if (sharing.length > 0) {
+                return res.status(400).json({ success: false, error: NO_EMAIL_MATRICULA_REPEATED, field: 'matricula' });
+            }
         }
 
         const before = students[studentIndex];
         const newEmailNormalized = fields.email;
+        // Datas da matrícula (B10): turma que entra ganha 'desde'; turma encerrada não recebe
+        // matrícula nova (sair dela pode: a matrícula vai para o histórico).
+        const membership = enrollmentChange(before, studentClasses);
+        const closedAdded = membership.added.map(entry => findClassByNameAndCourse(db.memory.classes || [], entry.name, entry.courseId)).find(cls => cls && isClassClosed(cls));
+        if (closedAdded && !assertClassOpen(closedAdded, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
         // Dados de acessibilidade/saúde: o professor recebe a observação ocultada e não
         // altera esse bloco; o que está gravado continua como está (SEG-04).
-        if (isProfessorAccount(matchedAdmin)) delete fields.accessibility;
+        if (!isFullAdmin(matchedAdmin)) delete fields.accessibility;
 
         // Auditoria: calcula o que mudou ANTES de aplicar.
         const changes = diffStudentForAudit(before, { ...fields, classes: studentClasses });
@@ -1566,6 +1946,11 @@ router.post('/api/admin/student/update', (req, res) => {
             period: fields.period || before.period,
             updatedAt: Date.now()
         };
+        // Datas da matrícula e histórico (B10): turma que entrou ganha 'desde', a que saiu vai
+        // para o histórico; desligar guarda as matrículas, reativar começa outras.
+        students[studentIndex] = enrollmentStatusChange(before, withEnrollmentChange(students[studentIndex], membership));
+        if (studentIdentity.isPlaceholderEmail(newEmailNormalized)) students[studentIndex].semEmail = true;
+        else delete students[studentIndex].semEmail;
 
         if (changes.length) {
             recordStudentAudit(db.memory, {
@@ -1660,6 +2045,9 @@ function renameStudentEmailEverywhere(oldEmail, newEmail) {
             if (map && Object.prototype.hasOwnProperty.call(map, oldEmail)) { map[newEmail] = map[oldEmail]; delete map[oldEmail]; }
         });
     });
+    // Coleções novas da fase 3 (entregas, grupos, conversas...): cada uma pelo handler
+    // dela, depois dos blocos de cima (utils/studentDataHandlers.js).
+    renameStudentData(memory, oldEmail, newEmail);
 }
 
 // ---- Ações em lote (tela de Alunos) ----
@@ -1699,6 +2087,8 @@ router.post('/api/admin/student/bulk-enroll', (req, res) => {
         if (!adminCanAccessClass(matchedAdmin, cls.name, cls.courseId)) {
             return res.status(403).json({ error: 'Turma fora do seu escopo.' });
         }
+        // Turma encerrada (B10) não recebe matrícula nova.
+        if (!assertClassOpen(cls, { res, message: CLOSED_CLASS_ENROLL_REFUSAL })) return;
 
         const { targets, skipped } = resolveBulkTargets(emails, matchedAdmin);
         if (!targets.length && !skipped.length) {
@@ -1716,6 +2106,10 @@ router.post('/api/admin/student/bulk-enroll', (req, res) => {
                 skipped.push({ email: before.email, reason: 'Cadastro anonimizado.' });
                 return;
             }
+            if (isMergedStudent(before)) {
+                skipped.push({ email: before.email, reason: MERGED_SKIP_REASON });
+                return;
+            }
             if (studentInClass(before, cls.name, cls.courseId)) {
                 skipped.push({ email: before.email, reason: 'Já matriculado nesta turma.' });
                 return;
@@ -1725,13 +2119,12 @@ router.post('/api/admin/student/bulk-enroll', (req, res) => {
             const nextClasses = [...normalizeClassEntriesForStorage(current), { name: cls.name, courseId: cls.courseId, period: cls.period || '' }];
             const changes = diffStudentForAudit(before, { classes: nextClasses });
             const primaryName = classEntryName(before.studentClass) || classEntryName(nextClasses[0]);
-            students[index] = {
+            students[index] = withEnrollmentChange({
                 ...before,
-                classes: nextClasses,
                 studentClass: primaryName, // Compatibilidade (sempre o nome)
                 period: before.period || (primaryName === cls.name ? cls.period || '' : ''),
                 updatedAt: Date.now(),
-            };
+            }, enrollmentChange(before, nextClasses));
             if (changes.length) {
                 recordStudentAudit(db.memory, {
                     actor: (matchedAdmin && matchedAdmin.email) || 'admin',
@@ -1786,12 +2179,17 @@ router.post('/api/admin/student/bulk-status', (req, res) => {
                 skipped.push({ email: before.email, reason: 'Cadastro anonimizado.' });
                 return;
             }
+            if (isMergedStudent(before)) {
+                skipped.push({ email: before.email, reason: MERGED_SKIP_REASON });
+                return;
+            }
             if ((before.status || DEFAULT_STATUS) === nextStatus) {
                 skipped.push({ email: before.email, reason: 'Já está nesta situação.' });
                 return;
             }
             const changes = diffStudentForAudit(before, { status: nextStatus });
-            students[index] = applyStudentStatus(before, nextStatus, matchedAdmin, reason, { now });
+            // Desligar guarda as matrículas no histórico; reativar começa outras (B10).
+            students[index] = enrollmentStatusChange(before, applyStudentStatus(before, nextStatus, matchedAdmin, reason, { now }));
             if (changes.length) {
                 recordStudentAudit(db.memory, {
                     actor: (matchedAdmin && matchedAdmin.email) || 'admin',
@@ -1816,7 +2214,10 @@ router.post('/api/admin/student/bulk-status', (req, res) => {
 // (label): as antigas que guardavam o aluno só em details também aparecem, a hora em
 // texto ordena certo, e a que não é campo do cadastro, como o "Redefinir senha" (H5a),
 // aparece na ficha pelo rótulo. Como lá, os valores passam de novo pela limpeza de
-// segredos (entrada antiga vinda de backup).
+// segredos (entrada antiga vinda de backup). O endereço interno do aluno sem e-mail
+// (aluno-<id>@sem-email.invalid) sai como 'sem e-mail' em tudo, como em /api/admin/audit
+// (C1 / P4-S3): o próprio aluno aparece como autor do envio de tarefa, por exemplo. O
+// filtro continua pelo e-mail guardado, que a tela manda na consulta.
 router.get('/api/admin/student/audit', (req, res) => {
     validateAdminPermission(req, res, 'audit.view', () => {
         const email = (req.query.email || '').trim().toLowerCase();
@@ -1825,7 +2226,8 @@ router.get('/api/admin/student/audit', (req, res) => {
             .map(normalizeAuditEntry)
             .filter(entry => entry && entry.studentEmail === email)
             .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-            .map(auditEntryWithoutSecrets);
+            .map(auditEntryWithoutSecrets)
+            .map(entry => studentIdentity.maskPlaceholderEmailsDeep(entry));
         res.json(logs);
     });
 });
@@ -1838,7 +2240,10 @@ router.get('/api/admin/student/login-logs', (req, res) => {
         const logs = (db.memory.loginLogs || [])
             .filter(l => l.email === email)
             .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-            .slice(0, 100);
+            .slice(0, 100)
+            // Mesma máscara do endereço interno (C1): a tela não mostra o e-mail do registro,
+            // mas a resposta também não o leva.
+            .map(entry => studentIdentity.maskPlaceholderEmailsDeep(entry));
         res.json(logs);
     });
 });
@@ -1860,11 +2265,11 @@ function isObservationAuthor(account, obs) {
 }
 
 function canSeeObservation(account, obs) {
-    return !isProfessorAccount(account) || !isRestrictedObservation(obs) || isObservationAuthor(account, obs);
+    return isFullAdmin(account) || !isRestrictedObservation(obs) || isObservationAuthor(account, obs);
 }
 
 function canChangeObservation(account, obs) {
-    return !isProfessorAccount(account) || isObservationAuthor(account, obs);
+    return isFullAdmin(account) || isObservationAuthor(account, obs);
 }
 
 router.get('/api/admin/student/observations', (req, res) => {
@@ -1956,28 +2361,78 @@ router.get('/api/admin/student/attendance', (req, res) => {
         const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : null; // YYYY-MM
         let list = (db.memory.attendance || []).filter(a => a.studentEmail === email);
         if (month) list = list.filter(a => (a.date || '').slice(0, 7) === month);
+        // Dia com a presença automática do login em dia não letivo, que não conta na
+        // frequência (naoLetivoId): 'nao_letivo', a não ser que outro registro do dia valha.
+        // O registro arquivado na mesclagem de cadastros (C22) não marca o dia: o do
+        // cadastro que ficou é o que vale.
         const days = {};
-        list.forEach(a => { if (a.date) days[a.date] = a.origin || 'login'; });
+        list.forEach(a => {
+            if (!a.date || attendanceUtil.isArchivedAttendanceRecord(a)) return;
+            if (attendanceUtil.isIgnoredNonSchoolRecord(a)) {
+                if (!days[a.date]) days[a.date] = 'nao_letivo';
+                return;
+            }
+            days[a.date] = a.origin || 'login';
+        });
         res.json({ month, days });
     });
 });
 
 // Histórico acadêmico consolidado (Fase 4) — provas/notas + progresso. Somente admin.
+// Conta que não lê nota (Professor auxiliar, canReadStudentGrades): a lista de provas vem
+// vazia, com gradesHidden: true; o resto da ficha (presença, progresso) fica igual.
 router.get('/api/admin/student/academic', (req, res) => {
-    validateAdmin(req, res, () => {
+    validateAdmin(req, res, (config, matchedAdmin) => {
         const email = (req.query.email || '').trim().toLowerCase();
         if (!email) return res.status(400).json({ error: 'E-mail do aluno é obrigatório.' });
-        const submissions = (db.memory.submissions || [])
+        const withGrades = canReadStudentGrades(matchedAdmin);
+        const submissions = !withGrades ? [] : (db.memory.submissions || [])
             .filter(s => s.student && s.student.email && s.student.email.toLowerCase() === email)
             // Nota inválida de registro antigo (vazia ou fora de 0 a 10) vai como null + aviso.
-            .map(s => ({ id: s.id, examKey: s.examKey, score: normalizeScore(s.score), scoreInvalid: normalizeScore(s.score) === null, correctCount: s.correctCount, totalCount: s.totalCount, assignedVersion: s.assignedVersion, gradePublished: s.gradePublished === true, timestamp: s.timestamp }))
+            // Fase 3 (P3-S4a): a nota de cada tentativa é a que ela leva para a conta
+            // (effectiveScore): a anulada com 'zero' vem com 0, a anulada com
+            // 'desconsiderar' e a que aguarda a correção vêm sem nota (a gravada seria só a
+            // parcial das objetivas), com integrity e awaitingCorrection para a tela dizer.
+            .map(s => {
+                const integrity = integrityDecision(s);
+                const awaitingCorrection = integrity === null && isAwaitingCorrection(s);
+                return {
+                    id: s.id,
+                    examKey: s.examKey,
+                    score: effectiveScore(s),
+                    scoreInvalid: integrity === null && !awaitingCorrection && normalizeScore(s.score) === null,
+                    integrity,
+                    awaitingCorrection,
+                    correctCount: s.correctCount,
+                    totalCount: s.totalCount,
+                    assignedVersion: s.assignedVersion,
+                    gradePublished: s.gradePublished === true,
+                    timestamp: s.timestamp,
+                    // Avaliação manual da turma (man_*, B6): o título, para a ficha não mostrar o id.
+                    ...(isManualItemId(s.examKey) ? { manual: true, examTitle: manualAssessmentTitleForSubmission(db.memory.classes || [], s) || 'Avaliação da turma' } : {}),
+                    // Período letivo da turma da entrega, quando a data dela cai dentro dele (B8 /
+                    // P2-S8): o filtro da ficha passa a ser por período; sem período, null e a
+                    // tela usa o semestre do calendário, como antes.
+                    periodoLetivo: submissionTerm(db.memory, s, schoolDateOf(s.timestamp)),
+                    // Critério do curso da entrega (C1 do P2, B9): a cor da nota na ficha de
+                    // Alunos segue a média mínima do curso dela (sem critérios, 6,0).
+                    criterio: gradeCriterionFor(db.memory, { courseId: String(s.student.courseId || s.courseId || ''), studentClass: String(s.student.studentClass || s.studentClass || '') }),
+                };
+            })
             .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
         const progressMap = (db.memory.progress && db.memory.progress[email]) || {};
         const completedUnits = Object.keys(progressMap).filter(k => progressMap[k]);
-        const attendance = (db.memory.attendance || []).filter(a => a.studentEmail === email).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-        const certificates = (db.memory.certificates || []).filter(c => c.studentEmail === email).sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0));
+        // Sem o registro arquivado na mesclagem de cadastros (C22), que não conta.
+        const attendance = (db.memory.attendance || []).filter(a => a.studentEmail === email && !attendanceUtil.isArchivedAttendanceRecord(a)).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        // Certificados (B16): sem students.certificates (professor, Coordenação, Professor
+        // auxiliar), o registro vem sem a justificativa, o motivo do cancelamento e o hash
+        // do modelo (certificateRecordWithoutInternalText); a lista em si continua visível.
+        const canManageCertificates = hasAdminCapability(matchedAdmin, 'students.certificates');
+        const certificates = (db.memory.certificates || []).filter(c => c.studentEmail === email).sort((a, b) => (b.issuedAt || 0) - (a.issuedAt || 0))
+            .map(c => (canManageCertificates ? c : certificateRecordWithoutInternalText(c)));
         const moduleAccess = (db.memory.moduleAccess || []).filter(m => m.studentEmail === email).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, 50);
         res.json({
+            ...(withGrades ? {} : { gradesHidden: true }),
             submissions,
             progress: { completedCount: completedUnits.length, completedUnits },
             attendance: { count: attendance.length, recent: attendance.slice(0, 30) },
@@ -1987,10 +2442,12 @@ router.get('/api/admin/student/academic', (req, res) => {
     });
 });
 
-// Boletim consolidado do aluno (provas por módulo + frequência por disciplina),
-// pronto para o frontend imprimir/salvar em PDF. Só notas publicadas entram na média.
-// As notas usam a mesma consolidação da tela Resultados: cada aplicação da prova é
-// um grupo com a regra escolhida pelo professor, e a média é a dos grupos (UXI-X1, FUN-X1).
+// Boletim consolidado do aluno (provas por módulo + frequência por disciplina), pronto
+// para o frontend imprimir/salvar em PDF. Só notas publicadas entram na média. A conta
+// mora em utils/studentReport.js (buildStudentReport, B6 / P2-S3), lida também pelo
+// boletim em lote, pelo aviso ao responsável e pelo autoatendimento do aluno; aqui ficam
+// o escopo da conta e quem lê nota (canReadStudentGrades: o Professor auxiliar recebe o
+// boletim sem as provas, gradesHidden: true).
 router.get('/api/admin/student/report', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const email = String(req.query.email || '').trim().toLowerCase();
@@ -1998,70 +2455,21 @@ router.get('/api/admin/student/report', (req, res) => {
         const student = (db.memory.students || []).find(s => s.email && s.email.toLowerCase() === email);
         if (!student) return res.status(404).json({ error: 'Aluno não encontrado.' });
         if (!adminCanAccessStudent(matchedAdmin, student)) return res.status(403).json({ error: 'Aluno fora do seu escopo.' });
-
-        const requestedCourseId = String(req.query.courseId || '').trim();
-        const requestedClass = String(req.query.studentClass || '').trim();
-        const memberships = (Array.isArray(student.classes) && student.classes.length ? student.classes : (student.studentClass ? [student.studentClass] : []))
-            .map(item => typeof item === 'string'
-                ? { name: item, courseId: String(student.courseId || '') }
-                : { name: item?.name || item?.className || '', courseId: String(item?.courseId || student.courseId || '') })
-            .filter(item => item.name);
-        const inCourse = item => !requestedCourseId || !item.courseId || item.courseId === requestedCourseId;
-        let membership;
-        if (requestedCourseId || requestedClass) {
-            membership = memberships.find(item => inCourse(item) && (!requestedClass || item.name === requestedClass))
-                || memberships.find(inCourse);
-            if (!membership) return res.status(400).json({ error: 'O aluno não tem matrícula no curso selecionado.' });
-        } else {
-            membership = memberships[0] || { name: student.studentClass || '', courseId: '' };
-        }
-        const cls = findClassByNameAndCourse(db.memory.classes || [], membership.name, membership.courseId || requestedCourseId)
-            || (db.memory.classes || []).find(c => c.name === membership.name) || null;
-        const courseId = String((cls && cls.courseId) || membership.courseId || requestedCourseId || '');
-        const course = (db.memory.courses || []).find(c => String(c.id) === courseId) || null;
-        const className = cls?.name || membership.name || '';
-        const structure = effectiveStructure(courseId, cls?.name)?.structure || course?.structure || [];
-
-        const ownSubmissions = (db.memory.submissions || []).filter(s => s.student && String(s.student.email || '').toLowerCase() === email);
-        const contextSubmissions = scopeSubmissionsToContext(ownSubmissions, gradeScope(courseId, className));
-        const { modules, overallAverage } = buildStudentReportModules({
-            submissions: contextSubmissions.filter(s => s.gradePublished === true),
-            allSubmissions: contextSubmissions,
-            structure,
-            evaluations: db.memory.evaluations || {},
-            applications: db.memory.examApplications || [],
-        });
-
-        const attendanceRows = attendanceUtil.dedupeByDate((db.memory.attendance || []).filter(a => a.studentEmail === email
-            && (!courseId || !a.courseId || String(a.courseId) === courseId) && (!cls || !a.studentClass || a.studentClass === cls.name)));
-        const stats = attendanceUtil.computeAttendanceStats(attendanceRows);
-        const discNome = {};
-        ((course && course.disciplinas) || []).forEach(d => { discNome[d.id] = d.nome; });
-        const disciplines = Object.entries(stats.porDisciplina).map(([id, value]) => ({ id, name: discNome[id] || id || 'Sem disciplina', ...value }));
-        const progressMap = (db.memory.progress && db.memory.progress[email]) || {};
-        const unitKeys = structure.flatMap(module => (module.units || module.items || []).map(unit => unit.apostilaKey).filter(Boolean));
-        const completedUnits = unitKeys.filter(key => Array.isArray(progressMap[key]) ? progressMap[key].length > 0 : !!progressMap[key]).length;
-        const school = (db.memory.schools || []).find(s => s.id === (course && course.schoolId)) || null;
-
-        res.json({
-            generatedAt: Date.now(),
-            institution: (school && (school.name || school.info?.tradeName)) || db.memory.branding?.displayName || db.memory.branding?.institutionName || 'IClass',
-            student: { name: student.name, nomeSocial: student.nomeSocial || '', email: student.email, matricula: student.matricula || '', status: student.status || '' },
-            course: { id: courseId, name: course?.name || courseId || '' },
-            className,
-            period: cls?.period || student.period || '',
-            modules,
-            overallAverage,
-            attendance: { frequency: stats.frequenciaGeral, presentes: stats.presentes, faltas: stats.faltasContam, totalAulas: stats.totalAulas, days: attendanceRows.length, disciplines, riskThreshold: attendanceUtil.effectiveAttendanceConfig(cls).limiarRiscoPct },
-            progress: { completedUnits, totalUnits: unitKeys.length },
+        const built = buildStudentReport(db.memory, {
+            student,
+            courseId: String(req.query.courseId || '').trim(),
+            studentClass: String(req.query.studentClass || '').trim(),
+            withGrades: canReadStudentGrades(matchedAdmin),
             issuedBy: (matchedAdmin && (matchedAdmin.name || matchedAdmin.email)) || 'Instrutor',
         });
+        if (!built.ok) return res.status(built.status).json({ error: built.error });
+        res.json(built.report);
     });
 });
 
 // Painel do aluno — Etapa 1: indicadores consolidados. Somente admin (escopo aplicado pelo guard).
 router.get('/api/admin/student/dashboard', (req, res) => {
-    validateAdmin(req, res, () => {
+    validateAdmin(req, res, (config, matchedAdmin) => {
         const email = (req.query.email || '').trim().toLowerCase();
         if (!email) return res.status(400).json({ error: 'E-mail do aluno é obrigatório.' });
         // Curso/turma ativos da ficha: a média é a dessa matrícula, consolidada como em
@@ -2071,6 +2479,10 @@ router.get('/api/admin/student/dashboard', (req, res) => {
             studentClass: String(req.query.studentClass || '').trim(),
             // Módulos da estrutura da turma (com as variantes dela), como no boletim.
             structureFor: (courseId, className) => (courseId ? effectiveStructure(courseId, className)?.structure : null),
+            // Sem nota para quem não lê nota (Professor auxiliar): gradesHidden: true.
+            withGrades: canReadStudentGrades(matchedAdmin),
+            // Fim do período letivo da turma, para a situação da conta única (B6).
+            hoje: settingsUtil.today(),
         }));
     });
 });
@@ -2120,7 +2532,11 @@ router.post('/api/admin/student/attendance/mark', (req, res) => {
         // Marca presente em todas as aulas da grade do dia (fallback: 1 aula).
         const cls = findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId)
             || (db.memory.classes || []).find(c => c.name === studentClass);
-        const gradeAulas = attendanceUtil.gradeForDate(cls, date);
+        // Turma encerrada não recebe presença.
+        if (!assertClassOpen(cls, { res })) return;
+        // A grade da semana mesmo em dia não letivo: quem marca a presença num feriado
+        // (reposição) marca de propósito, e a marcação conta na frequência (D13 do P2).
+        const gradeAulas = weeklyLessons(cls, date);
         const aulas = (gradeAulas.length ? gradeAulas : [{ ordem: 1, inicio: '', disciplinaId: '' }])
             .map(a => ({ ordem: a.ordem, disciplinaId: a.disciplinaId || '', inicio: a.inicio || '', status: 'presente', hora: '' }));
         const now = Date.now();
@@ -2164,9 +2580,11 @@ const ATT_STATUS = ['presente', 'ausente', 'atrasado', 'justificado'];
 // curso ou sem turma, de versões antigas (ou de turma sem curso), também conta. É o mesmo
 // filtro para mostrar (roster), para substituir (bulk) e para a marcação individual:
 // assim o registro antigo que a chamada mostra sai quando ela é regravada, em vez de
-// ficar ao lado do novo e contar duas vezes na frequência.
+// ficar ao lado do novo e contar duas vezes na frequência. O registro arquivado na
+// mesclagem de cadastros (C22, attendanceUtil.isArchivedAttendanceRecord) fica de fora:
+// a chamada não o mostra e, ao regravar o dia, ele continua guardado (nunca apagar).
 function _isRosterDayRecord(a, email, date, className, courseId) {
-    return !!a && a.studentEmail === email && a.date === date
+    return !!a && a.studentEmail === email && a.date === date && !attendanceUtil.isArchivedAttendanceRecord(a)
         && (!courseId || !a.courseId || String(a.courseId) === courseId)
         && (!a.studentClass || a.studentClass === className);
 }
@@ -2222,11 +2640,12 @@ function _studentInClass(student, className, courseId) {
     });
 }
 
-// Grade do dia (aulas da turma na data) enriquecida com nome/cor da disciplina.
-function _gradeAulasForRoster(cls, course, date) {
+// Grade da semana da turma na data (dayStatus(...).aulasGrade) enriquecida com nome e
+// cor da disciplina.
+function _gradeAulasForRoster(gradeAulas, course) {
     const discById = {};
     ((course && course.disciplinas) || []).forEach(d => { discById[d.id] = d; });
-    return attendanceUtil.gradeForDate(cls, date).map(a => ({
+    return (gradeAulas || []).map(a => ({
         ordem: a.ordem,
         inicio: a.inicio || '',
         disciplinaId: a.disciplinaId || '',
@@ -2235,25 +2654,64 @@ function _gradeAulasForRoster(cls, course, date) {
     }));
 }
 
+// Chamada por grupo (P5-S5, D18): groupId vazio é a turma inteira, como sempre. Com o id
+// de um grupo ativo da turma, a chamada mostra, grava e exporta só os membros dele (os que
+// ainda estão na turma, com o cadastro encerrado também, que a chamada mostra nas datas em
+// que ele tem registro). Devolve { members: Set | null, group } ou { status, error, code }.
+// Tipo e tamanho do groupId (inputSchema): um objeto ou uma lista (?groupId=a&groupId=b)
+// recebe 400 com o campo, em vez de virar texto e cair num 404 enganoso.
+const ATTENDANCE_GROUP_QUERY = query({ groupId: adminIdField('grupo') });
+const ATTENDANCE_GROUP_BODY = body({ groupId: adminIdField('grupo') });
+
+function _attendanceGroupFilter(groupId, courseId, className) {
+    const id = String(groupId || '').trim();
+    if (!id) return { members: null, group: null };
+    const cls = { courseId: String(courseId || ''), studentClass: String(className || '') };
+    const group = cls.courseId ? groupRules.activeGroupInClass(db.memory, cls, id) : null;
+    if (!group) return { status: 404, error: 'Grupo não encontrado nesta turma (ele pode ter sido arquivado).', code: 'group_not_found' };
+    return { group, members: new Set(groupRules.groupMemberEmails(db.memory, group, { cls, includeClosed: true })) };
+}
+
 // Roster da chamada: grade do dia + aulas já marcadas por aluno.
+// Dia não letivo e fora do período letivo da turma (FUN-15): naoLetivo ({ id, nome,
+// tipo, tipoRotulo, inicio, fim, escopo }) ou foraDoPeriodo vêm preenchidos, a grade da
+// semana vem em aulasGrade e aulas vem [] (a tela mostra a faixa sem a grade), até o
+// pedido com ?mesmoAssim=1 ("Fazer chamada mesmo assim": reposição), que traz a grade em
+// aulas como num dia letivo; a chamada salva assim conta na frequência. Já há chamada ou
+// marcação individual naquela data (de algum aluno da lista): o roster entra sozinho no
+// "mesmo assim" (chamadaNoDia: true), para quem volta ao dia ver a chamada salva e não a
+// tela de dia sem aula. Só a presença automática do login não conta (não é lançamento).
 router.get('/api/admin/attendance/roster', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        const checkedQuery = ATTENDANCE_GROUP_QUERY.check(req, res);
+        if (!checkedQuery) return;
         const className = String(req.query.studentClass || '').trim();
         const courseId = String(req.query.courseId || '').trim();
         const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : settingsUtil.today();
         if (!className) return res.status(400).json({ error: 'Turma é obrigatória.' });
         const cls = findClassByNameAndCourse(db.memory.classes || [], className, courseId)
             || (db.memory.classes || []).find(c => c.name === className);
+        const groupCourseId = courseId || (cls && cls.courseId) || '';
+        const groupFilter = _attendanceGroupFilter(checkedQuery.groupId, groupCourseId, className);
+        if (groupFilter.error) return res.status(groupFilter.status).json({ error: groupFilter.error, code: groupFilter.code });
         const course = (db.memory.courses || []).find(c => String(c.id) === courseId);
         const cfg = attendanceUtil.effectiveAttendanceConfig(cls);
-        const gradeAulas = _gradeAulasForRoster(cls, course, date);
+        const mesmoAssim = ['1', 'true', 'sim'].includes(String(req.query.mesmoAssim || '').trim().toLowerCase());
+        const dia = dayStatus(db.memory, cls, date);
+        const aulasGrade = _gradeAulasForRoster(dia.aulasGrade, course);
+        const semAulaNoCalendario = !!(dia.naoLetivo || dia.foraDoPeriodo);
         const timezone = settingsUtil.getSettings().timezone;
         const sinceOf = _closedSinceResolver();
+        const alunosDaTurma = filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)
+            && (!groupFilter.members || groupFilter.members.has(String(s.email || '').toLowerCase()))), matchedAdmin)
+            .map(s => ({ s, recs: _rosterDayRecords((s.email || '').toLowerCase(), date, className, courseId) }));
+        const chamadaNoDia = semAulaNoCalendario && alunosDaTurma.some(({ recs }) => recs.some(rec => rec && rec.origin !== 'login'));
+        const comGrade = !semAulaNoCalendario || mesmoAssim || chamadaNoDia;
+        const gradeAulas = comGrade ? aulasGrade : [];
 
-        const roster = filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)), matchedAdmin)
-            .map(s => {
+        const roster = alunosDaTurma
+            .map(({ s, recs }) => {
                 const email = (s.email || '').toLowerCase();
-                const recs = _rosterDayRecords(email, date, className, courseId);
                 // Cadastro encerrado fica fora das datas novas (H7b).
                 if (!_rosterListsStudent(s, { date, hasRecord: recs.length > 0, timezone, sinceOf })) return null;
                 // O registro que vale no dia (o mesmo da frequência): chamada, manual, login.
@@ -2305,6 +2763,16 @@ router.get('/api/admin/attendance/roster', (req, res) => {
             toleranciaMin: cfg.toleranciaMin, limiarRiscoPct: cfg.limiarRiscoPct,
             disciplinas: (course && course.disciplinas) || [],
             aulas: gradeAulas,
+            aulasGrade,
+            naoLetivo: dia.naoLetivo,
+            foraDoPeriodo: dia.foraDoPeriodo,
+            periodoLetivo: dia.periodo,
+            mesmoAssim: semAulaNoCalendario && comGrade,
+            chamadaNoDia,
+            // Grupo da chamada (null = turma inteira) e os grupos ativos da turma para o
+            // seletor "Toda a turma | grupo" (P5-S5).
+            grupo: groupFilter.group ? groupRules.groupLabel(db.memory, groupFilter.group.id) : null,
+            grupos: groupCourseId ? groupRules.groupOptionsForClass(db.memory, { courseId: groupCourseId, studentClass: className }).map(({ membros, ...group }) => group) : [],
             roster,
         });
     });
@@ -2323,6 +2791,7 @@ router.get('/api/admin/attendance/roster', (req, res) => {
 // regrava o aluno sem mudar nada não apagar a origem da situação.
 router.post('/api/admin/attendance/bulk', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ATTENDANCE_GROUP_BODY.check(req, res)) return;
         const className = String(req.body.studentClass || '').trim();
         const courseId = String(req.body.courseId || '').trim();
         const date = isValidIsoDate(req.body.date) ? req.body.date : null;
@@ -2331,6 +2800,12 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
         // `concluida` é só o marcador de workflow que a tela de chamada exibe.
         const concluida = req.body.concluida === true;
         if (!className || !courseId || !date || !entries) return res.status(400).json({ error: 'Curso, turma, data e lançamentos são obrigatórios.' });
+        // Turma encerrada não recebe chamada.
+        if (!assertClassOpen(findClassByNameAndCourse(db.memory.classes || [], className, courseId), { res })) return;
+        // Chamada de um grupo (P5-S5): só os membros são gravados; quem não é do grupo
+        // fica como estava (conta em skipped).
+        const groupFilter = _attendanceGroupFilter(req.body.groupId, courseId, className);
+        if (groupFilter.error) return res.status(groupFilter.status).json({ error: groupFilter.error, code: groupFilter.code });
         if (!Array.isArray(db.memory.attendance)) db.memory.attendance = [];
         const now = Date.now();
         const markedBy = (matchedAdmin && matchedAdmin.email) || 'admin';
@@ -2341,11 +2816,13 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
         const studentsByEmail = new Map();
         (db.memory.students || []).forEach(s => { if (s && s.email) studentsByEmail.set(String(s.email).toLowerCase(), s); });
         const pending = new Map();
+        const outsideGroup = new Set();
         entries.forEach(entry => {
             const email = String(entry && entry.email || '').trim().toLowerCase();
             if (!email) return;
             const student = studentsByEmail.get(email);
             if (!student || !_studentInClass(student, className, courseId)) return;
+            if (groupFilter.members && !groupFilter.members.has(email)) { outsideGroup.add(email); return; }
             pending.delete(email);
             pending.set(email, { entry, student });
         });
@@ -2367,7 +2844,7 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
 
         const added = [];
         let saved = 0;
-        let skipped = 0;
+        let skipped = outsideGroup.size;
         pending.forEach(({ entry, student }, email) => {
             // Cadastro encerrado que a chamada desta data não mostra (página aberta antes
             // do desligamento) não ganha registro novo. Sem registro na data, também não
@@ -2391,6 +2868,9 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
                 observacao,
                 markedBy,
                 timestamp: now,
+                // Chamada de um grupo (P5-S5): marca o registro, para o "Precisa de você" só
+                // dar a chamada do dia como concluída quando a turma toda foi coberta.
+                ...(groupFilter.group ? { grupoId: String(groupFilter.group.id) } : {}),
                 ...attendanceUtil.attendanceCarryOver(previous, { concluida, now }),
             };
             const prev = attendanceUtil.effectiveDayRecord(previous);
@@ -2408,27 +2888,68 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
         });
         db.memory.attendance = kept.concat(added);
         db.save();
-        res.json({ success: true, saved, skipped, concluida });
+        res.json({ success: true, saved, skipped, concluida, ...(groupFilter.group ? { groupId: groupFilter.group.id, foraDoGrupo: outsideGroup.size } : {}) });
     });
 });
 
 // Origem do registro como o professor lê ("login" é a presença automática pelo acesso).
 const ATT_ORIGIN_LABEL = { chamada: 'Chamada', manual: 'Manual', login: 'Automática (acesso do aluno)' };
+// Coluna "Fora da frequência" do registro arquivado na mesclagem de cadastros (C22).
+const MERGED_ATTENDANCE_EXPORT_NOTE = 'Sim: registro do cadastro mesclado (vale o do mesmo dia no cadastro que ficou)';
 
 // Exporta presença da turma em CSV (uma linha por aula; respeita período opcional).
+// Turma do curso (FUN-09, B11): com courseId, só os alunos da turma daquele curso e só as
+// linhas daquele curso (registro antigo sem curso continua entrando, como na chamada);
+// sem courseId (tela antiga), a turma precisa ser a única com esse nome, senão 400
+// course_required: antes, a turma homônima de outro curso entrava na planilha. from e to
+// ('AAAA-MM-DD', a tela manda o mês atual por padrão) limitam as datas; data que não
+// existe (2026-11-31) responde 400 com o campo, em vez de exportar o histórico inteiro.
+// Parâmetros conferidos por inputSchema (tipo e tamanho; repetido na URL vale o último,
+// como diz a API.md).
+const ATTENDANCE_EXPORT_QUERY = query({
+    studentClass: str({ max: 100, label: 'turma' }),
+    courseId: str({ max: 100, label: 'curso' }),
+    from: str({ max: 10, label: 'início do período' }),
+    to: str({ max: 10, label: 'fim do período' }),
+    // Exportar só um grupo da turma (P5-S5, C19).
+    groupId: adminIdField('grupo'),
+});
 router.get('/api/admin/attendance/export', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
-        const className = String(req.query.studentClass || '').trim();
+        const params = ATTENDANCE_EXPORT_QUERY.check(req, res);
+        if (!params) return undefined;
+        const className = params.studentClass || '';
         if (!className) return res.status(400).json({ error: 'Turma é obrigatória.' });
-        const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : null;
-        const to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : null;
-        const emailsInScope = new Set(filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className)), matchedAdmin).map(s => (s.email || '').toLowerCase()));
+        const from = params.from || null;
+        const to = params.to || null;
+        if (from && !isValidIsoDate(from)) return res.status(400).json({ success: false, error: 'O início do período não é uma data válida. Use uma data real no formato AAAA-MM-DD.', field: 'from' });
+        if (to && !isValidIsoDate(to)) return res.status(400).json({ success: false, error: 'O fim do período não é uma data válida. Use uma data real no formato AAAA-MM-DD.', field: 'to' });
+        if (from && to && from > to) return res.status(400).json({ error: 'O início do período é depois do fim.', field: 'from' });
+        let courseId = params.courseId || '';
+        const sameName = (db.memory.classes || []).filter(c => c && c.name === className);
+        if (courseId) {
+            if (!sameName.some(c => String(c.courseId || '') === courseId)) return res.status(404).json({ error: 'Turma não encontrada neste curso.', field: 'courseId' });
+        } else if (sameName.length > 1) {
+            return res.status(400).json({ error: 'Há turmas com este nome em mais de um curso: informe o curso.', field: 'courseId', code: 'course_required' });
+        } else if (sameName.length === 1) {
+            courseId = String(sameName[0].courseId || '');
+        }
+        // Exportar a chamada de um grupo (P5-S5): só as linhas dos membros. O grupo é da
+        // turma do curso informado (ou da única turma com esse nome, resolvida acima).
+        let groupFilter = { members: null, group: null };
+        if (String(params.groupId || '').trim()) {
+            groupFilter = _attendanceGroupFilter(params.groupId, courseId, className);
+            if (groupFilter.error) return res.status(groupFilter.status).json({ error: groupFilter.error, code: groupFilter.code });
+        }
+        const emailsInScope = new Set(filterStudentsForAdmin((db.memory.students || []).filter(s => _studentInClass(s, className, courseId)), matchedAdmin).map(s => (s.email || '').toLowerCase())
+            .filter(email => !groupFilter.members || groupFilter.members.has(email)));
         const nameByEmail = {};
         (db.memory.students || []).forEach(s => { if (s.email) nameByEmail[s.email.toLowerCase()] = (s.nomeSocial && s.nomeSocial.trim()) || s.name || ''; });
         // Nome de disciplina por curso.
         const discNome = {};
         (db.memory.courses || []).forEach(c => (c.disciplinas || []).forEach(d => { discNome[`${c.id}::${d.id}`] = d.nome; }));
-        let rows = (db.memory.attendance || []).filter(a => a.studentClass === className && emailsInScope.has(a.studentEmail));
+        let rows = (db.memory.attendance || []).filter(a => a.studentClass === className && emailsInScope.has(a.studentEmail)
+            && (!courseId || !a.courseId || String(a.courseId) === courseId));
         if (from) rows = rows.filter(a => (a.date || '') >= from);
         if (to) rows = rows.filter(a => (a.date || '') <= to);
         rows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (nameByEmail[a.studentEmail] || '').localeCompare(nameByEmail[b.studentEmail] || '', 'pt-BR'));
@@ -2436,24 +2957,35 @@ router.get('/api/admin/attendance/export', (req, res) => {
         // Excel e fórmula neutralizada (o nome vem do autocadastro do aluno; "=..." entre
         // aspas ainda era executado pelo Excel).
         const stLabel = { presente: 'Presente', falta: 'Falta', justificada: 'Justificada' };
-        const header = ['Data', 'Aluno', 'E-mail', 'Turma', 'Aula', 'Disciplina', 'Início', 'Status', 'Abonado', 'Justificativa', 'Origem'];
+        // Fora da frequência: a presença automática do login em dia não letivo (naoLetivoId)
+        // fica no arquivo, com o dia que a tirou da conta; o registro arquivado na mesclagem
+        // de cadastros (C22) também, com o motivo.
+        const header = ['Data', 'Aluno', 'E-mail', 'Turma', 'Aula', 'Disciplina', 'Início', 'Status', 'Abonado', 'Justificativa', 'Origem', 'Fora da frequência'];
         const lines = [header];
+        const nonSchoolName = new Map((Array.isArray(db.memory.nonSchoolDays) ? db.memory.nonSchoolDays : [])
+            .filter(item => item && item.id).map(item => [String(item.id), String(item.nome || '').trim()]));
         rows.forEach(a => {
             const just = a.justificativa || null;
+            const ignored = attendanceUtil.isIgnoredNonSchoolRecord(a);
+            const foraDaFrequencia = attendanceUtil.isArchivedAttendanceRecord(a)
+                ? MERGED_ATTENDANCE_EXPORT_NOTE
+                : (ignored ? `Sim: dia não letivo${nonSchoolName.get(String(a.naoLetivoId)) ? ` (${nonSchoolName.get(String(a.naoLetivoId))})` : ''}` : '');
             const abonado = just && just.abonado ? 'Sim' : '';
             const justTxt = just ? (just.texto || just.tipo || '') : '';
             attendanceUtil.recordAulas(a).forEach(aula => {
                 lines.push([
-                    a.date, nameByEmail[a.studentEmail] || '', a.studentEmail, a.studentClass,
+                    a.date, nameByEmail[a.studentEmail] || '', studentIdentity.publicStudentEmail(a.studentEmail), a.studentClass,
                     aula.ordem, discNome[`${a.courseId}::${aula.disciplinaId}`] || aula.disciplinaId || '', aula.inicio || '',
                     stLabel[aula.status] || aula.status || '', aula.status === 'justificada' ? abonado : '',
                     aula.status === 'justificada' ? justTxt : '', ATT_ORIGIN_LABEL[a.origin] || a.origin || '',
+                    foraDaFrequencia,
                 ]);
             });
         });
         const csv = buildCsv(lines);
         res.set('Content-Type', 'text/csv; charset=utf-8');
-        res.set('Content-Disposition', `attachment; filename="presenca_${className.replace(/[^a-z0-9]/gi, '_')}.csv"`);
+        const groupSuffix = groupFilter.group ? `_${String(groupFilter.group.nome || 'grupo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '_')}` : '';
+        res.set('Content-Disposition', `attachment; filename="presenca_${className.replace(/[^a-z0-9]/gi, '_')}${groupSuffix}.csv"`);
         res.send(csv);
     });
 });
@@ -2461,7 +2993,44 @@ router.get('/api/admin/attendance/export', (req, res) => {
 
 
 // ===================== AVISOS / COMUNICADOS =====================
-const ANN_TARGETS = ['todos', 'curso', 'turma', 'aluno'];
+// 'grupo' (P5-S5, D18): targetValue é o id de um grupo ativo da turma (courseId e
+// studentClass obrigatórios); o aviso chega só aos membros atuais do grupo e deixa de
+// valer quando ele é arquivado.
+const ANN_TARGETS = ['todos', 'curso', 'turma', 'aluno', 'grupo'];
+// Destino de aviso e de evento do calendário (inputSchema): texto, com o tamanho do maior
+// valor que cabe (e-mail do aluno, 254; id do grupo, nome da turma). Antes o destino ia
+// por String(): um objeto virava '[object Object]' e uma lista de um item passava como o id.
+const announcementTargetFields = () => ({
+    target: adminTextField(20, 'destino'),
+    targetValue: adminTextField(254, 'destino'),
+    courseId: adminIdField('curso'),
+    studentClass: adminTextField(200, 'turma'),
+});
+const ANNOUNCEMENT_TARGET_SCHEMA = body(announcementTargetFields());
+
+// Confere o destino 'grupo' de um aviso ou evento: o grupo precisa ser da turma
+// informada e estar ativo; na edição, o mesmo grupo de antes passa mesmo arquivado (o
+// professor corrige o texto de um aviso antigo). Devolve { groupId } ou { error }.
+function _groupTarget(matchedAdmin, { groupId, courseId, studentClass, keepGroupId = null }) {
+    const id = String(groupId || '').trim();
+    const course = String(courseId || '').trim();
+    const className = String(studentClass || '').trim();
+    if (!id) return { status: 400, error: 'Escolha o grupo.' };
+    if (!course || !className) return { status: 400, error: 'Escolha a turma do grupo.' };
+    if (!adminCanAccessClass(matchedAdmin, className, course)) return { status: 403, error: 'Turma fora do seu escopo.' };
+    const cls = { courseId: course, studentClass: className };
+    const group = groupRules.activeGroupInClass(db.memory, cls, id);
+    if (group) return { groupId: String(group.id) };
+    const kept = keepGroupId && id === String(keepGroupId) ? groupRules.findGroup(db.memory, id) : null;
+    if (kept && String(kept.courseId || '') === course && String(kept.studentClass || '') === className) return { groupId: id };
+    return { status: 400, error: 'Grupo não encontrado nesta turma (ele pode ter sido arquivado).' };
+}
+
+// Aviso ou evento como o painel lê: com o grupo do destino (nome, conjunto, arquivado).
+function _withGroupLabel(item) {
+    if (!item || item.target !== 'grupo') return item;
+    return { ...item, grupo: groupRules.groupLabel(db.memory, item.targetValue) };
+}
 
 function _annProfessorScope(matchedAdmin) {
     const assignments = (matchedAdmin.assignedClasses || []).filter(item => item && typeof item === 'object');
@@ -2470,7 +3039,7 @@ function _annProfessorScope(matchedAdmin) {
     return { assigned, courseIds };
 }
 function _annInScope(a, matchedAdmin) {
-    if (!isProfessorAccount(matchedAdmin)) return true;
+    if (accountScopeKind(matchedAdmin) === 'tudo') return true;
     if (a.target === 'todos') return true;
     if (a.target === 'turma') return adminCanAccessClass(matchedAdmin, a.targetValue, a.courseId);
     if (a.target === 'curso') return adminAllowedCourseIds(matchedAdmin).has(String(a.courseId || a.targetValue));
@@ -2478,6 +3047,7 @@ function _annInScope(a, matchedAdmin) {
         const student = (db.memory.students || []).find(item => String(item.email || '').toLowerCase() === String(a.targetValue || '').toLowerCase());
         return !!student && adminCanAccessStudent(matchedAdmin, student);
     }
+    if (a.target === 'grupo') return !!a.studentClass && adminCanAccessClass(matchedAdmin, a.studentClass, a.courseId);
     return false;
 }
 
@@ -2486,7 +3056,7 @@ function _annInScope(a, matchedAdmin) {
 // do escopo dele (antes o 'todos' contava como escopo de todo mundo e o professor
 // apagava ou redirecionava o aviso da direção).
 function _annCanChange(a, matchedAdmin) {
-    if (!isProfessorAccount(matchedAdmin)) return true;
+    if (isFullAdmin(matchedAdmin)) return true;
     if (!a || a.target === 'todos' || !ANN_TARGETS.includes(a.target)) return false;
     return _annInScope(a, matchedAdmin);
 }
@@ -2501,6 +3071,7 @@ router.get('/api/admin/announcements', (req, res) => {
                 if (a.target === 'todos') return true;
                 if (a.target === 'curso') return String(a.courseId || a.targetValue) === courseId;
                 if (a.target === 'turma') return String(a.courseId || '') === courseId && String(a.targetValue || '') === studentClass;
+                if (a.target === 'grupo') return String(a.courseId || '') === courseId && String(a.studentClass || '') === studentClass;
                 if (a.target === 'aluno') {
                     if (a.courseId || a.studentClass) return String(a.courseId || '') === courseId && String(a.studentClass || '') === studentClass;
                     const student = (db.memory.students || []).find(item => String(item.email || '').toLowerCase() === String(a.targetValue || '').toLowerCase());
@@ -2510,17 +3081,18 @@ router.get('/api/admin/announcements', (req, res) => {
             });
         }
         list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
-        res.json(list.map(a => ({ ...a, readCount: (a.readBy || []).length, canEdit: _annCanChange(a, matchedAdmin) })));
+        res.json(list.map(a => ({ ..._withGroupLabel(a), readCount: (a.readBy || []).length, canEdit: _annCanChange(a, matchedAdmin) })));
     });
 });
 
 router.post('/api/admin/announcements', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const { title, message, target, targetValue, courseId, studentClass, priority, pinned, expiresAt } = req.body || {};
         if (!title || !message) return res.status(400).json({ error: 'Título e mensagem são obrigatórios.' });
         const tgt = ANN_TARGETS.includes(target) ? target : 'turma';
-        if (isProfessorAccount(matchedAdmin)) {
-            if (tgt === 'todos') return res.status(403).json({ error: 'Professor não pode enviar aviso para toda a instituição.' });
+        if (!isFullAdmin(matchedAdmin)) {
+            if (tgt === 'todos') return res.status(403).json({ error: 'Só o administrador envia aviso para toda a instituição.' });
             if (tgt === 'turma' && !adminCanAccessClass(matchedAdmin, targetValue, courseId)) return res.status(403).json({ error: 'Turma fora do seu escopo.' });
             if (tgt === 'curso' && !adminAllowedCourseIds(matchedAdmin).has(String(courseId || targetValue))) return res.status(403).json({ error: 'Curso fora do seu escopo.' });
         }
@@ -2532,6 +3104,10 @@ router.post('/api/admin/announcements', (req, res) => {
             if (!student) return res.status(400).json({ error: 'Nenhum aluno cadastrado com esse e-mail.' });
             if (!studentClass || !studentBelongsToClass(student, studentClass, courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
         }
+        if (tgt === 'grupo') {
+            const checked = _groupTarget(matchedAdmin, { groupId: targetValue, courseId, studentClass });
+            if (checked.error) return res.status(checked.status).json({ error: checked.error, field: 'targetValue' });
+        }
         if (!Array.isArray(db.memory.announcements)) db.memory.announcements = [];
         const ann = {
             id: 'ann_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -2540,7 +3116,7 @@ router.post('/api/admin/announcements', (req, res) => {
             target: tgt,
             targetValue: tgt === 'todos' ? '' : String(targetValue || '').trim(),
             courseId: tgt === 'todos' ? null : String(courseId || (tgt === 'curso' ? targetValue : '')).trim(),
-            studentClass: tgt === 'turma' ? String(targetValue || '').trim() : tgt === 'aluno' ? String(studentClass || '').trim() : '',
+            studentClass: tgt === 'turma' ? String(targetValue || '').trim() : (tgt === 'aluno' || tgt === 'grupo') ? String(studentClass || '').trim() : '',
             priority: priority === 'alta' ? 'alta' : 'normal',
             pinned: !!pinned,
             expiresAt: (expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) ? expiresAt : null,
@@ -2551,12 +3127,13 @@ router.post('/api/admin/announcements', (req, res) => {
         };
         db.memory.announcements.push(ann);
         db.save();
-        res.json({ success: true, announcement: ann });
+        res.json({ success: true, announcement: _withGroupLabel(ann) });
     });
 });
 
 router.post('/api/admin/announcements/update', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const { id, title, message, target, targetValue, courseId, studentClass, priority, pinned, expiresAt } = req.body || {};
         const ann = (db.memory.announcements || []).find(a => a.id === id);
         if (!ann) return res.status(404).json({ error: 'Aviso não encontrado.' });
@@ -2564,8 +3141,8 @@ router.post('/api/admin/announcements/update', (req, res) => {
             return res.status(403).json({ error: ann.target === 'todos' ? 'Só o administrador edita aviso para toda a instituição.' : 'Aviso fora do seu escopo.' });
         }
         const tgt = ANN_TARGETS.includes(target) ? target : ann.target;
-        if (isProfessorAccount(matchedAdmin)) {
-            if (tgt === 'todos') return res.status(403).json({ error: 'Professor não pode enviar para toda a instituição.' });
+        if (!isFullAdmin(matchedAdmin)) {
+            if (tgt === 'todos') return res.status(403).json({ error: 'Só o administrador envia aviso para toda a instituição.' });
             if (tgt === 'turma' && !adminCanAccessClass(matchedAdmin, targetValue, courseId || ann.courseId)) return res.status(403).json({ error: 'Turma fora do seu escopo.' });
             if (tgt === 'curso' && !adminAllowedCourseIds(matchedAdmin).has(String(courseId || targetValue))) return res.status(403).json({ error: 'Curso fora do seu escopo.' });
         }
@@ -2575,18 +3152,27 @@ router.post('/api/admin/announcements/update', (req, res) => {
             if (!student) return res.status(400).json({ error: 'Nenhum aluno cadastrado com esse e-mail.' });
             if (!studentClass || !studentBelongsToClass(student, studentClass, courseId || ann.courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
         }
+        if (tgt === 'grupo') {
+            const checked = _groupTarget(matchedAdmin, {
+                groupId: targetValue !== undefined ? targetValue : ann.targetValue,
+                courseId: courseId || ann.courseId,
+                studentClass: studentClass || ann.studentClass,
+                keepGroupId: ann.target === 'grupo' ? ann.targetValue : null,
+            });
+            if (checked.error) return res.status(checked.status).json({ error: checked.error, field: 'targetValue' });
+        }
         if (title !== undefined) ann.title = String(title).slice(0, 200);
         if (message !== undefined) ann.message = String(message).slice(0, 5000);
         ann.target = tgt;
         ann.targetValue = tgt === 'todos' ? '' : String(targetValue !== undefined ? targetValue : ann.targetValue || '').trim();
         ann.courseId = tgt === 'todos' ? null : String(courseId || ann.courseId || (tgt === 'curso' ? ann.targetValue : '')).trim();
-        ann.studentClass = tgt === 'turma' ? ann.targetValue : tgt === 'aluno' ? String(studentClass || ann.studentClass || '').trim() : '';
+        ann.studentClass = tgt === 'turma' ? ann.targetValue : (tgt === 'aluno' || tgt === 'grupo') ? String(studentClass || ann.studentClass || '').trim() : '';
         if (priority !== undefined) ann.priority = priority === 'alta' ? 'alta' : 'normal';
         if (pinned !== undefined) ann.pinned = !!pinned;
         if (expiresAt !== undefined) ann.expiresAt = (expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) ? expiresAt : null;
         ann.updatedAt = Date.now();
         db.save();
-        res.json({ success: true, announcement: ann });
+        res.json({ success: true, announcement: _withGroupLabel(ann) });
     });
 });
 
@@ -2628,9 +3214,31 @@ function deletedItemCopy(item) {
 const CALENDAR_TYPES = ['aula', 'prova', 'entrega', 'aviso', 'reuniao', 'outro'];
 
 function _calendarTargetAllowed(matchedAdmin, target, targetValue, courseId) {
-    if (!isProfessorAccount(matchedAdmin)) return true;
+    if (accountScopeKind(matchedAdmin) === 'tudo') return true;
     if (target === 'curso') return adminAllowedCourseIds(matchedAdmin).has(String(courseId || targetValue));
     return adminCanAccessClass(matchedAdmin, targetValue, courseId);
+}
+
+// Destino do evento do calendário: 'curso', 'turma' ou 'grupo' (P5-S5; targetValue = id
+// do grupo e studentClass a turma dele). Devolve { target, targetValue, studentClass } ou
+// { status, error }. item: o evento que está sendo editado (o grupo dele passa mesmo
+// arquivado).
+function _calendarTarget(matchedAdmin, body, courseId, item = null) {
+    const target = body.target === 'turma' ? 'turma' : body.target === 'grupo' ? 'grupo' : 'curso';
+    if (target === 'grupo') {
+        const studentClass = String(body.studentClass || (item && item.studentClass) || '').trim();
+        const checked = _groupTarget(matchedAdmin, {
+            groupId: body.targetValue,
+            courseId,
+            studentClass,
+            keepGroupId: item && item.target === 'grupo' ? item.targetValue : null,
+        });
+        if (checked.error) return checked;
+        return { target, targetValue: checked.groupId, studentClass };
+    }
+    const targetValue = target === 'curso' ? courseId : String(body.targetValue || '').trim();
+    if (targetValue && !_calendarTargetAllowed(matchedAdmin, target, targetValue, courseId)) return { status: 403, error: 'Destino fora do seu escopo.' };
+    return { target, targetValue, studentClass: target === 'turma' ? targetValue : '' };
 }
 
 router.get('/api/admin/announcements/calendar', (req, res) => {
@@ -2641,7 +3249,12 @@ router.get('/api/admin/announcements/calendar', (req, res) => {
             .filter(item => item.kind === 'calendar'
                 && _annInScope(item, matchedAdmin)
                 && (!courseId || item.courseId === courseId)
-                && (!studentClass || item.target === 'curso' || item.targetValue === studentClass))
+                && (!studentClass || item.target === 'curso'
+                    || (item.target === 'grupo' ? item.studentClass === studentClass : item.targetValue === studentClass)))
+            .map(_withGroupLabel)
+            // Dias não letivos que valem para o curso e a turma (FUN-15), como itens só de
+            // leitura (kind 'nonSchoolDay', readOnly): mudam pela rota deles, não por aqui.
+            .concat(courseId ? nonSchoolDayCalendarItems(db.memory, { courseId, studentClass }) : [])
             .sort((a, b) => String(a.eventDate).localeCompare(String(b.eventDate)) || String(a.startTime || '').localeCompare(String(b.startTime || '')));
         res.json(list);
     });
@@ -2649,16 +3262,20 @@ router.get('/api/admin/announcements/calendar', (req, res) => {
 
 router.post('/api/admin/announcements/calendar', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const body = req.body || {};
         const title = String(body.title || '').trim();
         const eventDate = String(body.eventDate || '');
         const courseId = String(body.courseId || '').trim();
-        const target = body.target === 'turma' ? 'turma' : 'curso';
-        const targetValue = target === 'curso' ? courseId : String(body.targetValue || '').trim();
-        if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !courseId || !targetValue) {
+        const isGroup = body.target === 'grupo';
+        const plainTarget = body.target === 'turma' ? 'turma' : 'curso';
+        const plainValue = plainTarget === 'curso' ? courseId : String(body.targetValue || '').trim();
+        if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !courseId || (!isGroup && !plainValue)) {
             return res.status(400).json({ error: 'Título, data, curso e destino são obrigatórios.' });
         }
-        if (!_calendarTargetAllowed(matchedAdmin, target, targetValue, courseId)) return res.status(403).json({ error: 'Destino fora do seu escopo.' });
+        const destination = _calendarTarget(matchedAdmin, body, courseId);
+        if (destination.error) return res.status(destination.status).json({ error: destination.error, field: 'targetValue' });
+        const { target, targetValue } = destination;
         if (!Array.isArray(db.memory.announcements)) db.memory.announcements = [];
         const item = {
             id: 'cal_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -2672,6 +3289,7 @@ router.post('/api/admin/announcements/calendar', (req, res) => {
             target,
             targetValue,
             courseId,
+            ...(target === 'grupo' ? { studentClass: destination.studentClass } : {}),
             author: matchedAdmin?.email || 'admin',
             authorName: matchedAdmin?.name || '',
             createdAt: Date.now(),
@@ -2679,23 +3297,26 @@ router.post('/api/admin/announcements/calendar', (req, res) => {
         };
         db.memory.announcements.push(item);
         db.save();
-        res.json({ success: true, event: item });
+        res.json({ success: true, event: _withGroupLabel(item) });
     });
 });
 
 router.post('/api/admin/announcements/calendar/update', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!ANNOUNCEMENT_TARGET_SCHEMA.check(req, res)) return;
         const body = req.body || {};
         const item = (db.memory.announcements || []).find(entry => entry.id === body.id && entry.kind === 'calendar');
         if (!item) return res.status(404).json({ error: 'Evento não encontrado.' });
         if (!_annInScope(item, matchedAdmin)) return res.status(403).json({ error: 'Evento fora do seu escopo.' });
-        const target = body.target === 'turma' ? 'turma' : 'curso';
         const courseId = String(body.courseId || item.courseId || '').trim();
-        const targetValue = target === 'curso' ? courseId : String(body.targetValue || '').trim();
-        if (!_calendarTargetAllowed(matchedAdmin, target, targetValue, courseId)) return res.status(403).json({ error: 'Destino fora do seu escopo.' });
-        if (!String(body.title || '').trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate || '') || !courseId || !targetValue) {
+        const isGroup = body.target === 'grupo';
+        const plainValue = body.target === 'turma' ? String(body.targetValue || '').trim() : courseId;
+        if (!String(body.title || '').trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.eventDate || '') || !courseId || (!isGroup && !plainValue)) {
             return res.status(400).json({ error: 'Título, data, curso e destino são obrigatórios.' });
         }
+        const destination = _calendarTarget(matchedAdmin, body, courseId, item);
+        if (destination.error) return res.status(destination.status).json({ error: destination.error, field: 'targetValue' });
+        const { target, targetValue } = destination;
         item.title = String(body.title).trim().slice(0, 200);
         item.message = String(body.description || '').slice(0, 5000);
         item.eventDate = body.eventDate;
@@ -2705,9 +3326,11 @@ router.post('/api/admin/announcements/calendar/update', (req, res) => {
         item.target = target;
         item.targetValue = targetValue;
         item.courseId = courseId;
+        if (target === 'grupo') item.studentClass = destination.studentClass;
+        else delete item.studentClass;
         item.updatedAt = Date.now();
         db.save();
-        res.json({ success: true, event: item });
+        res.json({ success: true, event: _withGroupLabel(item) });
     });
 });
 
@@ -2724,7 +3347,7 @@ router.post('/api/admin/announcements/calendar/delete', (req, res) => {
             action: 'calendar_event_deleted',
             category: 'academic',
             courseId: item.courseId || undefined,
-            studentClass: item.target === 'turma' && item.targetValue ? item.targetValue : undefined,
+            studentClass: item.target === 'turma' && item.targetValue ? item.targetValue : (item.target === 'grupo' && item.studentClass ? item.studentClass : undefined),
             details: { deleted: deletedItemCopy(item) },
         });
         db.save();
@@ -2733,69 +3356,56 @@ router.post('/api/admin/announcements/calendar/delete', (req, res) => {
 });
 
 
-// Emitir certificado (Fase 4)
+// Emitir e cancelar certificado pela tela antiga (Fase 4; a tela em cache no navegador
+// ainda chama). B16 / P4-S11 (FUN-07): as duas chamam o mesmo emissor da tela nova
+// (routes/adminCertificates.js, utils/certificates.js): código de crypto, fotografia do
+// que vai impresso, aluno conferido (antes não era), requisitos (422 not_eligible sem
+// "emitir mesmo assim") e cancelamento com motivo ('Motivo não informado (tela antiga)'
+// quando a tela não manda; cancelar o que já está cancelado continua 200, sem gravar).
+// A resposta continua { success, certificate }.
 router.post('/api/admin/student/certificates/issue', ADMIN_SCHEMAS.certificateIssue, (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
+    validateAdmin(req, res, async (config, matchedAdmin) => {
         const email = (req.body.email || '').trim().toLowerCase();
         const courseName = (req.body.courseName || '').trim();
-        if (!email || !courseName) return res.status(400).json({ error: 'Aluno e curso são obrigatórios.' });
-        if (!Array.isArray(db.memory.certificates)) db.memory.certificates = [];
-        const code = 'CERT-' + Math.random().toString(16).slice(2, 6).toUpperCase() + '-' + Date.now().toString(36).toUpperCase();
-        const cert = {
-            id: 'cert_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
-            studentEmail: email,
-            courseId: req.body.courseId || '',
-            courseName,
-            code,
-            status: 'Emitido',
-            issuedAt: Date.now(),
-            issuedBy: (matchedAdmin && matchedAdmin.email) || 'admin',
-        };
-        db.memory.certificates.push(cert);
-        recordAudit(db.memory, {
-            req,
-            actor: matchedAdmin,
-            action: 'certificate_issued',
-            category: 'academic',
-            studentEmail: email,
-            courseId: cert.courseId || undefined,
-            details: { certificateId: cert.id, code: cert.code, courseName: cert.courseName },
-        });
-        db.save();
-        res.json({ success: true, certificate: cert });
+        if (!email || (!courseName && !req.body.courseId)) return res.status(400).json({ error: 'Aluno e curso são obrigatórios.' });
+        const result = certificateRoutes.issueFromOldRoute(req, matchedAdmin);
+        if (!result.ok) {
+            const payload = { success: false, error: result.error };
+            ['field', 'code', 'motivos', 'certificateId'].forEach(key => { if (result[key] !== undefined) payload[key] = result[key]; });
+            return res.status(result.status || 400).json(payload);
+        }
+        certificateRoutes.auditIssued(req, matchedAdmin, result.certificate);
+        await db.save({ only: ['certificates', 'auditLogs'] });
+        res.json({ success: true, certificate: result.certificate });
     });
 });
 
-// Cancelar certificado (Fase 4)
-router.post('/api/admin/student/certificates/revoke', (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
-        const { id } = req.body;
-        const cert = (db.memory.certificates || []).find(c => c.id === id);
-        if (!cert) return res.status(404).json({ error: 'Certificado não encontrado.' });
-        const previousStatus = cert.status || 'Emitido';
-        cert.status = 'Cancelado';
-        cert.revokedAt = Date.now();
-        cert.revokedBy = (matchedAdmin && matchedAdmin.email) || 'admin';
-        recordAudit(db.memory, {
-            req,
-            actor: matchedAdmin,
-            action: 'certificate_revoked',
-            category: 'academic',
-            studentEmail: cert.studentEmail || undefined,
-            courseId: cert.courseId || undefined,
-            before: { status: previousStatus },
-            after: { status: cert.status },
-            details: { certificateId: cert.id, code: cert.code, courseName: cert.courseName },
-        });
-        db.save();
+router.post('/api/admin/student/certificates/revoke', ADMIN_SCHEMAS.certificateRevoke, (req, res) => {
+    validateAdmin(req, res, async (config, matchedAdmin) => {
+        const result = certificateRoutes.revokeFromOldRoute(req, matchedAdmin);
+        if (!result.ok) {
+            const payload = { error: result.error };
+            if (result.code) payload.code = result.code;
+            if (result.field) payload.field = result.field;
+            return res.status(result.status || 400).json(payload);
+        }
+        if (result.unchanged) return res.json({ success: true });
+        certificateRoutes.auditRevoked(req, matchedAdmin, result.certificate, result.previousStatus);
+        await db.save({ only: ['certificates', 'auditLogs'] });
         res.json({ success: true });
     });
 });
+
+// Versões da prova (versionSnapshots, com o gabarito) só para quem prepara prova
+// (page.exams): classWithoutAnswerKeys em utils/examAnswerKeyView.js (B1, papel "sem
+// notas"). Também o histórico de montagens e as avaliações personalizadas da turma.
 
 // Obter lista completa de turmas cadastradas (administrador)
 router.get('/api/admin/classes', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const classes = readJSON(DB_CLASSES_FILE);
+        const withAnswerKeys = canReadExamVersions(matchedAdmin);
+        // Contagem dos professores da turma: papel professor mesmo (isProfessorAccount).
         const professors = (db.memory.admins || []).filter(account => isProfessorAccount(account));
         const students = db.memory.students || [];
         const courseId = String(req.query.courseId || '').trim();
@@ -2803,7 +3413,10 @@ router.get('/api/admin/classes', (req, res) => {
         res.json(filterClassesForAdmin(classes, matchedAdmin)
           .filter(cls => (!courseId || String(cls.courseId) === courseId) && (!studentClass || cls.name === studentClass))
           .map(cls => ({
-            ...cls,
+            ...(withAnswerKeys ? cls : classWithoutAnswerKeys(cls)),
+            // Encerramento (B10): a tela recebe a situação, sem a cópia dos critérios.
+            encerramento: classClosureView(cls),
+            encerrada: isClassClosed(cls),
             attendanceConfig: attendanceUtil.effectiveAttendanceConfig(cls),
             studentCount: students.filter(student => studentBelongsToClass(student, cls.name, cls.courseId)).length,
             professorCount: professors.filter(account => adminCanAccessClass(account, cls.name, cls.courseId)).length,
@@ -2817,7 +3430,7 @@ router.get('/api/admin/course-summaries', (req, res) => {
         const allowedCourseIds = adminAllowedCourseIds(matchedAdmin);
         const courses = (db.memory.courses || []).filter(course =>
             (includeDeleted || !isDeletedCourse(course)) &&
-            (!isProfessorAccount(matchedAdmin) || allowedCourseIds.has(course.id))
+            (accountScopeKind(matchedAdmin) === 'tudo' || allowedCourseIds.has(course.id))
         );
         const classes = filterClassesForAdmin(readJSON(DB_CLASSES_FILE), matchedAdmin)
             .filter(cls => cls.status !== 'inactive' && cls.status !== 'deleted' && cls.active !== false && !cls.deletedAt);
@@ -2837,6 +3450,10 @@ router.get('/api/admin/course-summaries', (req, res) => {
                     period: cls.period || '',
                     registrationEnabled: cls.registrationEnabled !== false,
                     attendanceConfig: attendanceUtil.effectiveAttendanceConfig(cls),
+                    // Período letivo da turma (B5 / P2-S7): o id gravado e o resumo do
+                    // período (null quando não tem, ou quando o período não vale mais).
+                    periodoLetivoId: cls.periodoLetivoId || null,
+                    periodoLetivo: termSummary(termForClass(db.memory, cls)),
                     studentCount: students.filter(student => studentBelongsToClass(student, cls.name, cls.courseId)).length,
                     professorCount: (db.memory.admins || []).filter(account => isProfessorAccount(account) && adminCanAccessClass(account, cls.name, cls.courseId)).length,
                 })),
@@ -2858,6 +3475,7 @@ router.get('/api/admin/course-summaries', (req, res) => {
 // Cadastrar nova turma (administrador)
 router.post('/api/admin/class/create', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!CLASS_TERM_SCHEMA.check(req, res)) return;
         const { name, period, courseId } = req.body;
         const normalizedPeriod = normalizeClassPeriod(period);
         if (!name || !normalizedPeriod || name.trim() === '' || !courseId) {
@@ -2892,27 +3510,41 @@ router.post('/api/admin/class/create', (req, res) => {
         const disciplinaIds = new Set(((course && course.disciplinas) || []).map(d => d.id));
         const attendanceConfig = attendanceUtil.sanitizeAttendanceConfig(req.body.attendanceConfig, disciplinaIds)
             || attendanceUtil.configDefault();
+        // Período letivo da turma (fase 3, B5 / P2-S7): opcional; sem ele a turma funciona
+        // como sempre (todo dia de grade é letivo).
+        const term = resolveClassTermInput(db.memory, matchedAdmin, course, req.body.periodoLetivoId);
+        if (!term.ok) return res.status(term.status).json({ success: false, error: term.error, field: term.field, ...(term.code ? { code: term.code } : {}) });
 
+        // Autocadastro: aberto como sempre; o assistente de primeiro uso (A21) cria a turma
+        // já fechada (registrationEnabled false), sem a janela em que ela ficaria aberta.
+        if (req.body.registrationEnabled !== undefined && typeof req.body.registrationEnabled !== 'boolean') {
+            return res.status(400).json({ success: false, error: 'O campo "autocadastro" está em formato inválido.', field: 'registrationEnabled' });
+        }
         const newClass = {
             name: className,
             period: normalizedPeriod,
             courseId: courseId,
-            registrationEnabled: true,
+            registrationEnabled: req.body.registrationEnabled !== false,
             examConfigs: {},
             releasedItems: defaultReleasedItems,
             attendanceConfig,
             contentOverrides: { materials: {}, evaluations: {}, unitNames: {}, extraUnits: [], structure: null }
         };
+        // As apostilas liberadas aqui não passam pelo interruptor: a marca diz ao relatório
+        // de liberações que vieram da criação da turma (utils/releaseBaseline.js).
+        markReleaseBaseline(newClass, 'turma_nova');
+        if (term.change && term.value) newClass.periodoLetivoId = term.value;
         classes.push(newClass);
 
         recordAcademicAudit(req, matchedAdmin, 'class_created', { courseId, className }, null, newClass);
-        writeJSON(DB_CLASSES_FILE, classes);
+        db.save({ only: ['classes', 'auditLogs'] });
         res.json({ success: true });
     });
 });
 
 router.post('/api/admin/class/update', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
+        if (!CLASS_TERM_SCHEMA.check(req, res)) return;
         const name = String(req.body.name || '').trim().toUpperCase();
         const courseId = String(req.body.courseId || '').trim();
         if (!name || !courseId) return res.status(400).json({ error: 'Nome da turma ou curso não informado.' });
@@ -2920,38 +3552,77 @@ router.post('/api/admin/class/update', (req, res) => {
         const cls = classes.find(item => item.name === name && String(item.courseId) === courseId);
         if (!cls) return res.status(404).json({ error: 'Turma não encontrada.' });
         const before = { ...cls };
+        const course = (db.memory.courses || []).find(c => String(c.id) === courseId);
+        // Período letivo (fase 3, B5 / P2-S7), conferido antes de mudar qualquer coisa: sem
+        // o campo, fica como está; null ou vazio tira a turma do período; o id liga (a um
+        // período encerrado, só se já era o dela).
+        const term = resolveClassTermInput(db.memory, matchedAdmin, course, req.body.periodoLetivoId, cls.periodoLetivoId);
+        if (!term.ok) return res.status(term.status).json({ success: false, error: term.error, field: term.field, ...(term.code ? { code: term.code } : {}) });
+        let nextAttendanceConfig = null;
+        if (req.body.attendanceConfig !== undefined) {
+            const disciplinaIds = new Set(((course && course.disciplinas) || []).map(d => d.id));
+            nextAttendanceConfig = attendanceUtil.sanitizeAttendanceConfig(req.body.attendanceConfig, disciplinaIds);
+            if (!nextAttendanceConfig) return res.status(400).json({ error: 'Configuração de presença inválida.' });
+        }
+        // Turma encerrada (B10): a grade da semana, a tolerância, o limiar de risco e o
+        // período letivo mudam as aulas previstas, as faltas permitidas e a situação; ficam
+        // como estavam até reabrir. Turno e cadastro aberto não mexem em nota nem presença.
+        const changesAttendance = nextAttendanceConfig
+            && JSON.stringify(nextAttendanceConfig) !== JSON.stringify(attendanceUtil.sanitizeAttendanceConfig(attendanceUtil.effectiveAttendanceConfig(cls), new Set(((course && course.disciplinas) || []).map(d => d.id))));
+        const changesTerm = term.change && (term.value || null) !== (cls.periodoLetivoId || null);
+        if ((changesAttendance || changesTerm) && !assertClassOpen(cls, { res, message: CLOSED_CLASS_SETTINGS_REFUSAL })) return;
         if (req.body.period !== undefined) {
             const period = normalizeClassPeriod(req.body.period);
             if (!period) return res.status(400).json({ error: 'Período inválido. Selecione Manhã, Tarde ou Noite.' });
             cls.period = period;
         }
         if (req.body.registrationEnabled !== undefined) cls.registrationEnabled = !!req.body.registrationEnabled;
-        if (req.body.attendanceConfig !== undefined) {
-            const course = (db.memory.courses || []).find(c => String(c.id) === courseId);
-            const disciplinaIds = new Set(((course && course.disciplinas) || []).map(d => d.id));
-            const cfg = attendanceUtil.sanitizeAttendanceConfig(req.body.attendanceConfig, disciplinaIds);
-            if (!cfg) return res.status(400).json({ error: 'Configuração de presença inválida.' });
-            cls.attendanceConfig = cfg;
+        if (nextAttendanceConfig) cls.attendanceConfig = nextAttendanceConfig;
+        if (term.change) {
+            if (term.value) cls.periodoLetivoId = term.value;
+            else delete cls.periodoLetivoId;
         }
         recordAcademicAudit(req, matchedAdmin, 'class_updated', { courseId, className: name }, before, { ...cls });
-        writeJSON(DB_CLASSES_FILE, classes);
+        db.save({ only: ['classes', 'auditLogs'] });
         res.json({ success: true, class: cls });
     });
 });
 
-// Define a lista de disciplinas de um curso (usada na grade de presença das turmas).
+// Disciplina (fase 3, B5 / P2-S7): os campos novos são opcionais; id, nome e cor seguem
+// a normalização de sempre (sanitizeDisciplinas).
+const DISCIPLINAS_SCHEMA = body({
+    disciplinas: list(shape({
+        cargaHoraria: int({ min: 0, max: attendanceUtil.DISCIPLINA_CARGA_MAX, coerce: true, nullable: true, emptyAsNull: true, label: 'carga horária' }),
+        professor: str({ max: 80, nullable: true, label: 'professor responsável' }),
+        modulos: list(str({ max: 200, label: 'módulo' }), { max: 60, nullable: true, label: 'módulos da disciplina' }),
+    }, { nullable: true, label: 'disciplina' }), { max: 100, label: 'disciplinas' }),
+});
+
+// Define a lista de disciplinas de um curso (usada na grade de presença das turmas) e,
+// desde a fase 3 (B5 / P2-S7, FUN-05), a carga horária, o professor responsável e os
+// módulos de cada uma. Item sem um campo novo mantém o que estava gravado na disciplina
+// de mesmo id (a tela de antes manda só id, nome e cor); null ou vazio apaga. Módulo novo
+// na disciplina que não existe no curso, ou módulo em duas disciplinas, é recusado (400
+// com field); o que a disciplina já tinha e saiu da estrutura fica como estava.
 router.post('/api/admin/course/disciplinas', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const courseId = String(req.body.courseId || '').trim();
         if (!courseId) return res.status(400).json({ error: 'Curso não informado.' });
         const course = (db.memory.courses || []).find(c => String(c.id) === courseId);
         if (!course) return res.status(404).json({ error: 'Curso não encontrado.' });
-        const disciplinas = attendanceUtil.sanitizeDisciplinas(req.body.disciplinas);
+        if (!Array.isArray(req.body.disciplinas)) return res.status(400).json({ error: 'Lista de disciplinas inválida.' });
+        if (!DISCIPLINAS_SCHEMA.check(req, res)) return;
+        const disciplinas = attendanceUtil.sanitizeDisciplinas(req.body.disciplinas, course.disciplinas);
         if (!disciplinas) return res.status(400).json({ error: 'Lista de disciplinas inválida.' });
+        const moduleIds = structureModuleIds(course.structure, ...(db.memory.classes || [])
+            .filter(cls => cls && String(cls.courseId) === courseId)
+            .map(cls => effectiveStructure(courseId, cls.name)?.structure));
+        const problem = attendanceUtil.disciplinasModuleProblem(req.body.disciplinas, disciplinas, moduleIds, course.disciplinas);
+        if (problem) return res.status(400).json({ success: false, error: problem.error, field: problem.field });
         const before = { disciplinas: course.disciplinas || [] };
         course.disciplinas = disciplinas;
         recordAcademicAudit(req, matchedAdmin, 'course_disciplinas_updated', { courseId }, before, { disciplinas });
-        db.save();
+        db.save({ only: ['courses', 'auditLogs'] });
         res.json({ success: true, disciplinas });
     });
 });
@@ -2988,7 +3659,7 @@ router.post('/api/admin/class/toggle-registration', (req, res) => {
         const before = { ...cls };
         cls.registrationEnabled = !!registrationEnabled;
         recordAcademicAudit(req, matchedAdmin, 'class_updated', { courseId, className: name }, before, { ...cls });
-        writeJSON(DB_CLASSES_FILE, classes);
+        db.save({ only: ['classes', 'auditLogs'] });
         res.json({ success: true, classes });
     });
 });
@@ -3003,6 +3674,10 @@ router.post('/api/admin/class/delete', (req, res) => {
         const classes = readJSON(DB_CLASSES_FILE);
         const removed = classes.find(c => c.name === name && c.courseId === courseId);
         if (!removed) return res.status(404).json({ error: 'Turma não encontrada.' });
+        // Turma encerrada (B10) não é excluída: excluir e criar de novo com o mesmo nome
+        // soltaria as notas dela do portão e perderia a cópia dos critérios sem o motivo
+        // que a reabertura pede. Para excluir, reabra (com o motivo) antes.
+        if (!assertClassOpen(removed, { res, message: CLOSED_CLASS_DELETE_REFUSAL })) return;
         const filtered = classes.filter(c => !(c.name === name && c.courseId === courseId));
         recordAcademicAudit(req, matchedAdmin, 'class_deleted', { courseId, className: name }, removed, null);
         writeJSON(DB_CLASSES_FILE, filtered);
@@ -3207,43 +3882,12 @@ router.post('/api/admin/material/create', (req, res) => {
     });
 });
 
-// Obter avaliação estruturada
+// Avaliação estruturada: título, tema, rubrica e as questões pelo modelo único da
+// questão (utils/questionModel.js, D3 do P3): tipos, pontos, explicação e rubrica.
 function normalizeEvaluationPayload(payload) {
     const title = String(payload?.title || '').trim();
     if (!title) throw Object.assign(new Error('Título da avaliação é obrigatório.'), { status: 400 });
-    if (!Array.isArray(payload.questions) || payload.questions.length === 0) {
-        throw Object.assign(new Error('A avaliação deve ter pelo menos uma questão.'), { status: 400 });
-    }
-    const questions = payload.questions.map((question, index) => {
-        const text = String(question?.text || question?.questionText || '').trim();
-        if (!text) throw Object.assign(new Error(`Informe o texto da questão ${index + 1}.`), { status: 400 });
-        const rawAlternatives = Array.isArray(question.alternatives) ? question.alternatives : [];
-        if (rawAlternatives.length < 2 || rawAlternatives.length > 8) {
-            throw Object.assign(new Error(`A questão ${index + 1} deve ter entre 2 e 8 alternativas.`), { status: 400 });
-        }
-        const requestedCorrect = String(question.correctAnswer || '').trim().toUpperCase();
-        const alternatives = rawAlternatives.map((alternative, alternativeIndex) => ({
-            letter: String.fromCharCode(65 + alternativeIndex),
-            text: String(typeof alternative === 'string' ? alternative : alternative?.text || '').trim(),
-            isCorrect: alternative?.isCorrect === true
-                || String(alternative?.letter || '').toUpperCase() === requestedCorrect,
-        }));
-        if (alternatives.some(alternative => !alternative.text)) {
-            throw Object.assign(new Error(`Preencha todas as alternativas da questão ${index + 1}.`), { status: 400 });
-        }
-        if (alternatives.filter(alternative => alternative.isCorrect).length !== 1) {
-            throw Object.assign(new Error(`Marque exatamente uma alternativa correta na questão ${index + 1}.`), { status: 400 });
-        }
-        const correctAnswer = alternatives.find(alternative => alternative.isCorrect).letter;
-        return {
-            ...question,
-            number: index + 1,
-            originalNumber: index + 1,
-            text,
-            alternatives,
-            correctAnswer,
-        };
-    });
+    const questions = normalizeEvaluationQuestions(payload.questions);
     return {
         title,
         theme: String(payload.theme || '').trim(),
@@ -3252,7 +3896,7 @@ function normalizeEvaluationPayload(payload) {
     };
 }
 
-router.post('/api/admin/evaluation', (req, res) => {
+router.post('/api/admin/evaluation', ADMIN_SCHEMAS.evaluation, (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const courseId = String(req.body.courseId || '').trim();
         const moduleId = String(req.body.moduleId || '').trim();
@@ -3297,31 +3941,46 @@ router.get('/api/admin/evaluation/:key', (req, res) => {
         const { key } = req.params;
         if (!adminCanAccessItem(matchedAdmin, key)) return res.status(403).json({ error: 'Recurso não autorizado.' });
         let evaluation = db.memory.evaluations[key];
-        
-        if (!evaluation) {
+        // Avisos da leitura do .md (alternativa, gabarito ou questão fora de a-e): voltam a
+        // cada abertura enquanto a prova é a que saiu do arquivo, inclusive quando outra
+        // tela (lançamento de nota, prova do aluno) ou o boot a gravou primeiro. Ao salvar
+        // no editor (revision), o professor já revisou e o aviso some. Não ficam gravados.
+        // importWarningsFor só usa os avisos do arquivo quando a avaliação gravada é a
+        // que o arquivo dá hoje; senão o aviso sai da própria avaliação gravada (e) colada
+        // na d) por uma versão anterior), nunca de um .md que não é o dela.
+        let avisos = [];
+        const mdPath = path.join(runtimePaths.CONTENT_DIR, `${key}.md`);
+        const fromMarkdownFile = /^[A-Za-z0-9_-]+$/.test(key) && fs.existsSync(mdPath);
+
+        if (!evaluation && fromMarkdownFile) {
             // Tenta carregar e migrar se houver arquivo .md legando em disco
-            const mdPath = path.join(runtimePaths.CONTENT_DIR, `${key}.md`);
-            if (fs.existsSync(mdPath)) {
-                try {
-                    const mdContent = fs.readFileSync(mdPath, 'utf8');
-                    evaluation = parseEvaluationMarkdown(mdContent, key);
-                    if (evaluation) {
-                        db.memory.evaluations[key] = evaluation;
-                        db.save();
-                    }
-                } catch(e) {}
+            try {
+                const mdContent = fs.readFileSync(mdPath, 'utf8');
+                const parsed = parseEvaluationMarkdownWithWarnings(mdContent, key);
+                evaluation = parsed.evaluation;
+                avisos = parsed.avisos;
+                if (evaluation) {
+                    db.memory.evaluations[key] = evaluation;
+                    db.save({ only: ['evaluations'] });
+                }
+            } catch(e) {}
+        } else if (evaluation && !evaluation.revision && !evaluation.updatedAt) {
+            let mdContent = '';
+            if (fromMarkdownFile) {
+                try { mdContent = fs.readFileSync(mdPath, 'utf8'); } catch (e) {}
             }
+            avisos = importWarningsFor(evaluation, mdContent, key);
         }
 
         if (!evaluation) {
             return res.status(404).json({ error: 'Avaliação não encontrada.' });
         }
-        res.json(evaluation);
+        res.json(avisos.length ? { ...evaluation, avisosImportacao: avisos } : evaluation);
     });
 });
 
 // Salvar avaliação estruturada
-router.put('/api/admin/evaluation/:key', (req, res) => {
+router.put('/api/admin/evaluation/:key', ADMIN_SCHEMAS.evaluation, (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const requestedKey = req.params.key;
         const evaluationData = req.body;
@@ -3518,6 +4177,40 @@ router.use(createAdminAuditRouter());
 router.use(createAdminPrivacyRouter());
 router.use(createAdminStudentRecordsRouter());
 router.use(createAdminCoursesRouter());
+// Rotas novas da fase 3 (ordem_no_createApp do plano), depois do router de cursos, nesta
+// ordem: calendário acadêmico (P2), correção do professor (P3-S4a), banco de questões
+// (P3-S9a), tarefas com envio de arquivo (P1-b e P1-d), diário de classe (P4-S7),
+// relatórios (P4-S9), certificados (P4-S11), importar alunos (P4-S6) e notas (P4-S15),
+// pacote de curso (P4-S14), grupos de alunos (P5-S4), pré-visualização como aluno
+// (P5-S6a), conversas com os alunos (P5-S7a) e aviso ao responsável (P5-S8).
+// test/backend/admin-router-order.test.js confere a ordem e que nenhum caminho dos
+// routers novos é engolido por uma rota declarada antes.
+router.use(createAdminAcademicRouter());
+router.use(createAdminCorrectionsRouter());
+router.use(createAdminQuestionBankRouter());
+router.use(createAdminAssignmentsRouter());
+// Diário de classe (P4-S7): conteúdo de cada aula do dia, na Chamada.
+router.use(createAdminDiaryRouter());
+// Central de relatórios (P4-S9): catálogo, tela, CSV, XLSX e impressão.
+router.use(createAdminReportsRouter());
+// Certificados (B16 / P4-S11): lista da turma, emitir, lote, cancelar e documento.
+router.use(certificateRoutes.createAdminCertificatesRouter());
+// Importar alunos por planilha (C20 / P4-S6): modelo, simular e confirmar.
+router.use(createAdminStudentImportRouter({ uploadErrorMessage, isUploadRequestError }));
+// Importar notas de uma avaliação por planilha (C21 / P4-S15): lista da turma, simular e
+// confirmar, com a mesma conferência e o mesmo registro do lançamento manual.
+router.use(createAdminGradeImportRouter({
+    uploadErrorMessage,
+    isUploadRequestError,
+    gradeLaunch: { loadExamQuestions: loadManualExamQuestions, launchExamForClass, previousLaunchAttempts, newLaunchedSubmission },
+}));
+// Pacote de curso (P4-S14): exportar e importar entre instalações.
+router.use(createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestError }));
+router.use(createAdminGroupsRouter());
+router.use(createAdminPreviewRouter());
+router.use(createAdminMessagesRouter());
+// Aviso ao responsável e registro do contato (fase 3, B19 / P5-S8).
+router.use(createAdminGuardiansRouter());
 
 
 // Upload de comprovante/atestado de justificativa (PDF ou imagem)
@@ -3540,7 +4233,7 @@ router.post('/api/admin/attendance/justification-upload', (req, res) => {
             const email = String(req.body.studentEmail || '').trim().toLowerCase();
             const student = (db.memory.students || []).find(st => st.email && st.email.toLowerCase() === email);
             if (!student) { fileStore.moveToTrash(tempPath); return res.status(400).json({ error: 'Aluno não informado.' }); }
-            if (isProfessorAccount(matchedAdmin) && !adminCanAccessStudent(matchedAdmin, student)) { fileStore.moveToTrash(tempPath); return res.status(403).json({ error: 'Aluno fora do seu escopo.' }); }
+            if (!adminCanAccessStudent(matchedAdmin, student)) { fileStore.moveToTrash(tempPath); return res.status(403).json({ error: 'Aluno fora do seu escopo.' }); }
             const _stA = settingsUtil.getSettings();
             if (req.file.size > _stA.upload.maxSizeMb * 1024 * 1024) { fileStore.moveToTrash(tempPath); return res.status(400).json({ error: 'Arquivo excede o limite de ' + _stA.upload.maxSizeMb + ' MB.' }); }
             const rel = fileStore.storeStudentFile(student, 'atestados', req.file.originalname, tempPath);
@@ -3556,11 +4249,20 @@ router.get('/api/admin/attendance/justification-file', (req, res) => {
         const file = String(req.query.file || '');
         const student = (db.memory.students || []).find(st => st.email && st.email.toLowerCase() === email);
         if (!student) return res.status(404).json({ error: 'Aluno não encontrado.' });
-        if (isProfessorAccount(matchedAdmin) && !adminCanAccessStudent(matchedAdmin, student)) return res.status(403).json({ error: 'Fora do seu escopo.' });
+        if (!adminCanAccessStudent(matchedAdmin, student)) return res.status(403).json({ error: 'Fora do seu escopo.' });
         if (!fileStore.isInsideStudents(file)) return res.status(400).json({ error: 'Caminho inválido.' });
-        const base = path.resolve(fileStore.studentDir(student));
         const target = path.resolve(fileStore.absFromData(file));
-        if (target !== base && !target.startsWith(base + path.sep)) return res.status(403).json({ error: 'Arquivo fora da pasta do aluno.' });
+        // Só dentro da pasta do aluno ou da pasta de um cadastro mesclado nele (C22: a
+        // presença do que saiu passou para o que ficou com o comprovante na pasta do
+        // outro). Citar o caminho num registro de presença não basta: justificativa.arquivo
+        // vem de quem grava a chamada (POST /attendance/bulk) e abriria o atestado de um
+        // aluno de outra turma (rodada 2 do C22).
+        const owners = [student, ...mergedStudentsOf((db.memory.students || []).filter(Boolean), student)];
+        const insideFolder = owners.some(owner => {
+            const base = path.resolve(path.join(fileStore.ALUNOS_DIR, fileStore.studentFolderName(owner)));
+            return target === base || target.startsWith(base + path.sep);
+        });
+        if (!insideFolder) return res.status(403).json({ error: 'Arquivo fora da pasta do aluno.' });
         if (!fs.existsSync(target)) return res.status(404).json({ error: 'Arquivo não encontrado.' });
         res.sendFile(target);
     });
@@ -3613,7 +4315,7 @@ router.get('/api/admin/library', (req, res) => {
         if (studentClass && !adminCanAccessClass(matchedAdmin, studentClass, courseId)) return res.status(403).json({ error: 'Contexto de turma não autorizado.' });
         const source = courseId ? effectiveLibraryEntries(courseId, studentClass) : (db.memory.library || []);
         const list = source
-            .filter(entry => !isProfessorAccount(matchedAdmin) || allowedCourses.has(entry.courseId))
+            .filter(entry => accountScopeKind(matchedAdmin) === 'tudo' || allowedCourses.has(entry.courseId))
             .slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         const access = encodeURIComponent(String(req.get('x-admin-session') || ''));
         res.json(list.map(e => ({ ...e, url: e.kind === 'link' ? e.url : `${e.url}${e.url.includes('?') ? '&' : '?'}access=${access}`, usedIn: _libUsage(e) })));
@@ -3950,8 +4652,24 @@ function makeBackup(key, content, isJson = false) {
 // ----------------------------------------------------
 
 // 1. Inicia, pausa, retoma ou encerra um exame de uma turma
+// Resposta do controle da prova para quem só acompanha (page.monitor sem page.exams, como
+// o Professor auxiliar): a aplicação e a configuração sem as versões (gabarito). B1.
+function _examControlView(matchedAdmin, payload) {
+    if (canReadExamVersions(matchedAdmin)) return payload;
+    const stripApplication = value => {
+        if (!value || typeof value !== 'object') return value;
+        const { versionSnapshots, questionReports, ...rest } = value;
+        return rest;
+    };
+    return {
+        ...payload,
+        ...('application' in payload ? { application: stripApplication(payload.application) } : {}),
+        ...('config' in payload ? { config: onlineExamConfigWithoutAnswerKeys(payload.config) } : {}),
+    };
+}
+
 router.post('/api/admin/server-exam-control', (req, res) => {
-    validateAdmin(req, res, () => {
+    validateAdmin(req, res, (config, matchedAdmin) => {
         const { studentClass, courseId, examKey, applicationId } = req.body;
         const actionAliases = { start: 'running', pause: 'paused', resume: 'running', finish: 'finished', stop: 'finished' };
         const action = actionAliases[req.body.action] || req.body.action;
@@ -3985,6 +4703,10 @@ router.post('/api/admin/server-exam-control', (req, res) => {
         if (applicationId && !application) {
             return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
         }
+        // Turma encerrada (B10), como na rota control do Monitor: encerrar e cancelar passam;
+        // abrir, retomar e pausar, não.
+        const closesExam = application ? controlActionCloses(application, action) : (action === 'finished' || action === 'cancelled');
+        if (!closesExam && !assertClassOpen(cls, { res, message: CLASS_CLOSED_EXAM_MESSAGE })) return;
         if (application) {
             // Encerrar ou cancelar uma aplicação em andamento pelo controle antigo segue a
             // mesma regra do Monitor: sem decisão sobre as respostas, nada é encerrado (AVA-04).
@@ -3997,7 +4719,7 @@ router.post('/api/admin/server-exam-control', (req, res) => {
             }
             if (plan.unchanged) {
                 if (plan.droppedLeftovers) db.save();
-                return res.json({ success: true, unchanged: true, application, config: currentConfig });
+                return res.json(_examControlView(matchedAdmin, { success: true, unchanged: true, application: withoutSealedToken(application), config: currentConfig }));
             }
             if (plan.resolve) {
                 try {
@@ -4027,8 +4749,11 @@ router.post('/api/admin/server-exam-control', (req, res) => {
             cls.releasedItems[examKey] = active;
             cls.activeExamKey = active ? examKey : (cls.activeExamKey === examKey ? null : cls.activeExamKey);
             cls.activeApplicationId = active ? application.id : (cls.activeApplicationId === application.id ? null : cls.activeApplicationId);
+            // Encerrada, a aplicação não reabre mais entrega: as cópias das tentativas saem
+            // (a gravação aqui já é completa).
+            if (!active) dropReopenSnapshots(db.memory, application.id);
             db.save();
-            return res.json({ success: true, application, config: cls.onlineExamConfigs[examKey] });
+            return res.json(_examControlView(matchedAdmin, { success: true, application: withoutSealedToken(application), config: cls.onlineExamConfigs[examKey] }));
         }
         const actionStartsExam = action === 'running' || action === 'waiting';
         const hasPreparedSnapshot = currentConfig.activeHistoryId
@@ -4095,7 +4820,7 @@ router.post('/api/admin/server-exam-control', (req, res) => {
         }
 
         db.save();
-        res.json({ success: true, config: currentConfig });
+        res.json(_examControlView(matchedAdmin, { success: true, config: currentConfig }));
     });
 });
 
@@ -4119,10 +4844,30 @@ function classExtraTimeResult(reopened, deliveredAtDeadline = 0) {
     };
 }
 
+// Ajuste de tempo de um aluno no registro do monitoramento (P3-S8, D20), com o motivo
+// opcional do diálogo. Sem tentativa aberta (attemptId null), o ajuste vale para a
+// próxima tentativa dele e o texto diz isso.
+function pushTimeAdjustedLog(application, email, attemptId, adjustmentMinutes, reason, { nextAttempt = false } = {}) {
+    if (!Array.isArray(db.memory.proctoringLogs)) db.memory.proctoringLogs = [];
+    db.memory.proctoringLogs.push({
+        id: Date.now().toString() + '_' + Math.random().toString(36).substr(2, 9),
+        studentEmail: email,
+        studentClass: application.studentClass,
+        courseId: application.courseId || null,
+        examKey: application.examKey,
+        applicationId: application.id,
+        attemptId,
+        timestamp: Date.now(),
+        eventType: 'time_adjusted',
+        details: `${adjustmentMinutes > 0 ? '+' : ''}${adjustmentMinutes} min pelo professor${nextAttempt ? ' (vale quando o aluno começar a prova)' : ''}${reason ? `: ${reason}` : ''}`,
+    });
+}
+
 // 2. Adiciona ou subtrai minutos de um aluno específico ou de toda a turma
-router.post('/api/admin/adjust-student-time', (req, res) => {
-    validateAdmin(req, res, () => {
+router.post('/api/admin/adjust-student-time', ADMIN_SCHEMAS.adjustStudentTime, (req, res) => {
+    validateAdmin(req, res, (config, currentAdmin) => {
         const { studentClass, courseId, examKey, applicationId, targetEmail, adjustmentMinutes } = req.body;
+        const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
         if (!studentClass || !examKey || typeof adjustmentMinutes !== 'number') {
             return res.status(400).json({ error: 'Campos obrigatórios ausentes ou inválidos.' });
         }
@@ -4130,6 +4875,8 @@ router.post('/api/admin/adjust-student-time', (req, res) => {
         const scopedClass = findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId);
         const application = findExamApplication(db.memory.examApplications, applicationId || scopedClass?.onlineExamConfigs?.[examKey]?.applicationId);
         if (applicationId && !application) return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
+        // Turma encerrada (B10): o tempo a mais devolve entrega à prova (mexe em nota).
+        if (!assertClassOpen(scopedClass, { res, message: CLASS_CLOSED_EXAM_MESSAGE })) return;
         // Tempo extra para um aluno nunca reabre tentativa vencida: ela é entregue (respostas
         // salvas) antes do ajuste. No ajuste da TURMA, quem foi entregue automaticamente no
         // fim do tempo há até 2 min volta para a prova com o tempo extra (reopenDeadlineDeliveries);
@@ -4172,6 +4919,9 @@ router.post('/api/admin/adjust-student-time', (req, res) => {
                 // aplicação e a tentativa seguinte (2+ tentativas) já nascia com o extra.
                 if (!application.studentAdjustments) application.studentAdjustments = {};
                 application.studentAdjustments[email] = Number(application.studentAdjustments[email] || 0) + adjustmentMinutes;
+                // O motivo não se perde: o registro diz que o ajuste vale quando ele começar
+                // (A4, ajuste 1).
+                pushTimeAdjustedLog(application, email, null, adjustmentMinutes, reason, { nextAttempt: true });
                 db.save();
                 return res.json({ success: true, appliesToNextAttempt: true });
             }
@@ -4188,6 +4938,11 @@ router.post('/api/admin/adjust-student-time', (req, res) => {
             db.memory.studentExamState[key].individualTimeAdjustment += adjustmentMinutes;
             if (db.memory.studentExamState[key].timerRemaining !== null) {
                 db.memory.studentExamState[key].timerRemaining += (adjustmentMinutes * 60);
+            }
+            // O ajuste de um aluno com a prova aberta fica no registro do monitoramento
+            // (P3-S8, D20: o diálogo do tempo tem motivo opcional).
+            if (application && openAttempt) {
+                pushTimeAdjustedLog(application, email, openAttempt.state.attemptId || null, adjustmentMinutes, reason);
             }
         } else {
             const classes = db.memory.classes;
@@ -4247,8 +5002,10 @@ router.post('/api/admin/assign-student-version', ADMIN_SCHEMAS.examStudent, (req
                 return res.json({ success: true });
             }
             // Tentativa já aberta: a ordem das questões passa a ser a da versão nova
-            // (recalculada no próximo sync), não a da versão sorteada antes.
-            openAttempt.state.assignedQuestionNumbers = null;
+            // (recalculada no próximo sync), não a da versão sorteada antes. No sorteio por
+            // aluno (P3-S11, D24) as questões sorteadas ficam: a versão nova só muda a ordem
+            // das alternativas.
+            if (!openAttempt.state.drawSeed) openAttempt.state.assignedQuestionNumbers = null;
         }
         if (!db.memory.studentExamState[key]) {
             db.memory.studentExamState[key] = {
@@ -4354,7 +5111,7 @@ router.post('/api/admin/send-broadcast-message', (req, res) => {
 // professor só as das turmas dele; mensagem sem curso vale pela turma, quando o nome
 // dela é único (adminCanAccessClass); com nome repetido em dois cursos, fica escondida.
 function adminCanAccessMessage(account, message) {
-    if (!isProfessorAccount(account)) return true;
+    if (accountScopeKind(account) === 'tudo') return true;
     return !!message && adminCanAccessClass(account, message.studentClass, message.courseId);
 }
 
@@ -4375,7 +5132,16 @@ router.get('/api/admin/message-history', (req, res) => {
             .filter(m => !examKey || !m.examKey || String(m.examKey) === examKey)
             .filter(m => !applicationId || m.applicationId === applicationId)
             .filter(m => !targetEmail || !m.targetEmail || String(m.targetEmail).toLowerCase() === targetEmail)
-            .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+            .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))
+            // Nome de quem recebeu a mensagem individual (C1 / P4-S3): o histórico do
+            // Monitor mostra o aluno pelo nome, e o aluno sem e-mail aparece como 'sem
+            // e-mail', nunca pelo endereço interno.
+            .map(m => {
+                if (!m.targetEmail) return m;
+                const target = studentIdentity.findStudentByEmail(db.memory, m.targetEmail);
+                const targetName = target ? ((target.nomeSocial && String(target.nomeSocial).trim()) || target.name || '') : '';
+                return { ...m, targetName };
+            });
         res.json({ success: true, messages });
     });
 });
@@ -4468,7 +5234,7 @@ router.get('/api/admin/monitor-status/:class/:examKey', (req, res) => {
         // Um único aluno com a turma gravada em formato inesperado não pode derrubar o
         // Monitor de todas as turmas (DES-03): a leitura passa pelo helper normalizado.
         const monitorCourseId = String((cls && cls.courseId) || courseId || '').trim();
-        const students = (db.memory.students || []).filter(s => s && s.email && studentInClass(s, studentClass, monitorCourseId));
+        const classStudents = (db.memory.students || []).filter(s => s && s.email && studentInClass(s, studentClass, monitorCourseId));
 
         const monitorMaxAttempts = normalizeMaxAttempts(application?.maxAttempts ?? currentConfig.maxAttempts);
         const perAttemptTimer = (application?.timerMode || currentConfig.timerMode) === 'per_attempt';
@@ -4478,6 +5244,18 @@ router.get('/api/admin/monitor-status/:class/:examKey', (req, res) => {
         // o histórico inteiro da escola.
         const activity = collectMonitorActivity(db.memory, { application, examKey, keystrokes: db.keystrokes });
 
+        // Segunda chamada e lista escolhida (P3-S7): só quem está na lista aparece (quem
+        // não está não é "ausente"); quem já tem tentativa ou entrega nela aparece sempre.
+        const students = application && Array.isArray(application.participants)
+            ? classStudents.filter(s => {
+                const email = s.email.toLowerCase();
+                return applicationParticipant(application, email)
+                    || (activity.attemptsByEmail.get(email) || []).length > 0
+                    || (activity.deliveriesByEmail.get(email) || []).length > 0;
+            })
+            : classStudents;
+
+        const sharedIpEntries = [];
         const monitorList = students.map(s => {
             const email = s.email.toLowerCase();
             const openAttempt = application
@@ -4556,14 +5334,16 @@ router.get('/api/admin/monitor-status/:class/:examKey', (req, res) => {
                 const snapshotCount = Array.isArray(currentConfig.versionSnapshots) && currentConfig.versionSnapshots[0] && Array.isArray(currentConfig.versionSnapshots[0].questions)
                     ? currentConfig.versionSnapshots[0].questions.length
                     : 0;
-                const totalQuestions = Number(currentConfig.questionCount) || snapshotCount || evaluation.questions.length;
+                // Sorteio por aluno (P3-S11): o total é o da tentativa dele.
+                const drawnCount = state.drawSeed && Array.isArray(state.assignedQuestionNumbers) ? state.assignedQuestionNumbers.length : 0;
+                const totalQuestions = drawnCount || Number(currentConfig.questionCount) || snapshotCount || evaluation.questions.length;
                 // Entregue: quantas questões o aluno de fato respondeu (a entrega do fim do
                 // tempo pode ter menos respostas que questões).
                 const answeredQuestions = submission
                     ? (Number.isFinite(Number(submission.answeredCount)) && submission.answeredCount !== null
                         ? Number(submission.answeredCount)
                         : (Array.isArray(submission.gradedAnswers)
-                            ? countAnswers(Object.fromEntries(submission.gradedAnswers.map(item => [item.questionNumber, item.studentChoice])))
+                            ? submission.gradedAnswers.filter(isAnswered).length
                             : 0))
                     : Object.keys(state.answers || {}).length;
                 const questionsInAttempt = submission ? (Number(submission.totalCount) || totalQuestions) : totalQuestions;
@@ -4611,14 +5391,32 @@ router.get('/api/admin/monitor-status/:class/:examKey', (req, res) => {
             // tempo restante" e chegava a 0:00 com alunos que ainda teriam o tempo inteiro.
             if (perAttemptTimer && status !== 'finished' && !(Number(state.startedAt) > 0)) timerRemaining = null;
 
+            // Outro login e troca de IP na tentativa (P3-S13, D28): os selos da linha.
+            const sessionEvents = sessionEventsSummary(currentAttemptLogs);
+            // Quem entra na conta do IP repetido (D29): começou a prova e está nela agora.
+            if (session && session.ip && attemptStarted && (attemptInProgress || isOnline)) {
+                sharedIpEntries.push({ email: s.email, name: s.name || '', ip: session.ip });
+            }
+
             return {
                 email: s.email,
                 name: s.name,
                 ip: session ? session.ip : '',
+                // "Entrou de outro aparelho às 10:42" e "Mudou de IP" (registros da tentativa).
+                sessionReplacedAt: sessionEvents.sessionReplacedAt,
+                sessionReplacedCount: sessionEvents.sessionReplacedCount,
+                ipChangedAt: sessionEvents.ipChangedAt,
+                ipChangeCount: sessionEvents.ipChangeCount,
+                // IP e navegador de antes e de agora do mais recente de cada um (selo da linha).
+                lastSessionReplaced: sessionEvents.lastSessionReplaced,
+                lastIpChange: sessionEvents.lastIpChange,
                 status,
-                // Tentativa que a linha mostra ("tentativa N de M") e o limite da aplicação.
+                // Tentativa que a linha mostra ("tentativa N de M") e o limite do aluno (o da
+                // aplicação mais as tentativas extras dele, D16).
                 attemptNumber,
-                maxAttempts: monitorMaxAttempts,
+                maxAttempts: application ? effectiveMaxAttempts(application, email, currentConfig.maxAttempts) : monitorMaxAttempts,
+                // Cadastro desligado (ou bloqueado): o Monitor não oferece tentativa extra.
+                activeStudent: activeStudent(s),
                 deliveredAttempts,
                 attemptInProgress,
                 attemptStarted,
@@ -4631,8 +5429,12 @@ router.get('/api/admin/monitor-status/:class/:examKey', (req, res) => {
                 applicationId: application?.id || null,
                 attemptId: (submission ? submission.attemptId : state.attemptId) || state.attemptId || null,
                 submissionSource: submission?.submissionSource || null,
+                // Entregue pelo fechamento da agenda (P3-S12), não pelo professor.
+                finishedBySchedule: submission?.finishedBySchedule === true,
                 lateBySeconds: Number(submission?.lateBySeconds || 0),
                 focusLockedAtDeadline: submission?.focusLockedAtDeadline === true,
+                // Motivo da trava no fim do tempo ('session_replaced': outro aparelho, P3-S13).
+                focusLockedAtDeadlineReason: submission?.focusLockedAtDeadline === true ? String(submission.focusLockReason || '') : '',
                 recoveredAfterFinish: submission?.recoveredAfterFinish === true,
                 // Reaberta pelo "+N min" da turma depois da entrega do fim do tempo (tentativa
                 // em andamento ou a entrega que veio dela) e entrega do fim do tempo que voltou
@@ -4641,6 +5443,24 @@ router.get('/api/admin/monitor-status/:class/:examKey', (req, res) => {
                     ? (submission.reopenedAt || null)
                     : (Number(state.reopenedAt) > 0 ? new Date(Number(state.reopenedAt)).toISOString() : null),
                 restoredAfterDiscard: !!submission?.restoredAfterDiscard,
+                // Ações por aluno do Monitor (P3-S8): a reabertura foi do professor (e não do
+                // "+N min" da turma), e a entrega mostrada pode voltar para a prova (a rota
+                // attempt-action confere de novo, inclusive o tempo que faltava).
+                reopenedByInstructor: submission
+                    ? (Array.isArray(submission.reopenedFrom) && submission.reopenedFrom.length > 0 && submission.reopenedFrom[submission.reopenedFrom.length - 1]?.byInstructor === true)
+                    : state.reopenedByInstructor === true,
+                canReopen: !!(application && applicationActive && submission
+                    && submission.gradePublished !== true
+                    && !integrityDecision(submission)
+                    && !['archived', 'invalidated'].includes(submission.resultStatus)
+                    && submission.reopenableState && submission.reopenableState.startedAt),
+                // Anulação por integridade (P3-S4a): a decisão da entrega mostrada ('zero',
+                // 'desconsiderar' ou null) e o que o menu do aluno oferece (anular a prova em
+                // andamento ou a última entrega; desfazer quando alguma entrega está anulada).
+                integrity: submission ? integrityDecision(submission) : null,
+                canInvalidate: !!(application && application.status !== 'cancelled'
+                    && (attemptInProgress || (latestDelivery && !integrityDecision(latestDelivery)))),
+                canUndoInvalidation: !!(application && deliveries.some(delivery => integrityDecision(delivery))),
                 // Aparelho sem tela cheia (iPhone): a prova abriu sem exigi-la (UXA-02).
                 fullscreenUnsupported: currentAttemptLogs.some(log => log.eventType === 'fullscreen_unsupported'),
                 // Só os últimos eventos de foco (a linha mostra os 2 últimos); o histórico
@@ -4655,6 +5475,15 @@ router.get('/api/admin/monitor-status/:class/:examKey', (req, res) => {
             };
         });
 
+        // IP repetido (D29): "mesmo IP de Fulano" só com 2 ou 3 alunos no mesmo IP e pelo
+        // menos 5 IPs diferentes; com quase todos num IP só (NAT, proxy), nada é destacado e
+        // cada linha leva networkSharedIp para o Monitor avisar uma vez.
+        const sharedIp = sharedIpSummary(sharedIpEntries);
+        monitorList.forEach(row => {
+            row.sameIpAs = sharedIp.sameIpAs.get(String(row.email || '').toLowerCase()) || [];
+            row.networkSharedIp = sharedIp.networkSharedIp;
+        });
+
         res.json(monitorList);
     });
 });
@@ -4667,6 +5496,13 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
         const examKey = req.params.examKey.trim();
         const courseId = req.query.courseId;
         const studentEmail = String(req.query.studentEmail || '').trim().toLowerCase();
+        // A revisão mostra as respostas do aluno com o gabarito e o acerto de cada questão:
+        // é nota. Quem acompanha a prova sem ler nota (Professor auxiliar, page.monitor sem
+        // page.results nem reports.view) recebe 403 grades_hidden; a lista do Monitor
+        // (monitor-status) continua com ele.
+        if (!canReadStudentGrades(req.adminAccount)) {
+            return res.status(403).json({ code: 'grades_hidden', error: 'Sua conta acompanha a prova, mas não vê as respostas corrigidas, o gabarito nem a nota do aluno.' });
+        }
         if (!studentEmail) return res.status(400).json({ error: 'studentEmail é obrigatório.' });
 
         const cls = findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId)
@@ -4679,7 +5515,7 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
         if (!student) return res.status(404).json({ error: 'Aluno não encontrado.' });
         // Escopo do professor: além da turma da URL, o aluno pedido precisa estar nas turmas dele.
         if (!adminCanAccessStudent(req.adminAccount, student) || (cls && !adminCanAccessClass(req.adminAccount, cls.name, cls.courseId))) {
-            return res.status(403).json({ error: 'O aluno solicitado não pertence às turmas atribuídas a esta conta.' });
+            return res.status(403).json({ error: outOfScopeMessage(req.adminAccount, 'O aluno solicitado') });
         }
 
         const openAttempt = application
@@ -4717,6 +5553,10 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
             snapshot = versionSnapshots.find(s => String(s.version || 'A').toUpperCase() === assignedVersion) || versionSnapshots[0] || null;
         }
         let questions = snapshot && Array.isArray(snapshot.questions) ? snapshot.questions : [];
+        // Sorteio por aluno (P3-S11): quem ainda não abriu a prova não sorteou; a revisão não
+        // mostra o pool inteiro como se fosse a prova dele.
+        const drawPending = !submission && isPerStudentDraw(application) && !state.drawSeed;
+        if (drawPending) questions = [];
 
         // Fallback: prova finalizada sem snapshot — sintetiza a partir das respostas corrigidas.
         if (questions.length === 0 && submission && Array.isArray(submission.gradedAnswers)) {
@@ -4724,12 +5564,6 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
                 originalNumber: a.questionNumber, number: a.questionNumber,
                 text: `Questão ${a.questionNumber}`, alternatives: []
             }));
-        }
-
-        function getCorrectAnswer(question) {
-            if (question.correctAnswer) return String(question.correctAnswer).toUpperCase();
-            const correctAlt = (question.alternatives || []).find(alt => alt.isCorrect);
-            return correctAlt && correctAlt.letter ? String(correctAlt.letter).toUpperCase() : '';
         }
 
         const gradedByNumber = new Map(
@@ -4755,12 +5589,13 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
                 correctAnswer = graded.correctAnswer ? String(graded.correctAnswer).toUpperCase() : null;
                 isCorrect = graded.isCorrect === true;
             } else if (submission) {
-                correctAnswer = getCorrectAnswer(question) || null;
+                // Gabarito pela mesma regra da correção (examGrading.correctAnswerFor).
+                correctAnswer = correctAnswerFor(question) || null;
             } else {
                 const rawChoice = answers[question.number] != null ? answers[question.number]
                     : (answers[questionNumber] != null ? answers[questionNumber] : null);
-                studentChoice = rawChoice != null ? String(rawChoice).toUpperCase() : null;
-                correctAnswer = getCorrectAnswer(question) || null;
+                studentChoice = typeof rawChoice === 'string' && rawChoice ? rawChoice.toUpperCase() : null;
+                correctAnswer = correctAnswerFor(question) || null;
                 isCorrect = !!studentChoice && studentChoice === correctAnswer;
             }
 
@@ -4780,7 +5615,9 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
                 isCorrect,
                 annulled: !!(graded && graded.annulled),
                 annulmentMode: (graded && graded.annulmentMode) || null,
-                answered: !!studentChoice,
+                // Tipos da fase 3 (P3-S1): várias corretas e resposta digitada contam como respondidas.
+                answered: graded ? isAnswered(graded) : !!studentChoice,
+                ...reviewAnswerFields(labelsRecord, question, graded || (studentChoice ? { studentChoice } : null), rawAlternatives),
                 alternatives: rawAlternatives.map((alternative, alternativeIndex) => {
                     const canonicalLetter = String(alternative.letter || String.fromCharCode(65 + alternativeIndex)).toUpperCase();
                     return {
@@ -4788,8 +5625,9 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
                         letter: seenAlternativeLetter(labelsRecord, alternative, alternativeIndex),
                         canonicalLetter,
                         text: alternative.text ?? alternative.label ?? String(alternative),
-                        selectedByStudent: canonicalLetter === studentChoice,
-                        correct: canonicalLetter === correctAnswer || alternative.isCorrect === true,
+                        selectedByStudent: canonicalLetter === studentChoice
+                            || !!(graded && Array.isArray(graded.studentChoices) && graded.studentChoices.map(letter => String(letter).toUpperCase()).includes(canonicalLetter)),
+                        correct: alternativeIsCorrect(canonicalLetter, correctAnswer, graded, alternative),
                     };
                 }),
             };
@@ -4797,7 +5635,10 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
 
         const answeredCount = reviewQuestions.filter(q => q.answered).length;
         const correctCount = reviewQuestions.filter(q => q.isCorrect).length;
-        const totalCount = Number(currentConfig.questionCount) || reviewQuestions.length;
+        // Sorteio por aluno (P3-S11): as questões da tentativa dele.
+        const totalCount = drawPending
+            ? (Number(application.sorteio.total) || 0)
+            : ((state.drawSeed ? reviewQuestions.length : 0) || Number(currentConfig.questionCount) || reviewQuestions.length);
         // Quem já iniciou a tentativa (startedAt) está "em andamento" mesmo sem resposta.
         const status = submission ? 'finished' : ((answeredCount > 0 || state.startedAt) ? 'in_progress' : 'not_started');
 
@@ -4813,10 +5654,32 @@ router.get('/api/admin/monitor-review/:class/:examKey', (req, res) => {
             correctCount,
             totalCount,
             hasSnapshot: !!(snapshot && Array.isArray(snapshot.questions) && snapshot.questions.length > 0),
+            ...(drawPending ? { drawPending: true } : {}),
             questions: reviewQuestions,
         });
     });
 });
+
+// "Nota da tentativa" e "Publicada" da planilha por prova, pela regra do calculador
+// (C1 do P3, enrichSubmissionsWithAttemptResult): a anulada por cola e a que aguarda a
+// correção do professor não mostram a nota gravada (a original ou a parcial das
+// objetivas), e só sai "Sim" em Publicada quando o aluno vê a nota.
+function csvAttemptGrade(sub) {
+    if (sub.integrityDecision === 'zero') return 'anulada (zero)';
+    if (sub.integrityDecision === 'desconsiderar') return 'anulada (não conta)';
+    if (sub.awaitingCorrection) return 'aguardando correção';
+    return sub.scoreInvalid ? 'nota inválida' : formatGradeBR(sub.score);
+}
+
+function csvAttemptPublished(sub) {
+    if (sub.gradePublished !== true) return 'Não';
+    if (sub.integrityDecision === 'desconsiderar') return 'Não (anulada, não conta)';
+    if (sub.integrityDecision === 'zero') return 'Sim';
+    // A que voltou a aguardar correção não aparece para o aluno até ser concluída.
+    if (sub.awaitingCorrection) return 'Não (aguardando correção)';
+    // Nota inválida não é mostrada ao aluno nem entra na média, mesmo marcada como publicada.
+    return sub.scoreInvalid ? 'Não (nota inválida)' : 'Sim';
+}
 
 // 6. Exporta as notas de uma prova da turma em CSV (Excel pt-BR: ";", BOM e nota
 // 0 a 10 com vírgula). Escopo por curso/turma e pelas turmas do professor (UXI-01).
@@ -4837,13 +5700,13 @@ router.get('/api/admin/export-grades/:class/:examKey', (req, res) => {
         const submissions = enrichSubmissionsWithAttemptResult(scoped).sort((a, b) =>
             String(a.student?.name || a.studentName || '').localeCompare(String(b.student?.name || b.studentName || ''), 'pt-BR')
             || new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
-        const title = examTitle(examKey, { evaluations: db.memory.evaluations, examIndex: structureExamIndex(effectiveStructure(courseId, studentClass)?.structure || []) });
+        const title = examTitle(examKey, { evaluations: db.memory.evaluations, classes: db.memory.classes, examIndex: structureExamIndex(effectiveStructure(courseId, studentClass)?.structure || []) });
         const applicationsById = new Map((db.memory.examApplications || []).map(item => [String(item.id), item]));
 
         const header = ['Aluno', 'E-mail', 'Turma', 'Avaliação', 'Aplicação', 'Tentativa', 'Versão', 'Acertos', 'Questões', 'Nota da tentativa', 'Compõe a nota', 'Nota da aplicação', 'Publicada', 'Data de envio'];
         const rows = submissions.map(sub => [
             sub.studentName || sub.student?.name || '',
-            sub.studentEmail || sub.student?.email || '',
+            studentIdentity.publicStudentEmail(sub.studentEmail || sub.student?.email || ''),
             sub.studentClass || sub.student?.studentClass || studentClass,
             title,
             scopeLabel({ attempts: [sub] }, applicationsById),
@@ -4851,11 +5714,10 @@ router.get('/api/admin/export-grades/:class/:examKey', (req, res) => {
             sub.assignedVersion || sub.version || '',
             Number.isInteger(sub.correctCount) ? sub.correctCount : '',
             Number.isInteger(sub.totalCount) ? sub.totalCount : '',
-            sub.scoreInvalid ? 'nota inválida' : formatGradeBR(sub.score),
+            csvAttemptGrade(sub),
             sub.resultStatus === 'archived' ? 'Desconsiderada' : (sub.countsTowardResult ? 'Sim' : 'Não'),
             formatGradeBR(sub.consolidatedScore),
-            // Nota inválida não é mostrada ao aluno nem entra na média, mesmo marcada como publicada.
-            sub.scoreInvalid ? 'Não (nota inválida)' : (sub.gradePublished === true ? 'Sim' : 'Não'),
+            csvAttemptPublished(sub),
             formatDateTimeBR(sub.timestamp || sub.submittedAt),
         ]);
 
@@ -4866,8 +5728,8 @@ router.get('/api/admin/export-grades/:class/:examKey', (req, res) => {
 });
 
 // Planilha de notas da turma (UXI-01, FUN-06): uma linha por aluno, uma coluna por
-// prova e a média, com a mesma consolidação da tela Resultados. JSON para a tela
-// e CSV (?format=csv) no padrão do Excel brasileiro.
+// prova e a média, com a mesma consolidação da tela Resultados. JSON para a tela,
+// CSV (?format=csv) no padrão do Excel brasileiro e XLSX (?format=xlsx, B3b).
 router.get('/api/admin/gradebook', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const courseId = String(req.query.courseId || '').trim();
@@ -4878,26 +5740,32 @@ router.get('/api/admin/gradebook', (req, res) => {
         if (!adminCanAccessClass(matchedAdmin, studentClass, courseId)) return res.status(403).json({ error: 'Turma não autorizada para esta conta.' });
 
         const course = (db.memory.courses || []).find(item => String(item.id) === courseId) || null;
-        const structure = effectiveStructure(courseId, studentClass)?.structure || course?.structure || [];
-        const submissions = scopeSubmissionsToContext(filterSubmissionsForAdmin(db.memory.submissions || [], matchedAdmin), gradeScope(courseId, studentClass));
-        const students = filterStudentsForAdmin(db.memory.students || [], matchedAdmin)
-            .filter(student => studentBelongsToClass(student, studentClass, courseId));
-        const gradebook = buildClassGradebook({
-            students,
-            submissions,
-            structure,
-            evaluations: db.memory.evaluations || {},
-            applications: db.memory.examApplications || [],
-        });
+        // Contexto de notas da turma (B6 / P2-S3): avaliações manuais, itens dos provedores
+        // e, com os critérios do curso ligados, etapas, média final, situação e menção. A
+        // mesma conta do relatório "Notas da turma" (B13, studentReport.js).
+        const gradebook = buildScopedClassGradebook(db.memory, { account: matchedAdmin, cls, course });
 
-        if (String(req.query.format || '').toLowerCase() === 'csv') {
+        const format = String(req.query.format || '').toLowerCase();
+        if (format === 'csv' || format === 'xlsx') {
             const today = new Date();
             const stamp = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+            const baseName = `planilha_notas_${safeFilePart(course?.name || courseId)}_${safeFilePart(studentClass)}_${stamp}`;
+            // O endereço interno do aluno sem e-mail sai como 'sem e-mail' (C1 / P4-S3), no
+            // CSV e no XLSX (B3b); o do aluno anonimizado sai vazio (B14, sheetStudentEmail).
+            const publicGradebook = { ...gradebook, rows: gradebook.rows.map(row => ({ ...row, email: studentIdentity.sheetStudentEmail(row.email) })) };
+            if (format === 'xlsx') {
+                // Mesmas células do CSV (gradebookSheet), com a nota como número.
+                res.setHeader('Content-Type', XLSX_CONTENT_TYPE);
+                res.setHeader('Content-Disposition', `attachment; filename="${baseName}.xlsx"`);
+                return res.status(200).send(gradebookXlsx(publicGradebook, { studentClass }));
+            }
             res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-            res.setHeader('Content-Disposition', `attachment; filename="planilha_notas_${safeFilePart(course?.name || courseId)}_${safeFilePart(studentClass)}_${stamp}.csv"`);
-            return res.status(200).send(gradebookCsv(gradebook));
+            res.setHeader('Content-Disposition', `attachment; filename="${baseName}.csv"`);
+            return res.status(200).send(gradebookCsv(publicGradebook));
         }
-        res.json({ courseId, courseName: course?.name || courseId, studentClass, generatedAt: Date.now(), ...gradebook });
+        // criterio (C1 do P2): a tela pinta a nota pela média mínima que vem daqui.
+        // encerramento (B10): a turma encerrada mostra a faixa e as notas ficam travadas.
+        res.json({ courseId, courseName: course?.name || courseId, studentClass, generatedAt: Date.now(), ...gradebook, criterio: gradeCriterionFor(db.memory, { courseId, studentClass }), encerramento: classClosureView(cls) });
     });
 });
 
@@ -4941,13 +5809,19 @@ router.get('/api/admin/exam-analytics/:class/:examKey', (req, res) => {
         const validScores = [...submissionsByStudent.values()]
             .map(list => consolidatedStudentAverage(list).average)
             .filter(score => score !== null);
+        // Faixas pela média mínima do critério (gradebook.performanceBucket), na nota
+        // como aparece na tela (5,96 é 6,0).
+        const criterio = gradeCriterionFor(db.memory, { courseId: String(req.query.courseId || ''), studentClass });
         validScores.forEach(score => {
-            if (score < 60) gradeBuckets.baixo++;
-            else if (score < 85) gradeBuckets.medio++;
-            else gradeBuckets.alto++;
+            gradeBuckets[performanceBucket(score / 10, criterio)]++;
         });
 
         submissions.forEach(sub => {
+            // Questão como a entrega foi corrigida (tipo e unidade da numérica), para o texto
+            // da resposta.
+            const snapshotQuestions = new Map((Array.isArray(sub.examSnapshot?.questions) ? sub.examSnapshot.questions : [])
+                .filter(question => question && typeof question === 'object')
+                .map((question, index) => [Number(question.originalNumber || question.number || index + 1), question]));
             (sub.gradedAnswers || []).forEach(answer => {
                 const qn = String(answer.questionNumber);
                 if (!byQuestion[qn]) {
@@ -4956,13 +5830,18 @@ router.get('/api/admin/exam-analytics/:class/:examKey', (req, res) => {
                         attempts: 0,
                         correct: 0,
                         wrong: 0,
+                        pending: 0,
                         choices: {}
                     };
                 }
                 byQuestion[qn].attempts++;
+                // Aguardando o professor (dissertativa, resposta para revisar) não é erro.
                 if (answer.isCorrect) byQuestion[qn].correct++;
+                else if (answer.pending === true) byQuestion[qn].pending++;
                 else byQuestion[qn].wrong++;
-                const choice = answer.studentChoice || 'em branco';
+                // Texto da resposta só por describeAnswer (contrato C3 do P3): 'B', 'A e C',
+                // '3,5 ms', a resposta curta digitada ou 'Resposta escrita'.
+                const choice = describeAnswer(snapshotQuestions.get(Number(answer.questionNumber)) || null, answer, { blank: 'em branco' });
                 byQuestion[qn].choices[choice] = (byQuestion[qn].choices[choice] || 0) + 1;
             });
         });
@@ -4998,156 +5877,29 @@ router.get('/api/admin/exam-analytics/:class/:examKey', (req, res) => {
     });
 });
 
-// 8. Banco centralizado de questões reutilizáveis
-// A tela mostra category, curriculumKey, type e questionText como texto: um item antigo
-// gravado pela API com um objeto ali (antes do schema do H9b) derrubava Provas e Monitor
-// com a tela de erro. Só a resposta é normalizada; o banco não é regravado.
-function questionBankItemForScreen(question) {
-    const text = (value, fallback) => (typeof value === 'string' ? value : fallback);
-    return {
-        ...question,
-        category: text(question.category, 'Geral'),
-        curriculumKey: text(question.curriculumKey, ''),
-        type: text(question.type, 'multiple_choice'),
-        questionText: text(question.questionText, ''),
-    };
-}
-
-router.get('/api/admin/question-bank', (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
-        const questions = isProfessorAccount(matchedAdmin)
-            ? (db.memory.questionBank || []).filter(question => question && (!question.sourceExamKey || adminCanAccessItem(matchedAdmin, question.sourceExamKey)))
-            : (db.memory.questionBank || []).filter(Boolean);
-        res.json({ success: true, questions: questions.map(questionBankItemForScreen) });
-    });
-});
-
-router.post('/api/admin/question-bank/create', ADMIN_SCHEMAS.questionBank, (req, res) => {
-    validateAdmin(req, res, () => {
-        const { category, type, questionText, alternatives, correctAnswer, sourceExamKey, curriculumKey } = req.body;
-        if (!questionText || String(questionText).trim() === '') {
-            return res.status(400).json({ error: 'Texto da questão é obrigatório.' });
-        }
-        let normalizedQuestion;
-        try {
-            normalizedQuestion = normalizeEvaluationPayload({
-                title: 'Banco de questões',
-                questions: [{ text: questionText, alternatives, correctAnswer }],
-            }).questions[0];
-        } catch (error) {
-            return sendRouteError(error, req, res);
-        }
-        const item = {
-            key: 'qb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            category: category || 'Geral',
-            curriculumKey: curriculumKey || '',
-            type: type || 'multiple_choice',
-            questionText: normalizedQuestion.text,
-            alternatives: normalizedQuestion.alternatives,
-            correctAnswer: normalizedQuestion.correctAnswer,
-            sourceExamKey: sourceExamKey || null,
-            createdAt: new Date().toISOString()
-        };
-        db.memory.questionBank.push(item);
-        db.save();
-        res.json({ success: true, question: questionBankItemForScreen(item) });
-    });
-});
-
-router.post('/api/admin/question-bank/update', ADMIN_SCHEMAS.questionBank, (req, res) => {
-    validateAdmin(req, res, () => {
-        const item = (db.memory.questionBank || []).find(question => question && question.key === req.body.key);
-        if (!item) return res.status(404).json({ error: 'Questão não encontrada no banco.' });
-        let normalizedQuestion;
-        try {
-            normalizedQuestion = normalizeEvaluationPayload({
-                title: 'Banco de questões',
-                questions: [{
-                    text: req.body.questionText ?? item.questionText,
-                    alternatives: req.body.alternatives ?? item.alternatives,
-                    correctAnswer: req.body.correctAnswer ?? item.correctAnswer,
-                }],
-            }).questions[0];
-        } catch (error) {
-            return sendRouteError(error, req, res);
-        }
-        item.questionText = normalizedQuestion.text;
-        item.alternatives = normalizedQuestion.alternatives;
-        item.correctAnswer = normalizedQuestion.correctAnswer;
-        if (req.body.category !== undefined) item.category = String(req.body.category || 'Geral');
-        if (req.body.curriculumKey !== undefined) item.curriculumKey = String(req.body.curriculumKey || '');
-        item.updatedAt = new Date().toISOString();
-        db.save();
-        // Item antigo com curriculumKey ou type de outro tipo volta como texto (o guardado
-        // fica como estava, igual ao GET).
-        res.json({ success: true, question: questionBankItemForScreen(item) });
-    });
-});
-
-router.post('/api/admin/question-bank/import-evaluation', ADMIN_SCHEMAS.questionBank, (req, res) => {
-    validateAdmin(req, res, () => {
-        const { examKey, category, curriculumKey } = req.body;
-        if (!examKey) return res.status(400).json({ error: 'examKey é obrigatório.' });
-
-        const evaluation = db.memory.evaluations[examKey];
-        const questions = evaluation && Array.isArray(evaluation.questions) ? evaluation.questions : [];
-        if (questions.length === 0) {
-            return res.status(404).json({ error: 'Avaliação não encontrada ou sem questões estruturadas.' });
-        }
-
-        const existingKeys = new Set((db.memory.questionBank || []).filter(Boolean).map(q => `${q.sourceExamKey}:${q.originalNumber}`));
-        const imported = [];
-        questions.filter(Boolean).forEach(question => {
-            const originalNumber = Number(question.originalNumber || question.number || 0);
-            const dedupeKey = `${examKey}:${originalNumber}`;
-            if (existingKeys.has(dedupeKey)) return;
-            const item = {
-                key: 'qb_' + Date.now() + '_' + originalNumber + '_' + Math.random().toString(36).slice(2, 5),
-                category: category || examKey.split('_')[1] || 'Geral',
-                curriculumKey: curriculumKey || '',
-                type: 'multiple_choice',
-                sourceExamKey: examKey,
-                originalNumber,
-                questionText: question.text || '',
-                alternatives: question.alternatives || [],
-                correctAnswer: question.correctAnswer || '',
-                createdAt: new Date().toISOString()
-            };
-            db.memory.questionBank.push(item);
-            imported.push(item);
-        });
-
-        db.save();
-        res.json({ success: true, importedCount: imported.length, questions: imported.map(questionBankItemForScreen) });
-    });
-});
-
-router.post('/api/admin/question-bank/delete', (req, res) => {
-    validateAdmin(req, res, (config, matchedAdmin) => {
-        const { key } = req.body;
-        if (!key) return res.status(400).json({ error: 'key é obrigatório.' });
-        // Um item null na lista (dado antigo) fica como está, sem derrubar a exclusão.
-        const before = db.memory.questionBank.length;
-        const removed = db.memory.questionBank.filter(q => q && q.key === key);
-        db.memory.questionBank = db.memory.questionBank.filter(q => !q || q.key !== key);
-        removed.forEach(question => recordAudit(db.memory, {
-            req,
-            actor: matchedAdmin,
-            action: 'question_deleted',
-            category: 'academic',
-            examKey: question.sourceExamKey || undefined,
-            details: { deleted: deletedItemCopy(question) },
-        }));
-        db.save();
-        res.json({ success: true, deleted: before - db.memory.questionBank.length });
-    });
-});
+// 8. Banco centralizado de questões reutilizáveis: routes/adminQuestionBank.js (fase 3,
+// P3-S9a), montado logo depois de createAdminCoursesRouter.
 
 // ---- Escolas / Instituições (Fase I.1) ----
 // O que a auditoria guarda de uma escola: identificação e dados institucionais (a
 // identidade visual fica de fora: a logo pode ser uma imagem inteira).
 function schoolAuditView(school) {
     return { id: school.id, name: school.name || '', info: school.info || {} };
+}
+// O nome da escola salvo agora vira o "Licenciado para" da instalação nova quando ainda
+// não há (A21b ajuste 2, CRIT-12: utils/setupChecklist.js fillLicensedToFromInstitution;
+// a mesma regra de salvar o nome em Identidade). A gravação completa leva 'config' e
+// 'schemaMeta'.
+function recordSchoolLicensedToFill(req, matchedAdmin) {
+    const licenciadoPara = setupChecklist.fillLicensedToFromInstitution(db.memory);
+    if (!licenciadoPara) return;
+    recordAudit(db.memory, {
+        req,
+        actor: matchedAdmin,
+        action: 'license_holder_set',
+        category: 'system',
+        details: { licenciadoPara, origem: 'escola' },
+    });
 }
 router.get('/api/admin/schools', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => { res.json(filterSchoolsForAdmin(db.memory.schools || [], matchedAdmin)); });
@@ -5173,6 +5925,7 @@ router.post('/api/admin/schools/create', ADMIN_SCHEMAS.schoolCreate, (req, res) 
             category: 'academic',
             after: schoolAuditView(school),
         });
+        recordSchoolLicensedToFill(req, matchedAdmin);
         db.save();
         res.json({ success: true, school });
     });
@@ -5204,6 +5957,7 @@ router.post('/api/admin/schools/update', ADMIN_SCHEMAS.schoolUpdate, (req, res) 
                 details: brandingKeys.length ? { brandingKeys } : undefined,
             });
         }
+        recordSchoolLicensedToFill(req, matchedAdmin);
         db.save();
         res.json({ success: true, school });
     });
@@ -5245,11 +5999,23 @@ router.get('/api/admin/dashboard/students-overview', (req, res) => {
         // Índice montado uma vez por requisição: a tela de Alunos chama esta rota sem
         // filtro de curso, então sem ele o custo seria alunos × (presenças + submissões).
         const index = buildOverviewIndex(db.memory);
+        // Sem média para quem não lê nota (Professor auxiliar, canReadStudentGrades).
+        const withGrades = canReadStudentGrades(matchedAdmin);
         const overview = list.map(st => ({
+            // id estável (C1 / P4-S3): o Dashboard abre a ficha por /alunos/<id>.
+            id: st.id || null,
             email: st.email,
             name: (st.nomeSocial && st.nomeSocial.trim()) || st.name || st.email,
             className: studentClass || scn(st)[0] || '',
-            ...studentOverview(db.memory, st, { courseId, studentClass, index }),
+            ...studentOverview(db.memory, st, {
+                courseId,
+                studentClass,
+                index,
+                withGrades,
+                // Média final da turma pela conta única (B6), com a estrutura da turma.
+                structureFor: (cid, className) => (cid ? effectiveStructure(cid, className)?.structure : null),
+                hoje: settingsUtil.today(),
+            }),
         }));
         res.json(overview);
     });
@@ -5297,7 +6063,7 @@ router.get('/api/admin/dashboard/now', (req, res) => {
 // de frequência): antes a fila usava o valor guardado, e o item só aparecia depois de
 // alguém abrir o cartão Armazenamento (sobra do H1-c na J2).
 async function _storageQueueBlock(matchedAdmin) {
-    if (!matchedAdmin || isProfessorAccount(matchedAdmin) || !canAccessAdminPermission(matchedAdmin, 'system.manage')) return null;
+    if (!matchedAdmin || !isFullAdmin(matchedAdmin)) return null;
     const status = await db.freshStorageStatus();
     if (!status.compactSuggested) return null;
     return { freeBytes: status.freeBytes, allocatedBytes: status.allocatedBytes };
@@ -5309,11 +6075,28 @@ async function _storageQueueBlock(matchedAdmin) {
 // (demonstração e testes usam dados descartáveis).
 function _backupQueueBlock(matchedAdmin, now = Date.now()) {
     if (process.env.TEST_MODE === '1') return null;
-    if (!matchedAdmin || isProfessorAccount(matchedAdmin) || !canAccessAdminPermission(matchedAdmin, 'system.manage')) return null;
+    if (!matchedAdmin || !isFullAdmin(matchedAdmin)) return null;
     try {
         return require('../utils/backup.js').backupAlerts({ now });
     } catch (error) {
         logError('fila: situação do backup', error);
+        return null;
+    }
+}
+
+// Bloco das entregas de tarefa na fila (C11 / P1-i, D3 e D17 do P1): trabalhos dos alunos
+// sem cópia fora deste computador, falha da cópia deles no destino externo e pouco espaço
+// no disco para receber envios. Só para administrador e fora do TEST_MODE, como o do
+// backup. backupAlerts: o bloco do backup (a falha da cópia externa já fala do destino;
+// a do espelho não repete o mesmo aviso).
+async function _assignmentStorageQueueBlock(matchedAdmin, backupAlerts) {
+    if (process.env.TEST_MODE === '1') return null;
+    if (!matchedAdmin || !isFullAdmin(matchedAdmin)) return null;
+    try {
+        const backupFailingExternal = !!(backupAlerts && backupAlerts.falha && backupAlerts.falha.alvo === 'externo');
+        return await require('../utils/assignmentMirror.js').queueAlerts(db.memory, { backupFailingExternal });
+    } catch (error) {
+        logError('fila: arquivos das entregas', error);
         return null;
     }
 }
@@ -5339,7 +6122,7 @@ function _securityQueueBlock(matchedAdmin, students, { adminOnly = true, now = D
         delayedEmails,
         waitingEmails: delayedEmails.filter(email => waitingNow('student', email)),
     };
-    if (!adminOnly || !canAccessAdminPermission(matchedAdmin, 'page.accounts')) return block;
+    if (!adminOnly || !isFullAdmin(matchedAdmin)) return block;
     const instructorEmails = new Set((db.memory.admins || []).filter(item => item && item.email).map(item => String(item.email).toLowerCase()));
     block.delayedAccounts = loginGuard.protectedEmails('admin', now).filter(email => instructorEmails.has(email));
     block.waitingAccounts = block.delayedAccounts.filter(email => waitingNow('admin', email));
@@ -5358,16 +6141,33 @@ router.get('/api/admin/dashboard/queue', (req, res) => {
     validateAdmin(req, res, async (config, matchedAdmin) => {
         const scope = _dashboardScope(req, matchedAdmin);
         const now = Date.now();
-        // 'page.accounts' é permissão exclusiva de administrador pleno — é o
-        // proxy correto para "professor não vê matrículas" (ADMIN_ONLY_PERMISSION_SET).
-        const canSeeMatriculas = canAccessAdminPermission(matchedAdmin, 'page.accounts');
+        // Matrículas a aprovar: só quem aprova (o administrador e, com enrollments.approve,
+        // a Secretaria); o professor não vê (antes o teste era page.accounts). Fora o
+        // administrador, a contagem é a da tela Matrículas: só pedidos de curso do escopo.
+        const canSeeMatriculas = canApproveEnrollments(matchedAdmin);
+        const pendingEnrollments = canSeeMatriculas && !isFullAdmin(matchedAdmin)
+            ? enrollmentRows(scope.courseId, scope.studentClass, matchedAdmin).filter(item => item.status === 'pending').length
+            : undefined;
+        const backupBlock = _backupQueueBlock(matchedAdmin, now);
         let items = computeQueue({
             memory: db.memory, cls: scope.cls, course: scope.course, students: scope.students,
-            today: settingsUtil.today(), now, canSeeMatriculas,
-        }, { storage: await _storageQueueBlock(matchedAdmin), security: _securityQueueBlock(matchedAdmin, scope.students, { now }), backup: _backupQueueBlock(matchedAdmin, now) });
+            today: settingsUtil.today(), now, canSeeMatriculas, pendingEnrollments, viewer: matchedAdmin,
+        }, {
+            storage: await _storageQueueBlock(matchedAdmin), security: _securityQueueBlock(matchedAdmin, scope.students, { now }), backup: backupBlock,
+            entregas: await _assignmentStorageQueueBlock(matchedAdmin, backupBlock),
+            // Pendências dos provedores da fase 3: só as que a permissão de quem vê alcança.
+            // O item que pede uma ação (somenteQuemAltera) fica fora da conta só de consulta.
+            canAccess: (permissao, item) => canAccessAdminPermission(matchedAdmin, permissao)
+                && !(item && item.somenteQuemAltera && isReadOnlyAccount(matchedAdmin)),
+        });
         const account = (db.memory.admins || []).find(a => a.email && matchedAdmin
             && a.email.toLowerCase() === String(matchedAdmin.email || '').toLowerCase());
         const snoozed = (account && account.preferences && account.preferences['dashboard.snoozed']) || {};
+        // Como no sino: só o que a conta consegue abrir (B1). "Alunos sem nenhuma
+        // avaliação" leva a Resultados (page.results) e "Dúvidas sem resposta" ao Fórum
+        // (page.forum); o Professor auxiliar e a Secretaria não abrem essas telas. Para o
+        // administrador e o professor nada muda (eles têm todas).
+        items = items.filter(item => canAccessAdminPermission(matchedAdmin, item.permissao));
         items = items.filter(item => {
             // Item que não se adia (backup falhou ou atrasado, H4b): fica até resolver.
             if (item.adiavel === false) return true;
@@ -5425,7 +6225,7 @@ router.get('/api/admin/notifications', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const scopes = _notificationScopes(req, matchedAdmin);
         const multiClass = !String(req.query.studentClass || '').trim();
-        const canSeeMatriculas = canAccessAdminPermission(matchedAdmin, 'page.accounts');
+        const canSeeMatriculas = canApproveEnrollments(matchedAdmin);
         const account = (db.memory.admins || []).find(a => a.email && a.email.toLowerCase() === String(matchedAdmin.email || '').toLowerCase());
         const seen = new Set((account && account.preferences && account.preferences['notifications.seen']) || []);
         const today = settingsUtil.today();
@@ -5439,7 +6239,7 @@ router.get('/api/admin/notifications', (req, res) => {
             // No sino, só o que é da turma (os alertas da escola ficam na fila do painel).
             const queue = computeQueue({
                 memory: db.memory, cls: scope.cls, course: scope.course, students: scope.students,
-                today, now, canSeeMatriculas: false,
+                today, now, canSeeMatriculas: false, viewer: matchedAdmin,
             }, { security: _securityQueueBlock(matchedAdmin, scope.students, { adminOnly: false, now }) });
             if (canSeeMatriculas && scope.cls) {
                 const pending = _pendingEnrollmentsForClass(scope.cls);
@@ -5451,7 +6251,8 @@ router.get('/api/admin/notifications', (req, res) => {
                     });
                 }
             }
-            queue.filter(item => canAccessAdminPermission(matchedAdmin, item.permissao)).forEach(item => {
+            queue.filter(item => canAccessAdminPermission(matchedAdmin, item.permissao)
+                && !(item.somenteQuemAltera && isReadOnlyAccount(matchedAdmin))).forEach(item => {
                 const key = _notificationSeenKey(courseId, studentClass, item);
                 const courseName = (scope.course && scope.course.name) || courseId;
                 items.push({
@@ -5475,7 +6276,12 @@ router.get('/api/admin/notifications', (req, res) => {
         });
         const limited = items.slice(0, 40);
         res.set('Cache-Control', 'no-store');
-        res.json({ success: true, items: limited, unread: limited.filter(item => item.unread).length });
+        // mensagensNovas: conversas com mensagem nova de aluno somadas em todas as turmas,
+        // antes do corte de 40 itens (no modo instituição, com muitas turmas, o item
+        // 'mensagens' de uma turma podia sair da lista e o menu mostrar menos; revisão do C14).
+        const mensagensNovas = items.filter(item => item.type === 'mensagens')
+            .reduce((sum, item) => sum + Math.max(0, Math.trunc(Number(item.count) || 0)), 0);
+        res.json({ success: true, items: limited, unread: limited.filter(item => item.unread).length, mensagensNovas });
     });
 });
 
@@ -5499,7 +6305,8 @@ router.post('/api/admin/notifications/seen', (req, res) => {
 router.get('/api/admin/dashboard/trends', (req, res) => {
     validateAdmin(req, res, (config, matchedAdmin) => {
         const scope = _dashboardScope(req, matchedAdmin);
-        res.json(computeTrends({ memory: db.memory, students: scope.students, course: scope.course, cls: scope.cls, now: Date.now() }));
+        // Sem a média das provas para quem não lê nota (Professor auxiliar).
+        res.json(computeTrends({ memory: db.memory, students: scope.students, course: scope.course, cls: scope.cls, now: Date.now(), withGrades: canReadStudentGrades(matchedAdmin) }));
     });
 });
 
@@ -5517,7 +6324,7 @@ router.post('/api/admin/courses/:id/clone', (req, res) => {
         const src = (db.memory.courses || []).find(c => c && c.id === req.params.id);
         if (!src) return res.status(404).json({ error: 'Curso de origem não encontrado.' });
         if (!adminCanAccessCourse(matchedAdmin, src.id)) {
-            return res.status(403).json({ error: 'O curso solicitado não pertence às turmas atribuídas a esta conta.' });
+            return res.status(403).json({ error: outOfScopeMessage(matchedAdmin, 'O curso solicitado') });
         }
         const body = req.body || {};
         if (typeof body.newId !== 'string' || !body.newId.trim()) {
@@ -5539,7 +6346,7 @@ router.post('/api/admin/courses/:id/clone', (req, res) => {
         }
         const requestedSchoolId = typeof body.schoolId === 'string' ? body.schoolId.trim() : '';
         const schoolId = requestedSchoolId || src.schoolId || 'escola_default';
-        if (isProfessorAccount(matchedAdmin) && !adminAssignedSchoolIds(matchedAdmin).includes(String(schoolId))) {
+        if (accountScopeKind(matchedAdmin) !== 'tudo' && !adminAssignedSchoolIds(matchedAdmin).includes(String(schoolId))) {
             return res.status(403).json({ success: false, error: 'Você só pode duplicar curso para uma escola atribuída à sua conta.', field: 'schoolId' });
         }
         if (requestedSchoolId && requestedSchoolId !== String(src.schoolId || '') && !schoolExists(requestedSchoolId)) {
@@ -5556,22 +6363,18 @@ router.post('/api/admin/courses/:id/clone', (req, res) => {
         }
         if (!db.memory.evaluations) db.memory.evaluations = {};
 
-        const materialKeyMap = new Map();
-        const evaluationKeyMap = new Map();
-
-        const cloneMaterialKey = (oldKey) => {
-            if (!oldKey) return oldKey;
-            if (materialKeyMap.has(oldKey)) return materialKeyMap.get(oldKey);
-            const newKey = `${oldKey}_${newId}`;
-            copyContentFile(oldKey, newKey);
-            materialKeyMap.set(oldKey, newKey);
-            return newKey;
-        };
-
-        const cloneEvaluationKey = (oldKey) => {
-            if (!oldKey) return oldKey;
-            if (evaluationKeyMap.has(oldKey)) return evaluationKeyMap.get(oldKey);
-            const newKey = `${oldKey}_${newId}`;
+        // Chaves novas '<chave>_<código>' pelo mesmo remapeamento do pacote de curso
+        // (remapCourseKeys, utils/coursePackage.js, P4-S14); aqui se copiam os arquivos e
+        // as avaliações de cada chave remapeada.
+        const remapped = remapCourseKeys({
+            course: src,
+            classes: (db.memory.classes || []).filter(cls => String(cls.courseId) === String(src.id)),
+            newCourseId: newId,
+            mapKey: oldKey => `${oldKey}_${newId}`,
+            mapManualId: () => newManualItemId(),
+        });
+        remapped.materialKeys.forEach((newKey, oldKey) => copyContentFile(oldKey, newKey));
+        remapped.evaluationKeys.forEach((newKey, oldKey) => {
             copyContentFile(oldKey, newKey);
             if (db.memory.evaluations[oldKey]) {
                 const evaluation = JSON.parse(JSON.stringify(db.memory.evaluations[oldKey]));
@@ -5579,71 +6382,39 @@ router.post('/api/admin/courses/:id/clone', (req, res) => {
                 evaluation.sourceEvaluationKey = evaluation.sourceEvaluationKey ? `${evaluation.sourceEvaluationKey}_${newId}` : undefined;
                 db.memory.evaluations[newKey] = evaluation;
             }
-            evaluationKeyMap.set(oldKey, newKey);
-            return newKey;
-        };
-
-        const cloneModule = (mod) => {
-            const m = JSON.parse(JSON.stringify(mod));
-            const units = m.units || m.items || [];
-            units.forEach((u) => {
-                if (u.apostilaKey) u.apostilaKey = cloneMaterialKey(u.apostilaKey);
-                if (u.avaliacaoKey) u.avaliacaoKey = cloneEvaluationKey(u.avaliacaoKey);
-            });
-            return m;
-        };
+        });
 
         const newCourse = {
-            ...JSON.parse(JSON.stringify(src)),
+            ...remapped.course,
             id: newId,
             name: newName,
             schoolId,
-            structure: (src.structure || []).map(cloneModule),
             status: 'active',
             deleted: false,
             deletedAt: null,
             clonedFrom: src.id,
         };
         db.memory.courses.push(newCourse);
-        const clonedClasses = (db.memory.classes || []).filter(cls => String(cls.courseId) === String(src.id)).map(sourceClass => {
-            const cloned = JSON.parse(JSON.stringify(sourceClass));
-            cloned.courseId = newId;
-            const sourceOverrides = ensureOverrides(sourceClass);
-            const materialOverrides = {};
-            Object.entries(sourceOverrides.materials).forEach(([baseKey, entry]) => {
-                const variantKey = entry?.key || entry;
-                materialOverrides[cloneMaterialKey(baseKey)] = { ...(typeof entry === 'object' ? entry : {}), key: cloneMaterialKey(variantKey) };
-            });
-            const evaluationOverrides = {};
-            Object.entries(sourceOverrides.evaluations).forEach(([baseKey, entry]) => {
-                const variantKey = entry?.key || entry;
-                evaluationOverrides[cloneEvaluationKey(baseKey)] = { ...(typeof entry === 'object' ? entry : {}), key: cloneEvaluationKey(variantKey) };
-            });
-            const unitNames = {};
-            Object.entries(sourceOverrides.unitNames || {}).forEach(([key, value]) => {
-                unitNames[evaluationKeyMap.get(key) || materialKeyMap.get(key) || key] = value;
-            });
-            cloned.contentOverrides = {
-                materials: materialOverrides,
-                evaluations: evaluationOverrides,
-                unitNames,
-                structure: Array.isArray(sourceOverrides.structure) ? sourceOverrides.structure.map(cloneModule) : null,
-                extraUnits: (sourceOverrides.extraUnits || []).map(extra => ({
-                    ...JSON.parse(JSON.stringify(extra)),
-                    unit: {
-                        ...JSON.parse(JSON.stringify(extra.unit || {})),
-                        apostilaKey: extra.unit?.apostilaKey ? cloneMaterialKey(extra.unit.apostilaKey) : undefined,
-                        avaliacaoKey: extra.unit?.avaliacaoKey ? cloneEvaluationKey(extra.unit.avaliacaoKey) : undefined,
-                    },
-                })),
-            };
-            cloned.releasedItems = Object.fromEntries(Object.entries(sourceClass.releasedItems || {}).map(([key, value]) => {
-                if (key.startsWith('Gabarito_')) return [`Gabarito_${cloneEvaluationKey(key.slice('Gabarito_'.length))}`, value];
-                return [materialKeyMap.get(key) || evaluationKeyMap.get(key) || key, value];
-            }));
+        const clonedClasses = remapped.classes.map(cloned => {
             cloned.onlineExamConfigs = {};
             cloned.activeExamKey = null;
             cloned.activeApplicationId = null;
+            // Período letivo (B5 / P2-S7): a cópia fica no mesmo período enquanto ele está
+            // aberto e vale para a escola do curso novo; com o período encerrado, de outra
+            // escola ou que não existe mais, a cópia nasce sem período (funciona como
+            // sempre, e a tela Turmas mostra "Sem período letivo").
+            if (cloned.periodoLetivoId) {
+                const term = normalizeTerm((db.memory.academicTerms || []).find(item => item && String(item.id) === String(cloned.periodoLetivoId)));
+                if (!term || term.situacao === 'encerrado' || (term.schoolId && term.schoolId !== String(schoolId))) delete cloned.periodoLetivoId;
+            }
+            // Encerramento da turma (B10) não passa para a cópia: ela nasce aberta.
+            delete cloned.encerramento;
+            // As liberações vêm da turma de origem, sem histórico aqui: a marca diz ao
+            // relatório de liberações que a turma nasceu como cópia (utils/releaseBaseline.js).
+            markReleaseBaseline(cloned, 'copia');
+            // Plano de avaliação da turma (contrato C6 do P2): as chaves dos itens e o id
+            // novo das avaliações manuais (man_*) vêm de remapCourseKeys (mapManualId); as
+            // notas não vêm para a cópia. Tarefa (asg_*) fica com o mesmo id.
             return cloned;
         });
         db.memory.classes.push(...clonedClasses);

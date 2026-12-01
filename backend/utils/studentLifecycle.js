@@ -15,7 +15,9 @@
 //   pseudônimo.
 // - 'purge' (POST /api/admin/students/purge): a cascata de remoção de sempre (a que o
 //   antigo delete-student fazia, que agora responde 410), com a auditoria anonimizada e
-//   uma entrada student_purged sem dados pessoais.
+//   uma entrada student_purged sem dados pessoais. O certificado não sai (B16 / P4-S11,
+//   D12): fica sem nome nem e-mail (handler 'certificates' de utils/certificates.js) e a
+//   contagem dele vai em 'kept', não em 'removed'.
 //
 // Quem é dono de cada registro segue studentEmailOwnership (gradebook.js): todos os
 // e-mails conhecidos do aluno, cada um no período em que foi dele, por campo exato
@@ -30,11 +32,15 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { isDeepStrictEqual } = require('util');
+const { logError } = require('./errorLog.js');
 const { recordAudit } = require('./audit.js');
 const {
     ANONYMIZED_STATUS,
+    displayName,
     isAnonymizedStudent,
     isClosedStudentStatus,
+    isMergedStudent,
     lastStatusChangeIndex,
     normalizeEmail,
     studentClassEntries,
@@ -44,10 +50,15 @@ const {
     anonymizeStudentAuditTrail,
     tidyScrubbedText,
     anonymizeStudentExamRecords,
+    mergedStudentsOf,
     studentEmailOwnership,
 } = require('./gradebook.js');
 const { revokeStudentSession } = require('./authSessions.js');
+const { newStudentId } = require('./studentIdentity.js');
 const fileStore = require('./storage.js');
+const studentData = require('./studentDataHandlers.js');
+const { anonymizeReviewRequests } = require('./examReviewRequests.js');
+const { anonymizeGradedAnswers } = require('./examScoring.js');
 
 const ANONYMIZE_WORD = 'ANONIMIZAR';
 const PURGE_WORD = 'APAGAR';
@@ -112,14 +123,27 @@ function assertEligible(student, mode) {
     }
 }
 
+function pseudonymNameFromRef(ref) {
+    return `${ANONYMIZED_NAME_PREFIX} ${String(ref).slice(0, 6).toUpperCase()}`;
+}
+
 function newPseudonym(memory) {
     for (;;) {
         const ref = crypto.randomBytes(6).toString('hex');
         const email = `anonimizado-${ref}@${ANONYMIZED_EMAIL_DOMAIN}`;
         if (!findStudent(memory, email)) {
-            return { ref, email, name: `${ANONYMIZED_NAME_PREFIX} ${ref.slice(0, 6).toUpperCase()}` };
+            return { ref, email, name: pseudonymNameFromRef(ref) };
         }
     }
+}
+
+// O nome do pseudônimo a partir do e-mail dele ('Aluno anonimizado <REF>'), para o registro
+// que ficou com o e-mail do pseudônimo sem o cadastro ao lado (ex.: backup de antes da
+// anonimização restaurado: o cadastro volta com o e-mail original e a conversa não).
+// Outro e-mail: ''.
+function pseudonymNameFromEmail(email) {
+    const match = /^anonimizado-([0-9a-f]{6,})@(.+)$/.exec(normalizeEmail(email));
+    return match && match[2] === ANONYMIZED_EMAIL_DOMAIN ? pseudonymNameFromRef(match[1]) : '';
 }
 
 function actorEmail(actor) {
@@ -130,19 +154,96 @@ function escapeRegExp(text) {
     return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Letras que o nome pode ter com ou sem acento (foldAccents do scrubReason).
+const ACCENT_CLASSES = Object.freeze({ a: 'aàáâãäå', e: 'eèéêë', i: 'iìíîï', o: 'oòóôõö', u: 'uùúûü', c: 'cç', n: 'nñ', y: 'yýÿ' });
+
+// Padrão do nome que casa com e sem acento ("Jose" acha "José" e o contrário), com espaço
+// variável entre as partes e acento decomposto (NFD) no texto.
+function accentInsensitivePattern(value) {
+    const base = String(value).normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').toLowerCase();
+    return Array.from(base).map(ch => {
+        if (ch === ' ') return '\\s+';
+        if (ACCENT_CLASSES[ch]) return `[${ACCENT_CLASSES[ch]}]\\p{M}*`;
+        return /\p{L}/u.test(ch) ? `${escapeRegExp(ch)}\\p{M}*` : escapeRegExp(ch);
+    }).join('');
+}
+
 // Tira do texto livre o e-mail, o nome e a matrícula do aluno (palavra inteira, sem
-// diferenciar maiúscula), no lugar do nome fica `replacement`.
-function scrubReason(text, { emails = [], names = [], matriculas = [], replacement = 'aluno' } = {}) {
-    let out = String(text || '');
-    const edge = (value, to) => {
-        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}@._-])${escapeRegExp(value)}(?=$|[^\\p{L}\\p{N}@_-]|\\.(?![\\p{L}\\p{N}]))`, 'giu'), `$1${to}`);
+// diferenciar maiúscula), no lugar do nome fica `replacement`. foldAccents: o nome casa
+// também escrito com outro acento ou sem acento (mensagens digitadas à mão). Texto sem
+// nenhum termo volta como veio: a arrumação de espaços e parênteses vazios só vale para o
+// que a troca deixou (a mensagem do professor que não cita o aluno não muda de forma).
+// Bordas: o e-mail só casa inteiro (não dentro de outro e-mail, como "x.ana@escola" para
+// "ana@escola"); o nome e a matrícula casam também colados a pontuação: "-Bruno" (item de
+// lista), "@Ana", "...Ana", "Nota_Ana_final", "mat.MAT-a1" (J2, pendência do C13: antes,
+// '-', '.', '_' e '@' antes do termo o deixavam no texto). A arrumação (parênteses vazios,
+// espaço sobrando, "da" antes do substituto) só mexe em volta do que foi trocado: o resto
+// da mensagem fica como o professor escreveu (recuo, espaços duplos).
+const SCRUB_OPEN = '\u0001';
+const SCRUB_CLOSE = '\u0002';
+function scrubReason(text, { emails = [], names = [], matriculas = [], replacement = 'aluno', foldAccents = false } = {}) {
+    const original = String(text || '');
+    if (original.includes(SCRUB_OPEN) || original.includes(SCRUB_CLOSE)) return legacyScrubReason(original, { emails, names, matriculas, replacement, foldAccents });
+    let out = original;
+    const mark = to => `${SCRUB_OPEN}${to}${SCRUB_CLOSE}`;
+    const strict = (value, to) => {
+        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}@._-])${escapeRegExp(value)}(?=$|[^\\p{L}\\p{N}@_-]|\\.(?![\\p{L}\\p{N}]))`, 'giu'), `$1${mark(to)}`);
     };
-    emails.filter(Boolean).forEach(email => edge(email, replacement));
+    const loose = (to, pattern) => {
+        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}])${pattern}(?=$|[^\\p{L}\\p{M}\\p{N}])`, 'giu'), `$1${mark(to)}`);
+    };
+    emails.filter(Boolean).forEach(email => strict(email, replacement));
     names.map(name => String(name || '').trim()).filter(name => name.length >= 3)
         .sort((a, b) => b.length - a.length)
-        .forEach(name => edge(name, replacement));
-    matriculas.map(value => String(value || '').trim()).filter(value => value.length >= 3).forEach(value => edge(value, ''));
-    return tidyScrubbedText(out, [replacement]);
+        .forEach(name => loose(replacement, foldAccents ? accentInsensitivePattern(name) : escapeRegExp(name)));
+    matriculas.map(value => String(value || '').trim()).filter(value => value.length >= 3).forEach(value => loose('', escapeRegExp(value)));
+    if (out === original) return original;
+    return tidyAroundScrubbed(out, replacement, original);
+}
+
+// A arrumação de tidyScrubbedText, só em volta das trocas marcadas.
+const CONTRACTIONS = { da: 'de', do: 'de', das: 'de', dos: 'de', na: 'em', no: 'em', nas: 'em', nos: 'em', pela: 'por', pelo: 'por', pelas: 'por', pelos: 'por' };
+function tidyAroundScrubbed(marked, replacement, original) {
+    const O = SCRUB_OPEN;
+    const C = SCRUB_CLOSE;
+    let out = marked;
+    if (String(replacement || '').trim()) {
+        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}])(da|do|das|dos|na|no|nas|nos|pela|pelo|pelas|pelos)[ \\t]+(?=${O})`, 'giu'), (match, before, word) => {
+            const target = CONTRACTIONS[word.toLowerCase()];
+            const cased = word[0] === word[0].toUpperCase() ? target[0].toUpperCase() + target.slice(1) : target;
+            return `${before}${cased} `;
+        });
+    }
+    out = out
+        // Parênteses ou colchetes que ficaram vazios com a troca.
+        .replace(new RegExp(`\\([ \\t]*${O}${C}[ \\t]*\\)|\\[[ \\t]*${O}${C}[ \\t]*\\]`, 'g'), `${O}${C}`)
+        // Espaço dos dois lados do que saiu (matrícula): fica um.
+        .replace(new RegExp(`[ \\t]+${O}${C}[ \\t]+`, 'g'), ' ')
+        // Espaço antes do que saiu e pontuação depois: some o espaço.
+        .replace(new RegExp(`[ \\t]+${O}${C}(?=[,.;:!?)\\]])`, 'g'), '')
+        // Espaços repetidos colados à troca.
+        .replace(new RegExp(`[ \\t]{2,}(?=${O})`, 'g'), ' ')
+        .replace(new RegExp(`(${C})[ \\t]{2,}`, 'g'), '$1 ')
+        .replace(new RegExp(`${O}|${C}`, 'g'), '');
+    // A troca no começo ou no fim não deixa espaço sobrando ali.
+    if (!/^\s/.test(original)) out = out.replace(/^[ \t]+/, '');
+    if (!/\s$/.test(original)) out = out.replace(/[ \t]+$/, '');
+    return out;
+}
+
+// Texto que já traz os caracteres de controle usados como marca (nunca digitados): a troca
+// de antes, com a arrumação do texto inteiro.
+function legacyScrubReason(original, { emails, names, matriculas, replacement, foldAccents }) {
+    let out = original;
+    const edge = (to, pattern) => {
+        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}])${pattern}(?=$|[^\\p{L}\\p{M}\\p{N}])`, 'giu'), `$1${to}`);
+    };
+    emails.filter(Boolean).forEach(email => edge(replacement, escapeRegExp(email)));
+    names.map(name => String(name || '').trim()).filter(name => name.length >= 3)
+        .sort((a, b) => b.length - a.length)
+        .forEach(name => edge(replacement, foldAccents ? accentInsensitivePattern(name) : escapeRegExp(name)));
+    matriculas.map(value => String(value || '').trim()).filter(value => value.length >= 3).forEach(value => edge('', escapeRegExp(value)));
+    return out === original ? original : tidyScrubbedText(out, [replacement]);
 }
 
 function countBy(list, predicate) {
@@ -278,12 +379,55 @@ function anonymizedAttendance(record, pseudoEmail) {
     return next;
 }
 
+// Texto livre do professor na entrega (fase 3, P3-S4a): o motivo da anulação por cola e
+// do desfazer (integrity, com as anteriores), os comentários e motivos da correção
+// (correcao) e o motivo das mudanças de nota (scoreHistory) podem citar o aluno ("a Ana
+// colou"): o nome, o e-mail e a matrícula dele saem (scrub), o resto fica.
+function scrubSubmissionTexts(next, scrub) {
+    const text = value => (typeof value === 'string' && value ? scrub(value) : value);
+    const scrubIntegrity = integrity => {
+        if (!integrity || typeof integrity !== 'object' || Array.isArray(integrity)) return integrity;
+        const out = { ...integrity, motivo: text(integrity.motivo) };
+        if (integrity.motivoDesfeita !== undefined) out.motivoDesfeita = text(integrity.motivoDesfeita);
+        if (Array.isArray(integrity.anteriores)) out.anteriores = integrity.anteriores.map(scrubIntegrity);
+        if (out.motivo === undefined) delete out.motivo;
+        return out;
+    };
+    if (next.integrity) next.integrity = scrubIntegrity(next.integrity);
+    const correcao = next.correcao;
+    if (correcao && typeof correcao === 'object' && !Array.isArray(correcao)) {
+        const itens = correcao.itens && typeof correcao.itens === 'object' && !Array.isArray(correcao.itens)
+            ? Object.fromEntries(Object.entries(correcao.itens).map(([number, item]) => {
+                if (!item || typeof item !== 'object') return [number, item];
+                const out = { ...item };
+                if (typeof item.comentario === 'string') out.comentario = text(item.comentario);
+                if (typeof item.motivo === 'string') out.motivo = text(item.motivo);
+                return [number, out];
+            }))
+            : correcao.itens;
+        next.correcao = { ...correcao, itens, ...(typeof correcao.comentarioGeral === 'string' ? { comentarioGeral: text(correcao.comentarioGeral) } : {}) };
+        if (itens === undefined) delete next.correcao.itens;
+    }
+    if (Array.isArray(next.scoreHistory)) {
+        next.scoreHistory = next.scoreHistory.map(entry => (entry && typeof entry === 'object' && typeof entry.reason === 'string' ? { ...entry, reason: text(entry.reason) } : entry));
+    }
+    return next;
+}
+
 // Entrega/nota do aluno anonimizado: prova, nota, acertos e respostas ficam; o cadastro
-// que a entrega online copiava (telefone, matrícula, responsável...) sai.
-function anonymizedSubmission(submission, pseudonym) {
+// que a entrega online copiava (telefone, matrícula, responsável...) sai. scrub tira o
+// nome, o e-mail e a matrícula do texto livre do professor (scrubSubmissionTexts).
+function anonymizedSubmission(submission, pseudonym, scrub = null) {
     const student = submission.student && typeof submission.student === 'object' ? submission.student : {};
     const next = { ...submission };
     PERSONAL_SUBMISSION_FIELDS.forEach(field => { delete next[field]; });
+    if (scrub) scrubSubmissionTexts(next, scrub);
+    // Pedidos de revisão da nota (P3-S5 / A19; contrato C7 do P3): o texto do pedido é do
+    // aluno e sai; a resposta do professor fica sem o nome, o e-mail e a matrícula dele.
+    if (Array.isArray(next.pedidosRevisao)) next.pedidosRevisao = anonymizeReviewRequests(next.pedidosRevisao, scrub);
+    // Respostas escritas na prova (resposta curta e dissertativa; mesmo contrato C7): o
+    // texto do aluno sai, os pontos e a correção ficam.
+    if (Array.isArray(next.gradedAnswers)) next.gradedAnswers = anonymizeGradedAnswers(next.gradedAnswers);
     if (next.studentEmail !== undefined) next.studentEmail = pseudonym.email;
     next.student = {
         name: pseudonym.name,
@@ -295,13 +439,46 @@ function anonymizedSubmission(submission, pseudonym) {
     return next;
 }
 
-// Contagens para a tela e para a entrada da auditoria (sem dado pessoal).
-function recordCounts(memory, owned) {
+// Contagens para a tela e para a entrada da auditoria (sem dado pessoal). Depois das de
+// hoje, as das coleções novas (handlers com count de studentDataHandlers.js).
+function recordCounts(memory, owned, aluno) {
     return {
         submissions: countBy(memory.submissions, item => item && item.student && owned(item, item.student.email)),
         attendance: countBy(memory.attendance, item => item && owned(item, item.studentEmail)),
         certificates: countBy(memory.certificates, item => item && owned(item, item.studentEmail)),
+        ...(aluno ? studentData.countStudentData(memory, aluno) : {}),
     };
+}
+
+// Coleções que o apagar de vez não tira (só tira o dado pessoal delas): os certificados
+// (B16 / P4-S11, D12). As contagens delas vão para 'kept'; o resto continua em 'removed'.
+const KEPT_ON_PURGE = Object.freeze(['certificates']);
+function splitPurgeCounts(counts) {
+    const removed = {};
+    const kept = {};
+    Object.keys(counts).forEach(key => {
+        if (KEPT_ON_PURGE.includes(key)) kept[key] = counts[key];
+        else removed[key] = counts[key];
+    });
+    return { removed, kept };
+}
+
+// Cópia profunda da memória (só as coleções, sem funções) e a volta para ela: as chaves
+// que mudaram recebem a cópia de antes, as que não existiam saem e as que não mudaram
+// ficam como estão (mesmo objeto). A mesclagem de cadastros (utils/studentMerge.js, C22)
+// usa as mesmas.
+function snapshotMemory(memory) {
+    return structuredClone(Object.fromEntries(Object.entries(memory).filter(([, value]) => typeof value !== 'function')));
+}
+
+function restoreMemory(memory, before) {
+    Object.keys(memory).forEach(key => {
+        if (typeof memory[key] === 'function') return;
+        if (!Object.prototype.hasOwnProperty.call(before, key)) delete memory[key];
+    });
+    Object.keys(before).forEach(key => {
+        if (!isDeepStrictEqual(memory[key], before[key])) memory[key] = before[key];
+    });
 }
 
 // Cascata única (os dois modos). Síncrona: chamada já com as teclas encontradas.
@@ -314,15 +491,31 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     // Nos campos que a troca de e-mail renomeia ('renamed'), o e-mail atual é sempre
     // dele, mesmo em registro com data da época em que o e-mail era de outro aluno.
     const ownedRecord = (item, value, kind = 'renamed') => !!item && owns(value, item, kind);
-    const counts = recordCounts(memory, (item, value) => ownedRecord(item, value));
+    // O aluno para os handlers das coleções novas (cadastro como estava antes do passo).
+    const aluno = studentData.studentContextFrom(student, ownership);
+    const counts = recordCounts(memory, (item, value) => ownedRecord(item, value), aluno);
+    // No apagar de vez, os certificados ficam (sem dado pessoal): saem de 'removed' e vão
+    // para 'kept' na resposta e na auditoria (B16).
+    const purgeCounts = splitPurgeCounts(counts);
+    // Cópia da memória antes do passo, para voltar atrás se um handler falhar (só quando
+    // há handler; sem handler, o passo é o de antes).
+    const before = studentData.hasStudentDataHandlers(anonymize ? 'anonymize' : 'purge') ? snapshotMemory(memory) : null;
     const pseudonym = anonymize ? newPseudonym(memory) : null;
     const replacement = anonymize ? pseudonym.email : '';
+    // Cadastros mesclados neste (C22 / P4-S4): o duplicado que saiu da mesclagem é a
+    // mesma pessoa. Os registros com o e-mail dele já entram pela posse dos e-mails
+    // (studentEmailOwnership junta os mesclados); o cadastro dele é anonimizado junto
+    // (com pseudônimo próprio, porque o e-mail é a chave do cadastro) ou sai junto, e o
+    // nome e a matrícula dele também saem dos textos.
+    const mergedRecords = mergedStudentsOf((memory.students || []).filter(Boolean), student);
+    const personNames = [student.name, student.nomeSocial, ...mergedRecords.flatMap(item => [item.name, item.nomeSocial])];
+    const personMatriculas = [student.matricula, ...mergedRecords.map(item => item.matricula)];
     // O motivo digitado pode citar o aluno ("pedido da Ana Souza"): o nome, o e-mail e a
     // matrícula saem dele antes de ir para a auditoria.
     const cleanReason = scrubReason(reason, {
         emails,
-        names: [student.name, student.nomeSocial],
-        matriculas: [student.matricula],
+        names: personNames,
+        matriculas: personMatriculas,
         replacement: anonymize ? pseudonym.name : 'aluno',
     });
 
@@ -335,10 +528,56 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     const index = (memory.students || []).indexOf(student);
     if (anonymize) memory.students[index] = anonymizedStudentRecord(student, pseudonym, { actor, at, closedSince });
     else memory.students = memory.students.filter(item => item !== student);
+    // Os mesclados nele (ver acima): anonimizados no lugar, continuando marcados como
+    // mesclados (não voltam a ser editados nem reativados), ou fora da lista.
+    // O cadastro anonimizado não leva o id de antes (o boot dá um novo, ensureStudentIds).
+    // Com mesclados, o anonimizado e os mesclados ganham id novo já, e o mergedInto dos
+    // mesclados aponta para o id novo (também em cadeia): o elo entre os anonimizados
+    // continua, e apagar de vez o anonimizado depois leva junto os mesclados nele (C22,
+    // rodada 3: o mergedInto ficava apontando para um id que não existia mais).
+    const mergedReplacements = new Map();
+    if (mergedRecords.length) {
+        if (anonymize) {
+            const taken = new Set((memory.students || []).map(item => item && item.id).filter(Boolean));
+            const freshId = () => {
+                const id = newStudentId(taken);
+                taken.add(id);
+                return id;
+            };
+            const renewed = new Map();
+            const anonymizedSelf = memory.students[index];
+            anonymizedSelf.id = freshId();
+            if (student.id) renewed.set(student.id, anonymizedSelf.id);
+            mergedRecords.forEach(item => {
+                const position = memory.students.indexOf(item);
+                if (position < 0) return;
+                const record = {
+                    ...anonymizedStudentRecord(item, newPseudonym(memory), { actor, at, closedSince: item.statusChangedAt || null }),
+                    id: freshId(),
+                    mergedInto: item.mergedInto,
+                    mergedAt: item.mergedAt || null,
+                };
+                if (item.id) renewed.set(item.id, record.id);
+                memory.students[position] = record;
+                mergedReplacements.set(item, record);
+            });
+            mergedReplacements.forEach(record => {
+                if (renewed.has(record.mergedInto)) record.mergedInto = renewed.get(record.mergedInto);
+            });
+        } else {
+            memory.students = memory.students.filter(item => !mergedRecords.includes(item));
+        }
+    }
 
     // Notas: com o pseudônimo, ou fora.
     if (anonymize) {
-        memory.submissions = (memory.submissions || []).map(item => (item && item.student && ownedRecord(item, item.student.email) ? anonymizedSubmission(item, pseudonym) : item));
+        const scrubText = text => scrubReason(text, {
+            emails,
+            names: personNames,
+            matriculas: personMatriculas,
+            replacement: pseudonym.name,
+        });
+        memory.submissions = (memory.submissions || []).map(item => (item && item.student && ownedRecord(item, item.student.email) ? anonymizedSubmission(item, pseudonym, scrubText) : item));
     } else {
         memory.submissions = (memory.submissions || []).filter(item => !(item && item.student && ownedRecord(item, item.student.email)));
     }
@@ -359,8 +598,8 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     anonymizeStudentAuditTrail(memory, {
         emails,
         owns,
-        names: [student.name, student.nomeSocial],
-        matriculas: [student.matricula],
+        names: personNames,
+        matriculas: personMatriculas,
         replacementEmail: replacement,
         replacementName: anonymize ? pseudonym.name : undefined,
     }, { at: atIso });
@@ -376,18 +615,19 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
             }));
     });
 
-    // Presença e certificados: ficam com o pseudônimo no anonimizar. O resto indexado pelo
-    // e-mail (acessos aos módulos, observações, logs de prova e de login) sai nos dois.
-    // Login de professor com o mesmo e-mail fica. O log de login não é renomeado na troca
-    // de e-mail: vale o dono do e-mail na data.
+    // Presença: fica com o pseudônimo no anonimizar. O resto indexado pelo e-mail (acessos
+    // aos módulos, observações, logs de prova e de login) sai nos dois. Login de professor
+    // com o mesmo e-mail fica. O log de login não é renomeado na troca de e-mail: vale o
+    // dono do e-mail na data. Os certificados nunca saem (B16 / P4-S11, D12): o handler
+    // 'certificates' (utils/certificates.js) põe o pseudônimo no anonimizar e, no apagar de
+    // vez, deixa o registro sem dado pessoal, para o código impresso continuar conferível.
     const loginKind = item => (item.role && item.role !== 'student' ? 'anyone' : 'student');
     if (anonymize) {
         memory.attendance = (memory.attendance || []).map(item => (ownedRecord(item, item && item.studentEmail) ? anonymizedAttendance(item, pseudonym.email) : item));
-        memory.certificates = (memory.certificates || []).map(item => (ownedRecord(item, item && item.studentEmail) ? { ...item, studentEmail: pseudonym.email } : item));
     }
     const removed = anonymize
         ? ['moduleAccess', 'pedagogicalObservations', 'proctoringLogs', 'loginLogs']
-        : ['attendance', 'moduleAccess', 'pedagogicalObservations', 'certificates', 'proctoringLogs', 'loginLogs'];
+        : ['attendance', 'moduleAccess', 'pedagogicalObservations', 'proctoringLogs', 'loginLogs'];
     removed.forEach(collection => {
         if (!Array.isArray(memory[collection])) return;
         memory[collection] = memory[collection].filter(item => !(item && ownedRecord(item, item.studentEmail || item.email,
@@ -443,6 +683,23 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
         });
     });
 
+    // Coleções novas da fase 3 (entregas, grupos, conversas...): cada uma pelo handler
+    // dela, depois dos blocos de cima (utils/studentDataHandlers.js) e antes da pasta ir
+    // para a lixeira. Handler que falha não deixa a memória pela metade: ela volta ao
+    // que era antes do passo e o pedido é recusado (nada foi gravado nem movido).
+    let diskEffects = [];
+    if (before) {
+        try {
+            diskEffects = anonymize ? studentData.anonymizeStudentData(memory, aluno, pseudonym) : studentData.purgeStudentData(memory, aluno);
+        } catch (error) {
+            restoreMemory(memory, before);
+            logError(`studentLifecycle: handler de coleção nova falhou (${mode})`, error);
+            throw new StudentLifecycleError(500, anonymize
+                ? 'Não foi possível anonimizar o cadastro: uma parte dos dados não pôde ser tratada. Nada foi alterado.'
+                : 'Não foi possível apagar o cadastro: uma parte dos dados não pôde ser tratada. Nada foi alterado.', { code: 'student_data_handler_failed' });
+        }
+    }
+
     // Pasta do aluno vai para a lixeira de arquivos (no anonimizar, com o nome do
     // pseudônimo). Homônimo sem matrícula usa a mesma pasta (matrícula + nome): aí só os
     // arquivos ligados à presença deste aluno vão.
@@ -450,6 +707,11 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
         deletedBy: actor,
         asName: anonymize ? fileStore.studentFolderName(memory.students[index]) : undefined,
     });
+    // A pasta de cada cadastro mesclado nele (os documentos de antes da mesclagem).
+    mergedRecords.forEach(item => moveStudentFolderToTrash(memory, item, studentFiles, {
+        deletedBy: actor,
+        asName: anonymize && mergedReplacements.has(item) ? fileStore.studentFolderName(mergedReplacements.get(item)) : undefined,
+    }));
 
     // Entrada da auditoria sem dado pessoal: no anonimizar, só o pseudônimo; no apagar,
     // nem isso (só as contagens e o motivo).
@@ -461,7 +723,7 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
             category: 'student',
             studentEmail: pseudonym.email,
             reason: cleanReason,
-            details: { ref: pseudonym.ref, kept: counts },
+            details: { ref: pseudonym.ref, kept: counts, ...(mergedRecords.length ? { mesclados: mergedRecords.length } : {}) },
         }, { timestamp: at });
     } else {
         recordAudit(memory, {
@@ -470,7 +732,7 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
             action: 'student_purged',
             category: 'student',
             reason: cleanReason,
-            details: { removed: counts, wasAnonymized: isAnonymizedStudent(student) },
+            details: { removed: purgeCounts.removed, kept: purgeCounts.kept, wasAnonymized: isAnonymizedStudent(student), ...(mergedRecords.length ? { mesclados: mergedRecords.length } : {}) },
         }, { timestamp: at });
     }
 
@@ -479,13 +741,67 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
         .filter(item => ownedRecord(item, item.studentEmail))
         .map(item => item.id);
     const keystrokesDone = keystrokeIds.length ? db.keystrokes.deleteRows(keystrokeIds) : Promise.resolve({ deleted: 0 });
+    // O passo deu certo (não volta mais atrás): o que os handlers pediram para a hora do
+    // aceite (C10: a lista do que ainda vai ser regravado no pacote do curso excluído,
+    // que a restauração do curso já respeita antes de o pacote ser regravado).
+    diskEffects.forEach(effect => {
+        try { effect.accepted(); } catch (error) { logError(`studentLifecycle: aceite de coleção nova falhou (${mode})`, error); }
+    });
     const saved = db.save();
-    return { pseudonym, counts, keystrokes: keystrokeIds.length, completion: Promise.all([saved, keystrokesDone]) };
+    const effectsDone = afterCommitEffects(db, saved, diskEffects, { mode, deletedBy: actor });
+    return {
+        pseudonym,
+        counts: anonymize ? counts : purgeCounts.removed,
+        kept: anonymize ? undefined : purgeCounts.kept,
+        keystrokes: keystrokeIds.length,
+        completion: Promise.all([effectsDone, keystrokesDone]),
+    };
+}
+
+// O que os handlers deixaram para depois (arquivos das entregas de tarefa e do pacote de
+// curso excluído para a lixeira, pacote regravado; C10): só depois de a gravação dar
+// certo, uma vez. Se ela falhar, nada sai do lugar na hora (o banco no disco ainda aponta
+// para os arquivos) e o pedido recebe o 503; mas a memória já está anonimizada e a
+// regravação em segundo plano (ou a próxima gravação de qualquer rota) a leva ao disco:
+// os efeitos rodam logo depois desse COMMIT (db.afterNextCommit). Antes, eles se perdiam,
+// e a nova tentativa do administrador recebia 'já está anonimizado' com os arquivos fora
+// da lixeira e o pacote do curso com os dados. Banco fechado (a memória nunca vai para o
+// disco): os efeitos não rodam, e o disco continua igual ao banco. Falha num efeito não
+// desfaz o passo (o registro já está sem dado pessoal e a lápide já foi gravada): fica no
+// crash.log. Devolve a promessa da gravação (rejeita como ela).
+function afterCommitEffects(db, saved, effects, { mode, deletedBy }) {
+    if (!effects.length) return saved;
+    let ran = false;
+    const run = () => {
+        if (ran) return;
+        ran = true;
+        effects.forEach(effect => {
+            try {
+                effect.afterSave({
+                    deletedBy,
+                    afterNextCommit: typeof db.afterNextCommit === 'function' ? db.afterNextCommit : null,
+                    // Para o efeito gravar o que ele mesmo muda depois (C18: a linha da fila de
+                    // regravação do pacote do curso excluído que deu certo sai do banco).
+                    save: typeof db.save === 'function' ? options => db.save(options) : null,
+                });
+            } catch (error) { logError(`studentLifecycle: efeito em disco de coleção nova falhou (${mode})`, error); }
+        });
+    };
+    return saved.then(run, error => {
+        const closed = error && error.sqliteCode === 'CLOSED';
+        let waiting = false;
+        if (!closed && typeof db.afterNextCommit === 'function') {
+            try { waiting = db.afterNextCommit(run) !== false; } catch (e) { waiting = false; }
+        }
+        if (!waiting) logError(`studentLifecycle: a gravação falhou e os arquivos das entregas ficaram no lugar (${mode}); o banco no disco ainda é o de antes`, error);
+        throw error;
+    });
 }
 
 // Anonimiza (mode 'anonymize') ou apaga de vez (mode 'purge') o cadastro encerrado.
 // db: o módulo database.js (memória, teclas e gravação). Lança StudentLifecycleError
-// nas recusas previstas. Devolve, depois do COMMIT, { email?, name?, counts, keystrokes }.
+// nas recusas previstas. Devolve, depois do COMMIT, { email?, name?, counts, kept?, keystrokes }:
+// no apagar de vez, counts é o que saiu e kept o que ficou sem dado pessoal (certificados).
 async function runStudentLifecycle(db, { mode, email, actor, reason, req, now = Date.now } = {}) {
     if (mode !== 'anonymize' && mode !== 'purge') throw new TypeError('runStudentLifecycle: modo desconhecido.');
     const wanted = normalizeEmail(email);
@@ -521,6 +837,7 @@ async function runStudentLifecycle(db, { mode, email, actor, reason, req, now = 
         email: result.pseudonym ? result.pseudonym.email : undefined,
         name: result.pseudonym ? result.pseudonym.name : undefined,
         counts: result.counts,
+        ...(result.kept ? { kept: result.kept } : {}),
         keystrokes: result.keystrokes,
         at,
     };
@@ -538,9 +855,26 @@ function closedStudentRows(memory, { sinceOf }) {
     (memory.submissions || []).forEach(item => { if (item && item.student) bump(item.student.email, 'submissions'); });
     (memory.attendance || []).forEach(item => { if (item) bump(item.studentEmail, 'attendance'); });
     (memory.certificates || []).forEach(item => { if (item) bump(item.studentEmail, 'certificates'); });
+    // Contagens das coleções novas (handlers com count), por aluno encerrado, depois das
+    // de hoje: com replaceCore, a do handler substitui a de hoje (como em recordCounts).
+    if (studentData.hasStudentDataHandlers('count')) {
+        closed.forEach(student => {
+            const aluno = studentData.studentDataContext(memory, student);
+            if (aluno) Object.assign(byEmail.get(normalizeEmail(student.email)), studentData.countStudentData(memory, aluno));
+        });
+    }
+    // Mesclado em outro (C22): a tela diz em quem e não oferece Reativar.
+    const byId = new Map((memory.students || []).filter(item => item && typeof item.id === 'string' && item.id).map(item => [item.id, item]));
     return closed.map(student => {
         const anonymized = isAnonymizedStudent(student);
+        const mergedTarget = isMergedStudent(student) ? byId.get(student.mergedInto) || null : null;
+        const merged = isMergedStudent(student) ? {
+            mergedInto: student.mergedInto,
+            mergedAt: Number(student.mergedAt) || null,
+            mergedIntoName: mergedTarget && !anonymized && !isAnonymizedStudent(mergedTarget) ? displayName(mergedTarget) : '',
+        } : {};
         return {
+            ...merged,
             email: student.email,
             name: student.name || '',
             nomeSocial: anonymized ? '' : (student.nomeSocial || ''),
@@ -569,4 +903,7 @@ module.exports = {
     runStudentLifecycle,
     closedStudentRows,
     scrubReason,
+    pseudonymNameFromEmail,
+    snapshotMemory,
+    restoreMemory,
 };

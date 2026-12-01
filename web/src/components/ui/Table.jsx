@@ -1,7 +1,33 @@
 import { useState, useMemo, useEffect } from 'react'
 import { Search, ArrowUpDown, MoreVertical } from 'lucide-react'
 import { EmptyState } from './EmptyState'
-// Tabela padrão: busca + ordenação + estado vazio + ações em linha (menu ⋯).
+import { compareText, matchesSearch } from '../../lib/textSearch'
+
+// Valor sem conteúdo para ordenar (fica no fim da lista nas duas direções).
+function isBlank(value) {
+  return value === null || value === undefined || (typeof value === 'string' && value.trim() === '')
+}
+
+// Ordem de duas linhas pela coluna: número com número pelo valor; o resto em ordem
+// alfabética do português (compareText: "ana, Ângela, Bruno", "Turma 2" antes de
+// "Turma 10"). Vazio vai para o fim nas duas direções; empate mantém a ordem recebida.
+export function compareTableValues(a, b, dir = 1) {
+  const blankA = isBlank(a)
+  const blankB = isBlank(b)
+  if (blankA || blankB) return blankA === blankB ? 0 : (blankA ? 1 : -1)
+  if (typeof a === 'number' && typeof b === 'number') return (a - b) * dir
+  if (typeof a === 'boolean' && typeof b === 'boolean') return (Number(a) - Number(b)) * dir
+  if (a instanceof Date && b instanceof Date) return ((a.getTime() || 0) - (b.getTime() || 0)) * dir
+  return compareText(a, b) * dir
+}
+
+// Caixa de seleção com área de toque de 44 px (celular, desenho P4 'Alunos da turma'): o
+// rótulo inteiro marca a caixa; a caixa visível tem 20 px.
+const CHECK_TARGET = 'inline-flex items-center justify-center w-11 h-11 -my-1.5 cursor-pointer rounded-md hover:bg-surface-2'
+const CHECK_BOX = 'accent-primary w-5 h-5 cursor-pointer'
+
+// Tabela padrão: busca + ordenação + estado vazio + ações em linha (menu ⋯). Busca e
+// ordem pela regra única de web/src/lib/textSearch.js (CRIT-07).
 // Seleção (selectable) e paginação (paginated) são opcionais e desligadas por padrão,
 // para não alterar o comportamento das telas que já usam este componente.
 export function DataTable({
@@ -14,8 +40,10 @@ export function DataTable({
   const [page, setPage] = useState(1)
   const filtered = useMemo(() => {
     let r = rows
-    if (q && searchKeys.length) r = r.filter((x) => searchKeys.some((k) => String(x[k]).toLowerCase().includes(q.toLowerCase())))
-    if (sort.key) r = [...r].sort((a, b) => (a[sort.key] > b[sort.key] ? 1 : -1) * sort.dir)
+    // Busca sem acento e por palavras (matchesSearch): "joao" acha "João"; campo ausente
+    // não vira o texto 'undefined' (antes, "und" casava com toda linha sem o campo).
+    if (q && searchKeys.length) r = r.filter((x) => matchesSearch(searchKeys.map((k) => x[k]), q))
+    if (sort.key) r = [...r].sort((a, b) => compareTableValues(a[sort.key], b[sort.key], sort.dir))
     return r
   }, [rows, q, sort, searchKeys])
 
@@ -52,9 +80,11 @@ export function DataTable({
           <thead>
             <tr className="border-b border-border bg-surface-2">
               {selectable && (
-                <th className="w-10 px-4">
-                  <input type="checkbox" checked={allSelected} onChange={toggleAll}
-                    className="accent-primary align-middle" aria-label="Selecionar todos" />
+                <th className="w-12 px-1">
+                  <label className={CHECK_TARGET}>
+                    <input type="checkbox" checked={allSelected} onChange={toggleAll}
+                      className={CHECK_BOX} aria-label="Selecionar todos" />
+                  </label>
                 </th>
               )}
               {columns.map((c) => (
@@ -73,9 +103,11 @@ export function DataTable({
               <tr key={row.id} onClick={() => onRowClick && onRowClick(row)}
                 className={`border-b border-border last:border-0 hover:bg-surface-2/60 ${onRowClick ? 'cursor-pointer' : ''} ${selected.has(row.id) ? 'bg-primary-soft' : ''}`}>
                 {selectable && (
-                  <td className="px-4" onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" checked={selected.has(row.id)} onChange={() => toggleOne(row.id)}
-                      className="accent-primary align-middle" aria-label={`Selecionar ${row.name || row.id}`} />
+                  <td className="px-1" onClick={(e) => e.stopPropagation()}>
+                    <label className={CHECK_TARGET}>
+                      <input type="checkbox" checked={selected.has(row.id)} onChange={() => toggleOne(row.id)}
+                        className={CHECK_BOX} aria-label={`Selecionar ${row.name || row.id}`} />
+                    </label>
                   </td>
                 )}
                 {columns.map((c) => <td key={c.key} className="px-4 py-3 text-text">{c.render ? c.render(row) : row[c.key]}</td>)}

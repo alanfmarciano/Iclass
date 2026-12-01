@@ -103,7 +103,6 @@ test.before(async () => {
 test.beforeEach(() => { clockOffset = 0; seed(); });
 test.after(async () => {
     Date.now = realDateNow;
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

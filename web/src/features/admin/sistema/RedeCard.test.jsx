@@ -1,7 +1,7 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RedeCard, networkAdapters } from './RedeCard'
+import { RedeCard, networkAdapters, namePollMs } from './RedeCard'
 import { NO_NETWORK_TEXT } from '../RoomAddress'
 
 // Fase 2, H6b (SEG-03): cartão Rede da tela Sistema. Mostra os endereços e, para quem
@@ -282,5 +282,167 @@ describe('[UC-REDE-005] Sistema → Rede: conexão segura (https)', () => {
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/network-settings', { adminAccess: 'rede' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(mocks.refetch).toHaveBeenCalled()
+  })
+})
+
+// Fase 3, A21c (P6-S8, OPS-10): "Nome na rede" no cartão Rede. Antes não havia nome fixo:
+// os aparelhos só tinham o IP, que muda de uma aula para outra.
+describe('[UC-REDE-006] Sistema → Rede: nome na rede (mDNS)', () => {
+  const name = (patch = {}) => ({ configurado: 'iclass', emUso: 'iclass', estado: 'ativo', conflitoCom: null, desligadoPor: null, nameUrl: 'http://iclass.local:3000', ...patch })
+  function withName(hostname, { settingsPatch = {} } = {}) {
+    mocks.apiData['/api/admin/network-info'] = { ...NETWORK_INFO, hostname }
+    mocks.apiData['/api/admin/network-settings'] = networkSettings({ hostname, mdns: true, ...settingsPatch })
+    mocks.apiData['/api/admin/room-address'] = { ...ROOM, nameUrl: hostname.nameUrl, mdnsState: hostname.estado, hostnameInUse: hostname.emUso }
+  }
+
+  it('estado em palavras: ativo, em uso por outro computador, sondando, conflito, indisponível e desligado', () => {
+    const cases = [
+      [name(), 'Ativo: os aparelhos podem digitar iclass.local:3000.'],
+      [name({ emUso: 'iclass-2', nameUrl: 'http://iclass-2.local:3000', conflitoCom: { nome: 'iclass', ip: '192.168.0.20' } }), 'Em uso por outro computador (192.168.0.20): usando iclass-2.local. Os aparelhos podem digitar iclass-2.local:3000.'],
+      [name({ estado: 'sondando', emUso: null, nameUrl: null }), 'Conferindo se iclass.local está livre na rede...'],
+      [name({ estado: 'conflito', emUso: null, nameUrl: null, conflitoCom: { nome: 'iclass', ip: '192.168.0.20' } }), 'Em uso por outros computadores: iclass.local e as variações até iclass-9. Escolha outro nome.'],
+      [name({ estado: 'indisponivel', emUso: null, nameUrl: null }), 'Indisponível neste computador (porta UDP 5353). Os aparelhos entram pelo endereço com o IP ou pelo QR code.'],
+      [name({ estado: 'desligado', emUso: null, nameUrl: null, desligadoPor: 'configuracao' }), 'Desligado: os aparelhos entram pelo endereço com o IP ou pelo QR code.'],
+      [name({ estado: 'desligado', emUso: null, nameUrl: null, desligadoPor: 'modo-teste' }), 'Desligado no modo de demonstração e nos testes.'],
+    ]
+    for (const [hostname, text] of cases) {
+      withName(hostname)
+      render(<RedeCard canManage isAdmin />)
+      expect(screen.getByTestId('network-name-state')).toHaveTextContent(text)
+      expect(screen.getByText('Nem todo celular reconhece o nome. O QR code funciona sempre.')).toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('o "ou digite" com o nome aparece embaixo do endereço só com o nome ativo', () => {
+    withName(name())
+    render(<RedeCard canManage isAdmin />)
+    expect(screen.getByTestId('student-name-url')).toHaveTextContent('ou digite http://iclass.local:3000')
+    cleanup()
+    withName(name({ estado: 'sondando', emUso: null, nameUrl: null }))
+    render(<RedeCard canManage isAdmin />)
+    expect(screen.queryByTestId('student-name-url')).toBeNull()
+  })
+
+  it('administrador troca o nome (letras maiúsculas viram minúsculas) e salva só o que mudou', async () => {
+    withName(name())
+    const user = userEvent.setup()
+    render(<RedeCard canManage isAdmin />)
+    const field = screen.getByLabelText('Nome na rede')
+    expect(field).toHaveValue('iclass')
+    expect(screen.getByRole('button', { name: 'Salvar nome na rede' })).toBeDisabled()
+    await user.clear(field)
+    await user.type(field, 'Sala3')
+    expect(field).toHaveValue('sala3')
+    await user.click(screen.getByRole('button', { name: 'Salvar nome na rede' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/network-settings', { hostname: 'sala3' }))
+    expect(mocks.toast.success).toHaveBeenCalledWith('Nome na rede salvo: sala3.local.')
+    // A tela relê o cartão (estado, endereço da sala e QR) depois de salvar.
+    expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/network-info', true)
+    expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/room-address', true)
+  })
+
+  it('nome fora do formato não salva e explica; "localhost" é reservado', async () => {
+    withName(name())
+    const user = userEvent.setup()
+    render(<RedeCard canManage isAdmin />)
+    const field = screen.getByLabelText('Nome na rede')
+    await user.clear(field)
+    await user.type(field, 'sala 3')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'Salvar nome na rede' })).toBeDisabled()
+    expect(screen.getByText('Use só letras minúsculas sem acento, números e hífen, como sala3.')).toHaveClass('text-danger')
+    await user.clear(field)
+    await user.type(field, 'localhost')
+    expect(screen.getByText('O nome "localhost" é reservado deste computador. Escolha outro, como sala3.')).toBeInTheDocument()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('desligar o anúncio salva { mdns: false }; a recusa do servidor aparece no aviso', async () => {
+    withName(name())
+    const user = userEvent.setup()
+    render(<RedeCard canManage isAdmin />)
+    await user.click(screen.getByRole('switch', { name: 'Anunciar o nome na rede (mDNS)' }))
+    await user.click(screen.getByRole('button', { name: 'Salvar nome na rede' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/network-settings', { mdns: false }))
+    expect(mocks.toast.success).toHaveBeenCalledWith('Anúncio do nome na rede desligado.')
+    mocks.post.mockRejectedValueOnce(new Error('Use só letras minúsculas sem acento, números e hífen, como sala3.'))
+    const field = screen.getByLabelText('Nome na rede')
+    await user.clear(field)
+    await user.type(field, 'sala4')
+    await user.click(screen.getByRole('button', { name: 'Salvar nome na rede' }))
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Use só letras minúsculas sem acento, números e hífen, como sala3.'))
+  })
+
+  // Antes, a seção ficava em "Conferindo se lab1.local está livre na rede..." até recarregar
+  // a página quando a sondagem passava de 1,5 s (4 nomes ocupados, como lab1 a lab1-4 numa
+  // escola com vários laboratórios), e o "ou digite" não voltava.
+  it('sondando: pergunta de novo até o nome sair da sondagem e então mostra o nome final e o "ou digite"', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.refetch.mockResolvedValue(true)
+      withName(name({ configurado: 'lab1', estado: 'sondando', emUso: null, nameUrl: null }))
+      const { rerender } = render(<RedeCard canManage isAdmin />)
+      expect(screen.getByTestId('network-name-state')).toHaveTextContent('Conferindo se lab1.local está livre na rede...')
+      expect(screen.queryByTestId('student-name-url')).toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/network-info', true, expect.objectContaining({ background: true }))
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/network-settings', true, expect.objectContaining({ background: true }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(mocks.refetch.mock.calls.filter(([path]) => path === '/api/admin/network-info').length).toBe(2)
+
+      // O servidor terminou a sondagem com lab1-5: a próxima resposta já traz o nome final.
+      withName(name({ configurado: 'lab1', emUso: 'lab1-5', nameUrl: 'http://lab1-5.local:3000', conflitoCom: { nome: 'lab1-4', ip: '192.168.0.24' } }))
+      mocks.refetch.mockClear()
+      rerender(<RedeCard canManage isAdmin />)
+      expect(screen.getByTestId('network-name-state')).toHaveTextContent('Em uso por outro computador (192.168.0.24): usando lab1-5.local. Os aparelhos podem digitar lab1-5.local:3000.')
+      expect(screen.getByTestId('student-name-url')).toHaveTextContent('ou digite http://lab1-5.local:3000')
+      // O endereço da sala busca de novo uma vez; depois disso, mais nenhuma pergunta.
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/room-address', true)
+      mocks.refetch.mockClear()
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+      expect(mocks.refetch).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ritmo da nova pergunta: sondando 1,5 s, porta presa no ritmo do vigia (30 s), os outros estados nenhum', async () => {
+    expect(namePollMs('sondando')).toBe(1500)
+    expect(namePollMs('indisponivel')).toBe(30000)
+    for (const state of ['ativo', 'conflito', 'desligado', null, undefined]) expect(namePollMs(state)).toBe(0)
+    vi.useFakeTimers()
+    try {
+      mocks.refetch.mockResolvedValue(true)
+      // Professor (sem network-settings): a porta presa no boot que o vigia liberou.
+      withName(name({ estado: 'indisponivel', emUso: null, nameUrl: null }))
+      render(<RedeCard canManage={false} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(29000) })
+      expect(mocks.refetch).not.toHaveBeenCalled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(mocks.refetch).toHaveBeenCalledWith('/api/admin/network-info', true, expect.objectContaining({ background: true }))
+      expect(mocks.refetch).not.toHaveBeenCalledWith('/api/admin/network-settings', true, expect.anything())
+      cleanup()
+      mocks.refetch.mockClear()
+      withName(name())
+      render(<RedeCard canManage isAdmin />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+      expect(mocks.refetch).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('professor vê o estado do nome, sem campo para trocar; servidor anterior (sem o bloco) não mostra a seção', () => {
+    withName(name())
+    render(<RedeCard canManage={false} />)
+    expect(screen.getByTestId('network-name-state')).toHaveTextContent('Ativo: os aparelhos podem digitar iclass.local:3000.')
+    expect(screen.queryByLabelText('Nome na rede')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Salvar nome na rede' })).toBeNull()
+    cleanup()
+    mocks.apiData['/api/admin/network-info'] = { ...NETWORK_INFO, hostname: null }
+    mocks.apiData['/api/admin/network-settings'] = networkSettings()
+    render(<RedeCard canManage isAdmin />)
+    expect(screen.queryByTestId('network-name-settings')).toBeNull()
   })
 })

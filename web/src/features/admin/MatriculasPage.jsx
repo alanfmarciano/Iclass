@@ -13,12 +13,22 @@ import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
+import { matchesSearch } from '../../lib/textSearch'
+import { displayEmail } from '../../lib/studentProfile'
 
 const STATUS = {
   pending: { label: 'Aguardando aprovação', tone: 'warning' },
   approved: { label: 'Aprovada', tone: 'success' },
   rejected: { label: 'Recusada', tone: 'danger' },
   cancelled: { label: 'Cancelada pelo aluno', tone: 'neutral' },
+}
+// Pedido cancelado pela escola, não pelo aluno (a mesclagem de cadastros, C22, cancela o
+// pedido repetido e grava o motivo em cancelReason).
+const CANCELLED_WITH_REASON = { label: 'Cancelada', tone: 'neutral' }
+
+function requestState(request) {
+  if (request?.status === 'cancelled' && request?.cancelReason) return CANCELLED_WITH_REASON
+  return STATUS[request?.status] || STATUS.pending
 }
 
 function when(value) {
@@ -43,9 +53,8 @@ export default function MatriculasPage() {
   const requests = requestsApi.data?.requests || []
   const courseClasses = useMemo(() => (classesApi.data || []).filter((item) => item.courseId === courseId && item.name === activeClassName), [classesApi.data, courseId, activeClassName])
   const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase()
-    return requests.filter((request) => (!status || request.status === status) && (!term || [request.studentName, request.studentEmail, request.studentPhone, request.requestedClassName]
-      .some((value) => String(value || '').toLowerCase().includes(term))))
+    return requests.filter((request) => (!status || request.status === status)
+      && matchesSearch([request.studentName, request.studentEmail, request.studentPhone, request.requestedClassName], query))
   }, [requests, query, status])
   const pageSize = 10
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
@@ -108,17 +117,18 @@ export default function MatriculasPage() {
           <div className="space-y-3">
             <p className="px-1 text-xs text-subtle">Mostrando {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filtered.length)} de {filtered.length}</p>
             {rows.map((request) => {
-              const state = STATUS[request.status] || STATUS.pending
+              const state = requestState(request)
               return (
                 <Card key={request.id} className="p-4">
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary"><UserRoundCheck size={20} /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold text-text">{request.studentName}</h2><Badge tone={state.tone}>{state.label}</Badge></div>
-                      <p className="mt-1 text-sm text-muted">{request.studentEmail}{request.studentPhone ? ` · ${request.studentPhone}` : ''}</p>
+                      <p className="mt-1 text-sm text-muted">{displayEmail(request.studentEmail)}{request.studentPhone ? ` · ${request.studentPhone}` : ''}</p>
                       <p className="mt-2 text-sm text-text">{request.courseName} · {request.requestedClassName}{request.requestedPeriod ? ` — ${request.requestedPeriod}` : ''}</p>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-subtle"><Clock3 size={13} /> Solicitada em {when(request.createdAt)}</p>
                       {request.status === 'rejected' && <p className="mt-2 text-sm text-danger">Motivo: {request.rejectionReason}</p>}
+                      {request.status === 'cancelled' && request.cancelReason && <p className="mt-2 text-sm text-muted">Motivo: {request.cancelReason}</p>}
                       {request.reviewedAt && <p className="mt-1 text-xs text-subtle">Analisada por {request.reviewedBy || 'administrador'} em {when(request.reviewedAt)}</p>}
                     </div>
                     {request.status === 'pending' && (

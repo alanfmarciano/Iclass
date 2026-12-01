@@ -8,10 +8,19 @@ const {
     SCORE_MAX,
     attemptGroupKey,
     consolidateSubmissions,
+    integrityDecision,
+    isArchived,
     normalizeScore,
     roundGrade,
 } = require('./submissionAttempts.js');
 const { recordAudit } = require('./audit.js');
+const { buildXlsx } = require('./tabularFile.js');
+const crypto = require('crypto');
+const gradingRules = require('./gradingRules.js');
+const academicCalendar = require('./academicCalendar.js');
+const attendanceUtil = require('./attendance.js');
+const { anonymizeGradedAnswers } = require('./examScoring.js');
+const { anonymizeReviewRequests } = require('./examReviewRequests.js');
 
 const GRADE_MAX = SCORE_MAX / 10;
 const MANUAL_TYPES = ['impressa', 'manual', 'online'];
@@ -81,6 +90,130 @@ function gradeFromScore(score) {
 function formatGradeBR(score) {
     const grade = roundGrade(score);
     return grade === null ? '' : grade.toFixed(1).replace('.', ',');
+}
+
+// ---- Critério e faixas da nota (ENG-02, contrato C1 do P2) -------------------
+// Toda comparação de nota com a média mínima passa por aqui (e, na tela, pela cópia
+// em web/src/lib/grades.js, conferida por test/backend/regra-de-nota-unica.test.js).
+// Ninguém compara nota com 6, 7, 9 ou 60 escritos no código.
+//
+// Sem critérios configurados vale o padrão: média mínima 6,0 e a conta de sempre
+// (regraAntiga). gradeCriterionFor é o único lugar que diz qual critério vale para um
+// curso ou turma; os critérios do curso (P2-S3) entram ali.
+const MEDIA_MINIMA_PADRAO = 6;
+const DEFAULT_GRADE_CRITERION = Object.freeze({ mediaMinima: MEDIA_MINIMA_PADRAO, mencoes: null, regraAntiga: true });
+// Faixas acima da mínima: 9,0 em diante "excelente", 7,0 em diante "bom". Abaixo da
+// mínima, até 2 pontos dela é "abaixo"; mais longe, "muito abaixo". Com mínima 6
+// são as faixas que as telas sempre usaram (9/7/6, e 4 no "Média" de Resultados).
+const FAIXA_EXCELENTE = 9;
+const FAIXA_BOM = 7;
+const DISTANCIA_DE_ALERTA = 2;
+// Análise da prova (Monitor): "alto" a partir de 8,5.
+const FAIXA_ALTO_DESEMPENHO = 8.5;
+const GRADE_BANDS = ['excelente', 'bom', 'suficiente', 'abaixo', 'muito_abaixo'];
+
+// Uma casa, "metade para cima", como roundGrade (8,99 -> 9,0; 5,96 -> 6,0): a faixa
+// é a da nota que aparece na tela.
+// Texto vazio ou só com espaços não é nota (Number('  ') daria 0); "5,5" com vírgula
+// vale 5,5, como a nota digitada.
+function gradeNumber(grade) {
+    if (grade === null || grade === undefined || typeof grade === 'boolean') return null;
+    if (typeof grade === 'string') {
+        const text = grade.trim();
+        if (!text) return null;
+        return Number(/^-?\d+,\d+$/.test(text) ? text.replace(',', '.') : text);
+    }
+    return Number(grade);
+}
+
+function roundGradeValue(grade) {
+    const number = gradeNumber(grade);
+    if (number === null) return null;
+    if (!Number.isFinite(number) || number < 0 || number > GRADE_MAX) return null;
+    return Math.round(Number((number * 10).toFixed(6))) / 10;
+}
+
+function normalizeGradeCriterion(criterio) {
+    const minima = roundGradeValue(criterio?.mediaMinima);
+    return {
+        mediaMinima: minima === null ? MEDIA_MINIMA_PADRAO : minima,
+        mencoes: Array.isArray(criterio?.mencoes) ? criterio.mencoes : null,
+        regraAntiga: criterio?.regraAntiga !== false,
+    };
+}
+
+// Critério que vale para o curso/turma: gradeCriterionFor(memory, { courseId, studentClass }).
+// Os critérios são do curso (course.avaliacao, B6 / P2-S3): sem critérios, ou com eles
+// desligados, o padrão (mínima 6,0, regraAntiga). A tela pinta a nota por ele (C1 do P2).
+// Turma encerrada (B10): os critérios copiados no encerramento (effectiveGradingSources).
+function gradeCriterionFor(memory, context = {}) {
+    const course = courseForContext(memory, context);
+    if (!course) return { ...DEFAULT_GRADE_CRITERION };
+    const name = String(context.studentClass || '').trim();
+    const cls = name ? ((memory && memory.classes) || []).find(item => item && item.name === name && String(item.courseId || '') === String(course.id)) : null;
+    return gradingRules.criterioForScreen(effectiveGradingSources(course, cls).curso);
+}
+
+// De onde vem a conta da turma: { curso (course.avaliacao), turma (classes[].avaliacao),
+// disciplinas (course.disciplinas), congelado }. Turma encerrada com a cópia do
+// encerramento (academicCalendar.frozenGradingCriteria): a cópia, campo a campo (o que não
+// foi copiado vale o de agora); senão, o curso e a turma de agora.
+function effectiveGradingSources(course, cls) {
+    const frozen = cls ? academicCalendar.frozenGradingCriteria(cls) : null;
+    const has = key => !!frozen && Object.prototype.hasOwnProperty.call(frozen, key);
+    const liveDisciplinas = course && Array.isArray(course.disciplinas) ? course.disciplinas : [];
+    return {
+        curso: has('curso') ? frozen.curso : (course ? course.avaliacao : undefined),
+        turma: has('turma') ? frozen.turma : (cls ? cls.avaliacao : undefined),
+        disciplinas: has('disciplinas') && Array.isArray(frozen.disciplinas) ? frozen.disciplinas : liveDisciplinas,
+        congelado: !!frozen,
+    };
+}
+
+// Curso de { courseId } ou, sem curso, o da turma { studentClass } (a primeira com o nome).
+function courseForContext(memory, { courseId = '', studentClass = '' } = {}) {
+    const courses = (memory && Array.isArray(memory.courses)) ? memory.courses : [];
+    let id = String(courseId || '').trim();
+    if (!id && studentClass) {
+        const cls = ((memory && memory.classes) || []).find(item => item && item.name === String(studentClass).trim());
+        id = cls ? String(cls.courseId || '') : '';
+    }
+    if (!id) return null;
+    return courses.find(item => item && String(item.id) === id) || null;
+}
+
+// Nota de 0 a 10 -> faixa (GRADE_BANDS), ou null sem nota válida.
+function gradeBand(grade, criterio) {
+    const value = roundGradeValue(grade);
+    if (value === null) return null;
+    const { mediaMinima } = normalizeGradeCriterion(criterio);
+    if (value < mediaMinima) {
+        const alerta = Math.round((mediaMinima - DISTANCIA_DE_ALERTA) * 10) / 10;
+        return value >= alerta ? 'abaixo' : 'muito_abaixo';
+    }
+    if (value >= FAIXA_EXCELENTE) return 'excelente';
+    if (value >= FAIXA_BOM) return 'bom';
+    return 'suficiente';
+}
+
+// A nota alcança a média mínima? null sem nota válida.
+function isPassingGrade(grade, criterio) {
+    const band = gradeBand(grade, criterio);
+    if (band === null) return null;
+    return band !== 'abaixo' && band !== 'muito_abaixo';
+}
+
+// "baixo" (abaixo da mínima), "medio" ou "alto" para a análise da prova.
+function performanceBucket(grade, criterio) {
+    const passing = isPassingGrade(grade, criterio);
+    if (passing === null) return null;
+    if (!passing) return 'baixo';
+    return roundGradeValue(grade) >= FAIXA_ALTO_DESEMPENHO ? 'alto' : 'medio';
+}
+
+// Média mínima para texto ("6,0").
+function formatMinimumGrade(criterio) {
+    return normalizeGradeCriterion(criterio).mediaMinima.toFixed(1).replace('.', ',');
 }
 
 function average(values) {
@@ -233,10 +366,75 @@ function createResolvedGroupKey(context = {}) {
 }
 
 // --------------------------------------------------- consolidação
+// Id do módulo da estrutura do curso, o mesmo no boletim, no quadro e nas disciplinas
+// (disciplinas[].modulos, B5 / P2-S7): id, chave, nome ou a posição.
+function structureModuleId(module, moduleIndex) {
+    const value = module && (module.id || module.key || module.name || module.title);
+    return String(value || `module_${moduleIndex}`);
+}
+
+// Ids dos módulos das estruturas dadas (a do curso e as das turmas dele, que podem ter
+// módulo a mais), sem repetir.
+function structureModuleIds(...structures) {
+    const ids = new Set();
+    structures.forEach(structure => (Array.isArray(structure) ? structure : []).forEach((module, index) => {
+        if (module && typeof module === 'object') ids.add(structureModuleId(module, index));
+    }));
+    return ids;
+}
+
+// Aulas previstas e faltas que o aluno ainda pode ter (C8 do P2), na turma inteira e por
+// disciplina, para o boletim (e, no B6, o resumo do aluno). Aulas previstas só com período
+// letivo na turma (academicCalendar.plannedLessons no período inteiro, sem os dias não
+// letivos); a frequência mínima é a dos critérios do curso (course.avaliacao; na turma
+// encerrada, a cópia do encerramento, effectiveGradingSources): sem
+// critérios (regra antiga) não há mínima, e faltasPermitidasRestantes fica null, como no
+// motor de critérios (gradingRules).
+// records: as presenças do aluno na turma (dedupeByDate). As faltas que gastam a cota são
+// só as de DENTRO das datas do período (inicio..fim): a turma que já existia e foi ligada
+// a um período novo (D17) não começa o período com as faltas do semestre anterior. A
+// frequência mostrada no boletim continua sendo a de todas as aulas lançadas (D10).
+// stats (computeAttendanceStats) só vale quando records não vem (chamada antiga): aí as
+// faltas são as que vierem nele.
+function attendanceAllowanceFor(memory, { course = null, cls = null, records = null, stats = null } = {}) {
+    const term = cls ? academicCalendar.termForClass(memory, cls) : null;
+    const planned = term ? academicCalendar.plannedLessons(memory, cls) : null;
+    // Turma encerrada (B10): a frequência mínima dos critérios copiados no encerramento.
+    const criterios = gradingRules.normalizeCriteria(effectiveGradingSources(course, cls).curso);
+    const frequenciaMinima = criterios ? criterios.frequenciaMinima : null;
+    const aulasPrevistas = planned ? planned.total : null;
+    const noPeriodo = Array.isArray(records)
+        ? attendanceUtil.computeAttendanceStats(records.filter(row => row && typeof row.date === 'string'
+            && (!term || (row.date >= term.inicio && row.date <= term.fim))))
+        : stats;
+    const faltas = noPeriodo ? noPeriodo.faltasContam : null;
+    const disciplina = (id, faltasDaDisciplina) => {
+        const key = String(id || '');
+        const previstas = planned ? (planned.porDisciplina[key] || 0) : null;
+        const usadas = Array.isArray(records)
+            ? ((noPeriodo.porDisciplina[key] && noPeriodo.porDisciplina[key].faltas) || 0)
+            : faltasDaDisciplina;
+        return {
+            aulasPrevistas: previstas,
+            faltasPermitidasRestantes: gradingRules.faltasPermitidasRestantes({ aulasPrevistas: previstas, frequenciaMinima, faltas: usadas }),
+        };
+    };
+    return {
+        periodoLetivo: academicCalendar.termSummary(term),
+        aulasPrevistas,
+        // Disciplinas com aula prevista no período (para o boletim listar mesmo sem chamada).
+        disciplinasPrevistas: planned ? Object.keys(planned.porDisciplina).filter(key => planned.porDisciplina[key] > 0) : [],
+        frequenciaMinima,
+        faltasNoPeriodo: term ? faltas : null,
+        faltasPermitidasRestantes: gradingRules.faltasPermitidasRestantes({ aulasPrevistas, frequenciaMinima, faltas }),
+        disciplina,
+    };
+}
+
 function structureExamIndex(structure) {
     const index = new Map();
     (structure || []).forEach((module, moduleIndex) => {
-        const moduleId = String(module.id || module.key || module.name || module.title || `module_${moduleIndex}`);
+        const moduleId = structureModuleId(module, moduleIndex);
         const moduleName = module.name || module.title || module.id || `Módulo ${moduleIndex + 1}`;
         (module.units || module.items || []).forEach((unit, unitIndex) => {
             if (!unit || !unit.avaliacaoKey || index.has(unit.avaliacaoKey)) return;
@@ -246,11 +444,41 @@ function structureExamIndex(structure) {
     return index;
 }
 
-function examTitle(examKey, { evaluations = {}, examIndex = null } = {}) {
+// Nome da avaliação: o título cadastrado, senão o nome da unidade na estrutura, senão (com
+// classes) o título da avaliação manual da turma (id 'man_*'), senão a própria chave.
+function examTitle(examKey, { evaluations = {}, examIndex = null, classes = null } = {}) {
     const evaluation = evaluations && evaluations[examKey];
     return (evaluation && (evaluation.title || evaluation.name))
         || (examIndex && examIndex.get(examKey)?.unitName)
+        || manualAssessmentTitle(classes, examKey)
         || examKey;
+}
+
+// Título da avaliação manual (classes[].avaliacao.manuais) pelo id, em qualquer turma (o id
+// 'man_<ms>_<6hex>' não se repete); '' quando não é avaliação manual ou não foi achada.
+// Assim a tela Provas do aluno, Meus dados e a auditoria da nota mostram "Seminário de
+// redes" e não o id técnico.
+function manualAssessmentTitle(classes, examKey) {
+    if (!isManualItemId(examKey) || !Array.isArray(classes)) return '';
+    for (const cls of classes) {
+        const raw = cls && cls.avaliacao && Array.isArray(cls.avaliacao.manuais) ? cls.avaliacao.manuais : null;
+        const found = raw && raw.find(item => item && typeof item === 'object' && String(item.id || '').trim() === examKey);
+        if (!found) continue;
+        const normalized = gradingRules.normalizePlan({ manuais: [found] }).manuais[0];
+        if (normalized && normalized.titulo) return normalized.titulo;
+    }
+    return '';
+}
+
+// Título da avaliação manual de uma entrega: primeiro na turma da entrega, depois em
+// qualquer turma. '' quando a entrega não é de avaliação manual.
+function manualAssessmentTitleForSubmission(classes, submission) {
+    const key = submission && submission.examKey;
+    if (!isManualItemId(key) || !Array.isArray(classes)) return '';
+    const name = submissionClassName(submission);
+    const courseId = submissionCourseId(submission);
+    const own = classes.filter(cls => cls && String(cls.name || '') === name && (!courseId || String(cls.courseId || '') === courseId));
+    return manualAssessmentTitle(own, key) || manualAssessmentTitle(classes, key);
 }
 
 function groupScopeId(group) {
@@ -273,18 +501,60 @@ function applicationOrdinal(application, applicationsById) {
     return index >= 0 ? index + 1 : null;
 }
 
-// Rótulo de uma aplicação para quando a mesma prova teve mais de uma.
+// Finalidade da aplicação no rótulo (B10): a recuperação e a segunda chamada dizem o que
+// são, em vez de "2ª aplicação". A regular (e a antiga, sem o campo) fica como sempre.
+const FINALIDADE_LABELS = Object.freeze({ recuperacao: 'recuperação', segunda_chamada: 'segunda chamada' });
+function applicationPurposeLabel(application) {
+    return (application && FINALIDADE_LABELS[application.finalidade]) || null;
+}
+
+// Título da prova com uma aplicação só: a de recuperação ou de segunda chamada diz a
+// finalidade ("Prova 1 (recuperação)"); a regular fica como sempre.
+function withPurpose(title, group, applicationsById) {
+    const first = group && Array.isArray(group.attempts) ? (group.attempts[0] || {}) : {};
+    const application = first.applicationId && applicationsById ? applicationsById.get(String(first.applicationId)) : null;
+    const purpose = applicationPurposeLabel(application);
+    return purpose ? `${title} (${purpose})` : title;
+}
+
+// Quantas aplicações da mesma prova, na mesma turma, têm a finalidade desta.
+function samePurposeCount(application, applicationsById) {
+    if (!application || !applicationsById) return 0;
+    return [...applicationsById.values()].filter(item => item && item.examKey === application.examKey
+        && String(item.studentClass || '') === String(application.studentClass || '')
+        && String(item.courseId || '') === String(application.courseId || '')
+        && item.finalidade === application.finalidade).length;
+}
+
+// Rótulo de uma aplicação para quando a mesma prova teve mais de uma: "2ª aplicação,
+// 10/11/2026"; a de recuperação e a de segunda chamada, "recuperação, 10/11/2026" (com o
+// número da aplicação só quando a turma teve mais de uma com a mesma finalidade).
 function scopeLabel(group, applicationsById) {
     const first = group.attempts[0] || {};
     if (first.applicationId) {
         const application = applicationsById && applicationsById.get(String(first.applicationId));
         const when = formatDateBR(application?.startedAt || application?.createdAt || first.timestamp);
         const ordinal = applicationOrdinal(application, applicationsById);
+        const purpose = applicationPurposeLabel(application);
+        if (purpose) {
+            const parts = [purpose];
+            if (ordinal && samePurposeCount(application, applicationsById) > 1) parts.push(`${ordinal}ª aplicação`);
+            if (when) parts.push(when);
+            return parts.join(', ');
+        }
         if (ordinal) return when ? `${ordinal}ª aplicação, ${when}` : `${ordinal}ª aplicação`;
         return when ? `aplicação de ${when}` : 'aplicação sem data';
     }
     const manual = group.attempts.every(item => ['impressa', 'manual'].includes(String(item.type || '')));
     return manual ? 'lançamento manual' : 'registro sem aplicação';
+}
+
+// O grupo ficou sem nota porque todas as tentativas que contariam foram anuladas com
+// 'desconsiderar' (as arquivadas não contam)?
+function isAnnulledGroup(group) {
+    if (!group || group.score !== null) return false;
+    const live = (group.attempts || []).filter(item => !isArchived(item));
+    return live.length > 0 && live.every(item => integrityDecision(item) === 'desconsiderar');
 }
 
 // Grupos de tentativas (aluno + curso + turma + aplicação) com a nota consolidada
@@ -302,6 +572,12 @@ function buildGradeGroups(submissions) {
             firstAt: times[0] || null,
             lastAt: times[times.length - 1] || null,
             pendingCount: group.attempts.filter(item => item.gradePublished !== true).length,
+            // Alguma tentativa do grupo espera a correção do professor (P3-S4a, contrato
+            // C1 do P3): a nota dela ainda não entra na conta.
+            aguardandoCorrecao: group.aguardandoCorrecao === true,
+            // Toda tentativa que conta foi anulada por integridade com 'desconsiderar' (A9):
+            // sem nota, e o quadro e a planilha dizem "anulada" em vez de ficar em branco (B10).
+            anulada: isAnnulledGroup(group),
         };
     });
 }
@@ -334,13 +610,487 @@ function consolidatedStudentAverage(submissions) {
     };
 }
 
+// ------------------------------------- critérios, plano e itens (B6 / P2-S3, FUN-02)
+// A conta única com critérios (contrato C1 do P2): os construtores abaixo (boletim, quadro,
+// ficha, resumo do aluno) recebem o contexto da turma (classGradingContext) e chamam
+// gradingRules.computeStudentResult. Sem contexto, ou com o curso sem critérios, a conta
+// é a de sempre (D1 do P2).
+//
+// Itens de avaliação da turma (o que o plano lista e o quadro mostra como coluna):
+// - 'prova': as provas da estrutura da turma (avaliacaoKey), cada uma com o módulo;
+// - 'manual': as avaliações manuais do plano (classes[].avaliacao.manuais, id 'man_*'):
+//   trabalho, prática, seminário... A nota é uma entrega comum em submissions com
+//   examKey = id, type 'manual', entryMode 'quick' (D6 do P2), consolidada como as
+//   outras. Avaliação manual arquivada some do plano e as notas dela ficam guardadas, mas
+//   saem da média (com aviso) até reativar;
+// - os itens dos provedores registrados (registerGradeItemProvider), como a tarefa do P1
+//   (contrato C2 do P2 e K1 do plano): a nota mora na coleção do provedor (a da tarefa em
+//   assignmentSubmissions.grade) e entra aqui como um grupo a mais, sem linha em
+//   submissions.
+// Etapa, peso, "Recuperação de" e "Não conta" de qualquer item ficam no plano da turma
+// (classes[].avaliacao.itens[id]) e só valem com os critérios do curso ligados.
+
+// Origens que não vêm de provedor.
+const GRADE_ITEM_BUILTIN_ORIGINS = Object.freeze(['prova', 'manual']);
+const MANUAL_ITEM_PREFIX = 'man_';
+const MANUAL_MODULE_NAME = 'Avaliações da turma';
+const MANUAL_TYPE_LABELS = Object.freeze({
+    trabalho: 'Trabalho',
+    pratica: 'Prática',
+    seminario: 'Seminário',
+    participacao: 'Participação',
+    outro: 'Outra avaliação',
+});
+const gradeItemProviders = new Map();
+
+function isManualItemId(id) {
+    return typeof id === 'string' && id.startsWith(MANUAL_ITEM_PREFIX);
+}
+
+// Id novo de avaliação manual: 'man_<ms>_<6 hex>', único entre as turmas (o título é
+// achado pelo id em qualquer turma). Usado na criação e na cópia da turma ao duplicar curso.
+function newManualItemId() {
+    return `${MANUAL_ITEM_PREFIX}${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+}
+
+// Provedor de itens de avaliação que não são prova (contrato C2 do P2):
+// registerGradeItemProvider({
+//   origem: 'tarefa',
+//   items(course, cls, memory) => [{ id, titulo, moduloId?, data?, fora?, tipoRotulo?, arquivado? }]
+//     os itens da turma (fora: true = "Conta na média" desmarcado, o padrão do item no plano
+//     enquanto o professor não mexer nele; tipoRotulo: 'Tarefa', a coluna do quadro sai
+//     como 'Tarefa: <título>'; arquivado: a nota fica guardada e sai da média com aviso,
+//     como a da avaliação manual arquivada);
+//   entries(memory, { course, cls, courseId, studentClass, emails, publishedOnly })
+//     => [{ itemId, email, studentId?, score (0 a 100), publicada }]
+//     as notas da turma (emails: lista de e-mails minúsculos para limitar, ou null para
+//     todos; publishedOnly: só o que o aluno já vê). O contexto da turma pede a turma
+//     inteira (null) uma vez e filtra por aluno ali mesmo.
+// })
+// O id do item não pode ser de prova da estrutura nem começar com 'man_'. Provedor que
+// falha não derruba o quadro: os itens dele ficam de fora e o erro vai para o registro.
+// Devolve a função que desfaz o registro (testes).
+function registerGradeItemProvider(provider) {
+    const origem = String((provider && provider.origem) || '').trim();
+    if (!/^[a-z][a-z0-9_]{1,30}$/.test(origem) || GRADE_ITEM_BUILTIN_ORIGINS.includes(origem)) {
+        throw new Error(`Origem de itens de avaliação inválida: ${origem || '(vazia)'}`);
+    }
+    if (typeof provider.items !== 'function' || typeof provider.entries !== 'function') {
+        throw new Error(`O provedor de itens '${origem}' precisa de items() e entries().`);
+    }
+    const entry = { origem, items: provider.items, entries: provider.entries };
+    gradeItemProviders.set(origem, entry);
+    return () => {
+        if (gradeItemProviders.get(origem) === entry) gradeItemProviders.delete(origem);
+    };
+}
+
+function gradeItemProviderList() {
+    return [...gradeItemProviders.values()];
+}
+
+function callGradeItemProvider(provider, kind, args) {
+    try {
+        const out = provider[kind](...args);
+        return Array.isArray(out) ? out : [];
+    } catch (error) {
+        console.error(`[notas] o provedor de itens '${provider.origem}' falhou em ${kind}: ${error && error.message}`);
+        return [];
+    }
+}
+
+// Presenças do aluno na turma, como no boletim: registros dele no curso (ou sem curso) e
+// na turma (ou sem turma), deduplicados por data. Uma passada para a turma inteira:
+// Map email -> { records, stats }.
+function classAttendanceByEmail(memory, { courseId = '', studentClass = '' } = {}) {
+    const course = String(courseId || '');
+    const name = String(studentClass || '');
+    const byEmail = new Map();
+    ((memory && memory.attendance) || []).forEach(record => {
+        if (!record) return;
+        const email = String(record.studentEmail || '').trim().toLowerCase();
+        if (!email) return;
+        if (course && record.courseId && String(record.courseId) !== course) return;
+        if (name && record.studentClass && record.studentClass !== name) return;
+        if (!byEmail.has(email)) byEmail.set(email, []);
+        byEmail.get(email).push(record);
+    });
+    const out = new Map();
+    byEmail.forEach((records, email) => {
+        const rows = attendanceUtil.dedupeByDate(records);
+        out.set(email, { records: rows, stats: attendanceUtil.computeAttendanceStats(rows) });
+    });
+    return out;
+}
+
+// Contexto de notas da turma, montado uma vez por pedido:
+// classGradingContext(memory, { course, cls, structure, hoje })
+// - structure: a estrutura efetiva da turma (classContent.effectiveStructure), que pode ter
+//   prova a mais que o curso;
+// - hoje: 'AAAA-MM-DD' no fuso da escola, para saber se o período letivo terminou.
+// Devolve { courseId, studentClass, course, cls, criterios (normalizados ou null = regra
+// antiga), criterio (o da tela), ativo, plano (normalizado), planoEfetivo, itens,
+// itemById, examIndex, disciplinas, periodo, applicationsById, aulasPrevistas(),
+// providerGroups({ emails, publishedOnly }), frequenciaDe(email) }.
+function classGradingContext(memory, { course = null, cls = null, structure = null, hoje = null, attendance = null } = {}) {
+    const mem = memory || {};
+    const courseId = String((course && course.id) || (cls && cls.courseId) || '');
+    const studentClass = String((cls && cls.name) || '');
+    const effective = Array.isArray(structure) ? structure : ((course && course.structure) || []);
+    const examIndex = structureExamIndex(effective);
+    const evaluations = mem.evaluations || {};
+    // Turma encerrada (B10 / P2-S9, D18): a conta usa os critérios, o plano e a ligação
+    // das disciplinas copiados no encerramento; mudar o curso depois não muda a média nem
+    // a situação dela. Sem a cópia (registro antigo), vale o de agora.
+    const avaliacao = effectiveGradingSources(course, cls);
+    const criterios = gradingRules.normalizeCriteria(avaliacao.curso);
+    const plano = gradingRules.normalizePlan(avaliacao.turma);
+
+    const moduleNames = new Map();
+    effective.forEach((module, index) => {
+        if (module && typeof module === 'object') moduleNames.set(structureModuleId(module, index), module.name || module.title || module.id || `Módulo ${index + 1}`);
+    });
+    const disciplinas = avaliacao.disciplinas
+        .filter(item => item && item.id)
+        .map(item => ({ id: String(item.id), nome: item.nome || String(item.id), modulos: Array.isArray(item.modulos) ? item.modulos.map(String) : [] }));
+    const disciplinaDoModulo = new Map();
+    disciplinas.forEach(item => item.modulos.forEach(modulo => { if (!disciplinaDoModulo.has(modulo)) disciplinaDoModulo.set(modulo, item); }));
+
+    const itens = [];
+    const itemById = new Map();
+    const push = (item) => {
+        if (!item.id || itemById.has(item.id)) return;
+        const disciplina = item.moduloId ? disciplinaDoModulo.get(item.moduloId) : null;
+        const full = {
+            ...item,
+            moduloNome: item.moduloId ? (moduleNames.get(item.moduloId) || null) : null,
+            disciplinaId: disciplina ? disciplina.id : null,
+            disciplinaNome: disciplina ? disciplina.nome : null,
+        };
+        itens.push(full);
+        itemById.set(full.id, full);
+    };
+    examIndex.forEach((meta, key) => push({ id: key, titulo: examTitle(key, { evaluations, examIndex }), origem: 'prova', moduloId: meta.moduleId }));
+    plano.manuais.forEach(manual => push({
+        id: manual.id,
+        titulo: manual.titulo,
+        origem: 'manual',
+        tipo: manual.tipo,
+        tipoRotulo: MANUAL_TYPE_LABELS[manual.tipo] || MANUAL_TYPE_LABELS.outro,
+        descricao: manual.descricao,
+        data: manual.data,
+        moduloId: manual.moduloId && moduleNames.has(manual.moduloId) ? manual.moduloId : null,
+        arquivado: !!manual.arquivadoEm,
+    }));
+    const foraPadrao = new Set();
+    gradeItemProviderList().forEach(provider => {
+        callGradeItemProvider(provider, 'items', [course, cls, mem]).forEach(raw => {
+            const id = raw && typeof raw.id === 'string' ? raw.id.trim() : '';
+            if (!id || id.length > gradingRules.LIMITES.itemIdMax || isManualItemId(id) || examIndex.has(id)) return;
+            const tipoRotulo = typeof raw.tipoRotulo === 'string' ? raw.tipoRotulo.trim().slice(0, 40) : '';
+            push({
+                id,
+                titulo: String(raw.titulo || raw.title || id).slice(0, 200),
+                origem: provider.origem,
+                moduloId: typeof raw.moduloId === 'string' && moduleNames.has(raw.moduloId) ? raw.moduloId : null,
+                data: typeof raw.data === 'string' ? raw.data : null,
+                // Rótulo do tipo ('Tarefa', C18 / P1-j): a coluna do quadro sai como
+                // '<rótulo>: <título>' e o boletim e Minhas notas mostram o rótulo ao lado.
+                ...(tipoRotulo ? { tipoRotulo } : {}),
+                // Item arquivado do provedor (tarefa arquivada, C18): como a avaliação manual
+                // arquivada, a nota fica guardada e na célula, e sai da média com aviso.
+                ...(raw.arquivado === true ? { arquivado: true } : {}),
+            });
+            if (raw.fora === true) foraPadrao.add(id);
+        });
+    });
+
+    // Plano com o padrão "fora da média" dos itens de provedor ainda sem linha no plano.
+    const planoEfetivo = { itens: { ...plano.itens }, manuais: plano.manuais };
+    foraPadrao.forEach(id => {
+        if (!Object.prototype.hasOwnProperty.call(planoEfetivo.itens, id)) planoEfetivo.itens[id] = { etapa: null, peso: 1, recuperacaoDe: null, fora: true };
+    });
+
+    // Turma encerrada (B10): situação final. Com período letivo: terminou depois do fim.
+    let periodo = null;
+    if (cls && academicCalendar.isClassClosed(cls)) periodo = { encerrada: true };
+    else {
+        const term = cls ? academicCalendar.termForClass(mem, cls) : null;
+        if (term) periodo = { fim: term.fim, hoje: hoje || null };
+    }
+
+    let planned;
+    const aulasPrevistas = () => {
+        if (planned === undefined) planned = cls ? academicCalendar.plannedLessons(mem, cls) : null;
+        return planned;
+    };
+    let attendanceIndex = attendance;
+    const frequenciaDe = (email) => {
+        if (!attendanceIndex) attendanceIndex = classAttendanceByEmail(mem, { courseId, studentClass });
+        const entry = attendanceIndex.get(String(email || '').trim().toLowerCase());
+        return entry ? entry.stats : null;
+    };
+
+    // As notas dos provedores saem uma vez por contexto (a turma inteira) e cada pedido por
+    // aluno filtra dali (C18, rodada 1): o resumo de Alunos e o Dashboard pedem aluno por
+    // aluno, e cada pedido varria de novo todas as entregas de tarefa da escola. O contexto
+    // é de um pedido só (montado de novo a cada pedido), como itens e itemById.
+    const providerEntries = new Map();
+    const entriesOf = (provider, publishedOnly) => {
+        const key = `${provider.origem}\u0000${publishedOnly ? 1 : 0}`;
+        if (!providerEntries.has(key)) {
+            providerEntries.set(key, callGradeItemProvider(provider, 'entries', [mem, { course, cls, courseId, studentClass, emails: null, publishedOnly }]));
+        }
+        return providerEntries.get(key);
+    };
+    const providerGroups = ({ emails = null, publishedOnly = false } = {}) => {
+        const wantedList = Array.isArray(emails) ? emails.map(item => String(item || '').trim().toLowerCase()).filter(Boolean) : null;
+        const wanted = wantedList ? new Set(wantedList) : null;
+        const out = [];
+        if (wanted && wanted.size === 0) return out;
+        gradeItemProviderList().forEach(provider => {
+            entriesOf(provider, publishedOnly).forEach(raw => {
+                const itemId = raw && typeof raw.itemId === 'string' ? raw.itemId : '';
+                const item = itemById.get(itemId);
+                if (!item || item.origem !== provider.origem) return;
+                const email = String((raw && raw.email) || '').trim().toLowerCase();
+                if (!email || (wanted && !wanted.has(email))) return;
+                const publicada = raw.publicada === true;
+                if (publishedOnly && !publicada) return;
+                out.push({
+                    examKey: itemId,
+                    applicationId: null,
+                    email,
+                    scopeId: `provider:${provider.origem}`,
+                    origem: provider.origem,
+                    score: normalizeScore(raw.score),
+                    policy: null,
+                    attempts: [],
+                    firstAt: null,
+                    lastAt: null,
+                    pendingCount: publicada ? 0 : 1,
+                });
+            });
+        });
+        return out;
+    };
+
+    return {
+        courseId,
+        studentClass,
+        course,
+        cls,
+        criterios,
+        criterio: gradingRules.criterioForScreen(avaliacao.curso),
+        ativo: !!criterios,
+        congelado: avaliacao.congelado,
+        plano,
+        planoEfetivo,
+        itens,
+        itemById,
+        examIndex,
+        disciplinas,
+        periodo,
+        applicationsById: new Map((mem.examApplications || []).map(item => [String(item && item.id), item])),
+        aulasPrevistas,
+        frequenciaDe,
+        providerGroups,
+    };
+}
+
+// Avaliação manual da turma pelo id (normalizada, com arquivadoEm quando arquivada), ou null.
+function manualItemOfClass(cls, id) {
+    if (!cls || !isManualItemId(id)) return null;
+    return gradingRules.normalizePlan(cls.avaliacao).manuais.find(item => item.id === id) || null;
+}
+
+// O item (do contexto) do grupo, ou null.
+function gradingItemOf(grading, examKey) {
+    return grading && grading.itemById ? (grading.itemById.get(examKey) || null) : null;
+}
+
+// O grupo fica fora da média? Só a nota de avaliação manual arquivada (fica guardada).
+function isArchivedItemGroup(grading, group) {
+    const item = gradingItemOf(grading, group && group.examKey);
+    return !!(item && item.arquivado);
+}
+
+// Regra antiga (sem critérios): o item de provedor (tarefa, C2) fora da média pelo plano
+// efetivo (o padrão do provedor ou "Conta na média" desmarcado) não entra na média simples.
+// Com critérios, quem decide é o plano dentro de computeStudentResult (B6/J2).
+function isLegacyProviderOut(grading, group) {
+    if (!grading || grading.criterios || !grading.planoEfetivo) return false;
+    const item = gradingItemOf(grading, group && group.examKey);
+    if (!item || item.origem === 'prova' || item.origem === 'manual') return false;
+    const raw = grading.planoEfetivo.itens[item.id];
+    return !!(raw && raw.fora === true);
+}
+
+// O grupo sai da média (fica na tela)? A avaliação manual arquivada e, na regra antiga, o
+// item de provedor fora da média.
+function isOutOfAverageGroup(grading, group) {
+    return isArchivedItemGroup(grading, group) || isLegacyProviderOut(grading, group);
+}
+
+// Plano efetivo de um item (com os padrões e a etapa única do curso).
+function planItemView(grading, id) {
+    const raw = grading.planoEfetivo.itens[id];
+    const item = raw ? { etapa: raw.etapa, peso: raw.peso, recuperacaoDe: raw.recuperacaoDe || null, fora: raw.fora === true } : { etapa: null, peso: 1, recuperacaoDe: null, fora: false };
+    const etapas = grading.criterios ? grading.criterios.etapas : [];
+    const ordens = new Set(etapas.map(etapa => etapa.ordem));
+    let etapaEfetiva = item.etapa !== null && ordens.has(item.etapa) ? item.etapa : null;
+    if (item.etapa === null && etapas.length === 1) etapaEfetiva = etapas[0].ordem;
+    return { ...item, etapaEfetiva };
+}
+
+// Avisos do plano que valem para a turma inteira (não dependem do aluno): avaliações sem
+// etapa com duas etapas ou mais (D7 do P2). Só com critérios ligados.
+function planWarnings(grading) {
+    if (!grading || !grading.criterios) return [];
+    const avisos = [];
+    const semEtapa = grading.itens.filter(item => !item.arquivado).filter(item => {
+        const plan = planItemView(grading, item.id);
+        return !plan.fora && !plan.recuperacaoDe && plan.etapaEfetiva === null;
+    });
+    if (semEtapa.length) {
+        avisos.push({
+            codigo: 'itens_sem_etapa',
+            texto: `${semEtapa.length === 1 ? '1 avaliação sem etapa não entra' : `${semEtapa.length} avaliações sem etapa não entram`} na média.`,
+            itens: semEtapa.map(item => item.id),
+        });
+    }
+    return avisos;
+}
+
+// Resultado de um aluno pela conta única (gradingRules): grupos de nota já consolidados
+// (buildGradeGroups, mais os dos provedores) -> etapas, média final, situação e menção.
+// Sem critérios, a média simples dos grupos (a de sempre). A nota de avaliação manual
+// arquivada fica de fora, com aviso.
+function studentGradeResult(grading, { groups = [], frequencia = null } = {}) {
+    let arquivadas = 0;
+    const grupos = [];
+    const ativo = !!(grading && grading.criterios);
+    (groups || []).forEach(group => {
+        if (!group) return;
+        // Sem nota: só o grupo que espera correção entra (B10: a conta com critérios não
+        // dá situação final enquanto ele espera; a regra antiga o ignora, como sempre).
+        const semNota = group.score === null || group.score === undefined;
+        if (semNota && !(ativo && group.aguardandoCorrecao === true)) return;
+        if (isArchivedItemGroup(grading, group)) { if (!semNota) arquivadas += 1; return; }
+        const item = gradingItemOf(grading, group.examKey);
+        // Regra antiga (sem critérios): o plano não entra na conta, mas o item de provedor
+        // (tarefa, C2) com "Conta na média" desmarcado (fora, o padrão) também fica fora da
+        // média simples; provas e avaliações manuais seguem iguais às de antes (D1).
+        if (isLegacyProviderOut(grading, group)) return;
+        const meta = grading && grading.examIndex ? grading.examIndex.get(group.examKey) : null;
+        const application = group.applicationId && grading ? grading.applicationsById.get(String(group.applicationId)) : null;
+        grupos.push({
+            itemId: group.examKey,
+            score: semNota ? null : group.score,
+            finalidade: application ? application.finalidade : undefined,
+            moduloId: item ? item.moduloId : (meta ? meta.moduleId : null),
+            ...(ativo && group.aguardandoCorrecao === true ? { aguardandoCorrecao: true } : {}),
+        });
+    });
+    const result = gradingRules.computeStudentResult({
+        criterios: ativo ? grading.criterios : null,
+        plano: ativo ? grading.planoEfetivo : null,
+        grupos,
+        frequencia,
+        aulasPrevistas: ativo ? grading.aulasPrevistas() : null,
+        periodo: ativo ? grading.periodo : null,
+        disciplinas: ativo ? grading.disciplinas : [],
+    });
+    if (arquivadas) {
+        result.avisos = [...result.avisos, {
+            codigo: 'avaliacoes_arquivadas',
+            texto: `${arquivadas === 1 ? '1 nota de avaliação arquivada não entra' : `${arquivadas} notas de avaliações arquivadas não entram`} na média.`,
+        }];
+    }
+    return result;
+}
+
+// O que vai para a tela e para os documentos do resultado (sem as notas cruas de 0 a 100
+// de cada etapa, que só servem à conta).
+function resultSummary(result) {
+    if (!result || result.regraAntiga) {
+        return {
+            etapas: [],
+            mediaFinal: result ? result.mediaFinal : null,
+            mediaFinalScore: result ? result.mediaFinalScore : null,
+            recuperacaoFinal: null,
+            situacao: null,
+            situacaoRotulo: null,
+            mencao: null,
+            frequenciaMinima: null,
+            avisos: result ? result.avisos : [],
+            disciplinas: [],
+        };
+    }
+    return {
+        etapas: result.etapas.map(etapa => ({
+            ordem: etapa.ordem,
+            nome: etapa.nome,
+            peso: etapa.peso,
+            itens: etapa.itens,
+            media: etapa.media,
+            recuperacao: etapa.recuperacao,
+            recuperacaoAplicada: etapa.recuperacaoAplicada,
+            final: etapa.final,
+            semNota: etapa.semNota,
+            contouComoZero: etapa.contouComoZero,
+        })),
+        mediaFinal: result.mediaFinal,
+        mediaFinalScore: result.mediaFinalScore,
+        recuperacaoFinal: result.recuperacaoFinal,
+        recuperacaoFinalAplicada: result.recuperacaoFinalAplicada,
+        situacao: result.situacao,
+        situacaoRotulo: result.situacaoRotulo,
+        mencao: result.mencao,
+        aguardandoCorrecao: result.aguardandoCorrecao || 0,
+        frequenciaMinima: result.frequenciaMinima,
+        unidadeSituacao: result.unidadeSituacao,
+        avisos: result.avisos,
+        disciplinas: (result.disciplinas || []).map(item => ({
+            id: item.id,
+            nome: item.nome,
+            mediaFinal: item.mediaFinal,
+            situacao: item.situacao,
+            situacaoRotulo: item.situacaoRotulo,
+            mencao: item.mencao,
+            frequencia: item.frequencia,
+            frequenciaTurma: item.frequenciaTurma === true,
+        })),
+    };
+}
+
+// Média do aluno para a ficha, a coluna "Média" de Alunos e o risco do Dashboard
+// (studentAnalytics): sem contexto, a consolidação de sempre (consolidatedStudentAverage);
+// com o contexto da turma, a média final da conta única (com critérios, a ponderada por
+// etapa; sem eles, a mesma média simples, sem a nota de avaliação manual arquivada e com
+// os itens dos provedores). 0 a 100 ou null.
+function studentAverageFor(submissions, grading, { email = '', frequencia = null } = {}) {
+    if (!grading) return consolidatedStudentAverage(submissions).average;
+    const groups = buildGradeGroups(submissions);
+    const mail = String(email || (groups[0] && groups[0].email) || '').trim().toLowerCase();
+    const extra = mail ? grading.providerGroups({ emails: [mail] }) : [];
+    return studentGradeResult(grading, { groups: [...groups, ...extra], frequencia }).mediaFinalScore;
+}
+
 // Boletim de um aluno: uma linha por prova; quando a mesma prova tem mais de
 // uma aplicação, uma linha por aplicação (é assim que entram na média em Resultados).
 // Médias = média simples das notas consolidadas de cada aplicação, sem arredondar antes.
-function buildStudentReportModules({ submissions, allSubmissions = submissions, structure, evaluations = {}, applications = [] }) {
+// grading (classGradingContext, B6 / P2-S3): as avaliações manuais e os itens dos
+// provedores entram com o título deles, no módulo escolhido (ou em "Outras avaliações");
+// a nota de avaliação manual arquivada aparece marcada (arquivada) e sai das médias; com
+// os critérios do curso ligados, cada linha leva etapa e peso do plano, e a média geral é
+// a média final da conta única (resultado: etapas, situação, menção). extraGroups: os
+// grupos dos provedores (grading.providerGroups); frequencia: computeAttendanceStats do
+// aluno na turma (para a situação).
+function buildStudentReportModules({ submissions, allSubmissions = submissions, structure, evaluations = {}, applications = [], grading = null, extraGroups = [], frequencia = null }) {
     const examIndex = structureExamIndex(structure);
     const applicationsById = new Map((applications || []).map(item => [String(item.id), item]));
-    const groups = buildGradeGroups(submissions).filter(group => group.score !== null).sort(compareGroups(examIndex));
+    const groups = [...buildGradeGroups(submissions), ...(extraGroups || [])].filter(group => group.score !== null).sort(compareGroups(examIndex));
     const scopesByExam = new Map();
     groups.forEach(group => {
         if (!scopesByExam.has(group.examKey)) scopesByExam.set(group.examKey, new Set());
@@ -348,64 +1098,133 @@ function buildStudentReportModules({ submissions, allSubmissions = submissions, 
     });
 
     const modules = (structure || []).map((module, moduleIndex) => ({
-        id: String(module.id || module.key || module.name || module.title || `module_${moduleIndex}`),
+        id: structureModuleId(module, moduleIndex),
         name: module.name || module.title || module.id || `Módulo ${moduleIndex + 1}`,
         exams: [],
         scores: [],
     }));
     const moduleById = new Map(modules.map(module => [module.id, module]));
     const otherModule = { id: OTHER_MODULE_ID, name: 'Outras avaliações', exams: [], scores: [] };
+    const withCriteria = !!(grading && grading.criterios);
+    // Campos novos só onde valem: a linha de prova da regra antiga sai como sempre saiu.
+    const itemFields = (examKey) => {
+        const item = gradingItemOf(grading, examKey);
+        const out = {};
+        if (item && item.origem !== 'prova') {
+            out.origem = item.origem;
+            if (item.tipoRotulo) out.tipo = item.tipoRotulo;
+        }
+        if (withCriteria) {
+            const plan = planItemView(grading, examKey);
+            out.etapa = plan.etapaEfetiva;
+            out.peso = plan.peso;
+            if (plan.recuperacaoDe) out.recuperacaoDe = plan.recuperacaoDe;
+            if (plan.fora) out.fora = true;
+        }
+        return out;
+    };
+    const targetFor = (examKey) => {
+        const meta = examIndex.get(examKey);
+        if (meta) return moduleById.get(meta.moduleId) || otherModule;
+        const item = gradingItemOf(grading, examKey);
+        return (item && item.moduloId && moduleById.get(item.moduloId)) || otherModule;
+    };
+    const titleFor = (examKey) => {
+        const item = gradingItemOf(grading, examKey);
+        if (item && item.origem !== 'prova') return item.titulo;
+        return examTitle(examKey, { evaluations, examIndex });
+    };
 
+    // Prova da estrutura sem nota porque a entrega espera a correção do professor.
+    const allGroups = buildGradeGroups(submissions);
+    const awaitingByExam = new Set(allGroups
+        .filter(group => group.score === null && group.aguardandoCorrecao)
+        .map(group => group.examKey));
+    // Prova sem nota porque a entrega foi anulada com 'desconsiderar' (B10): o boletim diz
+    // "anulada", como o quadro.
+    const annulledByExam = new Set(allGroups.filter(group => group.anulada === true).map(group => group.examKey));
     const pendingFor = (examKey, scopeId = null) => (allSubmissions || []).filter(item => item.examKey === examKey
         && item.gradePublished !== true
         && (!scopeId || (item.applicationId ? `application:${item.applicationId}` : 'legacy') === scopeId)).length;
 
+    const counted = [];
     groups.forEach(group => {
-        const meta = examIndex.get(group.examKey);
-        const target = (meta && moduleById.get(meta.moduleId)) || otherModule;
-        const title = examTitle(group.examKey, { evaluations, examIndex });
+        const target = targetFor(group.examKey);
+        const title = titleFor(group.examKey);
         const multiple = (scopesByExam.get(group.examKey)?.size || 0) > 1;
-        target.exams.push({
+        const entry = {
             examKey: group.examKey,
             applicationId: group.applicationId,
-            title: multiple ? `${title} (${scopeLabel(group, applicationsById)})` : title,
+            title: multiple ? `${title} (${scopeLabel(group, applicationsById)})` : withPurpose(title, group, applicationsById),
             attempts: group.attempts.length,
             pendingAttempts: pendingFor(group.examKey, multiple ? group.scopeId : null),
             grade: roundGrade(group.score),
             policy: group.policy,
             lastAt: group.lastAt,
-        });
-        target.scores.push(group.score);
+            // Só quando espera a correção (P3-S4a): sem ela, a linha sai como antes (teste
+            // dourado da regra antiga, UC-NOTAS-005).
+            ...(group.aguardandoCorrecao === true ? { aguardandoCorrecao: true } : {}),
+            ...itemFields(group.examKey),
+        };
+        if (isArchivedItemGroup(grading, group)) {
+            entry.arquivada = true;
+        } else if (isLegacyProviderOut(grading, group)) {
+            entry.foraDaMedia = true;
+        } else {
+            target.scores.push(group.score);
+            counted.push(group);
+        }
+        target.exams.push(entry);
     });
 
     // Provas da estrutura ainda sem nota publicada aparecem (com o que falta publicar).
+    const emptyRow = (examKey) => ({
+        examKey,
+        applicationId: null,
+        title: titleFor(examKey),
+        attempts: 0,
+        pendingAttempts: pendingFor(examKey),
+        grade: null,
+        policy: null,
+        lastAt: null,
+        ...(awaitingByExam.has(examKey) ? { aguardandoCorrecao: true } : {}),
+        ...(!awaitingByExam.has(examKey) && annulledByExam.has(examKey) ? { anulada: true } : {}),
+        ...itemFields(examKey),
+    });
     examIndex.forEach((meta, examKey) => {
         if (scopesByExam.has(examKey)) return;
         const target = moduleById.get(meta.moduleId);
         if (!target) return;
-        target.exams.push({
-            examKey,
-            applicationId: null,
-            title: examTitle(examKey, { evaluations, examIndex }),
-            attempts: 0,
-            pendingAttempts: pendingFor(examKey),
-            grade: null,
-            policy: null,
-            lastAt: null,
-        });
+        target.exams.push(emptyRow(examKey));
     });
+    // Avaliações manuais e itens de provedor ainda sem nota também (as arquivadas, não).
+    if (grading) {
+        grading.itens.filter(item => item.origem !== 'prova' && !item.arquivado && !scopesByExam.has(item.id))
+            .forEach(item => targetFor(item.id).exams.push(emptyRow(item.id)));
+    }
     modules.forEach(module => {
         module.exams.sort((a, b) => {
             const metaA = examIndex.get(a.examKey);
             const metaB = examIndex.get(b.examKey);
-            return (metaA?.unitIndex ?? 0) - (metaB?.unitIndex ?? 0);
+            return (metaA?.unitIndex ?? (metaA ? 0 : Infinity)) - (metaB?.unitIndex ?? (metaB ? 0 : Infinity))
+                || (metaA || metaB ? 0 : String(a.title).localeCompare(String(b.title), 'pt-BR'));
         });
     });
 
     const all = [...modules, ...(otherModule.exams.length ? [otherModule] : [])];
-    const allScores = groups.map(group => group.score);
-    const overall = average(allScores);
-    return {
+    const allScores = counted.map(group => group.score);
+    // As provas que esperam correção também vão para a conta, só como aviso (sem nota; a
+    // nota publicada, quando há, já está em groups): com os critérios ligados, a situação
+    // não sai final enquanto elas esperam (B10). Contam todas as entregas do aluno
+    // (allSubmissions), porque a que espera correção ainda não foi publicada.
+    const awaitingGroups = buildGradeGroups(allSubmissions || submissions)
+        .filter(group => group.aguardandoCorrecao)
+        .map(group => ({ ...group, score: null }));
+    const result = grading ? studentGradeResult(grading, { groups: [...groups, ...awaitingGroups], frequencia }) : null;
+    // Média geral: com critérios, a média final da conta única; sem eles, a média simples
+    // de sempre (a mesma que studentGradeResult dá na regra antiga).
+    const overall = withCriteria ? result.mediaFinalScore : average(allScores);
+    const out = {
         modules: all.map(module => {
             const moduleAverage = average(module.scores);
             return {
@@ -418,14 +1237,25 @@ function buildStudentReportModules({ submissions, allSubmissions = submissions, 
         overallAverage: roundGrade(overall),
         gradedCount: allScores.length,
     };
+    if (result) out.resultado = resultSummary(result);
+    return out;
 }
 
 // Planilha da turma: uma linha por aluno, uma coluna por prova (ou por aplicação
 // quando a prova foi aplicada mais de uma vez), média igual à de Resultados.
-function buildClassGradebook({ students = [], submissions = [], structure = [], evaluations = {}, applications = [] }) {
+// grading (classGradingContext, B6 / P2-S3): as avaliações manuais ativas e os itens dos
+// provedores ganham coluna (com nota ou não), com o título deles; a nota de avaliação
+// manual arquivada aparece na coluna marcada (arquivado) e sai da média. Com os critérios
+// do curso ligados, cada coluna leva etapa e peso do plano, cada linha leva etapas, média
+// final, frequência, situação e menção (average passa a ser a média final), e o quadro leva
+// as etapas do curso e os avisos do plano. Sem critérios, tudo como sempre (D1 do P2).
+function buildClassGradebook({ students = [], submissions = [], structure = [], evaluations = {}, applications = [], grading = null }) {
     const examIndex = structureExamIndex(structure);
     const applicationsById = new Map((applications || []).map(item => [String(item.id), item]));
-    const groups = buildGradeGroups(submissions).sort(compareGroups(examIndex));
+    const emails = (students || []).map(student => String(student.email || '').trim().toLowerCase()).filter(Boolean);
+    const extraGroups = grading ? grading.providerGroups({ emails }) : [];
+    const groups = [...buildGradeGroups(submissions), ...extraGroups].sort(compareGroups(examIndex));
+    const withCriteria = !!(grading && grading.criterios);
 
     const scopesByExam = new Map();
     groups.forEach(group => {
@@ -439,20 +1269,68 @@ function buildClassGradebook({ students = [], submissions = [], structure = [], 
     const addColumn = (examKey, scopeId, sample) => {
         const id = scopeId ? `${examKey}::${scopeId}` : examKey;
         if (columnIndex.has(id)) return;
-        const title = examTitle(examKey, { evaluations, examIndex });
+        const item = gradingItemOf(grading, examKey);
+        const itemOfOtherOrigin = item && item.origem !== 'prova' ? item : null;
+        const title = itemOfOtherOrigin ? itemOfOtherOrigin.titulo : examTitle(examKey, { evaluations, examIndex });
         const meta = examIndex.get(examKey);
-        columns.push({
+        const column = {
             id,
             examKey,
             applicationId: sample?.applicationId || null,
-            label: scopeId ? `${title} (${scopeLabel(sample, applicationsById)})` : title,
-            moduleName: meta ? meta.moduleName : 'Outras avaliações',
-        });
+            label: scopeId ? `${title} (${scopeLabel(sample, applicationsById)})` : withPurpose(title, sample, applicationsById),
+            moduleName: meta ? meta.moduleName : (itemOfOtherOrigin ? (itemOfOtherOrigin.moduloNome || (itemOfOtherOrigin.origem === 'manual' ? MANUAL_MODULE_NAME : 'Outras avaliações')) : 'Outras avaliações'),
+            // Nome da prova na estrutura do curso (só no JSON): Resultados monta a estrutura
+            // por ele para quem não abre o editor de cursos (Coordenação).
+            unitName: meta ? meta.unitName || '' : '',
+        };
+        // Campos novos só onde valem (a coluna de prova da regra antiga sai como sempre).
+        if (itemOfOtherOrigin) {
+            column.origem = itemOfOtherOrigin.origem;
+            // Item de provedor com rótulo (C18, D15 do P1): 'Tarefa: <título>' na coluna e na
+            // planilha; a avaliação manual continua com o tipo ao lado ('Trabalho').
+            if (itemOfOtherOrigin.tipoRotulo && itemOfOtherOrigin.origem !== 'manual') column.label = `${itemOfOtherOrigin.tipoRotulo}: ${column.label}`;
+            else if (itemOfOtherOrigin.tipoRotulo) column.tipo = itemOfOtherOrigin.tipoRotulo;
+            if (itemOfOtherOrigin.arquivado) column.arquivado = true;
+            // Regra antiga: o item de provedor fora da média ("Conta na média" desmarcado) fica
+            // na coluna, sem cor e fora da média da linha (com critérios quem diz é column.fora).
+            else if (!withCriteria && isLegacyProviderOut(grading, { examKey })) column.foraDaMedia = true;
+        }
+        if (withCriteria) {
+            const plan = planItemView(grading, examKey);
+            column.origem = item ? item.origem : 'prova';
+            column.etapa = plan.etapaEfetiva;
+            column.peso = plan.peso;
+            column.recuperacaoDe = plan.recuperacaoDe;
+            column.fora = plan.fora;
+        }
+        columns.push(column);
         columnIndex.set(id, columns.length - 1);
     };
-    // Ordem: estrutura do curso; provas sem nota também ganham coluna.
-    const orderedExamKeys = [...examIndex.keys()];
-    [...scopesByExam.keys()].filter(key => !examIndex.has(key)).sort((a, b) => a.localeCompare(b, 'pt-BR')).forEach(key => orderedExamKeys.push(key));
+    // Ordem: estrutura do curso; provas sem nota também ganham coluna. Depois as avaliações
+    // manuais e os itens dos provedores (os ativos, com nota ou não; os arquivados, só com
+    // nota) e, por fim, as provas fora da estrutura.
+    // O item de provedor ligado a um módulo (a tarefa, D15 do P1) entra logo depois das
+    // provas desse módulo; sem módulo, depois das avaliações manuais. Sem itens de provedor
+    // com módulo, a ordem é a de sempre.
+    const moduleOrder = new Map();
+    (Array.isArray(structure) ? structure : []).forEach((module, index) => {
+        if (!module || typeof module !== 'object') return;
+        const id = structureModuleId(module, index);
+        if (!moduleOrder.has(id)) moduleOrder.set(id, index);
+    });
+    const head = [...examIndex.keys()].map((key, position) => ({ key, rank: [moduleOrder.has(examIndex.get(key).moduleId) ? moduleOrder.get(examIndex.get(key).moduleId) : Number.MAX_SAFE_INTEGER, 0, position] }));
+    const tail = [];
+    if (grading) {
+        grading.itens.filter(item => item.origem !== 'prova' && (!item.arquivado || scopesByExam.has(item.id)))
+            .forEach((item, position) => {
+                if (item.origem !== 'manual' && item.moduloId && moduleOrder.has(item.moduloId)) head.push({ key: item.id, rank: [moduleOrder.get(item.moduloId), 1, position] });
+                else tail.push(item.id);
+            });
+    }
+    head.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2]);
+    const orderedExamKeys = [...head.map(entry => entry.key), ...tail];
+    const listed = new Set(orderedExamKeys);
+    [...scopesByExam.keys()].filter(key => !listed.has(key)).sort((a, b) => a.localeCompare(b, 'pt-BR')).forEach(key => orderedExamKeys.push(key));
     orderedExamKeys.forEach(examKey => {
         const scopes = scopesByExam.get(examKey);
         if (!scopes || scopes.size <= 1) return addColumn(examKey, null, scopes ? [...scopes.values()][0] : null);
@@ -476,6 +1354,8 @@ function buildClassGradebook({ students = [], submissions = [], structure = [], 
                 status: (student && student.status) || '',
                 cells: {},
                 scores: [],
+                groups: [],
+                countedGroups: [],
                 pendingCount: 0,
             });
         }
@@ -491,24 +1371,51 @@ function buildClassGradebook({ students = [], submissions = [], structure = [], 
         const sample = group.attempts[0] || {};
         const row = ensureRow(group.email, studentByEmail.get(group.email) || { name: sample.student?.name || sample.studentName, email: group.email });
         row.pendingCount += group.pendingCount;
-        if (group.score === null) return;
         const id = columnIdFor(group);
         const existing = row.cells[id];
+        const awaiting = group.aguardandoCorrecao === true;
+        if (group.score === null) {
+            // Sem nota porque a entrega espera a correção: a célula diz isso (sem nota e
+            // fora da média), em vez de ficar vazia como a da prova não feita. Com os
+            // critérios ligados, o grupo vai para a conta do aluno, que não dá situação
+            // final enquanto ele espera (B10).
+            if (awaiting) {
+                row.cells[id] = existing
+                    ? { ...existing, aguardandoCorrecao: true, pending: existing.pending + group.pendingCount }
+                    : { score: null, groups: 0, pending: group.pendingCount, aguardandoCorrecao: true };
+                row.groups.push(group);
+            } else if (group.anulada && !existing) {
+                // Entrega anulada com 'desconsiderar' (B10): a célula diz "anulada".
+                row.cells[id] = { score: null, groups: 0, pending: group.pendingCount, anulada: true };
+            }
+            return;
+        }
         // Dois grupos no mesmo campo só acontecem com dados antigos inconsistentes:
         // a célula mostra a média deles e a média geral continua contando os dois.
-        row.cells[id] = existing
-            ? { score: (existing.score * existing.groups + group.score) / (existing.groups + 1), groups: existing.groups + 1, pending: existing.pending + group.pendingCount }
-            : { score: group.score, groups: 1, pending: group.pendingCount };
-        row.scores.push(group.score);
+        row.cells[id] = existing && existing.score !== null
+            ? { score: (existing.score * existing.groups + group.score) / (existing.groups + 1), groups: existing.groups + 1, pending: existing.pending + group.pendingCount, aguardandoCorrecao: existing.aguardandoCorrecao || awaiting }
+            : { score: group.score, groups: 1, pending: group.pendingCount + (existing ? existing.pending : 0), aguardandoCorrecao: awaiting || !!(existing && existing.aguardandoCorrecao) };
+        row.groups.push(group);
+        // A nota de avaliação manual arquivada fica na célula e sai da média.
+        if (!isOutOfAverageGroup(grading, group)) {
+            row.scores.push(group.score);
+            row.countedGroups.push(group);
+        }
     });
 
     const rows = [...rowsByEmail.values()].map(row => {
         const avg = average(row.scores);
         const cells = {};
         Object.entries(row.cells).forEach(([id, cell]) => {
-            cells[id] = { score: cell.score, grade: roundGrade(cell.score), pending: cell.pending };
+            cells[id] = {
+                score: cell.score,
+                grade: roundGrade(cell.score),
+                pending: cell.pending,
+                ...(cell.aguardandoCorrecao ? { aguardandoCorrecao: true } : {}),
+                ...(cell.anulada && cell.score === null ? { anulada: true } : {}),
+            };
         });
-        return {
+        const out = {
             email: row.email,
             name: row.name,
             matricula: row.matricula,
@@ -519,25 +1426,187 @@ function buildClassGradebook({ students = [], submissions = [], structure = [], 
             gradedCount: row.scores.length,
             pendingCount: row.pendingCount,
         };
+        if (withCriteria) {
+            const frequencia = grading.frequenciaDe(row.email);
+            const summary = resultSummary(studentGradeResult(grading, { groups: row.groups, frequencia }));
+            out.average = summary.mediaFinal;
+            out.averageScore = summary.mediaFinalScore;
+            out.etapas = summary.etapas;
+            out.mediaFinal = summary.mediaFinal;
+            out.recuperacaoFinal = summary.recuperacaoFinal;
+            out.situacao = summary.situacao;
+            out.situacaoRotulo = summary.situacaoRotulo;
+            out.mencao = summary.mencao;
+            if (summary.aguardandoCorrecao) out.aguardandoCorrecao = summary.aguardandoCorrecao;
+            out.frequencia = frequencia ? frequencia.frequenciaGeral : null;
+            out.disciplinas = summary.disciplinas;
+            out.avisos = summary.avisos.filter(entry => entry.codigo !== 'itens_sem_etapa');
+        }
+        return out;
     }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
 
-    return { columns, rows };
+    const result = { columns, rows };
+    if (grading) {
+        result.etapas = withCriteria ? grading.criterios.etapas.map(etapa => ({ ordem: etapa.ordem, nome: etapa.nome, peso: etapa.peso })) : [];
+        result.mencoes = withCriteria ? grading.criterios.mencoes : null;
+        result.avisos = planWarnings(grading);
+        result.resumo = gradebookSummary([...rowsByEmail.values()], rows, { criterio: grading.criterio, withCriteria, examIndex });
+    }
+    return result;
 }
 
-function gradebookCsv(gradebook) {
-    const header = ['Aluno', 'E-mail', 'Matrícula', ...gradebook.columns.map(column => column.label), 'Média', 'Notas não publicadas'];
-    const lines = gradebook.rows.map(row => [
+// Situações que já dizem se o aluno passou (Cursando e Sem notas ainda não).
+const SITUACOES_FECHADAS = ['aprovado', 'em_recuperacao', 'reprovado_nota', 'reprovado_falta'];
+
+// Média e aprovação de uma lista de notas (0 a 100), uma por aluno.
+function scoreStats(scores, criterio) {
+    const valid = scores.filter(score => score !== null && score !== undefined && Number.isFinite(Number(score))).map(Number);
+    const mediaScore = average(valid);
+    const acimaDaMinima = valid.filter(score => isPassingGrade(roundGrade(score), criterio) === true).length;
+    return {
+        media: roundGrade(mediaScore),
+        mediaScore,
+        // Quantos alunos têm nota na conta.
+        comNota: valid.length,
+        acimaDaMinima,
+        aprovacao: valid.length ? Math.round((acimaDaMinima / valid.length) * 100) : null,
+    };
+}
+
+// Resumo da turma para Resultados (B9; D3 e C1 do P2: a tela não faz conta de média).
+// - média da turma: a média das médias dos alunos (a mesma coluna "Média" ou "Média final"
+//   do quadro); aprovação: com os critérios do curso, aprovados entre os que já têm a
+//   situação fechada; sem eles, alunos com média >= a média mínima;
+// - porProva / porAplicacao: a mesma conta só com as notas daquela prova ou aplicação
+//   (filtros de Resultados), com a nota de cada aluno nela;
+// - alunos[email].porProva, porAplicacao e porModulo: a nota do aluno em cada prova, em
+//   cada aplicação e a média dele em cada módulo da estrutura ('outros' para o que está
+//   fora dela), para a lista e a ficha do aluno em Resultados.
+// Nota de avaliação da turma arquivada fica fora de tudo, como na média do quadro.
+function gradebookSummary(internalRows, rows, { criterio = null, withCriteria = false, examIndex = new Map() } = {}) {
+    const geral = scoreStats(rows.map(row => row.averageScore), criterio);
+    if (withCriteria) {
+        const fechadas = rows.filter(row => SITUACOES_FECHADAS.includes(row.situacao));
+        geral.aprovacaoPor = 'situacao';
+        geral.situacoesFechadas = fechadas.length;
+        geral.aprovados = fechadas.filter(row => row.situacao === 'aprovado').length;
+        geral.aprovacao = fechadas.length ? Math.round((geral.aprovados / fechadas.length) * 100) : null;
+    } else {
+        geral.aprovacaoPor = 'media';
+    }
+    const alunos = {};
+    const porProva = new Map();
+    const porAplicacao = new Map();
+    const push = (map, key, email, score) => {
+        if (!map.has(key)) map.set(key, new Map());
+        const byEmail = map.get(key);
+        if (!byEmail.has(email)) byEmail.set(email, []);
+        byEmail.get(email).push(score);
+    };
+    internalRows.forEach(row => {
+        const prova = new Map();
+        const aplicacao = new Map();
+        const modulo = new Map();
+        row.countedGroups.forEach(group => {
+            push(porProva, group.examKey, row.email, group.score);
+            if (group.applicationId) push(porAplicacao, String(group.applicationId), row.email, group.score);
+            const add = (map, key) => { if (!map.has(key)) map.set(key, []); map.get(key).push(group.score); };
+            add(prova, group.examKey);
+            if (group.applicationId) add(aplicacao, String(group.applicationId));
+            add(modulo, (examIndex.get(group.examKey) || {}).moduleId || 'outros');
+        });
+        const scoreMap = (map) => Object.fromEntries([...map.entries()].map(([key, scores]) => {
+            const value = average(scores);
+            return [key, { score: value, grade: roundGrade(value) }];
+        }));
+        alunos[row.email] = { porProva: scoreMap(prova), porAplicacao: scoreMap(aplicacao), porModulo: scoreMap(modulo) };
+    });
+    const statsMap = (map) => Object.fromEntries([...map.entries()].map(([key, byEmail]) => [
+        key,
+        scoreStats([...byEmail.values()].map(average), criterio),
+    ]));
+    return { ...geral, porProva: statsMap(porProva), porAplicacao: statsMap(porAplicacao), alunos };
+}
+
+// Planilha do quadro de notas (UXI-01, FUN-06): o mesmo cabeçalho e as mesmas linhas
+// para o CSV e o XLSX. A nota vai crua (0 a 10 com uma casa, null sem nota válida);
+// cada formato escreve do seu jeito ("7,5" no CSV, número com formato 0,0 no XLSX, que
+// soma e faz média no Excel). Coluna nova do quadro entra aqui e sai nos dois.
+// Com os critérios do curso ligados (gradebook.etapas com etapas, B6), no lugar de "Média"
+// entram uma coluna por etapa, "Média final", "Frequência (%)", "Situação", "Menção" (só
+// com menções no curso) e "Notas não publicadas". Sem critérios, o cabeçalho e as linhas
+// de sempre, byte a byte (D1 do P2).
+// Valor de uma célula de nota na planilha: a nota (0 a 10), ou, sem nota, o porquê
+// quando há um (B10): "anulada" (entrega anulada com 'desconsiderar') e "aguardando
+// correção"; sem nota nenhuma, vazia. Dado antigo nunca tem esses dois casos (o CSV da
+// regra antiga continua igual).
+const SHEET_ANNULLED = 'anulada';
+const SHEET_AWAITING = 'aguardando correção';
+function sheetCellValue(cell) {
+    if (!cell) return null;
+    const grade = gradeFromScore(cell.score);
+    if (grade !== null) return grade;
+    if (cell.aguardandoCorrecao) return SHEET_AWAITING;
+    if (cell.anulada) return SHEET_ANNULLED;
+    return null;
+}
+
+function gradebookSheet(gradebook) {
+    if (Array.isArray(gradebook.etapas) && gradebook.etapas.length) return gradebookSheetWithCriteria(gradebook);
+    const cabecalho = ['Aluno', 'E-mail', 'Matrícula', ...gradebook.columns.map(column => column.label), 'Média', 'Notas não publicadas'];
+    const formatos = ['texto', 'texto', 'texto', ...gradebook.columns.map(() => 'nota'), 'nota', 'inteiro'];
+    const linhas = gradebook.rows.map(row => [
         row.name,
         row.email,
         row.matricula,
-        ...gradebook.columns.map(column => {
-            const cell = row.cells[column.id];
-            return cell ? formatGradeBR(cell.score) : '';
-        }),
-        row.averageScore === null ? '' : formatGradeBR(row.averageScore),
+        ...gradebook.columns.map(column => sheetCellValue(row.cells[column.id])),
+        row.averageScore === null ? null : gradeFromScore(row.averageScore),
         row.pendingCount,
     ]);
-    return buildCsv([header, ...lines]);
+    return { cabecalho, formatos, linhas };
+}
+
+function gradebookSheetWithCriteria(gradebook) {
+    const etapas = gradebook.etapas;
+    const comMencao = Array.isArray(gradebook.mencoes) && gradebook.mencoes.length > 0;
+    const cabecalho = ['Aluno', 'E-mail', 'Matrícula', ...gradebook.columns.map(column => column.label),
+        ...etapas.map(etapa => etapa.nome), 'Média final', 'Frequência (%)', 'Situação', ...(comMencao ? ['Menção'] : []), 'Notas não publicadas'];
+    const formatos = ['texto', 'texto', 'texto', ...gradebook.columns.map(() => 'nota'),
+        ...etapas.map(() => 'nota'), 'nota', 'inteiro', 'texto', ...(comMencao ? ['texto'] : []), 'inteiro'];
+    const linhas = gradebook.rows.map(row => {
+        const porOrdem = new Map((row.etapas || []).map(etapa => [etapa.ordem, etapa]));
+        return [
+            row.name,
+            row.email,
+            row.matricula,
+            ...gradebook.columns.map(column => sheetCellValue(row.cells[column.id])),
+            ...etapas.map(etapa => {
+                const value = porOrdem.get(etapa.ordem);
+                return value && value.final !== null && value.final !== undefined ? value.final : null;
+            }),
+            row.mediaFinal === null || row.mediaFinal === undefined ? null : row.mediaFinal,
+            row.frequencia === null || row.frequencia === undefined ? null : Math.round(row.frequencia),
+            row.situacaoRotulo || '',
+            ...(comMencao ? [row.mencao ? row.mencao.sigla : ''] : []),
+            row.pendingCount,
+        ];
+    });
+    return { cabecalho, formatos, linhas };
+}
+
+function gradebookCsv(gradebook) {
+    const { cabecalho, formatos, linhas } = gradebookSheet(gradebook);
+    const lines = linhas.map(values => values.map((value, index) => {
+        if (formatos[index] !== 'nota' || typeof value === 'string') return value;
+        return value === null ? '' : value.toFixed(1).replace('.', ',');
+    }));
+    return buildCsv([cabecalho, ...lines]);
+}
+
+// XLSX do quadro (utils/tabularFile.js): aba com o nome da turma.
+function gradebookXlsx(gradebook, { studentClass = '' } = {}) {
+    const { cabecalho, formatos, linhas } = gradebookSheet(gradebook);
+    return buildXlsx(linhas, { nomePlanilha: studentClass ? `Notas ${studentClass}` : 'Notas', cabecalho, formatos });
 }
 
 // ---------------------------------------------------------- auditoria
@@ -667,11 +1736,23 @@ function recordPeriod(item) {
 // Trocas de e-mail do cadastro registradas na auditoria ("E-mail/login": antigo → novo).
 // owner: o studentEmail da entrada (o e-mail novo na hora da troca; a troca seguinte
 // do mesmo aluno o renomeia para o e-mail atual).
+// Entrada antiga da troca do aluno sem e-mail (gravada com 'sem e-mail' no lugar do
+// endereço interno, antes da conferência J3): o endereço é o do id do aluno que tem hoje
+// o e-mail da entrada ('aluno-<id>@sem-email.invalid', D23), para a cadeia continuar
+// ligando os acessos e a auditoria de antes da troca.
+const NO_EMAIL_AUDIT_LABEL = 'sem e-mail';
+function emailChangeSide(value, owner, memory) {
+    const email = normalizeEmailValue(value);
+    if (email !== NO_EMAIL_AUDIT_LABEL || !owner) return email;
+    const student = ((memory && memory.students) || []).find(item => item && normalizeEmailValue(item.email) === owner);
+    return student && typeof student.id === 'string' && /^alu_[0-9a-f]{16}$/.test(student.id) ? `aluno-${student.id}@sem-email.invalid` : email;
+}
+
 function emailChanges(memory) {
     return ((memory && memory.auditLogs) || [])
         .filter(entry => entry && typeof entry === 'object' && entry.field === EMAIL_CHANGE_FIELD)
         .map(entry => ({
-            from: normalizeEmailValue(entry.oldValue),
+            from: emailChangeSide(entry.oldValue, normalizeEmailValue(entry.studentEmail), memory),
             to: normalizeEmailValue(entry.newValue),
             time: timeValue(entry.timestamp),
             owner: normalizeEmailValue(entry.studentEmail),
@@ -739,18 +1820,45 @@ function studentEmailPeriods(student, changes) {
 //   ninguém usa hoje, vale o período (o registro da época do outro dono é dele, como a
 //   auditoria antiga, de versões que não renomeavam). Nos campos que não são
 //   renomeados (logins, autoria, texto livre, contestação), vale sempre o período.
+// - cadastro mesclado neste (C22 / P4-S4, D24: mergedInto = o id deste aluno, também em
+//   cadeia, quando o que saiu já tinha recebido outro): os e-mails dele (com as trocas
+//   dele) são deste aluno em qualquer data e em qualquer campo. A mesclagem passa os
+//   registros para o e-mail de quem ficou; o que continua com o e-mail do que saiu (a
+//   trilha de auditoria dele, os logins, a entrada student_merged) também é deste aluno
+//   na anonimização, no apagar de vez e em Meus dados.
+function mergedStudentsOf(students, self) {
+    const id = self && typeof self.id === 'string' ? self.id.trim() : '';
+    if (!id) return [];
+    const ids = new Set([id]);
+    const out = [];
+    for (let added = true; added;) {
+        added = false;
+        students.forEach(student => {
+            if (student === self || out.includes(student)) return;
+            const target = typeof student.mergedInto === 'string' ? student.mergedInto.trim() : '';
+            if (!target || !ids.has(target)) return;
+            out.push(student);
+            if (typeof student.id === 'string' && student.id) ids.add(student.id);
+            added = true;
+        });
+    }
+    return out;
+}
+
 function studentEmailOwnership(memory, email) {
     const current = normalizeEmailValue(email);
-    if (!current) return { emails: [], owns: () => false };
+    if (!current) return { emails: [], owns: () => false, merged: [] };
     const changes = emailChanges(memory);
     const students = ((memory && memory.students) || []).filter(Boolean);
     const self = students.find(student => normalizeEmailValue(student.email) === current) || { email: current };
     const selfPeriods = studentEmailPeriods(self, changes);
-    const emails = [...new Set(selfPeriods.map(period => period.email))];
+    const merged = mergedStudentsOf(students, self);
+    const mergedEmails = merged.flatMap(student => studentEmailPeriods(student, changes).map(period => period.email));
+    const emails = [...new Set([...selfPeriods.map(period => period.email), ...mergedEmails])];
     const known = new Set(emails);
     const foreign = new Map();
     students.forEach(student => {
-        if (student === self || normalizeEmailValue(student.email) === current) return;
+        if (student === self || normalizeEmailValue(student.email) === current || merged.includes(student)) return;
         studentEmailPeriods(student, changes).forEach(period => {
             if (!known.has(period.email)) return;
             if (!foreign.has(period.email)) foreign.set(period.email, []);
@@ -761,6 +1869,10 @@ function studentEmailOwnership(memory, email) {
     // Quem usa hoje cada e-mail do aluno e se chegou a ele por uma troca registrada
     // (a cadeia de períodos tem mais de um e-mail).
     const holders = new Map([[current, { isSelf: true, arrived: selfPeriods.length > 1 }]]);
+    merged.forEach(student => {
+        const address = normalizeEmailValue(student.email);
+        if (address && !holders.has(address)) holders.set(address, { isSelf: true, arrived: true });
+    });
     students.forEach(student => {
         const address = normalizeEmailValue(student.email);
         if (!known.has(address) || holders.has(address)) return;
@@ -778,7 +1890,10 @@ function studentEmailOwnership(memory, email) {
         if (!when) return candidate === current;
         return !others.some(period => when.start <= period.end && when.end >= period.start);
     };
-    return { emails, owns };
+    // merged: os cadastros mesclados neste (os registros de memory.students), para quem
+    // precisa também do nome e da matrícula deles (o contexto dos handlers do ciclo de
+    // vida, que tiram o nome dos textos livres; C22, rodada 3).
+    return { emails, owns, merged };
 }
 
 function deletedCopyEmail(copy) {
@@ -797,6 +1912,10 @@ function anonymizeDeletedCopy(copy, at, replacement = {}) {
         courseId: student.courseId || copy.courseId || null,
         studentClass: student.studentClass || copy.studentClass || '',
     };
+    // Texto livre do aluno na cópia da nota apagada (P3-S5 / A19, contrato C7 do P3): a
+    // resposta escrita e o texto do pedido de revisão saem, como na entrega viva.
+    if (Array.isArray(copy.gradedAnswers)) anonymized.gradedAnswers = anonymizeGradedAnswers(copy.gradedAnswers);
+    if (Array.isArray(copy.pedidosRevisao)) anonymized.pedidosRevisao = anonymizeReviewRequests(copy.pedidosRevisao);
     anonymized.anonymized = true;
     anonymized.anonymizedAt = at;
     return anonymized;
@@ -931,6 +2050,16 @@ function anonymizeStudentAuditTrail(memory, identity = {}, { at = new Date().toI
         if (!entry || typeof entry !== 'object') return;
         const copy = entry.details && entry.details.deletedSubmission;
         const aboutStudent = isAboutStudent(entry);
+        // Mesclagem (C22, contrato da auditoria): a entrada student_merged é do cadastro
+        // que ficou e guarda em details.mergedEmail o e-mail do que saiu. Anonimizar ou
+        // apagar o que saiu sozinho (pela tela Cadastros encerrados) tira dela só esse
+        // e-mail; o resto da entrada é do outro cadastro, que continua vivo.
+        if (!aboutStudent && entry.action === 'student_merged' && entry.details && typeof entry.details === 'object'
+            && owns(entry.details.mergedEmail, entry, 'renamed') && living.has(normalizeEmailValue(entry.studentEmail))) {
+            memory.auditLogs[index] = { ...entry, details: { ...entry.details, mergedEmail: replacementEmail } };
+            changed += 1;
+            return;
+        }
         if (!aboutStudent && living.has(normalizeEmailValue(entry.studentEmail))) return;
         // E-mails do aluno nesta entrada (na data dela; o de professor fica).
         const entryEmails = emails.filter(email => owns(email, entry, 'anyone'));
@@ -1170,18 +2299,40 @@ module.exports = {
     tidyScrubbedText,
     ANONYMIZED_STUDENT_NAME,
     CSV_BOM,
+    DEFAULT_GRADE_CRITERION,
+    GRADE_BANDS,
     GRADE_MAX,
     GRADE_REASON_MAX,
     GRADE_REASON_MIN,
     GRADE_REASON_REQUIRED_MESSAGE,
     MANUAL_TYPES,
     REQUIRE_REASON_AFTER_PUBLISH,
+    MANUAL_ITEM_PREFIX,
+    MANUAL_MODULE_NAME,
+    MANUAL_TYPE_LABELS,
     buildClassGradebook,
     buildCsv,
+    classAttendanceByEmail,
+    classGradingContext,
+    courseForContext,
+    effectiveGradingSources,
+    gradeItemProviderList,
+    isManualItemId,
+    newManualItemId,
+    manualAssessmentTitle,
+    manualAssessmentTitleForSubmission,
+    manualItemOfClass,
+    planItemView,
+    planWarnings,
+    registerGradeItemProvider,
+    resultSummary,
+    studentAverageFor,
+    studentGradeResult,
     buildGradeGroups,
     anonymizeStudentAuditTrail,
     anonymizeStudentExamRecords,
     studentEmailOwnership,
+    mergedStudentsOf,
     buildApplicationAuditTrail,
     buildStudentReportModules,
     consolidatedStudentAverage,
@@ -1195,12 +2346,20 @@ module.exports = {
     formatDateBR,
     formatDateTimeBR,
     formatGradeBR,
+    formatMinimumGrade,
+    gradeBand,
     gradeCountsMismatch,
+    gradeCriterionFor,
     gradeChangeReason,
     gradeFromScore,
     gradebookCsv,
+    gradebookSheet,
+    gradebookXlsx,
     isEmptyInput,
+    isPassingGrade,
+    normalizeGradeCriterion,
     parseCountInput,
+    performanceBucket,
     parseGradeInput,
     recordGradeAudit,
     safeFilePart,
@@ -1209,6 +2368,9 @@ module.exports = {
     scoreFromCounts,
     scoreFromGrade,
     structureExamIndex,
+    structureModuleId,
+    structureModuleIds,
+    attendanceAllowanceFor,
     studentMemberships,
     submissionMatchesContext,
     withResolvedContext,

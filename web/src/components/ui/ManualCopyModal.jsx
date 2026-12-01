@@ -22,16 +22,32 @@ export function ManualCopyModal({ open, text, label = 'Texto', onClose }) {
       description="O navegador não deixou copiar sozinho nesta conexão. O texto já está selecionado."
       footer={<Button onClick={onClose}>Pronto</Button>}>
       <label className="block text-sm font-medium text-text" htmlFor="manual-copy-text">{label}</label>
-      <input
-        id="manual-copy-text"
-        ref={inputRef}
-        readOnly
-        autoFocus
-        value={text || ''}
-        onFocus={(event) => event.target.select()}
-        onClick={(event) => event.target.select()}
-        className="mt-1 w-full rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-sm text-text"
-      />
+      {/* Texto de várias linhas (a mensagem ao responsável, B19) num campo de várias
+          linhas: o campo de uma linha juntava as linhas ao copiar. */}
+      {String(text || '').includes('\n') ? (
+        <textarea
+          id="manual-copy-text"
+          ref={inputRef}
+          readOnly
+          autoFocus
+          rows={8}
+          value={text || ''}
+          onFocus={(event) => event.target.select()}
+          onClick={(event) => event.target.select()}
+          className="mt-1 w-full rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-sm text-text"
+        />
+      ) : (
+        <input
+          id="manual-copy-text"
+          ref={inputRef}
+          readOnly
+          autoFocus
+          value={text || ''}
+          onFocus={(event) => event.target.select()}
+          onClick={(event) => event.target.select()}
+          className="mt-1 w-full rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-sm text-text"
+        />
+      )}
     </Modal>
   )
 }

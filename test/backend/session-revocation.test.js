@@ -73,7 +73,6 @@ test.beforeEach(() => {
 });
 test.after(async () => {
     security.cancelLoginLogSave();
-    await new Promise(resolve => setTimeout(resolve, 500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -122,7 +121,9 @@ test('[UC-AUTH-003] o login do aluno manda só o perfil do portal, sem dados pes
 test('[UC-AUTH-003] Minha conta lê a matrícula na hora (GET /api/student/account), só com a sessão do próprio aluno', async () => {
     const token = await studentToken();
     const res = await request(app).get('/api/student/account').set('x-session-token', token).expect(200);
-    assert.deepEqual(res.body, { success: true, matricula: '2026-07' });
+    // Desde o B18 (P4-S13, FUN-17) a resposta traz também os telefones e se o aluno pode
+    // mudá-los (Minha conta), lidos na hora como a matrícula, fora do perfil do login.
+    assert.deepEqual(res.body, { success: true, matricula: '2026-07', phone: '11 98888-0000', guardianPhone: '11 99999-0000', podeAlterarTelefone: true });
     await request(app).get('/api/student/account').expect(400);
     await request(app).get('/api/student/account').set('x-session-token', 'token-que-nao-existe').query({ email: ANA }).expect(401);
 });

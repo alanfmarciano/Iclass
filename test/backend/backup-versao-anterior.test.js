@@ -68,7 +68,6 @@ test.before(async () => {
 });
 
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -231,14 +230,14 @@ test('[UC-BACKUP-001] backup de versão anterior: o token, a versão escolhida n
     const carla = Object.values(db.memory.studentExamState).find(state => state.attemptId === carlaAttempt);
     assert.equal(carla.status, 'active');
     const { computeAttemptDeadline } = require('../../backend/utils/examDeadline.js');
-    const remaining = () => computeAttemptDeadline({ application: byId(pausedApp), state: carla, now: Date.now() }) - Date.now();
+    const remaining = (now = Date.now()) => computeAttemptDeadline({ application: byId(pausedApp), state: carla, now }) - now;
     // O que faltava no momento do backup (60 min menos os ~20 min já feitos).
     const remainingAtBackup = Number(carla.startedAt) + 60 * 60000 - backupAt;
     assert.ok(remainingAtBackup < 41 * 60000 && remainingAtBackup > 39 * 60000, String(remainingAtBackup));
     const firstRead = remaining();
     assert.ok(Math.abs(firstRead - remainingAtBackup) < 1000, `${firstRead} x ${remainingAtBackup}`);
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    assert.ok(Math.abs(remaining() - firstRead) < 50, 'o cronômetro não anda durante a pausa');
+    // 1,1 s depois (o relógio passado ao cálculo, sem pausa fixa): o que falta é o mesmo.
+    assert.ok(Math.abs(remaining(Date.now() + 1100) - firstRead) < 50, 'o cronômetro não anda durante a pausa');
 
     // Encerrada: o horário de encerramento é aproximado pela última entrega (antes, null).
     const finished = byId(finishedApp);
@@ -386,7 +385,6 @@ db.init().then(async () => {
         duration: application.durationMinutes,
         pending: application.studentAdjustments,
     }));
-    await new Promise(resolve => setTimeout(resolve, 300));
     await db.close();
 });`, env);
         assert.equal(started.control, 200);

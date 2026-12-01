@@ -13,16 +13,24 @@ const DEFAULTS = Object.freeze({
     attendance: { autoOnLogin: true, windowStart: '', windowEnd: '' },
     trash: { retentionDays: 0 },
     maintenance: { enabled: false, message: 'Sistema em manutenção. Tente novamente em instantes.' },
-    network: { adminAccess: 'rede-sem-https', studentsHttps: false },
+    network: { adminAccess: 'rede-sem-https', studentsHttps: false, hostname: 'iclass', mdns: true },
     backup: { destino: '', guardarExterno: 14 },
     retention: { proctoringDays: 0, loginLogsDays: 0, reviewedAt: null, reviewedBy: null },
+    entregas: { maxMbPorArquivo: 20, maxMbPorEnvio: 50, discoLivreMinimoMb: 2048 },
+    comunicacao: { linksExternos: true },
 });
 
 // Blocos que o POST genérico de configurações (/api/admin/settings) nunca altera: cada
 // um só é gravado pela própria rota, com validação e auditoria (backup do H4, rede do
 // H6 em /api/admin/network-settings, retenção do H8). mergeSettings devolve o bloco
 // gravado como está, inclusive campos que esta versão ainda não conhece.
-const PROTECTED_SETTINGS_SECTIONS = Object.freeze(['backup', 'network', 'retention']);
+// 'install' (fase 3, A1 / P6-S2, contrato C5): a identidade desta instalação, gravada
+// pela migração '2026-11-p6-instalacao'; nenhuma rota a troca e a restauração de um
+// backup a mantém (gancho 'protectedConfig').
+// 'setup' (fase 3, A20 / P6-S6, contrato C5): a configuração inicial desta instalação
+// (utils/setupState.js: origem, administradorEm e, no A21, o assistente), gravada pelo
+// primeiro acesso, pela migração '2026-11-p6-setup-migrado' e pelas rotas do assistente.
+const PROTECTED_SETTINGS_SECTIONS = Object.freeze(['backup', 'network', 'retention', 'install', 'setup']);
 
 // Painel do professor em outros aparelhos (settings.network.adminAccess, SEG-03):
 // - 'rede-sem-https' (padrão; também quando o campo não existe, como no banco de antes
@@ -47,9 +55,25 @@ function storedSettings() {
     return s && typeof s === 'object' ? s : {};
 }
 
+// Nome na rede (settings.network.hostname e mdns, fase 3, A21c / P6-S8, D19): o nome que o
+// IClass anuncia por mDNS ('iclass' → iclass.local) e se anuncia. Banco de antes desta
+// versão (sem os campos) ou nome fora do formato (utils/mdnsResponder.js
+// HOSTNAME_PATTERN): 'iclass' e ligado. Só false desliga. Gravados só por POST
+// /api/admin/network-settings; a restauração de um backup mantém os de agora (o bloco
+// network inteiro fica, gancho 'networkSettings').
+function normalizeHostname(value) {
+    const { isValidHostname } = require('./mdnsResponder.js');
+    return isValidHostname(value) ? value : DEFAULTS.network.hostname;
+}
+
 function networkSettings(stored = storedSettings()) {
     const network = stored.network && typeof stored.network === 'object' ? stored.network : {};
-    return { adminAccess: normalizeAdminAccess(network.adminAccess), studentsHttps: network.studentsHttps === true };
+    return {
+        adminAccess: normalizeAdminAccess(network.adminAccess),
+        studentsHttps: network.studentsHttps === true,
+        hostname: normalizeHostname(network.hostname),
+        mdns: network.mdns !== false,
+    };
 }
 
 // Destino externo do backup (settings.backup, H4b, OPS-03): a pasta fora do computador
@@ -99,6 +123,87 @@ function retentionSettings(stored = storedSettings()) {
     };
 }
 
+// Limites globais das entregas de tarefa (settings.entregas, fase 3, P1 D17), editáveis em
+// Sistema pelo POST /api/admin/settings (system.manage):
+// - maxMbPorArquivo: teto de cada arquivo que o professor pode escolher na tarefa (padrão
+//   20; nunca acima de upload.maxSizeMb, o teto de envio do servidor);
+// - maxMbPorEnvio: soma dos arquivos de um envio (padrão 50; nunca abaixo do teto por
+//   arquivo, senão um arquivo no limite não caberia);
+// - discoLivreMinimoMb: abaixo disso de espaço livre o envio do aluno é recusado (507) e a
+//   fila do Dashboard avisa (padrão 2048).
+// Banco de antes desta versão (sem o bloco) ou valor estranho: os padrões.
+const ENTREGAS_LIMITS = Object.freeze({
+    maxMbPorArquivo: { min: 1, max: 1024 },
+    maxMbPorEnvio: { min: 1, max: 4096 },
+    discoLivreMinimoMb: { min: 0, max: 1024 * 1024 },
+});
+
+// Nome de cada limite nas mensagens de erro do POST /api/admin/settings.
+const ENTREGAS_LABELS = Object.freeze({
+    maxMbPorArquivo: 'Tamanho máximo por arquivo das entregas (MB)',
+    maxMbPorEnvio: 'Tamanho máximo por envio das entregas (MB)',
+    discoLivreMinimoMb: 'Espaço livre mínimo para receber entregas (MB)',
+});
+
+// Confere a combinação dos limites das entregas que o POST /api/admin/settings vai gravar,
+// depois do schema (tipo e faixa de cada campo, na rota). { error, field } ou null.
+// - patchEntregas: o bloco 'entregas' do pedido (já validado);
+// - before: os limites que valem agora (getSettings().entregas, o que a tela mostrou);
+// - next: o resultado de mergeSettings(pedido) (upload.maxSizeMb e entregas como ficam).
+// Só o campo que o pedido MUDA é conferido: a tela devolve o bloco inteiro que leu, e um
+// valor que só ficou acima do teto porque o upload.maxSizeMb baixou no mesmo pedido continua
+// valendo com o teto na leitura (não trava o salvar das outras configurações).
+function entregasPatchError(patchEntregas, { before, next } = {}) {
+    if (!patchEntregas || typeof patchEntregas !== 'object' || Array.isArray(patchEntregas)) return null;
+    const current = before || entregasSettings();
+    const changed = key => patchEntregas[key] !== undefined && Number(patchEntregas[key]) !== current[key];
+    const nextUpload = Math.floor(Number(next && next.upload && next.upload.maxSizeMb));
+    const ceiling = Number.isFinite(nextUpload) && nextUpload >= 1 ? nextUpload : Infinity;
+    const stored = (next && next.entregas) || entregasSettings(storedSettings(), Infinity, { forStorage: true });
+    if (changed('maxMbPorArquivo') && stored.maxMbPorArquivo > ceiling) {
+        return {
+            field: 'entregas.maxMbPorArquivo',
+            error: `O tamanho máximo por arquivo das entregas não pode passar do limite de upload do servidor (${ceiling} MB).`,
+        };
+    }
+    const perFile = Math.min(stored.maxMbPorArquivo, ceiling);
+    if ((changed('maxMbPorArquivo') || changed('maxMbPorEnvio')) && stored.maxMbPorEnvio < perFile) {
+        return {
+            field: changed('maxMbPorEnvio') ? 'entregas.maxMbPorEnvio' : 'entregas.maxMbPorArquivo',
+            error: `O tamanho máximo por envio (${stored.maxMbPorEnvio} MB) não pode ser menor que o tamanho máximo por arquivo (${perFile} MB).`,
+        };
+    }
+    return null;
+}
+
+// forStorage: os valores como ficam gravados (só os limites de cada campo); sem ele, os que
+// valem agora (teto do upload e envio nunca menor que um arquivo).
+function entregasSettings(stored = storedSettings(), uploadMaxMb, { forStorage = false } = {}) {
+    const entregas = stored.entregas && typeof stored.entregas === 'object' && !Array.isArray(stored.entregas) ? stored.entregas : {};
+    const uploadStored = stored.upload && typeof stored.upload === 'object' ? stored.upload : {};
+    const uploadCeiling = Math.floor(Number(uploadMaxMb !== undefined ? uploadMaxMb : (uploadStored.maxSizeMb ?? DEFAULTS.upload.maxSizeMb)));
+    const read = (key) => {
+        const limits = ENTREGAS_LIMITS[key];
+        const value = Math.floor(Number(entregas[key]));
+        if (entregas[key] === null || entregas[key] === '' || typeof entregas[key] === 'boolean' || !Number.isFinite(value)) return DEFAULTS.entregas[key];
+        return Math.min(limits.max, Math.max(limits.min, value));
+    };
+    if (forStorage) return { maxMbPorArquivo: read('maxMbPorArquivo'), maxMbPorEnvio: read('maxMbPorEnvio'), discoLivreMinimoMb: read('discoLivreMinimoMb') };
+    let maxMbPorArquivo = read('maxMbPorArquivo');
+    if (Number.isFinite(uploadCeiling) && uploadCeiling >= 1) maxMbPorArquivo = Math.min(maxMbPorArquivo, uploadCeiling);
+    const maxMbPorEnvio = Math.max(read('maxMbPorEnvio'), maxMbPorArquivo);
+    return { maxMbPorArquivo, maxMbPorEnvio, discoLivreMinimoMb: read('discoLivreMinimoMb') };
+}
+
+// Aviso ao responsável (settings.comunicacao, fase 3, P5 B19, P-C1 sem resposta do Alan):
+// linksExternos liga os botões "Abrir no WhatsApp" e "Abrir no e-mail" do aviso (o botão
+// abre o aplicativo do aparelho de quem clica; o IClass não usa a internet). Ligado por
+// padrão, inclusive no banco de antes desta versão (sem o bloco); só false desliga.
+function comunicacaoSettings(stored = storedSettings()) {
+    const comunicacao = stored.comunicacao && typeof stored.comunicacao === 'object' && !Array.isArray(stored.comunicacao) ? stored.comunicacao : {};
+    return { linksExternos: comunicacao.linksExternos !== false };
+}
+
 function getSettings() {
     const s = storedSettings();
     return {
@@ -113,6 +218,8 @@ function getSettings() {
         network: networkSettings(s),
         backup: backupSettings(s),
         retention: (({ trashDays, ...rest }) => rest)(retentionSettings(s)),
+        entregas: entregasSettings(s, { ...DEFAULTS.upload, ...(s.upload || {}) }.maxSizeMb),
+        comunicacao: comunicacaoSettings(s),
     };
 }
 
@@ -143,6 +250,23 @@ function mergeSettings(patch) {
             enabled: p.maintenance ? !!p.maintenance.enabled : cur.maintenance.enabled,
             message: typeof (p.maintenance && p.maintenance.message) === 'string' ? String(p.maintenance.message).slice(0, 300) : cur.maintenance.message,
         },
+    };
+    // Entregas de tarefa: cada campo do pedido que é número vale (dentro dos limites); o
+    // resto fica como está gravado. Grava o valor escolhido sem o teto do upload.maxSizeMb,
+    // que só se aplica na leitura (getSettings): baixar e depois subir o teto do servidor
+    // não perde a escolha.
+    const entregasPatch = p.entregas && typeof p.entregas === 'object' && !Array.isArray(p.entregas) ? p.entregas : {};
+    const entregasNext = { ...entregasSettings(storedSettings(), Infinity, { forStorage: true }) };
+    Object.keys(ENTREGAS_LIMITS).forEach(key => {
+        const value = entregasPatch[key];
+        if (value === undefined || value === null || value === '' || typeof value === 'boolean') return;
+        if (Number.isFinite(Number(value))) entregasNext[key] = Number(value);
+    });
+    next.entregas = entregasSettings({ entregas: entregasNext }, Infinity, { forStorage: true });
+    // Comunicação com o responsável: só um booleano no pedido troca; o resto fica.
+    const comunicacaoPatch = p.comunicacao && typeof p.comunicacao === 'object' && !Array.isArray(p.comunicacao) ? p.comunicacao : {};
+    next.comunicacao = {
+        linksExternos: typeof comunicacaoPatch.linksExternos === 'boolean' ? comunicacaoPatch.linksExternos : cur.comunicacao.linksExternos,
     };
     // Blocos protegidos: o que está gravado continua, e o que veio no pedido é ignorado.
     const stored = storedSettings();
@@ -192,6 +316,21 @@ function isValidTimeZone(value) {
     return timeZoneChecks.get(value);
 }
 
+// Identidade da instalação (settings.install, fase 3, A1 / P6-S2): { id, criadaEm,
+// licenciadoPara, licencaAceita }. Leitura tolerante: banco de antes da migração (sem a
+// seção) ou valor estranho dá null nos campos. licenciadoPara e a licença
+// ({ versao, aceitaEm, aceitaPor }) são gravados pelo A21b; aqui só são lidos.
+function installSettings(stored = storedSettings()) {
+    const install = stored.install && typeof stored.install === 'object' && !Array.isArray(stored.install) ? stored.install : {};
+    const licenca = install.licenca && typeof install.licenca === 'object' && !Array.isArray(install.licenca) ? install.licenca : null;
+    return {
+        id: typeof install.id === 'string' && install.id.trim() ? install.id.trim() : null,
+        criadaEm: Number.isFinite(install.criadaEm) && install.criadaEm > 0 ? install.criadaEm : null,
+        licenciadoPara: typeof install.licenciadoPara === 'string' && install.licenciadoPara.trim() ? install.licenciadoPara.trim() : null,
+        licencaAceita: !!(licenca && licenca.aceitaEm),
+    };
+}
+
 // Extensão -> categoria (para regra de tipos de upload permitidos).
 function extCategory(ext) {
     ext = String(ext || '').toLowerCase();
@@ -212,10 +351,15 @@ module.exports = {
     mergeSettings,
     networkSettings,
     backupSettings,
+    installSettings,
     BACKUP_KEEP_EXTERNAL_MIN,
     BACKUP_KEEP_EXTERNAL_MAX,
     retentionSettings,
     RETENTION_MAX_DAYS,
+    entregasSettings,
+    entregasPatchError,
+    ENTREGAS_LIMITS,
+    ENTREGAS_LABELS,
     normalizeAdminAccess,
     isValidTimeZone,
     todayInTz,

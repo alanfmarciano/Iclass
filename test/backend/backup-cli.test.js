@@ -113,7 +113,8 @@ test('[UC-BACKUP-002] restaurar --ultimo com o servidor parado: banco e content 
     assert.equal(restored.code, 0, restored.output);
     assert.equal(fs.existsSync(path.join(dataDir, '.restauracao', 'desfazer')), false);
     assert.match(restored.stdout, /Backup restaurado/);
-    assert.match(restored.stdout, /opção \[S\] do launcher/);
+    // A opção de redefinir a senha no menu novo ([7]) e no ligarIclassV3.bat ([S]).
+    assert.match(restored.stdout, /menu do IClass \(opção \[7\]; no ligarIclassV3\.bat, opção \[S\]\)/);
 
     const after = withDatabase(dataDir, `return { emails: db.memory.students.map(s => s.email), network: db.memory.config.settings.network, sessions: db.memory.authSessions ? Object.keys(db.memory.authSessions).length : 0 };`);
     assert.ok(after.emails.includes('ana@cli.local'));
@@ -325,4 +326,22 @@ test('[UC-BACKUP-002] criar não carrega o database.js (não abre o banco parado
     const AdmZip = require('adm-zip');
     const manifest = JSON.parse(new AdmZip(path.join(dataDir, 'backups', zip)).readAsText('iclass-backup.json'));
     assert.equal(manifest.banco.tabelas.auth_sessions, 0);
+});
+
+// C11, ajuste 2: quem restaura pelo launcher via só a linha fixa sobre data/entregas; o
+// resumo da backup-cli agora traz o mesmo aviso da prévia da tela Sistema, com as tarefas
+// e entregas de hoje que saem com a restauração.
+test('[UC-ARMAZENAMENTO-002] o resumo da backup-cli (o mesmo do verificar e do restaurar) avisa das tarefas e entregas de hoje que o backup não tem', async () => {
+    const dataDir = makeDataDir('entregas-de-hoje');
+    const port = await proc.freePort();
+    assert.equal(runCli(dataDir, port, ['criar', '--dados']).code, 0);
+    const [zip] = zipsIn(dataDir);
+    withDatabase(dataDir, `
+        const now = Date.now();
+        db.memory.assignments.push({ id: 'asg_1_cliaaa', schemaVersion: 1, courseId: 'c', studentClass: 'T', title: 'Relatório', status: 'publicada', dueAt: now + 86400000 });
+        db.memory.assignmentSubmissions.push({ id: 'asub_1_cliaaa', schemaVersion: 1, assignmentId: 'asg_1_cliaaa', courseId: 'c', studentClass: 'T', studentEmail: 'ana@cli.local', status: 'enviada', versions: [{ n: 1, requestAt: now, receivedAt: now, late: false, lateMs: 0, text: 'oi', link: '', files: [] }], createdAt: now, updatedAt: now });
+    `);
+    const verified = runCli(dataDir, port, ['verificar', path.join(dataDir, 'backups', zip)]);
+    assert.equal(verified.code, 0, verified.output);
+    assert.match(verified.stdout, /Aviso: Hoje há 1 tarefa e 1 entrega de aluno que não estão neste backup: esses registros saem com a restauração\./);
 });

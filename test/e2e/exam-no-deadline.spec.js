@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { contarRespostas } = require('./support/esperas.js');
 
 // Prova com "Cronômetro ativo" desligado: o servidor manda o tempo restante sem valor e a
 // tela lia isso como zero. A prova era enviada sozinha ("Tempo esgotado") assim que o
@@ -91,11 +92,14 @@ test('[UC-TENTATIVA-002] prova com "Cronômetro ativo" desligado fica aberta, se
         await expect(page.getByText('Sem tempo limite', { exact: true })).toBeVisible();
         await expect(page.getByText('Desligado', { exact: true })).toBeVisible();
         await page.getByLabel('Li as instruções e estou pronto para iniciar esta tentativa.').check();
+        const syncs = contarRespostas(page, '/api/student/sync');
         await page.getByRole('button', { name: 'Iniciar prova' }).click();
         await expect(page.getByRole('button', { name: 'Enviar', exact: true })).toBeVisible();
 
-        // Pelo menos 10 s aberta (mais de duas sincronizações), sem cronômetro e sem envio.
-        await page.waitForTimeout(10500);
+        // Aberta por mais de duas sincronizações com o servidor (cada uma trazia o tempo
+        // restante sem valor, que a tela lia como zero), sem cronômetro e sem envio. Espera
+        // as sincronizações em si, no lugar da pausa fixa de 10,5 s.
+        await syncs.esperar(syncs.total() + 3, { timeout: 30000 });
         expect(submits, 'nada foi enviado sozinho depois de Iniciar').toEqual([]);
         await expect(page.getByRole('button', { name: 'Enviar', exact: true })).toBeVisible();
         await expect(page.locator('[title="Tempo restante"]')).toHaveCount(0);
@@ -107,7 +111,8 @@ test('[UC-TENTATIVA-002] prova com "Cronômetro ativo" desligado fica aberta, se
         const resume = page.getByRole('button', { name: 'Voltar à tela cheia', exact: true });
         if (await resume.isVisible().catch(() => false)) await resume.click();
         await expect(page.getByRole('button', { name: 'Enviar', exact: true })).toBeVisible({ timeout: 15000 });
-        await page.waitForTimeout(5000);
+        await syncs.esperar(syncs.total() + 2, { timeout: 30000 });
+        syncs.parar();
         expect(submits, 'nada foi enviado sozinho depois de reabrir a tela').toEqual([]);
         await expect(page.locator('[title="Tempo restante"]')).toHaveCount(0);
 

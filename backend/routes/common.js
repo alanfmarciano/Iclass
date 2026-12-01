@@ -12,6 +12,7 @@ const { effectiveStructure } = require('../utils/classContent.js');
 const {
     SAFE_CONTENT_KEY,
     classStructure,
+    coursePrintAllowed,
     findContentFile,
     isRestrictedContentKey,
     readApostila,
@@ -26,12 +27,25 @@ const {
     studentBelongsToClass,
     findClassByNameAndCourse,
     getReleasedItemsForClass,
-    isProfessorAccount,
     adminAllowedCourseIds
 } = require('../middlewares.js');
+const { accountScopeKind } = require('../utils/adminRoles.js');
+const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
+
+// Conteúdo pelo painel (/data.js e /:key.md): só quem mexe em conteúdo (editor, materiais
+// ou provas). Professor auxiliar, secretaria e coordenação não leem apostila nem
+// avaliação por aqui (D15 do P4); antes toda sessão de painel lia o conteúdo inteiro.
+const PANEL_CONTENT_PERMISSIONS = Object.freeze(['page.editor', 'page.materials', 'page.exams']);
+
+function panelCanReadContent(requester) {
+    const email = String((requester && requester.email) || '').trim().toLowerCase();
+    const account = (db.memory.admins || []).find(item => String(item.email || '').trim().toLowerCase() === email);
+    return !!account && canAccessAdminPermission(account, PANEL_CONTENT_PERMISSIONS);
+}
 const { logError, oneLine } = require('../utils/errorLog.js');
 const { rateLimit } = require('../utils/rateLimit.js');
 const { body, oneOf, str } = require('../utils/inputSchema.js');
+const { isClassClosed } = require('../utils/academicCalendar.js');
 
 // Status leve do servidor (SEM auth): identidade da instancia + relogio.
 // O cliente compara o instanceId; se mudou (servidor reiniciado), forca novo login.
@@ -140,6 +154,9 @@ router.post('/api/client-error', validateAnySession, CLIENT_ERROR_SCHEMA, (req, 
 router.get(['/data.js', '/api/data.js'], validateAnySession, async (req, res) => {
     res.set('Content-Type', 'application/javascript');
     if (req.requester.role === 'student') return sendStudentCourseData(req, res);
+    if (!panelCanReadContent(req.requester)) {
+        return res.status(403).type('application/json').json({ error: 'Sua conta não possui permissão para esta operação.' });
+    }
     const courseId = String(req.query.courseId || '').trim();
     const studentClass = String(req.query.studentClass || '').trim();
     const dataObj = {};
@@ -253,6 +270,8 @@ async function sendStudentCourseData(req, res) {
         name: course.name || '',
         description: course.description || '',
         structure: classStructure(cls),
+        // O leitor mostra "Imprimir ou salvar em PDF" só com true (C17 / P5-S3, D25 do P5).
+        permitirImpressao: coursePrintAllowed(course),
     }];
     dataObj.branding = db.memory.branding || {};
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -288,6 +307,9 @@ router.get('/:key.md', async (req, res, next) => {
             if (content === null) return res.status(404).type('text/plain').send('');
             return res.type('text/markdown').send(content);
         }
+        if (!panelCanReadContent(req.requester)) {
+            return res.status(403).type('text/plain').send('Sua conta não possui permissão para esta operação.');
+        }
 
         const filePath = await findContentFile(key);
         if (!filePath || isRestrictedContentKey(path.basename(filePath, '.md'))) {
@@ -304,7 +326,25 @@ router.get('/:key.md', async (req, res, next) => {
     });
 });
 
-const { extractBranding, resolveEffectiveBranding, validateBrandingPatch } = require('../utils/branding.js');
+const { extractBranding, effectiveBrandingFor, validateBrandingPatch } = require('../utils/branding.js');
+const setupChecklist = require('../utils/setupChecklist.js');
+const { recordAudit } = require('../utils/audit.js');
+
+// O nome da instituição salvo agora vira o "Licenciado para" da instalação nova quando
+// ainda não há (utils/setupChecklist.js fillLicensedToFromInstitution), com a auditoria
+// license_holder_set. Quem chama grava depois (a gravação completa).
+function recordLicensedToFill(req, matchedAdmin, origem) {
+    const licenciadoPara = setupChecklist.fillLicensedToFromInstitution(db.memory);
+    if (!licenciadoPara) return null;
+    recordAudit(db.memory, {
+        req,
+        actor: matchedAdmin,
+        action: 'license_holder_set',
+        category: 'system',
+        details: { licenciadoPara, origem },
+    });
+    return licenciadoPara;
+}
 
 function rejectInvalidBranding(res, body) {
     const validationError = validateBrandingPatch(body);
@@ -323,16 +363,10 @@ router.get('/api/branding', (req, res) => {
     if (req.query.raw === '1') {
         return res.json({ ...g, displayName: g.displayName || g.name || g.institutionName || '', primaryColor: g.primaryColor || g.color || '' });
     }
-    const global = { ...g, displayName: g.displayName || g.name || g.institutionName, primaryColor: g.primaryColor || g.color, logoLightUrl: g.logoLightUrl || g.logoUrl };
-    const course = courseId ? (db.memory.courses || []).find(c => c.id === courseId) : null;
-    const schoolId = (course && course.schoolId) || requestedSchoolId || null;
-    const school = schoolId
-        ? (db.memory.schools || []).find(s => s.id === schoolId)
-        : null;
+    const { effective, school } = effectiveBrandingFor(db.memory, { courseId, schoolId: requestedSchoolId });
     if (requestedSchoolId && !school) {
         return res.status(404).json({ error: 'Escola não encontrada.' });
     }
-    const effective = resolveEffectiveBranding({ global, school, course });
     // Aliases de compatibilidade com a tela de Identidade atual.
     effective.name = effective.displayName;
     effective.color = effective.primaryColor;
@@ -340,9 +374,13 @@ router.get('/api/branding', (req, res) => {
 });
 
 router.post('/api/branding', (req, res) => {
-    validateAdminPermission(req, res, 'branding.manage', () => {
+    validateAdminPermission(req, res, 'branding.manage', (config, matchedAdmin) => {
         if (rejectInvalidBranding(res, req.body)) return;
         db.memory.branding = { ...db.memory.branding, ...extractBranding(req.body) };
+        // A21b ajuste 2 (CRIT-12): na instalação nova com a licença aceita e o assistente
+        // concluído ou pulado sem nome, o nome dado agora vira o "Licenciado para" (só
+        // quando ainda não há; a gravação completa leva 'config' e 'schemaMeta').
+        recordLicensedToFill(req, matchedAdmin, 'identidade');
         db.save();
         res.json({ success: true, branding: db.memory.branding });
     });
@@ -360,14 +398,14 @@ function isCourseDeleted(course) {
 router.get('/api/courses', (req, res) => {
     const hasAdminCredentials = !!req.get('x-admin-session');
     if (!hasAdminCredentials) {
-        const openCourseIds = new Set((db.memory.classes || []).filter(cls => cls.registrationEnabled).map(cls => cls.courseId));
+        const openCourseIds = new Set((db.memory.classes || []).filter(cls => cls.registrationEnabled && !isClassClosed(cls)).map(cls => cls.courseId));
         return res.json((db.memory.courses || [])
             .filter(course => !isCourseDeleted(course) && openCourseIds.has(course.id))
             .map(course => ({ id: course.id, name: course.name || '' })));
     }
     validateAdmin(req, res, (config, matchedAdmin) => {
         const includeDeleted = req.query.includeDeleted === '1' || req.query.includeDeleted === 'true';
-        const allowed = isProfessorAccount(matchedAdmin) ? adminAllowedCourseIds(matchedAdmin) : null;
+        const allowed = accountScopeKind(matchedAdmin) !== 'tudo' ? adminAllowedCourseIds(matchedAdmin) : null;
         const courses = (db.memory.courses || []).filter(course => course && (!allowed || allowed.has(String(course.id))));
         res.json(includeDeleted ? courses : courses.filter(c => !isCourseDeleted(c)));
     });

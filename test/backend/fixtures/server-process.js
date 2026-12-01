@@ -90,6 +90,10 @@ function processEnv(dataDir, port, extra = {}) {
         ICLASS_ARCHIVE_DIR: path.join(dataDir, 'archives'),
         TEST_MODE: '1',
         PORT: String(port),
+        // Sem o nome na rede (mDNS, A21c): o servidor de teste com TEST_MODE=0 não abre a UDP
+        // 5353 de verdade nem anuncia iclass.local na rede de quem roda os testes. O teste do
+        // mDNS liga com ICLASS_MDNS=1 numa porta só dele (extra).
+        ICLASS_MDNS: '0',
     };
     ['NODE_TEST_CONTEXT', 'ICLASS_ADMIN_SETUP_MODE', 'ICLASS_ADMIN_SETUP_TOKEN', 'ICLASS_SUPERVISED', 'ICLASS_SUPERVISOR_RESTARTS',
         'ICLASS_SUPERVISOR_LAST_EXIT', 'ICLASS_SUPERVISOR_RECENT_FATALS', 'ICLASS_RESTARTED', 'ICLASS_TEST_BOOT_DELAY_MS', 'ICLASS_TEST_BUILD', 'ICLASS_TEST_ALLOW_CRASH']
@@ -178,6 +182,7 @@ module.exports = {
     killAll,
     launch,
     processAlive,
+    processEnv,
     readJson,
     running,
     sleep,

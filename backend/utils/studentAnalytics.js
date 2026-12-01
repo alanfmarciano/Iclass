@@ -2,11 +2,17 @@
 // Frequência: por aula, geral e por disciplina (ver backend/utils/attendance.js).
 
 const attendanceUtil = require('./attendance.js');
-const { normalizeScore } = require('./submissionAttempts.js');
+const { effectiveScore } = require('./submissionAttempts.js');
 const {
     buildStudentReportModules,
+    classGradingContext,
     consolidatedStudentAverage,
     createSubmissionContextResolver,
+    formatGradeBR,
+    formatMinimumGrade,
+    gradeCriterionFor,
+    isPassingGrade,
+    studentAverageFor,
     studentMemberships,
     submissionMatchesContext,
     withResolvedContext,
@@ -41,9 +47,35 @@ function courseUnitStats(memory, courseId) {
 // escolhida), e nota inválida de registro antigo fica fora. Antes era a média simples
 // de todas as tentativas, e a ficha, Alunos e o boletim mostravam médias diferentes.
 // As entregas chegam já recortadas e com curso/turma completados (scopeSubmissions).
-function mediaOf(subs) {
-    const { average } = consolidatedStudentAverage(subs);
-    return average === null ? null : average / 10;
+// grading (classGradingContext da turma, B6 / P2-S3): a média final da conta única do
+// boletim e do quadro (com os critérios do curso ligados, a ponderada por etapa; sem eles,
+// a mesma média simples, sem a nota de avaliação manual arquivada e com os itens dos
+// provedores). Sem turma conhecida, a consolidação de sempre.
+function mediaOf(subs, grading = null, email = '') {
+    const average = grading ? studentAverageFor(subs, grading, { email }) : consolidatedStudentAverage(subs).average;
+    return average === null || average === undefined ? null : average / 10;
+}
+
+// Contexto de notas da turma do recorte (B6), um por turma e pedido (options.index guarda
+// os já montados). null sem turma no recorte (a média continua a de sempre).
+function gradingContextFor(memory, { courseId = '', studentClass = '' } = {}, options = {}) {
+    const className = String(studentClass || '').trim();
+    if (!className) return null;
+    const wantedCourse = String(courseId || '').trim();
+    const classes = memory.classes || [];
+    const cls = classes.find(c => c && c.name === className && (!wantedCourse || String(c.courseId || '') === wantedCourse))
+        || (wantedCourse ? null : classes.find(c => c && c.name === className));
+    if (!cls) return null;
+    const resolvedCourse = String(cls.courseId || wantedCourse || '');
+    const cache = options.index ? (options.index.grading || (options.index.grading = new Map())) : null;
+    const key = `${resolvedCourse}\u0000${className}`;
+    if (cache && cache.has(key)) return cache.get(key);
+    const course = (memory.courses || []).find(c => c && String(c.id) === resolvedCourse) || null;
+    const structure = (typeof options.structureFor === 'function' && options.structureFor(resolvedCourse, className))
+        || (course && course.structure) || [];
+    const grading = classGradingContext(memory, { course, cls, structure, hoje: options.hoje || null });
+    if (cache) cache.set(key, grading);
+    return grading;
 }
 
 // Entregas do aluno no curso/turma pedidos, com curso e turma de registros antigos
@@ -71,11 +103,15 @@ function studentScope(memory, student, { courseId = '', studentClass = '' } = {}
     return { courseId: String((cls && cls.courseId) || membership.courseId || ''), studentClass: membership.name };
 }
 // Arredonda para 1 casa preservando null (sem dado continua sem dado).
-const round1 = (v) => v == null ? null : Math.round(v * 10) / 10;
+// Uma casa, metade para cima, sem ruído de ponto flutuante: o mesmo arredondamento de
+// roundGrade (boletim, quadro e portal). Math.round(5.95 * 10) dava 5,9 aqui e 6,0 lá.
+const round1 = (v) => v == null ? null : Math.round(Number((v * 10).toFixed(6))) / 10;
 
-// Um dia conta como presença (streak/dias ativos) se tiver ao menos 1 aula presente.
+// Um dia conta como presença (streak/dias ativos) se tiver ao menos 1 aula presente. A
+// presença automática do login em dia não letivo e o registro arquivado na mesclagem de
+// cadastros não contam (a mesma regra da frequência: attendanceUtil.countsInAttendance).
 function isPresentAtt(a) {
-    if (!a) return false;
+    if (!attendanceUtil.countsInAttendance(a)) return false;
     return attendanceUtil.recordHasPresence(a);
 }
 
@@ -134,7 +170,12 @@ function absenceCount(memory, email, courseId = '') {
 
 // options: { courseId, studentClass } do curso/turma ativos (a ficha do aluno manda os
 // da área de trabalho do professor). As notas são as dessa matrícula.
+// options.withGrades === false (conta que não lê nota, como o Professor auxiliar;
+// canReadStudentGrades em adminPermissions.js): a ficha vem sem média, notas, desempenho
+// por módulo e comparativo de notas, e o risco não usa a média (gradesHidden: true). O
+// resto (frequência, faltas, engajamento, progresso) fica igual.
 function computeStudentDashboard(memory, email, options = {}) {
+    const withGrades = options.withGrades !== false;
     email = String(email || '').trim().toLowerCase();
     const student = (memory.students || []).find(s => s.email && s.email.toLowerCase() === email) || null;
     const resolve = createSubmissionContextResolver({ students: memory.students || [], classes: memory.classes || [] });
@@ -149,7 +190,8 @@ function computeStudentDashboard(memory, email, options = {}) {
     // Uma unidade só conta como concluída se tiver progresso real: array vazio não é "feito".
     const isDone = (v) => Array.isArray(v) ? v.length > 0 : !!v;
     const completed = Object.keys(progressMap).filter(k => isDone(progressMap[k])).length;
-    const media = mediaOf(subs);
+    const grading = withGrades ? gradingContextFor(memory, scope, options) : null;
+    const media = withGrades ? mediaOf(subs, grading, email) : null;
     const stats = attendanceUtil.computeAttendanceStats(attendanceRecordsFor(memory, email, courseId));
     const limiar = riskThreshold(memory, student, courseId);
     // null = sem chamada lançada (desconhecido), distinto de 0% de presença.
@@ -170,11 +212,13 @@ function computeStudentDashboard(memory, email, options = {}) {
     const structure = (typeof options.structureFor === 'function' && options.structureFor(courseId, scope.studentClass))
         || ((memory.courses || []).find(c => String(c.id) === String(courseId))?.structure)
         || [];
-    const modulos = buildStudentReportModules({
+    const modulos = !withGrades ? [] : buildStudentReportModules({
         submissions: subs,
         structure,
         evaluations: memory.evaluations || {},
         applications: memory.examApplications || [],
+        // Avaliações manuais e itens dos provedores no módulo deles (B6).
+        ...(grading ? { grading, extraGroups: grading.providerGroups({ emails: [email] }) } : {}),
     }).modules
         .filter(module => module.average !== null)
         .map(module => ({ id: module.id, modulo: module.name, media: module.average }));
@@ -192,17 +236,19 @@ function computeStudentDashboard(memory, email, options = {}) {
     const turmaMedias = [], turmaFreqs = [];
     turma.forEach(s => {
         const e = s.email.toLowerCase();
-        const ss = scopeSubmissions((memory.submissions || []).filter(x => x.student && x.student.email && x.student.email.toLowerCase() === e), scope, resolve);
-        // Colega só com notas inválidas (registro antigo) não tem média: não entra como 0.
-        const media = ss.length ? mediaOf(ss) : null;
-        if (media !== null) turmaMedias.push(media);
+        if (withGrades) {
+            const ss = scopeSubmissions((memory.submissions || []).filter(x => x.student && x.student.email && x.student.email.toLowerCase() === e), scope, resolve);
+            // Colega só com notas inválidas (registro antigo) não tem média: não entra como 0.
+            const media = ss.length ? mediaOf(ss, grading, e) : null;
+            if (media !== null) turmaMedias.push(media);
+        }
         const f = freqPct(memory, e, courseId);
         if (f != null) turmaFreqs.push(f);
     });
     const avg = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
     const comparativo = {
         studentMedia: kpis.media,
-        turmaMedia: Math.round(avg(turmaMedias) * 10) / 10,
+        turmaMedia: withGrades ? Math.round(avg(turmaMedias) * 10) / 10 : null,
         studentFreq: frequencia,
         turmaFreq: Math.round(avg(turmaFreqs)),
         turmaSize: turma.length,
@@ -213,7 +259,9 @@ function computeStudentDashboard(memory, email, options = {}) {
     const disciplinasEmRisco = frequenciaDisciplinas.filter(d => d.emRisco);
     if (stats.totalAulas > 0 && stats.frequenciaGeral != null && stats.frequenciaGeral < limiar) reasons.push(`Frequência baixa (${frequencia}%)`);
     if (disciplinasEmRisco.length) reasons.push(`Baixa frequência em ${disciplinasEmRisco.map(d => d.nome).join(', ')}`);
-    if (media != null && media < 6) reasons.push(`Média abaixo de 6 (${kpis.media})`);
+    // Média abaixo da mínima do critério (padrão 6,0), comparada como aparece na tela.
+    const criterio = gradeCriterionFor(memory, scope);
+    if (isPassingGrade(media, criterio) === false) reasons.push(`Média abaixo de ${formatMinimumGrade(criterio)} (${formatGradeBR(kpis.media * 10)})`);
     const lastAccess = student && (student.lastLoginAt || student.lastSeenAt);
     const daysSince = lastAccess ? Math.floor((Date.now() - lastAccess) / 86400000) : null;
     if (daysSince !== null && daysSince > 14) reasons.push(`Sem acesso há ${daysSince} dias`);
@@ -263,18 +311,23 @@ function computeStudentDashboard(memory, email, options = {}) {
             .filter(a => a.studentEmail === email && isPresentAtt(a) && inWindow(new Date(a.date || 0).getTime(), startDaysAgo, endDaysAgo))
             .map(a => a.date)).size;
     const temporal = {
-        mediaAtual: round1(mediaOf(subsWindow(30, 0))),
-        mediaAnterior: round1(mediaOf(subsWindow(60, 30))),
+        mediaAtual: withGrades ? round1(mediaOf(subsWindow(30, 0))) : null,
+        mediaAnterior: withGrades ? round1(mediaOf(subsWindow(60, 30))) : null,
         presencaAtual: attWindow(30, 0),
         presencaAnterior: attWindow(60, 30),
     };
 
     // Notas (cada tentativa, para o gráfico de evolução). A média por módulo está acima.
-    const validSubs = subs.filter(s => normalizeScore(s.score) !== null);
+    // A nota de cada tentativa é a que ela leva para a conta (effectiveScore, P3-S4a): a
+    // anulada com 'zero' entra com 0; a anulada com 'desconsiderar' e a que aguarda a
+    // correção do professor (a gravada é só a parcial das objetivas) ficam fora.
+    const validSubs = withGrades ? subs.filter(s => effectiveScore(s) !== null) : [];
     const notas = [...validSubs].sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0))
-        .map(s => ({ label: (s.examKey || '').split('_').slice(1).join(' '), value: normalizeScore(s.score) / 10 }));
+        .map(s => ({ label: (s.examKey || '').split('_').slice(1).join(' '), value: effectiveScore(s) / 10 }));
 
-    return { kpis, comparativo, risco, engajamento, streak, temporal, notas, modulos, frequenciaDisciplinas, faltas: stats.faltasContam, limiarRisco: limiar };
+    // criterio (C1 do P2): a média mínima com que a ficha compara a média do aluno.
+    const result = { kpis, comparativo, risco, engajamento, streak, temporal, notas, modulos, frequenciaDisciplinas, faltas: stats.faltasContam, limiarRisco: limiar, criterio };
+    return withGrades ? result : { ...result, gradesHidden: true };
 }
 
 // Resumo leve por aluno (para o Dashboard): frequência, faltas, média, nível de risco.
@@ -290,7 +343,13 @@ function studentOverview(memory, student, options = {}) {
     // consolidação de Resultados: registro antigo sem curso fica no curso da matrícula.
     const resolve = (index && index.resolve) || createSubmissionContextResolver({ students: memory.students || [], classes: memory.classes || [] });
     const subs = scopeSubmissions(todasSubs, { courseId, studentClass: options.studentClass || '' }, resolve);
-    const media = round1(mediaOf(subs));
+    // options.withGrades === false: sem média (e o risco sem o motivo 'media'), para quem
+    // não lê nota (canReadStudentGrades).
+    // Com o curso ou a turma no recorte, a média final da turma do aluno (B6).
+    const grading = options.withGrades === false || (!courseId && !options.studentClass)
+        ? null
+        : gradingContextFor(memory, studentScope(memory, student, { courseId, studentClass: options.studentClass || '' }), options);
+    const media = options.withGrades === false ? null : round1(mediaOf(subs, grading, email));
     const stats = attendanceUtil.computeAttendanceStats(attendanceRecordsFor(memory, email, courseId, index));
     const limiar = riskThreshold(memory, student, courseId);
     // null = "sem aula lançada". Nunca 0: isso acusaria o aluno de faltar a tudo.
@@ -301,7 +360,8 @@ function studentOverview(memory, student, options = {}) {
     const reasons = [];
     if (frequencia != null && frequencia < limiar) reasons.push('freq');
     if (disciplinasEmRisco) reasons.push('disciplina');
-    if (media != null && media < 6) reasons.push('media');
+    const criterio = gradeCriterionFor(memory, { courseId, studentClass: options.studentClass || '' });
+    if (isPassingGrade(media, criterio) === false) reasons.push('media');
     const lastAccess = student.lastLoginAt || student.lastSeenAt;
     const daysSince = lastAccess ? Math.floor((Date.now() - lastAccess) / 86400000) : null;
     if (daysSince !== null && daysSince > 14) reasons.push('acesso');
@@ -309,7 +369,8 @@ function studentOverview(memory, student, options = {}) {
     if ((frequencia != null && frequencia < Math.max(0, limiar - 25)) || reasons.length >= 2) riscoLevel = 'alto';
     else if (reasons.length === 1) riscoLevel = 'medio';
     // presentes/totalAulas expõem o denominador: 90% de 10 aulas não é 90% de 100.
-    return { frequencia, presentes: stats.presentes, totalAulas: stats.totalAulas, faltas, media, riscoLevel, disciplinasEmRisco };
+    // criterio (C1 do P2): o motivo "média abaixo de X" da tela usa a mesma mínima.
+    return { frequencia, presentes: stats.presentes, totalAulas: stats.totalAulas, faltas, media, riscoLevel, disciplinasEmRisco, criterio };
 }
 
 module.exports = { computeStudentDashboard, studentOverview, absenceCount, buildOverviewIndex };

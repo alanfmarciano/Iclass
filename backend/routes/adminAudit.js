@@ -22,7 +22,9 @@ const {
     recordAudit,
 } = require('../utils/audit.js');
 const { buildCsv, examTitle } = require('../utils/gradebook.js');
+const { findStudentById, isPlaceholderEmail, isStudentId, maskPlaceholderEmails, maskPlaceholderEmailsDeep } = require('../utils/studentIdentity.js');
 const settingsUtil = require('../utils/settings.js');
+const { normalizeSearch, matchesSearch } = require('../utils/textSearch.js');
 
 const AUDIT_PAGE_DEFAULT = 100;
 const AUDIT_PAGE_MAX = 500;
@@ -36,10 +38,9 @@ const CSV_VALUE_MAX = 2000;
 // Filtros de texto aceitos na query (todos opcionais).
 const TEXT_FILTERS = ['actor', 'student', 'category', 'action', 'courseId', 'studentClass', 'examKey', 'applicationId', 'q'];
 
-// Texto para comparar sem diferenciar maiúscula nem acento.
-function fold(value) {
-    return String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-}
+// Texto para comparar sem diferenciar maiúscula nem acento: a normalização única da
+// busca (utils/textSearch.js, CRIT-07).
+const fold = normalizeSearch;
 
 function isPlainObject(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -162,12 +163,13 @@ function personName(names, email) {
     return key ? names.get(key) || '' : '';
 }
 
-// Filtro de pessoa: com '@' é o e-mail exato; sem, um pedaço do e-mail ou do nome.
+// Filtro de pessoa: com '@' é o e-mail exato; sem, cada palavra num pedaço do e-mail ou
+// do nome ("joao silva" acha "João da Silva").
 function matchesPerson(filter, email, name) {
     if (!filter) return true;
     const wanted = fold(filter);
     if (wanted.includes('@')) return fold(email) === wanted;
-    return fold(email).includes(wanted) || fold(name).includes(wanted);
+    return matchesSearch([email, name], wanted);
 }
 
 function valueText(value) {
@@ -190,14 +192,11 @@ function entryMatches(item, filters, names) {
     if (filters.applicationId && String(item.applicationId || '') !== filters.applicationId) return false;
     if (filters.actor && !matchesPerson(filters.actor, item.actor, personName(names, item.actor))) return false;
     if (filters.student && !matchesPerson(filters.student, item.studentEmail, personName(names, item.studentEmail))) return false;
-    if (filters.q) {
-        const wanted = fold(filters.q);
-        const haystack = [
-            item.label, item.field, valueText(item.oldValue), valueText(item.newValue), item.reason,
-            item.actor, personName(names, item.actor), item.studentEmail, personName(names, item.studentEmail), item.targetEmail,
-        ].map(fold).join('\n');
-        if (!haystack.includes(wanted)) return false;
-    }
+    // Busca livre: cada palavra em qualquer um dos campos (sem acento, matchesSearch).
+    if (filters.q && !matchesSearch([
+        item.label, item.field, valueText(item.oldValue), valueText(item.newValue), item.reason,
+        item.actor, personName(names, item.actor), item.studentEmail, personName(names, item.studentEmail), item.targetEmail,
+    ], filters.q)) return false;
     return true;
 }
 
@@ -242,7 +241,7 @@ function applicationIndex(memory) {
 // stripSecrets (auditEntryWithoutSecrets): entrada antiga, de antes do recordAudit, pode
 // ter vindo de um backup.
 function enrichItem(item, context, raw) {
-    const { names, courses, evaluations } = context;
+    const { names, courses, evaluations, classes } = context;
     const device = raw && typeof raw.device === 'string' ? raw.device : '';
     return {
         ...auditEntryWithoutSecrets(item),
@@ -252,7 +251,7 @@ function enrichItem(item, context, raw) {
         studentName: personName(names, item.studentEmail),
         targetName: personName(names, item.targetEmail),
         courseName: item.courseId ? courses.get(String(item.courseId)) || '' : '',
-        examTitle: item.examKey ? examTitle(item.examKey, { evaluations }) : '',
+        examTitle: item.examKey ? examTitle(item.examKey, { evaluations, classes }) : '',
     };
 }
 
@@ -261,6 +260,7 @@ function readContext(memory) {
         names: buildNameIndex(memory),
         courses: courseNames(memory),
         evaluations: memory.evaluations || {},
+        classes: memory.classes || [],
     };
 }
 
@@ -282,7 +282,7 @@ function auditFacets(memory, context) {
             const key = `${item.courseId || ''}::${fold(item.studentClass)}`;
             if (!classes.has(key)) classes.set(key, { courseId: item.courseId || '', name: item.studentClass });
         }
-        if (item.examKey && !exams.has(item.examKey)) exams.set(item.examKey, examTitle(item.examKey, { evaluations: context.evaluations }));
+        if (item.examKey && !exams.has(item.examKey)) exams.set(item.examKey, examTitle(item.examKey, { evaluations: context.evaluations, classes: context.classes }));
         if (item.applicationId) {
             const previous = applications.get(item.applicationId);
             if (!previous || item.timestamp > previous.lastAt) {
@@ -310,12 +310,44 @@ function auditFacets(memory, context) {
             .sort((a, b) => b.lastAt - a.lastAt)
             .slice(0, FACET_MAX)
             .map(app => {
-                const title = app.examKey ? examTitle(app.examKey, { evaluations: context.evaluations }) : '';
+                const title = app.examKey ? examTitle(app.examKey, { evaluations: context.evaluations, classes: context.classes }) : '';
                 const when = Number(app.createdAt) || Date.parse(app.createdAt || '') || app.lastAt;
                 const date = when && Number.isFinite(new Date(when).getTime()) ? dayFormatter.format(new Date(when)) : '';
                 return { value: app.id, examKey: app.examKey, label: [title || app.examKey || 'Aplicação', app.studentClass, date].filter(Boolean).join(' · ') };
             }),
     };
+}
+
+// Opções dos filtros sem o endereço interno do aluno sem e-mail (quem fez pode ser o
+// próprio aluno): o rótulo mostra 'sem e-mail' e o valor (que vai para o endereço da
+// tela) passa a ser o id do aluno; resolveStudentIdFilters o troca de volta.
+function maskFacetLabels(facets, memory) {
+    const out = {};
+    Object.entries(facets).forEach(([key, options]) => {
+        out[key] = Array.isArray(options)
+            ? options.map(option => {
+                if (!option || typeof option.label !== 'string') return option;
+                const masked = { ...option, label: maskPlaceholderEmails(option.label) };
+                if (isPlaceholderEmail(option.value)) {
+                    const owner = (memory.students || []).find(student => student && String(student.email || '').trim().toLowerCase() === String(option.value).trim().toLowerCase());
+                    masked.value = owner && isStudentId(owner.id) ? owner.id : maskPlaceholderEmails(option.value);
+                }
+                return masked;
+            })
+            : options;
+    });
+    return out;
+}
+
+// Filtro de quem fez ou de aluno pelo id do aluno (alu_...): vira o e-mail do cadastro.
+function resolveStudentIdFilters(parsed, memory) {
+    ['actor', 'student'].forEach(name => {
+        const value = parsed.filters[name];
+        if (!isStudentId(value)) return;
+        const student = findStudentById(memory, value);
+        if (student && student.email) parsed.filters[name] = String(student.email).trim().toLowerCase();
+    });
+    return parsed;
 }
 
 // ------------------------------------------------------------ datas na tela e no CSV
@@ -380,7 +412,8 @@ function auditCsv(items, { timeZone }) {
             shortText(after),
             item.reason || '',
             item.ip || '',
-        ];
+        // O endereço interno do aluno sem e-mail sai como 'sem e-mail' (C1 / P4-S3).
+        ].map(cell => maskPlaceholderEmails(cell));
     });
     return buildCsv([header, ...rows]);
 }
@@ -394,12 +427,17 @@ function createAdminAuditRouter() {
             const timeZone = auditTimeZone();
             const parsed = parseAuditQuery(req.query, { timeZone });
             if (!parsed.ok) return res.status(400).json(parsed.body);
+            resolveStudentIdFilters(parsed, db.memory);
             const context = { ...readContext(db.memory), timeZone };
             const matched = filterAuditTrail(db.memory, parsed, context.names);
+            // O endereço interno do aluno sem e-mail (aluno-<id>@sem-email.invalid) sai como
+            // 'sem e-mail' em tudo o que a tela mostra (C1 / P4-S3): aluno, conta, quem fez,
+            // antes, depois e detalhes. A tela só mostra esses campos; o filtro por aluno
+            // continua pelo nome.
             const items = matched.slice(parsed.offset, parsed.offset + parsed.limit)
-                .map(entry => enrichItem(entry.item || normalizeAuditEntry(entry.raw), context, entry.raw));
+                .map(entry => maskPlaceholderEmailsDeep(enrichItem(entry.item || normalizeAuditEntry(entry.raw), context, entry.raw)));
             const body = { success: true, items, total: matched.length, offset: parsed.offset, limit: parsed.limit };
-            if (String(req.query.facets || '') === '1') body.facets = auditFacets(db.memory, context);
+            if (String(req.query.facets || '') === '1') body.facets = maskFacetLabels(auditFacets(db.memory, context), db.memory);
             res.json(body);
         });
     });
@@ -409,6 +447,7 @@ function createAdminAuditRouter() {
             const timeZone = auditTimeZone();
             const parsed = parseAuditQuery(req.query, { timeZone });
             if (!parsed.ok) return res.status(400).json(parsed.body);
+            resolveStudentIdFilters(parsed, db.memory);
             const context = { ...readContext(db.memory), timeZone };
             const matched = filterAuditTrail(db.memory, parsed, context.names);
             if (matched.length > AUDIT_EXPORT_MAX) {

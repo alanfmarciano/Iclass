@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { esperarResposta } = require('./support/esperas.js');
 
 const STUDENT = {
     name: 'Aluno Fluxo E2E',
@@ -208,9 +209,14 @@ test('[UC-PROVA-001][UC-PROVA-002] fluxo completo de prova pela interface preser
     await openAndStartAttempt(student);
 
     const firstGroup = student.locator('div.space-y-2.pl-9').first();
+    // Espera o servidor confirmar a resposta marcada (salvamento automático) antes de sair,
+    // no lugar da pausa fixa de 900 ms.
+    const answerSaved = esperarResposta(student, '/api/student/autosave-progress', {
+        filtro: response => response.ok() && Object.keys((response.request().postDataJSON() || {}).answers || {}).length === 1,
+    });
     await firstGroup.getByRole('button').first().click();
     await expect(student.getByText(/1\/3 respondidas/)).toBeVisible();
-    await student.waitForTimeout(900);
+    await answerSaved;
     await student.getByRole('main').getByRole('button', { name: 'Sair', exact: true }).click();
     await student.getByRole('button', { name: 'Salvar e sair' }).click();
     await expect(student).toHaveURL(/\/aluno\/provas/, { timeout: 15000 });
@@ -226,6 +232,15 @@ test('[UC-PROVA-001][UC-PROVA-002] fluxo completo de prova pela interface preser
     student = await studentContext.newPage();
     await loginCreatedStudent(student);
     await student.getByText('Liberada', { exact: true }).first().click();
+    // A10 (D28): entrar de novo com a tentativa aberta conta como outro aparelho
+    // e trava a prova (política padrão 'travar'); o professor vê o selo e libera.
+    await expect(student.getByRole('heading', { name: 'Prova pausada' })).toBeVisible({ timeout: 15000 });
+    await expect(student.getByText(/Esta prova foi aberta em outro aparelho com a sua conta/)).toBeVisible();
+    await professor.bringToFront();
+    await expect(studentRow.getByText(/Entrou de outro aparelho às \d{2}:\d{2}/)).toBeVisible({ timeout: 15000 });
+    await expect(studentRow.getByRole('button', { name: 'Foco' })).toBeVisible({ timeout: 15000 });
+    await studentRow.getByRole('button', { name: 'Foco' }).click();
+    await student.bringToFront();
     // Ao retomar a tentativa a tela pode pedir tela cheia de novo; espera a prova
     // sincronizar (um dos dois botões) em vez de checar uma única vez.
     const resumeFullscreen = student.getByRole('button', { name: 'Voltar à tela cheia', exact: true });

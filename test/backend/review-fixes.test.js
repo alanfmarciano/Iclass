@@ -65,7 +65,6 @@ async function loginStudent(email) {
 test.before(async () => { await db.init(); app = createApp(); });
 test.beforeEach(() => { seed(); });
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

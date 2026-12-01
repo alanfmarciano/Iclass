@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { BookOpen, ClipboardList, FileCheck2, ChevronRight, Lock, Unlock, PackageOpen, Layers, CheckCircle2, XCircle, MonitorPlay } from 'lucide-react'
+import { BookOpen, ClipboardList, FileCheck2, ChevronRight, Lock, Unlock, PackageOpen, Layers, CheckCircle2, XCircle, MonitorPlay, CalendarClock, Users } from 'lucide-react'
 import { Switch } from '../../components/ui/Switch'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -10,6 +10,11 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { api } from '../../lib/api'
 import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
+import { useAuth } from '../../context/AuthProvider'
+import { compareOrdinal } from '../../lib/textSearch'
+import { ReleaseScheduleDialog, cancelReleaseSchedule, releaseScheduleText } from './ReleaseSchedule'
+import { PreviewButton } from './PreviewLauncher'
+import { GroupReleaseBadges, GroupReleaseDialog, setGroupRelease } from './GroupRelease'
 
 const TYPE_ICON = { 'Apostila': BookOpen, 'Prova online': ClipboardList, 'Gabarito': FileCheck2 }
 
@@ -55,7 +60,7 @@ const ACTIVE_EXAM_STATUSES = new Set(['waiting', 'running', 'paused'])
 export function examApplicationState(applications, examKey) {
   const own = (Array.isArray(applications) ? applications : [])
     .filter((application) => application && application.examKey === examKey)
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .sort((a, b) => compareOrdinal(b.createdAt, a.createdAt))
   const open = own.find((application) => OPEN_EXAM_STATUSES.has(application.status))
   if (open) return { status: open.status, applicationId: open.id }
   const finished = own.find((application) => application.status === 'finished')
@@ -109,12 +114,23 @@ export default function MateriaisPage() {
   const [structure, setStructure] = useState(null)
   const [released, setReleased] = useState({})
   const [releaseMeta, setReleaseMeta] = useState({})
+  const [releaseSchedule, setReleaseSchedule] = useState({})
+  const [scheduleItem, setScheduleItem] = useState(null)
+  // Liberação por grupo (P5-S5): { itemKey: [{ id, nome, conjunto }] } e os grupos ativos.
+  const [groupReleases, setGroupReleases] = useState({})
+  const [classGroups, setClassGroups] = useState([])
+  const [groupItem, setGroupItem] = useState(null)
   const [examApplications, setExamApplications] = useState([])
   const [selIdx, setSelIdx] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const toast = useToast()
   const navigate = useNavigate()
+  // Conta só de consulta (a Coordenação com page.materials): a agenda da liberação grava
+  // (release-item responde 403 read_only_account), então "Agendar", "Mudar" e "Cancelar"
+  // não aparecem; o horário agendado continua visível (P3-S12).
+  const auth = useAuth()?.auth || {}
+  const canSchedule = auth.readOnly !== true
 
   async function load() {
     if (!courseId) { setStructure(null); return }
@@ -130,8 +146,11 @@ export default function MateriaisPage() {
         ])
         setReleased(st.releasedItems || {})
         setReleaseMeta(st.releaseMeta || {})
+        setReleaseSchedule(st.releaseSchedule && typeof st.releaseSchedule === 'object' ? st.releaseSchedule : {})
+        setGroupReleases(st.groupReleases && typeof st.groupReleases === 'object' ? st.groupReleases : {})
+        setClassGroups(Array.isArray(st.grupos) ? st.grupos : [])
         setExamApplications(list && Array.isArray(list.applications) ? list.applications : applicationsFromConfigs(st.onlineExamConfigs))
-      } else { setReleased({}); setReleaseMeta({}); setExamApplications([]) }
+      } else { setReleased({}); setReleaseMeta({}); setReleaseSchedule({}); setGroupReleases({}); setClassGroups([]); setExamApplications([]) }
     } catch (e) { setError(e) } finally { setLoading(false) }
   }
 
@@ -143,8 +162,10 @@ export default function MateriaisPage() {
     setReleased((r) => ({ ...r, [itemKey]: value }))
     if (value) setReleaseMeta((m) => ({ ...m, [itemKey]: { by: 'voce', at: new Date().toISOString() } }))
     try {
-      await api.post('/api/admin/release-item', { studentClass: className, courseId, itemKey, released: value })
-      toast.success(value ? 'Liberado' : 'Bloqueado')
+      const response = await api.post('/api/admin/release-item', { studentClass: className, courseId, itemKey, released: value })
+      // Liberado na mão: a liberação agendada do item sai da agenda (o servidor manda a nova).
+      if (response?.releaseSchedule) setReleaseSchedule(response.releaseSchedule)
+      toast.success(value ? (response?.scheduleDropped ? 'Liberado agora; o agendamento foi retirado' : 'Liberado') : 'Bloqueado')
     } catch (e) {
       toast.error(e.message)
       setReleased((r) => ({ ...r, [itemKey]: !value }))
@@ -166,6 +187,21 @@ export default function MateriaisPage() {
     else if (keys.length) toast.success(value ? 'Apostilas liberadas' : 'Itens bloqueados')
     if (value && skipped > 0) toast.info('Provas e gabaritos não são liberados em lote: aplique a prova em Provas e libere cada gabarito na própria chave.')
     load()
+  }
+
+  async function cancelSchedule(item) {
+    try {
+      setReleaseSchedule(await cancelReleaseSchedule({ studentClass: className, courseId, itemKey: item.key }))
+      toast.success('Liberação agendada cancelada. O item continua bloqueado.')
+    } catch (e) { toast.error(e.message) }
+  }
+
+  async function removeGroupRelease(item, group) {
+    try {
+      const next = await setGroupRelease({ studentClass: className, courseId, itemKey: item.key, groupId: group.id, released: false })
+      if (next) setGroupReleases(next)
+      toast.success(`Liberação do grupo ${group.nome} retirada`)
+    } catch (e) { toast.error(e.message) }
   }
 
   function openExam(examKey) {
@@ -192,10 +228,14 @@ export default function MateriaisPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       <PageHeader title="Materiais e liberação" subtitle={`Libere apostilas, provas e gabaritos · ${courseName || courseId} · ${className}`}>
-        {className && modules.length > 0 && (
-          <div className="flex gap-2">
-            <Button size="sm" variant="secondary" icon={Unlock} onClick={() => setAll(true)}>Liberar todas as apostilas</Button>
-            <Button size="sm" variant="secondary" icon={Lock} onClick={() => setAll(false)}>Bloquear tudo</Button>
+        {className && (
+          <div className="flex flex-wrap gap-2">
+            {/* Ver como aluno (fase 3, C15 / P5-S6b): o portal da turma com a liberação de agora. */}
+            <PreviewButton courseId={courseId} studentClass={className} courseName={courseName} />
+            {modules.length > 0 && <>
+              <Button size="sm" variant="secondary" icon={Unlock} onClick={() => setAll(true)}>Liberar todas as apostilas</Button>
+              <Button size="sm" variant="secondary" icon={Lock} onClick={() => setAll(false)}>Bloquear tudo</Button>
+            </>}
           </div>
         )}
       </PageHeader>
@@ -296,16 +336,37 @@ export default function MateriaisPage() {
                           const examKey = item.type === 'Gabarito' ? item.key.replace(/^Gabarito_/, '') : null
                           const examState = examKey ? examApplicationState(examApplications, examKey) : null
                           const lockedByExam = !!examState && OPEN_EXAM_STATUSES.has(examState.status) && !isOn
+                          // Liberação agendada (D27): só para o item ainda bloqueado.
+                          const scheduled = !isOn ? releaseSchedule[item.key] : null
                           return (
-                            <div key={item.key} className="flex items-center gap-3 px-4 sm:px-5 py-3 pl-8 sm:pl-10 border-b border-border/50 last:border-0">
+                            <div key={item.key} data-testid={`release-row-${item.key}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-3 pl-8 sm:pl-10 border-b border-border/50 last:border-0">
                               <Icon size={18} className={isOn ? 'text-text' : 'text-subtle'} />
-                              <div className="flex-1 min-w-0">
+                              <div className="flex-1 min-w-[12rem]">
                                 <p className="text-sm text-text">{item.type}</p>
                                 {isOn && meta?.by && <p className="text-xs text-muted mt-0.5">liberado por {meta.by} {relTime(meta.at)}</p>}
-                                {lockedByExam && <p className="text-xs text-muted mt-0.5">{answerKeyLockHint(examState.status)}</p>}
+                                <GroupReleaseBadges itemKey={item.key} groups={groupReleases[item.key]} canChange={canSchedule && !lockedByExam} onRemove={(group) => removeGroupRelease(item, group)} />
+                                {lockedByExam && !scheduled && <p className="text-xs text-muted mt-0.5">{answerKeyLockHint(examState.status)}</p>}
+                                {scheduled && (
+                                  <p data-testid={`release-schedule-${item.key}`} className={`text-xs mt-0.5 ${scheduled.adiado ? 'text-warning' : 'text-primary'}`}>
+                                    {releaseScheduleText(scheduled)}
+                                    {canSchedule && (<>
+                                      {' '}
+                                      <button type="button" onClick={() => setScheduleItem(item)} className="underline hover:no-underline">Mudar</button>{' · '}
+                                      <button type="button" onClick={() => cancelSchedule(item)} className="underline hover:no-underline">Cancelar</button>
+                                    </>)}
+                                  </p>
+                                )}
                               </div>
-                              <span className={`text-xs mr-2 shrink-0 ${isOn ? 'text-success' : 'text-muted'}`}>{isOn ? 'Liberado' : 'Bloqueado'}</span>
-                              <Switch checked={isOn} disabled={lockedByExam} onChange={(v) => toggle(item.key, v)} />
+                              <div className="ml-auto flex shrink-0 items-center gap-2">
+                                {canSchedule && !isOn && !lockedByExam && classGroups.length > 0 && (
+                                  <Button size="sm" variant="ghost" icon={Users} onClick={() => setGroupItem({ ...item, unitName: unit.name })} aria-label={`Liberar para um grupo: ${item.type} de ${unit.name}`}>Liberar para um grupo</Button>
+                                )}
+                                {canSchedule && !isOn && !scheduled && className && (
+                                  <Button size="sm" variant="ghost" icon={CalendarClock} onClick={() => setScheduleItem(item)} aria-label={`Agendar a liberação: ${item.type} de ${unit.name}`}>Agendar</Button>
+                                )}
+                                <span className={`text-xs mr-2 shrink-0 ${isOn ? 'text-success' : scheduled ? 'text-primary' : 'text-muted'}`}>{isOn ? 'Liberado' : scheduled ? 'Agendado' : 'Bloqueado'}</span>
+                                <Switch checked={isOn} disabled={lockedByExam} onChange={(v) => toggle(item.key, v)} />
+                              </div>
                             </div>
                           )
                         })}
@@ -318,6 +379,28 @@ export default function MateriaisPage() {
           )}
         </PageState>
       )}
+      <GroupReleaseDialog
+        open={canSchedule && !!groupItem}
+        item={groupItem}
+        unitName={groupItem?.unitName}
+        groups={classGroups}
+        releasedGroups={groupItem ? groupReleases[groupItem.key] : []}
+        studentClass={className}
+        courseId={courseId}
+        toast={toast}
+        onClose={() => setGroupItem(null)}
+        onSaved={(next) => { if (next) setGroupReleases(next) }}
+      />
+      <ReleaseScheduleDialog
+        open={canSchedule && !!scheduleItem}
+        item={scheduleItem}
+        entry={scheduleItem ? releaseSchedule[scheduleItem.key] : null}
+        studentClass={className}
+        courseId={courseId}
+        toast={toast}
+        onClose={() => setScheduleItem(null)}
+        onSaved={setReleaseSchedule}
+      />
     </div>
   )
 }

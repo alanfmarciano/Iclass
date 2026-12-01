@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, ExternalLink, GraduationCap, KeyRound, Layers3, LogIn, MonitorX, RefreshCw, ShieldCheck, Sparkles, User, UserPlus, Wifi } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -124,6 +124,10 @@ export default function LoginPage() {
           toast.info(serverMessage || 'A senha desta conta foi alterada. Entre de novo com a senha nova.')
           return
         }
+        if (r === 'ended_elsewhere') {
+          toast.info(serverMessage || 'Esta sessão foi encerrada pela própria conta em outro aparelho. Faça login novamente.')
+          return
+        }
         if (r === 'replaced') {
           toast.info(serverMessage || 'Sessão encerrada porque a conta foi acessada em outro dispositivo. Faça login novamente.')
           return
@@ -152,6 +156,18 @@ export default function LoginPage() {
   useEffect(() => {
     api.get('/api/classes', { auth: false }).then((r) => setClasses(Array.isArray(r) ? r : (r.classes || []))).catch(() => setClasses([]))
   }, [])
+
+  // Instalação nova (fase 3, A20 / P6-S6): no computador do IClass, enquanto ninguém criou o
+  // administrador, a entrada leva ao primeiro acesso (sem a senha temporária do arquivo).
+  // Com a autorização do modo setup na URL (#admin-setup, #local-quick), fica aqui.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.hash) return undefined
+    let active = true
+    api.get('/api/setup/state', { auth: false, background: true })
+      .then((r) => { if (active && r?.primeiroAcesso === true) nav('/primeiro-acesso', { replace: true }) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [nav])
 
   // Botões de acesso rápido só aparecem quando o servidor está em modo demonstração (TEST_MODE=1).
   useEffect(() => {
@@ -237,7 +253,9 @@ export default function LoginPage() {
         nav(kind === 'student' ? '/aluno' : '/')
         return
       }
-      const accounts = await api.post('/api/test/seed', {}, { auth: false })
+      // completar: o clique só semeia o que falta (não desfaz a prova em andamento, as
+      // tentativas nem as correções da demonstração feitas em outro aparelho).
+      const accounts = await api.post('/api/test/seed', { completar: true }, { auth: false })
       if (kind === 'student') {
         await loginStudent(accounts.student.email, accounts.student.password)
         nav('/aluno')
@@ -391,7 +409,14 @@ export default function LoginPage() {
                 <Input id="lns" label="Nome social (opcional)" value={nomeSocial} onChange={(e) => setNomeSocial(e.target.value)} helper="Se preenchido, será exibido no lugar do nome completo." />
               </>
             )}
-            <Input id="le" label="E-mail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={mode === 'admin' ? 'admin@exemplo.com' : 'voce@exemplo.com'} required />
+            {/* Aluno entra pelo e-mail ou pela matrícula (P4-S3): no login e no pedido de senha
+                o campo aceita os dois; o cadastro continua pedindo e-mail. */}
+            {mode === 'student' && !isRegister ? (
+              <Input id="le" label="E-mail ou matrícula" type="text" inputMode="email" autoComplete="username" autoCapitalize="none" spellCheck={false}
+                value={email} onChange={(e) => setEmail(e.target.value)} placeholder="voce@exemplo.com" required />
+            ) : (
+              <Input id="le" label="E-mail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={mode === 'admin' ? 'admin@exemplo.com' : 'voce@exemplo.com'} required />
+            )}
             {!(mode === 'student' && studentAction === 'recover') && (
               <Input id="lp" label="Senha" type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required
                 helper={isRegister ? passwordHint('student') : undefined} />
@@ -455,6 +480,10 @@ export default function LoginPage() {
             )}
         </div>
           <p className="mt-5 flex items-center justify-center gap-2 text-center text-xs text-subtle"><ShieldCheck size={13} /> Ambiente protegido · acesso pela rede da instituição</p>
+          {/* Ajuda do aluno (fase 3, A1, OPS-13): abre sem login. */}
+          <p className="mt-3 text-center text-sm">
+            <Link to="/ajuda/aluno" className="font-medium text-text underline" data-testid="login-help-link">Problemas para entrar?</Link>
+          </p>
           <p className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs text-muted" data-testid="login-legal-links">
             <LegalLink path="/termos" courseId={isRegister ? courseValue : ''}>Termos de Uso</LegalLink>
             <span aria-hidden="true">·</span>

@@ -17,6 +17,8 @@ import { useToast } from '../../context/ToastProvider'
 import { usePreferences } from '../../context/PreferencesProvider'
 import { usePolling } from '../../hooks/usePolling'
 import { FORUM_TEXT_MAX_CHARS, SHORT_TEXT_COUNTER_FROM, clampText, formatCount, tooLongMessage } from '../../lib/textLimits'
+import { compareOrdinal, matchesSearch } from '../../lib/textSearch'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission } from '../../lib/adminPermissions'
 
 const EVENT_LABEL = {
   reply: 'respondeu', edit_comment: 'editou a dúvida', edit_reply: 'editou uma resposta',
@@ -45,7 +47,14 @@ function effectiveStatus(c) { return c.status || (hasInstructorReply(c) ? 'respo
 export default function ForumPage() {
   const { auth } = useAuth()
   const { courseId: activeCourseId, courseName, className: activeClassName } = useAdminWorkspace()
-  const isAdmin = auth.accountRole !== 'professor'
+  // Apagar de vez (forum.purge): só o administrador pleno.
+  const isAdmin = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.FORUM_PURGE)
+  // A Coordenação (só consulta) lê as dúvidas e o histórico, sem responder, resolver,
+  // marcar FAQ, editar, excluir nem restaurar (o servidor recusaria com 403; B4).
+  const canModerate = canWriteAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_FORUM)
+  // A estrutura do curso (para filtrar pelos itens do curso) pede o editor: sem ele, o
+  // servidor já devolve só as dúvidas da turma (POST /forum/all) e o pedido daria 403.
+  const canReadStructure = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_EDITOR)
   const toast = useToast()
   const { pref, setPref } = usePreferences()
   const [data, setData] = useState(null)
@@ -62,6 +71,9 @@ export default function ForumPage() {
   const [tplForm, setTplForm] = useState({ title: '', text: '' })
   const [showTrash, setShowTrash] = useState(false)
   const [purgeTarget, setPurgeTarget] = useState(null)
+  // Edição aberta: { commentId, replyId?, text (o de antes), draft (o que está no campo) }.
+  const [editing, setEditing] = useState(null)
+  const [editSaving, setEditSaving] = useState(false)
 
   const templates = pref('forum.templates', [])
   const lastSeen = pref('forum.lastSeen', null)
@@ -89,7 +101,7 @@ export default function ForumPage() {
   usePolling((requestOptions) => load(true, requestOptions), { intervalMs: 12000, immediate: false, resetKey: workspaceKey })
 
   useEffect(() => {
-    if (!activeCourseId) { setCourseKeys(null); return }
+    if (!activeCourseId || !canReadStructure) { setCourseKeys(null); return }
     api.get(`/api/admin/courses/${encodeURIComponent(activeCourseId)}/structure?studentClass=${encodeURIComponent(activeClassName)}`)
       .then((r) => {
         const keys = new Set()
@@ -100,7 +112,7 @@ export default function ForumPage() {
         setCourseKeys(keys)
       })
       .catch(() => setCourseKeys(new Set()))
-  }, [activeCourseId, activeClassName])
+  }, [activeCourseId, activeClassName, canReadStructure])
 
   const allComments = (data && (data.comments || data.forum || (Array.isArray(data) ? data : []))) || []
   const courseComments = allComments.filter((c) => !courseKeys || courseKeys.has(c.key))
@@ -112,14 +124,9 @@ export default function ForumPage() {
     if (c.deleted) return false
     if (filter && c.key !== filter) return false
     if (statusFilter !== 'all' && effectiveStatus(c) !== statusFilter) return false
-    if (search) {
-      const q = search.toLowerCase()
-      const inText = (c.text || '').toLowerCase().includes(q)
-      const inName = (c.studentName || '').toLowerCase().includes(q)
-      if (!inText && !inName) return false
-    }
+    if (search && !matchesSearch([c.text, c.studentName], search)) return false
     return true
-  }).sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
+  }).sort((a, b) => compareOrdinal(b.timestamp, a.timestamp))
 
   const stats = useMemo(() => {
     const total = courseComments.length
@@ -154,17 +161,25 @@ export default function ForumPage() {
       setDel(null); load()
     } catch (e) { toast.error(e.message) }
   }
-  async function editText(target) {
-    const text = prompt('Editar texto:', target.text)
-    if (!text || text === target.text) return
-    // O prompt do navegador não tem limite: o teto do servidor (5.000) é conferido aqui,
-    // com o motivo na tela, antes de mandar (H9b).
+  // Edição num diálogo da tela (fase 3: sem o prompt do navegador, que congelava a página).
+  function editText(target) {
+    setEditing({ ...target, draft: target.text || '' })
+  }
+  async function saveEdit() {
+    const target = editing
+    if (!target || editSaving) return
+    const text = target.draft
+    if (!text.trim() || text === target.text) { setEditing(null); return }
+    // Texto antigo maior que o teto aparece inteiro no campo: o teto do servidor (5.000)
+    // é conferido aqui, com o motivo na tela, antes de mandar (H9b).
     if (text.trim().length > FORUM_TEXT_MAX_CHARS) return toast.error(tooLongMessage(text.trim().length, FORUM_TEXT_MAX_CHARS))
+    setEditSaving(true)
     try {
       if (target.replyId) await api.post('/api/forum/reply/edit', { commentId: target.commentId, replyId: target.replyId, courseId: activeCourseId, studentClass: activeClassName, email: auth.email, text })
       else await api.post('/api/forum/comment/edit', { commentId: target.commentId, courseId: activeCourseId, studentClass: activeClassName, email: auth.email, text })
+      setEditing(null)
       load()
-    } catch (e) { toast.error(e.message) }
+    } catch (e) { toast.error(e.message) } finally { setEditSaving(false) }
   }
   async function resolveToggle(c) {
     try { await api.post('/api/admin/forum/resolve', { commentId: c.id, courseId: activeCourseId, studentClass: activeClassName, resolved: effectiveStatus(c) !== 'resolvida' }); load() }
@@ -197,9 +212,9 @@ export default function ForumPage() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
-      <PageHeader title="Fórum e dúvidas" subtitle={`Modere as dúvidas · ${courseName || activeCourseId} · ${activeClassName}`}>
+      <PageHeader title="Fórum e dúvidas" subtitle={`${canModerate ? 'Modere as dúvidas' : 'Dúvidas dos alunos (só consulta)'} · ${courseName || activeCourseId} · ${activeClassName}`}>
         <div className="flex gap-2">
-          <Button size="sm" variant="secondary" icon={Zap} onClick={() => setTplOpen(true)}>Respostas rápidas</Button>
+          {canModerate && <Button size="sm" variant="secondary" icon={Zap} onClick={() => setTplOpen(true)}>Respostas rápidas</Button>}
           {unreadCount > 0 && <Button size="sm" variant="secondary" onClick={markAllRead}>Marcar lidas ({unreadCount})</Button>}
         </div>
       </PageHeader>
@@ -250,10 +265,10 @@ export default function ForumPage() {
                 {overdue && <span className="inline-flex items-center gap-1 text-xs text-danger"><Clock size={12} /> {Math.floor(hoursSince(c.timestamp))}h sem resposta</span>}
                 <Badge tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Badge>
                 <div className="ml-auto flex items-center gap-1">
-                  <button aria-label="FAQ" className={`w-7 h-7 grid place-items-center rounded-md hover:bg-surface-2 ${c.isFaq ? 'text-warning' : 'text-subtle'}`} onClick={() => faqToggle(c)}><Star size={15} className={c.isFaq ? 'fill-warning' : ''} /></button>
+                  {canModerate && <button aria-label="FAQ" className={`w-7 h-7 grid place-items-center rounded-md hover:bg-surface-2 ${c.isFaq ? 'text-warning' : 'text-subtle'}`} onClick={() => faqToggle(c)}><Star size={15} className={c.isFaq ? 'fill-warning' : ''} /></button>}
                   <button aria-label="Histórico" className="w-7 h-7 grid place-items-center rounded-md text-subtle hover:bg-surface-2 hover:text-text" onClick={() => setHistoryTarget(c)}><History size={15} /></button>
-                  <button aria-label="Editar" className="text-xs text-subtle hover:text-text px-1" onClick={() => editText({ commentId: c.id, text: c.text })}>Editar</button>
-                  <button aria-label="Excluir" className="w-7 h-7 grid place-items-center rounded-md text-subtle hover:text-danger" onClick={() => setDel({ commentId: c.id })}><Trash2 size={15} /></button>
+                  {canModerate && <button aria-label="Editar" className="text-xs text-subtle hover:text-text px-1" onClick={() => editText({ commentId: c.id, text: c.text })}>Editar</button>}
+                  {canModerate && <button aria-label="Excluir" className="w-7 h-7 grid place-items-center rounded-md text-subtle hover:text-danger" onClick={() => setDel({ commentId: c.id })}><Trash2 size={15} /></button>}
                 </div>
               </div>
               <p className="text-sm text-text">{c.text}</p>
@@ -267,27 +282,27 @@ export default function ForumPage() {
                         <p className="text-xs text-text"><span className="font-medium">{r.authorName || r.authorRole}</span> <span className="text-subtle">- {relTime(r.timestamp)}</span></p>
                         <p className="text-sm text-muted mt-0.5">{r.text}</p>
                       </div>
-                      <button className="text-xs text-subtle hover:text-text" onClick={() => editText({ commentId: c.id, replyId: r.id, text: r.text })}>Editar</button>
-                      <button className="text-subtle hover:text-danger" onClick={() => setDel({ commentId: c.id, replyId: r.id })}><Trash2 size={14} /></button>
+                      {canModerate && <button className="text-xs text-subtle hover:text-text" onClick={() => editText({ commentId: c.id, replyId: r.id, text: r.text })}>Editar</button>}
+                      {canModerate && <button className="text-subtle hover:text-danger" aria-label="Excluir resposta" onClick={() => setDel({ commentId: c.id, replyId: r.id })}><Trash2 size={14} /></button>}
                     </div>
                   ))}
                 </div>
               )}
 
-              {templates.length > 0 && (
+              {canModerate && templates.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {templates.map((t) => (
                     <button key={t.id} onClick={() => applyTemplate(c.id, t.text)} className="text-xs px-2.5 py-1 rounded-full border border-border text-muted hover:bg-surface-2 hover:text-text">{t.title}</button>
                   ))}
                 </div>
               )}
-              <div className="mt-3 flex gap-2">
+              {canModerate && <div className="mt-3 flex gap-2">
                 <Textarea id={`reply-${c.id}`} value={reply[c.id] || ''} onChange={(e) => setReply((r) => ({ ...r, [c.id]: e.target.value }))} maxLength={FORUM_TEXT_MAX_CHARS} counterFrom={SHORT_TEXT_COUNTER_FROM} placeholder="Responder como instrutor..." className="min-h-[70px]" />
                 <div className="flex flex-col gap-2">
                   <Button icon={Send} onClick={() => sendReply(c.id)}>Enviar</Button>
                   <Button variant="secondary" icon={status === 'resolvida' ? RotateCcw : CircleCheck} onClick={() => resolveToggle(c)}>{status === 'resolvida' ? 'Reabrir' : 'Resolver'}</Button>
                 </div>
-              </div>
+              </div>}
             </Card>
           )
         })}
@@ -297,7 +312,7 @@ export default function ForumPage() {
         <div className="space-y-2">
           <button type="button" onClick={() => setShowTrash((v) => !v)} className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm font-semibold text-text hover:bg-surface-2">
             <ChevronDown size={16} className={`transition ${showTrash ? 'rotate-180' : ''}`} />
-            Excluidas
+            Excluídas
             <Badge tone="neutral">{trashCount}</Badge>
           </button>
           {showTrash && (
@@ -308,7 +323,7 @@ export default function ForumPage() {
                     <p className="text-sm text-text"><span className="font-medium">{c.studentName || 'Aluno'}</span> <span className="text-subtle">- dúvida excluída {relTime(c.deletedAt)}</span></p>
                     <p className="text-xs text-muted line-clamp-2">{c.text}</p>
                   </div>
-                  <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => restoreItem({ commentId: c.id })}>Restaurar</Button>
+                  {canModerate && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => restoreItem({ commentId: c.id })}>Restaurar</Button>}
                   {isAdmin && <button className="text-subtle hover:text-danger" aria-label="Apagar de vez" onClick={() => setPurgeTarget({ commentId: c.id })}><Trash2 size={15} /></button>}
                 </div>
               ))}
@@ -318,7 +333,7 @@ export default function ForumPage() {
                     <p className="text-sm text-text"><span className="font-medium">{reply.authorName || reply.authorRole}</span> <span className="text-subtle">- resposta excluída {relTime(reply.deletedAt)}</span></p>
                     <p className="text-xs text-muted line-clamp-2">{reply.text}</p>
                   </div>
-                  <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => restoreItem({ commentId: comment.id, replyId: reply.id })}>Restaurar</Button>
+                  {canModerate && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => restoreItem({ commentId: comment.id, replyId: reply.id })}>Restaurar</Button>}
                   {isAdmin && <button className="text-subtle hover:text-danger" aria-label="Apagar de vez" onClick={() => setPurgeTarget({ commentId: comment.id, replyId: reply.id })}><Trash2 size={15} /></button>}
                 </div>
               ))}
@@ -368,8 +383,16 @@ export default function ForumPage() {
         </div>
       </Modal>
 
-      <ConfirmDialog open={!!del} onClose={() => setDel(null)} onConfirm={remove} danger title="Excluir mensagem?" description="A mensagem vai para Excluidas e pode ser restaurada." confirmLabel="Excluir" />
-      <ConfirmDialog open={!!purgeTarget} onClose={() => setPurgeTarget(null)} onConfirm={purgeItem} danger title="Apagar definitivamente?" description="Remove a mensagem para sempre. Não será possível restaurar." confirmLabel="Apagar de vez" />
+      <Modal open={!!editing} onClose={() => !editSaving && setEditing(null)} title={editing?.replyId ? 'Editar resposta' : 'Editar dúvida'}
+        footer={<>
+          <Button variant="ghost" onClick={() => setEditing(null)} disabled={editSaving}>Cancelar</Button>
+          <Button onClick={saveEdit} loading={editSaving} disabled={!editing?.draft?.trim()}>Salvar</Button>
+        </>}>
+        <Textarea label="Texto da mensagem" value={editing?.draft || ''} onChange={(e) => setEditing((current) => current && { ...current, draft: e.target.value })}
+          maxLength={FORUM_TEXT_MAX_CHARS} counterFrom={SHORT_TEXT_COUNTER_FROM} autoFocus className="min-h-[140px]" />
+      </Modal>
+      <ConfirmDialog open={!!del} onClose={() => setDel(null)} onConfirm={remove} danger title="Excluir mensagem?" message="A mensagem vai para Excluídas e pode ser restaurada." confirmLabel="Excluir" />
+      <ConfirmDialog open={!!purgeTarget} onClose={() => setPurgeTarget(null)} onConfirm={purgeItem} danger title="Apagar definitivamente?" message="Remove a mensagem para sempre. Não será possível restaurar." confirmLabel="Apagar de vez" />
     </div>
   )
 }

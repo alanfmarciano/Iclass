@@ -66,7 +66,6 @@ async function withTestMode(run) {
 test.before(async () => { await db.init(); app = createApp(); });
 test.beforeEach(() => { delete process.env.TEST_MODE; seed(); });
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });

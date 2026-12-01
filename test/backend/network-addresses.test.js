@@ -62,7 +62,6 @@ test.beforeEach(() => {
 });
 test.after(async () => {
     networkAddresses.setInterfaceProvider(null);
-    await new Promise(resolve => setTimeout(resolve, 500));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -149,7 +148,14 @@ test('[UC-REDE-002] GET /api/admin/network-info: objeto com o recomendado e a ur
     assert.equal(res.body.https.available, false);
     assert.equal(res.body.https.studentsHttps, false);
     assert.equal(res.body.https.url, null);
-    assert.equal(res.body.hostname, null);
+    // Nome na rede (A21c): antes reservado (null); agora o estado do mDNS, desligado sem o
+    // startServer.
+    // Ajuste 1: os campos do room-address também no nível de cima, e conflictWith no objeto.
+    assert.deepEqual(res.body.hostname, { configurado: 'iclass', emUso: null, estado: 'desligado', conflitoCom: null, conflictWith: null, mdns: true, desligadoPor: 'nao-iniciado', nameUrl: null });
+    assert.equal(res.body.nameUrl, null);
+    assert.equal(res.body.hostnameInUse, null);
+    assert.equal(res.body.mdnsState, 'desligado');
+    assert.equal(res.body.conflictWith, null);
     assert.equal(res.body.adminAccess, 'rede-sem-https');
     await request(app).get('/api/admin/network-info').expect(401);
 });
@@ -338,4 +344,29 @@ test('[UC-REDE-002] o detectIP congelado saiu do middlewares.js e ninguém usa l
     });
     walk(backendDir);
     assert.deepEqual(offenders, []);
+});
+
+// Nome na rede (fase 3, A21c): a linha do console conforme o estado do mDNS, e o lembrete
+// do firewall passa a citar a UDP 5353 quando o nome está ligado. Os adaptadores levam a
+// máscara (o responder escolhe o IP da sub-rede de quem perguntou).
+test('[UC-REDE-006] console: linha do nome na rede por estado e UDP 5353 no lembrete do firewall', () => {
+    networkAddresses.setInterfaceProvider(() => ({ 'Wi-Fi': [{ family: 'IPv4', address: '192.168.0.10', netmask: '255.255.254.0', internal: false }], eth9: [{ family: 'IPv4', address: '10.0.0.5', internal: false }] }));
+    const adapters = networkAddresses.currentAdapters();
+    assert.equal(adapters[0].netmask, '255.255.254.0');
+    assert.equal(adapters[1].netmask, '255.255.255.0', 'sem máscara: /24');
+    const off = networkAddresses.consoleLines({ port: 3000 });
+    assert.equal(off.some(line => /Nome na rede/.test(line)), false);
+    assert.ok(off.some(line => /porta TCP 3000 no Firewall do Windows\.$/.test(line)));
+    const desligado = networkAddresses.consoleLines({ port: 3000, name: { estado: 'desligado', configurado: 'iclass' } });
+    assert.equal(desligado.some(line => /Nome na rede|5353/.test(line)), false);
+
+    const ativo = networkAddresses.consoleLines({ port: 3000, name: { estado: 'ativo', configurado: 'iclass', emUso: 'iclass', url: 'http://iclass.local:3000' } });
+    assert.ok(ativo.some(line => /^Nome na rede: http:\/\/iclass\.local:3000 {2}\(ativo\)\. Nem todo celular reconhece o nome; o QR code com o IP funciona sempre\.$/.test(line)), ativo.join('\n'));
+    assert.ok(ativo.some(line => /porta TCP 3000 no Firewall do Windows \(e a UDP 5353, do nome na rede\)/.test(line)));
+    const outro = networkAddresses.consoleLines({ port: 3000, name: { estado: 'ativo', configurado: 'iclass', emUso: 'iclass-2', url: 'http://iclass-2.local:3000', conflitoCom: { nome: 'iclass', ip: '192.168.0.20' } } });
+    assert.ok(outro.some(line => /iclass-2\.local:3000.*O nome iclass\.local está em uso por outro computador \(192\.168\.0\.20\)/.test(line)), outro.join('\n'));
+    assert.ok(networkAddresses.consoleLines({ port: 3000, name: { estado: 'sondando', configurado: 'sala3' } }).some(line => /conferindo se sala3\.local está livre/.test(line)));
+    assert.ok(networkAddresses.consoleLines({ port: 3000, name: { estado: 'conflito', configurado: 'iclass' } }).some(line => /^⚠️ Nome na rede: iclass\.local e as variações até iclass-9/.test(line)));
+    const indisponivel = networkAddresses.consoleLines({ port: 3000, name: { estado: 'indisponivel', configurado: 'iclass' } });
+    assert.ok(indisponivel.some(line => /^⚠️ Nome na rede indisponível neste computador \(a porta UDP 5353/.test(line)));
 });

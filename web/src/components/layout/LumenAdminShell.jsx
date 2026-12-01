@@ -5,12 +5,14 @@ import { useAuth } from '../../context/AuthProvider'
 import { useBranding } from '../../context/BrandingProvider'
 import { AdminCourseGate } from '../../features/admin/AdminCourseGate'
 import { getAdminNavGroups } from './Sidebar'
+import { ADMIN_PERMISSIONS, accountRoleLabel, canAccessAdminPermission } from '../../lib/adminPermissions'
 import { LumenShell } from './LumenShell'
 import { NotificationBell } from '../ui/NotificationBell'
 import { useAdminNotificationOpener } from './useAdminNotificationOpener'
 import { useApi } from '../../hooks/useApi'
 import { PageLoading } from '../ui/PageLoading'
 import { InsecureConnectionNotice } from '../ui/InsecureConnectionNotice'
+import { adminMessageCount, setMessageCount, useMessageCount, useMessageCountScope } from '../../lib/messageCounter'
 import { ADMIN_ERROR_DESCRIPTION, AppErrorBoundary } from '../ui/ErrorScreen'
 
 export function LumenAdminShell() {
@@ -22,19 +24,25 @@ export function LumenAdminShell() {
   const brandName = branding?.displayName || 'IClass'
   const workspace = auth.activeWorkspace
   const courseLabel = workspace ? `${workspace.courseName || workspace.courseId} · ${workspace.className}` : ''
-  const accountLabel = auth.accountRole === 'professor' ? 'Professor' : 'Administrador'
-  const enrollmentPath = workspace?.courseId && auth.accountRole !== 'professor' ? `/api/admin/enrollment-requests?courseId=${encodeURIComponent(workspace.courseId)}&studentClass=${encodeURIComponent(workspace.className)}` : null
+  // Rótulo do papel vindo do servidor (Secretaria, Coordenação...), D18 do P4.
+  const accountLabel = accountRoleLabel(auth)
+  // O avatar do topo abre o menu Minha conta · Sair (UXI-07).
+  const enrollmentPath = workspace?.courseId && canAccessAdminPermission(auth, ADMIN_PERMISSIONS.ENROLLMENTS_APPROVE) ? `/api/admin/enrollment-requests?courseId=${encodeURIComponent(workspace.courseId)}&studentClass=${encodeURIComponent(workspace.className)}` : null
   const enrollments = useApi(enrollmentPath, [workspace?.courseId, workspace?.className], { pollMs: 15000 })
   const openNotification = useAdminNotificationOpener()
+  // Contador de Mensagens no menu: lido do sino (lib/messageCounter.js).
+  const newMessages = useMessageCount()
+  useMessageCountScope(`${auth.email || ''}::${workspace?.courseId || ''}::${workspace?.className || ''}`)
 
   return (
     <LumenShell
-      navGroups={getAdminNavGroups(auth, enrollments.data?.pendingCount || 0)}
+      navGroups={getAdminNavGroups(auth, enrollments.data?.pendingCount || 0, newMessages)}
       brandName={brandName}
       logo={logo}
       conceptLabel={courseLabel || 'Ambiente da instituição'}
-      userName={auth.email || accountLabel}
+      userName={auth.name || auth.email || accountLabel}
       userDetail={accountLabel}
+      accountMenu={{ accountPath: '/minha-conta', email: auth.email || '' }}
       pathname={pathname}
       contextAction={courseLabel ? {
         icon: BookOpen,
@@ -42,8 +50,9 @@ export function LumenAdminShell() {
         title: 'Trocar curso ou turma',
         onClick: clearActiveWorkspace,
       } : null}
-      onLogout={() => { logout(); navigate('/login') }}
-      notifications={<NotificationBell buttonClassName="lumen-icon-button relative" endpoint={workspace ? `/api/admin/notifications?courseId=${encodeURIComponent(workspace.courseId)}&studentClass=${encodeURIComponent(workspace.className)}` : '/api/admin/notifications'} seenEndpoint="/api/admin/notifications/seen" onOpenItem={openNotification} />}
+      // logout() devolve false quando a tela aberta segurou a saída para perguntar (A18).
+      onLogout={() => { if (logout() !== false) navigate('/login') }}
+      notifications={<NotificationBell buttonClassName="lumen-icon-button relative" endpoint={workspace ? `/api/admin/notifications?courseId=${encodeURIComponent(workspace.courseId)}&studentClass=${encodeURIComponent(workspace.className)}` : '/api/admin/notifications'} seenEndpoint="/api/admin/notifications/seen" onOpenItem={openNotification} onData={(data) => setMessageCount(adminMessageCount(data))} />}
     >
       {/* Painel por http em outro aparelho (SEG-03): aviso fixo, fora do key da rota. */}
       <InsecureConnectionNotice className="mb-4" />
