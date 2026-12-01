@@ -248,3 +248,49 @@ describe('[UC-LEITOR-001] títulos com id sec-<slug> no modo leitor', () => {
     expect(headingSlug(`${'a'.repeat(59)} b`)).toBe('a'.repeat(59))
   })
 })
+
+// Fase 4, AG6 (G3-S5; CRIT-10, D3 do G3, contrato C-G3-1): o ```python saía só como
+// <code class="language-python">, numa cor só. O modo leitor realça o código no passo DOM,
+// depois da limpeza; o modo padrão e a questão de prova não mudam.
+describe('[UC-CONTEUDO-003] realce de código no modo leitor', () => {
+  const PYTHON = [
+    '```python',
+    'def soma(a, b):',
+    '    return a + b  # <img src=x onerror=alert(1)>',
+    'print("oi <b>")',
+    '```',
+  ].join('\n')
+
+  it('```python ganha tk-kw em def, tk-fn no nome, tk-str e tk-com; o código continua texto', () => {
+    const root = parse(markdownToHtml(PYTHON, { leitor: true }))
+    const code = root.querySelector('pre > code')
+    expect(code.className).toBe('language-python')
+    const kinds = (kind) => Array.from(code.querySelectorAll(`span.tk-${kind}`)).map((span) => span.textContent)
+    expect(kinds('kw')).toEqual(['def', 'return'])
+    expect(kinds('fn')).toEqual(['soma', 'print'])
+    expect(kinds('str')).toEqual(['"oi <b>"'])
+    expect(kinds('com')).toEqual(['# <img src=x onerror=alert(1)>'])
+    expect(root.querySelector('img, b')).toBeNull()
+    expect(code.textContent).toBe('def soma(a, b):\n    return a + b  # <img src=x onerror=alert(1)>\nprint("oi <b>")\n')
+  })
+
+  it('HTML cru com tk-* falso não passa de outro jeito: só span com class da lista e sem style', () => {
+    const raw = '<pre><code class="language-sql"><span class="tk-kw fixed" style="color:red">SELECT</span> 1</code></pre>'
+    const root = parse(markdownToHtml(raw, { leitor: true }))
+    expect(root.querySelector('[style], .fixed')).toBeNull()
+    expect(Array.from(root.querySelectorAll('pre span')).map((span) => `${span.className}:${span.textContent}`)).toEqual(['tk-kw:SELECT', 'tk-num:1'])
+  })
+
+  it('o modo padrão (ajuda, termos, tarefas, editor) e a questão de prova não ganham realce', () => {
+    expect(parse(markdownToHtml(PYTHON)).querySelector('span[class^="tk-"]')).toBeNull()
+    expect(parse(markdownToHtml(PYTHON, { question: true })).querySelector('span[class^="tk-"]')).toBeNull()
+    expect(parse(markdownToHtml(PYTHON, { question: true, choice: true })).querySelector('span[class^="tk-"]')).toBeNull()
+  })
+
+  it('bloco sem linguagem (pseudocódigo das apostilas) fica sem realce e com o mesmo texto', () => {
+    const markdown = '```\nSE temperatura > 300\n    EXECUTAR Ligar_Exaustor()\n```'
+    const root = parse(markdownToHtml(markdown, { leitor: true }))
+    expect(root.querySelector('pre span')).toBeNull()
+    expect(root.querySelector('pre').textContent).toBe(parse(markdownToHtml(markdown)).querySelector('pre').textContent)
+  })
+})

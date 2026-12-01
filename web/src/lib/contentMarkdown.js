@@ -1,6 +1,7 @@
 import { Marked, marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { currentPreviewToken } from './previewSession'
+import { highlightCodeBlocks } from './codeHighlight'
 // Estilos do conteúdo das apostilas (fase 4, AG2; contrato C-G3-6 em arquivo próprio): as
 // listas com marcador, a tabela com rolagem própria e a regra de impressão vêm junto com
 // quem gera o HTML, para o index.css não virar disputa.
@@ -185,6 +186,10 @@ function cleanGeneratedHtml(html, { leitor = false, tables = true } = {}) {
     // Bloco de código largo rola por dentro; com tabindex, o teclado também rola.
     root.querySelectorAll('pre').forEach((pre) => pre.setAttribute('tabindex', '0'))
     addHeadingIds(root)
+    // Realce de código (fase 4, AG6; CRIT-10): <span class="tk-*"> por família de
+    // linguagem, criados por textContent depois da limpeza (codeHighlight.js). O texto do
+    // bloco não muda; as cores são os tokens --code-* do conteudo.css.
+    highlightCodeBlocks(root)
   }
   if (tables) wrapTables(root)
 
@@ -305,8 +310,9 @@ const choiceMarked = new Marked({ gfm: true, breaks: true }, {
 // (linha em branco separa parágrafos).
 // leitor: true (fase 4, AG2 e AG3; contrato C-G3-1) é o modo do leitor do aluno e da
 // folha de impressão: além do padrão, <pre tabindex="0">, sem atributo style, só as
-// classes da lista do modo leitor e id 'sec-<slug>' nos títulos h1 a h4. A tabela com rolagem própria (tabela-rolagem) vale em todos os
-// modos que não são de questão; a questão (question/choice) não muda.
+// classes da lista do modo leitor, id 'sec-<slug>' nos títulos h1 a h4 e o realce tk-* nos
+// blocos de código com linguagem (AG6). A tabela com rolagem própria (tabela-rolagem) vale
+// em todos os modos que não são de questão; a questão (question/choice) não muda.
 export function markdownToHtml(markdownText, { question = false, choice = false, leitor = false } = {}) {
   if (question === true) {
     const html = (choice === true ? choiceMarked : questionMarked).parse(markdownText || '')

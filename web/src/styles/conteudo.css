@@ -28,9 +28,81 @@
 .tabela-rolagem:focus-visible,
 .prose-iclass pre:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
+/* Cores do código (fase 4, AG6; CRIT-10, contrato C-G3-6): markdownToHtml no modo leitor
+   põe <span class="tk-kw|tk-str|tk-com|tk-num|tk-fn"> nos blocos com linguagem
+   (web/src/lib/codeHighlight.js). Contraste medido de pelo menos 4,5:1 sobre o fundo do
+   bloco (--surface-2 do tema clássico e do Lumen, --surface da página e o cinza da folha
+   de impressão; codeHighlight.test.js confere). A G2 pode reajustar os valores sem mudar
+   os nomes. O escuro é o padrão do :root, como em tokens.css. */
+:root,
+[data-theme='dark'] {
+  --code-kw: #ff8fa3;
+  --code-str: #7fdca4;
+  --code-com: #a2abba;
+  --code-num: #7cc4ff;
+  --code-fn: #d4b0ff;
+}
+
+[data-theme='light'] {
+  --code-kw: #b3135a;
+  --code-str: #0d6b38;
+  --code-com: #5d6472;
+  --code-num: #0b57b0;
+  --code-fn: #6a3ab8;
+}
+
+/* O <code> dentro do bloco não leva o fundo e o recuo do código no meio do texto: com
+   eles, a primeira linha do bloco saía deslocada das outras (o recuo do Python errado). */
+.prose-iclass pre code { background: none; padding: 0; border-radius: 0; }
+
+.tk-kw { color: var(--code-kw); }
+.tk-str { color: var(--code-str); }
+.tk-com { color: var(--code-com); font-style: italic; }
+.tk-num { color: var(--code-num); }
+.tk-fn { color: var(--code-fn); }
+
+/* Faixa "Linguagem · Copiar" em cima de cada bloco de código do leitor ao vivo
+   (web/src/features/student/leitor/enhanceContent.js). O nome da linguagem e o texto do
+   botão vêm do CSS (attr/content), não de nós de texto: assim a faixa não entra no texto
+   do trecho (anotação pN, busca, posição de leitura) nem na seleção do aluno. O botão tem
+   nome acessível próprio (aria-label "Copiar código <linguagem>"). */
+.codigo-faixa {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  margin: .9em 0 0; padding: .3rem .4rem .3rem .9rem;
+  background: var(--surface-2); color: var(--text-muted);
+  border-bottom: 1px solid var(--border); border-radius: 14px 14px 0 0;
+  font-size: .8rem; line-height: 1.4;
+}
+.codigo-faixa::before { content: attr(data-linguagem); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.codigo-faixa + pre { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.codigo-copiar {
+  display: inline-flex; align-items: center; gap: .35rem; flex-shrink: 0;
+  min-height: 1.75rem; padding: .2rem .6rem; border-radius: 8px;
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text);
+  font: inherit; font-weight: 500; cursor: pointer;
+}
+.codigo-copiar:hover { background: var(--surface); }
+.codigo-copiar:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.codigo-copiar::after { content: 'Copiar'; }
+.codigo-copiar[data-estado='copiado']::after { content: 'Copiado'; }
+.codigo-copiar svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+.codigo-copiar .codigo-icone-ok { display: none; }
+.codigo-copiar[data-estado='copiado'] .codigo-icone-ok { display: inline; color: var(--success); }
+.codigo-copiar[data-estado='copiado'] .codigo-icone-copiar { display: none; }
+
 /* Impressão: no papel não há rolagem, então a caixa não corta a tabela (a quebra das
-   células é a da folha de impressão, no index.css). */
+   células é a da folha de impressão, no index.css). As cores do código na folha são as
+   do tema claro, mesmo com o aluno no tema escuro (a folha é papel branco), e a faixa
+   do Copiar não sai. */
 @media print {
   .tabela-rolagem { overflow: visible !important; max-width: none; border-radius: 0; }
   .tabela-rolagem:focus-visible, .prose-iclass pre:focus-visible { outline: none; }
+  .codigo-faixa { display: none !important; }
+  html[data-impressao] .folha-impressao {
+    --code-kw: #b3135a;
+    --code-str: #0d6b38;
+    --code-com: #5d6472;
+    --code-num: #0b57b0;
+    --code-fn: #6a3ab8;
+  }
 }

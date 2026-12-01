@@ -9,6 +9,7 @@ import { loadReadingPosition, saveReadingPosition } from './leitor/readingPositi
 import { unitHref } from './unitLinks'
 import { sameUnitScreen } from './leitor/NotaDaUnidade'
 import { resetSchoolTimeZoneCache } from '../../components/ui/SaveStatus'
+import { markdownToHtml } from '../../lib/contentMarkdown'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), released: {} }))
 
@@ -968,5 +969,81 @@ describe('[UC-LEITOR-005] Módulos do aluno · anotar trechos pelo teclado e lix
     const confirm2 = await screen.findByRole('dialog', { name: 'Excluir mensagem?' })
     fireEvent.click(within(confirm2).getByRole('button', { name: 'Excluir' }))
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/forum/comment/delete', expect.objectContaining({ commentId: 'c1' })))
+  })
+})
+
+// Fase 4, AG6 (G3-S5; CRIT-10, D3 do G3): o código da apostila saía numa cor só, sem o
+// nome da linguagem e sem botão de copiar; pelo http://IP da sala, o navegador não deixa
+// a API de copiar funcionar e o aluno ficava sem nada.
+describe('[UC-CONTEUDO-003] Módulos do aluno · código realçado com "Linguagem · Copiar"', () => {
+  const CODE_DATA = {
+    ...courseData,
+    Apostila_DES_1: '# Unidade 1\n\nTexto da apostila.\n\n```python\nprint("oi")  # saudação\n```\n\nDepois do código.',
+  }
+  let restore = []
+
+  beforeEach(() => {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => (url.startsWith('/api/data.js') ? `const courseData = ${JSON.stringify(CODE_DATA)};` : base(url, options)))
+    restore = []
+  })
+
+  afterEach(() => {
+    restore.forEach((undo) => undo())
+    delete document.execCommand
+  })
+
+  function setNavigatorCopy({ secure, clipboard }) {
+    const hadSecure = Object.getOwnPropertyDescriptor(window, 'isSecureContext')
+    const hadClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: secure })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard })
+    restore.push(() => {
+      if (hadSecure) Object.defineProperty(window, 'isSecureContext', hadSecure)
+      else delete window.isSecureContext
+      if (hadClipboard) Object.defineProperty(navigator, 'clipboard', hadClipboard)
+      else delete navigator.clipboard
+    })
+  }
+
+  it('o bloco sai realçado, com a faixa da linguagem e o botão "Copiar código Python"; a folha de impressão leva o realce sem a faixa', async () => {
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    const button = await screen.findByRole('button', { name: 'Copiar código Python' })
+    const article = document.querySelector('article.prose-iclass')
+    expect(article.querySelector('.codigo-faixa').dataset.linguagem).toBe('Python')
+    expect(article.querySelector('.codigo-faixa').nextElementSibling).toBe(article.querySelector('pre'))
+    expect(article.querySelector('pre span.tk-fn').textContent).toBe('print')
+    expect(article.querySelector('pre span.tk-com').textContent).toBe('# saudação')
+    expect(button.textContent).toBe('')
+    // A faixa não muda os trechos das anotações (p1, p2 e p3 continuam os mesmos).
+    expect(Array.from(article.querySelectorAll('p')).map((p) => p.textContent)).toEqual(['Texto da apostila.', 'Depois do código.'])
+    const sheet = printSheetHtml(markdownToHtml(CODE_DATA.Apostila_DES_1, { leitor: true }))
+    expect(sheet).toContain('tk-fn')
+    expect(sheet).not.toContain('codigo-faixa')
+  })
+
+  it('Copiar com a API do navegador: copia o código e o leitor de tela ouve "Código Python copiado."', async () => {
+    const writeText = vi.fn(async () => {})
+    setNavigatorCopy({ secure: true, clipboard: { writeText } })
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Copiar código Python' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('print("oi")  # saudação'))
+    await waitFor(() => expect(screen.getByTestId('aviso-copiar')).toHaveTextContent('Código Python copiado.'))
+    expect(screen.getByTestId('aviso-copiar')).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('pelo http://IP (sem a API e sem o execCommand) abre o ManualCopyModal com o código selecionável', async () => {
+    setNavigatorCopy({ secure: false, clipboard: undefined })
+    document.execCommand = vi.fn(() => false)
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Copiar código Python' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Selecione e copie (Ctrl+C)' })
+    const field = within(dialog).getByLabelText('Código Python')
+    expect(field).toHaveAttribute('readonly')
+    expect(field.value).toContain('print("oi")')
+    expect(screen.getByTestId('aviso-copiar')).toHaveTextContent('')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pronto' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })

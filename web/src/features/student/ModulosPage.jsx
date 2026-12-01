@@ -7,6 +7,7 @@ import { Badge } from '../../components/ui/Badge'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageState } from '../../components/ui/PageState'
 import { Modal, ConfirmDialog } from '../../components/ui/Modal'
+import { ManualCopyModal } from '../../components/ui/ManualCopyModal'
 import { Textarea } from '../../components/ui/Textarea'
 import { api } from '../../lib/api'
 import { markdownToHtml } from '../../lib/contentMarkdown'
@@ -26,6 +27,7 @@ import { schoolFromBranding } from '../../lib/printDocument'
 import SumarioUnidade from './leitor/SumarioUnidade'
 import NavegacaoUnidades, { PosicaoUnidade, unitNeighbors } from './leitor/NavegacaoUnidades'
 import NotaDaUnidade from './leitor/NotaDaUnidade'
+import { enhanceContent } from './leitor/enhanceContent'
 import {
   annotationIdForNew,
   clearReadingPosition,
@@ -73,6 +75,14 @@ const ANNOTATED_CLASSES = ['bg-warning/10', 'rounded-md', 'px-2']
 const FORUM_DELETE_CLASS = 'grid h-8 w-8 shrink-0 place-items-center rounded-md text-subtle hover:bg-surface-2 hover:text-danger'
 // Espera depois da última rolagem para guardar a posição de leitura.
 export const READING_SAVE_DELAY_MS = 400
+// O aviso "Código copiado" é limpo e escrito de novo depois desta espera, para o leitor de
+// tela ler a mesma frase outra vez quando o aluno copia de novo.
+export const COPY_STATUS_DELAY_MS = 50
+
+// Frase do leitor de tela depois do "Copiar" de um bloco de código (fase 4, AG6).
+export function copiedMessage(label) {
+  return label && label !== 'Código' ? `Código ${label} copiado.` : 'Código copiado.'
+}
 
 function moduleUnitKeys(mod) {
   return (mod.units || mod.items || []).map(unitKey).filter(Boolean)
@@ -143,6 +153,11 @@ export default function ModulosPage() {
   // Espaço abrem a anotação (leitor/anotarTrechos.js). Vale para as próximas unidades até o
   // aluno desligar.
   const [annotateMode, setAnnotateMode] = useState(false)
+  // "Copiar" dos blocos de código (fase 4, AG6; CRIT-10): o aviso ao leitor de tela e o
+  // plano B (ManualCopyModal) quando o navegador não deixa copiar (http://IP da sala).
+  const [copyStatus, setCopyStatus] = useState('')
+  const [manualCopy, setManualCopy] = useState(null)
+  const copyStatusTimerRef = useRef(null)
 
   const completed = (progress.data && progress.data.completedUnits) || {}
   const modules = readerModules(courseData, released)
@@ -225,6 +240,27 @@ export default function ModulosPage() {
     openReader(unit)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantedUnit, unitsReady, units, released[findUnitByKey(units, wantedUnit)?.key || '']])
+
+  // Faixa "Linguagem · Copiar" em cima de cada bloco de código (fase 4, AG6; D3 do G3):
+  // posta antes dos outros efeitos do texto (busca, anotações, posição de leitura), para a
+  // altura da faixa já contar quando eles rolam até um trecho. Só no leitor ao vivo; a
+  // folha de impressão usa o HTML sem a faixa.
+  useLayoutEffect(() => {
+    const root = articleRef.current
+    if (!root || !html) return undefined
+    return enhanceContent(root, {
+      onCopy: ({ result, text, label }) => {
+        clearTimeout(copyStatusTimerRef.current)
+        if (result === 'copied') {
+          setCopyStatus('')
+          copyStatusTimerRef.current = setTimeout(() => setCopyStatus(copiedMessage(label)), COPY_STATUS_DELAY_MS)
+        } else {
+          setManualCopy({ text, label: label === 'Código' ? 'Código' : `Código ${label}` })
+        }
+      },
+    })
+  }, [html])
+  useEffect(() => () => clearTimeout(copyStatusTimerRef.current), [])
 
   // Termo da busca marcado no texto (nós de texto, sem innerHTML) e o primeiro trecho à
   // vista; sai junto com o ?busca= (Tirar destaque) ou com outra unidade.
@@ -663,6 +699,8 @@ export default function ModulosPage() {
         </div>
       </Modal>
       <ConfirmDialog open={!!deleteTarget} onClose={() => setDeleteTarget(null)} onConfirm={removeForumItem} danger title="Excluir mensagem?" description="A mensagem será removida do fórum desta unidade." confirmLabel="Excluir" />
+      <ManualCopyModal open={!!manualCopy} text={manualCopy?.text} label={manualCopy?.label} onClose={() => setManualCopy(null)} />
+      <p role="status" className="sr-only" data-testid="aviso-copiar">{copyStatus}</p>
     </div>
   )
 
