@@ -315,3 +315,78 @@ describe('[UC-PACOTE-005] pastas de módulo dentro de uma pasta só, com a ficha
     expect(codes(plan)).not.toContain('pasta_agrupadora')
   })
 })
+
+// Ajuste 5 da revisão: pasta agrupadora com nome de papel ('Materiais/SA1'), pasta fora do
+// padrão só com anexos e unidade sem apostila nenhuma: nada disso recusa o pacote nem
+// manda apostila para a Biblioteca como arquivo, em silêncio.
+describe('[UC-PACOTE-005] nome de pasta nunca recusa nem esconde apostila (ajuste 5)', () => {
+  const ficha = 'Sigla: Z\n'
+  const modules = (plan) => plan.manifest.curso.structure.map((module) => [module.id, module.name, module.units.map((unit) => unit.name)])
+  const library = (plan) => plan.manifest.biblioteca.map((item) => [item.moduleId, item.originalName, !!item.hidden])
+  const plan = (map) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, typeof value === 'string' ? enc(value) : value]))), { now: 0 })
+
+  it.each(['Materiais', 'Arquivos', 'Anexos', 'Imagens'])('ficha ao lado da pasta "%s" com SA1 e SA2 dentro: a pasta com nome de papel é agrupadora', async (pasta) => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, [`U/${pasta}/SA1/a.md`]: '# A\n', [`U/${pasta}/SA2/b.md`]: '# B\n', [`U/${pasta}/SA2/anexos/l.pdf`]: '%PDF-1.4\n' })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1 · A', ['A']], ['Z_SA2', 'SA2 · B', ['B']]])
+    expect(library(result)).toEqual([['Z_SA2', 'l.pdf', false]])
+    expect(result.report.avisos.find((item) => item.codigo === 'pasta_agrupadora')).toMatchObject({ nivel: 'info', caminho: pasta })
+  })
+
+  it('com outra SA na raiz, as SAs da pasta agrupadora continuam módulos (nenhum .md vai para a Biblioteca)', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/SA1/a.md': '# A\n', 'U/Materiais/SA2/b.md': '# B\n', 'U/SA3/c.md': '# C\n', 'U/Materiais/geral.pdf': '%PDF-1.4\n' })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1 · A', ['A']], ['Z_SA2', 'SA2 · B', ['B']], ['Z_SA3', 'SA3 · C', ['C']]])
+    expect(library(result)).toEqual([['', 'geral.pdf', false]])
+  })
+
+  it('a pasta de anexos por SA ao lado das SAs não vira módulo repetido; a do professor nunca é descida', async () => {
+    const result = await plan({
+      'U/FICHA_UC_Z.md': ficha,
+      'U/SA1/apostila.md': '# A\n',
+      'U/Anexos/SA1/lista.pdf': '%PDF-1.4\n',
+      'U/_professor/SA1/apostila_prof.md': '# Prof\n',
+    })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1 · A', ['A']]])
+    expect(library(result)).toEqual([['', 'lista.pdf', false], ['', 'apostila_prof.md', true]])
+    expect(codes(result)).not.toContain('modulo_repetido')
+  })
+
+  it('pasta fora do padrão só com PDF ("Encontro 1") entra como módulo quando a unidade não tem outro, como "SA1" só com PDF', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Encontro 1/aula.pdf': '%PDF-1.4\n', 'U/cronograma.pdf': '%PDF-1.4\n' })
+    expect(modules(result)).toEqual([['Z_M1', 'Encontro 1', []]])
+    expect(library(result)).toEqual([['Z_M1', 'aula.pdf', false], ['', 'cronograma.pdf', true]])
+    expect(result.report.avisos.find((item) => item.codigo === 'pasta_fora_do_padrao')).toMatchObject({ nivel: 'aviso', caminho: 'Encontro 1' })
+    expect(codes(result)).toContain('modulo_sem_apostila')
+    // Com uma SA de verdade, a pasta fora do padrão sem apostila continua anexo do curso.
+    const withModule = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/a.md': '# A\n', 'U/Encontro 1/aula.pdf': '%PDF-1.4\n' })
+    expect(modules(withModule)).toEqual([['Z_SA1', 'SA1 · A', ['A']]])
+    expect(library(withModule)).toEqual([['', 'aula.pdf', false]])
+  })
+
+  it('SAs só com PDF dentro de uma pasta com nome de papel: cada uma vira módulo', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/SA1/a.pdf': '%PDF-1.4\n', 'U/Materiais/SA2/b.pdf': '%PDF-1.4\n' })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1', []], ['Z_SA2', 'SA2', []]])
+    expect(library(result)).toEqual([['Z_SA1', 'a.pdf', false], ['Z_SA2', 'b.pdf', false]])
+  })
+
+  it('sem apostila e sem pasta de módulo: tudo num módulo só (o professor continua escondido); sem arquivo nenhum, erro', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/anexos/x.pdf': '%PDF-1.4\n', 'U/_professor/p.md': '# P\n' })
+    expect(modules(result)).toEqual([['Z_SA1', 'U', []]])
+    expect(library(result)).toEqual([['Z_SA1', 'x.pdf', false], ['Z_SA1', 'p.md', true]])
+    expect(result.report.avisos.find((item) => item.codigo === 'sem_apostila')).toMatchObject({ nivel: 'aviso' })
+    await expect(plan({ 'U/FICHA_UC_Z.md': ficha, 'U/assets/estilo.css': 'a{}', 'U/README.md': '# Leia\n' })).rejects.toMatchObject({ code: 'no_units' })
+  })
+
+  it('Markdown numa pasta de anexos vai para a Biblioteca com aviso (não some em silêncio)', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/a.md': '# A\n', 'U/SA1/anexos/leitura.md': '# Leitura\n' })
+    expect(library(result)).toEqual([['Z_SA1', 'leitura.md', false]])
+    expect(result.report.avisos.find((item) => item.codigo === 'markdown_como_anexo')).toMatchObject({ nivel: 'aviso', caminho: 'SA1/anexos/leitura.md' })
+  })
+
+  it('relatório em texto: sem campo nenhum da ficha além da sigla, a seção da unidade não sai vazia', async () => {
+    const text = reportToText((await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/a.md': '# A\n' })).report)
+    expect(text).not.toMatch(/\nUnidade curricular\n\nO que entra/)
+    expect(text).toMatch(/\n\nO que entra\n/)
+    const full = reportToText((await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\nCarga horária: 40 h\n', 'U/SA1/a.md': '# A\n' })).report)
+    expect(full).toMatch(/\nUnidade curricular\n {2}Carga horária: 40 h\n/)
+  })
+})

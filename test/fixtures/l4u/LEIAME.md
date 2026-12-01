@@ -71,19 +71,28 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    `CHANGELOG`, `checklist`, e o estilo, programa e fonte das páginas HTML (`.css`, `.js`,
    numa pasta comum como `assets/`), que só vão dentro do ZIP de uma apostila HTML. Tipos
    que o IClass não mostra direto (`.py`, `.ino`...) entram dentro de um ZIP.
-   Arquivo solto na raiz (fora a ficha, o índice e o manifesto) e pasta sem papel vão para
-   a Biblioteca do curso; o solto na raiz vai escondido dos alunos.
 7. **Manifesto** (opcional): `manifesto.json` com `{"arquivos": [{"caminho", "sha256"}]}`
    ou um `SHA256SUMS` no formato do `sha256sum`. Arquivo diferente ou faltando vira aviso.
+8. **O que vai para a Biblioteca do curso**: arquivo solto na raiz (fora a ficha, o índice
+   e o manifesto) vai escondido dos alunos; pasta sem papel e sem apostila vai visível.
+   Exceções: sem nenhuma pasta de SA, as apostilas soltas na raiz viram um módulo só e os
+   arquivos soltos vão, visíveis, para a Biblioteca desse módulo; sem apostila nenhuma, a
+   pasta fora do padrão vira módulo só com os arquivos dela (e, sem nenhuma pasta, tudo
+   vira um módulo só). Um `.md` dentro de `anexos/` vai como arquivo para baixar, não como
+   apostila (com aviso no relatório).
 
 A pasta da unidade pode vir dentro de outras (`Pacote/RDX/...` num ZIP) e pode ter
 qualquer nome, até `Materiais` ou `Arquivos`: o IClass desce enquanto tudo estiver dentro
 de uma pasta só e fica com a pasta mais funda que tem a ficha ou as SAs logo dentro.
-As SAs também podem estar juntas numa pasta sem papel ao lado da ficha
-(`FICHA_UC_<SIGLA>.md` e `Situacoes/SA1_...`, `Situacoes/SA2_...`): cada uma vira um módulo.
+As SAs também podem estar juntas numa pasta ao lado da ficha, até com nome de papel
+(`FICHA_UC_<SIGLA>.md` e `Situacoes/SA1_...`, ou `Materiais/SA1_...`, `Materiais/SA2_...`):
+cada uma vira um módulo. Numa pasta com nome de papel (`anexos`, `imagens`...), só a SA com
+apostila; `Anexos/SA1/lista.pdf` ao lado de `SA1/apostila.md` fica como anexo do curso.
+As pastas `_professor/` e de simuladores nunca viram módulo.
 
 Nada disso recusa a pasta: nome fora do padrão, ficha faltando ou link quebrado viram
-avisos no relatório da importação.
+avisos no relatório da importação. Só é recusada a pasta sem nenhum arquivo que possa
+entrar no curso (sem apostila, PDF, planilha ou documento).
 
 ## Refazer o manifesto
 

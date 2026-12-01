@@ -32,8 +32,9 @@
 // - o manifesto da pasta (sha256 por arquivo), quando existe, é conferido: iguais,
 //   diferentes, faltando e sem hash vão para o relatório, nunca recusam o pacote;
 // - rubrica, gabarito, plano de aula (perfil.apoio) vão para a Biblioteca escondidos;
-// - nome fora do padrão (ficha, pasta de módulo) vira aviso, nunca recusa; a pasta da
-//   unidade pode vir dentro de outras pastas (commonRoot desce até ela).
+// - nome fora do padrão (ficha, pasta de módulo, pasta que agrupa as pastas de módulo,
+//   mesmo com nome de papel como 'Materiais') vira aviso, nunca recusa (unitGroups.js); a
+//   pasta da unidade pode vir dentro de outras pastas (commonRoot desce até ela).
 //
 // Uso: planUnitPackage(fonte, { profile, convertHtml, now }) e, para o .iclass-curso.zip,
 // buildUnitPackage(fonte, opções). A fonte sai de sourceFromZip(openZip(...)),
@@ -47,6 +48,7 @@ import { URL_SCHEME, baseName, clip, codeOf, compareNames, decodeText, dirName, 
 import { LAYOUTS, checkFolderManifest, chooseFicha, commonRoot, fichaNameMatcher, fileRoles, firstInteger, validateProfile } from './unitFolder.js'
 import { leaveOut, warn } from './unitReport.js'
 import { assemblePackageFiles } from './unitPackageFiles.js'
+import { groupUnitFolders } from './unitGroups.js'
 import { HTML_EXTENSIONS, MARKDOWN_EXTENSIONS, chooseApostilas } from './unitApostilas.js'
 
 // Um ponto de entrada só para a tela de importação (A5) e para os testes.
@@ -86,7 +88,8 @@ const MAX_UPLOAD_NAME = 200
 // para outra ({ de, para }, chaves): se a prévia do servidor disser que renomeou chaves,
 // esses links apontariam para a unidade antiga, e a tela monta o pacote de novo (outra
 // etiqueta) antes de importar. Lança TypeError só para perfil ou fonte inválidos
-// e Error quando a pasta não tem nada que vire unidade.
+// e Error (code 'no_units') só quando a pasta não tem nenhum arquivo que possa entrar no
+// curso (unitGroups.js).
 export async function planUnitPackage(source, options = {}) {
   const prepared = validateProfile(options.profile || DEFAULT_PROFILE)
   const { rotulos } = prepared
@@ -209,59 +212,18 @@ export async function planUnitPackage(source, options = {}) {
     return MARKDOWN_EXTENSIONS.has(ext) || HTML_EXTENSIONS.has(ext)
   }
 
-  // Grupos: cada pasta de módulo; as outras pastas e os arquivos soltos da raiz vão para a
-  // Biblioteca do curso (moduleId vazio).
-  const moduleGroups = []
-  const courseGroups = []
-  const pushModule = (folder, list) => {
-    const { folded, original, map } = foldWithMap(baseName(folder))
-    const match = prepared.modulePattern.exec(folded)
-    moduleGroups.push({ folder, files: list, numero: Number(match[1]), titulo: humanize(original.slice(map[match[0].length])), padrao: true })
+  // Grupos: cada pasta de módulo (também dentro de uma pasta que as agrupa) vira módulo; as
+  // outras pastas e os arquivos soltos da raiz vão para a Biblioteca do curso. Nome fora do
+  // padrão vira aviso, nunca recusa (groupUnitFolders, unitGroups.js).
+  const isContentFile = (file) => {
+    const ext = extensionOf(file.caminho)
+    return !special.has(file) && !PROGRAM_EXTENSIONS.has(ext) && !HTML_SUPPORT_EXTENSIONS.has(ext)
+      && !prepared.ignored.has(foldName(stemOf(baseName(file.caminho))))
   }
-  for (const [folder, entries] of topLevel) {
-    const role = folderRole(folder)
-    if (role) {
-      courseGroups.push({ folder: '', files: entries })
-      continue
-    }
-    if (isModuleFolder(folder)) {
-      pushModule(folder, entries)
-      continue
-    }
-    // Pasta sem papel que agrupa as pastas de módulo ('U/SAs/SA1', 'U/SAs/SA2', com a ficha
-    // em 'U'): cada pasta de módulo dela vira um módulo; o resto segue a regra abaixo.
-    const inner = new Map()
-    entries.forEach((file) => {
-      const parts = file.caminho.split('/')
-      if (parts.length > 2 && isModuleFolder(parts[1])) inner.set(parts[1], [...(inner.get(parts[1]) || []), file])
-    })
-    inner.forEach((innerList, sub) => pushModule(`${folder}/${sub}`, innerList))
-    const list = entries.filter((file) => !inner.has(file.caminho.split('/')[1]) || file.caminho.split('/').length < 3)
-    if (inner.size) warn(report, 'pasta_agrupadora', `As pastas de ${rotulos.moduloPlural} estavam dentro da pasta "${shortPath(folder)}"; cada uma entrou como módulo.`, { caminho: folder, nivel: 'info' })
-    if (!list.length) continue
-    const hasApostila = list.some((file) => isApostilaFile(file) && roleOfPath(file.caminho.split('/').slice(1), folder).role === 'livre')
-    if (hasApostila) {
-      moduleGroups.push({ folder, files: list, numero: null, titulo: humanize(folder), padrao: false })
-      warn(report, 'pasta_fora_do_padrao', `A pasta "${shortPath(folder)}" não segue o padrão de nome das pastas de ${rotulos.moduloPlural} (${prepared.profile.modulos.prefixos[0]}1, ${prepared.profile.modulos.prefixos[0]}01, ${prepared.profile.modulos.prefixos[0].toLowerCase()}-1); entrou como módulo, com o nome da pasta.`, { caminho: folder })
-    } else {
-      // O aviso sai depois de a Biblioteca ser montada, para dizer o que foi mesmo para lá.
-      courseGroups.push({ folder: '', files: list, pastaSemApostila: folder })
-    }
-  }
-  const looseRoot = rootFiles.filter((file) => !special.has(file))
-  const looseApostilas = looseRoot.filter((file) => isApostilaFile(file) && !prepared.ignored.has(foldName(stemOf(baseName(file.caminho)))) && !isProfessorName(baseName(file.caminho)) && !isSupportName(baseName(file.caminho)))
-  if (!moduleGroups.length && looseApostilas.length) {
-    moduleGroups.push({ folder: '', files: looseRoot, numero: 1, titulo: '', padrao: false, raiz: true })
-    warn(report, 'sem_modulos', `A pasta não tem pastas de ${rotulos.moduloPlural} (${prepared.profile.modulos.prefixos[0]}1, ${prepared.profile.modulos.prefixos[0]}2...); as apostilas soltas viraram um módulo só.`)
-  } else if (looseRoot.length) {
-    courseGroups.push({ folder: '', files: looseRoot, raiz: true })
-  }
-  if (!moduleGroups.length) {
-    const error = new Error(`Nenhuma apostila encontrada. A pasta precisa ter pastas de ${rotulos.moduloPlural} (${prepared.profile.modulos.prefixos[0]}1, ${prepared.profile.modulos.prefixos[0]}2...) com a apostila em Markdown (.md) ou HTML.`)
-    error.code = 'no_units'
-    error.report = report
-    throw error
-  }
+  const { moduleGroups, courseGroups } = groupUnitFolders({
+    topLevel, rootFiles, special, prepared, isModuleFolder, isApostilaFile, isContentFile, report,
+    roles: { folderRole, roleOfPath, isProfessorName, isSupportName },
+  })
   moduleGroups.sort((a, b) => {
     if (a.numero !== null && b.numero !== null && a.numero !== b.numero) return a.numero - b.numero
     if ((a.numero === null) !== (b.numero === null)) return a.numero === null ? 1 : -1
@@ -535,6 +497,9 @@ export async function planUnitPackage(source, options = {}) {
         origem: file.caminho,
         professor,
       })
+      if (MARKDOWN_EXTENSIONS.has(ext) && !hidden) {
+        warn(report, 'markdown_como_anexo', `"${shortPath(file.caminho)}" está numa pasta de anexos (ou numa pasta fora das de ${rotulos.moduloPlural}); foi para a Biblioteca como arquivo para baixar, sem virar unidade de leitura. Para virar unidade, ponha-o na pasta de ${rotulos.modulo.toLocaleLowerCase('pt-BR')}, fora das pastas de anexos.`, { caminho: file.caminho })
+      }
       if (apoio) {
         warn(report, 'apoio_equipe', `"${shortPath(file.caminho)}" parece ${prepared.supportLabel.toLocaleLowerCase('pt-BR')} (pelo nome); foi guardado no curso, escondido dos alunos, e não virou unidade de leitura.`, { caminho: file.caminho, nivel: 'info' })
       }

@@ -28,14 +28,17 @@ export function reportToText(report) {
   lines.push(`Importação de material: ${unidade.nome || ''}${unidade.sigla ? ` (${unidade.sigla})` : ''}`)
   if (r.perfil) lines.push(`Perfil de leitura: ${r.perfil.nome}`)
   if (r.origem && (r.origem.nome || r.origem.pastaRaiz)) lines.push(`Origem: ${r.origem.nome || r.origem.pastaRaiz}`)
-  lines.push('')
-  lines.push(`${rotulos.unidade || 'Unidade'}`)
   const fields = [
     ['Curso', unidade.curso], ['Módulo do curso', unidade.modulo], ['Carga horária', unidade.cargaHoraria !== undefined ? `${unidade.cargaHoraria} h` : ''],
     ['Encontros', unidade.encontros], ['Período', unidade.periodo], ['Turma', unidade.turma], ['Docente', unidade.docente], ['Ambientes', unidade.ambientes],
-  ]
-  fields.forEach(([label, value]) => { if (value !== undefined && value !== '') lines.push(`  ${label}: ${value}`) })
-  if (unidade.objetivo) lines.push(`  Objetivo: ${unidade.objetivo}`)
+    ['Objetivo', unidade.objetivo],
+  ].filter(([, value]) => value !== undefined && value !== '')
+  // A seção da unidade só sai com algum campo da ficha (o nome e a sigla já estão no topo).
+  if (fields.length) {
+    lines.push('')
+    lines.push(`${rotulos.unidade || 'Unidade'}`)
+    fields.forEach(([label, value]) => lines.push(`  ${label}: ${value}`))
+  }
   lines.push('')
   lines.push('O que entra')
   // Contagens como 'Rótulo: número' (sem concordância de plural; o plural central do
