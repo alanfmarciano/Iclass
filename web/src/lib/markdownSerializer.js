@@ -20,6 +20,10 @@ import { markdownToHtml, stripFileAccess } from './contentMarkdown'
 // - o texto é escapado só quando o Markdown o leria diferente ('2*3*4', '&copy;', '1.' no
 //   começo da linha, '[1]:'); o '$' das fórmulas fica como está (a fórmula é do leitor).
 // A sessão do instrutor (?access=) sai dos links e imagens de arquivo, como antes.
+// O que o editor do navegador faz também volta certo: o Enter no bloco de código (<br> ou
+// <div> por linha) vira linha nova, negritos vizinhos ('<b>Rede</b><b>s</b>') saem juntos e
+// o <details> aberto na tela para editar a resposta volta como veio do arquivo
+// (markEditorState).
 //
 // roundTripSafe(markdown) diz se a ida e volta pelo editor visual mantém a apostila: o que
 // o aluno vê (markdownToHtml no modo leitor) e o modo padrão têm de sair iguais antes e
@@ -136,12 +140,36 @@ function openTag(el) {
   return `<${tagOf(el)}${attrs}>`
 }
 
+// Estado da tela do editor que não é da apostila. Abrir um <details> no editor (clicar no
+// "Ver resposta" para editar a resposta) põe o atributo open nele; salvo assim, o aluno
+// passaria a ver a resposta já aberta. markEditorState(root) anota, ao carregar o editor,
+// se cada <details> veio aberto do arquivo; na volta vale o que veio do arquivo e a anotação
+// some. <details> sem a anotação (colado de fora) fica como está.
+const DETAILS_OPEN_MARK = 'data-iclass-aberto'
+
+export function markEditorState(root) {
+  if (!root?.querySelectorAll) return
+  root.querySelectorAll('details').forEach((details) => {
+    if (!details.hasAttribute(DETAILS_OPEN_MARK)) details.setAttribute(DETAILS_OPEN_MARK, details.hasAttribute('open') ? '1' : '0')
+  })
+}
+
+function restoreMarkedState(holder) {
+  holder.querySelectorAll(`details[${DETAILS_OPEN_MARK}]`).forEach((details) => {
+    if (details.getAttribute(DETAILS_OPEN_MARK) === '1') details.setAttribute('open', '')
+    else details.removeAttribute('open')
+    details.removeAttribute(DETAILS_OPEN_MARK)
+  })
+}
+
 // Cópia do elemento sem o que o markdownToHtml acrescenta (caixa da tabela, loading e
-// decoding da imagem) e sem a sessão do instrutor nos endereços de arquivo.
+// decoding da imagem), sem a sessão do instrutor nos endereços de arquivo e sem o estado da
+// tela do editor (<details> aberto).
 function cleanClone(el) {
   const clone = el.cloneNode(true)
   const holder = el.ownerDocument.createElement('div')
   holder.appendChild(clone)
+  restoreMarkedState(holder)
   holder.querySelectorAll(`div.${TABLE_SCROLL_CLASS}`).forEach((box) => {
     if (isTableScrollBox(box)) box.replaceWith(...Array.from(box.childNodes))
   })
@@ -235,20 +263,35 @@ function boundaryOk(char) {
   return !char || SPACE_RE.test(char) || PUNCT_RE.test(char)
 }
 
+// Ênfase que o Markdown escreve com sinais: <strong>/<b> = '**', <em>/<i> = '*',
+// <del>/<s>/<strike> = '~~' (só sem atributo).
+const DELIMITERS = { strong: '**', b: '**', em: '*', i: '*', del: '~~', s: '~~', strike: '~~' }
+
+function delimiterOf(node) {
+  const tag = tagOf(node)
+  return tag && DELIMITERS[tag] && onlyAttrs(node) ? DELIMITERS[tag] : ''
+}
+
 // '**' e '~~' só valem se o Markdown os enxerga como abre e fecha (regra de "flanco" do
 // CommonMark). Quando não (como em 'a**.b.**c'), sai a tag crua (<strong>, <em>, <del>).
-function delimited(el, delim, ctx) {
-  const inner = serializeInline(el.childNodes, ctx)
+// group são elementos vizinhos da mesma ênfase ('<b>Rede</b><b>s</b>', que o editor do
+// navegador produz): saem juntos, '**Redes**', e não '**Rede****s**' (o aluno leria os
+// asteriscos).
+function delimited(group, delim, ctx, forceRaw = false) {
+  const first = group[0]
+  const last = group[group.length - 1]
+  const inner = group.map((el) => serializeInline(el.childNodes, ctx)).join('')
   if (!inner.trim()) return inner
   const lead = /^\s*/.exec(inner)[0]
   const trail = /\s*$/.exec(inner)[0]
   const core = inner.slice(lead.length, inner.length - trail.length)
-  const before = lead ? ' ' : lastChar(el.previousSibling)
-  const after = trail ? ' ' : firstChar(el.nextSibling)
+  const before = lead ? ' ' : lastChar(first.previousSibling)
+  const after = trail ? ' ' : firstChar(last.nextSibling)
   const opens = !PUNCT_RE.test(core.charAt(0)) || boundaryOk(before)
   const closes = !PUNCT_RE.test(core.slice(-1)) || boundaryOk(after)
-  if (opens && closes) return `${lead}${delim}${core}${delim}${trail}`
-  return `${lead}<${tagOf(el)}>${core}</${tagOf(el)}>${trail}`
+  const tag = tagOf(first)
+  if (!forceRaw && opens && closes) return `${lead}${delim}${core}${delim}${trail}`
+  return `${lead}<${tag}>${core}</${tag}>${trail}`
 }
 
 function rawInline(el, ctx) {
@@ -289,10 +332,9 @@ function serializeInlineNode(node, ctx) {
   if (tag === 'img') return serializeImage(node)
   if (tag === 'a') return serializeLink(node, ctx)
   const plain = onlyAttrs(node)
-  if (plain && (tag === 'strong' || tag === 'b')) return delimited(node, '**', ctx)
-  if (plain && (tag === 'em' || tag === 'i')) return delimited(node, '*', ctx)
-  if (plain && (tag === 'del' || tag === 's' || tag === 'strike')) return delimited(node, '~~', ctx)
-  if (plain && tag === 'code') return codeSpan(node.textContent, ctx)
+  const delim = delimiterOf(node)
+  if (delim) return delimited([node], delim, ctx)
+  if (plain && tag === 'code') return codeSpan(codeText(node), ctx)
   // <span> e <font> sem atributo vêm do editor do navegador: só o conteúdo fica.
   if (plain && (tag === 'span' || tag === 'font')) return serializeInline(node.childNodes, ctx)
   return rawInline(node, ctx)
@@ -301,13 +343,43 @@ function serializeInlineNode(node, ctx) {
 const ODD_BACKSLASH_END_RE = /(^|[^\\])(?:\\\\)*\\$/
 const ASCII_PUNCT_START_RE = /^[!-/:-@[-`{-~]/
 
+const EMPHASIS_CHARS = '*~'
+
 function serializeInline(nodes, ctx) {
   let out = ''
   let lastWasCode = false
-  for (const node of Array.from(nodes)) {
-    if (node === ctx.skipNode) continue
-    const part = serializeInlineNode(node, ctx)
+  // O último pedaço terminou com o sinal de fechar de uma ênfase ('**a**').
+  let lastWasDelimited = false
+  // <span> e <font> sem atributo vêm do editor do navegador: só o conteúdo conta (e a
+  // ênfase de dentro junta com a vizinha de fora).
+  const list = []
+  const collect = (items) => {
+    for (const node of Array.from(items)) {
+      if (node === ctx.skipNode || (node.nodeType === TEXT_NODE && !node.data)) continue
+      if (['span', 'font'].includes(tagOf(node)) && onlyAttrs(node)) collect(node.childNodes)
+      else list.push(node)
+    }
+  }
+  collect(nodes)
+  for (let index = 0; index < list.length; index += 1) {
+    const node = list[index]
+    const delim = delimiterOf(node)
+    let group = null
+    if (delim) {
+      group = [node]
+      while (index + 1 < list.length && delimiterOf(list[index + 1]) === delim) group.push(list[(index += 1)])
+    }
+    let part = group ? delimited(group, delim, ctx) : serializeInlineNode(node, ctx)
     if (!part) continue
+    const isDelimited = !!group && part.startsWith(delim) && part.endsWith(delim)
+    // Sinal de ênfase colado em outro igual ('**a**' e '*b*', 'a*' e '**b**') mudaria a
+    // ênfase: o texto ganha barra; duas ênfases diferentes, a segunda sai com a tag crua.
+    const tail = out.slice(-1)
+    if (tail && EMPHASIS_CHARS.includes(tail) && part.startsWith(tail) && !ODD_BACKSLASH_END_RE.test(out.slice(0, -1))) {
+      if (!lastWasDelimited) out = `${out.slice(0, -1)}\\${tail}`
+      else if (group) part = delimited(group, delim, ctx, true)
+      else part = `\\${part}`
+    }
     const isCode = node.nodeType === ELEMENT_NODE && tagOf(node) === 'code' && part.startsWith('`')
     // 'Veja!' seguido de um link viraria imagem (![...](...)).
     if (part.startsWith('[') && out.endsWith('!') && !ODD_BACKSLASH_END_RE.test(out.slice(0, -1))) out = `${out.slice(0, -1)}\\!`
@@ -317,6 +389,7 @@ function serializeInline(nodes, ctx) {
     if (ODD_BACKSLASH_END_RE.test(out) && ASCII_PUNCT_START_RE.test(part)) out += '\\'
     out += part
     lastWasCode = isCode
+    lastWasDelimited = isDelimited && !part.startsWith('<')
   }
   return out
 }
@@ -361,6 +434,30 @@ function serializeHeading(el, ctx) {
   return `${'#'.repeat(level)}${text ? ` ${text}` : ''}`
 }
 
+// Texto de um bloco de código como o professor o vê no editor. O Enter do navegador dentro
+// do <pre> não escreve '\n': põe um <br> (Chrome) ou abre um <div>/<p> por linha. Com o
+// textContent, a linha nova grudava na anterior ('a = 1<br>b = 2' virava 'a = 1b = 2').
+const CODE_LINE_BLOCKS = new Set(['div', 'p', 'li', 'pre', 'tr', ...HTML_BLOCK_TAGS])
+
+function codeText(node) {
+  let out = ''
+  const newline = () => { if (out && !out.endsWith('\n')) out += '\n' }
+  const visit = (current) => {
+    for (const child of Array.from(current.childNodes)) {
+      if (child.nodeType === TEXT_NODE) out += child.data
+      else if (child.nodeType !== ELEMENT_NODE) continue
+      else if (tagOf(child) === 'br') out += '\n'
+      else if (CODE_LINE_BLOCKS.has(tagOf(child))) {
+        newline()
+        visit(child)
+        newline()
+      } else visit(child)
+    }
+  }
+  visit(node)
+  return out
+}
+
 function serializeCode(pre) {
   const children = Array.from(pre.childNodes).filter((node) => !isBlank(node))
   const code = children.length === 1 && tagOf(children[0]) === 'code' ? children[0] : null
@@ -369,7 +466,7 @@ function serializeCode(pre) {
   const languages = classes.filter((name) => /^language-[^\s`]+$/.test(name))
   if (classes.length !== languages.length || languages.length > 1) return null
   const language = languages.length ? languages[0].slice('language-'.length) : ''
-  let content = code.textContent || ''
+  let content = codeText(code)
   if (!content.endsWith('\n')) content += '\n'
   const runs = content.match(/^ {0,3}`{3,}/gm) || []
   const longest = runs.reduce((max, run) => Math.max(max, run.trim().length), 0)
@@ -658,12 +755,30 @@ function differences(htmlBefore, htmlAfter) {
 // HTML que nenhum dos dois modos mostra e que o editor visual apagaria ao salvar.
 const HIDDEN_TAG_RE = /<(script|style|iframe|object|embed|svg|math|template|noscript|link|meta|base|frame|frameset)\b/i
 
+// Rótulo de um link de referência ('[texto][rótulo]', '[rótulo][]' ou '[rótulo]'), como o
+// marked guarda (minúsculas, espaços juntos).
+function normalizeLabel(label) {
+  return String(label).trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function referenceLabel(raw) {
+  const full = /\]\s*\[([^\]]*)\]$/.exec(raw)
+  if (full && full[1].trim()) return normalizeLabel(full[1])
+  const short = /^!?\[([\s\S]*?)\](?:\s*\[\])?$/.exec(raw)
+  return short ? normalizeLabel(short[1]) : null
+}
+
 function hiddenContent(markdown) {
   const motivos = []
   let comment = false
   const tags = new Set()
+  const usedLabels = new Set()
   const visit = (tokens) => {
     for (const token of tokens || []) {
+      if (token.type === 'link' || token.type === 'image') {
+        const label = referenceLabel(String(token.raw || ''))
+        if (label !== null) usedLabels.add(label)
+      }
       if (token.type === 'html' || token.type === 'tag') {
         const raw = String(token.raw || token.text || '')
         if (raw.includes('<!--')) comment = true
@@ -676,8 +791,14 @@ function hiddenContent(markdown) {
       if (token.rows) token.rows.forEach((row) => row.forEach((cell) => visit(cell.tokens)))
     }
   }
-  visit(marked.lexer(markdown, { gfm: true, breaks: false }))
+  const tokens = marked.lexer(markdown, { gfm: true, breaks: false })
+  visit(tokens)
   if (comment) motivos.push('comentário escondido (<!-- ... -->)')
+  // Definição de link que nenhum link usa ('[//]: # (nota)', jeito comum de escrever nota
+  // escondida no Markdown): o modo visual não a mostra e ela sumiria ao salvar. A que é
+  // usada vira link comum no texto, com o mesmo endereço.
+  const unused = Object.keys(tokens.links || {}).filter((label) => !usedLabels.has(label))
+  if (unused.length) motivos.push(`nota escondida ou definição de link sem uso (${unused.slice(0, 3).map((label) => `[${label}]:`).join(', ')})`)
   if (tags.has('math')) motivos.push('fórmula escrita em MathML (<math>)')
   tags.delete('math')
   if (tags.size) motivos.push(`HTML que o editor visual não mostra (${Array.from(tags).map((tag) => `<${tag}>`).join(', ')})`)

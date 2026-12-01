@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { markdownToHtml } from './contentMarkdown'
 import * as contentMarkdown from './contentMarkdown'
-import { htmlToMarkdown, roundTripSafe } from './markdownSerializer'
+import { htmlToMarkdown, markEditorState, roundTripSafe } from './markdownSerializer'
 
 // Editor sem perda (fase 4, AG8; L4U e CRIT-10, D11 e contrato C-G3-2 do G3). O editor visual
 // mostra markdownToHtml(apostila) e salva htmlToMarkdown(editor): a volta tem de dar a mesma
@@ -122,6 +122,45 @@ describe('[UC-CONTEUDO-005] htmlToMarkdown: ida e volta fiel pelo editor visual'
     expect(back).toBe('[pdf](/uploads/a.pdf) <img src="/uploads/x.png" alt="x" width="50">\n')
   })
 
+  it('Enter dentro do bloco de código (<br> do Chrome, <div> por linha) vira linha nova, sem grudar', () => {
+    // Revisor do AG8: 'a = 1<br>b = 2' virava 'a = 1b = 2' (o textContent descartava o <br>).
+    expect(fromHtml('<pre><code class="language-python">a = 1<br>b = 2\n</code></pre>')).toBe('```python\na = 1\nb = 2\n```\n')
+    expect(fromHtml('<pre><code>linha1<div>linha2</div><div><br></div><div>linha4</div></code></pre>')).toBe('```\nlinha1\nlinha2\n\nlinha4\n```\n')
+    // O mesmo no caminho do editor: Enter no fim da primeira linha de um bloco que veio do arquivo.
+    const root = parse(markdownToHtml('```python\nx = 1\ny = 2\n```\n'))
+    const text = root.querySelector('code').firstChild
+    text.splitText('x = 1'.length)
+    text.after(root.ownerDocument.createElement('br'), root.ownerDocument.createTextNode('z = 3'))
+    expect(htmlToMarkdown(root)).toBe('```python\nx = 1\nz = 3\ny = 2\n```\n')
+    // Código no meio do texto com quebra: espaço, sem juntar as palavras.
+    expect(fromHtml('<p>use <code>a<br>b</code></p>')).toBe('use `a b`\n')
+  })
+
+  it('<details> aberto no editor para editar a resposta é salvo como veio do arquivo', () => {
+    const markdown = '<details open>\n<summary>A</summary>\n\nx\n\n</details>\n\n<details>\n<summary>Ver resposta</summary>\n\ny\n\n</details>\n'
+    const root = parse(markdownToHtml(markdown))
+    markEditorState(root)
+    const [first, second] = root.querySelectorAll('details')
+    first.removeAttribute('open')
+    second.setAttribute('open', '')
+    second.querySelector('p').textContent = 'y editado'
+    const back = htmlToMarkdown(root)
+    expect(back).toBe('<details open>\n<summary>A</summary>\n\nx\n\n</details>\n\n<details>\n<summary>Ver resposta</summary>\n\ny editado\n\n</details>\n')
+    expect(back).not.toContain('data-iclass')
+    // Sem a anotação (HTML de fora), o open fica como está.
+    expect(fromHtml('<details open><summary>S</summary><p>t</p></details>')).toContain('<details open>')
+  })
+
+  it('negritos vizinhos (<strong> e <b> do navegador) saem juntos, sem asteriscos para o aluno', () => {
+    // Revisor do AG8: '<b>a</b><b>b</b>' virava '**a****b**' e o aluno lia 'a****b'.
+    const back = fromHtml('<p><strong>Rede</strong><b>s</b> e <i>x</i><span><i>y</i></span>, <del>a</del><s>b</s>; <em>e</em><strong>f</strong>; 2*<b>3</b> e <b>4</b>*5</p>')
+    expect(back).toBe('**Redes** e *xy*, ~~ab~~; *e*<strong>f</strong>; 2\\***3** e **4**\\*5\n')
+    const html = parse(markdownToHtml(back))
+    expect(html.textContent).toBe('Redes e xy, ab; ef; 2*3 e 4*5\n')
+    expect(Array.from(html.querySelectorAll('strong')).map((el) => el.textContent)).toEqual(['Redes', 'f', '3', '4'])
+    expect(html.querySelector('em').textContent).toBe('xy')
+  })
+
   it('o conversor antigo destruía tabela, linguagem, h4, linha e <details>; o novo não', () => {
     const markdown = '#### Passo\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```python\nx = 1\n```\n\n---\n\n<details>\n<summary>Ver</summary>\n\nResposta\n\n</details>\n'
     const html = parse(markdownToHtml(viaEditor(markdown)))
@@ -147,6 +186,14 @@ describe('[UC-CONTEUDO-005] roundTripSafe: o modo visual só abre o que preserva
     const math = roundTripSafe('<math><mi>x</mi></math>\n')
     expect(math.seguro).toBe(false)
     expect(math.motivos[0]).toBe('fórmula escrita em MathML (<math>)')
+  })
+
+  it('nota escondida com definição de link sem uso ([//]: # (nota)) não é segura; a usada é', () => {
+    // Revisor do AG8: a nota sumia ao salvar pelo Visual e a trava dizia seguro.
+    expect(roundTripSafe('Texto\n\n[//]: # (nota do professor)\n')).toEqual({ seguro: false, motivos: ['nota escondida ou definição de link sem uso ([//]:)'] })
+    expect(roundTripSafe('x [y][r]\n\n[r]: http://a\n[s]: http://b\n').motivos).toEqual(['nota escondida ou definição de link sem uso ([s]:)'])
+    // Usadas ([texto][rótulo], [rótulo][] e [rótulo]) viram link comum com o mesmo endereço.
+    expect(roundTripSafe('Veja [a][ref], [b] e [C d][].\n\n[ref]: http://x\n[b]: http://y\n[c  D]: http://z\n')).toEqual({ seguro: true, motivos: [] })
   })
 
   it('cifrão escrito com barra viraria fórmula: não é seguro, com o trecho no motivo', () => {

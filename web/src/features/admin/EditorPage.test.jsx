@@ -406,6 +406,40 @@ describe('[UC-CONTEUDO-005] Editor sem perda: tabela, código e <details> pelo m
   })
 })
 
+// Achados do revisor do AG8 (rodada 1): o que o editor do navegador faz na tela.
+describe('[UC-CONTEUDO-005] Editor sem perda: Enter no código, resposta aberta e parágrafo novo', () => {
+  it('Enter dentro do bloco de código (o Chrome põe <br>) grava a linha nova separada', async () => {
+    mockApostila(APOSTILA_RICA)
+    const editor = await openApostila()
+    const text = editor.querySelector('pre code').firstChild
+    text.splitText('print("oi")'.length)
+    text.after(document.createElement('br'), document.createTextNode('LINHA_NOVA = 1'))
+    fireEvent.input(editor)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    expect(mocks.put.mock.calls[0][1].markdownText).toContain('```python\nprint("oi")\nLINHA_NOVA = 1\n```')
+  })
+
+  it('abrir o "Ver resposta" no editor e mudar outro texto não grava a resposta aberta para o aluno', async () => {
+    mockApostila(APOSTILA_RICA)
+    const editor = await openApostila()
+    editor.querySelector('details').setAttribute('open', '')
+    const paragraph = Array.from(editor.querySelectorAll('p')).find((p) => p.textContent.includes('cabos'))
+    paragraph.textContent = 'Texto da aula sobre fibra.'
+    fireEvent.input(editor)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    const saved = mocks.put.mock.calls[0][1].markdownText
+    expect(saved).toContain('<details>\n<summary>Ver resposta</summary>')
+    expect(saved).not.toMatch(/<details open|data-iclass/)
+    expect(saved).toContain('Texto da aula sobre fibra.')
+  })
+
+  it('ao entrar no editor, o Enter passa a abrir parágrafo (<p>), e não <div>', async () => {
+    const editor = await openApostila()
+    fireEvent.focusIn(editor)
+    expect(execCommand).toHaveBeenCalledWith('defaultParagraphSeparator', false, 'p')
+  })
+})
+
 // Achados do revisor do AG8a.
 describe('[UC-CONFIRMACAO-002] Link do Editor: endereço com & e seleção que pega parte de um link', () => {
   it('link novo sem seleção: o & do endereço vai escapado no HTML (não vira entidade)', async () => {

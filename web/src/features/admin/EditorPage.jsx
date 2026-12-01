@@ -29,7 +29,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
 import { markdownToHtml, resolveContentUrl } from '../../lib/contentMarkdown'
-import { htmlToMarkdown, roundTripSafe } from '../../lib/markdownSerializer'
+import { htmlToMarkdown, markEditorState, roundTripSafe } from '../../lib/markdownSerializer'
 import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { EditorLinkDialog } from './EditorLinkDialog'
@@ -59,6 +59,16 @@ function escapeHtml(value) {
 // de que o modo visual preservaria a apostila roda de novo quando o professor para de
 // digitar.
 const RECHECK_DELAY_MS = 600
+
+// Enter no editor do navegador abre <p>, e não <div> (o padrão do Chrome e do Firefox):
+// o <div> seria salvo como HTML cru e não contaria como parágrafo nas anotações do leitor.
+function preferParagraphs() {
+  try {
+    document.execCommand?.('defaultParagraphSeparator', false, 'p')
+  } catch {
+    // Navegador sem o comando: o Enter segue o padrão dele.
+  }
+}
 
 // Link (<a>) onde está o nó, sem sair do editor.
 function closestAnchor(node, root) {
@@ -101,6 +111,9 @@ export default function EditorPage() {
   const checkedMarkdown = useRef(null)
   const avisoId = useId()
   const editorRef = useRef(null)
+  // O HTML que está no editor visual (e em qual elemento): o editor só é recarregado quando
+  // a apostila muda ou quando o modo visual abre de novo.
+  const shownHtml = useRef({ editor: null, html: null })
   const fileRef = useRef(null)
   const toast = useToast()
 
@@ -145,9 +158,14 @@ export default function EditorPage() {
   }, [structure])
 
   useEffect(() => {
-    if (editorRef.current && mode === 'visual' && editorRef.current.innerHTML !== html) {
-      editorRef.current.innerHTML = html
-    }
+    const editor = editorRef.current
+    if (!editor || mode !== 'visual') return
+    if (shownHtml.current.editor === editor && shownHtml.current.html === html) return
+    editor.innerHTML = html
+    // Anota o que é da tela e não da apostila (o <details> que veio aberto ou fechado): abrir
+    // a resposta para editá-la não grava a resposta aberta para o aluno.
+    markEditorState(editor)
+    shownHtml.current = { editor, html }
   }, [html, mode])
 
   // No modo Markdown, o Visual liga ou desliga conforme o texto: a conferência roda de
@@ -502,6 +520,7 @@ export default function EditorPage() {
                 contentEditable={!loading}
                 suppressContentEditableWarning
                 onInput={syncFromEditor}
+                onFocus={preferParagraphs}
               />
             ) : (
               <Textarea
