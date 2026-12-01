@@ -553,3 +553,51 @@ test('[UC-ACESSIBILIDADE-001] auditarTela mede cada texto de um fundo só de gra
     const depois = await page.evaluate(lista => lista.map(id => document.getElementById(id).getAttribute('style')), ids);
     expect(depois).toEqual([null, null, null, null, null, null]);
 });
+
+// Ajuste 1 do AGpend: o filho de fundo semitransparente (o bg-white/10 ou bg-black/10 de um
+// selo sobre o cartão em gradiente) era tratado como fundo próprio, e o texto dele ficava de
+// fora da escolha da parada: o axe o media contra a mistura com a parada escolhida para OUTRO
+// texto (a ponta escura, a pior para o texto preto do cartão) e o selo claro passava, embora
+// fique perto de 1,1:1 na ponta branca (falso verde). Agora o selo semitransparente ganha a
+// cor dele misturada à pior parada para os textos de dentro dele.
+const TELA_GRADIENTE_SEMITRANSPARENTE = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Gradiente com selo semitransparente</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; }
+  .cartao { padding: 8px; color: #000; background-image: linear-gradient(90deg, #ffffff, #333333); }
+  .selo { padding: 2px 4px; }
+  .escurinho { background-color: rgba(0, 0, 0, 0.1); color: #eeeeee; }
+  .leitoso { background-color: rgba(255, 255, 255, 0.9); color: #000; }
+  .dentro { background-color: rgba(0, 0, 0, 0.1); }
+</style></head>
+<body><main>
+  <h1>Gradiente com selo semitransparente</h1>
+  <div class="cartao" id="cartao"><span class="selo escurinho" id="chip">Selo claro</span> Texto preto do cartão</div>
+  <div class="cartao" id="cartao-leitoso">Texto preto <span class="selo leitoso" id="chip-leitoso">Selo leitoso</span></div>
+  <div class="cartao" id="cartao-camadas">Texto preto <span class="selo escurinho" id="chip-fora"><b class="dentro" id="chip-dentro">Selo em duas camadas</b></span></div>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela mede o texto de um selo semitransparente sobre o gradiente contra a pior parada para ele', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(TELA_GRADIENTE_SEMITRANSPARENTE);
+
+    const resultado = await auditarTela(page, 'Gradiente com selo semitransparente');
+    const detalhe = descreverResultado(resultado);
+    // Os três cartões falham no texto preto (ponta cinza-escura); o selo claro e o de duas
+    // camadas falham na ponta branca; o selo leitoso (branco a 90%) passa nas duas pontas.
+    expect(resultado.porRegra, detalhe).toEqual({ 'color-contrast': 5 });
+    expect([...resultado.violacoes[0].alvos].sort()).toEqual(['#cartao', '#cartao-camadas', '#cartao-leitoso', '#chip', '#chip-dentro']);
+    expect(resultado.contraste.incompletos, detalhe).toBe(0);
+
+    // Durante a neutralização: o selo claro fica com o preto a 10% sobre o branco (229, pelo
+    // alfa que o navegador guarda); o de duas camadas, com a camada de fora sobre o branco (a
+    // de dentro o axe mistura por cima); o leitoso não ganha cor (a pior parada dele é a do
+    // cartão) e continua semitransparente.
+    const ids = ['cartao', 'chip', 'chip-leitoso', 'chip-fora', 'chip-dentro'];
+    await ligarNeutralizacao(page);
+    const durante = await page.evaluate(lista => lista.map(id => getComputedStyle(document.getElementById(id)).backgroundColor), ids);
+    await desligarNeutralizacao(page);
+    expect(durante).toEqual(['rgb(51, 51, 51)', 'rgb(229, 229, 229)', 'rgba(255, 255, 255, 0.9)', 'rgb(229, 229, 229)', 'rgba(0, 0, 0, 0.1)']);
+    const depois = await page.evaluate(lista => lista.map(id => document.getElementById(id).getAttribute('style')), ids);
+    expect(depois).toEqual([null, null, null, null, null]);
+});

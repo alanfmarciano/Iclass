@@ -197,7 +197,9 @@ function neutralizarNoQuadro(css) {
   // de linhas finas) é enfeite por cima da cor de base e fica de fora; imagem (url) também,
   // porque não tem cor para tirar. Cada texto é medido contra a pior parada para ele: o
   // elemento fica com a cor do texto direto dele, e o filho sem fundo próprio que tem texto
-  // ganha a cor dele (dois textos de cores diferentes no mesmo cartão, duas medidas).
+  // ganha a cor dele (dois textos de cores diferentes no mesmo cartão, duas medidas). O
+  // filho de fundo semitransparente (selo bg-white/10 sobre o cartão) ganha a cor dele
+  // misturada à pior parada para os textos de dentro dele.
   const tela = document.createElement('canvas');
   tela.width = 1;
   tela.height = 1;
@@ -270,44 +272,71 @@ function neutralizarNoQuadro(css) {
     for (let i = pilha.length - 1; i >= 0; i -= 1) base = misturar(pilha[i], base);
     return base;
   };
-  // Fundo próprio: cor com alguma opacidade ou imagem (gradiente ou url). O texto debaixo
-  // dele é medido contra esse fundo, não contra o gradiente de um ancestral.
-  const temFundoProprio = elemento => {
+  // Fundo próprio: cor opaca ou imagem (gradiente ou url). O texto debaixo dele é medido
+  // contra esse fundo, não contra o gradiente de um ancestral. Cor semitransparente (o
+  // bg-white/10 ou bg-black/10 de um selo sobre o cartão) não cobre: o gradiente aparece
+  // por baixo dela, e o texto do selo mede contra a mistura dela com a pior parada para ELE.
+  const fundoProprio = elemento => {
     const estilo = getComputedStyle(elemento);
-    return paraRgba(estilo.backgroundColor)[3] > 0 || estilo.backgroundImage !== 'none';
+    if (estilo.backgroundImage !== 'none') return 'cobre';
+    const cor = paraRgba(estilo.backgroundColor);
+    if (cor[3] >= 0.999) return 'cobre';
+    return cor[3] > 0 ? cor : null;
   };
   // Quem segura o fundo de cada texto do elemento de gradiente: o próprio elemento (texto
-  // direto nele) ou o elemento pai do texto, quando nada entre os dois tem fundo próprio.
-  // Cada um leva as cores de texto dele; o elemento leva também a própria cor. Texto de
-  // MathML ou SVG fica com o primeiro ancestral HTML (o <p> da fórmula): fundo pintado em
-  // cada <mi> o axe não lê direito (contraste "incompleto" em cada letra), e o <text> do
-  // SVG nem pinta fundo de CSS.
+  // direto nele), o elemento pai do texto, quando nada entre os dois tem fundo próprio, ou o
+  // filho de fundo semitransparente mais perto do elemento, quando há um no caminho. Cada
+  // dono leva os textos dele: a cor e as camadas semitransparentes entre o fundo do dono e o
+  // texto (a do próprio dono primeiro). Texto de MathML ou SVG fica com o primeiro ancestral
+  // HTML (o <p> da fórmula): fundo pintado em cada <mi> o axe não lê direito (contraste
+  // "incompleto" em cada letra), e o <text> do SVG nem pinta fundo de CSS.
   const HTML = 'http://www.w3.org/1999/xhtml';
   const donosDosTextos = elemento => {
-    const donos = new Map([[elemento, new Set([getComputedStyle(elemento).color])]]);
+    const donos = new Map([[elemento, { camada: null, textos: [{ cor: getComputedStyle(elemento).color, camadas: [] }] }]]);
     const passeio = document.createTreeWalker(elemento, NodeFilter.SHOW_TEXT);
     for (let no = passeio.nextNode(), vistos = 0; no && vistos < 500; no = passeio.nextNode(), vistos += 1) {
       let dono = no.parentElement;
       if (!no.textContent.trim() || !dono) continue;
       let coberto = false;
+      // Do texto para cima: as camadas semitransparentes, da de dentro para a de fora.
+      const caminho = [];
       for (let atual = dono; atual && atual !== elemento; atual = atual.parentElement) {
-        if (temFundoProprio(atual)) { coberto = true; break; }
+        const fundo = fundoProprio(atual);
+        if (fundo === 'cobre') { coberto = true; break; }
+        if (fundo) caminho.push({ elemento: atual, cor: fundo });
       }
       if (coberto) continue;
       const cor = getComputedStyle(dono).color;
-      while (dono !== elemento && dono.parentElement && dono.namespaceURI !== HTML) dono = dono.parentElement;
-      if (!donos.has(dono)) donos.set(dono, new Set());
-      donos.get(dono).add(cor);
+      let camada = null;
+      let camadas = [];
+      if (caminho.length) {
+        // O dono é o de fora; as camadas vão de fora para dentro (a do dono primeiro).
+        caminho.reverse();
+        dono = caminho[0].elemento;
+        camada = caminho[0].cor;
+        camadas = caminho.map(item => item.cor);
+      } else {
+        while (dono !== elemento && dono.parentElement && dono.namespaceURI !== HTML) dono = dono.parentElement;
+      }
+      if (!donos.has(dono)) donos.set(dono, { camada, textos: [] });
+      donos.get(dono).textos.push({ cor, camadas });
     }
     return donos;
   };
-  // A parada de pior contraste para estas cores de texto.
-  const piorParada = (candidatos, cores) => {
-    const textos = [...cores].map(paraRgba).filter(cor => cor[3] > 0);
+  // A parada de pior contraste para estes textos, cada um com as camadas de cima dele.
+  const piorParada = (candidatos, textos) => {
+    const medidos = textos
+      .map(texto => ({ cor: paraRgba(texto.cor), camadas: texto.camadas }))
+      .filter(texto => texto.cor[3] > 0);
     let escolhido = candidatos[0];
     let pior = Infinity;
     for (const candidato of candidatos) {
-      const menor = textos.length ? Math.min(...textos.map(texto => contraste(texto, candidato))) : Infinity;
+      let menor = Infinity;
+      for (const texto of medidos) {
+        let fundo = candidato;
+        for (const camada of texto.camadas) fundo = misturar(camada, fundo);
+        menor = Math.min(menor, contraste(texto.cor, fundo));
+      }
       if (menor < pior) {
         pior = menor;
         escolhido = candidato;
@@ -344,13 +373,16 @@ function neutralizarNoQuadro(css) {
     // cor só dele, posta no filho.
     // O filho só ganha cor própria quando a pior parada dele é outra: o resto mede contra a
     // cor do elemento, como antes, sem fundo pintado a mais.
+    // O filho de fundo semitransparente ganha a mistura da cor dele com a pior parada para
+    // os textos dele (o axe mistura as camadas de dentro por cima dela).
     const donos = donosDosTextos(elemento);
-    const doElemento = piorParada(candidatos, donos.get(elemento));
+    const doElemento = piorParada(candidatos, donos.get(elemento).textos);
     substituto.set(elemento, doElemento);
-    for (const [dono, cores] of donos) {
+    for (const [dono, { camada, textos }] of donos) {
       if (dono === elemento) continue;
-      const cor = piorParada(candidatos, cores);
-      if (cor.join(',') !== doElemento.join(',')) substituto.set(dono, cor);
+      const cor = piorParada(candidatos, textos);
+      if (cor.join(',') === doElemento.join(',')) continue;
+      substituto.set(dono, camada ? misturar(camada, cor).map(v => Math.round(v)) : cor);
     }
   }
   const fundos = [];
