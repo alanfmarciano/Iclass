@@ -345,7 +345,10 @@ async function openPageFile(filePath, index, entry) {
 // sem um Host reconhecível, 'self'.
 function sourceBase(req, token) {
     const host = String((req && typeof req.get === 'function' && req.get('host')) || '');
-    if (!token || !/^[A-Za-z0-9.-]+(?::\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](?::\d{1,5})?$/.test(host)) return "'self'";
+    // Só um token no formato entra na CSP: o caminho cru pode ter ';' e espaço codificado,
+    // e um segmento qualquer escrito na política acrescentaria diretivas a ela.
+    if (!token || !TOKEN_PATTERN.test(token)) return "'self'";
+    if (!/^[A-Za-z0-9.-]+(?::\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](?::\d{1,5})?$/.test(host)) return "'self'";
     const protocol = req.secure || req.protocol === 'https' ? 'https' : 'http';
     return `${protocol}://${host}/pagina-web/${token}/`;
 }

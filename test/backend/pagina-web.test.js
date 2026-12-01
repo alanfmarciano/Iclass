@@ -252,6 +252,11 @@ test('[UC-MATERIAL-103] a página e os arquivos saem com a CSP isolada, o tipo r
     assert.equal(page.headers['referrer-policy'], 'no-referrer');
     assert.match(page.headers['cache-control'], /no-store/);
     assert.equal(page.headers['set-cookie'], undefined);
+    // Um segmento de token qualquer (com ';') não entra na política: a recusa sai com 'self'.
+    const injected = await request(app).get('/pagina-web/a;script-src-elem%20*;/x.html');
+    assert.ok([403, 404].includes(injected.status));
+    assert.ok(!injected.headers['content-security-policy'].includes('script-src-elem'), injected.headers['content-security-policy']);
+    assert.match(injected.headers['content-security-policy'], /^sandbox allow-scripts; default-src 'none'; script-src 'self' /);
 
     const base = url.replace(/apostila\.html$/, '');
     const css = await request(app).get(`${base}estilo.css`);
