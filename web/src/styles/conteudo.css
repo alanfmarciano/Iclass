@@ -1,0 +1,178 @@
+/* Conteúdo da apostila (fase 4, AG2; UXA-15, D3 e contrato C-G3-6 do G3).
+   Importado por web/src/lib/contentMarkdown.js, que gera o HTML destas regras: quem
+   mostra apostila, ajuda, termos ou instruções de atividade já recebe estes estilos.
+   As regras de base de .prose-iclass (títulos, código, tabela) e a folha de impressão
+   continuam no index.css; aqui fica só o que a fase 4 acrescenta ao conteúdo, para o
+   index.css não virar disputa entre as trilhas. */
+
+/* Listas com marcador: o reset do Tailwind (preflight) zera list-style e os "Objetivos"
+   e os passos da apostila viravam parágrafos recuados. Lista dentro de lista muda o
+   marcador. */
+.prose-iclass ul { list-style: disc; }
+.prose-iclass ul ul { list-style: circle; }
+.prose-iclass ul ul ul { list-style: square; }
+.prose-iclass ol { list-style: decimal; }
+
+/* Palavra longa (endereço, caminho de arquivo, código entre crases) quebra em vez de
+   empurrar a página para o lado no celular de 375 px. */
+.prose-iclass { min-width: 0; max-width: 100%; overflow-wrap: break-word; }
+.prose-iclass code { overflow-wrap: anywhere; }
+.prose-iclass pre code { overflow-wrap: normal; }
+.prose-iclass pre { max-width: 100%; }
+
+/* Tabela com rolagem própria (markdownToHtml envolve cada <table> em
+   div.tabela-rolagem com role=region, tabindex=0 e aria-label). Vale fora do
+   .prose-iclass também (ajuda, termos e instruções usam o mesmo HTML). */
+.tabela-rolagem { max-width: 100%; overflow-x: auto; margin: 1em 0; border-radius: 6px; }
+.tabela-rolagem > table { margin: 0; }
+.tabela-rolagem:focus-visible,
+.prose-iclass pre:focus-visible,
+.prose-iclass math:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* Cores do código (fase 4, AG6; CRIT-10, contrato C-G3-6): markdownToHtml no modo leitor
+   põe <span class="tk-kw|tk-str|tk-com|tk-num|tk-fn"> nos blocos com linguagem
+   (web/src/lib/codeHighlight.js). Contraste medido de pelo menos 4,5:1 sobre o fundo do
+   bloco (--surface-2 do tema clássico e do Lumen, --surface da página e o cinza da folha
+   de impressão; codeHighlight.test.js confere). A G2 pode reajustar os valores sem mudar
+   os nomes. O escuro é o padrão do :root, como em tokens.css. */
+:root,
+[data-theme='dark'] {
+  --code-kw: #ff8fa3;
+  --code-str: #7fdca4;
+  --code-com: #a2abba;
+  --code-num: #7cc4ff;
+  --code-fn: #d4b0ff;
+}
+
+[data-theme='light'] {
+  --code-kw: #b3135a;
+  --code-str: #0d6b38;
+  --code-com: #5d6472;
+  --code-num: #0b57b0;
+  --code-fn: #6a3ab8;
+}
+
+/* O <code> dentro do bloco não leva o fundo e o recuo do código no meio do texto: com
+   eles, a primeira linha do bloco saía deslocada das outras (o recuo do Python errado). */
+.prose-iclass pre code { background: none; padding: 0; border-radius: 0; }
+
+.tk-kw { color: var(--code-kw); }
+.tk-str { color: var(--code-str); }
+.tk-com { color: var(--code-com); font-style: italic; }
+.tk-num { color: var(--code-num); }
+.tk-fn { color: var(--code-fn); }
+
+/* Termo da Busca (?busca=) marcado dentro do código: o mark.busca-marca do index.css herda
+   a cor (color: inherit) e, dentro de um .tk-*, a cor do token sobre o fundo amarelado da
+   marca caía abaixo de 4,5:1 (até 3,1:1 no comentário do Lumen escuro). Dentro do bloco, o
+   termo marcado volta para a cor do texto (codeHighlight.test.js mede a marca sobre o
+   bloco nos quatro temas). */
+.prose-iclass pre mark.busca-marca { color: var(--text); }
+
+/* Faixa "Linguagem · Copiar" em cima de cada bloco de código do leitor ao vivo
+   (web/src/features/student/leitor/enhanceContent.js). O nome da linguagem e o texto do
+   botão vêm do CSS (attr/content), não de nós de texto: assim a faixa não entra no texto
+   do trecho (anotação pN, busca, posição de leitura) nem na seleção do aluno. O botão tem
+   nome acessível próprio (aria-label "Copiar código <linguagem>"). */
+.codigo-faixa {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  margin: .9em 0 0; padding: .3rem .4rem .3rem .9rem;
+  background: var(--surface-2); color: var(--text-muted);
+  border-bottom: 1px solid var(--border); border-radius: 14px 14px 0 0;
+  font-size: .8rem; line-height: 1.4;
+}
+.codigo-faixa::before { content: attr(data-linguagem); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.codigo-faixa + pre { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.codigo-copiar {
+  display: inline-flex; align-items: center; gap: .35rem; flex-shrink: 0;
+  min-height: 1.75rem; padding: .2rem .6rem; border-radius: 8px;
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text);
+  font: inherit; font-weight: 500; cursor: pointer;
+}
+.codigo-copiar:hover { background: var(--surface); }
+.codigo-copiar:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.codigo-copiar::after { content: 'Copiar'; }
+.codigo-copiar[data-estado='copiado']::after { content: 'Copiado'; }
+.codigo-copiar svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+.codigo-copiar .codigo-icone-ok { display: none; }
+.codigo-copiar[data-estado='copiado'] .codigo-icone-ok { display: inline; color: var(--success); }
+.codigo-copiar[data-estado='copiado'] .codigo-icone-copiar { display: none; }
+
+/* Fórmulas (fase 4, AG7; CRIT-10, D10 do G3): markdownToHtml no modo leitor gera MathML
+   para $...$ e $$...$$ (web/src/lib/mathSubset.js), que o navegador desenha sozinho. A
+   fórmula em destaque fica numa linha própria e, se for mais larga que o celular, rola
+   dentro dela (a página não rola para o lado) e entra no Tab (tabindex=0, como o <pre>),
+   com o anel de foco acima. O que o conversor não entende sai como o
+   LaTeX escrito, em <code class="formula">. */
+.prose-iclass math { font-size: 1.1em; }
+.prose-iclass math[display='block'] {
+  margin: .6em 0; padding: .2em 0;
+  max-width: 100%; overflow-x: auto; overflow-y: hidden;
+}
+.prose-iclass code.formula { white-space: pre-wrap; }
+
+/* Avisos (fase 4, AG7; CRIT-10, contratos C-G3-1 e C-G3-6): a citação com > [!NOTE],
+   [!TIP], [!IMPORTANT], [!WARNING] ou [!CAUTION] vira div.aviso-<tipo> (role=note) com o
+   título em português (strong.aviso-titulo) e a citação dentro. O tipo não fica só na
+   cor: o título diz "Nota", "Dica", "Importante", "Atenção" ou "Cuidado". Cor do título e
+   da borda nos tokens --aviso-*, com contraste de pelo menos 4,5:1 sobre o fundo do aviso
+   (10% da cor sobre --surface e --surface-2) nos temas claro, escuro e Lumen, e o texto
+   continua em --text (contentMarkdown.test.js mede). A G2 pode reajustar os valores sem
+   mudar os nomes. */
+:root,
+[data-theme='dark'] {
+  --aviso-nota: #7cc4ff;
+  --aviso-dica: #7fdca4;
+  --aviso-importante: #d4b0ff;
+  --aviso-atencao: #ffbd5c;
+  --aviso-cuidado: #ff8f9b;
+}
+
+[data-theme='light'] {
+  --aviso-nota: #0b57b0;
+  --aviso-dica: #0d6b38;
+  --aviso-importante: #6a3ab8;
+  --aviso-atencao: #8a5000;
+  --aviso-cuidado: #b3261e;
+}
+
+.aviso-nota { --aviso-cor: var(--aviso-nota); }
+.aviso-dica { --aviso-cor: var(--aviso-dica); }
+.aviso-importante { --aviso-cor: var(--aviso-importante); }
+.aviso-atencao { --aviso-cor: var(--aviso-atencao); }
+.aviso-cuidado { --aviso-cor: var(--aviso-cuidado); }
+.prose-iclass [role='note'][class^='aviso-'] {
+  margin: 1em 0; padding: .6em 1em; border-left: 4px solid var(--aviso-cor);
+  border-radius: 0 10px 10px 0; color: var(--text);
+  background: color-mix(in srgb, var(--aviso-cor) 10%, transparent);
+}
+.prose-iclass [role='note'][class^='aviso-'] > blockquote { margin: 0; padding: 0; border: 0; color: inherit; }
+.prose-iclass [role='note'][class^='aviso-'] > blockquote > :first-child { margin-top: 0; }
+.prose-iclass [role='note'][class^='aviso-'] > blockquote > :last-child { margin-bottom: 0; }
+.prose-iclass .aviso-titulo { display: block; color: var(--aviso-cor); font-weight: 700; }
+
+/* Impressão: no papel não há rolagem, então a caixa não corta a tabela (a quebra das
+   células é a da folha de impressão, no index.css). As cores do código na folha são as
+   do tema claro, mesmo com o aluno no tema escuro (a folha é papel branco), e a faixa
+   do Copiar não sai. Os avisos também saem com as cores do tema claro. */
+@media print {
+  .tabela-rolagem { overflow: visible !important; max-width: none; border-radius: 0; }
+  .tabela-rolagem:focus-visible, .prose-iclass pre:focus-visible, .prose-iclass math:focus-visible { outline: none; }
+  .codigo-faixa { display: none !important; }
+  html[data-impressao] .folha-impressao {
+    --code-kw: #b3135a;
+    --code-str: #0d6b38;
+    --code-com: #5d6472;
+    --code-num: #0b57b0;
+    --code-fn: #6a3ab8;
+    --aviso-nota: #0b57b0;
+    --aviso-dica: #0d6b38;
+    --aviso-importante: #6a3ab8;
+    --aviso-atencao: #8a5000;
+    --aviso-cuidado: #b3261e;
+  }
+  /* A fórmula larga quebra a folha em vez de ser cortada; o aviso não se parte entre
+     duas páginas. */
+  .prose-iclass math[display='block'] { overflow: visible; }
+  .prose-iclass [role='note'][class^='aviso-'] { break-inside: avoid; page-break-inside: avoid; }
+}

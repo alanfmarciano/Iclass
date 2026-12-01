@@ -85,9 +85,14 @@ test('[UC-ERRO-003] contrato das telas do aluno: Caderno, Módulos (caderno, ano
     const email = DEMO_ACCOUNTS.student.email;
     const name = 'Aluno Teste';
 
-    // CadernoPage: moduleKey fixo 'geral'; o Textarea deixa digitar até NOTE_MAX_CHARS.
-    screen('features/student/CadernoPage.jsx', "api.post('/api/student/notes/get', { email, moduleKey })");
-    screen('features/student/CadernoPage.jsx', "api.post('/api/student/notes/save', { email, moduleKey, note })");
+    // CadernoPage: moduleKey fixo 'geral'; o Textarea deixa digitar até NOTE_MAX_CHARS. Desde
+    // o AG4 da fase 4 a nota geral e a da unidade leem e gravam pelo mesmo hook
+    // (leitor/NotaDaUnidade.jsx, salvamento automático com a chave da digitação).
+    screen('features/student/CadernoPage.jsx', "useNotaDoCaderno({ email, moduleKey: CADERNO_GERAL_KEY, preview: !!preview })");
+    screen('features/student/CadernoPage.jsx', "export const CADERNO_GERAL_KEY = 'geral'");
+    screen('features/student/leitor/NotaDaUnidade.jsx', "api.post('/api/student/notes/get', { email, moduleKey })");
+    screen('features/student/leitor/NotaDaUnidade.jsx', "const body = { email, moduleKey: key, note: value }");
+    screen('features/student/leitor/NotaDaUnidade.jsx', "api.post('/api/student/notes/save', body, autosaveRequestOptions(body, options))");
     const notePrefix = 'Anotações da aula — revisão de hardware.\n\n';
     const fullNote = notePrefix + 'ç'.repeat(NOTE_MAX_CHARS - notePrefix.length);
     assert.equal(fullNote.length, NOTE_MAX_CHARS);
@@ -97,9 +102,9 @@ test('[UC-ERRO-003] contrato das telas do aluno: Caderno, Módulos (caderno, ano
     // Apagar todo o texto e salvar (note: '').
     ok(await asStudent('/api/student/notes/save').send({ email, moduleKey: 'geral', note: '' }), 'Caderno salvar vazio');
 
-    // ModulosPage: caderno da unidade, com a chave da apostila.
-    screen('features/student/ModulosPage.jsx', "api.post('/api/student/notes/get', { email, moduleKey: key })");
-    screen('features/student/ModulosPage.jsx', "api.post('/api/student/notes/save', { email, moduleKey: openUnit.key, note })");
+    // ModulosPage: caderno da unidade, com a chave da apostila (NotaDaUnidade, mesmas rotas).
+    screen('features/student/ModulosPage.jsx', "<NotaDaUnidade key={openUnit.key} unitKey={openUnit.key} email={email} preview={!!preview} />");
+    screen('features/student/leitor/NotaDaUnidade.jsx', "useNotaDoCaderno({ email, moduleKey: unitKey, preview, sameScreen })");
     ok(await asStudent('/api/student/notes/save').send({ email, moduleKey: UNIT_KEY, note: '  Resumo com espaços nas pontas  \n' }), 'Módulos caderno');
     ok(await asStudent('/api/student/notes/get').send({ email, moduleKey: UNIT_KEY }), 'Módulos caderno ler');
 

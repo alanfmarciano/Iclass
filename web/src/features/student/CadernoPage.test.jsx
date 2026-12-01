@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Fase 2, H9b (ENG-03): o caderno tem o mesmo teto do servidor (50.000 caracteres por
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const apiPost = vi.hoisted(() => vi.fn())
 const apiGet = vi.hoisted(() => vi.fn())
 const printMocks = vi.hoisted(() => ({ open: vi.fn(), print: vi.fn() }))
-vi.mock('../../lib/api', () => ({ api: { get: apiGet, post: apiPost } }))
+vi.mock('../../lib/api', () => ({ api: { get: apiGet, post: apiPost }, hasActiveSession: () => true }))
 vi.mock('./useStudent', () => ({ useStudent: () => ({ email: 'ana@escola.local', name: 'Ana', displayName: 'Ana Souza', courseId: 'DES', studentClass: '1DES', courses: [{ id: 'DES', name: 'Desenvolvimento de Sistemas' }] }) }))
 vi.mock('../../context/ToastProvider', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }) }))
 vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ branding: { displayName: 'Escola Técnica Azul', schoolName: 'Escola Técnica Azul' } }) }))
@@ -16,11 +16,13 @@ vi.mock('../../lib/printDocument', async (importOriginal) => {
   return { ...actual, openPrintWindow: printMocks.open, printDocument: printMocks.print }
 })
 
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom'
 import CadernoPageComponent from './CadernoPage'
 import { Textarea, formatCharCount } from '../../components/ui/Textarea'
 import { notebookFileName, notebookPrintOptions, notebookSections, notebookText } from './cadernoExport'
 import { printDocumentHtml } from '../../lib/printDocument'
+import { afterUnsavedChangesCheck } from '../../hooks/useUnsavedChangesGuard'
+import { resetSchoolTimeZoneCache } from '../../components/ui/SaveStatus'
 
 const EMPTY_NOTEBOOK = { success: true, geral: '', unidades: [], timezone: 'America/Sao_Paulo' }
 function CadernoPage() {
@@ -188,5 +190,240 @@ describe('[UC-CADERNO-002] Caderno do aluno: notas por unidade, imprimir e baixa
     expect(notebookFileName('', new Date(2026, 0, 9))).toBe('caderno-2026-01-09.txt')
     const empty = notebookPrintOptions({ notebook: null })
     expect(empty.secoes).toEqual([{ texto: 'O caderno ainda está vazio.' }])
+  })
+})
+
+// Fase 4, AG3 (G3-S2; UXA-18, D7 do G3, contrato C-G3-4): o destaque do Caderno levava só
+// à unidade (unitHref(chave)); agora leva ao parágrafo, e o leitor acha o trecho mesmo
+// com a apostila editada.
+describe('[UC-CADERNO-004] Caderno do aluno: destaque leva ao parágrafo da apostila', () => {
+  it('o trecho é um link para ?unidade=<chave>&paragrafo=pN; o título continua levando à unidade', async () => {
+    apiGet.mockResolvedValue(NOTEBOOK)
+    render(<CadernoPage />)
+    expect(await screen.findByRole('link', { name: 'Redes <locais>' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1')
+    expect(screen.getByRole('link', { name: '“A rede liga <b>computadores</b>”' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1&paragrafo=p2')
+    expect(screen.getByRole('link', { name: '“Cabo par trançado”' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_3&paragrafo=p1')
+  })
+
+  it('destaque só com nota ganha "Abrir o parágrafo na apostila"; id de formato antigo e "Anotações anteriores" ficam sem link', async () => {
+    apiGet.mockResolvedValue({
+      ...NOTEBOOK,
+      unidades: [{ chave: 'Apostila_DES_1', titulo: 'Redes', modulo: 'Fundamentos', nota: '', destaques: [
+        { paragrafo: 'p5', trecho: '', nota: 'só a nota' },
+        { paragrafo: 'geral', trecho: 'Trecho antigo', nota: '' },
+      ] }],
+      anteriores: { nota: '', destaques: [{ paragrafo: 'p1', trecho: 'De antes', nota: '' }] },
+    })
+    render(<CadernoPage />)
+    expect(await screen.findByRole('link', { name: 'Abrir o parágrafo na apostila' })).toHaveAttribute('href', '/aluno/modulos?unidade=Apostila_DES_1&paragrafo=p5')
+    // Texto pequeno em text-primary ficava abaixo de 4,5:1 no tema claro (axe color-contrast,
+    // revisão do AG3): o link usa a cor do texto secundário, sublinhado.
+    expect(screen.getByRole('link', { name: 'Abrir o parágrafo na apostila' })).not.toHaveClass('text-primary')
+    expect(screen.getByText('“Trecho antigo”').closest('a')).toBeNull()
+    expect(screen.getByText('“De antes”').closest('a')).toBeNull()
+  })
+})
+
+// Fase 4, AG4 (G3-S3; UXA-18, D6 do G3, contratos C-G3-3 e M-GUARDA): a nota geral só
+// gravava pelo botão "Salvar", e trocar de menu descartava o texto sem aviso. Agora grava
+// 1,5 s depois da última tecla, mostra "Salvo às", tem "Salvar agora" e, ao sair com algo
+// pendente, grava antes (e pergunta se não der).
+function renderComRotas() {
+  const router = createMemoryRouter([
+    { path: '/aluno/caderno', element: <><CadernoPageComponent /><Link to="/aluno/inicio">Ir para a Início</Link></> },
+    { path: '/aluno/inicio', element: <p>Página inicial</p> },
+  ], { initialEntries: ['/aluno/caderno'] })
+  return render(<RouterProvider router={router} />)
+}
+
+function saveCalls() {
+  return apiPost.mock.calls.filter(([url]) => url === '/api/student/notes/save')
+}
+
+describe('[UC-CADERNO-003] Caderno do aluno: salva sozinho e avisa ao sair', () => {
+  it('grava 1,5 s depois da última tecla na chave geral, com o prazo do salvamento automático, e mostra "Salvo às" no fuso da escola', async () => {
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: 'Estudar' } : { success: true }))
+    const { container } = render(<CadernoPage />)
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field.value).toBe('Estudar'))
+    expect(field).not.toBeDisabled()
+    await screen.findByText('Nenhuma nota de unidade ainda.', { exact: false })
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T17:32:00Z'))
+    try {
+      fireEvent.change(field, { target: { value: 'Estudar redes' } })
+      expect(screen.getByText('Salvando…')).toBeInTheDocument()
+      act(() => { vi.advanceTimersByTime(1499) })
+      expect(saveCalls()).toHaveLength(0)
+      act(() => { vi.advanceTimersByTime(1) })
+      await act(async () => {})
+      expect(saveCalls()).toEqual([['/api/student/notes/save', { email: 'ana@escola.local', moduleKey: 'geral', note: 'Estudar redes' }, { timeoutMs: 15000 }]])
+      expect(screen.getByText('Salvo às 14:32.')).toBeInTheDocument()
+      expect(screen.getByText('Salvo às 14:32.').closest('[role="status"]')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('"Salvar agora" grava na hora; a falha mostra o erro com "Tentar de novo", e o texto continua no campo', async () => {
+    const offline = Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true })
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = render(<CadernoPage />)
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    apiPost.mockImplementation(async (url) => {
+      if (url === '/api/student/notes/get') return { note: '' }
+      throw offline
+    })
+    fireEvent.change(field, { target: { value: 'Prova na sexta' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar agora' }))
+    expect(await screen.findByText(/Não foi possível salvar: sem conexão com o servidor/)).toBeInTheDocument()
+    expect(field.value).toBe('Prova na sexta')
+    expect(saveCalls()).toHaveLength(1)
+
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    expect(await screen.findByText(/^Salvo às \d{2}:\d{2}\.$/)).toBeInTheDocument()
+    expect(saveCalls()).toHaveLength(2)
+    expect(saveCalls()[1][1]).toEqual({ email: 'ana@escola.local', moduleKey: 'geral', note: 'Prova na sexta' })
+  })
+
+  it('a leitura que falha não deixa escrever por cima da nota guardada: campo travado, erro e "Tentar de novo"', async () => {
+    apiPost.mockRejectedValueOnce(Object.assign(new Error('Sem conexão com o servidor do IClass'), { status: 0, network: true }))
+    const { container } = render(<CadernoPage />)
+    expect(await screen.findByText(/Não foi possível abrir o caderno: Sem conexão com o servidor do IClass\./)).toBeInTheDocument()
+    expect(container.querySelector('#nb')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Salvar agora' })).toBeDisabled()
+    apiPost.mockResolvedValueOnce({ note: 'nota guardada' })
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    await waitFor(() => expect(container.querySelector('#nb').value).toBe('nota guardada'))
+    expect(container.querySelector('#nb')).not.toBeDisabled()
+    expect(saveCalls()).toHaveLength(0)
+  })
+
+  it('sair pelo menu com texto pendente grava antes e segue, sem diálogo', async () => {
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Digitei e saí logo' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Ir para a Início' }))
+    expect(await screen.findByText('Página inicial')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(saveCalls()[0][1]).toEqual({ email: 'ana@escola.local', moduleKey: 'geral', note: 'Digitei e saí logo' })
+  })
+
+  it('sair com o servidor fora do ar: o diálogo "Você tem anotações não salvas" pergunta; "Continuar aqui" fica com o texto', async () => {
+    apiPost.mockImplementation(async (url) => {
+      if (url === '/api/student/notes/get') return { note: '' }
+      throw Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true })
+    })
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Texto que não pode sumir' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Ir para a Início' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Não foi possível salvar. Confira a conexão e tente de novo.')
+    expect(within(dialog).getByRole('button', { name: 'Salvar e sair' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Sair sem salvar' })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText('Página inicial')).toBeNull()
+    expect(container.querySelector('#nb').value).toBe('Texto que não pode sumir')
+  })
+
+  // Revisão 2 do AG4: "Sair sem salvar" ainda mandava o texto com keepalive quando a tela
+  // saía, e com a rede de volta gravava o que o aluno disse não querer.
+  it('"Sair sem salvar" sai sem gravar o texto pendente, mesmo com a rede de volta', async () => {
+    const offline = Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true })
+    apiPost.mockImplementation(async (url) => {
+      if (url === '/api/student/notes/get') return { note: '' }
+      throw offline
+    })
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Não quero guardar isto' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Ir para a Início' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    await within(dialog).findByRole('alert')
+    const tentativas = saveCalls().length
+    // A rede voltou enquanto o diálogo estava aberto.
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sair sem salvar' }))
+    expect(await screen.findByText('Página inicial')).toBeInTheDocument()
+    await act(async () => {})
+    expect(saveCalls()).toHaveLength(tentativas)
+    expect(saveCalls().some(([, , options]) => options && options.keepalive)).toBe(false)
+  })
+
+  // Revisão 2 do AG4: dois cliques no "Sair" com a gravação no ar encerravam a sessão duas vezes.
+  it('dois cliques no "Sair" com a gravação no ar gravam uma vez e saem uma vez só', async () => {
+    let finish
+    apiPost.mockImplementation((url) => {
+      if (url === '/api/student/notes/get') return Promise.resolve({ note: '' })
+      return new Promise((resolve) => { finish = () => resolve({ success: true }) })
+    })
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Dois cliques em Sair' } })
+    const logout = vi.fn()
+    let first
+    let second
+    act(() => { first = afterUnsavedChangesCheck(logout) })
+    await waitFor(() => expect(saveCalls()).toHaveLength(1))
+    act(() => { second = afterUnsavedChangesCheck(logout) })
+    expect(second).toBe(first)
+    await act(async () => { finish() })
+    await expect(first).resolves.toBe(true)
+    await expect(second).resolves.toBe(true)
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(saveCalls()).toHaveLength(1)
+  })
+
+  // Revisão do AG4: "Sair" logo depois de digitar encerrava a sessão antes de gravar e o
+  // texto se perdia sem aviso. O portal (StudentShell) chama afterUnsavedChangesCheck antes
+  // do logout: a nota vai para o servidor com a sessão ainda aberta, e só então sai.
+  it('"Sair" logo depois de digitar grava a nota geral antes de encerrar a sessão', async () => {
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Digitei e cliquei em Sair' } })
+    const logout = vi.fn(() => { expect(saveCalls()).toHaveLength(1) })
+    let result
+    act(() => { result = afterUnsavedChangesCheck(logout) })
+    expect(logout).not.toHaveBeenCalled()
+    await expect(result).resolves.toBe(true)
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(saveCalls()[0][1]).toEqual({ email: 'ana@escola.local', moduleKey: 'geral', note: 'Digitei e cliquei em Sair' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  // Revisão do AG4 (contrato C-G3-3): sem o caderno das unidades (que traz o fuso), o
+  // "Salvo às" usa o fuso da escola de /api/settings/public, não o do aparelho.
+  it('sem o caderno das unidades, "Salvo às" continua no fuso da escola', async () => {
+    resetSchoolTimeZoneCache()
+    apiGet.mockImplementation(async (url) => {
+      if (url === '/api/settings/public') return { timezone: 'America/Sao_Paulo' }
+      throw Object.assign(new Error('Sem conexão com o servidor do IClass'), { status: 0, network: true })
+    })
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = render(<CadernoPage />)
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/settings/public', { auth: false }))
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T17:32:00Z'))
+    try {
+      fireEvent.change(field, { target: { value: 'sem o caderno das unidades' } })
+      act(() => { vi.advanceTimersByTime(1500) })
+      await act(async () => {})
+      expect(screen.getByText('Salvo às 14:32.')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
