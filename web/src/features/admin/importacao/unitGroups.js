@@ -16,8 +16,8 @@
 // - pasta fora do padrão com apostila vira módulo com aviso; sem apostila vai para a
 //   Biblioteca do curso, salvo quando a unidade não tem nenhum outro módulo: aí ela também
 //   vira módulo ('Encontro 1/aula.pdf'), como uma 'SA1' só com anexos, se tiver algo para
-//   os alunos (só imagem não basta); a pasta de anexos com a única apostila da unidade
-//   ('U/Materiais/apostila.md') também vira módulo;
+//   os alunos (só imagem não basta); a pasta de anexos ou de imagens com a única apostila
+//   da unidade ('U/Materiais/apostila.md', 'U/imagens/apostila.md') também vira módulo;
 // - sem pasta de módulo, as apostilas soltas na raiz viram um módulo só; sem apostila
 //   nenhuma, tudo vira um módulo só, com os arquivos na Biblioteca dele. Só a pasta sem
 //   nenhum arquivo para os alunos (apostila, PDF, planilha, documento) é recusada
@@ -75,7 +75,7 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
           const left = subs.filter((sub) => !withApostila.includes(sub) && !((withApostila.length || weak) && inner.get(sub).some(isForStudents)))
           left.forEach((sub) => inner.delete(sub))
           if (left.length) {
-            notes.push(['pasta_papel_sem_modulo', `Pastas com nome de ${rotulos.modulo} dentro da pasta "${shortPath(folder)}" que não viraram módulo, por não terem apostila${withApostila.length || weak ? ' nem arquivo para os alunos' : ''}: ${quoted(left)}. O que há nelas seguiu a regra da pasta "${shortPath(folder)}" (anexo do curso).`, { caminho: folder, nivel: withApostila.length ? 'aviso' : 'info' }])
+            notes.push(['pasta_papel_sem_modulo', `Pastas com nome de ${rotulos.modulo} dentro da pasta "${shortPath(folder)}" que não viraram módulo, por não terem apostila${withApostila.length || weak ? ' nem arquivo para baixar (PDF, planilha, documento)' : ''}: ${quoted(left)}. O que há nelas seguiu a regra da pasta "${shortPath(folder)}" (anexo do curso).`, { caminho: folder, nivel: withApostila.length ? 'aviso' : 'info' }])
           }
         }
       }
@@ -87,11 +87,12 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
       })
       if (!rest.length) continue
       if (papel) {
-        // Segunda passada: a pasta de anexos com a única apostila da unidade
-        // ('U/Materiais/apostila.md') vira o módulo, com o nome da primeira apostila.
-        if (weak && papel === 'anexos' && rest.some((file) => isApostilaIn(file, folder))) {
-          moduleGroups.push({ folder, files: rest, numero: null, titulo: '', padrao: false })
-          notes.push(['pasta_papel_com_apostila', `A pasta "${shortPath(folder)}" tem nome de pasta de anexos, mas tem a apostila da unidade e a unidade não tem pastas de ${rotulos.moduloPlural} (${pattern}); entrou como módulo.`, { caminho: folder }])
+        // Segunda passada: a pasta de anexos ou de imagens com a única apostila da unidade
+        // ('U/Materiais/apostila.md', 'U/imagens/apostila.md') vira o módulo, com o nome da
+        // apostila (com várias, o nome da unidade, como as apostilas soltas na raiz).
+        if (weak && ['anexos', 'imagens'].includes(papel) && rest.some((file) => isApostilaIn(file, folder))) {
+          moduleGroups.push({ folder, files: rest, numero: null, titulo: '', padrao: false, pastaPapel: true })
+          notes.push(['pasta_papel_com_apostila', `A pasta "${shortPath(folder)}" tem nome de pasta de ${papel === 'imagens' ? 'imagens' : 'anexos'}, mas tem a apostila da unidade e a unidade não tem pastas de ${rotulos.moduloPlural} (${pattern}); entrou como módulo.`, { caminho: folder }])
           continue
         }
         courseGroups.push({ folder: '', files: rest })

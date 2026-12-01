@@ -58,13 +58,23 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    sem nada que rode programa nem o visual próprio da página: saem script, estilo
    (`<style>`, `style=`, `class=`), formulário (fica o texto), botão, eventos (`on...`) e o
    menu de navegação (Índice, Anterior, Próxima); `<iframe>`, `<object>` e `<embed>` viram
-   um link; imagem escrita dentro do HTML (`data:`) e desenho `<svg>` viram arquivos de
-   imagem; caixa de destaque com `class` de nota, dica, importante, atenção ou cuidado
-   (`alerta`, `alert-warning`, `callout-tip`...) vira aviso do leitor; tabela com célula
+   um link; link, imagem, vídeo ou áudio com programa no endereço (`javascript:`, mesmo
+   escrito com tab ou quebra de linha) perdem o endereço; link com um arquivo escrito
+   dentro da página (`data:`) vira só texto, com aviso (ponha o arquivo na pasta e faça o
+   link pelo nome); imagem escrita dentro do HTML (`data:`) e desenho `<svg>` viram arquivos de
+   imagem; caixa de destaque com uma `class` inteira de nota, dica, importante, atenção ou
+   cuidado (`dica`, `alerta`, `alert alert-warning`, `callout-tip`, `caixa-perigo`...) vira
+   aviso do leitor (`key-points` ou `info` sozinho não viram); tabela com célula
    mesclada continua em HTML; link para um trecho da página (`#id`) vai para o título; e
-   o texto com acentos trocados (UTF-8 lido como Latin-1) é corrigido. Tudo isso fica no
-   relatório ("Apostilas convertidas de HTML"). Página montada por programa (sem texto no
-   HTML) não se converte: vai como ZIP escondido, com o aviso. Prefira sempre o `.md`.
+   o texto com acentos trocados (UTF-8 lido como Latin-1) é corrigido (o código só é
+   corrigido quando a página toda estava trocada). Tudo isso fica no relatório ("Apostilas
+   convertidas de HTML"). Página com partes interativas (botões, campos de resposta,
+   trechos montados por programa) vira unidade só com o texto, e a página original também
+   vai, num ZIP escondido dos alunos, para a equipe; o botão que só mostrava uma resposta
+   escondida não conta (a resposta fica em "Mostrar conteúdo"). Página montada por
+   programa (sem texto no HTML) ou quase toda interativa (menos de 80 palavras sem os
+   botões e campos) não se converte: vai como ZIP escondido, com o aviso. Prefira sempre
+   o `.md`.
 4. **Links e imagens**: caminhos relativos à apostila (`imagens/fluxograma.svg`,
    `anexos/lista.pdf`, `../SA2_Variaveis/apostila.md`). Nome com espaço vai entre
    `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila
@@ -92,7 +102,9 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    basta) vira módulo só com os arquivos dela (e, sem nenhuma pasta, tudo vira um módulo
    só). Um `.md` dentro de `anexos/` vai como arquivo para baixar, não como apostila (com
    aviso no relatório), salvo quando é a única apostila da unidade e não há pasta de SA
-   (`Materiais/apostila.md`): aí a pasta vira o módulo e o `.md`, a unidade.
+   (`Materiais/apostila.md`, ou `imagens/apostila.md`): aí a pasta vira o módulo e o `.md`,
+   a unidade. O módulo leva o nome da apostila; com várias, o nome da unidade, como as
+   apostilas soltas na raiz.
 
 A pasta da unidade pode vir dentro de outras (`Pacote/RDX/...` num ZIP) e pode ter
 qualquer nome, até `Materiais` ou `Arquivos`: o IClass desce enquanto tudo estiver dentro
@@ -101,7 +113,8 @@ As SAs também podem estar juntas numa pasta ao lado da ficha, até com nome de 
 (`FICHA_UC_<SIGLA>.md` e `Situacoes/SA1_...`, ou `Materiais/SA1_...`, `Materiais/SA2_...`):
 cada uma vira um módulo. Numa pasta com nome de papel (`anexos`, `imagens`...), as SAs
 viram módulo quando ao menos uma delas tem apostila (`Materiais/SA1/apostila.md` e
-`Materiais/SA2/aula.pdf` dão dois módulos; a SA só com imagem não vira módulo, com aviso);
+`Materiais/SA2/aula.pdf` dão dois módulos; a SA só com imagem não vira módulo, com aviso, e
+a imagem vai para a Biblioteca do curso, como anexo);
 quando nenhuma tem, continuam anexos: `Anexos/SA1/lista.pdf` ao lado de `SA1/apostila.md`
 fica como anexo do curso, com um aviso que cita a pasta. As pastas `_professor/` e de
 simuladores nunca viram módulo.

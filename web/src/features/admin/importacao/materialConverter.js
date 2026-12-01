@@ -7,9 +7,14 @@
 // Editor (htmlToMarkdown, markdownSerializer.js), o mesmo que o modo visual usa:
 // - sai tudo que roda programa ou traz o visual próprio da página: script, style, link,
 //   meta, iframe e frame (viram um link), object e embed (viram um link), formulário (fica
-//   o texto, saem os campos), canvas, botão, eventos (on...), style e class;
+//   o texto, saem os campos), canvas, botão, eventos (on...), style e class; endereço com
+//   programa (javascript:, também escrito 'java&#9;script:') sai do link, da imagem, do
+//   vídeo e do áudio. O iframe vira link (D16 do desenho: "iframe trocado por link");
+// - página com partes interativas (botões, campos, trechos montados por script): a original
+//   fica guardada para a equipe (guardarOriginal); quase toda interativa, não vira unidade;
 // - imagens embutidas (data:) e SVG escritos no meio da página viram arquivos (o plano põe
-//   em midia/imagens), com o nome pelo sha256, sem repetir a mesma imagem;
+//   em midia/imagens, junto das outras imagens da apostila: o SVG não é aceito em
+//   midia/uploads), com o nome pelo sha256, sem repetir a mesma imagem;
 // - caminhos relativos (imagens, anexos, outra apostila) ficam relativos à pasta da página,
 //   como numa apostila .md: quem os reescreve é o plano do pacote;
 // - caixas de destaque (class com nota, dica, importante, atenção, cuidado, alert, callout)
@@ -59,19 +64,28 @@ const KEPT_ATTRS = {
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML'
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
-// Tipos de aviso do leitor (contentMarkdown.js, AVISOS) pelas palavras da class da caixa.
+// Tipos de aviso do leitor (contentMarkdown.js, AVISOS) pelas classes da caixa. Cada classe
+// conta inteira ('caixa-dica', 'callout-warning'), nunca uma palavra solta do meio dela
+// ('key-points', 'success-story' e 'error-page-wrapper' não são caixas de destaque). As
+// palavras fortes bastam sozinhas ('dica', 'warning'); as fracas ('info', 'key', 'error')
+// só valem numa caixa ('alert-info', 'alert alert-danger', 'notification is-warning').
 const CALLOUT_WORDS = {
-  NOTE: ['nota', 'note', 'notes', 'info', 'informacao', 'information', 'observacao', 'obs', 'lembrete', 'saiba', 'curiosidade'],
-  TIP: ['dica', 'dicas', 'tip', 'tips', 'hint', 'sugestao', 'success', 'sucesso'],
-  IMPORTANT: ['importante', 'important', 'destaque', 'essencial', 'key'],
-  WARNING: ['atencao', 'warning', 'warn'],
-  CAUTION: ['cuidado', 'caution', 'perigo', 'danger', 'error', 'erro', 'proibido'],
+  NOTE: { forte: ['nota', 'note', 'observacao', 'lembrete', 'curiosidade'], fraca: ['notes', 'info', 'informacao', 'information', 'obs', 'saiba', 'secondary', 'primary'] },
+  TIP: { forte: ['dica', 'dicas', 'tip', 'tips', 'hint', 'sugestao'], fraca: ['success', 'sucesso'] },
+  IMPORTANT: { forte: ['importante', 'important', 'essencial'], fraca: ['destaque', 'key'] },
+  WARNING: { forte: ['atencao', 'warning'], fraca: ['warn'] },
+  CAUTION: { forte: ['cuidado', 'caution', 'perigo', 'danger', 'proibido'], fraca: ['error', 'erro'] },
 }
-const CALLOUT_BY_WORD = new Map(Object.entries(CALLOUT_WORDS).flatMap(([type, words]) => words.map((word) => [word, type])))
-// Caixa sem tipo: 'alerta' e 'aviso' viram atenção; as outras, nota ('alert alert-info' fica
-// com o tipo da palavra mais específica).
+const CALLOUT_BY_WORD = new Map(Object.entries(CALLOUT_WORDS).flatMap(([type, { forte, fraca }]) => [
+  ...forte.map((word) => [word, { type, forte: true }]),
+  ...fraca.map((word) => [word, { type, forte: false }]),
+]))
+// Palavras de caixa ('alert', 'callout', 'box'...) e modificadores ('is-', 'bg-') que podem
+// vir junto da palavra do tipo na mesma classe.
+const BOX_WORDS = new Set(['alert', 'alerta', 'aviso', 'callout', 'admonition', 'box', 'caixa', 'bloco', 'quadro', 'notice', 'notification'])
+const CLASS_MODIFIERS = new Set(['is', 'bg', 'bs', 'has'])
+// Caixa sem tipo: 'alerta', 'alert' e 'aviso' viram atenção; as outras, nota.
 const GENERIC_WARNING = new Set(['alerta', 'alert', 'aviso'])
-const GENERIC_BOX = new Set(['box', 'caixa', 'admonition', 'notice', 'quadro', 'callout'])
 const CALLOUT_TITLES = { NOTE: ['nota', 'note', 'observacao', 'obs', 'info'], TIP: ['dica', 'tip'], IMPORTANT: ['importante', 'important'], WARNING: ['atencao', 'aviso', 'warning', 'alerta'], CAUTION: ['cuidado', 'caution', 'perigo'] }
 const CALLOUT_BLOCK_TAGS = new Set(['div', 'aside', 'section', 'blockquote', 'p'])
 const LABEL_HOLDERS = new Set(['strong', 'b', 'em', 'i', 'span', 'p', 'div', 'h3', 'h4', 'h5', 'h6'])
@@ -88,6 +102,13 @@ const NAV_TEXT = /^[\s←→«»‹›<>|·•\-–—]*(?:voltar(?:\s+(?:ao|par
 const NAV_SEPARATORS = /^[\s←→«»‹›<>|·•\-–—]*$/
 // Letras que denunciam o UTF-8 relido como Latin-1 (a conta de verdade é a do decodeText).
 const MOJIBAKE_HINT = /[ÂÃâïð-ô]/
+// Página que é quase toda interativa (exercício montado por programa): com menos palavras que
+// isto depois de tirar os botões, campos e scripts, não vira unidade (o plano guarda a página
+// como veio, escondida dos alunos).
+const MIN_WORDS_INTERACTIVE = 80
+// Esquemas de endereço que abrem no navegador do aluno (o resto sai ou vira texto).
+const WEB_SCHEMES = new Set(['http', 'https', 'ftp', 'mailto', 'tel'])
+const PROGRAM_SCHEMES = new Set(['javascript', 'vbscript', 'livescript'])
 
 const tagOf = (node) => (node && node.nodeType === ELEMENT ? node.localName.toLowerCase() : '')
 const isBlank = (node) => node.nodeType === TEXT && !node.data.trim()
@@ -97,6 +118,49 @@ const fold = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g,
 
 function count(stats, key, amount = 1) {
   if (key) stats.set(key, (stats.get(key) || 0) + amount)
+}
+
+// Endereço como o navegador o lê: sem tab e quebra de linha em lugar nenhum e sem espaço ou
+// caractere de controle nas pontas ('java&#9;script:' é 'javascript:' para o navegador).
+export function cleanUrl(value) {
+  return String(value || '').replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '')
+}
+
+// Tipo de um endereço já limpo: 'ancora' (#trecho), 'relativo' (arquivo da pasta), 'web'
+// (http, https, ftp, mailto, tel e '//'), 'data', 'programa' (javascript:, vbscript:) ou
+// 'outro' (file:, blob:, about:..., que não abrem no navegador do aluno).
+export function urlKind(url) {
+  if (url.startsWith('#')) return 'ancora'
+  if (url.startsWith('//')) return 'web'
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url)
+  if (!scheme) return 'relativo'
+  const name = scheme[1].toLowerCase()
+  if (WEB_SCHEMES.has(name)) return 'web'
+  if (name === 'data') return 'data'
+  return PROGRAM_SCHEMES.has(name) ? 'programa' : 'outro'
+}
+const isPageAddress = (url) => urlKind(url) === 'relativo' || /^(?:https?:)?\/\//i.test(url)
+
+// Partes da página que só funcionam com programa: campos e botões (o botão que só mostrava
+// um trecho escondido conta à parte, porque o trecho fica em "Mostrar conteúdo") e, quando a
+// página tem script, os lugares vazios que ele preenchia ('<div id="quiz"></div>').
+function interactiveParts(body) {
+  let campos = 0
+  let botoes = 0
+  body.querySelectorAll('button, select, textarea, canvas, input, [contenteditable]').forEach((el) => {
+    if (inMath(el)) return
+    const type = (el.getAttribute('type') || '').toLowerCase()
+    if (tagOf(el) === 'input' && (type === 'hidden' || (type === 'checkbox' && el.closest('li')))) return
+    if (tagOf(el) === 'button' || (tagOf(el) === 'input' && ['button', 'submit', 'reset'].includes(type))) botoes += 1
+    else campos += 1
+  })
+  let vazios = 0
+  if (body.querySelector('script')) {
+    body.querySelectorAll('div[id], section[id], main[id], article[id], ul[id], ol[id], table[id], tbody[id], form[id], p[id]').forEach((el) => {
+      if (!(el.textContent || '').trim() && !el.querySelector('img, svg, video, audio, iframe, object, embed, picture, math')) vazios += 1
+    })
+  }
+  return { campos, botoes, vazios }
 }
 
 // Texto de um bloco de código com a quebra das linhas (<br> e um bloco por linha).
@@ -137,14 +201,21 @@ function calloutTypeOf(el) {
   if (!CALLOUT_BLOCK_TAGS.has(tagOf(el))) return null
   // Seção inteira da página (com título grande ou tabela) não é caixa de destaque.
   if (el.querySelector('h1, h2, table') || (el.textContent || '').length > 3000) return null
-  const words = fold([el.getAttribute('class'), el.getAttribute('data-callout'), el.getAttribute('data-type')].filter(Boolean).join(' ')).split(/[^a-z0-9]+/).filter(Boolean)
-  const specific = words.find((word) => CALLOUT_BY_WORD.has(word))
-  if (specific) return CALLOUT_BY_WORD.get(specific)
+  const declared = fold([el.getAttribute('data-callout'), el.getAttribute('data-type')].filter(Boolean).join(' ')).trim()
+  if (CALLOUT_BY_WORD.has(declared)) return CALLOUT_BY_WORD.get(declared).type
+  const tokens = fold(el.getAttribute('class')).split(/\s+/).map((token) => token.split(/[^a-z0-9]+/).filter(Boolean)).filter((parts) => parts.length)
+  const isAffix = (part) => BOX_WORDS.has(part) || CLASS_MODIFIERS.has(part)
+  // Classe que só diz "caixa" ('alert', 'callout', 'bs-callout').
+  const boxClass = tokens.find((parts) => parts.every(isAffix) && parts.some((part) => BOX_WORDS.has(part)))
+  for (const parts of tokens) {
+    const rest = parts.filter((part) => !isAffix(part))
+    const entry = rest.length === 1 ? CALLOUT_BY_WORD.get(rest[0]) : null
+    if (entry && (entry.forte || boxClass || parts.some((part) => BOX_WORDS.has(part)))) return entry.type
+  }
   const role = (el.getAttribute('role') || '').toLowerCase()
   if (role === 'note') return 'NOTE'
-  if (role === 'alert' || words.some((word) => GENERIC_WARNING.has(word))) return 'WARNING'
-  if (words.some((word) => GENERIC_BOX.has(word))) return 'NOTE'
-  return null
+  if (role === 'alert' || (boxClass && boxClass.some((part) => GENERIC_WARNING.has(part)))) return 'WARNING'
+  return boxClass ? 'NOTE' : null
 }
 
 // O rótulo repetido no começo da caixa ("Atenção:" numa caixa de atenção) sai: o leitor já
@@ -267,9 +338,11 @@ function cleanSvgText(svgText) {
 
 // Converte o HTML de uma apostila. html: texto (ou os bytes do arquivo, lidos aqui com o
 // decodeText); caminho: o arquivo, para os avisos. Devolve { markdown, arquivos: [{ caminho,
-// data }], avisos: [{ codigo, mensagem, nivel }], relatorio }. Os caminhos de 'arquivos' e
-// os do markdown são relativos à pasta do HTML. Lança Error quando não há DOMParser ou a
-// página não tem texto (o plano guarda a apostila como veio, escondida dos alunos).
+// data }], avisos: [{ codigo, mensagem, nivel }], guardarOriginal, relatorio }. Os caminhos
+// de 'arquivos' e os do markdown são relativos à pasta do HTML. guardarOriginal: a página
+// tinha partes interativas que a unidade não tem (o plano guarda a original para a equipe).
+// Lança Error quando não há DOMParser, a página não tem texto ou é quase toda interativa (o
+// plano guarda a apostila como veio, escondida dos alunos).
 export function convertMaterialHtml(html, { caminho = '' } = {}) {
   if (typeof DOMParser === 'undefined') throw new Error('este navegador não lê páginas HTML')
   const avisos = []
@@ -294,6 +367,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   let lostAnchors = 0
   let navRemoved = 0
   let hiddenKept = 0
+  let dataLinks = 0
   const anchorHeading = new Map() // id de uma caixa que saiu -> o primeiro título dela
   const fixText = (value) => {
     if (!MOJIBAKE_HINT.test(value)) return value
@@ -312,6 +386,9 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     stats.imagensExtraidas += 1
     return byHash.get(hash)
   }
+
+  // 0. Partes interativas (antes de saírem): decidem se a página original fica guardada.
+  const parts = interactiveParts(body)
 
   // 1. O que roda programa ou só traz o visual (contado no documento inteiro, com o <head>).
   doc.querySelectorAll(Object.keys(REMOVED).join(', ')).forEach((el) => {
@@ -370,10 +447,11 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   // 4. Conteúdo incorporado (iframe, object, embed): vira um link para abrir.
   body.querySelectorAll('iframe, frame, object, embed').forEach((el) => {
     if (!el.isConnected) return
-    const src = (el.getAttribute('src') || el.getAttribute('data') || '').trim()
+    const src = cleanUrl(el.getAttribute('src') || el.getAttribute('data'))
     const title = (el.getAttribute('title') || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
     count(removed, `conteúdo incorporado (${tagOf(el)})`)
-    if (!src || /^(?:javascript|vbscript|data|blob|about):/i.test(src)) { el.remove(); return }
+    // Só vira link o endereço de uma página (da pasta ou da internet); o resto sai.
+    if (!src || !isPageAddress(src)) { el.remove(); return }
     const p = doc.createElement('p')
     const a = doc.createElement('a')
     a.setAttribute('href', src)
@@ -404,11 +482,11 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     picture.replaceWith(...(img ? [img] : []))
   })
   body.querySelectorAll('img').forEach((img) => {
-    let src = (img.getAttribute('src') || '').trim()
-    const lazy = (img.getAttribute('data-src') || img.getAttribute('data-original') || '').trim()
+    let src = cleanUrl(img.getAttribute('src'))
+    const lazy = cleanUrl(img.getAttribute('data-src') || img.getAttribute('data-original'))
     if (lazy && (!src || /^data:image\/gif/i.test(src))) src = lazy
-    if (!src && img.getAttribute('srcset')) src = img.getAttribute('srcset').trim().split(/\s+/)[0]
-    if (!src || /^(?:javascript|vbscript|blob|file|about):/i.test(src)) {
+    if (!src && img.getAttribute('srcset')) src = cleanUrl(img.getAttribute('srcset').trim().split(/\s+/)[0])
+    if (!src || !(isPageAddress(src) || urlKind(src) === 'data')) {
       badImages += src ? 1 : 0
       img.remove()
       return
@@ -436,11 +514,16 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     stats.imagens += 1
   })
 
-  // 7. Links: endereço com programa vira texto; âncora sem endereço sai (o texto fica).
+  // 7. Links: endereço com programa, arquivo escrito no link (data:) e endereço que só abre
+  // no computador de quem fez a página (file:, blob:) viram texto; âncora sem endereço sai
+  // (o texto fica).
   body.querySelectorAll('a').forEach((a) => {
-    const href = (a.getAttribute('href') || '').trim()
-    if (!href || /^(?:javascript|vbscript|data|blob|file):/i.test(href)) {
-      if (href) count(removed, 'links com programa (javascript:)')
+    const href = cleanUrl(a.getAttribute('href'))
+    const kind = href ? urlKind(href) : ''
+    if (!href || ['programa', 'data', 'outro'].includes(kind)) {
+      if (kind === 'programa') count(removed, 'links com programa (javascript:)')
+      else if (kind === 'outro') count(removed, 'links para o computador de quem fez a página (file:, blob:)')
+      else if (kind === 'data') dataLinks += 1
       if (a.getAttribute('id') || a.getAttribute('name')) {
         const marker = doc.createElement('span')
         marker.setAttribute('data-ancora', a.getAttribute('id') || a.getAttribute('name'))
@@ -449,6 +532,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
       a.replaceWith(...Array.from(a.childNodes))
       return
     }
+    a.setAttribute('href', href)
     stats.links += 1
   })
 
@@ -536,6 +620,21 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   })
   body.querySelectorAll('form').forEach(() => count(removed, 'formulários (ficou o texto)'))
   body.querySelectorAll('video, audio').forEach((media) => media.setAttribute('controls', ''))
+  // Vídeo e áudio: só endereço de arquivo da pasta ou da internet (o resto sai do atributo).
+  body.querySelectorAll('video, audio, source, track').forEach((media) => {
+    ;['src', 'poster'].forEach((name) => {
+      if (!media.hasAttribute(name)) return
+      const value = cleanUrl(media.getAttribute(name))
+      if (value && isPageAddress(value)) media.setAttribute(name, value)
+      else {
+        media.removeAttribute(name)
+        if (value) count(removed, 'endereços com programa em vídeo ou áudio')
+      }
+    })
+  })
+  // Sem nenhum endereço que sobrou, o vídeo seria uma caixa vazia: sai.
+  body.querySelectorAll('source, track').forEach((el) => { if (!el.getAttribute('src')) el.remove() })
+  body.querySelectorAll('video, audio').forEach((media) => { if (!media.getAttribute('src') && !media.querySelector('source')) media.remove() })
 
   // 11. Elementos desconhecidos e caixas sem papel saem (o conteúdo fica); o que é de
   // linha e ficou vazio (ícone de fonte) sai.
@@ -566,12 +665,18 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   }
 
   // 12. Texto: espaços como o navegador mostra (fora do código) e acentos trocados de volta.
+  // O código (exemplo de codificação, com o acento trocado de propósito) só é corrigido
+  // quando o resto da página também tinha acentos trocados (a página toda foi relida errado).
   const textWalker = doc.createTreeWalker(body, 4)
+  const codeNodes = []
   for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) {
-    if (node.parentElement && node.parentElement.closest('pre')) continue
-    node.data = fixText(node.data.replace(/[ \t\r\n\f]+/g, ' '))
+    const inPre = !!(node.parentElement && node.parentElement.closest('pre'))
+    if (!inPre) node.data = node.data.replace(/[ \t\r\n\f]+/g, ' ')
+    if (node.parentElement && node.parentElement.closest('pre, code, kbd, samp')) codeNodes.push(node)
+    else node.data = fixText(node.data)
   }
   body.querySelectorAll('[title]').forEach((el) => el.setAttribute('title', fixText(el.getAttribute('title'))))
+  if (mojibakeFixed) codeNodes.forEach((node) => { node.data = fixText(node.data) })
 
   // 13. Link para um trecho da página (#id): o id que o leitor dá ao título (sec-<slug>,
   // com -2, -3 quando o título se repete, como o addHeadingIds do contentMarkdown.js).
@@ -640,11 +745,20 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   if (!markdown.replace(/[#>*_`\-|\s[\]!]/g, '')) {
     throw new Error('a página não tem texto (o conteúdo dela é montado por programa)')
   }
+  // Exercício interativo: o botão que só mostrava um trecho escondido não conta (o trecho
+  // ficou em "Mostrar conteúdo").
+  const interativo = parts.campos + parts.vazios + Math.max(0, parts.botoes - hiddenKept)
+  const words = ((body.textContent || '').match(/[\p{L}\p{N}]+/gu) || []).length
+  if (interativo && words < MIN_WORDS_INTERACTIVE) {
+    throw new Error('a página é quase toda interativa, com botões, campos ou partes montadas por programa, e o texto que sobra sem elas não forma uma apostila')
+  }
   stats.tabelasHtml = (markdown.match(/^\s*<table\b/gim) || []).length
 
   // Avisos para o relatório da importação.
   const removedList = Array.from(removed.entries()).filter(([, total]) => total > 0)
-  if (removedList.length) aviso('conversao_removido', `Tirado da página (o leitor não roda programa nem usa o visual próprio dela): ${removedList.map(([item, total]) => `${item}: ${total}`).join('; ')}.`)
+  if (removedList.length) aviso('conversao_removido', `Tirado da página (o leitor não roda programa nem usa o visual próprio dela): ${removedList.map(([item, total]) => `${item}: ${total}`).join('; ')}.`, interativo ? 'aviso' : 'info')
+  if (interativo) aviso('conversao_interativo', `A página tinha partes que só funcionam com programa (botões, campos de resposta ou trechos montados por script): ${interativo}. Elas não estão na unidade; confira se o texto faz sentido sem elas antes de liberar para a turma.`, 'aviso')
+  if (dataLinks) aviso('conversao_link_embutido', `Links com um arquivo escrito dentro da página (data:): ${dataLinks}; viraram só texto. Para os alunos baixarem o arquivo, ponha-o na pasta da unidade e faça o link pelo nome dele.`, 'aviso')
   if (stats.linksIncorporados) aviso('conversao_incorporado', `Conteúdo incorporado (iframe, object ou embed) trocado por um link: ${stats.linksIncorporados}. O leitor não mostra outra página dentro da apostila; confira se o link abre sem internet.`, 'aviso')
   if (arquivos.length) aviso('conversao_imagens', `Imagens escritas dentro do HTML (data: ou SVG) que viraram arquivo: ${arquivos.length}.`)
   if (badImages) aviso('conversao_imagem_invalida', `Imagens que não puderam entrar (formato que a apostila não mostra, dado corrompido ou endereço com programa): ${badImages}; ficaram de fora.`, 'aviso')
@@ -661,12 +775,15 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
     markdown,
     arquivos,
     avisos,
+    // A página tinha partes interativas: o plano guarda a original, escondida dos alunos.
+    guardarOriginal: interativo > 0,
     relatorio: {
       caminho,
       titulo: htmlTitle(String(source || '')),
       entrou: stats,
       ficouDeFora: removedList.map(([item, total]) => ({ item, quantidade: total })),
       imagensExternas: externas,
+      interativo,
     },
   }
 }
@@ -680,7 +797,8 @@ function decodeURIComponentSafe(value) {
 }
 
 // A interface que o plano do pacote injeta (opção convertHtml do ucPackagePlan.js):
-// convertHtml({ html, caminho, ler }) => { markdown, arquivos, avisos, relatorio }. ler(caminho
+// convertHtml({ html, caminho, ler }) => { markdown, arquivos, avisos, guardarOriginal?,
+// relatorio? }. ler(caminho
 // relativo) lê outro arquivo da pasta; o conversor não precisa dele hoje (as imagens da pasta
 // continuam arquivos da pasta, que o plano leva).
 export function convertHtml({ html, caminho = '' } = {}) {

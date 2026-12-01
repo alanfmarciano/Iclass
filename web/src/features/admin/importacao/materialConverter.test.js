@@ -27,6 +27,8 @@ const convert = (html) => convertHtml({ html, caminho: 'SA1/apostila.html', ler:
 // test/backend/text-encoding.test.js).
 const broken = (value) => new TextDecoder('windows-1252').decode(enc(value))
 // PNG de 4x4 (o mesmo do HTML da unidade de exemplo).
+// Um parágrafo de texto de verdade (bem mais que as 80 palavras da página interativa).
+const LOREM = 'Um algoritmo é uma sequência finita de passos que resolve um problema. Nesta aula vamos escrever algoritmos em português estruturado, testar cada passo com valores de exemplo e depois passar o mesmo raciocínio para a linguagem de programação. Repare que cada passo precisa ser claro, sem duas leituras possíveis, e que o algoritmo sempre termina. Ao final, compare a sua solução com a de um colega e anote as diferenças que encontrar entre as duas versões, porque há mais de um caminho certo para o mesmo problema e cada um tem vantagens.'
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAGklEQVR4nGP4////lmBOCMkAZ/3//58BpwwAUEkgaSRcFRgAAAAASUVORK5CYII='
 
 function fixtureMap() {
@@ -91,7 +93,7 @@ describe('[UC-PACOTE-005] conversor de apostila HTML (materialConverter.js)', ()
 
   it('nada que rode programa passa: script, style, iframe, object, embed, formulário, eventos on* e link javascript:', () => {
     const result = convert(`<html><head><style>body{display:none}</style><script>alert(1)</script><link rel="stylesheet" href="a.css"><base href="https://mal.invalid/"></head>
-      <body onload="alert(1)"><h1 onclick="x()">Título</h1>
+      <body onload="alert(1)"><h1 onclick="x()">Título</h1><p>${LOREM}</p>
       <p style="color:red" class="fixed inset-0">Texto <a href="javascript:alert(1)">clique</a> e <a href=" JaVaScRiPt:alert(2)">outro</a>.</p>
       <p><img src="foto.png" alt="Foto" onerror="alert(1)"></p>
       <object data="javascript:alert(1)"></object><embed src="anexos/aula.pdf" title="Aula">
@@ -120,6 +122,9 @@ describe('[UC-PACOTE-005] conversor de apostila HTML (materialConverter.js)', ()
     expect(fora).toMatch(/botões: 1/)
     // O leitor também não recebe nada disso.
     expect(markdownToHtml(md, { leitor: true })).not.toMatch(/onerror|javascript:|<script/i)
+    // Campo, lista, caixa de texto, canvas e botão: partes interativas; a original fica guardada (plano).
+    expect(result.guardarOriginal).toBe(true)
+    expect(result.avisos.find((item) => item.codigo === 'conversao_interativo')).toMatchObject({ nivel: 'aviso', mensagem: expect.stringContaining(': 5.') })
   })
 
   it('imagens embutidas viram arquivo uma vez só; formato que a apostila não mostra, dado corrompido e endereço com programa ficam de fora; a da internet vai para o relatório', () => {
@@ -279,5 +284,114 @@ describe('[UC-PACOTE-005] o plano do pacote usa o conversor por padrão', () => 
     expect(plan.manifest.curso.structure[1].units).toEqual([])
     expect(plan.report.avisos.find((item) => item.codigo === 'conversao_falhou').mensagem).toContain('não tem texto')
     expect(plan.manifest.biblioteca.find((item) => item.originalName === 'app.html.zip')).toMatchObject({ moduleId: 'Z_SA2', hidden: true })
+  })
+})
+
+// Ajuste 1 da revisão do AG9b: página interativa, endereço escrito com tab ou quebra de
+// linha, caixas de destaque falsas, link com arquivo embutido e código com acentos trocados.
+describe('[UC-PACOTE-005] conversor: página interativa, endereços e caixas (ajuste 1)', () => {
+  const EXERCICIO = '<title>Exercícios interativos</title><h1>Exercícios interativos</h1><p>Clique para responder:</p><button onclick="responder()">Responder</button><div id="q"></div><script>render()</script>'
+  const plan = (map) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, enc(value)]))), { now: 0 })
+
+  it('página quase toda interativa (exercício montado por programa) não vira unidade quase vazia: o original fica no ZIP escondido', async () => {
+    expect(() => convert(EXERCICIO)).toThrow(/quase toda interativa/)
+    const result = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': '# A\n\nVeja os [exercícios](exercicios.html).\n', 'U/SA1/exercicios.html': EXERCICIO })
+    expect(result.manifest.curso.structure[0].units.map((unit) => unit.name)).toEqual(['A'])
+    expect(result.manifest.biblioteca).toEqual([expect.objectContaining({ moduleId: 'Z_SA1', originalName: 'exercicios.html.zip', hidden: true })])
+    expect(result.report.avisos.find((item) => item.codigo === 'conversao_falhou').mensagem).toContain('quase toda interativa')
+  })
+
+  it('página com texto e partes interativas vira unidade e a original também fica, escondida, para a equipe', async () => {
+    const html = `<title>Exercícios</title><h1>Exercícios</h1><p>${LOREM}</p><p>Responda:</p><input type="text"><button onclick="c()">Conferir</button><script>c()</script>`
+    const converted = convert(html)
+    expect(converted.guardarOriginal).toBe(true)
+    expect(converted.avisos.find((item) => item.codigo === 'conversao_removido').nivel).toBe('aviso')
+    const result = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': '# A\n\nVeja os [exercícios](exercicios.html).\n', 'U/SA1/exercicios.html': html })
+    const units = result.manifest.curso.structure[0].units
+    expect(units.map((unit) => unit.name)).toEqual(['A', 'Exercícios'])
+    expect(result.manifest.biblioteca).toEqual([expect.objectContaining({ moduleId: 'Z_SA1', name: 'Exercícios (página original)', originalName: 'exercicios.html.zip', hidden: true })])
+    expect(result.report.avisos.find((item) => item.codigo === 'html_original_guardado')).toMatchObject({ nivel: 'aviso', caminho: 'SA1/exercicios.html' })
+    // O link da outra apostila continua levando à unidade (não ao ZIP escondido).
+    expect(dec(result.files.find((file) => file.caminho === `conteudo/${units[0].apostilaKey}.md`).data)).toContain(`(${unitHref(units[1].apostilaKey)})`)
+    // O ZIP leva a página como veio, com o botão e o script.
+    const zip = result.files.find((file) => file.caminho.startsWith('midia/uploads/') && file.caminho.endsWith('.zip'))
+    expect(dec(zip.data)).toContain('<button onclick="c()">Conferir</button>')
+  })
+
+  it('botão que só mostrava a resposta escondida e script solto (contador de visitas) não tornam a página interativa', () => {
+    const result = convert(`<h1>Revisão</h1><p>Quanto é 6 x 7?</p><button onclick="mostrar()">Ver resposta</button><div id="r" style="display:none"><p>42</p></div><script>contar()</script>`)
+    expect(result.guardarOriginal).toBe(false)
+    expect(codes(result)).not.toContain('conversao_interativo')
+    expect(result.avisos.find((item) => item.codigo === 'conversao_removido').nivel).toBe('info')
+    expect(result.markdown).toContain('<summary>Mostrar conteúdo</summary>')
+  })
+
+  it('endereço com programa escrito com tab ou quebra de linha (java&#9;script:) não passa em link, iframe, imagem, vídeo nem áudio', () => {
+    const result = convert(`<h1>Endereços</h1>
+      <p><a href="java&#9;script:alert(1)">clique</a> e <a href=" &#1;javascript:alert(2)">outro</a> e <a href="https://exemplo.invalid/a&#10;b">site</a>.</p>
+      <iframe src="java&#10;script:alert(3)" title="v"></iframe>
+      <p><img src="java&#13;script:alert(5)" alt="Programa"></p>
+      <video src="javascript:alert(4)" poster="java&#9;script:x"><source src="vbscript:y" type="video/mp4"><track src="javascript:z"></video>
+      <audio src="audio/aula.mp3"></audio>
+      <p><a href="file:///C:/Users/prof/aula.pdf">no computador</a></p>`)
+    const md = result.markdown
+    expect(md).not.toMatch(/script:|Conteúdo incorporado|Programa|file:/i)
+    expect(md).toContain('clique e outro e [site](https://exemplo.invalid/ab).')
+    expect(md).toContain('<audio src="audio/aula.mp3" controls')
+    // O vídeo sem nenhum endereço que sobrou não fica como caixa vazia.
+    expect(md).not.toMatch(/<video|<source|<track/)
+    const fora = result.avisos.find((item) => item.codigo === 'conversao_removido').mensagem
+    expect(fora).toContain('links com programa (javascript:): 2')
+    expect(fora).toContain('endereços com programa em vídeo ou áudio: 4')
+    expect(fora).toContain('links para o computador de quem fez a página (file:, blob:): 1')
+    expect(markdownToHtml(md, { leitor: true })).not.toMatch(/script:/i)
+  })
+
+  it('caixas de destaque só pela classe inteira: "key-points", "success-story", "error-page-wrapper" e "info" com título não viram aviso', () => {
+    const md = convert(`<h1>Caixas</h1>
+      <div class="key-points"><p>Pontos principais da aula.</p></div>
+      <div class="success-story"><p>Um aluno que se formou.</p></div>
+      <div class="error-page-wrapper"><p>Página de erro.</p></div>
+      <div class="info"><h3>Sobre o autor</h3><p>Professor de redes.</p></div>
+      <div class="notification is-warning"><p>Prazo amanhã.</p></div>
+      <div class="bs-callout bs-callout-info"><p>Leia antes.</p></div>
+      <div class="tip-box"><p>Use atalhos.</p></div>
+      <div class="box-dica"><p>Teste com valores pequenos.</p></div>
+      <div data-callout="cuidado"><p>Alta tensão.</p></div>`).markdown
+    expect(md).toContain('Pontos principais da aula.\n\nUm aluno que se formou.\n\nPágina de erro.\n\n### Sobre o autor\n\nProfessor de redes.')
+    expect(md).toContain('> [!WARNING]\n> Prazo amanhã.')
+    expect(md).toContain('> [!NOTE]\n> Leia antes.')
+    expect(md).toContain('> [!TIP]\n> Use atalhos.')
+    expect(md).toContain('> [!TIP]\n> Teste com valores pequenos.')
+    expect(md).toContain('> [!CAUTION]\n> Alta tensão.')
+    expect(md.match(/\[!/g)).toHaveLength(5)
+  })
+
+  it('link com arquivo embutido (data:) vira texto com aviso próprio, sem contar como link com programa', () => {
+    const result = convert(`<h1>Anexo</h1><p>Baixe a <a href="data:application/pdf;base64,JVBERi0xLjQK">lista de exercícios</a>.</p>`)
+    expect(result.markdown).toBe('# Anexo\n\nBaixe a lista de exercícios.\n')
+    expect(result.avisos.find((item) => item.codigo === 'conversao_link_embutido')).toMatchObject({ nivel: 'aviso', mensagem: expect.stringContaining(': 1;') })
+    expect(codes(result)).not.toContain('conversao_removido')
+  })
+
+  it('código com acentos trocados de propósito (exemplo de codificação) fica como está; na página toda trocada, é corrigido', () => {
+    const exemplo = convert(`<h1>Codificação</h1><p>O "é" lido errado aparece como <code>${broken('é')}</code>.</p><pre><code>print("${broken('ação')}")</code></pre>`)
+    expect(exemplo.markdown).toContain(`\`${broken('é')}\``)
+    expect(exemplo.markdown).toContain(`print("${broken('ação')}")`)
+    expect(codes(exemplo)).not.toContain('codificacao_trocada')
+    const trocada = convert(`<h1>${broken('Funções')}</h1><p>Use <code>${broken('função()')}</code>.</p>`)
+    expect(trocada.markdown).toBe('# Funções\n\nUse `função()`.\n')
+    expect(codes(trocada)).toContain('codificacao_trocada')
+  })
+
+  it('pelo plano também: o exemplo de código fica como está, e a página toda trocada tem um aviso de acentos só', async () => {
+    const exemplo = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/cod.html': `<title>Codificação</title><h1>Codificação</h1><p>O "é" lido errado aparece como <code>${broken('é')}</code>.</p>` })
+    const key = exemplo.manifest.curso.structure[0].units[0].apostilaKey
+    expect(dec(exemplo.files.find((file) => file.caminho === `conteudo/${key}.md`).data)).toContain(`\`${broken('é')}\``)
+    expect(exemplo.report.avisos.map((item) => item.codigo)).not.toContain('codificacao_trocada')
+    const trocada = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/f.html': `<title>${broken('Funções')}</title><h1>${broken('Funções')}</h1><p>Use <code>${broken('função()')}</code>.</p>` })
+    expect(trocada.manifest.curso.structure[0].units[0].name).toBe('Funções')
+    expect(dec(trocada.files.find((file) => file.caminho.startsWith('conteudo/')).data)).toBe('# Funções\n\nUse `função()`.\n')
+    expect(trocada.report.avisos.filter((item) => item.codigo === 'codificacao_trocada')).toEqual([expect.objectContaining({ caminho: 'SA1/f.html', nivel: 'aviso' })])
   })
 })

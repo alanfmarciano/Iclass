@@ -415,7 +415,9 @@ describe('[UC-PACOTE-005] pasta com nome de papel, apostila única e relatório 
   it('a SA irmã só com imagem não vira módulo vazio: sai um aviso que cita a pasta', async () => {
     const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/SA1/a.md': '# A\n', 'U/Materiais/SA2/foto.png': PNG })
     expect(modules(result)).toEqual([['Z_SA1', 'SA1 · A', ['A']]])
-    expect(aviso(result, 'pasta_papel_sem_modulo')).toMatchObject({ nivel: 'aviso', caminho: 'Materiais', mensagem: expect.stringContaining('dentro da pasta "Materiais" que não viraram módulo, por não terem apostila nem arquivo para os alunos: "SA2".') })
+    expect(aviso(result, 'pasta_papel_sem_modulo')).toMatchObject({ nivel: 'aviso', caminho: 'Materiais', mensagem: expect.stringContaining('dentro da pasta "Materiais" que não viraram módulo, por não terem apostila nem arquivo para baixar (PDF, planilha, documento): "SA2".') })
+    // A imagem foi mesmo para a Biblioteca do curso (a frase não diz que não há nada para os alunos).
+    expect(library(result)).toEqual([['', 'foto.png', false]])
     expect(aviso(result, 'pasta_agrupadora').mensagem).toContain('que entraram como módulos: "SA1".')
     // Anexos por SA ao lado das SAs (nenhuma com apostila): anexo do curso, com aviso que cita a pasta.
     const anexos = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/apostila.md': '# A\n', 'U/Anexos/SA1/lista.pdf': PDF })
@@ -430,8 +432,21 @@ describe('[UC-PACOTE-005] pasta com nome de papel, apostila única e relatório 
     expect(aviso(result, 'pasta_papel_com_apostila')).toMatchObject({ nivel: 'aviso', caminho: 'Materiais' })
     ;['sem_apostila', 'modulo_sem_apostila', 'markdown_como_anexo'].forEach((codigo) => expect(codes(result)).not.toContain(codigo))
     const two = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Arquivos/SA1.md': '# Um\n', 'U/Arquivos/SA2.md': '# Dois\n' })
-    expect(modules(two)).toEqual([['Z_M1', 'Um', ['Um', 'Dois']]])
+    // Várias apostilas na pasta de anexos: o módulo leva o nome da unidade, como as apostilas
+    // soltas na raiz (não o da primeira apostila pela ordem do nome).
+    expect(modules(two)).toEqual([['Z_M1', 'U', ['Um', 'Dois']]])
+    const loose = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/um.md': '# Um\n', 'U/dois.md': '# Dois\n' })
+    expect(modules(loose)[0][1]).toBe('U')
     expect(library(two)).toEqual([])
+  })
+
+  it('a única apostila da unidade numa pasta de imagens ("U/imagens/apostila.md") também vira unidade, sem os três avisos repetidos', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/imagens/apostila.md': '# Cabos\n\n![Foto](foto.png)\n', 'U/imagens/foto.png': PNG })
+    expect(modules(result)).toEqual([['Z_M1', 'Cabos', ['Cabos']]])
+    expect(library(result)).toEqual([])
+    expect(aviso(result, 'pasta_papel_com_apostila').mensagem).toContain('tem nome de pasta de imagens, mas tem a apostila da unidade')
+    ;['sem_apostila', 'modulo_sem_apostila', 'markdown_como_anexo'].forEach((codigo) => expect(codes(result)).not.toContain(codigo))
+    expect(result.files.some((file) => file.caminho.endsWith('/foto.png') && file.caminho.startsWith('midia/imagens/'))).toBe(true)
   })
 
   it('na segunda passada, a pasta "imagens/SA1" não cria módulo vazio e o aviso da pasta fora do padrão não se contradiz', async () => {

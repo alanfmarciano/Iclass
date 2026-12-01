@@ -184,7 +184,9 @@ function repairPieces(text) {
 // Latin-1) volta igual, e um 'É' seguido de aspas no texto certo não vira outra letra. Se
 // ainda sobrar rastro de acento trocado, suspect: true (o plano avisa).
 // Devolve { text, encoding: 'utf-8'|'utf-16le'|'utf-16be'|'windows-1252', repaired, suspect? }.
-export function decodeText(data) {
+// Com { repair: false }, o texto volta como está (o conversor de HTML desfaz a troca trecho a
+// trecho, fora dos exemplos de código).
+export function decodeText(data, { repair = true } = {}) {
   const bytes = bytesOf(data)
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes.subarray(2)), encoding: 'utf-16le', repaired: false }
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes.subarray(2)), encoding: 'utf-16be', repaired: false }
@@ -195,7 +197,7 @@ export function decodeText(data) {
   } catch (error) {
     return { text: new TextDecoder('windows-1252').decode(body), encoding: 'windows-1252', repaired: false }
   }
-  if (!HAS_MOJIBAKE.test(text)) return { text, encoding: 'utf-8', repaired: false }
+  if (!repair || !HAS_MOJIBAKE.test(text)) return { text, encoding: 'utf-8', repaired: false }
   // Até três voltas: o texto que passou duas vezes pela troca volta nas duas.
   let current = text
   for (let round = 0; round < 3 && HAS_MOJIBAKE.test(current); round += 1) {
