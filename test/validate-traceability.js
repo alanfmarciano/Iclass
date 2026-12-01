@@ -359,6 +359,58 @@ collections.forEach(({ collection, table }) => {
   if (!row && !heading) docProblems.push(`docs/MODELO_DADOS.md não descreve a coleção \`${collection}\` (linha "| \`${collection}\` |" na tabela das coleções).`);
 });
 
+// docs/SEGURANCA.md: cada controle do P2 e do P4 tem a linha dele em "Controles
+// implementados" (o login por matrícula, CRIT-05, e o documento impresso, C5, faltavam), e
+// cada arquivo citado na coluna "Onde" dessas linhas existe; o "Histórico de correções" fica
+// do mais novo para o mais antigo (a entrada de 2026-11-18 estava acima da de 2026-11-22).
+const security = readRoot('docs/SEGURANCA.md');
+const P2_P4_SECURITY_CONTROLS = [
+  'Papéis e somente leitura', 'Turma encerrada', 'Importar planilha (alunos e notas)', 'Relatórios e documentos',
+  'Diário de classe', 'Certificado e validação pública', 'Pacote de curso', 'Login por matrícula e aluno sem e-mail',
+  'Documento impresso',
+];
+const controlsAt = security.indexOf('## Controles implementados');
+const controlsEnd = controlsAt < 0 ? -1 : security.indexOf('\n## ', controlsAt + 1);
+const controlsBlock = controlsAt < 0 ? '' : security.slice(controlsAt, controlsEnd < 0 ? undefined : controlsEnd);
+const controlRows = new Map(controlsBlock.split(/\r?\n/).filter(line => line.startsWith('| ')).map(line => {
+  const cells = line.split(' | ');
+  return [cells[0].replace(/^\|\s*/, '').trim(), cells[cells.length - 1].replace(/\s*\|\s*$/, '')];
+}));
+const securityFileExists = cited => {
+  const candidates = /^(web|test|backend|docs)\//.test(cited) ? [cited]
+    : /^(utils|routes|scripts)\//.test(cited) ? [`backend/${cited}`]
+    : /\.test\.js$/.test(cited) ? [`test/backend/${cited}`] : [cited, `backend/${cited}`];
+  return candidates.some(candidate => fs.existsSync(path.join(root, candidate)));
+};
+P2_P4_SECURITY_CONTROLS.forEach(label => {
+  if (!controlRows.has(label)) { docProblems.push(`docs/SEGURANCA.md: falta a linha "| ${label} |" em "Controles implementados" (controle do P2/P4).`); return; }
+  for (const match of controlRows.get(label).matchAll(/`([^`\s]+\.(?:js|jsx|md))`/g)) {
+    if (!securityFileExists(match[1])) docProblems.push(`docs/SEGURANCA.md, linha "${label}": o arquivo \`${match[1]}\` não existe.`);
+  }
+});
+const historyAt = security.indexOf('## Histórico de correções');
+const historyEnd = historyAt < 0 ? -1 : security.indexOf('### Pendências conhecidas', historyAt);
+const historyDates = historyAt < 0 ? [] : [...security.slice(historyAt, historyEnd < 0 ? undefined : historyEnd).matchAll(/^### (\d{4}-\d{2}(?:-\d{2})?) /gm)].map(match => match[1]);
+if (!historyDates.length) docProblems.push('docs/SEGURANCA.md: não achei as entradas "### AAAA-MM-DD — ..." do "Histórico de correções".');
+historyDates.forEach((date, index) => {
+  const previous = historyDates[index - 1];
+  if (!previous) return;
+  // Entrada só com o mês ('2026-11') compara só pelo mês: fica em qualquer lugar entre os dias dele.
+  const size = Math.min(date.length, previous.length);
+  if (date.slice(0, size) > previous.slice(0, size)) docProblems.push(`docs/SEGURANCA.md, "Histórico de correções": a entrada de ${date} está depois da de ${previous} (a ordem é do mais novo para o mais antigo).`);
+});
+
+// Promessa presa a uma junção que já passou ("a tela esconde até a J2", "depois da J2"):
+// a documentação técnica descreve o código de hoje (a recuperação já aparece desde a J2).
+const PAST_JUNCTION = /\b(?:até a|depois da|antes da) J[0-3]\b/g;
+['docs/API.md', 'docs/ARQUITETURA.md', 'docs/MODELO_DADOS.md', 'docs/SEGURANCA.md'].forEach(relative => {
+  readRoot(relative).split(/\r?\n/).forEach((line, index) => {
+    for (const match of line.matchAll(PAST_JUNCTION)) {
+      docProblems.push(`${relative}:${index + 1}: "${match[0]}" fala de uma junção que já passou; descreva o que o código faz hoje.`);
+    }
+  });
+});
+
 // Recados da Ajuda só do P2 ou do P4.
 Object.entries(helpTexts).forEach(([docId, text]) => {
   for (const match of text.matchAll(/<!--([\s\S]*?)-->/g)) {
