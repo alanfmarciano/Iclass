@@ -10,12 +10,20 @@
 // trocar nada nas rotas. Cada processo grava ICLASS_ROTAS_DIR/<pid>-<arquivo>.json com
 //   { arquivo, pid, executadas: ['GET /api/x', ...], despachadas: [...] }
 // - executadas: o último tratador da rota (o handler de verdade) rodou; um 401/403 do
-//   validateAdmin ou um 400 do esquema de entrada que param antes dele não contam;
+//   adminRbacGuard (app.use de /api/admin), de um validateAdmin passado como middleware da
+//   rota ou um 400 do esquema de entrada, que param antes dele, não contam. Um guarda
+//   chamado DENTRO do tratador final (validateAdmin dentro de POST /api/branding e
+//   GET /api/courses, em common.js) não é visível daqui: a rota conta como executada;
 // - despachadas: a rota casou com o pedido (mesmo que um guarda tenha respondido antes).
+// Uma rota router.all('/x') ou app.all('/x') fica gravada com o método do pedido
+// ('POST /x'); o script conta a chave 'ALL /x' do catálogo como executada quando algum
+// método dela foi.
 // <arquivo> é o arquivo de teste que originou o processo: o próprio arquivo *.test.js, ou,
 // num processo filho, o do teste que o criou (variável ICLASS_ROTAS_ORIGEM, herdada).
 // O arquivo é regravado (gravação em .tmp e rename) a cada rota nova, então um processo
-// encerrado à força perde no máximo a rota que estava gravando.
+// encerrado à força perde no máximo a rota que estava gravando. Se o arquivo já existe
+// (outro processo do mesmo teste, já encerrado, teve o mesmo pid: o Windows reaproveita pid
+// depressa), a primeira gravação junta o que ele tinha, em vez de apagar.
 // Nada aqui pode derrubar o teste: qualquer erro desliga a medição em silêncio.
 'use strict';
 
@@ -81,10 +89,28 @@ function instalar() {
     const executadas = new Set();
     const despachadas = new Set();
     let ligado = true;
+    let juntouAnterior = false;
+
+    // Pid reaproveitado: dois processos com o mesmo pid nunca rodam ao mesmo tempo, então o
+    // arquivo que já existe é de um processo encerrado e as rotas dele continuam valendo.
+    function juntarAnterior() {
+        juntouAnterior = true;
+        let anterior;
+        try {
+            anterior = JSON.parse(fs.readFileSync(destino, 'utf8'));
+        } catch {
+            return;
+        }
+        if (!anterior || anterior.arquivo !== arquivo) return;
+        for (const [conjunto, lista] of [[executadas, anterior.executadas], [despachadas, anterior.despachadas]]) {
+            if (Array.isArray(lista)) lista.forEach(chave => { if (typeof chave === 'string') conjunto.add(chave); });
+        }
+    }
 
     function gravar() {
         if (!ligado) return;
         try {
+            if (!juntouAnterior) juntarAnterior();
             fs.mkdirSync(DIR, { recursive: true });
             const temporario = `${destino}.tmp`;
             fs.writeFileSync(temporario, JSON.stringify({

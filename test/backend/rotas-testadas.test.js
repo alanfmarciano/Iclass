@@ -1,10 +1,13 @@
 // Conferência de rotas testadas (fase 4, AG24; ENG-08, decisões D5 e D6 e contrato K4 do G5).
 // [UC-ROTASTESTE-001] pré-carga test/support/rotas-executadas.js: grava só as rotas cujo
 // tratador final rodou (o guarda que responde antes não conta), também nos processos filhos,
-// sem mudar a resposta de nenhuma rota; sem ICLASS_ROTAS_DIR não faz nada.
+// sem mudar a resposta de nenhuma rota; sem ICLASS_ROTAS_DIR não faz nada; pid reaproveitado
+// (Windows) junta as rotas do processo anterior em vez de apagá-las.
 // [UC-ROTASTESTE-002] scripts/qualidade/rotas-testadas.js: catálogo lido do código, rota
 // nova sem teste fora de test/qualidade/rotas-sem-teste.json reprova, rota da lista que
-// passou a ter teste ou que sumiu só avisa (a lista só diminui), varredura fora da conta.
+// passou a ter teste ou que sumiu só avisa (a lista só diminui), varredura fora da conta;
+// o --atualizar diz o que saiu e recusa rota que entraria na lista sem --permitir-novas; o
+// modo padrão roda a suíte com a pré-carga e reprova se ela falhar.
 // [UC-ROTASTESTE-003] o repositório: catálogo sem rota de caminho dinâmico e a lista bem
 // formada. A conferência inteira (a suíte com a pré-carga) roda pelo próprio script.
 const test = require('node:test');
@@ -119,6 +122,44 @@ test('[UC-ROTASTESTE-001] a pré-carga grava só as rotas cujo tratador rodou, s
     assert.ok(!fs.readdirSync(dir).some(nome => nome.endsWith('.tmp')), 'sem arquivo temporário sobrando');
 });
 
+test('[UC-ROTASTESTE-001] pid reaproveitado: o arquivo de um processo anterior do mesmo teste é juntado, não apagado', t => {
+    const pasta = pastaTemporaria(t, 'iclass-rotas-pid-');
+    const dir = path.join(pasta, 'hits');
+    const script = path.join(pasta, 'reuso.test.js');
+    // Simula o processo anterior com o mesmo pid (o Windows reaproveita pid depressa) e um
+    // de outro teste que por acaso gravou com o mesmo nome (não pode ser juntado).
+    fs.writeFileSync(script, `
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const express = require(${JSON.stringify(EXPRESS)});
+        const dir = process.env.ICLASS_ROTAS_DIR;
+        fs.mkdirSync(dir, { recursive: true });
+        const destino = path.join(dir, process.pid + '-reuso.test.js.json');
+        fs.writeFileSync(destino, JSON.stringify({ arquivo: process.argv[2], pid: process.pid, executadas: ['GET /antiga'], despachadas: ['GET /antiga', 'GET /barrada'] }));
+        const app = express();
+        app.get('/nova', (req, res) => res.json({ ok: true }));
+        const server = app.listen(0, '127.0.0.1', async () => {
+            const res = await fetch('http://127.0.0.1:' + server.address().port + '/nova');
+            server.close(() => process.stdout.write(String(res.status)));
+        });
+    `);
+    const rodarReuso = origem => {
+        fs.rmSync(dir, { recursive: true, force: true });
+        const resultado = spawnSync(process.execPath, [script, origem], { env: comPrecarga(dir), encoding: 'utf8', cwd: pasta, timeout: 60000 });
+        assert.equal(resultado.status, 0, resultado.stderr);
+        assert.equal(resultado.stdout, '200');
+        const gravados = lerGravados(dir);
+        assert.equal(gravados.length, 1);
+        return gravados[0];
+    };
+    const juntado = rodarReuso('reuso.test.js');
+    assert.deepEqual(juntado.executadas, ['GET /antiga', 'GET /nova']);
+    assert.deepEqual(juntado.despachadas, ['GET /antiga', 'GET /barrada', 'GET /nova']);
+    const deOutro = rodarReuso('outro.test.js');
+    assert.equal(deOutro.arquivo, 'reuso.test.js');
+    assert.deepEqual(deOutro.executadas, ['GET /nova'], 'arquivo de outra origem não entra na conta deste teste');
+});
+
 test('[UC-ROTASTESTE-001] sem ICLASS_ROTAS_DIR a pré-carga não grava nada nem embrulha o router', t => {
     const pasta = pastaTemporaria(t, 'iclass-rotas-desligada-');
     const script = path.join(pasta, 'desligada.test.js');
@@ -175,10 +216,10 @@ boot.get('/api/health', (req, res) => res.end());
 
 test('[UC-ROTASTESTE-002] o catálogo lê as rotas do código e aponta caminho que não é texto', t => {
     const raiz = pastaTemporaria(t, 'iclass-rotas-catalogo-');
-    escreverRepositorio(raiz, { rotasExtras: "router.get(caminhoDinamico, (req, res) => res.json({}));\nrouter.get(`/api/${'x'}`, (req, res) => res.json({}));" });
+    escreverRepositorio(raiz, { rotasExtras: "router.get(caminhoDinamico, (req, res) => res.json({}));\nrouter.get(`/api/${'x'}`, (req, res) => res.json({}));\nrouter.all('/api/todas', (req, res) => res.json({}));" });
     const { rotas: catalogo, naoResolvidas } = rotas().catalogoDeRotas(raiz);
     assert.deepEqual(catalogo.map(rota => rota.chave).sort(), [
-        'GET /api/data.js', 'GET /api/health', 'GET /api/um', 'GET /data.js', 'GET /imagens/*path', 'GET /uploads/:filename',
+        'ALL /api/todas', 'GET /api/data.js', 'GET /api/health', 'GET /api/um', 'GET /data.js', 'GET /imagens/*path', 'GET /uploads/:filename',
         'POST /api/dois/:id', 'POST /api/fixo',
     ]);
     assert.deepEqual(catalogo.find(rota => rota.chave === 'GET /api/um'), { chave: 'GET /api/um', arquivo: 'backend/routes/exemplo.js', linha: 5 });
@@ -197,6 +238,15 @@ test('[UC-ROTASTESTE-002] rota nova sem teste reprova; a lista só diminui e o q
     assert.deepEqual(resultado.semTeste, ['GET /nova', 'POST /dois']);
     assert.equal(resultado.total, 4);
     assert.equal(resultado.testadas, 2);
+
+    // router.all/app.all: a pré-carga grava o método do pedido; o catálogo tem 'ALL /x'.
+    const comAll = rotas().compararRotas({
+        catalogo: [{ chave: 'ALL /todas', arquivo: 'x.js', linha: 1 }, { chave: 'ALL /nunca', arquivo: 'x.js', linha: 2 }],
+        executadas: new Map([['POST /todas', new Set(['a.test.js'])], ['GET /nunca/outra', new Set(['a.test.js'])]]),
+        lista: [],
+    });
+    assert.deepEqual(comAll.semTeste, ['ALL /nunca']);
+    assert.equal(comAll.testadas, 1);
 });
 
 test('[UC-ROTASTESTE-002] a varredura entrada-e-erros não conta e arquivo estragado é apontado', t => {
@@ -264,7 +314,36 @@ test('[UC-ROTASTESTE-002] o script reprova rota nova sem teste, aceita a da list
     const atualizada = rodarScript(['--raiz', raiz, '--dir', dir, '--atualizar']);
     assert.equal(atualizada.status, 0, atualizada.saida + atualizada.erro);
     assert.deepEqual(JSON.parse(fs.readFileSync(listaArquivo, 'utf8')).rotas, ['GET /api/health', 'GET /data.js', 'GET /uploads/:filename', 'POST /api/fixo']);
+    assert.match(atualizada.saida, /Lista regravada: .* com 4 rotas \(saíram 1, entraram 0\)/);
+    assert.match(atualizada.saida, /Saiu da lista: GET \/imagens\/\*path\./);
     assert.equal(rodarScript(['--raiz', raiz, '--dir', dir]).status, 0);
+
+    // A lista só diminui (D5, K4): uma rota nova sem teste não entra em silêncio pelo --atualizar.
+    escreverRepositorio(raiz, { rotasExtras: "router.get('/api/nova', (req, res) => res.json({}));" });
+    const antes = fs.readFileSync(listaArquivo, 'utf8');
+    const recusada = rodarScript(['--raiz', raiz, '--dir', dir, '--atualizar']);
+    assert.equal(recusada.status, 1, recusada.saida + recusada.erro);
+    assert.match(recusada.erro, /Rota sem teste: GET \/api\/nova \(backend\/routes\/exemplo\.js:15\)/);
+    assert.match(recusada.erro, /A lista só diminui \(D5\): 1 rota sem teste entraria .* não foi regravada.*--permitir-novas/);
+    assert.doesNotMatch(recusada.saida, /Lista regravada/);
+    assert.equal(fs.readFileSync(listaArquivo, 'utf8'), antes, 'a lista não muda quando o crescimento é recusado');
+    const recusadaJson = JSON.parse(rodarScript(['--raiz', raiz, '--dir', dir, '--atualizar', '--json']).saida);
+    assert.deepEqual(recusadaJson.falhas.map(falha => falha.rota), ['GET /api/nova']);
+    assert.equal(recusadaJson.atualizada, null);
+
+    assert.equal(rodarScript(['--raiz', raiz, '--dir', dir, '--permitir-novas']).status, 2, '--permitir-novas sozinho não vale');
+    const permitida = rodarScript(['--raiz', raiz, '--dir', dir, '--atualizar', '--permitir-novas']);
+    assert.equal(permitida.status, 0, permitida.saida + permitida.erro);
+    assert.match(permitida.saida, /\(saíram 0, entraram 1\)/);
+    assert.match(permitida.saida, /Entrou na lista \(--permitir-novas\): GET \/api\/nova \(backend\/routes\/exemplo\.js:15\)/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(listaArquivo, 'utf8')).rotas, ['GET /api/health', 'GET /api/nova', 'GET /data.js', 'GET /uploads/:filename', 'POST /api/fixo']);
+
+    // Sem lista anterior (criação, na F0), tudo "entraria": também precisa de --permitir-novas.
+    fs.rmSync(listaArquivo);
+    assert.equal(rodarScript(['--raiz', raiz, '--dir', dir, '--atualizar']).status, 1);
+    assert.ok(!fs.existsSync(listaArquivo));
+    assert.equal(rodarScript(['--raiz', raiz, '--dir', dir, '--atualizar', '--permitir-novas']).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(listaArquivo, 'utf8')).rotas.length, 5);
 
     assert.equal(rodarScript(['--raiz', raiz, '--dir', path.join(raiz, 'nao-existe')]).status, 2);
     assert.equal(rodarScript(['--opcao-errada']).status, 2);
@@ -273,6 +352,43 @@ test('[UC-ROTASTESTE-002] o script reprova rota nova sem teste, aceita a da list
     const semArquivos = rodarScript(['--raiz', raiz, '--dir', vazia]);
     assert.equal(semArquivos.status, 1);
     assert.match(semArquivos.erro, /Nenhum arquivo de rotas executadas/);
+});
+
+test('[UC-ROTASTESTE-002] sem --dir o script roda a suíte do repositório com a pré-carga e reprova se ela falhar', t => {
+    const raiz = pastaTemporaria(t, 'iclass-rotas-suite-');
+    escreverRepositorio(raiz, { lista: ['GET /api/data.js', 'GET /api/health', 'GET /data.js', 'GET /imagens/*path', 'GET /uploads/:filename', 'POST /api/fixo'] });
+    const pastaTestes = path.join(raiz, 'test', 'backend');
+    fs.mkdirSync(pastaTestes, { recursive: true });
+    // Teste de comportamento de mentira: sobe um express com as duas rotas e confere as respostas.
+    fs.writeFileSync(path.join(pastaTestes, 'comportamento.test.js'), `
+        const test = require('node:test');
+        const assert = require('node:assert/strict');
+        const express = require(${JSON.stringify(EXPRESS)});
+        test('as duas rotas respondem', async () => {
+            const app = express();
+            app.get('/api/um', (req, res) => res.json({ um: true }));
+            app.post('/api/dois/:id', (req, res) => res.json({ id: req.params.id }));
+            const server = await new Promise(pronto => { const s = app.listen(0, '127.0.0.1', () => pronto(s)); });
+            const base = 'http://127.0.0.1:' + server.address().port;
+            assert.deepEqual(await (await fetch(base + '/api/um')).json(), { um: true });
+            assert.deepEqual(await (await fetch(base + '/api/dois/7', { method: 'POST' })).json(), { id: '7' });
+            await new Promise(fim => server.close(fim));
+        });
+    `);
+    const verde = rodarScript(['--raiz', raiz]);
+    assert.equal(verde.status, 0, verde.saida + verde.erro);
+    assert.match(verde.saida, /Rodando a suíte do servidor com a pré-carga/);
+    assert.match(verde.saida, /Rotas do servidor: 8; executadas por teste: 2; sem teste: 6 \(1 arquivos de teste medidos/);
+
+    fs.writeFileSync(path.join(pastaTestes, 'vermelho.test.js'), `
+        require('node:test')('falha de propósito', () => { require('node:assert/strict').equal(1, 2); });
+    `);
+    const vermelho = rodarScript(['--raiz', raiz]);
+    assert.equal(vermelho.status, 1, vermelho.saida + vermelho.erro);
+    assert.match(vermelho.erro, /A suíte do servidor falhou/);
+    const atualizar = rodarScript(['--raiz', raiz, '--atualizar']);
+    assert.equal(atualizar.status, 1);
+    assert.doesNotMatch(atualizar.saida, /Lista regravada/, 'com a suíte vermelha a lista não é regravada');
 });
 
 test('[UC-ROTASTESTE-003] o catálogo do servidor não tem rota de caminho dinâmico e a lista de rotas sem teste está bem formada', () => {

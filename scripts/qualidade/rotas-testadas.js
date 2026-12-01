@@ -8,17 +8,26 @@
 //        arquivos que a pré-carga gravou (ICLASS_ROTAS_DIR) numa rodada feita antes, por
 //        exemplo no job do servidor com NODE_OPTIONS;
 //   --atualizar   regrava test/qualidade/rotas-sem-teste.json com as rotas que ficaram sem
-//                 teste (só o G5 e a integração, nas junções; as trilhas não regravam);
+//                 teste (só o G5 e a integração, nas junções; as trilhas não regravam). Diz o
+//                 que saiu e o que entraria; se alguma rota ENTRAR na lista (a dívida subiria),
+//                 recusa (saída 1) e não grava nada;
+//   --permitir-novas  com --atualizar, aceita rota nova na lista e lista cada uma que entrou
+//                 (só na criação da lista, na F0, ou quando a junção decide aceitar a dívida);
 //   --json        imprime o resumo em JSON;
 //   --raiz <dir>  outro repositório (os testes desta conferência usam um de mentira).
 //
 // Regras (K4): toda rota do servidor (router.get/post/put/patch/delete em backend/routes e
 // app/boot em backend/server.js) precisa ser executada por um teste de test/backend fora da
 // varredura entrada-e-erros.test.js, que chama todas as rotas só com corpo errado.
-// "Executada" quer dizer que o tratador final da rota rodou (um 401/403/400 de um guarda
-// que para antes não conta). Rota sem teste fora da lista reprova. A lista só diminui
-// (D5): rota da lista que passou a ter teste, ou que não existe mais, só gera aviso; quem
-// baixa a contagem não edita o arquivo.
+// "Executada" quer dizer que o tratador final da rota rodou: um 401/403/400 de um guarda que
+// para antes dele (o adminRbacGuard do app.use em /api/admin, um validateAdmin ou esquema de
+// entrada passado como middleware da rota) não conta. Já um guarda chamado DENTRO do
+// tratador final (validateAdmin dentro de POST /api/branding e GET /api/courses, em
+// common.js) conta: um teste que só confere o 401 dessas rotas as marca como executadas, e
+// quem escreve o teste continua devendo conferir o efeito. Rota sem teste fora da lista
+// reprova. A lista só diminui (D5): rota da lista que passou a ter teste, ou que não existe
+// mais, só gera aviso; quem baixa a contagem não edita o arquivo; e o --atualizar recusa
+// rota que entraria na lista, a menos que se passe --permitir-novas.
 'use strict';
 
 const fs = require('node:fs');
@@ -211,7 +220,11 @@ function compararRotas({ catalogo, executadas, despachadas = new Set(), lista })
         if (!porChave.has(rota.chave)) porChave.set(rota.chave, []);
         porChave.get(rota.chave).push(`${rota.arquivo}:${rota.linha}`);
     }
-    const foiExecutada = chave => executadas.has(chave);
+    // router.all/app.all: a pré-carga grava o método do pedido ('POST /x'), e o catálogo tem
+    // 'ALL /x'; qualquer método no mesmo caminho conta.
+    const caminhosExecutados = new Set([...executadas.keys()].map(chave => chave.slice(chave.indexOf(' ') + 1)));
+    const foiExecutada = chave => executadas.has(chave)
+        || (chave.startsWith('ALL ') && caminhosExecutados.has(chave.slice(4)));
     const naLista = new Set(lista);
     const semTeste = [...porChave.keys()].filter(chave => !foiExecutada(chave)).sort();
     const falhas = semTeste.filter(chave => !naLista.has(chave)).map(chave => ({
@@ -232,18 +245,20 @@ function compararRotas({ catalogo, executadas, despachadas = new Set(), lista })
 }
 
 function lerArgumentos(argv) {
-    const opcoes = { dir: null, atualizar: false, json: false, raiz: RAIZ };
+    const opcoes = { dir: null, atualizar: false, permitirNovas: false, json: false, raiz: RAIZ };
     for (let i = 0; i < argv.length; i += 1) {
         const arg = argv[i];
         if (arg === '--atualizar') opcoes.atualizar = true;
+        else if (arg === '--permitir-novas') opcoes.permitirNovas = true;
         else if (arg === '--json') opcoes.json = true;
         else if (arg === '--dir' || arg === '--raiz') {
             const valor = argv[i + 1];
             if (!valor || valor.startsWith('--')) throw new Error(`${arg} precisa de uma pasta.`);
             opcoes[arg.slice(2)] = path.resolve(valor);
             i += 1;
-        } else throw new Error(`Opção desconhecida: ${arg}. Use --dir <pasta>, --atualizar, --json ou --raiz <dir>.`);
+        } else throw new Error(`Opção desconhecida: ${arg}. Use --dir <pasta>, --atualizar, --permitir-novas, --json ou --raiz <dir>.`);
     }
+    if (opcoes.permitirNovas && !opcoes.atualizar) throw new Error('--permitir-novas só vale junto com --atualizar.');
     return opcoes;
 }
 
@@ -254,6 +269,10 @@ function rodarSuite(raiz, dir) {
         .map(nome => path.join('test', 'backend', nome));
     const env = { ...process.env, ICLASS_ROTAS_DIR: dir };
     delete env.ICLASS_ROTAS_ORIGEM;
+    // Chamado de dentro de um node --test (o próprio teste desta conferência, ou um job que
+    // embrulha tudo num teste), o node --test filho veria NODE_TEST_CONTEXT e pularia todos
+    // os arquivos ("called recursively ... skipping running files").
+    delete env.NODE_TEST_CONTEXT;
     // JSON.stringify protege espaço e barra invertida do Windows no NODE_OPTIONS.
     env.NODE_OPTIONS = `${env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ` : ''}--require ${JSON.stringify(PRECARGA)}`;
     const resultado = spawnSync(process.execPath, ['--test', '--test-reporter=dot', ...arquivos], {
@@ -287,17 +306,33 @@ function principal(argv = process.argv.slice(2)) {
     try {
         const { rotas: catalogo, naoResolvidas } = catalogoDeRotas(opcoes.raiz);
         const lidas = lerExecutadas(dir);
-        const lista = opcoes.atualizar ? { rotas: [], problemas: [] } : lerLista(listaArquivo);
-        const resultado = compararRotas({ catalogo, executadas: lidas.executadas, despachadas: lidas.despachadas, lista: lista.rotas });
-        const problemas = [...lista.problemas];
+        const lista = lerLista(listaArquivo);
+        // No --atualizar a lista anterior não limita nada (o arquivo pode até estar fora de
+        // ordem): serve só para dizer o que saiu e barrar o que entraria (D5).
+        const anteriores = lista.rotas.filter(rota => typeof rota === 'string');
+        const resultado = compararRotas({
+            catalogo, executadas: lidas.executadas, despachadas: lidas.despachadas, lista: anteriores,
+        });
+        const problemas = opcoes.atualizar ? [] : [...lista.problemas];
         naoResolvidas.forEach(item => problemas.push(`${item.arquivo}:${item.linha}: rota com ${item.motivo}; escreva o caminho como texto para a conferência achar a rota.`));
         if (!lidas.arquivos.size) problemas.push(`Nenhum arquivo de rotas executadas em ${dir}: a pré-carga (${posix(path.relative(opcoes.raiz, PRECARGA))}) rodou com ICLASS_ROTAS_DIR?`);
         if (!suiteOk) problemas.push('A suíte do servidor falhou: a conferência pode ter ficado incompleta. Corrija os testes antes.');
 
-        if (opcoes.atualizar && suiteOk && !naoResolvidas.length && lidas.arquivos.size) {
+        // Rotas sem teste que não estavam na lista: no --atualizar, "entrariam" na lista.
+        const entraram = opcoes.atualizar ? resultado.falhas : [];
+        const naSemTeste = new Set(resultado.semTeste);
+        const sairam = opcoes.atualizar ? [...new Set(anteriores)].filter(rota => !naSemTeste.has(rota)).sort() : [];
+        if (entraram.length && !opcoes.permitirNovas) {
+            problemas.push(`A lista só diminui (D5): ${entraram.length === 1 ? '1 rota sem teste entraria' : `${entraram.length} rotas sem teste entrariam`} em ${LISTA_RELATIVA}, e ela não foi regravada. `
+                + 'Escreva o teste de comportamento da rota; só na criação da lista (F0) ou quando a junção decide aceitar a dívida, rode de novo com --atualizar --permitir-novas.');
+        }
+        if (opcoes.atualizar && !problemas.length) {
             fs.mkdirSync(path.dirname(listaArquivo), { recursive: true });
             fs.writeFileSync(listaArquivo, textoDaLista(resultado.semTeste));
         }
+        const regravada = opcoes.atualizar && !problemas.length;
+        // Recusado o crescimento, as rotas novas reprovam como numa conferência comum.
+        const falhas = !opcoes.atualizar || (!opcoes.permitirNovas && entraram.length) ? resultado.falhas : [];
 
         const resumo = {
             total: resultado.total,
@@ -305,17 +340,23 @@ function principal(argv = process.argv.slice(2)) {
             semTeste: resultado.semTeste.length,
             arquivosDeTeste: lidas.arquivos.size,
             varredurasIgnoradas: [...lidas.ignorados].sort(),
-            falhas: opcoes.atualizar ? [] : resultado.falhas,
+            falhas,
             jaTestadas: opcoes.atualizar ? [] : resultado.jaTestadas,
             inexistentes: opcoes.atualizar ? [] : resultado.inexistentes,
+            entraram: regravada ? entraram.map(falha => falha.rota) : [],
+            sairam: regravada ? sairam : [],
             problemas,
-            atualizada: opcoes.atualizar ? posix(path.relative(opcoes.raiz, listaArquivo)) : null,
+            atualizada: regravada ? posix(path.relative(opcoes.raiz, listaArquivo)) : null,
         };
         if (opcoes.json) {
             console.log(JSON.stringify(resumo, null, 2));
         } else {
             console.log(`Rotas do servidor: ${resumo.total}; executadas por teste: ${resumo.testadas}; sem teste: ${resumo.semTeste} (${resumo.arquivosDeTeste} arquivos de teste medidos; fora da conta: ${resumo.varredurasIgnoradas.join(', ') || 'nenhuma varredura'}).`);
-            if (opcoes.atualizar && resumo.atualizada && !problemas.length) console.log(`Lista regravada: ${resumo.atualizada} com ${resumo.semTeste} rotas.`);
+            if (resumo.atualizada) {
+                console.log(`Lista regravada: ${resumo.atualizada} com ${resumo.semTeste} rotas (saíram ${resumo.sairam.length}, entraram ${resumo.entraram.length}).`);
+                resumo.sairam.forEach(rota => console.log(`Saiu da lista: ${rota}.`));
+                entraram.forEach(falha => console.log(`Entrou na lista (--permitir-novas): ${falha.rota} (${falha.onde.join(', ')}).`));
+            }
             resumo.jaTestadas.forEach(rota => console.log(`Aviso: ${rota} já tem teste e pode sair de ${LISTA_RELATIVA} na próxima junção (quem regrava é o G5 ou a integração).`));
             resumo.inexistentes.forEach(rota => console.log(`Aviso: ${rota} está em ${LISTA_RELATIVA} mas não existe mais no código.`));
             resumo.falhas.forEach(falha => console.error(`Rota sem teste: ${falha.rota} (${falha.onde.join(', ')})${falha.parouNoGuarda ? ' — algum teste chama a rota, mas para antes do tratador (401, 403 ou 400 de validação)' : ''}. Escreva um teste de comportamento em test/backend que execute a rota e confira o efeito.`));
