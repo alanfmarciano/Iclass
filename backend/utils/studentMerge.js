@@ -509,7 +509,7 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     const closedDays = new Map();
     const closedDay = (cls, field) => {
         if (!cls || !academicCalendar.isClassClosed(cls)) return;
-        if (!closedDays.has(cls)) closedDays.set(cls, { changed: 0, added: 0 });
+        if (!closedDays.has(cls)) closedDays.set(cls, { changed: 0, added: 0, moved: 0 });
         closedDays.get(cls)[field] += 1;
     };
     // Dia sem curso nos dois registros: como no newDays, toda turma com aquele nome em que a
@@ -521,10 +521,25 @@ function planMerge(memory, { keepId, mergeId } = {}) {
         classes.forEach(cls => closedDay(cls, 'changed'));
     });
     attendancePlan.newDays.forEach(({ record }) => attendanceClasses(memory, record, [fica, sai]).forEach(cls => closedDay(cls, 'added')));
-    closedDays.forEach(({ changed, added }, cls) => {
+    // Registro sem curso do que fica que ganha o curso do registro do outro no mesmo dia
+    // (fill): hoje ele conta em toda turma com aquele nome (attendanceClasses); depois, só
+    // na turma do curso preenchido. Turma encerrada de mesmo nome em outro curso perderia
+    // o dia sem aviso (J4, rodada 2: 9ENC encerrada no curso C e 9ENC aberta em outro
+    // curso, frequência da encerrada de 100% para nenhum registro). O registro sem curso
+    // do que sai não entra aqui: antes ele não contava para o que fica, e o dia dele já é
+    // conferido em changedDays.
+    attendancePlan.fill.forEach((courseId, record) => {
+        if (!isFica(record.studentEmail, record)) return;
+        attendanceClasses(memory, record, [fica, sai])
+            // Turma sem curso (cadastro antigo) conta o registro com qualquer curso.
+            .filter(cls => text(cls.courseId) && String(cls.courseId) !== String(courseId))
+            .forEach(cls => closedDay(cls, 'moved'));
+    });
+    closedDays.forEach(({ changed, added, moved }, cls) => {
         const parts = [];
         if (changed) parts.push(`em ${dayCount(changed)} passa a valer o registro do outro cadastro, de maior peso`);
         if (added) parts.push(`${dayCount(added)} que só o cadastro que sai tem ${added === 1 ? 'entra' : 'entram'} na conta`);
+        if (moved) parts.push(`em ${dayCount(moved)} o registro sem curso do cadastro que fica passa a ser do outro curso e deixa de contar nesta turma`);
         add('presenca_turma_encerrada', `A frequência na turma ${cls.name} muda com a mesclagem (${parts.join('; ')}), e a turma está encerrada. ${REOPEN_HINT}`, true);
     });
 

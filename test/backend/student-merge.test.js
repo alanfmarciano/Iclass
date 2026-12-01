@@ -1246,6 +1246,55 @@ test('[UC-IDENT-004] presença sem curso no mesmo dia, turma encerrada de nome r
     assert.equal(open.body.conflitos.some(item => item.tipo === 'presenca_turma_encerrada'), false, JSON.stringify(open.body.conflitos));
 });
 
+// Regressão (J4, rodada de ajuste 2): o registro sem curso do que fica ganha o curso do
+// registro do duplicado no mesmo dia (fill do attendanceMergePlan) e sai da turma encerrada
+// de mesmo nome em que contava. 9ENC encerrada no curso deles (o que fica foi aluno dela) e
+// 9ENC aberta em outro curso (o duplicado é aluno dela). Duas variantes: o registro do
+// duplicado fica arquivado (o do que fica pesa mais) ou passa a valer (pesa mais). Antes a
+// mesclagem passava e a frequência da encerrada ia de 100% para nenhum registro.
+test('[UC-IDENT-004] presença sem curso que ganharia o curso do outro cadastro sai da turma encerrada de nome repetido: bloqueia', async () => {
+    const { classAttendanceByEmail } = require('../../backend/utils/gradebook.js');
+    db.memory.courses.push({ id: 'curso-outro', name: 'Outro curso', structure: [] });
+    const closed = db.memory.classes.find(item => item.name === CLOSED_CLASS && item.courseId === COURSE);
+    closed.encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
+    const other = { name: CLOSED_CLASS, courseId: 'curso-outro', period: 'Noite' };
+    db.memory.classes.push(other);
+    findStudent(FICA.email).historicoMatriculas = [{ schemaVersion: 1, courseId: COURSE, name: CLOSED_CLASS, ate: '2026-06-30', motivo: 'turma_encerrada' }];
+    findStudent(SAI.email).classes.push({ name: CLOSED_CLASS, courseId: 'curso-outro', desde: '2026-02-05' });
+    const ficaRecord = { id: 'att-9enc-fill-fica', studentEmail: FICA.email, studentClass: CLOSED_CLASS, date: '2026-05-04', status: 'presente' };
+    const saiRecord = { id: 'att-9enc-fill-sai', studentEmail: SAI.email, studentClass: CLOSED_CLASS, courseId: 'curso-outro', date: '2026-05-04', status: 'falta' };
+    db.memory.attendance.push(ficaRecord, saiRecord);
+    const freq = () => JSON.stringify(classAttendanceByEmail(db.memory, { courseId: COURSE, studentClass: CLOSED_CLASS }).get(FICA.email));
+    const variants = {
+        'registro do duplicado arquivado': [{ origin: 'chamada', aulas: [{ ordem: 1, status: 'presente' }] }, { origin: 'login', aulas: undefined }],
+        'registro do duplicado valendo': [{ origin: 'login', aulas: undefined }, { origin: 'chamada', aulas: [{ ordem: 1, status: 'falta' }] }],
+    };
+    for (const [label, [ficaExtra, saiExtra]] of Object.entries(variants)) {
+        Object.assign(ficaRecord, ficaExtra);
+        Object.assign(saiRecord, saiExtra);
+        const before = freq();
+        assert.match(before, /"frequenciaGeral":100/, label);
+        const pv = await preview({ keepId: FICA.id, mergeId: SAI.id });
+        const blocking = pv.body.conflitos.filter(item => item.bloqueia);
+        assert.deepEqual(blocking.map(item => item.tipo), ['presenca_turma_encerrada'], `${label}: ${JSON.stringify(pv.body.conflitos)}`);
+        assert.match(blocking[0].mensagem, /turma 9ENC .*registro sem curso do cadastro que fica passa a ser do outro curso/, label);
+        const refused = await merge(confirmBody());
+        assert.equal(refused.status, 409, label);
+        assert.equal(refused.body.code, 'merge_blocked', label);
+        assert.equal(freq(), before, `${label}: a frequência da turma encerrada não muda`);
+        assert.equal(ficaRecord.courseId, undefined, `${label}: o registro do que fica continua sem curso`);
+    }
+
+    // Só a 9ENC do outro curso encerrada, com o registro do duplicado arquivado: o registro
+    // do que fica passa a contar nela (não sai de nenhuma encerrada) e o dia dela não muda.
+    delete closed.encerramento;
+    other.encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
+    Object.assign(ficaRecord, variants['registro do duplicado arquivado'][0]);
+    Object.assign(saiRecord, variants['registro do duplicado arquivado'][1]);
+    const open = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    assert.equal(open.body.conflitos.some(item => item.tipo === 'presenca_turma_encerrada'), false, JSON.stringify(open.body.conflitos));
+});
+
 // Obrigatório da J4 (plano: "no C22, backup criado depois de uma mesclagem passa"), com as
 // partes da fase 3 juntas: grupos da turma, conversa, contato com o responsável, histórico
 // de matrícula de turma encerrada e anonimização depois. O backup feito em cada momento
