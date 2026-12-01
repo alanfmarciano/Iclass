@@ -169,6 +169,38 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     })
   }
 
+  // Ajuste 1 do AGpend: a regra valia só para o trecho que começa com número e para a sigla
+  // toda em maiúsculas depois de espaço ou sinal. Planilha com referência de célula no começo,
+  // sigla colada no número e moeda que não é toda em maiúsculas ainda viravam fórmula.
+  for (const [src, prev, why] of [
+    ['$B2*C2=R$ e pronto.', ' ', "'Na célula, $B2*C2=R$ e pronto.': planilha"],
+    ['$A1*2 = R$ final.', ' ', "'Na planilha, $A1*2 = R$ final.': planilha"],
+    ['$AB12 + C3 = US$ no fim', ' ', 'planilha em dólar'],
+    ['$1 = 5,20R$ hoje.', ' ', "'Câmbio $1 = 5,20R$ hoje.': sigla colada no número"],
+    ['$1=5R$', ' ', 'câmbio colado'],
+    ['$10*3 = Kz$', ' ', "'$10*3 = Kz$': moeda com minúscula"],
+    ['$10*3 = kr$', ' ', "'$10*3 = kr$': moeda em minúsculas"],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) não é fórmula: ${why}`, () => {
+      expect(findInlineMath(src, prev)).toBeNull()
+    })
+  }
+
+  for (const [src, prev, tex] of [
+    ['$2x$', ' ', '2x'],
+    ['$10 = x$', ' ', '10 = x'],
+    ['$10 cm$', ' ', '10 cm'],
+    ['$H2O$', ' ', 'H2O'],
+    ['$CO2 + H2O$', ' ', 'CO2 + H2O'],
+    ['$R1 + R2 = R$', ' ', 'R1 + R2 = R'],
+    ['$a = 2R$', ' ', 'a = 2R'],
+    ['$x^2$', '', 'x^2'],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) continua fórmula (variável, medida, química)`, () => {
+      expect(findInlineMath(src, prev).tex).toBe(tex)
+    })
+  }
+
   it("'$' colado em letra nunca abre, nem o segundo de um '$$' ('R$$5' é o 'R$5' com cifrão a mais)", () => {
     expect(mathStartIndex('custa R$$5 + 2$ hoje')).toBe(-1)
     expect(mathStartIndex('US$$x$ e $y$')).toBe(9)

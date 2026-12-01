@@ -24,11 +24,17 @@
 //   minúsculas seguidas fora de um comando \) e não vem um número logo depois ("de $5
 //   para R$ 10", "dólar ($US) ou real (R$)" e "=$B2*C2 para ter o valor em R$" ficam
 //   texto; "$V = I R$" e "$U/R$" são fórmula);
-// - o '$' colado numa sigla de uma a três maiúsculas (a moeda: "R$", "US$", "=R$") nunca
-//   fecha o trecho que começa com número, ou com sinal e número ("o kit sai por $10*3
-//   (R$)", "$1 = R$", "$-5 + 2 = R$", "$2,5*4=R$" ficam texto): é preço, câmbio ou
-//   planilha. Só fecha quando o trecho tem cara de LaTeX, com comando \, ^ ou _ ("$2\pi
-//   R$", "$10^3 R$");
+// - o '$' colado numa sigla de uma a três letras (a moeda: "R$", "US$", "=R$", "Kz$",
+//   "5,20R$") nunca fecha o trecho que começa com número, com sinal e número, ou com
+//   referência de célula ("o kit sai por $10*3 (R$)", "$1 = R$", "$-5 + 2 = R$",
+//   "$2,5*4=R$", "$B2*C2=R$", "$1 = 5,20R$" ficam texto): é preço, câmbio ou planilha. A
+//   sigla colada no número só conta com igualdade no trecho, e a toda em minúsculas, com
+//   sinal de conta ou igualdade ("$2R$", "$CO2 + H2O$" e "$10 cm$" continuam fórmula); a
+//   letra minúscula sozinha é a variável ("$2x$"), e a sigla que também é a letra das
+//   "células" do trecho é a grandeza ("$R1 + R2 = R$"). Só fecha quando o trecho tem cara de LaTeX, com comando \, ^ ou _
+//   ("$2\pi R$", "$10^3 R$"). O trecho que começa com letra e termina numa maiúscula
+//   ("$V = I R$", "$x*2=R$") segue a regra do '$' de moeda de cima: a fórmula de verdade e
+//   a planilha escrita com variável têm a mesma cara;
 // - '$' colado em letra nunca abre, nem o segundo cifrão de um '$$' ("R$$5" é o "R$5"
 //   com um cifrão a mais);
 // - depois de um sinal de conta de planilha (= + - * / ^ & ; : ! < >), o '$' seguido de
@@ -67,11 +73,16 @@ const NOT_FORMULA_START = ')]},.;:!?/%'
 // Moeda colada no '$' de fechar: "para R$", "(US$", "em C$".
 const CURRENCY_END_RE = /[\s([{"'“‘,;:]\p{Lu}{1,3}$/u
 const MATH_SIGNAL_RE = /[\\^_=+\-*/<>{}]/
-// Sigla de moeda colada no '$' de fechar, depois de qualquer coisa que não seja letra ou
-// número ("=R$", "*US$", " R$"), e o trecho que começa com número ou sinal e número
-// ("10*3 (R", "-5 + 2 = R", "(10 + 5) * 2 R"). Comando \, ^ ou _ é LaTeX ("2\pi R").
-const CURRENCY_TOKEN_END_RE = /(?:^|[^\p{L}\p{N}_\\])\p{Lu}{1,3}$/u
+// Sigla de moeda colada no '$' de fechar: uma a três letras depois de qualquer coisa que
+// não seja letra ("=R$", "*US$", " R$", "= Kz$", "5,20R$"), menos a letra minúscula sozinha,
+// que é a variável ("$2x$", "$10 = x$"). E o trecho que começa com número, ou sinal e
+// número ("10*3 (R", "-5 + 2 = R", "(10 + 5) * 2 R"), ou com referência de célula ("B2*C2=R",
+// "A1*2 = R"). Comando \, ^ ou _ é LaTeX ("2\pi R").
+const CURRENCY_TOKEN_END_RE = /(^|[^\p{L}_\\])(\p{L}{1,3})$/u
 const NUMBER_START_RE = /^[\s([{]*[+\-−±]?\s*[0-9]/
+const CELL_START_RE = /^[\s([{]*[=+\-]?\s*\p{Lu}{1,3}[0-9]/u
+// Sinal de conta ou igualdade de preço, câmbio e planilha.
+const SHEET_SIGN_RE = /[=+\-*/<>×÷]/
 const TEX_EVIDENCE_RE = /\\[a-zA-Z]|[\^_]/
 const PRICE_AFTER_RE = /^[ \t\u00a0]*[0-9]/
 // Palavra comum dentro da "fórmula" ("para", "em", "frete"): os comandos (\cdot, \frac)
@@ -106,6 +117,26 @@ function bracketsOpenFirst(tex) {
   return true
 }
 
+// O trecho entre os cifrões é preço, câmbio ou planilha que termina na sigla da moeda.
+function endsInCurrency(tex) {
+  const match = CURRENCY_TOKEN_END_RE.exec(tex)
+  if (!match) return false
+  const [, before, token] = match
+  if (token.length === 1 && !/\p{Lu}/u.test(token)) return false
+  if (TEX_EVIDENCE_RE.test(tex)) return false
+  if (!NUMBER_START_RE.test(tex)) {
+    if (!CELL_START_RE.test(tex)) return false
+    // "$R1 + R2 = R$" é a fórmula da resistência: a sigla do fim é a letra das "células".
+    if (new RegExp(`(?:^|[^\\p{L}])${token}[0-9]`, 'u').test(tex)) return false
+  }
+  // Sigla colada no número ("5,20R$") só com igualdade no trecho ("$2R$" é o dobro de R e
+  // "$CO2 + H2O$" é química); toda em minúsculas ("kr$"), só com conta ou igualdade ("$10
+  // cm$" é medida).
+  if (DIGIT_RE.test(before)) return tex.includes('=')
+  if (!/\p{Lu}/u.test(token)) return SHEET_SIGN_RE.test(tex)
+  return true
+}
+
 function canClose(src, index, width) {
   const before = src.charAt(index - 1)
   const after = src.charAt(index + width)
@@ -114,8 +145,8 @@ function canClose(src, index, width) {
   // Letra ou número logo depois: "$A:$C". O ordinal "$n$º" fecha.
   if (after && WORD_CHAR_RE.test(after) && !'ºª'.includes(after)) return false
   const tex = src.slice(width, index)
-  // Preço, câmbio ou planilha que termina na moeda: "$10*3 (R$)", "$1=R$".
-  if (CURRENCY_TOKEN_END_RE.test(tex) && NUMBER_START_RE.test(tex) && !TEX_EVIDENCE_RE.test(tex)) return false
+  // Preço, câmbio ou planilha que termina na moeda: "$10*3 (R$)", "$1=R$", "$B2*C2=R$".
+  if (endsInCurrency(tex)) return false
   if (!CURRENCY_END_RE.test(tex)) return true
   // '$' de moeda: só fecha com cara de conta, e nunca antes de um preço.
   if (PRICE_AFTER_RE.test(src.slice(index + width))) return false

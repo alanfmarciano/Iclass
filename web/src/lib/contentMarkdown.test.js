@@ -388,6 +388,21 @@ describe('[UC-CONTEUDO-004] fórmulas em MathML no modo leitor', () => {
     })
   }
 
+  // Ajuste 1 do AGpend: planilha com célula no começo, sigla colada no número e moeda que
+  // não é toda em maiúsculas.
+  for (const markdown of [
+    'Na célula, $B2*C2=R$ e pronto.',
+    'Na planilha, $A1*2 = R$ final.',
+    'Câmbio $1 = 5,20R$ hoje.',
+    'Em Angola, $10 + 3 = Kz$; na Suécia, $10 - 3 = kr$.',
+  ]) {
+    it(`${JSON.stringify(markdown)} continua texto (planilha, câmbio e moeda de fora)`, () => {
+      const leitor = parse(markdownToHtml(markdown, { leitor: true }))
+      expect(leitor.querySelector('math, code.formula, em')).toBeNull()
+      expect(leitor.textContent).toBe(parse(markdownToHtml(markdown)).textContent)
+    })
+  }
+
   it("fórmula de verdade continua fórmula ao lado de preço: $x^2$, $2\\pi R$ e $$\\frac{a}{b}$$", () => {
     const markdown = 'A área é $x^2$ e o perímetro $2\\pi R$; o kit custa R$ 30 (US$ 6).\n\n$$\n\\frac{a}{b}\n$$'
     const root = parse(markdownToHtml(markdown, { leitor: true }))
