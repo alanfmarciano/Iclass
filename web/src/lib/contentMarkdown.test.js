@@ -369,6 +369,32 @@ describe('[UC-CONTEUDO-004] fórmulas em MathML no modo leitor', () => {
     })
   }
 
+  // Pendência do AG7 (fase4-pre, AGpend): trecho que começa com número (ou sinal e número)
+  // e tem sinal de conta ainda virava fórmula fechada pelo 'R$'/'US$'.
+  for (const markdown of [
+    'O kit sai por $10*3 (R$) na promoção.',
+    'Cotação de hoje: US$ 1 vale $1 = R$, e o euro sobe.',
+    'Câmbio: $1=R$.',
+    'Na planilha, =$2,5*4=R$ dá o total.',
+    'Saldo: $-5 + 2 = R$.',
+    'Preço com IOF: $100 * 1,1 (US$).',
+    'Orçamento: $10 + 20 = 30 R$; frete à parte.',
+    'Custa R$$5 + 2$ hoje.',
+  ]) {
+    it(`${JSON.stringify(markdown)} continua texto (preço, câmbio e planilha)`, () => {
+      const leitor = parse(markdownToHtml(markdown, { leitor: true }))
+      expect(leitor.querySelector('math, code.formula, em')).toBeNull()
+      expect(leitor.textContent).toBe(parse(markdownToHtml(markdown)).textContent)
+    })
+  }
+
+  it("fórmula de verdade continua fórmula ao lado de preço: $x^2$, $2\\pi R$ e $$\\frac{a}{b}$$", () => {
+    const markdown = 'A área é $x^2$ e o perímetro $2\\pi R$; o kit custa R$ 30 (US$ 6).\n\n$$\n\\frac{a}{b}\n$$'
+    const root = parse(markdownToHtml(markdown, { leitor: true }))
+    expect(Array.from(root.querySelectorAll('math')).map((math) => math.textContent)).toEqual(['x2', '2πR', 'ab'])
+    expect(root.textContent).toContain('o kit custa R$ 30 (US$ 6).')
+  })
+
   it("fórmula de verdade na mesma frase do 'R$' continua fórmula: $V = I \\cdot R$ e $x^2$ depois de '='", () => {
     const root = parse(markdownToHtml('Com $V = I \\cdot R$ e y =$x^2$, a conta de luz fica em R$ 80.', { leitor: true }))
     expect(Array.from(root.querySelectorAll('math')).map((math) => math.textContent)).toEqual(['V=I⋅R', 'x2'])

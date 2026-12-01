@@ -24,6 +24,13 @@
 //   minúsculas seguidas fora de um comando \) e não vem um número logo depois ("de $5
 //   para R$ 10", "dólar ($US) ou real (R$)" e "=$B2*C2 para ter o valor em R$" ficam
 //   texto; "$V = I R$" e "$U/R$" são fórmula);
+// - o '$' colado numa sigla de uma a três maiúsculas (a moeda: "R$", "US$", "=R$") nunca
+//   fecha o trecho que começa com número, ou com sinal e número ("o kit sai por $10*3
+//   (R$)", "$1 = R$", "$-5 + 2 = R$", "$2,5*4=R$" ficam texto): é preço, câmbio ou
+//   planilha. Só fecha quando o trecho tem cara de LaTeX, com comando \, ^ ou _ ("$2\pi
+//   R$", "$10^3 R$");
+// - '$' colado em letra nunca abre, nem o segundo cifrão de um '$$' ("R$$5" é o "R$5"
+//   com um cifrão a mais);
 // - depois de um sinal de conta de planilha (= + - * / ^ & ; : ! < >), o '$' seguido de
 //   referência de célula (uma a três maiúsculas e número, como em "=$B2*C2" e "=$A$1")
 //   não abre: é a planilha escrita fora de crases;
@@ -60,6 +67,12 @@ const NOT_FORMULA_START = ')]},.;:!?/%'
 // Moeda colada no '$' de fechar: "para R$", "(US$", "em C$".
 const CURRENCY_END_RE = /[\s([{"'“‘,;:]\p{Lu}{1,3}$/u
 const MATH_SIGNAL_RE = /[\\^_=+\-*/<>{}]/
+// Sigla de moeda colada no '$' de fechar, depois de qualquer coisa que não seja letra ou
+// número ("=R$", "*US$", " R$"), e o trecho que começa com número ou sinal e número
+// ("10*3 (R", "-5 + 2 = R", "(10 + 5) * 2 R"). Comando \, ^ ou _ é LaTeX ("2\pi R").
+const CURRENCY_TOKEN_END_RE = /(?:^|[^\p{L}\p{N}_\\])\p{Lu}{1,3}$/u
+const NUMBER_START_RE = /^[\s([{]*[+\-−±]?\s*[0-9]/
+const TEX_EVIDENCE_RE = /\\[a-zA-Z]|[\^_]/
 const PRICE_AFTER_RE = /^[ \t\u00a0]*[0-9]/
 // Palavra comum dentro da "fórmula" ("para", "em", "frete"): os comandos (\cdot, \frac)
 // saem antes de procurar.
@@ -101,6 +114,8 @@ function canClose(src, index, width) {
   // Letra ou número logo depois: "$A:$C". O ordinal "$n$º" fecha.
   if (after && WORD_CHAR_RE.test(after) && !'ºª'.includes(after)) return false
   const tex = src.slice(width, index)
+  // Preço, câmbio ou planilha que termina na moeda: "$10*3 (R$)", "$1=R$".
+  if (CURRENCY_TOKEN_END_RE.test(tex) && NUMBER_START_RE.test(tex) && !TEX_EVIDENCE_RE.test(tex)) return false
   if (!CURRENCY_END_RE.test(tex)) return true
   // '$' de moeda: só fecha com cara de conta, e nunca antes de um preço.
   if (PRICE_AFTER_RE.test(src.slice(index + width))) return false
@@ -153,7 +168,14 @@ export function mathStartIndex(src) {
   const text = String(src || '')
   for (let index = text.indexOf('$'); index >= 0; index = text.indexOf('$', index + 1)) {
     const before = text.charAt(index - 1)
-    if (index === 0 || before === '$' || (before !== '\\' && !WORD_CHAR_RE.test(before))) return index
+    if (index === 0) return index
+    // O segundo cifrão de um '$$' abre (é o '$$' de destaque partido pelo start), menos
+    // quando o primeiro vem colado em letra ou número: "R$$5" é moeda.
+    if (before === '$') {
+      if (!WORD_CHAR_RE.test(text.charAt(index - 2))) return index
+      continue
+    }
+    if (before !== '\\' && !WORD_CHAR_RE.test(before)) return index
   }
   return -1
 }

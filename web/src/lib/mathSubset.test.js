@@ -129,6 +129,51 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     expect(findInlineMath(`$${'x'.repeat(MATH_MAX_CHARS + 1)}$`, '')).toBeNull()
     expect(findInlineMath(`$${'x'.repeat(MATH_MAX_CHARS)}$`, '')).not.toBeNull()
   })
+
+  // Pendência do AG7 (fase4-pre, AGpend): o '$' de moeda ('R$', 'US$') ainda fechava a
+  // fórmula quando o trecho começava com número (ou sinal e número), tinha sinal de conta e
+  // nenhuma palavra minúscula: a frase de preço, de câmbio ou de planilha virava fórmula.
+  for (const [src, prev, why] of [
+    ['$10*3 (R$).', ' ', "'o kit sai por $10*3 (R$).': preço com conta"],
+    ['$1 = R$.', ' ', "'Cotação: $1 = R$.': câmbio"],
+    ['$1=R$.', ' ', "'$1=R$.': câmbio sem espaço"],
+    ['$1,00 = R$ e o euro', ' ', "'US$ 1 ... $1,00 = R$ e o euro': câmbio"],
+    ['$-5 + 2 = R$.', ' ', "'saldo de $-5 + 2 = R$.': sinal e número"],
+    ['$$ -5 + 2 = R$$', ' ', 'sinal e número no destaque'],
+    ['$100 * 1,1 (US$).', '(', "'($100 * 1,1 (US$))'"],
+    ['$2,5*4=R$', ' ', "'$2,5*4=R$': planilha"],
+    ['$10 + 20 = 30 R$', '', 'começo do parágrafo'],
+    ['$(10 + 5) * 2 R$.', ' ', 'parêntese e número'],
+    ['$$10 + 5 R$$', ' ', "'$$10 + 5 R$$': destaque com moeda"],
+    ['$1 + IOF (R$).', ' ', 'sigla maiúscula antes do R$'],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) não é fórmula: ${why}`, () => {
+      expect(findInlineMath(src, prev)).toBeNull()
+    })
+  }
+
+  for (const [src, prev, tex] of [
+    ['$x^2$', ' ', 'x^2'],
+    ['$$\\frac{a}{b}$$', ' ', '\\frac{a}{b}'],
+    ['$2\\pi R$', ' ', '2\\pi R'],
+    ['$2 \\cdot R$', ' ', '2 \\cdot R'],
+    ['$10^3 R$', ' ', '10^3 R'],
+    ['$2R$', ' ', '2R'],
+    ['$3 + 2x$', ' ', '3 + 2x'],
+    ['$-x + R$', ' ', '-x + R'],
+    ['$V = I R$', ' ', 'V = I R'],
+    ['$R_1 + R$', '(', 'R_1 + R'],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) continua fórmula`, () => {
+      expect(findInlineMath(src, prev).tex).toBe(tex)
+    })
+  }
+
+  it("'$' colado em letra nunca abre, nem o segundo de um '$$' ('R$$5' é o 'R$5' com cifrão a mais)", () => {
+    expect(mathStartIndex('custa R$$5 + 2$ hoje')).toBe(-1)
+    expect(mathStartIndex('US$$x$ e $y$')).toBe(9)
+    expect(mathStartIndex('a $$x$$')).toBe(2)
+  })
 })
 
 describe('[UC-CONTEUDO-004] parágrafo de fórmula em destaque (findBlockMath)', () => {
