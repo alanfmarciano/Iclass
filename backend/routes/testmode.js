@@ -14,6 +14,7 @@ const { markStudentPresence } = require('../utils/authSessions.js');
 const { modelDocumentId } = require('../utils/legalDocuments.js');
 const { assignStudentId } = require('../utils/studentIdentity.js');
 const { replaceGroupsWithPrefix } = require('../utils/classGroups.js');
+const { seedExamDemo } = require('../utils/demoExamSeed.js');
 
 const TEST = process.env.TEST_MODE === '1';
 const TEST_ADMIN = DEMO_ACCOUNTS.admin;
@@ -597,7 +598,15 @@ function ensureSeed() {
   seedConversations();
   seedDemoContent();
   seedDemoApplication(cls);
+  // Provas da fase 3 (A24 / P3-S14): a prova dos seis tipos com imagem, tabela e código,
+  // a regular encerrada com entregas aguardando correção, a segunda chamada e a agendada.
+  const examDemo = seedExamDemo(db.memory, {
+    cls,
+    students: STUDENTS.map(([name, email]) => ({ name, email })),
+    actor: TEST_PROFESSOR.email,
+  });
   db.save();
+  return { examDemo };
 }
 
 router.get('/api/test-mode', (req, res) => res.json({ enabled: TEST }));
@@ -621,14 +630,14 @@ router.post('/api/test/seed', (req, res) => {
   // existir quando o servidor sobe explicitamente em TEST_MODE. Sem esse guard,
   // qualquer requisição local recriava um admin de teste em produção.
   if (!TEST) return res.status(403).json({ error: 'Seed de teste disponível apenas com o servidor em TEST_MODE.' });
-  ensureSeed();
+  const { examDemo } = ensureSeed();
   res.json({
     success: true,
     admin: { email: TEST_ADMIN.email, password: TEST_ADMIN.password },
     professor: { email: TEST_PROFESSOR.email, password: TEST_PROFESSOR.password },
     student: { email: TEST_STUDENT.email, password: TEST_STUDENT.password },
     exam: { key: ACTIVE_EXAM, className: TEST_CLASS, courseId: TEST_COURSE },
-    demo: { students: STUDENTS.length, announcements: 5, calendarEvents: 7, submissions: STUDENTS.length * RESULT_EXAMS.length, groups: 5, conversations: 2 }
+    demo: { students: STUDENTS.length, announcements: 5, calendarEvents: 7, submissions: STUDENTS.length * RESULT_EXAMS.length, groups: 5, conversations: 2, exams: examDemo }
   });
 });
 

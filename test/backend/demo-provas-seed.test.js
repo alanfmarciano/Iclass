@@ -1,0 +1,222 @@
+// Provas de demonstração do modo de teste (fase 3, A24 / P3-S14: fechamento das provas;
+// conferências ao vivo do P3: "subir com TEST_MODE e o seed do testmode, que ganha uma
+// avaliação de demonstração com os 6 tipos, imagem, tabela e código").
+// POST /api/test/seed põe na turma 1DES (utils/demoExamSeed.js):
+// - [UC-PROVA-004] a Avaliacao_IRCOM_2 com os seis tipos, imagem (data/uploads), tabela,
+//   bloco de código, explicação em todas e a configuração salva montada no servidor;
+// - [UC-CORRECAO-001] a aplicação regular dela, encerrada, com 8 entregas aguardando
+//   correção (a dissertativa e a resposta curta que não bateu), na fila de Corrigir;
+// - [UC-PROVA-006] a segunda chamada preparada só para os 4 sem entrega na regular (a
+//   Alice entre eles): iniciada no Monitor, a Alice faz a prova dos seis tipos e vê a
+//   imagem; quem fez a regular não entra;
+// - [UC-PROVA-008] a Avaliacao_FECOP_4 agendada para o próximo dia útil, 08:00 às 09:30
+//   no fuso da escola: a Alice vê "Abre em ..." e a varredura abre na hora.
+// Um seed de novo não duplica nada e devolve as entregas ao estado inicial; a avaliação
+// que o professor editou pela tela fica como ele deixou.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const request = require('supertest');
+
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-demo-provas-'));
+process.env.ICLASS_DATA_DIR = tempRoot;
+process.env.ICLASS_CONTENT_DIR = path.join(tempRoot, 'content');
+process.env.ICLASS_ARCHIVE_DIR = path.join(tempRoot, 'archives');
+process.env.TEST_MODE = '1';
+
+const db = require('../../backend/database.js');
+const runtimePaths = require('../../backend/runtimePaths.js');
+const schoolTime = require('../../backend/utils/schoolTime.js');
+const examSchedule = require('../../backend/utils/examSchedule.js');
+const demo = require('../../backend/utils/demoExamSeed.js');
+const { createAdminSession, createStudentSession } = require('../../backend/utils/authSessions.js');
+const { createApp } = require('../../backend/server.js');
+
+const COURSE = 'curso_legacy_01';
+const CLASS = '1DES';
+const ALICE = 'aluno@teste.local';
+const BRUNO = 'bruno.souza@teste.local';
+let app;
+
+test.before(async () => {
+    await db.init();
+    app = createApp();
+});
+test.after(async () => {
+    await db.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
+const seed = async () => {
+    const response = await request(app).post('/api/test/seed');
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return response.body;
+};
+const application = id => (db.memory.examApplications || []).find(item => item && item.id === id);
+const demoApplications = () => (db.memory.examApplications || []).filter(item => item && item.seedDemo === demo.DEMO_MARK);
+const demoSubmissions = () => (db.memory.submissions || []).filter(item => String(item.id || '').startsWith(demo.IDS.submissionPrefix));
+const cls = () => db.memory.classes.find(item => item.name === CLASS && item.courseId === COURSE);
+
+test('[UC-PROVA-004] o seed traz a prova dos seis tipos com imagem, tabela, código e explicação, montada no servidor', async () => {
+    const body = await seed();
+    assert.equal(body.demo.exams.exam, demo.TYPES_EXAM);
+    const evaluation = db.memory.evaluations[demo.TYPES_EXAM];
+    assert.deepEqual(evaluation.questions.map(question => question.type),
+        ['multiple_choice', 'multiple_answer', 'true_false', 'numeric', 'short_answer', 'essay']);
+    const first = evaluation.questions[0].text;
+    assert.match(first, new RegExp(`!\\[[^\\]]+\\]\\(/uploads/${demo.DEMO_IMAGE.replace(/\./g, '\\.')}\\)`), 'imagem no enunciado');
+    assert.match(first, /\| --- \| --- \| --- \|/, 'tabela no enunciado');
+    assert.match(evaluation.questions[5].text, /```\nmodbus:/, 'bloco de código na dissertativa');
+    assert.ok(evaluation.questions.every(question => question.explanation), 'explicação em todas');
+    assert.equal(evaluation.questions[5].rubric.length, 3);
+    assert.equal(evaluation.questions[3].numeric.unit, 'Hz');
+    assert.equal(evaluation.questions[4].review, 'professor');
+    // Pontos diferentes por questão (2 na de várias corretas, 3 na dissertativa).
+    assert.deepEqual(evaluation.questions.map(question => question.points), [1, 2, 1, 1, 1, 3]);
+
+    const png = fs.readFileSync(path.join(runtimePaths.UPLOADS_DIR, demo.DEMO_IMAGE));
+    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'PNG de verdade');
+    assert.equal(png.readUInt32BE(16), 640);
+
+    // Configuração salva como a do exam-history/add: montada e conferida no servidor.
+    const entry = cls().examHistory[demo.TYPES_EXAM].find(item => item.id === demo.IDS.typesHistory);
+    assert.ok(entry && entry.montadaNoServidor && entry.gabaritoConferidoEm);
+    assert.deepEqual(entry.versionSnapshots[0].questions.map(question => question.type), evaluation.questions.map(question => question.type));
+
+    // O professor abre a imagem; sem sessão, não.
+    const prof = createAdminSession(db.memory, 'professor@teste.local');
+    assert.equal((await request(app).get(`/uploads/${demo.DEMO_IMAGE}`).query({ access: prof })).status, 200);
+    assert.equal((await request(app).get(`/uploads/${demo.DEMO_IMAGE}`)).status, 401);
+});
+
+test('[UC-CORRECAO-001] a regular encerrada deixa 8 entregas aguardando correção na fila de Corrigir, sem nota publicada', async () => {
+    await seed();
+    const regular = application(demo.IDS.regular);
+    assert.equal(regular.status, 'finished');
+    assert.equal(regular.finalidade, 'regular');
+    const rows = demoSubmissions();
+    assert.equal(rows.length, 8);
+    rows.forEach(row => {
+        assert.equal(row.applicationId, demo.IDS.regular);
+        assert.equal(row.correcao && row.correcao.situacao, 'pendente', `${row.student.email} aguardando correção`);
+        assert.equal(row.gradePublished, false);
+        assert.equal(row.pointsPossible, 9);
+        const essay = row.gradedAnswers.find(answer => answer.type === 'essay');
+        assert.equal(essay.pending, true);
+        assert.ok(essay.studentResponse, 'texto da dissertativa guardado');
+    });
+    assert.ok(!rows.some(row => row.student.email === ALICE), 'a Alice não fez a regular');
+
+    const prof = createAdminSession(db.memory, 'professor@teste.local');
+    const queue = await request(app)
+        .get(`/api/admin/corrections?courseId=${COURSE}&studentClass=${CLASS}&applicationId=${demo.IDS.regular}`)
+        .set('x-admin-session', prof);
+    assert.equal(queue.status, 200, JSON.stringify(queue.body));
+    assert.equal(queue.body.total, 8);
+});
+
+test('[UC-PROVA-006] a segunda chamada é só de quem não entregou na regular; a Alice faz a prova dos seis tipos e vê a imagem', async () => {
+    await seed();
+    const secondCall = application(demo.IDS.secondCall);
+    assert.equal(secondCall.status, 'prepared');
+    assert.equal(secondCall.finalidade, 'segunda_chamada');
+    assert.deepEqual([...secondCall.participants].sort(),
+        [ALICE, 'joao.martins@teste.local', 'karen.alves@teste.local', 'lucas.ribeiro@teste.local']);
+    assert.equal(cls().onlineExamConfigs[demo.TYPES_EXAM].status, 'prepared');
+
+    const admin = createAdminSession(db.memory, 'admin@teste.local');
+    const started = await request(app)
+        .post(`/api/admin/exam-applications/${secondCall.id}/control`)
+        .set('x-admin-session', admin)
+        .send({ action: 'start' });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+
+    const alice = createStudentSession(db.memory, ALICE);
+    const imageFor = token => request(app).get(`/uploads/${demo.DEMO_IMAGE}`).query({ access: token });
+    assert.equal((await imageFor(alice)).status, 403, 'antes de começar, a imagem não sai');
+    const attempt = await request(app)
+        .post(`/api/student/exam-applications/${secondCall.id}/start-attempt`)
+        .set('x-session-token', alice)
+        .send({});
+    assert.equal(attempt.status, 200, JSON.stringify(attempt.body));
+    assert.equal(attempt.body.questions.length, 6);
+    const raw = JSON.stringify(attempt.body.questions);
+    ['explanation', 'acceptedAnswers', 'rubric', 'expectedAnswer', 'correctAnswers'].forEach(field => {
+        assert.ok(!raw.includes(`"${field}"`), `${field} não vai ao aluno`);
+    });
+    assert.equal((await imageFor(alice)).status, 200, 'com a tentativa aberta, a imagem sai');
+
+    // O Bruno entregou na regular: fora da segunda chamada.
+    const bruno = createStudentSession(db.memory, BRUNO);
+    const refused = await request(app)
+        .post(`/api/student/exam-applications/${secondCall.id}/start-attempt`)
+        .set('x-session-token', bruno)
+        .send({});
+    assert.equal(refused.status, 403);
+    assert.equal((await imageFor(bruno)).status, 403);
+});
+
+test('[UC-PROVA-008] a FECOP_4 fica agendada para o próximo dia útil (08:00 às 09:30 da escola), aparece ao aluno e abre sozinha na hora', async () => {
+    await seed();
+    const scheduled = application(demo.IDS.scheduled);
+    assert.equal(scheduled.examKey, demo.SCHEDULED_EXAM);
+    assert.equal(scheduled.status, 'prepared');
+    const now = Date.now();
+    const agenda = examSchedule.applicationAgenda(scheduled);
+    assert.ok(agenda.abreEm > now, 'abre no futuro');
+    assert.equal(agenda.fechaEm - agenda.abreEm, 90 * 60 * 1000);
+    const opens = schoolTime.localParts(agenda.abreEm);
+    assert.equal(opens.time, '08:00');
+    const weekday = new Date(`${opens.date}T12:00:00Z`).getUTCDay();
+    assert.ok(weekday >= 1 && weekday <= 5, 'dia útil');
+    assert.notEqual(opens.date, schoolTime.schoolDateOf(now), 'nunca hoje');
+
+    const alice = createStudentSession(db.memory, ALICE);
+    const list = await request(app)
+        .get(`/api/student/exam-applications?studentClass=${CLASS}&courseId=${COURSE}`)
+        .set('x-session-token', alice);
+    assert.equal(list.status, 200);
+    assert.ok(!list.body.applications.some(item => item.id === scheduled.id), 'não está aberta');
+    const item = list.body.agendadas.find(entry => entry.id === scheduled.id);
+    assert.ok(item, 'na lista de agendadas');
+    assert.ok(!JSON.stringify(item).includes('questions'), 'sem questões');
+
+    // Na hora, a varredura abre (o mesmo timer do servidor).
+    examSchedule.sweepSchedules(db.memory, { now: agenda.abreEm + 1000 });
+    assert.equal(application(demo.IDS.scheduled).status, 'running');
+});
+
+test('[UC-PROVA-008] seed de novo: nada duplica, as entregas voltam ao estado inicial, a agendada vencida ganha horário novo e a prova editada pela tela fica', async () => {
+    await seed();
+    const before = demoApplications().map(item => item.id).sort();
+    // O professor corrige uma entrega do seed; a agendada passou do horário sem abrir.
+    const graded = demoSubmissions()[0];
+    graded.correcao.situacao = 'concluida';
+    const scheduled = application(demo.IDS.scheduled);
+    scheduled.status = 'prepared';
+    scheduled.agenda.abreEm = Date.now() - 3 * 60 * 60 * 1000;
+    scheduled.agenda.fechaEm = Date.now() - 2 * 60 * 60 * 1000;
+    scheduled.agenda.perdida = true;
+
+    await seed();
+    assert.deepEqual(demoApplications().map(item => item.id).sort(), before, 'as mesmas aplicações, sem cópia');
+    assert.equal(demoSubmissions().length, 8);
+    assert.ok(demoSubmissions().every(row => row.correcao.situacao === 'pendente'), 'entregas do seed refeitas');
+    assert.equal(cls().examHistory[demo.TYPES_EXAM].filter(item => item.id === demo.IDS.typesHistory).length, 1);
+    const renewed = examSchedule.applicationAgenda(application(demo.IDS.scheduled));
+    assert.ok(renewed.abreEm > Date.now() && renewed.perdida !== true, 'agenda nova no futuro');
+
+    // A prova editada pela tela (o PUT soma revision) não é trocada pela do seed.
+    const prof = createAdminSession(db.memory, 'admin@teste.local');
+    const questions = demo.typesEvaluationQuestions().slice(0, 2);
+    const saved = await request(app)
+        .put(`/api/admin/evaluation/${demo.TYPES_EXAM}`)
+        .set('x-admin-session', prof)
+        .send({ title: 'Minha prova de redes', theme: 'Redes', rubric: '', questions });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    await seed();
+    assert.equal(db.memory.evaluations[demo.TYPES_EXAM].title, 'Minha prova de redes');
+    assert.equal(db.memory.evaluations[demo.TYPES_EXAM].questions.length, 2);
+});

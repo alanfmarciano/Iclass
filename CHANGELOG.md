@@ -4,6 +4,10 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
+### Demonstração das provas novas e documentação das rotas
+- No modo de teste (o usado nas demonstrações e nos testes), a turma 1DES de demonstração já vem com a prova **CLP e redes industriais** com os seis tipos de questão, uma foto da bancada, uma tabela e um trecho de código; a aplicação regular encerrada com **8 provas aguardando correção** (a dissertativa de cada aluno); a **segunda chamada** preparada só para quem faltou (Alice, João, Karen e Lucas); e uma prova **agendada** para o próximo dia útil, das 8h às 9h30. Rodar o seed de novo volta tudo ao começo sem duplicar e sem apagar uma prova que o professor já editou. (P3-S14)
+- O guia das rotas (`docs/API.md`) ganhou o índice **Rotas das provas**, com a permissão de cada uma; o `npm run test:docs` confere esse índice com o código, os caminhos citados nos documentos e os casos de uso das provas da fase 3 (`docs/qualidade/casos-de-uso/provas-fase3.md`, com o roteiro para conferir no Windows). Um caminho antigo do guia (`/api/student/start-attempt`) foi corrigido. (P3-S14)
+
 ### Instalação nova limpa e primeiro acesso do administrador
 - O IClass instalado do zero vem vazio: sem o curso de exemplo, sem as turmas 1DES e 2DES (que deixavam qualquer um se cadastrar). Só a escola "Minha instituição" e a conta do administrador por criar; a aparência é a padrão do IClass, com o azul neutro no lugar do vermelho de demonstração, até a escola mudar em Identidade. Quem já usa o IClass continua com a cor que tem. (OPS-09)
 - Na instalação nova, o navegador abre a página **Vamos configurar o IClass**: quem instalou digita o nome, o e-mail e uma senha e já entra no painel, sem procurar a senha temporária no arquivo `bootstrap-admin.txt`. A página só funciona no computador onde o IClass foi instalado, aberta pelo endereço `http://localhost` (uma página da internet aberta no mesmo computador não consegue criar a conta); de outro aparelho, ela só diz onde abrir. Enquanto ninguém criou a conta, a tela de entrada também leva a ela. (OPS-09, UXI-04)

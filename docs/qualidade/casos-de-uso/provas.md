@@ -1,5 +1,7 @@
 # Casos de uso — Provas
 
+Os casos da fase 3 (seis tipos de questão, correção do professor, segunda chamada, versões e sorteio, agenda, banco de questões e ações por aluno no Monitor) estão em [provas-fase3.md](provas-fase3.md), com a demonstração do modo de teste e o roteiro da sessão no Windows.
+
 ## UC-PROVA-001 — Aplicar e concluir uma prova online
 
 - Estado: automatizado
