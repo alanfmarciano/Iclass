@@ -20,17 +20,50 @@ import { hasActiveSession } from '../lib/api'
 //   o Caderno). Deu certo, a saída segue sem diálogo; se demorar mais que
 //   SAVE_FIRST_DIALOG_MS, o diálogo aparece mostrando que está salvando; se falhar, o
 //   diálogo aparece com o erro e as três escolhas.
-// - Sessão encerrada (Sair, sessão revogada): a ida ao login passa sem perguntar, como na
-//   prova online (não há mais como gravar).
+// - sameScreen(atual, próximo): opcional; devolve true quando a mudança de endereço não
+//   sai da tela (no leitor: tirar o destaque da busca muda o ?busca= e continua na mesma
+//   unidade). Essas mudanças passam sem gravar nem perguntar.
+// - "Sair" (encerrar a sessão): o portal chama afterUnsavedChangesCheck(sair) antes de
+//   encerrar, e a guarda faz o mesmo que numa saída pelo menu (grava antes; se não der,
+//   pergunta), com a sessão ainda aberta. Sessão já encerrada (sessão revogada, o tempo
+//   acabou): a ida ao login passa sem perguntar, como na prova online (não há mais como
+//   gravar).
 //
 // Devolve o estado do diálogo: { open, saving, error, message, canSave, stay, leave,
 // saveAndLeave, blocked }. Fora de um roteador de dados (createBrowserRouter; nos testes,
-// MemoryRouter) não há useBlocker: só o beforeunload vale.
+// MemoryRouter) não há useBlocker: só o beforeunload e o afterUnsavedChangesCheck valem.
 export const UNSAVED_DEFAULT_MESSAGE = 'Se sair agora, o que você escreveu e ainda não foi salvo pode se perder.'
 export const SAVE_FIRST_DIALOG_MS = 400
 export const SAVE_FAILED_MESSAGE = 'Não foi possível salvar. Confira a conexão e tente de novo.'
 
 const NO_BLOCKER = Object.freeze({ state: 'unblocked', proceed: undefined, reset: undefined, location: undefined })
+
+// Guardas com algo pendente agora (when true), na ordem em que ficaram pendentes. Cada uma
+// guarda a função que pede a saída (promessa de true = pode sair).
+const pendingGuards = new Set()
+
+export function hasUnsavedChanges() {
+  return pendingGuards.size > 0
+}
+
+// Sair do portal sem perder o que não foi salvo (fase 4, AG4; UXA-18): antes o "Sair" logo
+// depois de digitar no Caderno encerrava a sessão e o texto se perdia sem aviso. Sem nada
+// pendente, action roda na hora; com algo pendente, cada guarda grava antes (ou pergunta, se
+// não der) e action só roda quando todas deixarem. "Continuar aqui" cancela. Devolve uma
+// promessa de true quando action rodou.
+export function afterUnsavedChangesCheck(action) {
+  if (!pendingGuards.size) {
+    action()
+    return Promise.resolve(true)
+  }
+  const requests = Array.from(pendingGuards)
+  return requests
+    .reduce((chain, request) => chain.then((ok) => (ok ? request() : false)), Promise.resolve(true))
+    .then((ok) => {
+      if (ok) action()
+      return ok
+    })
+}
 
 function useOptionalBlocker(shouldBlock) {
   // O contexto do roteador não muda durante a vida do componente: a chamada condicional
@@ -40,11 +73,13 @@ function useOptionalBlocker(shouldBlock) {
   return dataRouter ? useBlocker(shouldBlock) : NO_BLOCKER
 }
 
-export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT_MESSAGE, onSave, saveFirst = false } = {}) {
+export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT_MESSAGE, onSave, saveFirst = false, sameScreen } = {}) {
   const whenRef = useRef(!!when)
   whenRef.current = !!when
   const onSaveRef = useRef(onSave)
   onSaveRef.current = onSave
+  const sameScreenRef = useRef(sameScreen)
+  sameScreenRef.current = sameScreen
   const [saving, setSaving] = useState(false)
   const [showDialog, setShowDialog] = useState(false)
   const [error, setError] = useState('')
@@ -55,13 +90,43 @@ export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT
   const shouldBlock = useCallback(({ currentLocation, nextLocation }) => {
     if (!whenRef.current) return false
     if (currentLocation.pathname === nextLocation.pathname && currentLocation.search === nextLocation.search) return false
+    if (typeof sameScreenRef.current === 'function' && sameScreenRef.current(currentLocation, nextLocation)) return false
     if (!hasActiveSession()) return false
     return true
   }, [])
   const blocker = useOptionalBlocker(shouldBlock)
   const blockerRef = useRef(blocker)
   blockerRef.current = blocker
-  const blocked = blocker.state === 'blocked'
+  // Saída pedida pelo "Sair" (afterUnsavedChangesCheck), fora do roteador: resolve com true
+  // (pode sair) ou false (o aluno ficou).
+  const [requested, setRequested] = useState(false)
+  const requestRef = useRef(null)
+  const blocked = blocker.state === 'blocked' || requested
+  const isBlocked = useCallback(() => blockerRef.current.state === 'blocked' || !!requestRef.current, [])
+  const settleRequest = useCallback((ok) => {
+    const current = requestRef.current
+    if (!current) return false
+    requestRef.current = null
+    if (mountedRef.current) setRequested(false)
+    current.resolve(ok)
+    return true
+  }, [])
+  const requestLeave = useCallback(() => {
+    if (!whenRef.current || !hasActiveSession()) return Promise.resolve(true)
+    if (requestRef.current) return requestRef.current.promise
+    let resolve
+    const promise = new Promise((done) => { resolve = done })
+    requestRef.current = { promise, resolve }
+    setRequested(true)
+    return promise
+  }, [])
+  useEffect(() => {
+    if (!when) return undefined
+    pendingGuards.add(requestLeave)
+    return () => { pendingGuards.delete(requestLeave) }
+  }, [when, requestLeave])
+  // Saiu da tela com o pedido no ar: o que ficou pendente já foi com keepalive (useAutosave).
+  useEffect(() => () => { settleRequest(true) }, [settleRequest])
 
   // Recarregar, fechar a aba ou ir para outro endereço digitado: a caixa do navegador.
   useEffect(() => {
@@ -76,9 +141,10 @@ export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT
   }, [when])
 
   const proceed = useCallback(() => {
+    if (settleRequest(true)) return
     const current = blockerRef.current
     if (current.state === 'blocked' && typeof current.proceed === 'function') current.proceed()
-  }, [])
+  }, [settleRequest])
 
   // Grava e, se deu certo, deixa a saída seguir. Uma gravação por vez: pedir de novo
   // enquanto ela roda espera a mesma.
@@ -104,12 +170,12 @@ export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT
       if (!mountedRef.current) return ok
       setSaving(false)
       if (ok) proceed()
-      else if (blockerRef.current.state === 'blocked') { setError(failure); setShowDialog(true) }
+      else if (isBlocked()) { setError(failure); setShowDialog(true) }
       return ok
     })()
     savePromiseRef.current = promise
     return promise
-  }, [proceed])
+  }, [proceed, isBlocked])
 
   // Saída bloqueada: com saveFirst, grava antes e só pergunta se demorar ou falhar.
   useEffect(() => {
@@ -141,9 +207,10 @@ export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT
   // demorar até o prazo do pedido): a gravação continua e, se terminar depois, não muda
   // de tela sozinha.
   const stay = useCallback(() => {
+    if (settleRequest(false)) return
     const current = blockerRef.current
     if (current.state === 'blocked' && typeof current.reset === 'function') current.reset()
-  }, [])
+  }, [settleRequest])
 
   const leave = useCallback(() => { proceed() }, [proceed])
 

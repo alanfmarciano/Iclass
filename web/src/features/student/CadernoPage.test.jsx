@@ -21,6 +21,8 @@ import CadernoPageComponent from './CadernoPage'
 import { Textarea, formatCharCount } from '../../components/ui/Textarea'
 import { notebookFileName, notebookPrintOptions, notebookSections, notebookText } from './cadernoExport'
 import { printDocumentHtml } from '../../lib/printDocument'
+import { afterUnsavedChangesCheck } from '../../hooks/useUnsavedChangesGuard'
+import { resetSchoolTimeZoneCache } from '../../components/ui/SaveStatus'
 
 const EMPTY_NOTEBOOK = { success: true, geral: '', unidades: [], timezone: 'America/Sao_Paulo' }
 function CadernoPage() {
@@ -329,5 +331,49 @@ describe('[UC-CADERNO-003] Caderno do aluno: salva sozinho e avisa ao sair', () 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByText('Página inicial')).toBeNull()
     expect(container.querySelector('#nb').value).toBe('Texto que não pode sumir')
+  })
+
+  // Revisão do AG4: "Sair" logo depois de digitar encerrava a sessão antes de gravar e o
+  // texto se perdia sem aviso. O portal (StudentShell) chama afterUnsavedChangesCheck antes
+  // do logout: a nota vai para o servidor com a sessão ainda aberta, e só então sai.
+  it('"Sair" logo depois de digitar grava a nota geral antes de encerrar a sessão', async () => {
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = renderComRotas()
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    fireEvent.change(field, { target: { value: 'Digitei e cliquei em Sair' } })
+    const logout = vi.fn(() => { expect(saveCalls()).toHaveLength(1) })
+    let result
+    act(() => { result = afterUnsavedChangesCheck(logout) })
+    expect(logout).not.toHaveBeenCalled()
+    await expect(result).resolves.toBe(true)
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(saveCalls()[0][1]).toEqual({ email: 'ana@escola.local', moduleKey: 'geral', note: 'Digitei e cliquei em Sair' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  // Revisão do AG4 (contrato C-G3-3): sem o caderno das unidades (que traz o fuso), o
+  // "Salvo às" usa o fuso da escola de /api/settings/public, não o do aparelho.
+  it('sem o caderno das unidades, "Salvo às" continua no fuso da escola', async () => {
+    resetSchoolTimeZoneCache()
+    apiGet.mockImplementation(async (url) => {
+      if (url === '/api/settings/public') return { timezone: 'America/Sao_Paulo' }
+      throw Object.assign(new Error('Sem conexão com o servidor do IClass'), { status: 0, network: true })
+    })
+    apiPost.mockImplementation(async (url) => (url === '/api/student/notes/get' ? { note: '' } : { success: true }))
+    const { container } = render(<CadernoPage />)
+    const field = container.querySelector('#nb')
+    await waitFor(() => expect(field).not.toBeDisabled())
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/settings/public', { auth: false }))
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T17:32:00Z'))
+    try {
+      fireEvent.change(field, { target: { value: 'sem o caderno das unidades' } })
+      act(() => { vi.advanceTimersByTime(1500) })
+      await act(async () => {})
+      expect(screen.getByText('Salvo às 14:32.')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

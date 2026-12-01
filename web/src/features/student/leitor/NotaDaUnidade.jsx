@@ -11,6 +11,7 @@ import { NOTE_COUNTER_FROM, NOTE_MAX_CHARS } from '../../../lib/textLimits'
 import { autosaveRequestOptions, useAutosave } from '../../../hooks/useAutosave'
 import { useUnsavedChangesGuard } from '../../../hooks/useUnsavedChangesGuard'
 import { PreviewDisabledNote } from '../PreviewBanner'
+import { UNIT_PARAM } from '../unitLinks'
 
 // Nota do caderno do aluno que se salva sozinha (fase 4, AG4; UXA-18, D6 do G3), usada pelo
 // "Caderno desta unidade" no leitor (abaixo) e pela nota geral do Caderno (CadernoPage):
@@ -25,7 +26,7 @@ import { PreviewDisabledNote } from '../PreviewBanner'
 export const NOTE_LEAVE_TITLE = 'Você tem anotações não salvas'
 export const NOTE_LEAVE_MESSAGE = 'O que você escreveu no caderno ainda não chegou ao servidor. Se sair agora, pode se perder.'
 
-export function useNotaDoCaderno({ email, moduleKey, preview = false }) {
+export function useNotaDoCaderno({ email, moduleKey, preview = false, sameScreen }) {
   const [note, setNote] = useState('')
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -59,7 +60,7 @@ export function useNotaDoCaderno({ email, moduleKey, preview = false }) {
   }, [email])
 
   const autosave = useAutosave({ value: note, saveKey: moduleKey, save, enabled: loaded && !preview })
-  const guard = useUnsavedChangesGuard({ when: !preview && autosave.pendente, message: NOTE_LEAVE_MESSAGE, onSave: autosave.flush, saveFirst: true })
+  const guard = useUnsavedChangesGuard({ when: !preview && autosave.pendente, message: NOTE_LEAVE_MESSAGE, onSave: autosave.flush, saveFirst: true, sameScreen })
   return { note, setNote, loaded, loadError, reload: load, autosave, guard }
 }
 
@@ -74,10 +75,22 @@ export function NotaLoadError({ message, onRetry }) {
   )
 }
 
+// O endereço continua na mesma unidade (?unidade= igual, como o leitor a encontra): tirar o
+// destaque da busca ou ir a um parágrafo da mesma apostila não é sair da tela, e a guarda
+// não grava nem pergunta por isso.
+export function sameUnitScreen(unitKey, currentLocation, nextLocation) {
+  if (!currentLocation || !nextLocation || currentLocation.pathname !== nextLocation.pathname) return false
+  const wanted = String(unitKey || '')
+  const next = new URLSearchParams(nextLocation.search || '').get(UNIT_PARAM) || ''
+  return !!wanted && (next === wanted || next.toLowerCase() === wanted.toLowerCase())
+}
+
 // "Caderno desta unidade" no leitor. Quem usa monta com key={unitKey}: trocar de unidade
 // desmonta esta nota, e o que ficou pendente vai com a chave da unidade em que foi digitado.
+// O "Salvo às 14:32" sai no fuso da escola (o SaveStatus busca o fuso quando timeZone não vem).
 export default function NotaDaUnidade({ unitKey, email, preview = false, timeZone }) {
-  const { note, setNote, loaded, loadError, reload, autosave, guard } = useNotaDoCaderno({ email, moduleKey: unitKey, preview })
+  const sameScreen = useCallback((current, next) => sameUnitScreen(unitKey, current, next), [unitKey])
+  const { note, setNote, loaded, loadError, reload, autosave, guard } = useNotaDoCaderno({ email, moduleKey: unitKey, preview, sameScreen })
   return (
     <Card>
       <CardHeader

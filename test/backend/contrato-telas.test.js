@@ -104,7 +104,7 @@ test('[UC-ERRO-003] contrato das telas do aluno: Caderno, Módulos (caderno, ano
 
     // ModulosPage: caderno da unidade, com a chave da apostila (NotaDaUnidade, mesmas rotas).
     screen('features/student/ModulosPage.jsx', "<NotaDaUnidade key={openUnit.key} unitKey={openUnit.key} email={email} preview={!!preview} />");
-    screen('features/student/leitor/NotaDaUnidade.jsx', "useNotaDoCaderno({ email, moduleKey: unitKey, preview })");
+    screen('features/student/leitor/NotaDaUnidade.jsx', "useNotaDoCaderno({ email, moduleKey: unitKey, preview, sameScreen })");
     ok(await asStudent('/api/student/notes/save').send({ email, moduleKey: UNIT_KEY, note: '  Resumo com espaços nas pontas  \n' }), 'Módulos caderno');
     ok(await asStudent('/api/student/notes/get').send({ email, moduleKey: UNIT_KEY }), 'Módulos caderno ler');
 

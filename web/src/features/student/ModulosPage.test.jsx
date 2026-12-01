@@ -7,6 +7,8 @@ import { eagerImagesHtml, printSheetHtml, startsWithTitle } from './ApostilaImpr
 import { unitNeighbors } from './leitor/NavegacaoUnidades'
 import { loadReadingPosition, saveReadingPosition } from './leitor/readingPosition'
 import { unitHref } from './unitLinks'
+import { sameUnitScreen } from './leitor/NotaDaUnidade'
+import { resetSchoolTimeZoneCache } from '../../components/ui/SaveStatus'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), released: {} }))
 
@@ -51,6 +53,7 @@ async function readerEffectsDone() {
 }
 
 beforeEach(() => {
+  resetSchoolTimeZoneCache()
   clearCourseContentCache()
   mocks.released = { Apostila_DES_1: true, Apostila_DES_2: true, Apostila_DES_3: false }
   Element.prototype.scrollIntoView = vi.fn()
@@ -680,5 +683,51 @@ describe('[UC-CADERNO-003] Módulos do aluno · caderno da unidade salva sozinho
     expect(screen.getByRole('textbox', { name: 'Caderno desta unidade' })).toHaveValue('não pode sumir')
     expect(screen.getByText(/Não foi possível salvar: sem conexão com o servidor/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument()
+  })
+
+  // Revisão do AG4: "Tirar destaque" só troca o ?busca= e continua na mesma unidade; antes
+  // a guarda tratava isso como saída e, com o servidor fora do ar, perguntava "Você tem
+  // anotações não salvas".
+  it('"Tirar destaque" com a nota pendente e o servidor fora do ar não abre o diálogo nem grava antes', async () => {
+    const field = await openUnitNote('/aluno/modulos?unidade=Apostila_DES_2&busca=rede', 'nota guardada da unidade 2')
+    mocks.post.mockImplementation(async (url, body) => {
+      if (url === '/api/student/notes/get') return { note: NOTES[body.moduleKey] || '' }
+      if (url === '/api/student/notes/save') throw Object.assign(new Error('Sem conexão com o servidor do IClass.'), { status: 0, network: true })
+      return { success: true }
+    })
+    fireEvent.change(field, { target: { value: 'nota com destaque' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Tirar destaque' }))
+    await waitFor(() => expect(screen.getByTestId('local').textContent).toBe('/aluno/modulos?unidade=Apostila_DES_2'))
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 450) }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(notesSaved()).toHaveLength(0)
+    expect(screen.getByRole('textbox', { name: 'Caderno desta unidade' })).toHaveValue('nota com destaque')
+  })
+
+  it('sameUnitScreen: mesma unidade (também com outra caixa) é a mesma tela; outra unidade, a lista ou outra página não', () => {
+    const at = (search, pathname = '/aluno/modulos') => ({ pathname, search })
+    const here = at('?unidade=Apostila_DES_2&busca=rede')
+    expect(sameUnitScreen('Apostila_DES_2', here, at('?unidade=Apostila_DES_2'))).toBe(true)
+    expect(sameUnitScreen('Apostila_DES_2', here, at('?unidade=apostila_des_2&paragrafo=p3'))).toBe(true)
+    expect(sameUnitScreen('Apostila_DES_2', here, at('?unidade=Apostila_DES_3'))).toBe(false)
+    expect(sameUnitScreen('Apostila_DES_2', here, at(''))).toBe(false)
+    expect(sameUnitScreen('Apostila_DES_2', here, at('?unidade=Apostila_DES_2', '/aluno/caderno'))).toBe(false)
+    expect(sameUnitScreen('', here, at('?unidade='))).toBe(false)
+  })
+
+  // Revisão do AG4 (contrato C-G3-3): o "Salvo às" do leitor sai no fuso da escola, não no
+  // do aparelho (antes o leitor não passava fuso nenhum).
+  it('"Salvo às" do caderno da unidade sai no fuso da escola (/api/settings/public)', async () => {
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => (url === '/api/settings/public' ? { timezone: 'Asia/Tokyo' } : base(url, options)))
+    const field = await openUnitNote('/aluno/modulos?unidade=Apostila_DES_2', 'nota guardada da unidade 2')
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/api/settings/public', { auth: false }))
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T17:32:00Z'))
+    fireEvent.change(field, { target: { value: 'fuso da escola' } })
+    act(() => { vi.advanceTimersByTime(1500) })
+    await act(async () => {})
+    // 17:32 UTC é 02:32 em Tóquio (e 17:32 no relógio UTC do aparelho de teste).
+    expect(screen.getByText('Salvo às 02:32.')).toBeInTheDocument()
   })
 })

@@ -330,3 +330,86 @@ test('[UC-CADERNO-003] Caderno no computador: digitar, ir para a Início logo de
         await context.close();
     }
 });
+
+// Revisão do AG4: (1) o "Salvo às" do leitor sai no fuso da escola, não no do aparelho; (2)
+// "Tirar destaque" continua na mesma unidade e não passa pela guarda de saída; (3) "Sair"
+// logo depois de digitar no Caderno grava antes de encerrar a sessão (antes o texto se
+// perdia sem aviso) e, com a rede caída, pergunta antes.
+test('[UC-CADERNO-003] Sair logo depois de digitar grava antes; "Tirar destaque" não pergunta; "Salvo às" no fuso da escola', async ({ browser, request }) => {
+    test.setTimeout(120000);
+    await gravarApostila(request);
+    const publicas = await (await request.get('/api/settings/public')).json();
+    const fusoEscola = publicas.timezone;
+    // O aparelho num fuso bem diferente do da escola (12 h ou mais de diferença).
+    const fusoAparelho = 'Asia/Tokyo';
+    expect(fusoEscola).toBeTruthy();
+    const hora = (quando, fuso) => new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: fuso }).format(quando);
+    const { context, page } = await entrarComoAluno(browser, { viewport: { width: 1280, height: 900 }, timezoneId: fusoAparelho });
+    try {
+        // (1) e (2) no leitor, vindo da Busca (?busca=).
+        await page.goto(`/aluno/modulos?unidade=${UNIT}&busca=tracert`);
+        await expect(page.locator('article.prose-iclass h1')).toHaveText('Trabalho Remoto + VPN + Segurança', { timeout: 15000 });
+        const nota = page.getByRole('textbox', { name: 'Caderno desta unidade' });
+        await campoPronto(page, nota);
+        const antes = new Date();
+        await nota.fill('Nota no fuso da escola.');
+        const salvo = page.getByText(/^Salvo às \d{2}:\d{2}\.$/);
+        await expect(salvo).toBeVisible({ timeout: 10000 });
+        const depois = new Date();
+        const mostrado = (await salvo.textContent()).match(/\d{2}:\d{2}/)[0];
+        expect([hora(antes, fusoEscola), hora(depois, fusoEscola)]).toContain(mostrado);
+        expect([hora(antes, fusoAparelho), hora(depois, fusoAparelho)]).not.toContain(mostrado);
+
+        await page.route('**/api/student/notes/save', (route) => route.abort('failed'));
+        await nota.fill('Nota com destaque e a rede caída.');
+        await expect(page.getByText(/Não foi possível salvar: sem conexão com o servidor/)).toBeVisible({ timeout: 10000 });
+        await page.getByRole('button', { name: 'Tirar destaque' }).click();
+        await expect(page).toHaveURL(new RegExp(`/aluno/modulos\\?unidade=${UNIT}$`));
+        await expect(page.locator('mark')).toHaveCount(0);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(nota).toHaveValue('Nota com destaque e a rede caída.');
+        await page.unroute('**/api/student/notes/save');
+        await page.getByRole('button', { name: 'Tentar de novo' }).click();
+        await expect(salvo).toBeVisible({ timeout: 10000 });
+
+        // (3) Caderno: digitar e clicar em Sair na hora.
+        await page.goto('/aluno/caderno');
+        const campo = page.getByRole('textbox', { name: 'Minhas anotações' });
+        await campoPronto(page, campo);
+        await campo.fill('Digitei e cliquei em Sair na hora.');
+        await page.getByRole('button', { name: 'Sair', exact: true }).first().click();
+        await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+
+        await page.getByLabel('E-mail ou matrícula').fill('aluno@teste.local');
+        await page.getByLabel('Senha', { exact: true }).fill('teste');
+        await page.getByRole('button', { name: 'Entrar como aluno' }).click();
+        await expect(page).toHaveURL(/\/aluno/, { timeout: 15000 });
+        await page.goto('/aluno/caderno');
+        await campoPronto(page, campo);
+        await expect(campo).toHaveValue('Digitei e cliquei em Sair na hora.');
+
+        // Rede caída: Sair pergunta; "Continuar aqui" fica com a sessão e o texto.
+        await page.route('**/api/student/notes/save', (route) => route.abort('failed'));
+        await campo.fill('Texto com a rede caída antes do Sair.');
+        await page.getByRole('button', { name: 'Sair', exact: true }).first().click();
+        const dialogo = page.getByRole('dialog', { name: 'Você tem anotações não salvas' });
+        await expect(dialogo).toBeVisible({ timeout: 10000 });
+        await expect(dialogo.getByRole('button', { name: 'Continuar aqui' })).toBeFocused();
+        await dialogo.getByRole('button', { name: 'Continuar aqui' }).click();
+        await expect(dialogo).toBeHidden();
+        await expect(page).toHaveURL(/\/aluno\/caderno$/);
+        await expect(campo).toHaveValue('Texto com a rede caída antes do Sair.');
+        // A rede voltou: Sair grava antes e sai.
+        await page.unroute('**/api/student/notes/save');
+        await page.getByRole('button', { name: 'Sair', exact: true }).first().click();
+        await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
+        const login = await request.post('/api/student/login', { data: { email: 'aluno@teste.local', password: 'teste' } });
+        const token = (await login.json()).sessionToken;
+        const lida = await request.post('/api/student/notes/get', { headers: { 'x-session-token': token }, data: { email: 'aluno@teste.local', moduleKey: 'geral' } });
+        expect(lida.ok(), await lida.text()).toBeTruthy();
+        expect((await lida.json()).note).toBe('Texto com a rede caída antes do Sair.');
+    } finally {
+        await context.close();
+    }
+});

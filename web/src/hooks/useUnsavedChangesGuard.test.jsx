@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const session = vi.hoisted(() => ({ active: true }))
 vi.mock('../lib/api', () => ({ hasActiveSession: () => session.active }))
 
-import { SAVE_FIRST_DIALOG_MS, UNSAVED_DEFAULT_MESSAGE, useUnsavedChangesGuard } from './useUnsavedChangesGuard'
+import { SAVE_FIRST_DIALOG_MS, UNSAVED_DEFAULT_MESSAGE, afterUnsavedChangesCheck, hasUnsavedChanges, useUnsavedChangesGuard } from './useUnsavedChangesGuard'
 import { UnsavedChangesDialog } from '../components/ui/UnsavedChangesDialog'
 
 function Where() {
@@ -16,8 +16,8 @@ function Where() {
   return <p data-testid="local">{`${location.pathname}${location.search}${location.hash}`}</p>
 }
 
-function Tela({ when, onSave, saveFirst }) {
-  const guard = useUnsavedChangesGuard({ when, onSave, saveFirst })
+function Tela({ when, onSave, saveFirst, sameScreen }) {
+  const guard = useUnsavedChangesGuard({ when, onSave, saveFirst, sameScreen })
   return (
     <div>
       <Link to="/aluno/inicio">Início</Link>
@@ -145,6 +145,94 @@ describe('[UC-CADERNO-003] useUnsavedChangesGuard + UnsavedChangesDialog', () =>
     const clean = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(clean)
     expect(clean.defaultPrevented).toBe(false)
+  })
+
+  it('sameScreen: a mudança de endereço que a tela diz ser a mesma passa sem gravar nem perguntar', async () => {
+    const onSave = vi.fn(() => Promise.resolve(false))
+    const sameScreen = (current, next) => current.pathname === next.pathname
+    renderGuard({ when: true, onSave, saveFirst: true, sameScreen })
+    fireEvent.click(screen.getByRole('link', { name: 'Outra aba' }))
+    await waitFor(() => expect(screen.getByTestId('local').textContent).toBe('/aluno/caderno?aba=2'))
+    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // Outra página continua passando pela guarda.
+    fireEvent.click(screen.getByRole('link', { name: 'Início' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(onSave).toHaveBeenCalledTimes(1)
+  })
+
+  // Revisão do AG4: o "Sair" logo depois de digitar encerrava a sessão antes de gravar e o
+  // texto se perdia sem aviso. O portal chama afterUnsavedChangesCheck antes do logout.
+  describe('afterUnsavedChangesCheck (o "Sair" do portal)', () => {
+    it('sem nada pendente, o Sair roda na hora', () => {
+      renderGuard({ when: false })
+      const sair = vi.fn()
+      afterUnsavedChangesCheck(sair)
+      expect(hasUnsavedChanges()).toBe(false)
+      expect(sair).toHaveBeenCalledTimes(1)
+    })
+
+    it('com algo pendente e saveFirst: grava antes, com a sessão ainda aberta, e só então sai', async () => {
+      let finish
+      const sair = vi.fn()
+      const onSave = vi.fn(() => new Promise((resolve) => { finish = resolve }))
+      renderGuard({ when: true, onSave, saveFirst: true })
+      expect(hasUnsavedChanges()).toBe(true)
+      let result
+      act(() => { result = afterUnsavedChangesCheck(sair) })
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+      expect(sair).not.toHaveBeenCalled()
+      await act(async () => { finish(true) })
+      await expect(result).resolves.toBe(true)
+      expect(sair).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('com a gravação falhando: o diálogo pergunta; "Continuar aqui" não sai e "Sair sem salvar" sai', async () => {
+      const sair = vi.fn()
+      const onSave = vi.fn().mockRejectedValue(new Error('Sem conexão com o servidor do IClass.'))
+      renderGuard({ when: true, onSave, saveFirst: true })
+      let first
+      act(() => { first = afterUnsavedChangesCheck(sair) })
+      const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('Sem conexão com o servidor do IClass.')
+      expect(within(dialog).getByRole('button', { name: 'Continuar aqui' })).toHaveFocus()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+      await expect(first).resolves.toBe(false)
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(sair).not.toHaveBeenCalled()
+      expect(screen.getByTestId('local').textContent).toBe('/aluno/caderno')
+
+      let second
+      act(() => { second = afterUnsavedChangesCheck(sair) })
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sair sem salvar' }))
+      await expect(second).resolves.toBe(true)
+      expect(sair).toHaveBeenCalledTimes(1)
+    })
+
+    it('sem saveFirst (o Editor), pergunta antes; "Salvar e sair" grava e sai', async () => {
+      const sair = vi.fn()
+      const onSave = vi.fn(() => Promise.resolve(true))
+      renderGuard({ when: true, onSave })
+      let result
+      act(() => { result = afterUnsavedChangesCheck(sair) })
+      const dialog = await screen.findByRole('dialog')
+      expect(onSave).not.toHaveBeenCalled()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar e sair' }))
+      await expect(result).resolves.toBe(true)
+      expect(onSave).toHaveBeenCalledTimes(1)
+      expect(sair).toHaveBeenCalledTimes(1)
+    })
+
+    it('a tela que sai da lista ao desmontar não segura o Sair', () => {
+      const { unmount } = renderGuard({ when: true })
+      expect(hasUnsavedChanges()).toBe(true)
+      unmount()
+      expect(hasUnsavedChanges()).toBe(false)
+      const sair = vi.fn()
+      afterUnsavedChangesCheck(sair)
+      expect(sair).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('fora de um roteador de dados (MemoryRouter) a tela abre e só o beforeunload vale', () => {
