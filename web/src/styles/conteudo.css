@@ -61,6 +61,13 @@
 .tk-num { color: var(--code-num); }
 .tk-fn { color: var(--code-fn); }
 
+/* Termo da Busca (?busca=) marcado dentro do código: o mark.busca-marca do index.css herda
+   a cor (color: inherit) e, dentro de um .tk-*, a cor do token sobre o fundo amarelado da
+   marca caía abaixo de 4,5:1 (até 3,1:1 no comentário do Lumen escuro). Dentro do bloco, o
+   termo marcado volta para a cor do texto (codeHighlight.test.js mede a marca sobre o
+   bloco nos quatro temas). */
+.prose-iclass pre mark.busca-marca { color: var(--text); }
+
 /* Faixa "Linguagem · Copiar" em cima de cada bloco de código do leitor ao vivo
    (web/src/features/student/leitor/enhanceContent.js). O nome da linguagem e o texto do
    botão vêm do CSS (attr/content), não de nós de texto: assim a faixa não entra no texto

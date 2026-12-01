@@ -208,3 +208,58 @@ test('[UC-CONTEUDO-003] sem a API de copiar e sem o execCommand, o Copiar abre o
         await context.close();
     }
 });
+
+// Ajuste 1 do AG6: o termo da Busca (?busca=) marcado dentro do código herdava a cor do
+// token (mark.busca-marca { color: inherit } no index.css) sobre o fundo amarelado da marca
+// e caía abaixo de 4,5:1 (comentário e nome de função). O fundo da marca é semitransparente
+// (o axe só diz "incompleto"): a conta compõe a marca sobre o fundo do <pre>.
+async function contrasteDasMarcas(page) {
+    return page.evaluate(() => {
+        // rgb()/rgba() em 0-255 ou color(srgb r g b / a) em 0-1.
+        const parse = (value) => {
+            const nums = (value.match(/[\d.]+/g) || []).map(Number);
+            if (value.startsWith('color(')) return { rgb: nums.slice(0, 3).map(v => v * 255), a: nums.length > 3 ? nums[3] : 1 };
+            return { rgb: nums.slice(0, 3), a: nums.length > 3 ? nums[3] : 1 };
+        };
+        const lum = ([r, g, b]) => {
+            const c = [r, g, b].map(v => v / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        };
+        const ratio = (a, b) => {
+            const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+            return (x + 0.05) / (y + 0.05);
+        };
+        return [...document.querySelectorAll('article pre mark.busca-marca')].map((mark) => {
+            const pre = parse(getComputedStyle(mark.closest('pre')).backgroundColor);
+            const fundo = parse(getComputedStyle(mark).backgroundColor);
+            const composto = fundo.rgb.map((v, i) => fundo.a * v + (1 - fundo.a) * pre.rgb[i]);
+            const cor = parse(getComputedStyle(mark).color).rgb;
+            const token = mark.parentElement.className;
+            return { texto: mark.textContent, token, razao: Math.round(ratio(cor, composto) * 100) / 100 };
+        });
+    });
+}
+
+test('[UC-CONTEUDO-003] termo da Busca marcado dentro do código realçado continua com contraste de 4,5:1 nos dois temas', async ({ browser, request }) => {
+    await gravarApostila(request);
+    const { context, page } = await entrarComoAluno(browser);
+    try {
+        for (const termo of ['arredondar', 'sum']) {
+            await page.goto(`/aluno/modulos?unidade=${UNIT}&busca=${termo}`);
+            await expect(page.locator('article.prose-iclass h1')).toHaveText('Código na apostila', { timeout: 15000 });
+            await expect(page.locator('article pre mark.busca-marca').first()).toHaveText(termo);
+            for (const tema of ['light', 'dark']) {
+                await page.emulateMedia({ colorScheme: tema });
+                await expect(page.locator('html')).toHaveAttribute('data-theme', tema);
+                const marcas = await contrasteDasMarcas(page);
+                expect(marcas.length).toBeGreaterThan(0);
+                // A marca fica dentro do span do token (comentário e função), e o texto dela
+                // passa de 4,5:1 sobre a marca composta no fundo do bloco.
+                expect(marcas.some(m => /tk-(com|fn)/.test(m.token)), JSON.stringify(marcas)).toBe(true);
+                for (const marca of marcas) expect(marca.razao, `${termo} no tema ${tema}: ${JSON.stringify(marca)}`).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+    } finally {
+        await context.close();
+    }
+});

@@ -101,6 +101,7 @@ const NUMBER_EXCEL = /\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?%?/y
 const NUMBER_CSS = /(?:\d+\.?\d*|\.\d+)(?:%|[A-Za-z]+)?/y
 const FOLLOWED_BY_PAREN = /\s*\(/y
 const FOLLOWED_BY_COLON = /\s*:/y
+const STATEMENT_END = /[{};]/g
 
 function startsWith(re, text, pos) {
   re.lastIndex = pos
@@ -197,7 +198,10 @@ const FAMILIES = {
   excel: {
     rules: [
       ['str', /"(?:""|[^"])*"?/y],
-      ['str', /'(?:''|[^'\n])*'!/y],
+      // Nome de planilha entre apóstrofos ('Notas 2026'!A1). O Excel limita o nome a 31
+      // caracteres: com o limite, muitos apóstrofos numa linha não fazem cada um procurar
+      // o '! até o fim da linha.
+      ['str', /'(?:''|[^'\n]){1,62}'!/y],
       ['kw', /#(?:N\/[AD]|DIV\/0!|VALOR!|VALUE!|REF!|NOME\?|NAME\?|NUM!|NULO!|NULL!)/y],
       ['num', NUMBER_EXCEL],
     ],
@@ -222,10 +226,12 @@ function tokenizeWithRules(text, family) {
   while (pos < n) {
     let matched = false
     for (const [type, re, when] of family.rules) {
-      if (when && !when(text, pos)) continue
       re.lastIndex = pos
       const match = re.exec(text)
-      if (match && match[0].length) {
+      // A condição (começo de linha, depois de espaço) só roda quando a regra casa: antes
+      // da expressão, atLineStart voltava pelos espaços em cada posição e uma linha longa
+      // de espaços ou tabulações ficava quadrática (meio segundo num bloco de 20.000).
+      if (match && match[0].length && (!when || when(text, pos))) {
         const end = pos + match[0].length
         pushToken(tokens, family.classifyRule ? family.classifyRule(type, text, end) : type, match[0])
         pos = end
@@ -304,6 +310,10 @@ function tokenizeCss(text) {
   const n = text.length
   let pos = 0
   let depth = 0
+  let atRule = false
+  let parens = 0
+  let statementStart = true
+  let nestedRule = false
   const take = (type, re) => {
     re.lastIndex = pos
     const match = re.exec(text)
@@ -315,12 +325,35 @@ function tokenizeCss(text) {
   while (pos < n) {
     if (take('com', /\/\*[\s\S]*?(?:\*\/|$)/y)) continue
     if (take('str', /"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?/y)) continue
-    if (take('kw', /@[\w-]+/y)) continue
-    if (take('kw', /!\s*important/y)) continue
     const ch = text[pos]
-    if (ch === '{') { depth += 1; pushToken(tokens, null, ch); pos += 1; continue }
-    if (ch === '}') { depth = Math.max(0, depth - 1); pushToken(tokens, null, ch); pos += 1; continue }
-    if (depth > 0) {
+    // Dentro das chaves, cada trecho é declaração (color: red) ou, dentro de uma @media,
+    // outra regra (.a { ... }): o que vier primeiro, '{' ou ';'/'}', decide. Cada trecho é
+    // olhado uma vez só (sem voltar), então o custo segue linear.
+    if (depth > 0 && statementStart && !/\s/.test(ch)) {
+      STATEMENT_END.lastIndex = pos
+      const end = STATEMENT_END.exec(text)
+      nestedRule = !!end && end[0] === '{'
+      statementStart = false
+    }
+    const inSelector = depth === 0 || nestedRule
+    if (take('kw', /@[\w-]+/y)) { if (inSelector) atRule = true; continue }
+    if (take('kw', /!\s*important/y)) continue
+    if (ch === '{' || ch === '}' || ch === ';') {
+      if (ch === '{') depth += 1
+      if (ch === '}') depth = Math.max(0, depth - 1)
+      atRule = false
+      parens = 0
+      nestedRule = false
+      statementStart = true
+      pushToken(tokens, null, ch)
+      pos += 1
+      continue
+    }
+    if (atRule && ch === '(') parens += 1
+    if (atRule && ch === ')') parens = Math.max(0, parens - 1)
+    // Declaração, e também entre parênteses de uma @regra (@media (max-width: 600px)):
+    // propriedade antes do ':' e número com unidade.
+    if (!inSelector || (atRule && parens > 0)) {
       if (take('num', /#[\da-fA-F]{3,8}(?![\w-])/y)) continue
       IDENT_CSS.lastIndex = pos
       const word = IDENT_CSS.exec(text)

@@ -146,6 +146,44 @@ describe('[UC-CONTEUDO-003] realce de código por família de linguagem (codeHig
     expect(marked.querySelector('a')).not.toBeNull()
   })
 
+  it('linha longa de espaços, tabulações ou apóstrofos não trava o leitor (custo linear)', () => {
+    // Antes: atLineStart voltava pelos espaços em cada posição (C e shell, ~0,5 s em 20.000
+    // caracteres) e cada apóstrofo do Excel procurava o '! até o fim da linha.
+    const n = HIGHLIGHT_MAX_CHARS - 10
+    const cases = [
+      ['c', ' '.repeat(n)], ['c', '\t'.repeat(n)], ['shell', ' '.repeat(n)], ['shell', `f${' '.repeat(n)}x`],
+      ['shell', '\t'.repeat(n)], ['excel', "'".repeat(n)], ['excel', "'a".repeat(n / 2)], ['css', `@media (${' '.repeat(n)}`],
+    ]
+    for (const [family, code] of cases) {
+      const started = performance.now()
+      const tokens = tokenizeCode(code, family)
+      const ms = performance.now() - started
+      expect(joined(tokens)).toBe(code)
+      expect(ms, `${family} ${JSON.stringify(code.slice(0, 3))}… em ${ms.toFixed(0)} ms`).toBeLessThan(200)
+    }
+  })
+
+  it('excel: nome de planilha entre apóstrofos sai como texto, e # no começo da linha só no C', () => {
+    const excel = codeBlock('excel', "='Notas 2026'!A1+'D''Ávila'!B2+Planilha2!C3")
+    highlightElement(excel)
+    expect(spans(excel, 'str')).toEqual(["'Notas 2026'!", "'D''Ávila'!"])
+    const c = codeBlock('c', '  #include <stdio.h>\nint x = 1; #define')
+    highlightElement(c)
+    expect(spans(c, 'kw')).toEqual(expect.arrayContaining(['#include']))
+    expect(spans(c, 'kw')).not.toContain('#define')
+    const bat = codeBlock('bat', '   REM comentário\necho rem')
+    highlightElement(bat)
+    expect(spans(bat, 'com')).toEqual(['REM comentário'])
+  })
+
+  it('css: @media (max-width: 600px) com a propriedade e o número, e a regra de dentro como seletor', () => {
+    const css = codeBlock('css', '@media (max-width: 600px) {\n  .a:not(.b) { color: red; margin: 0 1rem }\n}')
+    highlightElement(css)
+    expect(spans(css, 'kw')).toEqual(['@media', '.a:not', '.b'])
+    expect(spans(css, 'fn')).toEqual(['max-width', 'color', 'margin'])
+    expect(spans(css, 'num')).toEqual(['600px', '0', '1rem'])
+  })
+
   it('realçar de novo o que já foi realçado dá o mesmo resultado', () => {
     const code = codeBlock('python', 'def f(): return "x"  # c')
     highlightElement(code)
@@ -233,6 +271,64 @@ describe('[UC-CONTEUDO-003] tokens --code-* com contraste medido (conteudo.css)'
       expect(css).toMatch(new RegExp(`\\.tk-${kind} \\{[^}]*color: var\\(--code-${kind}\\)`))
     }
     expect(css).toMatch(/\.tk-com \{[^}]*font-style: italic/)
+  })
+})
+
+// Termo da Busca marcado dentro do código (ajuste 1 do AG6): o mark.busca-marca do index.css
+// tem color: inherit e fundo color-mix(--warning 30%, transparent). Dentro de um .tk-*, a cor
+// do token sobre a marca ficava entre 3,1:1 e 4,4:1. A conta abaixo compõe a marca sobre o
+// --surface-2 do bloco com as cores de tokens.css e lumen.css, como o navegador faz.
+const STYLES = join(__dirname, '../styles')
+const THEME_CSS = {
+  tokens: readFileSync(join(STYLES, 'tokens.css'), 'utf8'),
+  lumen: readFileSync(join(STYLES, 'lumen.css'), 'utf8'),
+}
+
+function themeBlock(css, selector) {
+  const start = css.indexOf(`${selector} {`)
+  return start < 0 ? '' : css.slice(start, css.indexOf('}', start))
+}
+
+function hexToRgb(hex) {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+}
+
+function rgbToHex(rgb) {
+  return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`
+}
+
+// color-mix(in srgb, cor 30%, transparent) sobre o fundo: 30% da cor e 70% do fundo.
+function markOver(warning, fundo) {
+  const [w, f] = [hexToRgb(warning), hexToRgb(fundo)]
+  return rgbToHex(w.map((v, i) => 0.3 * v + 0.7 * f[i]))
+}
+
+describe('[UC-CONTEUDO-003] termo da Busca marcado dentro do código continua legível', () => {
+  const THEMES = [
+    { nome: 'clássico escuro', css: 'tokens', selector: "[data-theme='dark']", codigo: ":root,\n[data-theme='dark']" },
+    { nome: 'clássico claro', css: 'tokens', selector: "[data-theme='light']", codigo: "[data-theme='light']" },
+    { nome: 'Lumen claro', css: 'lumen', selector: "[data-interface='lumen']", codigo: "[data-theme='light']" },
+    { nome: 'Lumen escuro', css: 'lumen', selector: "[data-interface='lumen'][data-theme='dark']", codigo: ":root,\n[data-theme='dark']" },
+  ]
+
+  it('a regra do conteudo.css devolve a cor do texto ao termo marcado dentro do bloco', () => {
+    expect(CSS.replace(/\s+/g, ' ')).toMatch(/\.prose-iclass pre mark\.busca-marca \{ color: var\(--text\); \}/)
+    // Mais específica que o mark.busca-marca { color: inherit } do index.css.
+    const index = readFileSync(join(__dirname, '../index.css'), 'utf8')
+    expect(index).toMatch(/mark\.busca-marca \{[^}]*color: inherit/)
+  })
+
+  it.each(THEMES)('$nome: --text sobre a marca no bloco passa de 4,5:1 (a cor do token não passava)', ({ css, selector, codigo }) => {
+    const body = themeBlock(THEME_CSS[css], selector)
+    const text = tokenValue(body, '--text')
+    const warning = tokenValue(body, '--warning')
+    const surface2 = tokenValue(body, '--surface-2')
+    expect([text, warning, surface2].every((v) => v.startsWith('#')), `${selector}: ${text} ${warning} ${surface2}`).toBe(true)
+    const fundo = markOver(warning, surface2)
+    expect(contrast(text, fundo), `--text ${text} sobre ${fundo}`).toBeGreaterThanOrEqual(4.5)
+    // O motivo da regra: alguma cor de token sobre a marca fica abaixo de 4,5:1.
+    const tokens = CODE_TOKENS.map((name) => contrast(tokenValue(block(codigo), name), fundo))
+    expect(Math.min(...tokens)).toBeLessThan(4.5)
   })
 })
 
