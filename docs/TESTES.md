@@ -94,6 +94,8 @@ Erro de tela e cliente que não gira para sempre (fase 2, H9c, `[UC-ERRO-002]`):
 
 O que a nuvem não confere e fica para a sessão no computador do Alan (Windows, Edge, celulares de verdade na Wi-Fi da sala). Anotar o resultado de cada linha.
 
+O roteiro único da sessão, na ordem de execução e com o que deve acontecer em cada passo (estes itens, os das fases 2 e 3 de notas, secretaria, provas, instalador e a mudança da pasta para `C:\IClass`), é o [roteiro-windows-fase3.md](./roteiro-windows-fase3.md).
+
 Tarefas (P1):
 
 - **C-WIN-1**: celulares na Wi-Fi da sala, Android (Chrome) e iPhone (Safari), tirando foto pela câmera do próprio formulário, pela galeria e mandando PDF do app de arquivos; a foto do iPhone chega como JPEG ou HEIC aceito.

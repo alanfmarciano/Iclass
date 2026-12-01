@@ -27,6 +27,8 @@ Esta pasta reúne o **padrão de desenvolvimento** do projeto: o que ler antes d
 - [ESPECIFICACAO_UI_PROVAS.md](./ESPECIFICACAO_UI_PROVAS.md) — spec detalhada da UI do módulo de provas.
 - [PLANO_UIUX.md](./PLANO_UIUX.md) — linguagem visual flagship das telas.
 - [MANUAL_NOVAS_UNIDADES_REVISADO.md](./MANUAL_NOVAS_UNIDADES_REVISADO.md) — padrão de criação de conteúdo pedagógico.
+- [roteiro-windows-fase3.md](./roteiro-windows-fase3.md) — roteiro único da sessão no Windows do Alan (fases 2 e 3, versão 3.1.0), com a lista do que só se confere no Windows.
+- [notas-para-o-alan-fase3.md](./notas-para-o-alan-fase3.md) — o que muda na 3.1.0, em português simples, para o Alan.
 
 ### Histórico
 
