@@ -20,10 +20,11 @@
 //   reescreve os links '?unidade=' (unitHref) de uma apostila para outra;
 // - a apostila em Markdown entra direto, com os caminhos relativos reescritos (imagens
 //   para midia/imagens, anexos para /uploads, outra apostila do pacote para o leitor);
-//   apostila só em HTML passa pelo conversor INJETADO (opção convertHtml, o
-//   materialConverter.js do AG9b); sem conversor, ela vai para a Biblioteca do módulo
-//   dentro de um ZIP, escondida dos alunos, com o aviso de que será convertida quando o
-//   conversor existir e a pasta for importada de novo (nada se converte sozinho depois);
+//   apostila só em HTML passa pelo conversor (opção convertHtml; o padrão é o
+//   materialConverter.js, que tira script, estilo, iframe e eventos e extrai as imagens
+//   embutidas); se a conversão falhar ou estiver desligada (convertHtml: null, ou fora do
+//   navegador, sem DOMParser), ela vai para a Biblioteca do módulo dentro de um ZIP,
+//   escondida dos alunos, com o aviso no relatório (nada se converte sozinho depois);
 // - PDFs, planilhas e outros anexos vão para a Biblioteca do módulo (moduleId); a versão
 //   do professor (pasta '_professor' ou nome terminado em '_professor') vai escondida
 //   (hidden: true); simulador e página HTML vão num ZIP, escondidos, para o professor abrir
@@ -48,7 +49,7 @@ import { URL_SCHEME, baseName, clip, codeOf, compareNames, decodeText, dirName, 
 import { LAYOUTS, checkFolderManifest, chooseFicha, commonRoot, fichaNameMatcher, fileRoles, firstInteger, validateProfile } from './unitFolder.js'
 import { leaveOut, warn } from './unitReport.js'
 import { assemblePackageFiles } from './unitPackageFiles.js'
-import { groupUnitFolders } from './unitGroups.js'
+import { groupUnitFolders, noUnits } from './unitGroups.js'
 import { HTML_EXTENSIONS, MARKDOWN_EXTENSIONS, chooseApostilas } from './unitApostilas.js'
 
 // Um ponto de entrada só para a tela de importação (A5) e para os testes.
@@ -72,11 +73,13 @@ const MAX_UPLOAD_NAME = 200
 
 // Planeja o pacote. fonte: sourceFromZip, sourceFromFiles ou sourceFromMap. Opções:
 //   profile      perfil de importação (padrão: o primeiro de perfis/);
-//   convertHtml  conversor de apostila HTML (o materialConverter.js do AG9b), chamado
-//                com { html, caminho, ler(caminhoRelativo) } e que devolve (ou resolve)
-//                { markdown, arquivos?: [{ caminho, data }], avisos?: [{ codigo?, mensagem }] }:
+//   convertHtml  conversor de apostila HTML, chamado com { html, caminho,
+//                ler(caminhoRelativo) } e que devolve (ou resolve) { markdown, arquivos?:
+//                [{ caminho, data }], avisos?: [{ codigo?, mensagem, nivel? }], relatorio? }:
 //                os caminhos de 'arquivos' (imagens extraídas de data:, por exemplo) e os
-//                do markdown são relativos à pasta do HTML, como numa apostila .md;
+//                do markdown são relativos à pasta do HTML, como numa apostila .md. Sem a
+//                opção, vale o materialConverter.js (carregado só quando há apostila em HTML
+//                e o ambiente tem DOMParser); null desliga a conversão;
 //   now          data do manifesto (padrão: agora);
 //   etiquetaChave  fim das chaves das apostilas (letras e números; padrão: o 'now' em base
 //                36). Cada montagem do pacote ganha chaves novas, para o servidor não
@@ -93,7 +96,8 @@ const MAX_UPLOAD_NAME = 200
 export async function planUnitPackage(source, options = {}) {
   const prepared = validateProfile(options.profile || DEFAULT_PROFILE)
   const { rotulos } = prepared
-  const convertHtml = typeof options.convertHtml === 'function' ? options.convertHtml : null
+  let convertHtml = typeof options.convertHtml === 'function' ? options.convertHtml : null
+  const defaultConverter = options.convertHtml === undefined && typeof DOMParser !== 'undefined'
   const limits = { ...COURSE_PACKAGE_LIMITS, ...(isPlainObject(options.limits) ? options.limits : {}) }
   const now = Number.isFinite(options.now) ? options.now : Date.now()
   const keyTag = options.etiquetaChave === undefined ? Math.max(0, Math.floor(now)).toString(36) : String(options.etiquetaChave)
@@ -113,6 +117,7 @@ export async function planUnitPackage(source, options = {}) {
     manifesto: { encontrado: false },
     modulos: [],
     biblioteca: [],
+    conversoes: [],
     capacidades: [],
     avisos: [],
     foraDoPacote: [],
@@ -220,8 +225,15 @@ export async function planUnitPackage(source, options = {}) {
     return !special.has(file) && !PROGRAM_EXTENSIONS.has(ext) && !HTML_SUPPORT_EXTENSIONS.has(ext)
       && !prepared.ignored.has(foldName(stemOf(baseName(file.caminho))))
   }
+  // Para os alunos: o que vai visível para a Biblioteca (imagem só entra citada; página HTML,
+  // professor e simulador vão escondidos).
+  const isForStudents = (file) => {
+    const ext = extensionOf(file.caminho)
+    return isContentFile(file) && !IMAGE_EXTENSIONS.has(ext) && !OTHER_IMAGE_EXTENSIONS.has(ext) && !HTML_EXTENSIONS.has(ext)
+      && !['professor', 'simulador'].includes(roleOfPath(file.caminho.split('/'), '').role)
+  }
   const { moduleGroups, courseGroups } = groupUnitFolders({
-    topLevel, rootFiles, special, prepared, isModuleFolder, isApostilaFile, isContentFile, report,
+    topLevel, rootFiles, special, prepared, isModuleFolder, isApostilaFile, isForStudents, report,
     roles: { folderRole, roleOfPath, isProfessorName, isSupportName },
   })
   moduleGroups.sort((a, b) => {
@@ -325,7 +337,6 @@ export async function planUnitPackage(source, options = {}) {
     module.apostilas = apostilas.map((item) => ({ file: item.file, stem: item.stem, html: HTML_EXTENSIONS.has(extensionOf(item.file.caminho)) }))
     module.inside = inside
     module.roles = roles
-    if (!module.apostilas.length) warn(report, 'modulo_sem_apostila', `A pasta "${shortPath(group.folder || root || '.')}" não tem apostila (.md ou .html); o módulo entrou só com os anexos.`, { caminho: group.folder })
   }
 
   // Apostilas HTML: convertidas antes das outras (os links de uma apostila para outra
@@ -338,6 +349,7 @@ export async function planUnitPackage(source, options = {}) {
       if (htmlText === null) { apostila.skip = true; continue }
       apostila.htmlText = htmlText
       apostila.title = htmlTitle(htmlText)
+      if (!convertHtml && defaultConverter) convertHtml = (await import('./materialConverter.js')).convertHtml
       if (!convertHtml) { apostila.fallback = 'sem_conversor'; continue }
       const folder = dirName(apostila.file.caminho)
       try {
@@ -361,7 +373,8 @@ export async function planUnitPackage(source, options = {}) {
           const mensagem = typeof item === 'string' ? item : item && item.mensagem
           if (mensagem) warn(report, (item && item.codigo) || 'conversao', `${shortPath(apostila.file.caminho)}: ${mensagem}`, { caminho: apostila.file.caminho, nivel: (item && item.nivel) || 'aviso' })
         })
-        warn(report, 'html_convertido', `A apostila "${shortPath(apostila.file.caminho)}" só existia em HTML e foi convertida em Markdown (sem os programas e o visual próprio da página).`, { caminho: apostila.file.caminho, nivel: 'info' })
+        if (isPlainObject(result.relatorio)) report.conversoes.push({ ...result.relatorio, caminho: shortPath(apostila.file.caminho) })
+        warn(report, 'html_convertido', `A apostila "${shortPath(apostila.file.caminho)}" só existia em HTML e foi convertida em Markdown (sem os programas e o visual próprio da página); confira no leitor antes de liberar para a turma.`, { caminho: apostila.file.caminho, nivel: 'info' })
       } catch (error) {
         apostila.fallback = 'falhou'
         apostila.erro = error && error.message ? String(error.message).slice(0, 200) : ''
@@ -423,14 +436,14 @@ export async function planUnitPackage(source, options = {}) {
         hidden: true,
         name: clip(`${title} (HTML)`, 200),
         originalName: `${baseName(apostila.file.caminho)}.zip`,
-        description: 'Apostila em HTML guardada como veio, escondida dos alunos. Para virar unidade, importe a pasta de novo quando o conversor de HTML existir.',
+        description: 'Apostila em HTML guardada como veio, escondida dos alunos. Para virar unidade, salve-a em Markdown (.md) ou importe a pasta de novo pelo navegador.',
         filename: uploadNameFor(apostila.file.caminho, '.zip'),
         origem: apostila.file.caminho,
       })
       if (apostila.fallback === 'sem_conversor') {
-        warn(report, 'html_sem_conversor', `A apostila "${shortPath(apostila.file.caminho)}" só existe em HTML. Ela foi guardada no curso como ZIP, escondida dos alunos (veja "Só para a equipe"), e só será convertida em unidade quando o conversor de HTML existir e a pasta for importada de novo.`, { caminho: apostila.file.caminho })
+        warn(report, 'html_sem_conversor', `A apostila "${shortPath(apostila.file.caminho)}" só existe em HTML e não foi convertida nesta importação (a conversão estava desligada ou o programa não lê HTML). Ela foi guardada no curso como ZIP, escondida dos alunos (veja "Só para a equipe"); para virar unidade, salve-a em Markdown (.md) ou importe a pasta de novo pelo navegador.`, { caminho: apostila.file.caminho })
       } else {
-        warn(report, 'conversao_falhou', `A apostila "${shortPath(apostila.file.caminho)}" não pôde ser convertida${apostila.erro ? ` (${apostila.erro})` : ''}; foi guardada no curso como ZIP, escondida dos alunos (veja "Só para a equipe").`, { caminho: apostila.file.caminho })
+        warn(report, 'conversao_falhou', `A apostila "${shortPath(apostila.file.caminho)}" não pôde ser convertida${apostila.erro ? ` (${apostila.erro})` : ''}; foi guardada no curso como ZIP, escondida dos alunos (veja "Só para a equipe"). Para virar unidade, salve-a em Markdown (.md).`, { caminho: apostila.file.caminho })
       }
     }
   }
@@ -663,6 +676,17 @@ export async function planUnitPackage(source, options = {}) {
       ? moduleName(prepared.moduleNameTemplate, rotulos.moduloSigla, module.numero, moduleTitle)
       : (moduleTitle || `${rotulos.modulo} ${modules.indexOf(module) + 1}`), 200)
     module.units = units
+  }
+
+  // Módulo sem unidade (o aviso diz o que entrou nele) e unidade sem nada para os alunos
+  // (recusada, como a pasta vazia: unitGroups.js).
+  const forStudents = (module) => library.filter((item) => item.moduleId === module.id && !item.hidden && !item.dropped).length
+  modules.filter((module) => !module.units.length && !module.apostilas.length).forEach((module) => {
+    const visible = forStudents(module)
+    warn(report, 'modulo_sem_apostila', `A pasta "${shortPath(module.group.folder || root || '.')}" não tem apostila (.md ou .html fora das pastas de anexos, imagens e do professor); ${visible ? `o módulo entrou só com os arquivos para baixar (${formatCount(visible)} na Biblioteca dele).` : 'o módulo entrou sem nada que os alunos vejam; confira a pasta.'}`, { caminho: module.group.folder })
+  })
+  if (!modules.some((module) => module.units.length || module.apostilas.length || forStudents(module)) && !library.some((item) => item.moduleId === '' && !item.hidden)) {
+    throw noUnits(report, rotulos, prepared.profile.modulos.prefixos[0])
   }
 
   // Imagens que nenhuma apostila cita ficam de fora (o servidor também não grava mídia sem dono).

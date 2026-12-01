@@ -51,8 +51,27 @@ export function reportToText(report) {
     module.unidades.forEach((unit) => lines.push(`    - ${unit.nome}`))
     if (module.biblioteca) lines.push(`    + arquivos na Biblioteca: ${formatCount(module.biblioteca)}`)
   })
+  // O que foi para a Biblioteca do curso (fora dos módulos) e os alunos veem, pelo nome.
+  const doCurso = (r.biblioteca || []).filter((item) => !item.modulo && !item.escondido)
+  if (doCurso.length) {
+    lines.push('  Na Biblioteca do curso, para os alunos (fora dos módulos):')
+    doCurso.forEach((item) => lines.push(`    - ${item.nome} (${item.origem})`))
+  }
   const capacityTotal = (r.capacidades || []).length
   if (capacityTotal) lines.push(`  Capacidades e conhecimentos lidos da ficha: ${formatCount(capacityTotal)} (ainda não entram no curso).`)
+  // Apostilas que só existiam em HTML: o que o conversor levou e o que tirou da página.
+  if ((r.conversoes || []).length) {
+    lines.push('')
+    lines.push('Apostilas convertidas de HTML')
+    r.conversoes.forEach((item) => {
+      const entrou = item.entrou || {}
+      const fora = (item.ficouDeFora || []).map((entry) => `${entry.item}: ${formatCount(entry.quantidade)}`).join('; ')
+      lines.push(`  - ${item.caminho}`)
+      lines.push(`    Entrou: títulos: ${formatCount(entrou.titulos)}; parágrafos: ${formatCount(entrou.paragrafos)}; tabelas: ${formatCount(entrou.tabelas)}; blocos de código: ${formatCount(entrou.codigos)}; imagens: ${formatCount(entrou.imagens)} (escritas no HTML: ${formatCount(entrou.imagensExtraidas)}); avisos: ${formatCount(entrou.avisos)}.`)
+      if (fora) lines.push(`    Ficou de fora: ${fora}.`)
+      if ((item.imagensExternas || []).length) lines.push(`    Imagens da internet (não aparecem sem internet): ${item.imagensExternas.slice(0, MAX_LIST_IN_REPORT).join(', ')}.`)
+    })
+  }
   if (r.manifesto && r.manifesto.encontrado) {
     lines.push('')
     lines.push('Manifesto')

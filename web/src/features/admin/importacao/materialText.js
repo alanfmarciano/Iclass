@@ -2,7 +2,7 @@
 // nomes sem acento e sem diferença de maiúsculas, nomes seguros para o pacote, leitura do
 // texto com a codificação certa (UTF-8, UTF-16, Windows-1252 e o UTF-8 lido como Latin-1)
 // e a reescrita dos caminhos de links e imagens de uma apostila em Markdown (fora do
-// código). Usado pelo plano do pacote (ucPackagePlan.js) e, depois, pelo conversor de
+// código). Usado pelo plano do pacote (ucPackagePlan.js) e pelo conversor de
 // HTML (materialConverter.js, AG9b). Sem pacote npm e sem nenhum nome de escola.
 import { PACKAGE_IMAGE_EXTENSIONS, extensionOf } from './zipWriter.js'
 import { bytesOf } from './sha256.js'

@@ -7,25 +7,32 @@
 // - pasta de módulo ('SA1', 'SA01', 'sa-1') vira módulo;
 // - pasta que agrupa pastas de módulo ('U/SAs/SA1' ou 'U/Materiais/SA1', com a ficha em
 //   'U') é descida, mesmo com nome de papel (anexos, imagens): cada pasta de módulo dela
-//   vira módulo, com o aviso pasta_agrupadora. Numa pasta com nome de papel, só a pasta de
-//   módulo com apostila ('Anexos/SA1/lista.pdf' ao lado de 'SA1/apostila.md' continua
-//   anexo do curso), salvo quando a unidade não tem nenhum outro módulo. As pastas do
+//   vira módulo, com o aviso pasta_agrupadora. Numa pasta com nome de papel, as pastas de
+//   módulo viram módulo quando ao menos uma delas tem apostila (a irmã só com PDF também
+//   vira, se tiver algo para os alunos); quando nenhuma tem, continuam anexos do curso
+//   ('Anexos/SA1/lista.pdf' ao lado de 'SA1/apostila.md'), com o aviso
+//   pasta_papel_sem_modulo, salvo quando a unidade não tem nenhum outro módulo. As pastas do
 //   professor e de simuladores nunca são descidas (o que está nelas fica escondido);
 // - pasta fora do padrão com apostila vira módulo com aviso; sem apostila vai para a
 //   Biblioteca do curso, salvo quando a unidade não tem nenhum outro módulo: aí ela também
-//   vira módulo ('Encontro 1/aula.pdf'), como uma 'SA1' só com anexos;
+//   vira módulo ('Encontro 1/aula.pdf'), como uma 'SA1' só com anexos, se tiver algo para
+//   os alunos (só imagem não basta); a pasta de anexos com a única apostila da unidade
+//   ('U/Materiais/apostila.md') também vira módulo;
 // - sem pasta de módulo, as apostilas soltas na raiz viram um módulo só; sem apostila
 //   nenhuma, tudo vira um módulo só, com os arquivos na Biblioteca dele. Só a pasta sem
-//   nenhum arquivo que possa entrar no curso é recusada (no_units).
+//   nenhum arquivo para os alunos (apostila, PDF, planilha, documento) é recusada
+//   (no_units): imagens que nenhuma apostila cita e o material do professor sozinhos não
+//   formam um curso.
 import { baseName, foldName, foldWithMap, humanize, shortPath, stemOf } from './materialText.js'
 import { warn } from './unitReport.js'
 
 // topLevel: Map(pasta do topo -> arquivos); rootFiles: arquivos soltos na raiz; special:
 // Map(arquivo -> 'ficha'|'manifesto'|'indice'); roles: fileRoles(prepared); isModuleFolder,
-// isApostilaFile (extensão de apostila) e isContentFile (arquivo que pode entrar no curso:
-// não é programa, estilo de página nem arquivo de controle). Devolve { moduleGroups,
+// isApostilaFile (extensão de apostila) e isForStudents (arquivo que o aluno vê sozinho na
+// Biblioteca: não é programa, estilo de página, arquivo de controle, imagem, página HTML
+// nem material do professor ou do simulador). Devolve { moduleGroups,
 // courseGroups } (sem ordenar) ou lança Error com code 'no_units' e o relatório.
-export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles, isModuleFolder, isApostilaFile, isContentFile, report }) {
+export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles, isModuleFolder, isApostilaFile, isForStudents, report }) {
   const { rotulos } = prepared
   const { folderRole, roleOfPath, isProfessorName, isSupportName } = roles
   const prefix = prepared.profile.modulos.prefixos[0]
@@ -60,27 +67,40 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
           const parts = file.caminho.split('/')
           if (parts.length > 2 && isModuleFolder(parts[1])) inner.set(parts[1], [...(inner.get(parts[1]) || []), file])
         })
-        if (papel && !weak) {
-          ;[...inner.keys()].forEach((sub) => {
-            if (!inner.get(sub).some((file) => isApostilaIn(file, `${folder}/${sub}`))) inner.delete(sub)
-          })
+        if (papel && inner.size) {
+          // Com nome de papel: com uma pasta de módulo com apostila, as irmãs também viram
+          // módulo (se tiverem algo para os alunos); sem nenhuma, só na segunda passada.
+          const subs = [...inner.keys()]
+          const withApostila = subs.filter((sub) => inner.get(sub).some((file) => isApostilaIn(file, `${folder}/${sub}`)))
+          const left = subs.filter((sub) => !withApostila.includes(sub) && !((withApostila.length || weak) && inner.get(sub).some(isForStudents)))
+          left.forEach((sub) => inner.delete(sub))
+          if (left.length) {
+            notes.push(['pasta_papel_sem_modulo', `Pastas com nome de ${rotulos.modulo} dentro da pasta "${shortPath(folder)}" que não viraram módulo, por não terem apostila${withApostila.length || weak ? ' nem arquivo para os alunos' : ''}: ${quoted(left)}. O que há nelas seguiu a regra da pasta "${shortPath(folder)}" (anexo do curso).`, { caminho: folder, nivel: withApostila.length ? 'aviso' : 'info' }])
+          }
         }
       }
       inner.forEach((list, sub) => moduleGroups.push(moduleOf(`${folder}/${sub}`, list)))
-      if (inner.size) notes.push(['pasta_agrupadora', `As pastas de ${rotulos.moduloPlural} estavam dentro da pasta "${shortPath(folder)}"; cada uma entrou como módulo.`, { caminho: folder, nivel: 'info' }])
+      if (inner.size) notes.push(['pasta_agrupadora', `Pastas de ${rotulos.moduloPlural} dentro da pasta "${shortPath(folder)}" que entraram como módulos: ${quoted([...inner.keys()])}.`, { caminho: folder, nivel: 'info' }])
       const rest = entries.filter((file) => {
         const parts = file.caminho.split('/')
         return parts.length < 3 || !inner.has(parts[1])
       })
       if (!rest.length) continue
       if (papel) {
+        // Segunda passada: a pasta de anexos com a única apostila da unidade
+        // ('U/Materiais/apostila.md') vira o módulo, com o nome da primeira apostila.
+        if (weak && papel === 'anexos' && rest.some((file) => isApostilaIn(file, folder))) {
+          moduleGroups.push({ folder, files: rest, numero: null, titulo: '', padrao: false })
+          notes.push(['pasta_papel_com_apostila', `A pasta "${shortPath(folder)}" tem nome de pasta de anexos, mas tem a apostila da unidade e a unidade não tem pastas de ${rotulos.moduloPlural} (${pattern}); entrou como módulo.`, { caminho: folder }])
+          continue
+        }
         courseGroups.push({ folder: '', files: rest })
         continue
       }
       const hasApostila = rest.some((file) => isApostilaIn(file, folder))
-      if (hasApostila || (weak && rest.some(isContentFile))) {
+      if (hasApostila || (weak && rest.some(isForStudents))) {
         moduleGroups.push({ folder, files: rest, numero: null, titulo: humanize(folder), padrao: false })
-        notes.push(['pasta_fora_do_padrao', `A pasta "${shortPath(folder)}" não segue o padrão de nome das pastas de ${rotulos.moduloPlural} (${pattern}); entrou como módulo, com o nome da pasta${hasApostila ? '' : ', só com os arquivos dela (a unidade não tem outro módulo)'}.`, { caminho: folder }])
+        notes.push(['pasta_fora_do_padrao', `A pasta "${shortPath(folder)}" não segue o padrão de nome das pastas de ${rotulos.moduloPlural} (${pattern}); entrou como módulo, com o nome da pasta${hasApostila ? '' : ', só com os arquivos dela (não tem apostila)'}.`, { caminho: folder }])
       } else {
         // O aviso sai depois de a Biblioteca ser montada, para dizer o que foi mesmo para lá.
         courseGroups.push({ folder: '', files: rest, pastaSemApostila: folder })
@@ -109,15 +129,20 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
     // Nenhuma apostila e nenhuma pasta que vire módulo: tudo num módulo só, com os
     // arquivos na Biblioteca dele (a versão do professor continua escondida).
     const all = courseGroups.flatMap((group) => group.files)
-    if (!all.some(isContentFile)) {
-      const error = new Error(`Nada para importar. A pasta precisa ter pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...) com a apostila em Markdown (.md) ou HTML, ou ao menos um arquivo (PDF, planilha, documento) para a Biblioteca.`)
-      error.code = 'no_units'
-      error.report = report
-      throw error
-    }
+    if (!all.some(isForStudents)) throw noUnits(report, rotulos, prefix)
     moduleGroups.push({ folder: '', files: all, numero: 1, titulo: '', padrao: false, raiz: true })
     courseGroups = []
-    warn(report, 'sem_apostila', `A pasta não tem apostila (.md ou .html) nem pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...); os arquivos entraram num módulo só, na Biblioteca dele.`)
+    warn(report, 'sem_apostila', `A pasta não tem apostila para os alunos (.md ou .html fora das pastas de anexos, imagens e do professor) nem pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...); os arquivos entraram num módulo só, na Biblioteca dele.`)
   }
   return { moduleGroups, courseGroups }
+}
+
+const quoted = (names) => names.map((name) => `"${shortPath(name)}"`).join(', ')
+
+// Erro da pasta sem nada para os alunos (o plano também usa, depois de montar a Biblioteca).
+export function noUnits(report, rotulos, prefix) {
+  const error = new Error(`Nada para importar para os alunos. A pasta precisa ter pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...) com a apostila em Markdown (.md) ou HTML, ou ao menos um arquivo para os alunos (PDF, planilha, documento). Imagens que nenhuma apostila cita e o material do professor, sozinhos, não formam um curso.`)
+  error.code = 'no_units'
+  error.report = report
+  return error
 }

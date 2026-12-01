@@ -192,7 +192,7 @@ describe('[UC-PACOTE-005] pasta com nome de papel, ficha certa e acentos trocado
       'RED/SA1/apostila.html': enc('<title>Cabos</title><link rel="stylesheet" href="../assets/estilo.css"><script src="../assets/app.js"></script><h1>Cabos</h1>'),
       'RED/SA2/apostila.md': enc('# Switch\n'),
     }
-    const withoutConverter = await planUnitPackage(sourceFromMap(map), { now: 0 })
+    const withoutConverter = await planUnitPackage(sourceFromMap(map), { now: 0, convertHtml: null })
     const course = withoutConverter.manifest.biblioteca.filter((item) => item.moduleId === '')
     expect(course).toEqual([])
     expect(withoutConverter.manifest.biblioteca.filter((item) => !item.hidden)).toEqual([])
@@ -254,7 +254,7 @@ describe('[UC-PACOTE-005] pasta com nome de papel, ficha certa e acentos trocado
   })
 
   it('o material escondido dos alunos fica listado no relatório ("Só para a equipe"), sem prometer que aparece na Biblioteca', async () => {
-    const plan = await planFixture()
+    const plan = await planFixture({ convertHtml: null })
     const hidden = plan.manifest.biblioteca.filter((item) => item.hidden)
     expect(hidden.length).toBeGreaterThan(0)
     expect(plan.report.avisos.find((item) => item.codigo === 'escondidos_guardados')).toMatchObject({ nivel: 'aviso' })
@@ -388,5 +388,82 @@ describe('[UC-PACOTE-005] nome de pasta nunca recusa nem esconde apostila (ajust
     expect(text).toMatch(/\n\nO que entra\n/)
     const full = reportToText((await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\nCarga horária: 40 h\n', 'U/SA1/a.md': '# A\n' })).report)
     expect(full).toMatch(/\nUnidade curricular\n {2}Carga horária: 40 h\n/)
+  })
+})
+
+// Ajuste 6 (AG9b, pendências da revisão do AG9a): a SA irmã só com PDF numa pasta com nome
+// de papel continua módulo; a única apostila numa pasta de anexos vira unidade; imagem sozinha
+// não cria módulo vazio; e o relatório cita pelo nome o que foi para a Biblioteca do curso.
+describe('[UC-PACOTE-005] pasta com nome de papel, apostila única e relatório (ajuste 6)', () => {
+  const ficha = 'Sigla: Z\n'
+  const PDF = '%PDF-1.4\n'
+  const modules = (plan) => plan.manifest.curso.structure.map((module) => [module.id, module.name, module.units.map((unit) => unit.name)])
+  const library = (plan) => plan.manifest.biblioteca.map((item) => [item.moduleId, item.originalName, !!item.hidden])
+  const plan = (map) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, typeof value === 'string' ? enc(value) : value]))), { now: 0 })
+  const aviso = (result, codigo) => result.report.avisos.find((item) => item.codigo === codigo)
+
+  it('na pasta "Materiais" com uma SA com apostila, a SA irmã só com PDF também vira módulo (o PDF fica nela, não no curso)', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/SA1/a.md': '# A\n', 'U/Materiais/SA2/aula.pdf': PDF })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1 · A', ['A']], ['Z_SA2', 'SA2', []]])
+    expect(library(result)).toEqual([['Z_SA2', 'aula.pdf', false]])
+    // O aviso diz quais pastas entraram como módulo (e todas entraram mesmo).
+    expect(aviso(result, 'pasta_agrupadora').mensagem).toContain('dentro da pasta "Materiais" que entraram como módulos: "SA1", "SA2".')
+    expect(codes(result)).not.toContain('pasta_papel_sem_modulo')
+    expect(aviso(result, 'modulo_sem_apostila').mensagem).toContain('o módulo entrou só com os arquivos para baixar (1 na Biblioteca dele).')
+  })
+
+  it('a SA irmã só com imagem não vira módulo vazio: sai um aviso que cita a pasta', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/SA1/a.md': '# A\n', 'U/Materiais/SA2/foto.png': PNG })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1 · A', ['A']]])
+    expect(aviso(result, 'pasta_papel_sem_modulo')).toMatchObject({ nivel: 'aviso', caminho: 'Materiais', mensagem: expect.stringContaining('dentro da pasta "Materiais" que não viraram módulo, por não terem apostila nem arquivo para os alunos: "SA2".') })
+    expect(aviso(result, 'pasta_agrupadora').mensagem).toContain('que entraram como módulos: "SA1".')
+    // Anexos por SA ao lado das SAs (nenhuma com apostila): anexo do curso, com aviso que cita a pasta.
+    const anexos = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/apostila.md': '# A\n', 'U/Anexos/SA1/lista.pdf': PDF })
+    expect(library(anexos)).toEqual([['', 'lista.pdf', false]])
+    expect(aviso(anexos, 'pasta_papel_sem_modulo')).toMatchObject({ nivel: 'info', caminho: 'Anexos', mensagem: expect.stringContaining('por não terem apostila: "SA1"') })
+  })
+
+  it('a única apostila da unidade numa pasta de anexos ("U/Materiais/apostila.md") vira unidade, sem avisos que se contradizem', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/apostila.md': '# Cabos\n', 'U/Materiais/aula.pdf': PDF })
+    expect(modules(result)).toEqual([['Z_M1', 'Cabos', ['Cabos']]])
+    expect(library(result)).toEqual([['Z_M1', 'aula.pdf', false]])
+    expect(aviso(result, 'pasta_papel_com_apostila')).toMatchObject({ nivel: 'aviso', caminho: 'Materiais' })
+    ;['sem_apostila', 'modulo_sem_apostila', 'markdown_como_anexo'].forEach((codigo) => expect(codes(result)).not.toContain(codigo))
+    const two = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Arquivos/SA1.md': '# Um\n', 'U/Arquivos/SA2.md': '# Dois\n' })
+    expect(modules(two)).toEqual([['Z_M1', 'Um', ['Um', 'Dois']]])
+    expect(library(two)).toEqual([])
+  })
+
+  it('na segunda passada, a pasta "imagens/SA1" não cria módulo vazio e o aviso da pasta fora do padrão não se contradiz', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Encontro 1/aula.pdf': PDF, 'U/imagens/SA1/foto.png': PNG })
+    expect(modules(result)).toEqual([['Z_M1', 'Encontro 1', []]])
+    const mensagem = aviso(result, 'pasta_fora_do_padrao').mensagem
+    expect(mensagem).toContain('só com os arquivos dela (não tem apostila)')
+    expect(mensagem).not.toContain('a unidade não tem outro módulo')
+    // Duas pastas assim: as duas entram, e nenhuma diz que é a única.
+    const both = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Encontro 1/aula.pdf': PDF, 'U/Encontro 2/aula.pdf': PDF })
+    expect(modules(both).map(([, name]) => name)).toEqual(['Encontro 1', 'Encontro 2'])
+    both.report.avisos.forEach((item) => expect(item.mensagem).not.toContain('não tem outro módulo'))
+  })
+
+  it('unidade só com imagens ou só com material do professor é recusada (nada para os alunos), como promete o LEIAME', async () => {
+    await expect(plan({ 'U/FICHA_UC_Z.md': ficha, 'U/fotos/a.png': PNG })).rejects.toMatchObject({ code: 'no_units', message: expect.stringContaining('Nada para importar para os alunos') })
+    await expect(plan({ 'U/FICHA_UC_Z.md': ficha, 'U/_professor/plano.md': '# Plano\n' })).rejects.toMatchObject({ code: 'no_units' })
+    await expect(plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/imagens/a.png': PNG, 'U/SA1/_professor/p.md': '# P\n' })).rejects.toMatchObject({ code: 'no_units' })
+    // Um PDF já basta (vai para os alunos).
+    const ok = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/fotos/a.png': PNG, 'U/anexos/x.pdf': PDF })
+    expect(library(ok)).toEqual([['Z_SA1', 'x.pdf', false]])
+    expect(aviso(ok, 'sem_apostila').mensagem).toContain('não tem apostila para os alunos (.md ou .html fora das pastas de anexos, imagens e do professor)')
+  })
+
+  it('o relatório em texto cita pelo nome o que foi para a Biblioteca do curso (visível aos alunos)', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/a.md': '# A\n', 'U/Materiais/geral.pdf': PDF, 'U/Anexos/SA2/aula.pdf': PDF, 'U/cronograma.pdf': PDF })
+    const text = reportToText(result.report)
+    expect(text).toContain('  Na Biblioteca do curso, para os alunos (fora dos módulos):\n    - Geral (Materiais/geral.pdf)\n    - Aula (Anexos/SA2/aula.pdf)\n')
+    // O escondido continua só em "Só para a equipe".
+    expect(text).toContain('Só para a equipe')
+    const section = text.split('fora dos módulos):\n')[1].split('\n').filter((line) => line.startsWith('    - '))
+    expect(section).toEqual(['    - Geral (Materiais/geral.pdf)', '    - Aula (Anexos/SA2/aula.pdf)'])
+    expect(text).toContain('  - Cronograma (cronograma.pdf)')
   })
 })

@@ -22,7 +22,7 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
   SA1_<Título>/              uma pasta por Situação de Aprendizagem (SA)
     apostila.md              a apostila (Markdown); vira a unidade de leitura
     apostila.pdf             a mesma apostila em PDF (vai para a Biblioteca)
-    apostila.html            versão HTML (ignorada quando há o .md)
+    apostila.html            versão HTML (ignorada quando há o .md; sem o .md, é convertida)
     apostila_autocontido.html  outra versão da mesma apostila (ignorada)
     RUBRICA_SA1.md           material de apoio da equipe (escondido dos alunos)
     imagens/                 imagens citadas pela apostila
@@ -53,8 +53,18 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    Versões da mesma apostila contam uma vez só: mesmo nome com outra extensão, o nome
    terminado em `_autocontido`, `_standalone`, `_offline`, `_aluno` ou `_principal`, ou um
    HTML com o mesmo título do `.md`. Vale o `.md`; entre dois HTML, o nome sem sufixo.
-   Se só houver `.html`, ela vai como ZIP escondido na Biblioteca; só vira unidade quando
-   o conversor de HTML existir e a pasta for importada de novo. Prefira sempre o `.md`.
+   Se só houver `.html`, o IClass converte a página em Markdown
+   (`web/src/features/admin/importacao/materialConverter.js`) e ela vira unidade, mas
+   sem nada que rode programa nem o visual próprio da página: saem script, estilo
+   (`<style>`, `style=`, `class=`), formulário (fica o texto), botão, eventos (`on...`) e o
+   menu de navegação (Índice, Anterior, Próxima); `<iframe>`, `<object>` e `<embed>` viram
+   um link; imagem escrita dentro do HTML (`data:`) e desenho `<svg>` viram arquivos de
+   imagem; caixa de destaque com `class` de nota, dica, importante, atenção ou cuidado
+   (`alerta`, `alert-warning`, `callout-tip`...) vira aviso do leitor; tabela com célula
+   mesclada continua em HTML; link para um trecho da página (`#id`) vai para o título; e
+   o texto com acentos trocados (UTF-8 lido como Latin-1) é corrigido. Tudo isso fica no
+   relatório ("Apostilas convertidas de HTML"). Página montada por programa (sem texto no
+   HTML) não se converte: vai como ZIP escondido, com o aviso. Prefira sempre o `.md`.
 4. **Links e imagens**: caminhos relativos à apostila (`imagens/fluxograma.svg`,
    `anexos/lista.pdf`, `../SA2_Variaveis/apostila.md`). Nome com espaço vai entre
    `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila
@@ -74,25 +84,32 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
 7. **Manifesto** (opcional): `manifesto.json` com `{"arquivos": [{"caminho", "sha256"}]}`
    ou um `SHA256SUMS` no formato do `sha256sum`. Arquivo diferente ou faltando vira aviso.
 8. **O que vai para a Biblioteca do curso**: arquivo solto na raiz (fora a ficha, o índice
-   e o manifesto) vai escondido dos alunos; pasta sem papel e sem apostila vai visível.
+   e o manifesto) vai escondido dos alunos; pasta sem papel e sem apostila vai visível. O
+   relatório lista pelo nome o que foi, visível, para a Biblioteca do curso.
    Exceções: sem nenhuma pasta de SA, as apostilas soltas na raiz viram um módulo só e os
    arquivos soltos vão, visíveis, para a Biblioteca desse módulo; sem apostila nenhuma, a
-   pasta fora do padrão vira módulo só com os arquivos dela (e, sem nenhuma pasta, tudo
-   vira um módulo só). Um `.md` dentro de `anexos/` vai como arquivo para baixar, não como
-   apostila (com aviso no relatório).
+   pasta fora do padrão com algo para os alunos (PDF, planilha, documento; só imagem não
+   basta) vira módulo só com os arquivos dela (e, sem nenhuma pasta, tudo vira um módulo
+   só). Um `.md` dentro de `anexos/` vai como arquivo para baixar, não como apostila (com
+   aviso no relatório), salvo quando é a única apostila da unidade e não há pasta de SA
+   (`Materiais/apostila.md`): aí a pasta vira o módulo e o `.md`, a unidade.
 
 A pasta da unidade pode vir dentro de outras (`Pacote/RDX/...` num ZIP) e pode ter
 qualquer nome, até `Materiais` ou `Arquivos`: o IClass desce enquanto tudo estiver dentro
 de uma pasta só e fica com a pasta mais funda que tem a ficha ou as SAs logo dentro.
 As SAs também podem estar juntas numa pasta ao lado da ficha, até com nome de papel
 (`FICHA_UC_<SIGLA>.md` e `Situacoes/SA1_...`, ou `Materiais/SA1_...`, `Materiais/SA2_...`):
-cada uma vira um módulo. Numa pasta com nome de papel (`anexos`, `imagens`...), só a SA com
-apostila; `Anexos/SA1/lista.pdf` ao lado de `SA1/apostila.md` fica como anexo do curso.
-As pastas `_professor/` e de simuladores nunca viram módulo.
+cada uma vira um módulo. Numa pasta com nome de papel (`anexos`, `imagens`...), as SAs
+viram módulo quando ao menos uma delas tem apostila (`Materiais/SA1/apostila.md` e
+`Materiais/SA2/aula.pdf` dão dois módulos; a SA só com imagem não vira módulo, com aviso);
+quando nenhuma tem, continuam anexos: `Anexos/SA1/lista.pdf` ao lado de `SA1/apostila.md`
+fica como anexo do curso, com um aviso que cita a pasta. As pastas `_professor/` e de
+simuladores nunca viram módulo.
 
 Nada disso recusa a pasta: nome fora do padrão, ficha faltando ou link quebrado viram
-avisos no relatório da importação. Só é recusada a pasta sem nenhum arquivo que possa
-entrar no curso (sem apostila, PDF, planilha ou documento).
+avisos no relatório da importação. Só é recusada a pasta sem nada para os alunos (sem
+apostila, PDF, planilha ou documento): imagens que nenhuma apostila cita e o material do
+professor, sozinhos, não formam um curso.
 
 ## Refazer o manifesto
 
