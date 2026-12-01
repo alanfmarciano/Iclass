@@ -1,0 +1,97 @@
+{
+  "unidade": "LOGP",
+  "descricao": "Material sintético para os testes do IClass (não é material de uma escola de verdade).",
+  "gerado_em": "2026-11-30",
+  "arquivos": [
+    {
+      "caminho": "FICHA_UC_LOGP.md",
+      "bytes": 1252,
+      "sha256": "bff8bb38763175fc2101c1fd380af45f96d575d6aeda342a8d225e57463f45ef"
+    },
+    {
+      "caminho": "SA1_Algoritmos/_professor/apostila_professor.md",
+      "bytes": 211,
+      "sha256": "ead04c1dffd6389a6acbef78d43f70e4027d64cafdcc3d1e693f76ddcf4f7b8e"
+    },
+    {
+      "caminho": "SA1_Algoritmos/anexos/lista-exercicios.pdf",
+      "bytes": 744,
+      "sha256": "22e3de808a5c5ee2668da6a27a5f98963538a833d3a342554242d30e16fc5e40"
+    },
+    {
+      "caminho": "SA1_Algoritmos/anexos/notas.csv",
+      "bytes": 53,
+      "sha256": "78502d2167ea73037718bc68316b398da9e3cbc6d37c68e2815b1d95921bb1f3"
+    },
+    {
+      "caminho": "SA1_Algoritmos/apostila.html",
+      "bytes": 233,
+      "sha256": "c44a581bc5152853a10c7306fbf5796ad29b0966d3aa5c3f01475880cbaad7c1"
+    },
+    {
+      "caminho": "SA1_Algoritmos/apostila.md",
+      "bytes": 1228,
+      "sha256": "72cdfbcddb2658c4315ce2c9464429525369c2868aa636e1936d4928fccc80ae"
+    },
+    {
+      "caminho": "SA1_Algoritmos/apostila.pdf",
+      "bytes": 689,
+      "sha256": "275934e8fdf626f8188b8f81b85067918be956e96f8b9757ae33a3a12df0f1aa"
+    },
+    {
+      "caminho": "SA1_Algoritmos/imagens/fluxograma.svg",
+      "bytes": 746,
+      "sha256": "f7b89f4670b92115bd628e3d463e2bf96e45ac3ece104fc329fd4c0f518c8a36"
+    },
+    {
+      "caminho": "SA1_Algoritmos/imagens/nao-usada.png",
+      "bytes": 83,
+      "sha256": "2c8e443b26561fe12edc2ac3d1470adf9002ca362f6787369e88cf7695af33bb"
+    },
+    {
+      "caminho": "SA1_Algoritmos/imagens/tela.png",
+      "bytes": 84,
+      "sha256": "dd6a8104fd1ea69091c7a2b378479e12742f2b4f8e465cc7e2396a5e0b52549f"
+    },
+    {
+      "caminho": "_professor/plano-de-ensino.md",
+      "bytes": 213,
+      "sha256": "53ebe8d700cfd01126a069a34a2f3ad0fed64534035436e9a8ba9937c37e5ba4"
+    },
+    {
+      "caminho": "index.md",
+      "bytes": 234,
+      "sha256": "2de8d518846b6c165709aecc6df363e8985ba77ed71bb4cf05991698092a2102"
+    },
+    {
+      "caminho": "sa-02 Variáveis e tipos/anexos/exercicio.py",
+      "bytes": 134,
+      "sha256": "f25f498b4fed8d8be51938ca9c4b1d919af44d934f383a17dbbc94daa70db91e"
+    },
+    {
+      "caminho": "sa-02 Variáveis e tipos/apostila.html",
+      "bytes": 1822,
+      "sha256": "040763c72cf293a7a92d80ae462b463fe3367b5dba55feca09a1fe8e4c1bb63b"
+    },
+    {
+      "caminho": "sa-02 Variáveis e tipos/estilo.css",
+      "bytes": 174,
+      "sha256": "2414cc40fe0b149aad054e2bab78bc2b9a8d1af048b79d172b1eab258241c372"
+    },
+    {
+      "caminho": "sa-02 Variáveis e tipos/imagens/memoria.png",
+      "bytes": 84,
+      "sha256": "473d13aab0c6ab4259182cbd574869db33990af9584729c40497789b377f1bbe"
+    },
+    {
+      "caminho": "sa-02 Variáveis e tipos/simuladores/conversor/app.js",
+      "bytes": 335,
+      "sha256": "a303d1c9ad95c45ce82f00bbaf0166b561e6fa752643f85d764d83fc16e48894"
+    },
+    {
+      "caminho": "sa-02 Variáveis e tipos/simuladores/conversor/index.html",
+      "bytes": 296,
+      "sha256": "ac44274ba1255c66fc383d185d17e72b559646fdd829ea4a2ad2b857cd2af96f"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Variáveis e tipos de dados</title>
+<link rel="stylesheet" href="estilo.css">
+<style>body { font-family: sans-serif; } .alerta { border: 2px solid #b45309; }</style>
+<script>window.addEventListener('load', function () { document.title += ' (carregada)' })</script>
+</head>
+<body>
+<nav><a href="../index.md">Índice</a> · <a href="../SA1_Algoritmos/apostila.md">Anterior</a></nav>
+<h1>Variáveis e tipos de dados</h1>
+<p>Uma <strong>variável</strong> guarda um valor que o programa usa depois. Cada valor tem
+um <em>tipo</em>: número inteiro, número com casas decimais, texto ou lógico.</p>
+<div class="alerta" onclick="alert('oi')"><p>Atenção: em Python o nome da variável não pode começar com número.</p></div>
+<h2>Tipos mais usados</h2>
+<table>
+  <thead><tr><th>Tipo</th><th>Exemplo</th></tr></thead>
+  <tbody>
+    <tr><td>int</td><td><code>idade = 16</code></td></tr>
+    <tr><td>float</td><td><code>altura = 1.75</code></td></tr>
+    <tr><td>str</td><td><code>nome = "Ana"</code></td></tr>
+    <tr><td>bool</td><td><code>aprovado = True</code></td></tr>
+  </tbody>
+</table>
+<h2>Como a memória guarda</h2>
+<p><img src="imagens/memoria.png" alt="Caixas da memória com valores"></p>
+<p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAGklEQVR4nGP4////lmBOCMkAZ/3//58BpwwAUEkgaSRcFRgAAAAASUVORK5CYII=" alt="Imagem embutida no próprio HTML"></p>
+<pre><code class="language-python">nome = input("Seu nome: ")
+print("Olá, " + nome)
+</code></pre>
+<iframe src="https://exemplo.invalid/video"></iframe>
+<p>Teste o <a href="simuladores/conversor/index.html">conversor de tipos</a> e faça o
+<a href="anexos/exercicio.py">exercício</a>.</p>
+<script src="simuladores/conversor/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160" role="img" aria-label="Fluxograma de uma decisão simples">
+  <rect x="80" y="8" width="80" height="28" rx="14" fill="#e8f0fe" stroke="#1a56db"/>
+  <text x="120" y="27" font-size="12" text-anchor="middle">Início</text>
+  <polygon points="120,52 170,80 120,108 70,80" fill="#fff7e6" stroke="#b45309"/>
+  <text x="120" y="84" font-size="12" text-anchor="middle">Chove?</text>
+  <rect x="80" y="124" width="80" height="28" rx="14" fill="#e8f0fe" stroke="#1a56db"/>
+  <text x="120" y="143" font-size="12" text-anchor="middle">Fim</text>
+  <line x1="120" y1="36" x2="120" y2="52" stroke="#333"/>
+  <line x1="120" y1="108" x2="120" y2="124" stroke="#333"/>
+</svg>
