@@ -259,6 +259,11 @@ test('[UC-IDENT-004] duas tentativas abertas na mesma aplicação, ou uma prova 
 
 test('[UC-IDENT-004] nota que muda numa turma encerrada bloqueia até reabrir a turma', async () => {
     db.memory.classes.find(item => item.name === CLASS).encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
+    // Só a colisão (a prova e a tarefa dos dois, o dia dos dois): o que só o duplicado tem
+    // na turma encerrada tem o próprio teste (a união também bloqueia, rodada 3).
+    db.memory.submissions = db.memory.submissions.filter(item => item.id !== 'sub-sai-2');
+    db.memory.attendance = db.memory.attendance.filter(item => item.id !== 'att-sai-2');
+    db.memory.assignmentSubmissions = db.memory.assignmentSubmissions.filter(item => !(item.studentEmail === SAI.email && item.assignmentId === db.memory.assignments[1].id));
     const res = await preview({ keepId: FICA.id, mergeId: SAI.id });
     assert.equal(res.body.bloqueado, true);
     const blocking = res.body.conflitos.filter(item => item.bloqueia);
@@ -289,12 +294,91 @@ test('[UC-IDENT-004] nota que muda numa turma encerrada bloqueia até reabrir a 
     const dayBlock = withDay.body.conflitos.filter(item => item.tipo === 'presenca_turma_encerrada');
     assert.equal(dayBlock.length, 1);
     assert.equal(dayBlock[0].bloqueia, true);
-    assert.match(dayBlock[0].mensagem, /1 dia na turma 1MES/);
+    assert.match(dayBlock[0].mensagem, /frequência na turma 1MES muda com a mesclagem \(em 1 dia passa a valer o registro do outro cadastro/);
 
     delete db.memory.classes.find(item => item.name === CLASS).encerramento;
     const open = await preview({ keepId: FICA.id, mergeId: SAI.id });
     assert.equal(open.body.bloqueado, false);
     assert.ok(open.body.conflitos.some(item => item.tipo === 'tarefa_nos_dois' && !item.bloqueia));
+});
+
+// Regressão (C22, rodada 3 de ajuste): só a colisão (mesmo dia, mesma prova, mesma tarefa)
+// passava pelo portão da turma encerrada; a união passava sem bloqueio e mudava a
+// frequência e a média do que fica na turma encerrada, e a mesclagem punha o que fica numa
+// turma encerrada (que a matrícula em lote recusa com 409 class_closed).
+test('[UC-IDENT-004] turma encerrada: a união também bloqueia (dia, prova e tarefa só do duplicado e a turma que o que fica ganharia)', async () => {
+    const closed = db.memory.classes.find(item => item.name === CLOSED_CLASS);
+    closed.encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
+    const fica = findStudent(FICA.email);
+    const sai = findStudent(SAI.email);
+    fica.classes.push({ name: CLOSED_CLASS, courseId: COURSE, desde: '2026-02-01' });
+    sai.classes.push({ name: CLOSED_CLASS, courseId: COURSE, desde: '2026-02-01' });
+    const blockingOf = async () => (await preview({ keepId: FICA.id, mergeId: SAI.id })).body.conflitos.filter(item => item.bloqueia);
+    const { classAttendanceByEmail } = require('../../backend/utils/gradebook.js');
+    const ficaInClosed = () => classAttendanceByEmail(db.memory, { courseId: COURSE, studentClass: CLOSED_CLASS }).get(FICA.email) || null;
+
+    // Presença em dias diferentes: o que fica presente no dia 1, o duplicado com falta no
+    // dia 2 (V4: a frequência do que fica cairia de 100% para 50%).
+    db.memory.attendance.push(
+        { id: 'att-enc-fica', studentEmail: FICA.email, studentClass: CLOSED_CLASS, courseId: COURSE, date: '2026-05-04', status: 'presente', origin: 'chamada', aulas: [{ ordem: 1, status: 'presente' }] },
+        { id: 'att-enc-sai', studentEmail: SAI.email, studentClass: CLOSED_CLASS, courseId: COURSE, date: '2026-05-05', status: 'falta', origin: 'chamada', aulas: [{ ordem: 1, status: 'falta' }] },
+    );
+    const before = JSON.stringify(ficaInClosed());
+    let blocking = await blockingOf();
+    assert.deepEqual(blocking.map(item => item.tipo), ['presenca_turma_encerrada']);
+    assert.match(blocking[0].mensagem, /frequência na turma 9ENC muda com a mesclagem \(1 dia que só o cadastro que sai tem entra na conta\)/);
+    const backups = backupFiles().length;
+    const refused = await merge(confirmBody());
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'merge_blocked');
+    assert.equal(backupFiles().length, backups, 'sem backup para mesclagem recusada');
+    assert.equal(JSON.stringify(ficaInClosed()), before, 'a frequência do que fica na turma encerrada não muda');
+    assert.equal(db.memory.attendance.find(item => item.id === 'att-enc-sai').studentEmail, SAI.email);
+
+    // Registro do duplicado que não conta (arquivado em outra mesclagem): não muda nada.
+    db.memory.attendance.find(item => item.id === 'att-enc-sai').archived = true;
+    assert.deepEqual(await blockingOf(), []);
+
+    // Prova feita só pelo duplicado na turma encerrada (V12: entraria na média do que fica).
+    db.memory.submissions.push(sub('sub-enc-sai', SAI.email, SAI.name, { examKey: 'Prova_2', applicationId: 'app-enc', score: 30, student: { name: SAI.name, email: SAI.email, studentClass: CLOSED_CLASS, courseId: COURSE } }));
+    blocking = await blockingOf();
+    assert.deepEqual(blocking.map(item => item.tipo), ['nota_turma_encerrada']);
+    assert.match(blocking[0].mensagem, /A nota da prova "Prova final" do cadastro que sai, na turma 9ENC, passa a contar para o que fica/);
+    db.memory.submissions = db.memory.submissions.filter(item => item.id !== 'sub-enc-sai');
+
+    // Tarefa entregue só pelo duplicado na turma encerrada.
+    const task = assignments.newAssignmentRecord({ courseId: COURSE, studentClass: CLOSED_CLASS, title: 'Projeto final', response: { text: true }, status: 'publicada', dueAt: Date.now() - DAY }, { actor: 'admin@mescla.local', now: Date.now() - 5 * DAY });
+    db.memory.assignments.push(task);
+    const record = assignments.newSubmissionRecord(task, SAI, { now: Date.now() - 2 * DAY });
+    record.versions = [{ n: 1, requestAt: Date.now() - 2 * DAY, receivedAt: Date.now() - 2 * DAY, late: false, lateMs: 0, text: 'Projeto', link: '', files: [] }];
+    record.status = 'enviada';
+    db.memory.assignmentSubmissions.push(record);
+    blocking = await blockingOf();
+    assert.deepEqual(blocking.map(item => item.tipo), ['nota_turma_encerrada']);
+    assert.match(blocking[0].mensagem, /A entrega da tarefa "Projeto final" do cadastro que sai, na turma 9ENC, passa para o que fica/);
+    db.memory.assignmentSubmissions = db.memory.assignmentSubmissions.filter(item => item !== record);
+
+    // Turma encerrada que o que fica ganharia (V13: a matrícula em lote recusa com 409).
+    fica.classes = fica.classes.filter(entry => entry.name !== CLOSED_CLASS);
+    blocking = await blockingOf();
+    assert.deepEqual(blocking.map(item => item.tipo), ['turma_encerrada']);
+    assert.match(blocking[0].mensagem, /A turma 9ENC, do cadastro que sai, está encerrada e não recebe matrícula nova/);
+    const bulk = await admin(request(app).post('/api/admin/student/bulk-enroll')).send({ emails: [FICA.email], className: CLOSED_CLASS, courseId: COURSE });
+    assert.equal(bulk.status, 409, 'a matrícula em lote recusa a mesma turma');
+    assert.equal(bulk.body.code, 'class_closed');
+    assert.equal((await merge(confirmBody())).status, 409);
+    assert.equal(findStudent(FICA.email).classes.some(entry => entry.name === CLOSED_CLASS), false);
+
+    // Duplicado desligado: as turmas dele vão só para o histórico (não é matrícula nova).
+    sai.status = 'Inativo';
+    assert.deepEqual(await blockingOf(), []);
+    sai.status = 'Ativo';
+
+    // Turma reaberta: nada bloqueia, e a mesclagem passa.
+    closed.encerramento = { ...closed.encerramento, situacao: 'reaberta' };
+    db.memory.attendance.find(item => item.id === 'att-enc-sai').archived = false;
+    assert.deepEqual(await blockingOf(), []);
+    assert.equal((await merge(confirmBody())).status, 200);
 });
 
 test('[UC-IDENT-004] confirmar: backup antes-mesclagem, tudo do duplicado no que fica e o duplicado Inativo com mergedInto', async () => {
@@ -413,6 +497,58 @@ test('[UC-IDENT-004] confirmar: backup antes-mesclagem, tudo do duplicado no que
     assert.equal(again.body.code, 'student_merged');
 });
 
+// Regressão (C22, rodada 3 de ajuste): a acessibilidade (tempo adicional) e a data de
+// nascimento do duplicado sumiam na mesclagem quando o que fica não as tinha, sem aviso.
+test('[UC-IDENT-004] acessibilidade e data de nascimento do duplicado passam para o que fica, com aviso na prévia', async () => {
+    const { accessibilityExtraMinutes } = require('../../backend/middlewares.js');
+    const sai = findStudent(SAI.email);
+    sai.accessibility = { fonteAmpliada: false, altoContraste: false, reducaoAnimacoes: false, leitorTela: false, tempoAdicional: true, tempoAdicionalPercent: 50, observacao: '' };
+    sai.birthDate = '2010-04-15';
+    assert.equal(accessibilityExtraMinutes(FICA.email, 60), 0);
+    const pv = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    const access = pv.body.conflitos.find(item => item.tipo === 'acessibilidade');
+    assert.ok(access, JSON.stringify(pv.body.conflitos));
+    assert.equal(access.bloqueia, false);
+    assert.match(access.mensagem, /tempo adicional de 50%/);
+    assert.ok(pv.body.conflitos.some(item => item.tipo === 'data_de_nascimento'));
+    const res = await merge(confirmBody());
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const fica = findStudent(FICA.email);
+    assert.equal(fica.birthDate, '2010-04-15');
+    assert.equal(fica.accessibility.tempoAdicional, true);
+    assert.equal(fica.accessibility.tempoAdicionalPercent, 50);
+    assert.equal(accessibilityExtraMinutes(FICA.email, 60), 30, 'a prova do que ficou tem o tempo adicional');
+    const entry = db.memory.auditLogs.find(item => item.action === 'student_merged');
+    assert.deepEqual(entry.details.camposDoCadastro, ['birthDate', 'accessibility']);
+
+    // Os dois com adaptações: somam (o tempo maior, as duas observações); a data diferente
+    // continua a do que fica, com aviso.
+    seed();
+    Object.assign(findStudent(FICA.email), {
+        birthDate: '2010-04-16',
+        accessibility: { fonteAmpliada: true, altoContraste: false, reducaoAnimacoes: false, leitorTela: false, tempoAdicional: true, tempoAdicionalPercent: 25, observacao: 'Baixa visão' },
+    });
+    Object.assign(findStudent(SAI.email), {
+        birthDate: '2010-04-15',
+        accessibility: { fonteAmpliada: false, altoContraste: true, reducaoAnimacoes: false, leitorTela: false, tempoAdicional: true, tempoAdicionalPercent: 50, observacao: 'Laudo de 2025' },
+    });
+    const both = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    assert.match(both.body.conflitos.find(item => item.tipo === 'acessibilidade').mensagem, /somadas às dele/);
+    assert.match(both.body.conflitos.find(item => item.tipo === 'data_de_nascimento_diferente').mensagem, /16\/04\/2010 no que fica e 15\/04\/2010 no que sai/);
+    assert.equal((await merge(confirmBody())).status, 200);
+    const joined = findStudent(FICA.email);
+    assert.equal(joined.birthDate, '2010-04-16');
+    assert.deepEqual(joined.accessibility, { fonteAmpliada: true, altoContraste: true, reducaoAnimacoes: false, leitorTela: false, tempoAdicional: true, tempoAdicionalPercent: 50, observacao: 'Baixa visão\n\nLaudo de 2025' });
+
+    // As mesmas adaptações nos dois: nada muda, sem aviso.
+    seed();
+    const same = { fonteAmpliada: true, altoContraste: false, reducaoAnimacoes: false, leitorTela: false, tempoAdicional: false, tempoAdicionalPercent: 0, observacao: '' };
+    findStudent(FICA.email).accessibility = { ...same };
+    findStudent(SAI.email).accessibility = { ...same };
+    const quiet = await preview({ keepId: FICA.id, mergeId: SAI.id });
+    assert.equal(quiet.body.conflitos.some(item => item.tipo === 'acessibilidade'), false);
+});
+
 test('[UC-IDENT-004] depois da mesclagem, um backup criado passa no validateBackupData (sem entrega de tarefa repetida)', async () => {
     const res = await merge(confirmBody());
     assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -516,7 +652,8 @@ test('[UC-IDENT-004] anonimizar o que ficou leva junto o duplicado e limpa o e-m
     assert.equal(entry.details.mergedEmail, res.body.email, 'o e-mail do duplicado virou o pseudônimo');
     // O duplicado também foi anonimizado (pseudônimo próprio) e continua marcado como mesclado.
     assert.equal(findStudent(SAI.email), undefined);
-    const tombstones = db.memory.students.filter(item => item.mergedInto === FICA.id);
+    // Ligado ao anonimizado pelo id novo dele (rodada 3: o de antes não existe mais).
+    const tombstones = db.memory.students.filter(item => item.mergedInto === findStudent(res.body.email).id);
     assert.equal(tombstones.length, 1);
     assert.equal(tombstones[0].status, 'Anonimizado');
     assert.match(tombstones[0].email, /@anonimizado\.invalid$/);
@@ -527,6 +664,36 @@ test('[UC-IDENT-004] anonimizar o que ficou leva junto o duplicado e limpa o e-m
     assert.equal(Object.values(db.memory.studentExamState).some(state => state.studentEmail === SAI.email), false);
     const anonymizedEntry = db.memory.auditLogs.find(item => item.action === 'student_anonymized');
     assert.equal(anonymizedEntry.details.mesclados, 1);
+});
+
+// Regressão (C22, rodada 3 de ajuste): o cadastro anonimizado perde o id de antes, e o
+// mergedInto dos mesclados anonimizados junto ficava apontando para um id que não existia;
+// apagar de vez o anonimizado depois deixava os mesclados para trás.
+test('[UC-IDENT-004] anonimizar o que ficou mantém o elo com os mesclados (também em cadeia), e apagar de vez depois leva todos', async () => {
+    // Um cadastro mais antigo já mesclado no duplicado (cadeia: velho -> duplicado -> fica).
+    db.memory.students.push({ id: 'alu_00000000000000d1', name: 'Ana velha', email: 'ana.velha@mescla.local', status: 'Inativo', classes: [], mergedInto: SAI.id, mergedAt: Date.now() - DAY });
+    assert.equal((await merge(confirmBody())).status, 200);
+    await admin(request(app).post('/api/admin/student/bulk-status')).send({ emails: [FICA.email], status: 'Inativo', reason: 'Saiu da escola' });
+    const res = await admin(request(app).post('/api/admin/students/anonymize')).send({ email: FICA.email, confirm: 'ANONIMIZAR', reason: 'Pedido do responsável' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const self = findStudent(res.body.email);
+    assert.ok(studentIdentity.isStudentId(self.id), 'o anonimizado tem id');
+    assert.notEqual(self.id, FICA.id, 'id novo, sem ligação com o de antes');
+    const ids = new Set(db.memory.students.map(item => item.id));
+    const merged = db.memory.students.filter(item => item.mergedInto);
+    assert.equal(merged.length, 2);
+    merged.forEach(item => assert.ok(ids.has(item.mergedInto), `mergedInto ${item.mergedInto} existe`));
+    assert.deepEqual(merged.map(item => item.status), ['Anonimizado', 'Anonimizado']);
+    for (const oldId of [FICA.id, SAI.id, 'alu_00000000000000d1']) assert.equal(ids.has(oldId), false, `o id ${oldId} saiu`);
+    const { mergedStudentsOf } = require('../../backend/utils/gradebook.js');
+    assert.equal(mergedStudentsOf(db.memory.students, self).length, 2, 'a cadeia continua ligada ao anonimizado');
+
+    // Apagar de vez o anonimizado leva os mesclados nele.
+    const total = db.memory.students.length;
+    const purge = await admin(request(app).post('/api/admin/students/purge')).send({ email: self.email, confirm: 'APAGAR', reason: 'Fim do prazo de guarda' });
+    assert.equal(purge.status, 200, JSON.stringify(purge.body));
+    assert.equal(db.memory.students.length, total - 3);
+    assert.equal(db.memory.students.some(item => item.mergedInto), false, 'nenhum mesclado ficou para trás');
 });
 
 test('[UC-IDENT-004] apagar de vez o duplicado sozinho tira o e-mail dele da entrada student_merged; apagar o que ficou leva os dois', async () => {
@@ -614,6 +781,72 @@ test('[UC-IDENT-004] apagar de vez o que ficou (ou o duplicado sozinho) não dei
     assert.equal(purgeFica.status, 200, JSON.stringify(purgeFica.body));
     assert.deepEqual(leaksOf([SAI.email, FICA.email]), [], 'nenhum e-mail dos dois na base inteira');
     assert.ok(db.memory.classGroups.find(item => item.id === 'grp_2_bbbbbb'), 'o grupo da turma continua');
+});
+
+// Regressão (C22, rodada 3 de ajuste): os handlers do ciclo de vida recebiam o contexto
+// só com o cadastro que ficou; a conversa e o certificado que vieram do duplicado (ou que
+// o citam) guardavam o nome e a matrícula dele depois de anonimizar o que ficou.
+function seedNamedDuplicate() {
+    const sai = findStudent(SAI.email);
+    sai.name = 'João Martins';
+    sai.nomeSocial = 'Joãozinho Martins';
+    sai.matricula = '2026-TI-010';
+    const prof = { email: 'prof@mescla.local', nome: 'Professor' };
+    const now = Date.now();
+    db.memory.conversations = [
+        { id: 'conv_3_cccccc', schemaVersion: 1, courseId: COURSE, studentClass: CLASS, aluno: { email: SAI.email, studentId: SAI.id }, instrutor: prof, status: 'encerrada', criadaEm: now - 4000, iniciadaPor: 'instrutor', assunto: 'Recado para João Martins', motivoEncerramento: 'Respondido ao Joãozinho' },
+    ];
+    db.memory.conversationMessages = [
+        { id: 'msg_3_cccccc', schemaVersion: 1, conversationId: 'conv_3_cccccc', autor: 'instrutor', autorEmail: prof.email, texto: 'João Martins, sua matrícula 2026-TI-010 está certa?', criadaEm: now - 3500 },
+        { id: 'msg_4_cccccc', schemaVersion: 1, conversationId: 'conv_3_cccccc', autor: 'aluno', autorEmail: SAI.email, texto: 'Está sim', criadaEm: now - 3000 },
+    ];
+    db.memory.certificates = [
+        {
+            id: 'cert-novo-sai', schemaVersion: 2, studentId: SAI.id, studentEmail: SAI.email, courseId: COURSE, studentClass: CLASS2, status: 'Emitido', code: 'IC-AAAA-BBBB-CCCC',
+            nomeImpresso: 'João Martins', textoImpresso: 'Certificamos que João Martins (matrícula 2026-TI-010) concluiu o curso.',
+            elegibilidade: { elegivel: false, motivos: ['frequencia'], ignorada: true, justificativa: 'Joãozinho Martins apresentou atestado' },
+        },
+        {
+            id: 'cert-novo-fica', schemaVersion: 2, studentId: FICA.id, studentEmail: FICA.email, courseId: COURSE, studentClass: CLASS, status: 'Emitido', code: 'IC-DDDD-EEEE-FFFF',
+            nomeImpresso: FICA.name, textoImpresso: `Certificamos que ${FICA.name} concluiu o curso.`,
+            elegibilidade: { elegivel: false, motivos: ['frequencia'], ignorada: true, justificativa: 'Faltas do outro cadastro (João Martins, 2026-TI-010) já abonadas' },
+        },
+    ];
+}
+
+test('[UC-IDENT-004] anonimizar o que ficou tira das conversas e dos certificados o nome, o nome social e a matrícula do duplicado', async () => {
+    seedNamedDuplicate();
+    assert.equal((await merge(confirmBody())).status, 200);
+    assert.ok(leaksOf(['João Martins', '2026-TI-010']).length > 0, 'antes de anonimizar, o texto cita o duplicado');
+    await admin(request(app).post('/api/admin/student/bulk-status')).send({ emails: [FICA.email], status: 'Inativo', reason: 'Saiu da escola' });
+    const res = await admin(request(app).post('/api/admin/students/anonymize')).send({ email: FICA.email, confirm: 'ANONIMIZAR', reason: 'Pedido do responsável' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const conversation = JSON.stringify([db.memory.conversations, db.memory.conversationMessages]);
+    for (const piece of ['João', 'Joao', 'Martins', 'Joãozinho', '2026-TI-010']) {
+        assert.equal(conversation.includes(piece), false, `a conversa ainda cita ${piece}`);
+    }
+    assert.match(db.memory.conversationMessages.find(item => item.id === 'msg_3_cccccc').texto, /está certa\?/, 'o resto do texto do professor fica');
+    // No certificado sai o nome inteiro (como para o próprio cadastro: nome, nome social e
+    // nome impresso) e a matrícula.
+    const certs = JSON.stringify(db.memory.certificates);
+    for (const piece of ['João Martins', 'Joãozinho Martins', '2026-TI-010', FICA.name]) {
+        assert.equal(certs.includes(piece), false, `o certificado ainda cita ${piece}`);
+    }
+    assert.deepEqual(leaksOf(['João Martins', 'Joãozinho', '2026-TI-010', SAI.email, FICA.email]), [], 'nada do duplicado na base inteira');
+});
+
+test('[UC-IDENT-004] o contexto dos handlers leva o nome, o nome social e a matrícula dos cadastros mesclados', async () => {
+    const studentData = require('../../backend/utils/studentDataHandlers.js');
+    seedNamedDuplicate();
+    assert.equal((await merge(confirmBody())).status, 200);
+    const aluno = studentData.studentDataContext(db.memory, FICA.email);
+    assert.deepEqual(aluno.merged.map(item => item.id), [SAI.id]);
+    assert.deepEqual([...aluno.names], [FICA.name, 'João Martins', 'Joãozinho Martins']);
+    assert.deepEqual([...aluno.matriculas], ['MAT-500', '2026-TI-010']);
+    // Sem mesclado: só os do próprio cadastro.
+    const outro = studentData.studentDataContext(db.memory, OUTRO.email);
+    assert.deepEqual([...outro.names], [OUTRO.name]);
+    assert.deepEqual([...outro.matriculas], []);
 });
 
 // Regressão (C22, rodada 1 de ajuste): o empate no mesmo dia dependia da ordem da lista
@@ -735,9 +968,11 @@ test('[UC-IDENT-004] o que fica sem e-mail e o que sai com e-mail: a prévia avi
 
 test('[UC-IDENT-004] presença do mesmo dia na turma encerrada: o empate não bloqueia; o registro do duplicado de peso maior, com outra marcação, bloqueia', async () => {
     db.memory.classes.find(item => item.name === CLASS).encerramento = { em: Date.now() - DAY, data: '2026-06-30' };
-    // Sem as notas e a tarefa que mudariam (o portão delas tem o próprio teste).
-    db.memory.submissions = db.memory.submissions.filter(item => item.id !== 'sub-sai-1');
+    // Sem as notas, as tarefas e o dia só do duplicado, que mudariam (o portão deles tem o
+    // próprio teste).
+    db.memory.submissions = db.memory.submissions.filter(item => item.id !== 'sub-sai-1' && item.id !== 'sub-sai-2');
     db.memory.assignmentSubmissions = db.memory.assignmentSubmissions.filter(item => item.studentEmail !== SAI.email);
+    db.memory.attendance = db.memory.attendance.filter(item => item.id !== 'att-sai-2');
     Object.assign(db.memory.attendance.find(item => item.id === 'att-fica-1'), { origin: 'chamada', aulas: [{ ordem: 1, status: 'presente' }] });
     Object.assign(db.memory.attendance.find(item => item.id === 'att-sai-1'), { origin: 'chamada', aulas: [{ ordem: 1, status: 'falta' }] });
     // A ordem da lista não muda a decisão.
@@ -804,7 +1039,7 @@ test('[UC-IDENT-004] "Esqueci a senha" com o e-mail do cadastro mesclado vai par
     assert.equal(findStudent(FICA.email).recoveryRequested, true);
 });
 
-test('[UC-IDENT-004] certificado emitido nos dois no mesmo curso e turma: os dois continuam válidos, com aviso na prévia', async () => {
+test('[UC-IDENT-004] certificado emitido nos dois no mesmo curso e turma: os dois continuam válidos, o do duplicado arquivado, com aviso na prévia', async () => {
     db.memory.certificates = [
         { id: 'cert-fica', studentEmail: FICA.email, courseId: COURSE, studentClass: CLASS, status: 'Emitido', code: 'CERT-F' },
         { id: 'cert-sai', studentEmail: SAI.email, courseId: COURSE, studentClass: CLASS, status: 'Emitido', code: 'CERT-S' },
@@ -819,6 +1054,14 @@ test('[UC-IDENT-004] certificado emitido nos dois no mesmo curso e turma: os doi
     const sai = db.memory.certificates.find(item => item.id === 'cert-sai');
     assert.equal(sai.studentEmail, FICA.email);
     assert.equal(sai.status, 'Emitido', 'o papel impresso continua válido');
+    // Regra de colisão do registro (coleção sem versões): o do duplicado fica arquivado,
+    // com mergedFrom (rodada 3; antes o arquivamento era desligado), e a ficha mostra.
+    assert.equal(sai.archived, true);
+    assert.equal(typeof sai.archivedAt, 'number');
+    assert.equal(db.memory.certificates.find(item => item.id === 'cert-fica').archived, undefined, 'o do que fica não muda');
+    const certificates = require('../../backend/utils/certificates.js');
+    assert.equal(certificates.adminCertificateView(db.memory, sai).arquivadoNaMesclagem, true);
+    assert.equal(certificates.publicCertificateView(db.memory, sai).valido, true, 'a validação pública continua respondendo válido');
     assert.equal(sai.mergedFrom[0].studentId, SAI.id);
     assert.equal('studentEmail' in sai.mergedFrom[0], false, 'sem o e-mail do duplicado');
     assert.equal(db.memory.certificates.find(item => item.id === 'cert-sai-cancelado').mergedFrom, undefined);

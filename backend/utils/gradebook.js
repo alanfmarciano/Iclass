@@ -1835,7 +1835,7 @@ function mergedStudentsOf(students, self) {
 
 function studentEmailOwnership(memory, email) {
     const current = normalizeEmailValue(email);
-    if (!current) return { emails: [], owns: () => false };
+    if (!current) return { emails: [], owns: () => false, merged: [] };
     const changes = emailChanges(memory);
     const students = ((memory && memory.students) || []).filter(Boolean);
     const self = students.find(student => normalizeEmailValue(student.email) === current) || { email: current };
@@ -1878,7 +1878,10 @@ function studentEmailOwnership(memory, email) {
         if (!when) return candidate === current;
         return !others.some(period => when.start <= period.end && when.end >= period.start);
     };
-    return { emails, owns };
+    // merged: os cadastros mesclados neste (os registros de memory.students), para quem
+    // precisa também do nome e da matrícula deles (o contexto dos handlers do ciclo de
+    // vida, que tiram o nome dos textos livres; C22, rodada 3).
+    return { emails, owns, merged };
 }
 
 function deletedCopyEmail(copy) {

@@ -796,12 +796,14 @@ function nameTerms(values) {
 
 // O texto do instrutor sem o nome (inteiro e por partes, com ou sem acento), o e-mail e a
 // matrícula do aluno (scrubReason da anonimização; carga na hora porque studentLifecycle.js
-// depende dos handlers).
+// depende dos handlers). Os do cadastro e os dos cadastros mesclados nele (aluno.names e
+// aluno.matriculas do contexto; C22, rodada 3): a conversa que passou do cadastro que
+// saiu cita o nome e a matrícula dele.
 function scrubberFor(aluno) {
     const { scrubReason } = require('./studentLifecycle.js');
     const student = isObject(aluno && aluno.student) ? aluno.student : {};
-    const names = nameTerms([student.name, student.nomeSocial]);
-    const matriculas = [student.matricula].filter(Boolean);
+    const names = nameTerms(Array.isArray(aluno && aluno.names) ? aluno.names : [student.name, student.nomeSocial]);
+    const matriculas = (Array.isArray(aluno && aluno.matriculas) ? aluno.matriculas : [student.matricula]).filter(Boolean);
     const emails = [...new Set([...(aluno.emails || []), aluno.email].filter(Boolean))];
     return text => scrubReason(text, { emails, names, matriculas, replacement: 'aluno', foldAccents: true });
 }

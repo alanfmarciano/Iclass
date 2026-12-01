@@ -227,7 +227,7 @@ export function MesclarAlunosDialog({ open, student, students = [], onClose, onD
               )}
               <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-text space-y-1">
                 <p className="font-medium inline-flex items-center gap-1.5"><ShieldCheck size={16} />{MERGE_BACKUP_NOTICE}</p>
-                <p className="text-muted">A mesclagem não se desfaz pela tela: para voltar atrás, restaure essa cópia em Sistema. O cadastro que sai não é apagado. Nome, e-mail, telefone e responsável continuam os do cadastro que fica; os dois alunos precisam entrar de novo.</p>
+                <p className="text-muted">A mesclagem não se desfaz pela tela: para voltar atrás, restaure essa cópia em Sistema. O cadastro que sai não é apagado. Nome, e-mail, matrícula, telefone e responsável continuam os do cadastro que fica; a data de nascimento (quando falta no que fica) e as adaptações de acessibilidade do que sai passam para ele. Os dois alunos precisam entrar de novo.</p>
               </div>
               {!blocked && (
                 <div className="space-y-3">

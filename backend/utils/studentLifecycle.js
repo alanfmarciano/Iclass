@@ -54,6 +54,7 @@ const {
     studentEmailOwnership,
 } = require('./gradebook.js');
 const { revokeStudentSession } = require('./authSessions.js');
+const { newStudentId } = require('./studentIdentity.js');
 const fileStore = require('./storage.js');
 const studentData = require('./studentDataHandlers.js');
 const { anonymizeReviewRequests } = require('./examReviewRequests.js');
@@ -529,19 +530,39 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     else memory.students = memory.students.filter(item => item !== student);
     // Os mesclados nele (ver acima): anonimizados no lugar, continuando marcados como
     // mesclados (não voltam a ser editados nem reativados), ou fora da lista.
+    // O cadastro anonimizado não leva o id de antes (o boot dá um novo, ensureStudentIds).
+    // Com mesclados, o anonimizado e os mesclados ganham id novo já, e o mergedInto dos
+    // mesclados aponta para o id novo (também em cadeia): o elo entre os anonimizados
+    // continua, e apagar de vez o anonimizado depois leva junto os mesclados nele (C22,
+    // rodada 3: o mergedInto ficava apontando para um id que não existia mais).
     const mergedReplacements = new Map();
     if (mergedRecords.length) {
         if (anonymize) {
+            const taken = new Set((memory.students || []).map(item => item && item.id).filter(Boolean));
+            const freshId = () => {
+                const id = newStudentId(taken);
+                taken.add(id);
+                return id;
+            };
+            const renewed = new Map();
+            const anonymizedSelf = memory.students[index];
+            anonymizedSelf.id = freshId();
+            if (student.id) renewed.set(student.id, anonymizedSelf.id);
             mergedRecords.forEach(item => {
                 const position = memory.students.indexOf(item);
                 if (position < 0) return;
                 const record = {
                     ...anonymizedStudentRecord(item, newPseudonym(memory), { actor, at, closedSince: item.statusChangedAt || null }),
+                    id: freshId(),
                     mergedInto: item.mergedInto,
                     mergedAt: item.mergedAt || null,
                 };
+                if (item.id) renewed.set(item.id, record.id);
                 memory.students[position] = record;
                 mergedReplacements.set(item, record);
+            });
+            mergedReplacements.forEach(record => {
+                if (renewed.has(record.mergedInto)) record.mergedInto = renewed.get(record.mergedInto);
             });
         } else {
             memory.students = memory.students.filter(item => !mergedRecords.includes(item));

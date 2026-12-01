@@ -10,9 +10,13 @@
 //   contagens do que passa, as notas de prova que mudam de resultado (calculateAttemptResult
 //   com as tentativas dos dois juntas), os conflitos e se algo bloqueia. Bloqueiam: prova
 //   aberta agora por um dos dois numa aplicação em andamento (a mesclagem encerra as
-//   sessões), duas tentativas abertas na mesma aplicação e nota de prova, nota de tarefa
-//   ou presença que muda numa turma encerrada (reabra a turma antes; é o portão da turma
-//   encerrada para a mesclagem). O resto é aviso.
+//   sessões), duas tentativas abertas na mesma aplicação e o portão da turma encerrada
+//   (reabra a turma antes): numa turma encerrada, nada que mude a nota ou a frequência do
+//   que fica (prova ou tarefa só do que sai, prova dos dois com outro resultado, tarefa
+//   dos dois com outra nota, dia de presença só do que sai ou em que passa a valer o
+//   registro dele) nem que ponha o que fica na turma (turma encerrada não recebe
+//   matrícula nova). Antes da rodada 3 do C22 só a colisão bloqueava, e a união passava.
+//   O resto é aviso.
 // - mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at, today, backup })
 //   grava na memória (a rota faz o backup antes e o db.save() depois). Primeiro os blocos
 //   de hoje, os mesmos de renameStudentEmailEverywhere (admin.js), trocando "renomear" por
@@ -47,9 +51,11 @@
 //   que muda de chave junto. Na prova antiga (chave sem aplicação), se o que fica já tem
 //   a mesma chave, o estado do que sai fica onde está (é histórico; continua sendo do
 //   aluno pela posse dos e-mails).
-// - Não passam: os dados do cadastro (nome, e-mail, telefone, responsável, aceites), a
-//   trilha de auditoria (as entradas continuam com o e-mail do que saiu, na ficha dele; a
-//   cópia da nota na lixeira passa, para restaurar no que ficou) e o registro de logins.
+// - Não passam: os dados do cadastro (nome, e-mail, matrícula, telefone, responsável,
+//   aceites), a trilha de auditoria (as entradas continuam com o e-mail do que saiu, na
+//   ficha dele; a cópia da nota na lixeira passa, para restaurar no que ficou) e o
+//   registro de logins. Passam, com aviso na prévia, a data de nascimento (quando o que
+//   fica não tem) e as adaptações de acessibilidade (somadas às do que fica; mergeProfile).
 const studentData = require('./studentDataHandlers.js');
 const { studentEmailOwnership, manualAssessmentTitle } = require('./gradebook.js');
 const { calculateAttemptResult, roundGrade } = require('./submissionAttempts.js');
@@ -85,6 +91,8 @@ const MERGED_STATUS_REASON = 'Cadastro mesclado em outro cadastro do mesmo aluno
 // Entre o texto do que fica e o do que sai, quando os dois escreveram na mesma unidade do
 // caderno ou no mesmo trecho das anotações.
 const TEXT_SEPARATOR = '\n\n---- Texto do outro cadastro (mesclagem) ----\n\n';
+// Fim das recusas do portão da turma encerrada.
+const REOPEN_HINT = 'Reabra a turma para mesclar; depois encerre de novo.';
 // Pedido de matrícula pendente do 'sai' que não pode continuar pendente no 'fica'.
 const MERGED_REQUEST_CANCEL_REASON = 'Cancelada na mesclagem de cadastros: o cadastro que ficou já está matriculado neste curso ou já tinha um pedido para ele.';
 
@@ -124,6 +132,18 @@ function text(value) {
 
 function idText(value) {
     return typeof value === 'string' ? value.trim() : '';
+}
+
+// "A", "B" e "C" (até 5; depois, reticências).
+function quotedList(items) {
+    const shown = items.slice(0, 5).map(item => `"${item}"`);
+    const tail = items.length > shown.length ? ', ...' : '';
+    if (shown.length <= 1) return `${shown.join('')}${tail}`;
+    return `${shown.slice(0, -1).join(', ')} e ${shown[shown.length - 1]}${tail}`;
+}
+
+function dayCount(count) {
+    return count === 1 ? '1 dia' : `${count} dias`;
 }
 
 // ------------------------------------------------------------ pedido
@@ -210,6 +230,17 @@ function findClass(memory, name, courseId) {
     return list(memory && memory.classes).find(cls => cls && cls.name === name && (!courseId || !cls.courseId || String(cls.courseId) === String(courseId))) || null;
 }
 
+// Turma de um registro de presença: a do curso dele; registro antigo sem curso, a única
+// turma com aquele nome (com duas, nenhuma: na dúvida, não bloqueia por ela).
+function attendanceClass(memory, record) {
+    const name = text(record && record.studentClass);
+    if (!name) return null;
+    const courseId = text(record && record.courseId);
+    const classes = list(memory && memory.classes).filter(cls => cls && cls.name === name);
+    if (courseId) return classes.find(cls => String(cls.courseId || '') === courseId) || null;
+    return classes.length === 1 ? classes[0] : null;
+}
+
 function submissionCourse(sub) {
     return text((sub && sub.student && sub.student.courseId) || (sub && sub.courseId));
 }
@@ -277,7 +308,8 @@ function attendanceDayKey(record) {
 // dia, ele fica arquivado (archive); maior, ele passa e vale (wins: o dia muda de
 // situação quando o registro que vale muda de statusKey). A prévia e a mesclagem usam o
 // mesmo plano, montado com o estado de agora. Devolve { sameDays, archive, fill,
-// changedDays: [{ key, before, after }] }.
+// changedDays: [{ key, before, after, courseId }], newDays: [{ key, record }] } (newDays:
+// os registros do 'sai' de um dia que o 'fica' não tem, que entram na frequência dele).
 // O dia é curso, turma e data. Registro antigo sem curso (de versões antigas) é do mesmo
 // dia que o registro do outro cadastro na mesma turma e data quando o outro tem um curso
 // só ali (a Chamada já trata os dois como o mesmo dia, _isRosterDayRecord de admin.js):
@@ -318,10 +350,15 @@ function attendanceMergePlan(attendance, isFica, isSai) {
     const sameDays = new Set();
     const archive = new Set();
     const wins = new Map();
+    const newDays = [];
     saiRecords.forEach(record => {
         const key = keyOf(record);
         const dayRecords = ficaByKey.get(key);
-        if (!dayRecords) return;
+        if (!dayRecords) {
+            // Dia que só o 'sai' tem: entra na frequência do 'fica'.
+            newDays.push({ key, record });
+            return;
+        }
         sameDays.add(key);
         const best = Math.max(...dayRecords.map(attendanceUtil.originRank));
         if (attendanceUtil.originRank(record) <= best) {
@@ -341,7 +378,7 @@ function attendanceMergePlan(attendance, isFica, isSai) {
         if (!before || !after || attendanceUtil.statusKey(after) === attendanceUtil.statusKey(before)) return;
         changedDays.push({ key, before, after, courseId: fill.has(after) ? fill.get(after) : text(after.courseId) });
     });
-    return { sameDays, archive, fill, changedDays };
+    return { sameDays, archive, fill, changedDays, newDays };
 }
 
 // Tentativas abertas (studentExamState) de um contexto: [{ key, state, application }].
@@ -375,8 +412,19 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     ficaSubs.forEach(sub => groupOf(groupKeyWithoutEmail(sub)).fica.push(sub));
     saiSubs.forEach(sub => groupOf(groupKeyWithoutEmail(sub)).sai.push(sub));
     const notasQueMudam = [];
+    // Prova feita só pelo que sai numa turma encerrada: o que fica ganha a nota (portão da
+    // turma encerrada; ver closedClassGate). Turma -> títulos.
+    const closedSaiExams = new Map();
     groups.forEach(group => {
-        if (!group.fica.length || !group.sai.length) return;
+        if (!group.sai.length) return;
+        if (!group.fica.length) {
+            const cls = academicCalendar.classOfSubmission(memory, group.sai[0]);
+            if (cls && academicCalendar.isClassClosed(cls)) {
+                if (!closedSaiExams.has(cls)) closedSaiExams.set(cls, []);
+                closedSaiExams.get(cls).push(examTitle(memory, group.sai[0].examKey));
+            }
+            return;
+        }
         const antes = calculateAttemptResult(group.fica);
         const outro = calculateAttemptResult(group.sai);
         const depois = calculateAttemptResult([...group.fica, ...group.sai]);
@@ -398,10 +446,15 @@ function planMerge(memory, { keepId, mergeId } = {}) {
             turmaEncerrada,
         });
         if (turmaEncerrada) {
-            add('nota_turma_encerrada', `A nota de "${examTitle(memory, sample.examKey)}" na turma ${turma} muda com a mesclagem, e a turma está encerrada. Reabra a turma para mesclar; depois encerre de novo.`, true);
+            add('nota_turma_encerrada', `A nota de "${examTitle(memory, sample.examKey)}" na turma ${turma} muda com a mesclagem, e a turma está encerrada. ${REOPEN_HINT}`, true);
         }
     });
     notasQueMudam.sort((a, b) => a.turma.localeCompare(b.turma, 'pt-BR') || a.prova.localeCompare(b.prova, 'pt-BR'));
+    closedSaiExams.forEach((titles, cls) => {
+        const unique = [...new Set(titles)].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const what = unique.length === 1 ? `A nota da prova "${unique[0]}"` : `As notas de ${unique.length} provas (${quotedList(unique)})`;
+        add('nota_turma_encerrada', `${what} do cadastro que sai, na turma ${cls.name}, ${unique.length === 1 ? 'passa' : 'passam'} a contar para o que fica, e a turma está encerrada. ${REOPEN_HINT}`, true);
+    });
 
     // Tentativas abertas: as duas na mesma aplicação bloqueiam; uma prova aberta agora
     // (aplicação em andamento) também, porque a mesclagem encerra as sessões dos dois.
@@ -433,16 +486,22 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     if (sameDays.size) {
         add('presenca_no_mesmo_dia', `Em ${sameDays.size === 1 ? '1 dia' : `${sameDays.size} dias`} os dois têm presença na mesma turma. Vale o registro de maior peso (a chamada do professor vale mais que a marcação manual e o registro do login) e, no empate, o do cadastro que fica; o outro fica guardado, fora da frequência.`);
     }
-    // Dia em que o registro do que sai, de peso maior, passa a valer com outra marcação: a
-    // presença do aluno naquele dia muda. Na turma encerrada isso bloqueia, como a nota.
+    // A frequência do que fica numa turma encerrada muda: dia em que o registro do que sai,
+    // de peso maior, passa a valer com outra marcação (changedDays) ou dia que só o que sai
+    // tem e entra na conta (newDays). Bloqueia, como a nota (portão da turma encerrada).
     const closedDays = new Map();
-    attendancePlan.changedDays.forEach(({ after, courseId }) => {
-        const cls = findClass(memory, text(after.studentClass), courseId);
+    const closedDay = (cls, field) => {
         if (!cls || !academicCalendar.isClassClosed(cls)) return;
-        closedDays.set(cls.name, (closedDays.get(cls.name) || 0) + 1);
-    });
-    closedDays.forEach((count, turma) => {
-        add('presenca_turma_encerrada', `A presença de ${count === 1 ? '1 dia' : `${count} dias`} na turma ${turma} muda com a mesclagem (passa a valer o registro do outro cadastro, de maior peso), e a turma está encerrada. Reabra a turma para mesclar; depois encerre de novo.`, true);
+        if (!closedDays.has(cls)) closedDays.set(cls, { changed: 0, added: 0 });
+        closedDays.get(cls)[field] += 1;
+    };
+    attendancePlan.changedDays.forEach(({ after, courseId }) => closedDay(findClass(memory, text(after.studentClass), courseId), 'changed'));
+    attendancePlan.newDays.forEach(({ record }) => closedDay(attendanceClass(memory, record), 'added'));
+    closedDays.forEach(({ changed, added }, cls) => {
+        const parts = [];
+        if (changed) parts.push(`em ${dayCount(changed)} passa a valer o registro do outro cadastro, de maior peso`);
+        if (added) parts.push(`${dayCount(added)} que só o cadastro que sai tem ${added === 1 ? 'entra' : 'entram'} na conta`);
+        add('presenca_turma_encerrada', `A frequência na turma ${cls.name} muda com a mesclagem (${parts.join('; ')}), e a turma está encerrada. ${REOPEN_HINT}`, true);
     });
 
     // Entregas de tarefa nos dois (a regra de colisão junta as versões).
@@ -467,7 +526,22 @@ function planMerge(memory, { keepId, mergeId } = {}) {
         };
         const saiScore = scoreOf(isSai);
         if (saiScore === null || saiScore === scoreOf(isFica)) return;
-        add('nota_turma_encerrada', `A nota da tarefa "${text(task.title) || 'Tarefa'}" na turma ${cls.name} muda com a mesclagem (vale a do cadastro que fica), e a turma está encerrada. Reabra a turma para mesclar; depois encerre de novo.`, true);
+        add('nota_turma_encerrada', `A nota da tarefa "${text(task.title) || 'Tarefa'}" na turma ${cls.name} muda com a mesclagem (vale a do cadastro que fica), e a turma está encerrada. ${REOPEN_HINT}`, true);
+    });
+    // Tarefa entregue só pelo que sai numa turma encerrada: a entrega (e a nota, se houver)
+    // passa a ser do que fica, e a situação dele na tarefa muda. Turma -> títulos.
+    const closedSaiTasks = new Map();
+    [...saiTaskIds].filter(id => !bothTasks.includes(id)).forEach(id => {
+        const task = tasks.get(id);
+        const cls = task ? findClass(memory, text(task.studentClass), text(task.courseId)) : null;
+        if (!cls || !academicCalendar.isClassClosed(cls)) return;
+        if (!closedSaiTasks.has(cls)) closedSaiTasks.set(cls, []);
+        closedSaiTasks.get(cls).push(text(task.title) || 'Tarefa');
+    });
+    closedSaiTasks.forEach((titles, cls) => {
+        const unique = [...new Set(titles)].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const what = unique.length === 1 ? `A entrega da tarefa "${unique[0]}"` : `As entregas de ${unique.length} tarefas (${quotedList(unique)})`;
+        add('nota_turma_encerrada', `${what} do cadastro que sai, na turma ${cls.name}, ${unique.length === 1 ? 'passa' : 'passam'} para o que fica, e a turma está encerrada. ${REOPEN_HINT}`, true);
     });
 
     // Caderno: unidade escrita nos dois.
@@ -505,6 +579,15 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     if (newEntries.length && saiClosed) {
         add('turmas_no_historico', `O cadastro que sai está ${text(sai.status) || 'encerrado'}: as turmas dele (${newEntries.map(entry => entry.name).join(', ')}) entram só no histórico de matrículas do que fica.`);
     }
+    // Turma encerrada não recebe matrícula nova (como a matrícula em lote e a ficha, 409
+    // class_closed): o que fica não ganha a turma encerrada do que sai.
+    if (!saiClosed) {
+        const closedNew = [...new Set(newEntries.map(entry => findClass(memory, entry.name, entry.courseId)).filter(cls => cls && academicCalendar.isClassClosed(cls)))];
+        closedNew.forEach(cls => {
+            add('turma_encerrada', `A turma ${cls.name}, do cadastro que sai, está encerrada e não recebe matrícula nova: o cadastro que fica não pode entrar nela. ${REOPEN_HINT}`, true);
+        });
+    }
+    profileWarnings(fica, sai, add);
     if (text(fica.matricula) && text(sai.matricula) && text(fica.matricula).toLowerCase() !== text(sai.matricula).toLowerCase()) {
         add('matricula_diferente', `O cadastro que fica continua com a matrícula ${text(fica.matricula)}; a matrícula ${text(sai.matricula)} do que sai deixa de valer para entrar no IClass.`);
     }
@@ -529,12 +612,13 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     }
 
     // Certificado emitido nos dois para o mesmo curso e turma: os dois continuam válidos
-    // (o código impresso continua conferível); a escola decide qual cancelar depois.
+    // (o código impresso continua conferível) e o do 'sai' fica arquivado (handler de
+    // certificates.js); a escola decide qual cancelar depois.
     const ficaCertificateKeys = new Set(list(memory.certificates).filter(item => item && isFica(item.studentEmail, item)).map(certificates.certificateMergeKey).filter(Boolean));
     const bothCertificates = list(memory.certificates).filter(item => item && isSai(item.studentEmail, item) && ficaCertificateKeys.has(certificates.certificateMergeKey(item)));
     if (bothCertificates.length) {
         const names = [...new Set(bothCertificates.map(item => courseName(memory, item.courseId)))].join(', ');
-        add('certificado_nos_dois', `Os dois têm certificado emitido do mesmo curso e turma (${names}). Os dois continuam válidos, com o código impresso; depois de mesclar, cancele na ficha do aluno o que não deve valer.`);
+        add('certificado_nos_dois', `Os dois têm certificado emitido do mesmo curso e turma (${names}). Os dois continuam válidos, com o código impresso; o do cadastro que sai fica arquivado, marcado na ficha. Depois de mesclar, cancele na ficha do aluno o que não deve valer.`);
     }
 
     // Contagens do que passa para o que fica.
@@ -577,6 +661,88 @@ function planMerge(memory, { keepId, mergeId } = {}) {
 function publicPlan(plan) {
     const { internal, ...rest } = plan;
     return rest;
+}
+
+// ------------------------------------------------------------ dados do cadastro
+// Nome, e-mail, matrícula, telefone e responsável continuam os do 'fica'. Dois dados do
+// 'sai' passam, para não se perderem sem aviso (C22, rodada 3): a data de nascimento,
+// quando o 'fica' não tem; e as adaptações de acessibilidade, somadas às do 'fica' (cada
+// adaptação ligada em qualquer um dos dois fica ligada; o tempo adicional fica o maior; a
+// observação junta as duas). A prévia avisa nos dois casos.
+const ACCESSIBILITY_FLAGS = Object.freeze([
+    ['tempoAdicional', 'tempo adicional'],
+    ['fonteAmpliada', 'fonte ampliada'],
+    ['altoContraste', 'alto contraste'],
+    ['reducaoAnimacoes', 'redução de animações'],
+    ['leitorTela', 'leitor de tela'],
+]);
+
+function extraPercent(access) {
+    if (!isPlainObject(access) || access.tempoAdicional !== true) return 0;
+    const value = Number(access.tempoAdicionalPercent);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function hasAccessibility(access) {
+    return isPlainObject(access) && (ACCESSIBILITY_FLAGS.some(([field]) => access[field] === true) || !!text(access.observacao));
+}
+
+// As adaptações do 'fica' depois da mesclagem, ou null quando nada muda.
+function mergedAccessibility(mine, theirs) {
+    if (!hasAccessibility(theirs)) return null;
+    const base = isPlainObject(mine) ? mine : {};
+    const out = { ...base };
+    ACCESSIBILITY_FLAGS.forEach(([field]) => { out[field] = base[field] === true || theirs[field] === true; });
+    out.tempoAdicionalPercent = out.tempoAdicional ? Math.max(extraPercent(base), extraPercent(theirs)) : (Number(base.tempoAdicionalPercent) || 0);
+    const a = text(base.observacao);
+    const b = text(theirs.observacao);
+    out.observacao = !b || a === b ? a : (a ? `${a}\n\n${b}` : b);
+    const same = ACCESSIBILITY_FLAGS.every(([field]) => (base[field] === true) === out[field])
+        && (Number(base.tempoAdicionalPercent) || 0) === out.tempoAdicionalPercent
+        && text(base.observacao) === out.observacao;
+    return same ? null : out;
+}
+
+function accessibilityText(access) {
+    const parts = ACCESSIBILITY_FLAGS.filter(([field]) => access[field] === true).map(([field, label]) => (field === 'tempoAdicional' && extraPercent(access) ? `${label} de ${extraPercent(access)}%` : label));
+    if (text(access.observacao)) parts.push('observação');
+    return parts.join(', ');
+}
+
+function brDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text(value));
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : text(value);
+}
+
+// Avisos da prévia sobre os dados do cadastro (ver acima).
+function profileWarnings(fica, sai, add) {
+    const access = mergedAccessibility(fica.accessibility, sai.accessibility);
+    if (access) {
+        const together = hasAccessibility(fica.accessibility);
+        add('acessibilidade', `As adaptações de acessibilidade do cadastro que sai (${accessibilityText(sai.accessibility)}) passam para o que fica${together ? ', somadas às dele' : ''}. Confira na ficha depois de mesclar.`);
+    }
+    const mine = text(fica.birthDate);
+    const theirs = text(sai.birthDate);
+    if (theirs && !mine) {
+        add('data_de_nascimento', 'A data de nascimento do cadastro que sai passa para o que fica, que não tinha.');
+    } else if (theirs && mine && theirs !== mine) {
+        add('data_de_nascimento_diferente', `As datas de nascimento são diferentes (${brDate(mine)} no que fica e ${brDate(theirs)} no que sai): continua a do cadastro que fica. Se a certa é a outra, use "Trocar" ou corrija na ficha depois de mesclar.`);
+    }
+}
+
+// Passa os dados do 'sai' para o 'fica' (ver acima). Devolve os campos que mudaram.
+function mergeProfile(fica, sai) {
+    const changed = [];
+    if (text(sai.birthDate) && !text(fica.birthDate)) {
+        fica.birthDate = text(sai.birthDate);
+        changed.push('birthDate');
+    }
+    const access = mergedAccessibility(fica.accessibility, sai.accessibility);
+    if (access) {
+        fica.accessibility = access;
+        changed.push('accessibility');
+    }
+    return changed;
 }
 
 // ------------------------------------------------------------ junções dos mapas
@@ -940,7 +1106,9 @@ function coreMerge(memory, plan, { today, at }) {
     // Pedidos de matrícula: depois das turmas (o pedido para um curso em que o que fica
     // passou a estar matriculado fica cancelado).
     const pedidos = mergeEnrollmentRequests(fica, sai, { at });
-    return { turmasNovas, pedidos };
+    // Data de nascimento e acessibilidade do que sai (ver mergeProfile).
+    const cadastro = mergeProfile(fica, sai);
+    return { turmasNovas, pedidos, cadastro };
 }
 
 // Quanto somar ao número das tentativas do que sai, por aplicação: só nas aplicações em
@@ -1008,10 +1176,12 @@ function mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at =
     const before = snapshotMemory(memory);
     let turmasNovas = [];
     let pedidos = { moved: 0, cancelled: 0 };
+    let cadastro = [];
     try {
         const core = coreMerge(memory, plan, { today, at });
         turmasNovas = core.turmasNovas;
         pedidos = core.pedidos;
+        cadastro = core.cadastro;
         // Coleções novas da fase 3: cada uma pelo handler dela, com a regra de colisão.
         studentData.mergeStudentData(memory, ficaCtx, saiCtx);
         retireMergedStudent(sai, fica, { actor: by, at });
@@ -1034,6 +1204,8 @@ function mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at =
                 ...(turmasNovas.length ? { turmasNovas } : {}),
                 ...(pedidos.moved ? { pedidosDeMatricula: pedidos.moved, pedidosCancelados: pedidos.cancelled } : {}),
                 ...(plan.notasQueMudam.length ? { notasQueMudam: plan.notasQueMudam.length } : {}),
+                // Os campos do cadastro que vieram do que saiu (nomes dos campos, sem os valores).
+                ...(cadastro.length ? { camposDoCadastro: cadastro } : {}),
                 backup: backup || null,
             },
         }, { timestamp: at });

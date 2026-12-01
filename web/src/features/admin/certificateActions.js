@@ -36,8 +36,13 @@ export function certificateRow(item) {
     temDocumento: typeof c.temDocumento === 'boolean' ? c.temDocumento : (situacao !== REVOKED && !formatoAntigo && titular === 'ativo'),
     motivoCancelamento: c.motivoCancelamento ?? c.revokeReason ?? null,
     elegibilidade: c.elegibilidade || null,
+    // Veio de um cadastro mesclado que tinha outro do mesmo curso e turma (C22): fica
+    // arquivado, mas válido (o código impresso continua conferível).
+    arquivadoNaMesclagem: c.arquivadoNaMesclagem === true || c.archived === true,
   }
 }
+
+export const MERGED_ARCHIVED_TEXT = 'Veio do cadastro mesclado, que também tinha certificado deste curso e turma: fica arquivado e continua válido. Cancele se não deve valer.'
 
 function dateOf(value) {
   if (value === null || value === undefined || value === '') return null
