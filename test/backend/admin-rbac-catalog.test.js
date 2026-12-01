@@ -298,6 +298,15 @@ test('fase 3: valores novos de permissão e quem recebe cada um pelo papel', () 
     assert.equal(parseAdditionalPermissions(['students.merge'], 'professor').ok, false);
     assert.equal(parseAdditionalPermissions(['messages.readAll'], 'secretaria').ok, false);
     assert.equal(parseAdditionalPermissions(['page.assignments'], 'professor').ok, true);
+    // Conferência J3 (V2-8): certificados e aprovação de matrícula são também da Secretaria;
+    // a recusa ao professor não diz mais "exclusiva de administrador".
+    for (const permission of ['students.certificates', 'enrollments.approve']) {
+        const refused = parseAdditionalPermissions([permission], 'professor');
+        assert.equal(refused.ok, false);
+        assert.doesNotMatch(refused.error, /exclusiva de administrador/);
+        assert.match(refused.error, /não concedível a professores \(é do administrador e da Secretaria\)/);
+    }
+    assert.match(parseAdditionalPermissions(['students.merge'], 'professor').error, /exclusiva de administrador/);
 });
 
 // Só a permissão: o escopo da turma ou da escola e o somente leitura da coordenação (403

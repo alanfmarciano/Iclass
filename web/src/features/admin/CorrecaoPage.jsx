@@ -481,7 +481,14 @@ export default function CorrecaoPage() {
         setDone({ before: result.scoreBefore, after: result.score, published: result.gradePublished === true })
         queueApi.refetch?.()
       } else {
-        toast?.success?.(result.reaberta ? 'Correção salva. Ela voltou a aguardar: a nota sai quando você concluir de novo.' : 'Correção salva. Conclua quando terminar todas as questões.')
+        // Ajuste numa correção que já estava concluída (a resposta a um pedido de revisão, por
+        // exemplo): ela continua concluída e a nota nova já vale (para o aluno, se publicada).
+        const stillDone = detail.situacao === 'concluida' && result.situacao === 'concluida'
+        toast?.success?.(result.reaberta
+          ? 'Correção salva. Ela voltou a aguardar: a nota sai quando você concluir de novo.'
+          : (stillDone
+            ? (result.gradePublished === true ? 'Ajuste salvo. A correção continua concluída e o aluno já vê a nota nova.' : 'Ajuste salvo. A correção continua concluída.')
+            : 'Correção salva. Conclua quando terminar todas as questões.'))
         if (result.reaberta) queueApi.refetch?.()
       }
     } catch (error) {

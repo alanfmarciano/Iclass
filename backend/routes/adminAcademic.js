@@ -75,6 +75,9 @@ const { buildIcs, icsFileName, calendarEventToIcs } = require('../utils/icsCalen
 const { registerGradingRoutes, classGradebookFor, structureFor } = require('./adminGrading.js');
 const gradingRules = require('../utils/gradingRules.js');
 const { buildGradeGroups } = require('../utils/gradebook.js');
+const { openReviewRequest } = require('../utils/examReviewRequests.js');
+const { integrityDecision, isArchived, isAwaitingCorrection, normalizeScore } = require('../utils/submissionAttempts.js');
+const { isAnonymizedStudent, normalizeEmail } = require('../utils/students.js');
 const { ACTIVE_APPLICATION_STATUSES } = require('../utils/examApplications.js');
 const { applicationAgenda, formatWhen } = require('../utils/examSchedule.js');
 const { gradingQueueSummary } = require('../utils/assignments.js');
@@ -541,7 +544,8 @@ function examTitleOf(examKey) {
 const plural = (count, one, many) => (count === 1 ? one : many);
 
 // O que segura o encerramento: prova aberta no Monitor, prova agendada, prova que aguarda
-// correção e entrega de tarefa para corrigir. Cada uma { code, texto }.
+// correção, pedido de revisão aberto, nota de prova não publicada, entrega de tarefa para
+// corrigir e correção de tarefa não devolvida. Cada uma { code, texto }.
 function closurePendencias(cls) {
     const out = [];
     const timezone = settingsUtil.getSettings().timezone;
@@ -565,16 +569,45 @@ function closurePendencias(cls) {
         if (!agenda || agenda.perdida === true || Number(agenda.abertaEm) > 0) return;
         out.push({ code: 'schedule_pending', texto: `A prova "${examTitleOf(app.examKey)}" está agendada para ${formatWhen(agenda.abreEm, timezone)}. Cancele o agendamento ou aplique a prova antes de encerrar a turma.` });
     });
-    const submissions = (db.memory.submissions || []).filter(sub => sub && academicCalendar.classOfSubmission(db.memory, sub) === cls);
+    // Aluno anonimizado não segura o encerramento: a entrega dele não tem mais nada legível
+    // e o pseudônimo não vê nota nem resposta (V2-7 da conferência J3).
+    const anonymized = anonymizedEmails();
+    const submissions = (db.memory.submissions || []).filter(sub => sub && academicCalendar.classOfSubmission(db.memory, sub) === cls
+        && !anonymized.has(normalizeEmail(sub.student?.email || sub.studentEmail)));
     const awaiting = buildGradeGroups(submissions).filter(group => group.aguardandoCorrecao);
     if (awaiting.length) {
         out.push({ code: 'correction_pending', texto: `${awaiting.length} ${plural(awaiting.length, 'prova aguarda', 'provas aguardam')} correção em Correção. Corrija antes de encerrar: depois do encerramento a nota não muda.` });
     }
-    const tasks = gradingQueueSummary(db.memory, { courseId: cls.courseId, studentClass: cls.name });
+    // Pedido de revisão aberto: depois do encerramento a resposta dá 409 e o aluno fica
+    // esperando até alguém reabrir a turma.
+    const reviews = submissions.filter(sub => openReviewRequest(sub)).length;
+    if (reviews) {
+        out.push({ code: 'review_pending', texto: `${reviews} ${plural(reviews, 'pedido de revisão de nota espera', 'pedidos de revisão de nota esperam')} resposta em Resultados > Corrigir provas. Responda antes de encerrar: depois do encerramento não dá para responder.` });
+    }
+    // Nota de prova pronta e não publicada (a que espera correção já está acima; a
+    // desconsiderada e a nota inválida não vão para o aluno): depois do encerramento
+    // publicar dá 409 e o aluno nunca vê a nota.
+    const unpublished = submissions.filter(sub => sub.gradePublished !== true && !isArchived(sub)
+        && integrityDecision(sub) !== 'desconsiderar' && normalizeScore(sub.score) !== null
+        && !(integrityDecision(sub) === null && isAwaitingCorrection(sub))).length;
+    if (unpublished) {
+        out.push({ code: 'grades_unpublished', texto: `${unpublished} ${plural(unpublished, 'nota de prova não foi publicada', 'notas de prova não foram publicadas')} para os alunos. Publique em Resultados (ou desconsidere a tentativa que não vale) antes de encerrar: depois do encerramento a nota não é mais publicada.` });
+    }
+    const tasks = gradingQueueSummary(db.memory, { courseId: cls.courseId, studentClass: cls.name, skipEmails: anonymized });
     if (tasks.count) {
         out.push({ code: 'assignment_grading_pending', texto: `${tasks.count} ${plural(tasks.count, 'entrega de tarefa aguarda', 'entregas de tarefa aguardam')} correção em Tarefas. Corrija antes de encerrar: depois do encerramento a nota não muda.` });
     }
+    // Correção de tarefa salva e não devolvida: o aluno ainda não vê a nota, e depois do
+    // encerramento devolver dá 409.
+    const unreturned = gradingQueueSummary(db.memory, { courseId: cls.courseId, studentClass: cls.name, status: 'corrigida', skipEmails: anonymized });
+    if (unreturned.count) {
+        out.push({ code: 'assignment_not_returned', texto: `${unreturned.count} ${plural(unreturned.count, 'correção de tarefa foi salva e não foi devolvida', 'correções de tarefa foram salvas e não foram devolvidas')} ao aluno. Devolva em Tarefas antes de encerrar: depois do encerramento o aluno não vê a nota.` });
+    }
     return out;
+}
+
+function anonymizedEmails() {
+    return new Set((db.memory.students || []).filter(isAnonymizedStudent).map(student => normalizeEmail(student.email)).filter(Boolean));
 }
 
 // Resumo para o diálogo de encerrar: quantos alunos em cada situação (com os critérios que

@@ -143,6 +143,11 @@ function parseAdditionalPermissions(value, roleId = 'professor') {
     const adminOnly = requested.find(permission => !grantable.has(permission));
     if (adminOnly) {
         if (!role || role.id === 'professor') {
+            // Fase 3: certificados e aprovação de matrícula também são da Secretaria (só não
+            // vão ao professor); as outras continuam só do administrador.
+            if (NEVER_FOR_PROFESSOR.includes(adminOnly)) {
+                return { ok: false, error: `Permissão não concedível a professores (é do administrador e da Secretaria): ${adminOnly}.` };
+            }
             return { ok: false, error: `Permissão exclusiva de administrador e não concedível a professores: ${adminOnly}.` };
         }
         return { ok: false, error: `Permissão não concedível ao papel ${role.rotulo}: ${adminOnly}.` };

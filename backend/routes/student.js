@@ -1811,8 +1811,9 @@ router.post('/api/student/submissions/:id/review-request', validateStudentSessio
     if (!owner || owner !== req.studentEmail) {
         return res.status(403).json({ success: false, error: 'Esta entrega não é sua.' });
     }
-    // Turma encerrada não recebe pedido de revisão (sem efeito até o B10; contrato C5).
-    if (!assertClassOpen(classOfSubmission(db.memory, submission), { res })) return;
+    // Turma encerrada não recebe pedido de revisão (B10; contrato C5), com o texto para o
+    // aluno (o padrão do assertClassOpen manda reabrir a turma, coisa do professor).
+    if (!assertClassOpen(classOfSubmission(db.memory, submission), { res, message: examReviewRequests.REFUSALS.class_closed })) return;
     // Um aberto por prova (P-B2) e só a tentativa que conta: as outras tentativas do aluno
     // na mesma prova e a conta das tentativas (examReviewRequests.reviewContext).
     const context = examReviewRequests.reviewContext(submissions, submission);
@@ -1839,7 +1840,7 @@ router.post('/api/student/submissions/:id/review-request', validateStudentSessio
     res.status(201).json({
         success: true,
         pedido: examReviewRequests.reviewRequestsForStudent({ pedidosRevisao: [added.request] })[0],
-        revisao: examReviewRequests.reviewEligibility(submission, examReviewRequests.reviewContext(submissions, submission)),
+        revisao: examReviewRequests.reviewEligibility(submission, { ...examReviewRequests.reviewContext(submissions, submission), classClosed: isClassClosed(classOfSubmission(db.memory, submission)) }),
     });
 });
 
@@ -2244,7 +2245,7 @@ router.post('/api/student/my-submissions', validateStudentSession, STUDENT_SCHEM
                 answerKeyReleased: canViewAnswerKey,
                 // Pedido de revisão (P3-S5 / A19): se o aluno pode pedir agora, até quando e,
                 // quando não pode, o motivo (a tela mostra o botão ou o aviso).
-                revisao: examReviewRequests.reviewEligibility(s, examReviewRequests.reviewContext(allOwnSubmissions, s)),
+                revisao: examReviewRequests.reviewEligibility(s, { ...examReviewRequests.reviewContext(allOwnSubmissions, s), classClosed: isClassClosed(classOfSubmission(db.memory, s)) }),
                 // Nome legível da prova (o aluno via a chave técnica "Avaliacao_FUTEC_1").
                 examTitle: studentApplicationLabel({ examKey: s.examKey }, cls)
             };

@@ -173,7 +173,7 @@ export default function AlunoDetailPage() {
       const query = new URLSearchParams({ email, finalidade: purpose })
       const data = await api.get(`/api/admin/lgpd/students/export?${query}`)
       if (purpose === 'imprimir') {
-        if (!printDataExport(data, win)) toast.error('A janela de impressão foi fechada antes de a cópia ficar pronta.')
+        if (!printDataExport(data, win, { displayName: branding?.displayName || '' })) toast.error('A janela de impressão foi fechada antes de a cópia ficar pronta.')
       } else {
         const name = downloadDataExport(data)
         toast.success(`Arquivo ${name} salvo na pasta de downloads.`)

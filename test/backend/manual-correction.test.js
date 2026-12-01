@@ -628,3 +628,54 @@ test('[UC-CORRECAO-001] contrato da tela Corrigir: o corpo de correctionBody gra
     assert.equal(stored().correcao.itens['1'].pontos, 1);
     assert.ok(db.memory.auditLogs.some(entry => entry.action === 'grade_item_override' && entry.submissionId === submission.id));
 });
+
+// Conferência J3 (V2-1): a entrega antiga, sem o retrato da prova (examSnapshot), é
+// recalculada pela prova de hoje quando o professor salva só um comentário. Se a nota muda,
+// a mudança vai para a Auditoria (grade_regrade, nota antiga e nova, com o motivo), como as
+// outras mudanças de nota. No código de antes a nota mudava e só o scoreHistory registrava.
+test('[UC-CORRECAO-001] comentário que muda a nota de entrega antiga (sem retrato da prova) grava a mudança na auditoria', async () => {
+    const old = (email, attemptNumber) => {
+        const submission = deliver(email, { 1: 'A' }, { assignedQuestionNumbers: [1], attemptNumber });
+        delete submission.examSnapshot;
+        delete submission.applicationId;
+        return submission;
+    };
+    const published = old(ALICE, 1);
+    published.gradePublished = true;
+    const hidden = old(BRUNO, 1);
+    assert.equal(published.score, 100);
+    // O gabarito da questão 1 foi corrigido no editor depois da prova.
+    db.memory.evaluations[examKey].questions[0].correctAnswer = 'B';
+    db.memory.evaluations[examKey].questions[0].alternatives = [{ letter: 'A', text: '80', isCorrect: false }, { letter: 'B', text: '21', isCorrect: true }];
+    const gradeAudits = id => db.memory.auditLogs.filter(entry => String(entry.action).startsWith('grade_') && entry.submissionId === id);
+
+    // Publicada: sem motivo, recusa e nada muda; com motivo, a nota muda e a auditoria registra.
+    const view = await getCorrection(published.id);
+    const refused = await postCorrection(published.id, { versao: view.body.versao, comentarioGeral: 'Bom trabalho.' });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.code, 'reason_required');
+    assert.deepEqual(gradeAudits(published.id), []);
+    const res = await postCorrection(published.id, { versao: view.body.versao, comentarioGeral: 'Bom trabalho.', motivo: 'comentário final' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.scoreBefore, 100);
+    assert.equal(res.body.score, 0);
+    const entries = gradeAudits(published.id);
+    assert.equal(entries.length, 1, JSON.stringify(entries));
+    assert.equal(entries[0].action, 'grade_regrade');
+    assert.equal(entries[0].field, 'Nota');
+    assert.match(entries[0].oldValue, /Prova de redes: 10,0/);
+    assert.match(entries[0].newValue, /^0,0 · recalculada/);
+    assert.equal(entries[0].reason, 'comentário final');
+
+    // Não publicada: não pede motivo, mas a mudança também fica na auditoria.
+    const viewHidden = await getCorrection(hidden.id);
+    const resHidden = await postCorrection(hidden.id, { versao: viewHidden.body.versao, comentarioGeral: 'Revise a questão 1.' });
+    assert.equal(resHidden.status, 200, JSON.stringify(resHidden.body));
+    assert.notEqual(resHidden.body.score, resHidden.body.scoreBefore);
+    assert.deepEqual(gradeAudits(hidden.id).map(entry => entry.action), ['grade_regrade']);
+
+    // Comentário que não muda a nota não grava nada na auditoria.
+    const again = await postCorrection(hidden.id, { versao: resHidden.body.versao, comentarioGeral: 'Revise a questão 1 de novo.' });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(gradeAudits(hidden.id).length, 1);
+});

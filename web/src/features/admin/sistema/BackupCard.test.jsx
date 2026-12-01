@@ -159,6 +159,19 @@ describe('BackupCard', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirme a senha para baixar' })).not.toBeInTheDocument())
   })
 
+  it('[UC-BACKUP-006] backups da atualização e de antes de juntar cadastros aparecem com nome em português, não com o código', () => {
+    setData({ list: { ...LIST, itens: [
+      { local: 'servidor', nome: 'pre-atualizacao_dados_2026-11-30T08-00-00-000Z.zip', origem: 'pre-atualizacao', variante: 'dados', formato: 'zip-2', bytes: 1024, criadoEm: '2026-11-30T08:00:00.000Z' },
+      { local: 'servidor', nome: 'antes-mesclagem_dados_2026-11-30T09-00-00-000Z.zip', origem: 'antes-mesclagem', variante: 'dados', formato: 'zip-2', bytes: 1024, criadoEm: '2026-11-30T09:00:00.000Z' },
+    ] } })
+    render(<BackupCard isAdmin />)
+    const list = screen.getByRole('list', { name: 'Lista de backups' })
+    const [first, second] = within(list).getAllByRole('listitem')
+    expect(first).toHaveTextContent('· Antes da atualização · só os dados')
+    expect(second).toHaveTextContent('· Antes de juntar cadastros de aluno · só os dados')
+    expect(list).not.toHaveTextContent(/· pre-atualizacao|· antes-mesclagem/)
+  })
+
   it('[UC-BACKUP-006] restaurar da lista abre a prévia do backup escolhido', async () => {
     mocks.post.mockResolvedValue({ success: true, token: 't', formato: 'zip-2', variante: 'completo', geradoEm: '2026-11-11T08:00:00Z', contagens: [{ colecao: 'auditLogs', rotulo: 'Auditoria', backup: 10, atual: 12, nota: 'mantida e somada à do backup' }], arquivos: { inclui: ['data/uploads'], quantidade: 3, bytes: 1024 }, ficaraoVazias: [], provasEmAndamento: [], avisos: [], contas: { noBackup: 1, foraDaqui: 0 }, integridade: { verificada: true, texto: 'ok' } })
     const user = userEvent.setup()

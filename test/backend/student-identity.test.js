@@ -510,8 +510,50 @@ test.describe('rotas', () => {
             originalEmail: 'eva@ident.local', name: 'Eva Sem Email', matricula: '7070', semEmail: true, classes: [{ name: '1DES', courseId: 'DES' }],
         }).expect(200);
         assert.equal(db.memory.students.find(item => item.id === created.body.id).email, `aluno-${created.body.id}@sem-email.invalid`);
+        // A trilha guarda o endereço interno como é (conferência J3, V2-4: liga os acessos e a
+        // auditoria de antes ao aluno); a tela mostra 'sem e-mail'.
+        const internal = `aluno-${created.body.id}@sem-email.invalid`;
         const trail = db.memory.auditLogs.filter(entry => entry.field === 'E-mail/login').map(entry => [entry.oldValue, entry.newValue]);
-        assert.deepEqual(trail, [['sem e-mail', 'eva@ident.local'], ['eva@ident.local', 'sem e-mail']]);
+        assert.deepEqual(trail, [[internal, 'eva@ident.local'], ['eva@ident.local', internal]]);
+        const shown = await request(app).get(`/api/admin/student/audit?email=${encodeURIComponent(internal)}`).set('x-admin-session', token).expect(200);
+        const shownTrail = shown.body.filter(entry => entry.field === 'E-mail/login').map(entry => [entry.oldValue, entry.newValue]);
+        assert.deepEqual(shownTrail.sort(), [['eva@ident.local', 'sem e-mail'], ['sem e-mail', 'eva@ident.local']]);
+        assert.ok(!JSON.stringify(shown.body).includes('sem-email.invalid'));
+    });
+
+    // Conferência J3 (V2-4): o aluno sem e-mail que ganha e-mail continua ligado ao que fez
+    // com o endereço interno: Meus dados traz os acessos de antes e apagar de vez tira também
+    // os acessos (login_logs) e a autoria na auditoria com o endereço antigo. No código de
+    // antes a trilha gravava 'sem e-mail' e o endereço antigo ficava solto.
+    test('[UC-IDENT-003] aluno sem e-mail que ganha e-mail: Meus dados traz os acessos de antes e apagar de vez tira o endereço interno', async () => {
+        const token = await adminToken();
+        const created = await request(app).post('/api/admin/student/create').set('x-admin-session', token)
+            .send({ name: 'Teo Sem Email', classes: [{ name: '1DES', courseId: 'DES' }], semEmail: true, matricula: '9393', studentPassword: 'Quadro-Verde-2026' }).expect(200);
+        const internal = `aluno-${created.body.id}@sem-email.invalid`;
+        await studentLogin('9393', 'Quadro-Verde-2026').expect(200);
+        db.memory.auditLogs.push({ timestamp: Date.now(), actor: internal, action: 'assignment_submitted', category: 'assignment', studentEmail: internal, details: { note: 'envio pelo portal' } });
+        assert.ok(db.memory.loginLogs.some(item => item.email === internal || item.studentEmail === internal), 'o acesso pela matrícula ficou registrado');
+
+        await request(app).post('/api/admin/student/update').set('x-admin-session', token).send({
+            originalEmail: internal, name: 'Teo Sem Email', email: 'teo@ident.local', matricula: '9393', semEmail: false, classes: [{ name: '1DES', courseId: 'DES' }],
+        }).expect(200);
+        const change = db.memory.auditLogs.find(entry => entry.field === 'E-mail/login' && entry.newValue === 'teo@ident.local');
+        assert.equal(change.oldValue, internal, 'a auditoria guarda o endereço interno antigo');
+
+        // Meus dados (administrador): os acessos de antes da troca vêm junto; o endereço
+        // interno não aparece.
+        const exported = await request(app).get(`/api/admin/lgpd/students/export?email=${encodeURIComponent('teo@ident.local')}&finalidade=baixar`).set('x-admin-session', token).expect(200);
+        assert.ok(exported.body.loginLogs.length >= 1, JSON.stringify(exported.body.loginLogs));
+        assert.ok(exported.body.knownEmails.length === 2, JSON.stringify(exported.body.knownEmails));
+        assert.ok(!JSON.stringify(exported.body).includes('sem-email.invalid'));
+
+        // Apagar de vez: some todo registro com o endereço interno.
+        const teo = db.memory.students.find(item => item.id === created.body.id);
+        teo.status = 'Transferido';
+        await request(app).post('/api/admin/students/purge').set('x-admin-session', token).send({ email: 'teo@ident.local', confirm: 'APAGAR', reason: 'Pedido da família' }).expect(200);
+        const left = JSON.stringify({ loginLogs: db.memory.loginLogs, auditLogs: db.memory.auditLogs });
+        assert.ok(!left.includes(internal), 'nenhum registro com o endereço interno depois de apagar de vez');
+        assert.ok(!left.includes('teo@ident.local'));
     });
 
     test('[UC-IDENT-001] aluno criado pelo painel nasce com id; GET /api/admin/students/by-id/:id com escopo; lista marca matrícula repetida', async () => {

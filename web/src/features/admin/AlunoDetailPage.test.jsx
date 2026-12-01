@@ -294,7 +294,7 @@ describe('[UC-LGPD-011] Ficha do aluno · cópia dos dados pessoais', () => {
     renderDetail()
     await user.click(screen.getByRole('button', { name: 'Segurança' }))
     await user.click(screen.getByRole('button', { name: 'Imprimir' }))
-    await waitFor(() => expect(mocks.printDataExport).toHaveBeenCalledWith(EXPORT, win))
+    await waitFor(() => expect(mocks.printDataExport).toHaveBeenCalledWith(EXPORT, win, expect.objectContaining({ displayName: expect.any(String) })))
     expect(mocks.get).toHaveBeenCalledWith('/api/admin/lgpd/students/export?email=bia%40x.local&finalidade=imprimir')
   })
 

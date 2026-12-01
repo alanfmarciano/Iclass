@@ -10,6 +10,7 @@
 import { fmtGrade } from './grades'
 import { acceptanceText, birthDateText } from './legalAcceptance'
 import { logLabel } from '../features/admin/monitorLogs'
+import { formatGeneratedAt } from './printDocument'
 
 export const PRINT_ROW_LIMIT = 200
 
@@ -195,7 +196,10 @@ export function extraSectionsHtml(data) {
     })
 }
 
-export function dataExportHtml(data) {
+// options.displayName: o nome da instituição no white-label (o rodapé diz "Gerado por
+// <nome> em <data>", como todo documento impresso, contrato printDocument; sem ele, o nome
+// da escola que veio no arquivo). options.timeZone: o fuso da escola para a data.
+export function dataExportHtml(data, options = {}) {
   const admin = data && data.audience === 'admin'
   const profile = (data && data.profile) || {}
   const name = (profile.nomeSocial && String(profile.nomeSocial).trim()) || profile.name || profile.email || 'Aluno'
@@ -261,6 +265,7 @@ export function dataExportHtml(data) {
   }
 
   const subtitle = [institution.name, `Gerado em ${fmtDateTime(data.generatedAt)}`, admin && data.generatedBy ? `por ${data.generatedBy}` : ''].filter(Boolean).join(' · ')
+  const footerName = String(options.displayName || institution.name || 'IClass').trim() || 'IClass'
   const dpo = institution.dpo ? `Encarregado de dados: ${[institution.dpo.name, institution.dpo.email, institution.dpo.phone].filter(Boolean).join(' · ')}` : ''
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
     *{box-sizing:border-box} body{font-family:Arial,Helvetica,sans-serif;color:#171a21;margin:0;background:#fff}
@@ -287,7 +292,7 @@ export function dataExportHtml(data) {
     </header>
     <p class="notice">${escapeHtml(data.notice || '')}</p>
     ${sections.join('')}
-    <footer><span>${escapeHtml(institution.name || 'IClass')}</span><span>Gerado pelo IClass</span></footer>
+    <footer><span>${escapeHtml(institution.name || '')}</span><span>Gerado por ${escapeHtml(footerName)} em ${escapeHtml(formatGeneratedAt(data.generatedAt, options.timeZone))}</span></footer>
   </div></body></html>`
 }
 
@@ -306,11 +311,11 @@ export function openPrintWindow() {
 
 // Escreve a cópia na janela (a aberta por openPrintWindow ou uma nova) e chama a
 // impressão. Retorna false se o navegador bloqueou a janela ou ela foi fechada.
-export function printDataExport(data, targetWindow) {
+export function printDataExport(data, targetWindow, options = {}) {
   const win = targetWindow && !targetWindow.closed ? targetWindow : (targetWindow ? null : window.open('', '_blank'))
   if (!win) return false
   win.document.open()
-  win.document.write(dataExportHtml(data))
+  win.document.write(dataExportHtml(data, options))
   win.document.close()
   win.focus()
   setTimeout(() => win.print(), 300)

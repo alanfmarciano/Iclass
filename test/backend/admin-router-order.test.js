@@ -1,8 +1,8 @@
 // Ordem dos routers da fase 3 dentro de backend/routes/admin.js (shared_contracts
 // ordem_no_createApp do plano): depois de createAdminCoursesRouter, nesta ordem, o
 // calendário acadêmico, a correção, o banco de questões, as tarefas, o diário, os
-// relatórios (fase3-b, J3 parte 2), os certificados, a importação de alunos, o pacote de
-// curso, os grupos, a pré-visualização, as conversas e o aviso ao responsável. "Nenhum caminho novo pode ser
+// relatórios (fase3-b, J3 parte 2), os certificados, a importação de alunos e a de notas,
+// o pacote de curso, os grupos, a pré-visualização, as conversas e o aviso ao responsável. "Nenhum caminho novo pode ser
 // sombreado por rota genérica declarada antes em admin.js (/submissions/:id,
 // /attendance/*): conferir com teste de rota por caminho." Junção J3: os certificados
 // (B16) tinham entrado depois do pacote de curso e dos grupos.
@@ -31,6 +31,8 @@ const ROUTERS = [
     ['reports', '../../backend/routes/adminReports.js', 'createAdminReportsRouter'],
     ['certificates', '../../backend/routes/adminCertificates.js', 'createAdminCertificatesRouter'],
     ['studentImport', '../../backend/routes/adminStudentImport.js', 'createAdminStudentImportRouter'],
+    // Importar notas (C21 / P4-S15): faltava na lista (conferência J3, V2).
+    ['gradeImport', '../../backend/routes/adminGradeImport.js', 'createAdminGradeImportRouter'],
     ['coursePackage', '../../backend/routes/adminCoursePackage.js', 'createAdminCoursePackageRouter'],
     ['groups', '../../backend/routes/adminGroups.js', 'createAdminGroupsRouter'],
     ['preview', '../../backend/routes/adminPreview.js', 'createAdminPreviewRouter'],
@@ -58,7 +60,8 @@ function positions() {
         const mod = require(modulePath);
         const create = typeof mod[factory] === 'function' ? mod[factory] : null;
         assert.ok(create, `${factory} exportada por ${modulePath}`);
-        const own = routeKeys(create({}).stack);
+        // Dependências de mentira só para montar o router e ler os caminhos dele.
+        const own = routeKeys(create({ gradeLaunch: {} }).stack);
         assert.ok(own.length > 0, `${name} tem rotas`);
         const index = stack.findIndex(layer => layer.handle && Array.isArray(layer.handle.stack)
             && routeKeys(layer.handle.stack).join('\n') === own.join('\n'));
@@ -107,6 +110,17 @@ test('os routers da fase 3 ficam na ordem do plano (certificados antes da import
     assert.ok(at.certificates < at.groups);
     // Os relatórios (J3 parte 2) entram entre o diário e os certificados.
     assert.ok(at.diary < at.reports && at.reports < at.certificates);
+    // Todo router montado em admin.js depois do de cursos está na lista acima.
+    const coursesKeys = routeKeys(require('../../backend/routes/adminCourses.js').createAdminCoursesRouter().stack).join('\n');
+    const coursesAt = adminRouter.stack.findIndex(layer => layer.handle && Array.isArray(layer.handle.stack)
+        && routeKeys(layer.handle.stack).join('\n') === coursesKeys);
+    assert.ok(coursesAt >= 0, 'router de cursos montado em admin.js');
+    const known = new Set(Object.values(at));
+    const unlisted = adminRouter.stack
+        .map((layer, index) => ({ layer, index }))
+        .filter(({ layer, index }) => index > coursesAt && layer.handle && Array.isArray(layer.handle.stack) && !known.has(index))
+        .map(({ layer }) => routeKeys(layer.handle.stack)[0] || '(router sem rota)');
+    assert.deepEqual(unlisted, [], 'router da fase 3 fora da lista ROUTERS');
 });
 
 test('nenhum caminho dos routers da fase 3 é engolido por rota declarada antes (nem engole uma de depois)', () => {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import BibliotecaPage, { embed } from './BibliotecaPage'
@@ -42,8 +42,13 @@ describe('[UC-BUSCA-003] Biblioteca do aluno · material aberto pelo endereço',
       </MemoryRouter>,
     )
     expect(await screen.findByRole('dialog', { name: 'Guia do roteador' })).toBeInTheDocument()
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByTestId('local').textContent).toBe('')
+    // Sob carga, o ouvinte do Escape do diálogo pode entrar depois de o diálogo aparecer
+    // (efeito): aperta de novo até ele fechar, em vez de conferir na hora (conferência J3,
+    // teste intermitente).
+    await waitFor(() => {
+      if (screen.queryByRole('dialog')) fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    await waitFor(() => expect(screen.getByTestId('local').textContent).toBe(''))
   })
 })

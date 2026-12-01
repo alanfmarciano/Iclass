@@ -1736,11 +1736,23 @@ function recordPeriod(item) {
 // Trocas de e-mail do cadastro registradas na auditoria ("E-mail/login": antigo → novo).
 // owner: o studentEmail da entrada (o e-mail novo na hora da troca; a troca seguinte
 // do mesmo aluno o renomeia para o e-mail atual).
+// Entrada antiga da troca do aluno sem e-mail (gravada com 'sem e-mail' no lugar do
+// endereço interno, antes da conferência J3): o endereço é o do id do aluno que tem hoje
+// o e-mail da entrada ('aluno-<id>@sem-email.invalid', D23), para a cadeia continuar
+// ligando os acessos e a auditoria de antes da troca.
+const NO_EMAIL_AUDIT_LABEL = 'sem e-mail';
+function emailChangeSide(value, owner, memory) {
+    const email = normalizeEmailValue(value);
+    if (email !== NO_EMAIL_AUDIT_LABEL || !owner) return email;
+    const student = ((memory && memory.students) || []).find(item => item && normalizeEmailValue(item.email) === owner);
+    return student && typeof student.id === 'string' && /^alu_[0-9a-f]{16}$/.test(student.id) ? `aluno-${student.id}@sem-email.invalid` : email;
+}
+
 function emailChanges(memory) {
     return ((memory && memory.auditLogs) || [])
         .filter(entry => entry && typeof entry === 'object' && entry.field === EMAIL_CHANGE_FIELD)
         .map(entry => ({
-            from: normalizeEmailValue(entry.oldValue),
+            from: emailChangeSide(entry.oldValue, normalizeEmailValue(entry.studentEmail), memory),
             to: normalizeEmailValue(entry.newValue),
             time: timeValue(entry.timestamp),
             owner: normalizeEmailValue(entry.studentEmail),

@@ -447,6 +447,9 @@ describe('Pedidos de revisão na tela Corrigir (A19)', () => {
     await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
     expect(mocks.post.mock.calls[0][0]).toBe('/api/admin/submissions/s9/correction')
     await waitFor(() => expect(screen.getByLabelText(/Comentário geral/)).toHaveValue('Revisado.'))
+    // Conferência J3 (V3): o ajuste numa correção concluída não manda "concluir" de novo.
+    expect(mocks.toast.success).toHaveBeenCalledWith('Ajuste salvo. A correção continua concluída e o aluno já vê a nota nova.')
+    expect(mocks.toast.success).not.toHaveBeenCalledWith('Correção salva. Conclua quando terminar todas as questões.')
     const after = screen.getByRole('region', { name: 'Pedidos de revisão do aluno' })
     expect(within(after).getByLabelText('Resposta para o aluno')).toHaveValue('Revi a questão 2 e aumentei a nota.')
     expect(within(after).getByRole('button', { name: 'Responder ao aluno' })).toBeEnabled()

@@ -493,3 +493,32 @@ test('anonymizeGradedAnswers: só texto livre (resposta curta e dissertativa), e
     assert.equal(list[1].studentResponse, 'Ana', 'não muda a lista de entrada');
     assert.equal(anonymizeGradedAnswers(undefined), undefined);
 });
+
+// Conferência J3 (V2-6): pedido de revisão de avaliação manual mostra o título da avaliação
+// (não o id técnico man_...) na fila "Precisa de você", na tela Corrigir, no detalhe da
+// correção e na auditoria da resposta. No código de antes examTitle era chamado sem as turmas.
+test('[UC-CORRECAO-001] pedido de revisão de avaliação manual: o professor vê o título, não o id', async () => {
+    const { reviewQueueItems } = require('../../backend/routes/adminCorrections.js');
+    const MAN = 'man_1796080742587_dc030e';
+    db.memory.classes[0].avaliacao = { itens: { [MAN]: { etapa: null, peso: 1 } }, manuais: [{ id: MAN, titulo: 'Seminário de redes', tipo: 'seminario' }] };
+    const student = db.memory.students[0];
+    const sub = {
+        id: 'sub_manual_rev', examKey: MAN, type: 'manual', entryMode: 'quick', score: 60, attemptNumber: 1,
+        student: { name: student.name, email: student.email, studentClass: CLASS, courseId: COURSE },
+        timestamp: new Date(Date.now() - 3 * DAY).toISOString(), gradePublished: true, gradePublishedAt: Date.now() - DAY,
+        pedidosRevisao: [{ id: 'rev_manual_1', questionNumber: null, texto: TEXT, criadoEm: Date.now() - 1000, situacao: 'aberto', resposta: '' }],
+    };
+    db.memory.submissions.push(sub);
+    const [item] = reviewQueueItems({ cls: db.memory.classes[0], memory: db.memory });
+    assert.equal(item.detalhe, 'em "Seminário de redes" · Responder');
+    const list = await request(app).get(`/api/admin/corrections?courseId=${COURSE}&studentClass=${CLASS}`).set(adminAs(PROF));
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.equal(list.body.pedidosRevisao.find(row => row.submissionId === sub.id).prova, 'Seminário de redes');
+    const detail = await request(app).get(`/api/admin/submissions/${sub.id}/correction`).set(adminAs(PROF));
+    assert.equal(detail.body.prova, 'Seminário de redes');
+    const res = await answer(PROF, sub.id, 'rev_manual_1', { resposta: 'A nota foi conferida e está certa.' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const audit = db.memory.auditLogs.find(entry => entry.action === 'grade_review_answered' && entry.submissionId === sub.id);
+    assert.match(audit.oldValue, /^Seminário de redes: pedido de revisão aberto/);
+    assert.doesNotMatch(JSON.stringify([item.detalhe, list.body.pedidosRevisao.map(row => row.prova), detail.body.prova, audit.oldValue]), /man_1796080742587/);
+});

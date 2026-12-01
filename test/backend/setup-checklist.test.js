@@ -164,8 +164,12 @@ test('[UC-PRIMEIROUSO-004] checklist puro: banco que já estava em uso, oculto e
     assert.equal(professor.podeOcultar, false);
     assert.equal(professor.assistentePendente, false);
     assert.equal(professor.cursoExemplo.disponivel, false);
+    // O item da instituição é de quem grava o nome (branding.manage, como POST /api/branding);
+    // schools.scope sozinho (professor, Secretaria) não salva o nome, então não vê o item (V3).
     const secretaria = setupChecklist.setupChecklist(nova, { fullAdmin: false, canAccess: permission => ['page.dashboard', 'page.students', 'schools.scope'].includes(permission) });
-    assert.deepEqual(secretaria.itens.map(item => item.id), ['escola', 'alunos', 'endereco']);
+    assert.deepEqual(secretaria.itens.map(item => item.id), ['alunos', 'endereco']);
+    const identidade = setupChecklist.setupChecklist(nova, { fullAdmin: false, canAccess: permission => ['page.dashboard', 'page.students', 'branding.manage'].includes(permission) });
+    assert.deepEqual(identidade.itens.map(item => item.id), ['escola', 'alunos', 'endereco']);
     const semPermissao = setupChecklist.setupChecklist(nova, { fullAdmin: false });
     assert.deepEqual(semPermissao.itens, []);
     assert.equal(semPermissao.mostrar, false, 'sem item, sem cartão');
@@ -194,7 +198,10 @@ test('[UC-PRIMEIROUSO-004] GET /api/admin/setup/checklist: o administrador receb
     const profIds = prof.body.itens.map(item => item.id);
     assert.equal(profIds.includes('backup'), false, 'backup é item de sistema');
     assert.equal(profIds.includes('termos'), false, 'Termos é item de sistema');
-    assert.ok(['escola', 'curso', 'turma', 'alunos', 'endereco'].every(id => profIds.includes(id)), profIds.join(','));
+    assert.ok(['curso', 'turma', 'alunos', 'endereco'].every(id => profIds.includes(id)), profIds.join(','));
+    // O professor não grava o nome da instituição (POST /api/branding dá 403): o item não é dele.
+    assert.equal(profIds.includes('escola'), false, profIds.join(','));
+    await asProf(request(app).post('/api/branding')).send({ displayName: 'Escola do Professor' }).expect(403);
     assert.equal(prof.body.mostrar, true);
     assert.equal(prof.body.podeOcultar, false);
     assert.equal(prof.body.assistentePendente, false);

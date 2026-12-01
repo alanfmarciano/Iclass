@@ -342,13 +342,14 @@ function normalizeStoredStudentClasses(student) {
 // Registra apenas os campos escalares auditáveis que mudaram, mais 'classes' (turmas).
 function diffStudentForAudit(oldStudent, newFields) {
     const changes = [];
-    // O endereço interno do aluno sem e-mail aparece na auditoria como 'sem e-mail' (D23).
-    const shown = (key, value) => (key === 'email' && PLACEHOLDER_EMAIL.test(value) ? 'sem e-mail' : value);
+    // O endereço interno do aluno sem e-mail fica gravado como é (a troca liga o endereço
+    // antigo ao aluno: Meus dados, apagar de vez e a cadeia de e-mails de gradebook.js), e
+    // as telas, a impressão e o Meus dados mostram 'sem e-mail' (maskPlaceholderEmails, D23).
     AUDITABLE_FIELDS.forEach(({ key, label }) => {
         if (newFields[key] === undefined) return;
         const before = oldStudent && oldStudent[key] !== undefined && oldStudent[key] !== null ? String(oldStudent[key]) : '';
         const after = newFields[key] !== null ? String(newFields[key]) : '';
-        if (before !== after) changes.push({ field: label, oldValue: shown(key, before), newValue: shown(key, after) });
+        if (before !== after) changes.push({ field: label, oldValue: before, newValue: after });
     });
     if (newFields.classes !== undefined) {
         const before = (oldStudent && Array.isArray(oldStudent.classes) ? oldStudent.classes : []).map(c => typeof c === 'string' ? c : c.name).join(', ');

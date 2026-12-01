@@ -78,6 +78,8 @@ function seed() {
     db.memory.examApplications = [];
     db.memory.attendance = [];
     db.memory.academicTerms = [];
+    db.memory.assignments = [];
+    db.memory.assignmentSubmissions = [];
     db.memory.auditLogs = [];
     db.memory.admins = [
         { email: 'admin@close.local', name: 'Admin', role: 'admin', password: db.hashPassword('senha-admin-ok') },
@@ -412,4 +414,111 @@ test('[UC-CURSO-003] turma encerrada: Início do aluno, frequência mínima e et
     assert.equal(dashOpen.body.situacao, undefined);
     const planOpen = await as('admin', 'get', `/api/admin/grading/plan?courseId=${COURSE}&studentClass=1DES`);
     assert.deepEqual(planOpen.body.etapas.map(etapa => etapa.nome), ['Único']);
+});
+
+// Conferência J3 (V2-2, V2-3 e V2-7): pedido de revisão aberto, nota de prova não publicada
+// e correção de tarefa salva e não devolvida seguram o encerramento, com o texto do que
+// fazer (depois de encerrar, responder, publicar e devolver dão 409 e o aluno fica sem a
+// resposta ou a nota). O aluno anonimizado não segura: a entrega dele não tem mais nada
+// legível. No código de antes o resumo vinha sem pendência e o encerramento passava.
+test('[UC-CURSO-003] encerrar espera pedido de revisão aberto, nota não publicada e tarefa corrigida não devolvida (o anonimizado não segura)', async () => {
+    const assignments = require('../../backend/utils/assignments.js');
+    const HOUR = 3600000;
+    const summaryOf = async () => (await as('admin', 'get', `/api/admin/class/close-summary?courseId=${COURSE}&name=1DES`)).body;
+    db.memory.assignments = [];
+    db.memory.assignmentSubmissions = [];
+    db.memory.students.push({ name: 'Aluno anonimizado X1', email: 'anonimizado-x1@anonimizado.invalid', status: 'Anonimizado', anonymizedAt: '2026-03-20T00:00:00.000Z', classes: [{ name: '1DES', courseId: COURSE }] });
+
+    // 1) Pedido de revisão aberto na nota publicada da Ana.
+    db.memory.submissions[0].pedidosRevisao = [{ id: 'rev_1', questionNumber: null, texto: 'Revise a nota, por favor.', criadoEm: Date.now() - HOUR, situacao: 'aberto', resposta: '' }];
+    let summary = await summaryOf();
+    assert.deepEqual(summary.pendencias.map(item => item.code), ['review_pending']);
+    assert.match(summary.pendencias[0].texto, /1 pedido de revisão de nota espera resposta em Resultados > Corrigir provas\. Responda antes de encerrar/);
+    assert.equal(summary.podeEncerrar, false);
+    let res = await as('admin', 'post', '/api/admin/class/close').send({ courseId: COURSE, name: '1DES', confirm: 'ENCERRAR' });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.code, 'review_pending');
+    db.memory.submissions[0].pedidosRevisao[0].situacao = 'respondido';
+
+    // 2) Nota de prova pronta e não publicada (a da Bia). A desconsiderada, a inválida e a
+    // do aluno anonimizado não contam.
+    db.memory.submissions[1].gradePublished = false;
+    db.memory.submissions.push(sub('ana@close.local', 'Av_P1', 40, { gradePublished: false, resultStatus: 'archived', attemptNumber: 2 }));
+    db.memory.submissions.push(sub('ana@close.local', 'Av_P1', null, { gradePublished: false, attemptNumber: 3 }));
+    db.memory.submissions.push(sub('anonimizado-x1@anonimizado.invalid', 'Av_P1', 80, { gradePublished: false }));
+    db.memory.submissions.push(sub('anonimizado-x1@anonimizado.invalid', 'Av_P1', 0, { attemptNumber: 2, correcao: { situacao: 'pendente', versao: 0 } }));
+    summary = await summaryOf();
+    assert.deepEqual(summary.pendencias.map(item => item.code), ['grades_unpublished'], JSON.stringify(summary.pendencias));
+    assert.match(summary.pendencias[0].texto, /^1 nota de prova não foi publicada para os alunos\. Publique em Resultados/);
+    res = await as('admin', 'post', '/api/admin/class/close').send({ courseId: COURSE, name: '1DES', confirm: 'ENCERRAR' });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, 'grades_unpublished');
+    db.memory.submissions[1].gradePublished = true;
+
+    // 3) Tarefa: correção salva e não devolvida (Bia) segura; a entrega sem correção do
+    // anonimizado não segura (nem a corrigida dele).
+    const task = assignments.newAssignmentRecord({ courseId: COURSE, studentClass: '1DES', title: 'Relatório', response: { files: false, text: true, link: false }, dueAt: Date.now() - 24 * HOUR, closeAt: null, status: 'publicada' }, { actor: 'prof@close.local', now: Date.now() - 72 * HOUR });
+    db.memory.assignments.push(task);
+    const delivered = (email, grade) => {
+        const student = db.memory.students.find(item => item.email === email);
+        const row = assignments.newSubmissionRecord(task, student, { now: Date.now() - 48 * HOUR });
+        row.versions = [{ n: 1, requestAt: Date.now() - 30 * HOUR, receivedAt: Date.now() - 30 * HOUR, late: false, lateMs: 0, text: 'Resposta', link: '', files: [], ip: '10.0.0.2', device: 'Celular' }];
+        if (grade !== undefined) {
+            row.grade = { score: grade, penaltyPct: 0, finalScore: grade, comment: '', versionGraded: 1, gradedBy: 'prof@close.local', gradedAt: Date.now() - 2 * HOUR, penaltyWaived: false };
+            row.status = 'corrigida';
+        }
+        db.memory.assignmentSubmissions.push(row);
+        return row;
+    };
+    const bia = delivered('bia@close.local', 80);
+    delivered('anonimizado-x1@anonimizado.invalid');
+    summary = await summaryOf();
+    assert.deepEqual(summary.pendencias.map(item => item.code), ['assignment_not_returned'], JSON.stringify(summary.pendencias));
+    assert.match(summary.pendencias[0].texto, /^1 correção de tarefa foi salva e não foi devolvida ao aluno\. Devolva em Tarefas antes de encerrar/);
+    res = await as('admin', 'post', '/api/admin/class/close').send({ courseId: COURSE, name: '1DES', confirm: 'ENCERRAR' });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, 'assignment_not_returned');
+
+    // Devolvida, nada segura: a turma encerra.
+    bia.status = 'devolvida';
+    bia.returnedAt = Date.now();
+    bia.returnedBy = 'prof@close.local';
+    summary = await summaryOf();
+    assert.deepEqual(summary.pendencias, []);
+    assert.equal(summary.podeEncerrar, true);
+    res = await as('admin', 'post', '/api/admin/class/close').send({ courseId: COURSE, name: '1DES', confirm: 'ENCERRAR' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+});
+
+// V2-2 e V2-5: com a turma encerrada (encerramento de antes desta regra), a fila "Precisa de
+// você" não manda responder pedido de revisão (a resposta daria 409) e o aluno não vê
+// "Pedir revisão": vê o motivo, e o envio recusa com o texto para o aluno (não o do
+// professor, "reabra a turma em Turmas").
+test('[UC-CURSO-003] turma encerrada: a fila não manda responder revisão e o aluno não vê "Pedir revisão"', async () => {
+    const { reviewQueueItems } = require('../../backend/routes/adminCorrections.js');
+    const ana = db.memory.submissions[0];
+    ana.gradePublishedAt = Date.now() - 3600000;
+    ana.pedidosRevisao = [{ id: 'rev_9', questionNumber: null, texto: 'Revise a nota, por favor.', criadoEm: Date.now() - 1000, situacao: 'aberto', resposta: '' }];
+    assert.equal(reviewQueueItems({ cls: cls1(), memory: db.memory }).length, 1, 'turma aberta: a fila mostra o pedido');
+    ana.pedidosRevisao = [];
+    const closed = await as('admin', 'post', '/api/admin/class/close').send({ courseId: COURSE, name: '1DES', confirm: 'ENCERRAR' });
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
+    ana.pedidosRevisao = [{ id: 'rev_9', questionNumber: null, texto: 'Revise a nota, por favor.', criadoEm: Date.now() - 1000, situacao: 'aberto', resposta: '' }];
+    assert.deepEqual(reviewQueueItems({ cls: cls1(), memory: db.memory }), []);
+    ana.pedidosRevisao = [];
+
+    const token = STUDENT_TOKEN('ana@close.local');
+    const mine = await request(app).post('/api/student/my-submissions').set('x-session-token', token).send({ courseId: COURSE, studentClass: '1DES' });
+    assert.equal(mine.status, 200, JSON.stringify(mine.body));
+    const list = Array.isArray(mine.body) ? mine.body : (mine.body.submissions || []);
+    const row = list.find(item => item.id === ana.id);
+    assert.ok(row, JSON.stringify(mine.body).slice(0, 400));
+    assert.equal(row.revisao.podePedir, false);
+    assert.equal(row.revisao.motivo, 'class_closed');
+    assert.match(row.revisao.mensagem, /turma foi encerrada: não dá mais para pedir revisão/);
+    const ask = await request(app).post(`/api/student/submissions/${ana.id}/review-request`).set('x-session-token', token).send({ texto: 'A questão 1 estava certa.' });
+    assert.equal(ask.status, 409, JSON.stringify(ask.body));
+    assert.equal(ask.body.code, 'class_closed');
+    assert.doesNotMatch(ask.body.error, /reabra a turma/);
+    assert.match(ask.body.error, /fale com o professor/);
 });

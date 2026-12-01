@@ -225,3 +225,47 @@ test('[UC-ENCERRADOS-002] backup-cli restaurar mantém a fila de regravação de
     assert.match(restoredOld.stdout, /Pacotes de curso a regravar \(anonimização\) \(2\)/);
     assert.deepEqual(await queue(), ['pbr_a', 'pbr_b']);
 });
+
+// Conferência J3 (V1-1): a backup-cli (e o "restaurar" do launcher, que a chama) junta toda
+// coleção em 'merge' do registro como a tela: as lápides dos arquivos de entrega gravadas
+// depois do backup (anonimizar, apagar aluno) ficam, a auditoria de depois do backup fica, e
+// antes de confirmar a CLI avisa que um aluno anonimizado depois do backup volta com os
+// dados pessoais. No código de antes só a fila de regravação de pacote era juntada: as
+// lápides sumiam e "Trazer arquivos" devolvia o arquivo de um aluno anonimizado.
+test('[UC-ENCERRADOS-002] backup-cli restaurar junta as lápides e a auditoria de depois do backup e avisa do aluno anonimizado que volta', async () => {
+    const dir = newDataDir('cli-merge');
+    bootOnce(dir.dataDir);
+    const port = await proc.freePort();
+    const made = runCli(dir.dataDir, port, ['criar', '--dados']);
+    assert.equal(made.code, 0, made.output);
+    const zip = fs.readdirSync(dir.backupsDir).find(name => /^manual_.+\.zip$/.test(name));
+    assert.ok(zip, made.output);
+
+    // Depois do backup: um aluno é anonimizado (lápide do arquivo, entrada na auditoria e o
+    // cadastro com o pseudônimo).
+    const tombstone = { fileId: 'f_depois_do_backup', reason: 'anonimizar', at: Date.now(), storedRel: 'asg_x/asub_x/arquivo.pdf', sha256: 'a'.repeat(64) };
+    const audit = { id: 'aud_depois_do_backup', timestamp: Date.now(), actor: 'admin@teste.local', action: 'student_anonymized', category: 'student', field: 'Cadastro', oldValue: '', newValue: 'anonimizado' };
+    let anonymizedEmail = null;
+    await withDb(dir.dbFile, sqlite3.OPEN_READWRITE, async ({ all, run }) => {
+        await run('INSERT INTO assignment_file_tombstones (key, value) VALUES (?, ?)', [tombstone.fileId, JSON.stringify(tombstone)]);
+        await run('INSERT INTO audit_logs (key, value) VALUES (?, ?)', [audit.id, JSON.stringify(audit)]);
+        const [row] = await all('SELECT key, value FROM students ORDER BY key LIMIT 1');
+        const student = JSON.parse(row.value);
+        anonymizedEmail = 'anonimizado-ab12cd@anonimizado.invalid';
+        const anonymized = { ...student, name: 'Aluno anonimizado AB12CD', email: anonymizedEmail, status: 'Anonimizado', anonymizedAt: new Date().toISOString(), anonymizedRef: 'AB12CD' };
+        await run('DELETE FROM students WHERE key = ?', [row.key]);
+        await run('INSERT INTO students (key, value) VALUES (?, ?)', [anonymizedEmail, JSON.stringify(anonymized)]);
+    });
+
+    const restored = runCli(dir.dataDir, port, ['restaurar', path.join(dir.backupsDir, zip), '--sim']);
+    assert.equal(restored.code, 0, restored.output);
+    assert.match(restored.stdout, /Aviso: 1 aluno anonimizado depois deste backup voltará com dados pessoais\./);
+    const after = await withDb(dir.dbFile, sqlite3.OPEN_READONLY, async ({ all }) => ({
+        tombstones: (await all('SELECT key FROM assignment_file_tombstones')).map(item => item.key),
+        audit: (await all('SELECT key FROM audit_logs WHERE key = ?', [audit.id])).length,
+        auditTotal: (await all('SELECT COUNT(*) AS n FROM audit_logs'))[0].n,
+    }));
+    assert.deepEqual(after.tombstones, [tombstone.fileId], 'a lápide gravada depois do backup continua');
+    assert.equal(after.audit, 1, 'a auditoria de depois do backup continua');
+    assert.ok(after.auditTotal > 1);
+});

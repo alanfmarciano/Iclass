@@ -108,6 +108,15 @@ describe('[UC-LGPD-010] Meus dados · versão para imprimir', () => {
     expect(html).toContain('E mais 7 registros, só no arquivo JSON.')
   })
 
+  // Conferência J3 (V2-9): o rodapé seguia fixo "Gerado pelo IClass", sem data (contrato
+  // printDocument: "Gerado por <nome da instituição> em <data>").
+  it('rodapé "Gerado por <instituição> em <data>", sem "Gerado pelo IClass" fixo', () => {
+    const withBrand = dataExportHtml(sample(), { displayName: 'ETEC Centro', timeZone: 'America/Sao_Paulo' })
+    expect(withBrand).toContain('Gerado por ETEC Centro em 10/11/2026 às 10:00')
+    expect(withBrand).not.toContain('Gerado pelo IClass')
+    expect(dataExportHtml(sample(), { timeZone: 'America/Sao_Paulo' })).toContain('Gerado por Escola Técnica em 10/11/2026 às 10:00')
+  })
+
   it('nome do arquivo igual ao do servidor', () => {
     expect(dataExportFileName(sample())).toBe('meus-dados-2026-11-10.json')
     expect(dataExportFileName(sample({ audience: 'admin' }))).toBe('dados-ana_escola.local-2026-11-10.json')

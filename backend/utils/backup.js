@@ -1624,7 +1624,8 @@ function currentCount(entry) {
 // pessoais (decisões do coordenador §3): o aluno anonimizado não está no backup com o
 // mesmo pseudônimo (anonymizedRef ou e-mail anonimizado). Backup sem a coleção de alunos
 // não traz ninguém de volta.
-function anonymizedReturning(backupStudents) {
+// currentStudents: os alunos de agora (a backup-cli passa os do banco atual, lidos à parte).
+function anonymizedReturning(backupStudents, currentStudents = db.memory.students) {
     if (!Array.isArray(backupStudents)) return 0;
     const backupRefs = new Set();
     const backupEmails = new Set();
@@ -1633,7 +1634,7 @@ function anonymizedReturning(backupStudents) {
         if (student.anonymizedRef) backupRefs.add(String(student.anonymizedRef));
         if (student.email) backupEmails.add(String(student.email).trim().toLowerCase());
     });
-    return (db.memory.students || []).filter(student => student && student.anonymizedAt
+    return (Array.isArray(currentStudents) ? currentStudents : []).filter(student => student && student.anonymizedAt
         && !(student.anonymizedRef && backupRefs.has(String(student.anonymizedRef)))
         && !backupEmails.has(String(student.email || '').trim().toLowerCase())).length;
 }
@@ -2167,4 +2168,5 @@ module.exports = {
     buildFullZipBuffer, streamFullZip, restoreFromFile, prepareRestore, applyPreparedRestore, discardPrepared,
     createRestoreToken, takeRestoreToken, sweepRestoreTokens, cleanWorkDirs, getZipLib,
     fileLooksLikeBackup, mergeRowsByKey, COLLECTION_LABELS, collectionLabel, missingCollectionOutcome,
+    anonymizedReturning, anonymizedNotice,
 };

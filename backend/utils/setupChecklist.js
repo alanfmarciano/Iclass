@@ -133,7 +133,9 @@ function checklistItems(memory, { network = null } = {}) {
             texto: 'O nome e a logo aparecem na tela de entrada, nos documentos impressos e nos certificados.',
             link: '/identidade',
             acao: 'Abrir Identidade',
-            permissao: 'schools.scope',
+            // Só quem grava o nome da instituição (POST /api/branding pede branding.manage);
+            // schools.scope abre a Identidade da escola, mas não dá o nome que o item confere.
+            permissao: 'branding.manage',
         },
         {
             id: 'curso',

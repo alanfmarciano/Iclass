@@ -84,6 +84,7 @@ const REFUSALS = {
     deadline_passed: `O prazo para pedir revisão desta prova (${REVIEW_WINDOW_DAYS} dias depois da publicação da nota) já terminou.`,
     already_open: 'Você já tem um pedido de revisão aberto nesta prova. Espere a resposta do professor.',
     limit: `Esta prova já teve ${MAX_REQUESTS_PER_SUBMISSION} pedidos de revisão. Fale com o professor.`,
+    class_closed: 'Esta turma foi encerrada: não dá mais para pedir revisão desta nota. Se precisar, fale com o professor.',
 };
 
 const courseOf = submission => String(submission?.student?.courseId || submission?.courseId || '');
@@ -112,13 +113,15 @@ function reviewContext(pool, submission) {
 
 // { podePedir, motivo (código ou null), mensagem, prazoAte (ms ou null) } da entrega.
 // siblings e countsTowardResult vêm de reviewContext (sem eles, só a própria entrega).
-function reviewEligibility(submission, { now = Date.now(), siblings = [], countsTowardResult = null } = {}) {
+// classClosed: a turma da entrega está encerrada (B10); o pedido não é mais aceito.
+function reviewEligibility(submission, { now = Date.now(), siblings = [], countsTowardResult = null, classClosed = false } = {}) {
     const publishedAt = gradeVisibleToStudent(submission) ? publishedAtOf(submission) : null;
     const prazoAte = publishedAt ? publishedAt + REVIEW_WINDOW_MS : null;
     const refuse = code => ({ podePedir: false, motivo: code, mensagem: REFUSALS[code], prazoAte });
     if (!publishedAt) return refuse('not_published');
     if (isArchived(submission)) return refuse('archived');
     if (openReviewRequest(submission)) return refuse('already_open');
+    if (classClosed === true) return refuse('class_closed');
     if (countsTowardResult === false) return refuse('not_counting');
     if ((Array.isArray(siblings) ? siblings : []).some(item => openReviewRequest(item))) return refuse('open_in_other_attempt');
     if (now > prazoAte) return refuse('deadline_passed');
@@ -300,6 +303,7 @@ module.exports = {
     REVIEW_TEXT_MIN,
     REVIEW_WINDOW_DAYS,
     REVIEW_WINDOW_MS,
+    REFUSALS,
     STUDENT_PROVIDER_ID,
     addReviewRequest,
     anonymizeReviewRequests,

@@ -609,35 +609,59 @@ async function internalCheck(file, liveDb) {
             .map(entry => ({ colecao: entry.collection, rotulo: COLLECTION_LABELS[entry.collection] || entry.collection, atual: Number(live[entry.table]) || 0 }))
             .filter(item => item.atual > 0) : [];
         const entregas = await liveAssignmentsNotice(db, data, liveDb);
+        // Aluno anonimizado depois deste backup que volta com os dados pessoais: o mesmo
+        // aviso da prévia da tela Sistema (backup.anonymizedReturning).
+        const anonimizados = await liveAnonymizedNotice(db, data, liveDb);
+        if (anonimizados) warnings.push(anonimizados);
         return { ok: true, warnings, counts, esquema, kept, ...(entregas ? { entregas } : {}) };
     } finally {
         await dbFile.closeDatabaseFile(connection);
     }
 }
 
-// As tarefas e entregas de hoje que o backup não tem (o mesmo aviso da prévia da tela
-// Sistema, assignmentMirror.restorePreviewNotice): lê do banco atual só as duas coleções.
-async function liveAssignmentsNotice(db, data, liveDb) {
+// Lê do banco atual (só leitura) as coleções pedidas, linha a linha; null sem o banco.
+async function liveCollections(db, liveDb, collections) {
     if (!liveDb || !fs.existsSync(liveDb)) return null;
     let connection = null;
     try {
         connection = await dbFile.openDatabaseFile(liveDb, { readOnly: true });
         const existing = new Set(await dbFile.tableNames(connection));
         const memory = {};
-        for (const collection of ['assignments', 'assignmentSubmissions']) {
+        for (const collection of collections) {
             const entry = db.COLLECTION_TABLES.find(item => item.collection === collection);
             memory[collection] = [];
             if (!entry || !existing.has(entry.table)) continue;
             const rows = await dbFile.allOn(connection, `SELECT value FROM ${entry.table}`);
             rows.forEach(row => { try { memory[collection].push(JSON.parse(row.value)); } catch (e) { /* ilegível: fora da conta */ } });
         }
-        const notice = require('../utils/assignmentMirror.js').restorePreviewNotice(data, memory);
-        return notice ? notice.aviso : null;
+        return memory;
     } catch (e) {
         return null;
     } finally {
         if (connection) await dbFile.closeDatabaseFile(connection).catch(() => {});
     }
+}
+
+// As tarefas e entregas de hoje que o backup não tem (o mesmo aviso da prévia da tela
+// Sistema, assignmentMirror.restorePreviewNotice): lê do banco atual só as duas coleções.
+async function liveAssignmentsNotice(db, data, liveDb) {
+    const memory = await liveCollections(db, liveDb, ['assignments', 'assignmentSubmissions']);
+    if (!memory) return null;
+    try {
+        const notice = require('../utils/assignmentMirror.js').restorePreviewNotice(data, memory);
+        return notice ? notice.aviso : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+// Alunos anonimizados hoje que o backup traz ainda com os dados pessoais (o aviso da
+// prévia da tela, conferência J3 V1-1).
+async function liveAnonymizedNotice(db, data, liveDb) {
+    const memory = await liveCollections(db, liveDb, ['students']);
+    if (!memory) return null;
+    const { anonymizedReturning, anonymizedNotice } = require('../utils/backup.js');
+    return anonymizedNotice(anonymizedReturning(data.students, memory.students)) || null;
 }
 
 // Depois da troca do banco (o do backup já está em data/database.db): o banco de antes (na
@@ -686,14 +710,27 @@ async function internalAfterRestore(previousDb) {
             if (entry.missing === 'keep' && count > 0) kept.push({ colecao: entry.collection, rotulo: COLLECTION_LABELS[entry.collection] || entry.collection, atual: count });
         });
     }
-    // Regravações pendentes dos pacotes de curso excluído (C18, LGPD): o pacote fica em
-    // cursos_arquivados, que a restauração não troca, então a pendência de antes continua
-    // valendo (como 'merge' na tela): junta a do banco de antes com a do backup, pelo id.
-    // O próximo boot tenta cada uma de novo.
-    const queueEntry = db.COLLECTION_TABLES.find(entry => entry.collection === 'assignmentBundleRewrites');
-    if (previous && queueEntry && !previousAbsent.has(queueEntry.collection) && Array.isArray(previous[queueEntry.collection]) && previous[queueEntry.collection].length) {
+    // Coleções em 'merge' no registro (restore: 'merge') que o backup traz: juntam a do
+    // backup com a do banco de antes, como a tela (backup.restoredCollectionValue). A
+    // auditoria (mergeAuditTrails) não perde quem fez o quê depois do backup; as lápides
+    // dos arquivos de entrega (assignmentFileTombstones: anonimizar, apagar aluno, excluir
+    // tarefa) continuam valendo, e "Trazer arquivos" não devolve o arquivo de um aluno
+    // anonimizado depois do backup (conferência J3, V1-1); a fila de regravação dos pacotes
+    // de curso excluído (C18, LGPD) continua com a pendência de antes; os Termos e a
+    // Política aceitos depois do backup ficam.
+    if (previous) {
         const { mergeRowsByKey } = require('../utils/backup.js');
-        db.memory[queueEntry.collection] = mergeRowsByKey(queueEntry, Array.isArray(db.memory[queueEntry.collection]) ? db.memory[queueEntry.collection] : [], previous[queueEntry.collection]);
+        const { mergeAuditTrails } = require('../utils/audit.js');
+        db.COLLECTION_TABLES.filter(entry => entry.restore === 'merge' && entry.backup !== false && entry.kind !== 'derived' && entry.kind !== 'store'
+            && !restored.absent.has(entry.collection) && !previousAbsent.has(entry.collection))
+            .forEach(entry => {
+                const before = previous[entry.collection];
+                if (!Array.isArray(before) || !before.length) return;
+                const fromBackup = Array.isArray(db.memory[entry.collection]) ? db.memory[entry.collection] : [];
+                db.memory[entry.collection] = entry.collection === 'auditLogs'
+                    ? mergeAuditTrails(fromBackup, before)
+                    : mergeRowsByKey(entry, fromBackup, before);
+            });
     }
     const before = (db.memory.auditLogs || []).length;
     await db.runAfterRestore(db.memory, {

@@ -254,6 +254,23 @@ describe('[UC-PRIMEIROUSO-004] assistente de primeiro uso', () => {
     expect(screen.getByTestId('bem-vindo-licenca')).toBeInTheDocument()
   })
 
+  // Conferência J3 (D17 do P6): antes, /bem-vindo reabria no passo 1 depois de concluído
+  // ou pulado, e o passo 2 criava outro curso e outra turma.
+  it('assistente já concluído ou pulado: o endereço /bem-vindo leva ao painel sem criar nada', async () => {
+    mocks.checklist = { ...mocks.checklist, assistentePendente: false, licencaPendente: false }
+    renderPage()
+    expect(await screen.findByText('Painel aberto')).toBeInTheDocument()
+    expect(screen.queryByTestId('bem-vindo-passo')).toBeNull()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('o passo de alunos e professores não manda voltar pelo endereço /bem-vindo', async () => {
+    sessionStorage.setItem('iclass-bem-vindo', JSON.stringify({ step: 2, feitos: [] }))
+    renderPage()
+    expect(await screen.findByTestId('bem-vindo-passo')).toHaveTextContent('Passo 3 de 4')
+    expect(screen.getByRole('region', { name: 'Alunos e professores' })).not.toHaveTextContent('/bem-vindo')
+  })
+
   it('no IClass que já estava em uso, o endereço /bem-vindo leva ao painel', async () => {
     mocks.checklist = { ...mocks.checklist, assistentePendente: false, origem: 'migrada' }
     renderPage()

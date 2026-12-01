@@ -4,6 +4,7 @@ import { Card, CardHeader, CardBody } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useAuth } from '../../context/AuthProvider'
+import { useBranding } from '../../context/BrandingProvider'
 import { PREVIEW_DISABLED_TEXT } from '../../lib/previewSession'
 import { PreviewDisabledNote } from './PreviewBanner'
 import { api } from '../../lib/api'
@@ -21,6 +22,7 @@ const REUSE_MS = 10 * 60 * 1000
 
 export default function MeusDadosPage() {
   const { auth } = useAuth()
+  const displayName = useBranding()?.branding?.displayName || ''
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -52,7 +54,7 @@ export default function MeusDadosPage() {
     try {
       const data = await fetchData(purpose)
       if (purpose === 'imprimir') {
-        if (!printDataExport(data, win)) setError('A janela de impressão foi fechada antes de a cópia ficar pronta. Tente de novo.')
+        if (!printDataExport(data, win, { displayName })) setError('A janela de impressão foi fechada antes de a cópia ficar pronta. Tente de novo.')
       } else {
         const name = downloadDataExport(data)
         setNotice(`Arquivo ${name} salvo na pasta de downloads do navegador.`)

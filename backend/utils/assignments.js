@@ -959,7 +959,10 @@ function waitingSince(submission) {
 // Entregas para corrigir nas tarefas publicadas da turma (fila "Precisa de você" e sino
 // do instrutor, D16): { count, tasks: [{ id, title, count }], oldestAt }. emails (Set):
 // só os alunos do escopo de quem vê; sem ele, todos.
-function gradingQueueSummary(memory, { courseId, studentClass, emails = null } = {}) {
+// status: a situação do professor que conta ('para_corrigir', o padrão, ou 'corrigida': a
+// correção salva e não devolvida, que o aluno não vê). skipEmails (Set): donos que não
+// contam (o encerramento da turma deixa de fora o aluno anonimizado, sem nada legível).
+function gradingQueueSummary(memory, { courseId, studentClass, emails = null, status = 'para_corrigir', skipEmails = null } = {}) {
     const summary = { count: 0, tasks: [], oldestAt: null };
     assignmentsForClass(memory, { courseId, studentClass, statuses: ['publicada'] }).forEach(raw => {
         const task = normalizeAssignment(raw);
@@ -967,7 +970,8 @@ function gradingQueueSummary(memory, { courseId, studentClass, emails = null } =
         submissionsForAssignment(memory, task.id).forEach(rawSub => {
             const sub = normalizeSubmission(rawSub);
             if (emails instanceof Set && !submissionOwners(sub).some(email => emails.has(email))) return;
-            if (instructorStatus(sub) !== 'para_corrigir') return;
+            if (skipEmails instanceof Set && submissionOwners(sub).length && submissionOwners(sub).every(email => skipEmails.has(email))) return;
+            if (instructorStatus(sub) !== status) return;
             count += 1;
             const since = waitingSince(sub);
             if (since !== null && (summary.oldestAt === null || since < summary.oldestAt)) summary.oldestAt = since;

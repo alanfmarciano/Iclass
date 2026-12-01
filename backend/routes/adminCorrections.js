@@ -45,7 +45,7 @@ const {
     filterSubmissionsForAdmin,
     findClassByNameAndCourse,
 } = require('../middlewares.js');
-const { assertClassOpen, classOfSubmission } = require('../utils/academicCalendar.js');
+const { assertClassOpen, classOfSubmission, isClassClosed } = require('../utils/academicCalendar.js');
 const { canReadQuestionAnswerKey } = require('../utils/examAnswerKeyView.js');
 const { findExamApplication } = require('../utils/examApplications.js');
 const { regradeFromOwnSnapshot } = require('../utils/examGrading.js');
@@ -164,6 +164,8 @@ function gradeLabel(score) {
 function queueItems(ctx) {
     const cls = ctx && ctx.cls;
     if (!cls || !cls.name || !ctx.memory) return [];
+    // Turma encerrada não recebe correção (409 class_closed): a fila não manda corrigir.
+    if (isClassClosed(cls)) return [];
     const scoped = scopeSubmissionsToContext((ctx.memory.submissions || []).filter(awaitingInQueue), {
         courseId: String(cls.courseId || ''),
         studentClass: String(cls.name),
@@ -175,7 +177,7 @@ function queueItems(ctx) {
     if (!pending.length) return [];
     const exams = new Set(pending.map(item => item.examKey));
     const oldest = Math.min(...pending.map(item => Date.parse(item.timestamp) || Date.now()));
-    const title = exams.size === 1 ? examTitle([...exams][0], { evaluations: ctx.memory.evaluations || {} }) : '';
+    const title = exams.size === 1 ? examTitle([...exams][0], { evaluations: ctx.memory.evaluations || {}, classes: ctx.memory.classes || [] }) : '';
     return [{
         id: 'provas_aguardando_correcao',
         tipo: 'provas_aguardando_correcao',
@@ -203,6 +205,9 @@ function openReviewRows(submissions) {
 function reviewQueueItems(ctx) {
     const cls = ctx && ctx.cls;
     if (!cls || !cls.name || !ctx.memory) return [];
+    // Turma encerrada não recebe resposta (409 class_closed): a fila não manda responder.
+    // O encerramento já espera os pedidos abertos (closurePendencias, review_pending).
+    if (isClassClosed(cls)) return [];
     const scoped = scopeSubmissionsToContext((ctx.memory.submissions || []).filter(item => item && openReviewRequest(item)), {
         courseId: String(cls.courseId || ''),
         studentClass: String(cls.name),
@@ -218,7 +223,7 @@ function reviewQueueItems(ctx) {
         tipo: 'pedidos_de_revisao',
         titulo: rows.length === 1 ? 'Pedido de revisão de nota' : 'Pedidos de revisão de nota',
         detalhe: rows.length === 1
-            ? `em "${examTitle(rows[0].submission.examKey, { evaluations: ctx.memory.evaluations || {} })}" · Responder`
+            ? `em "${examTitle(rows[0].submission.examKey, { evaluations: ctx.memory.evaluations || {}, classes: ctx.memory.classes || [] })}" · Responder`
             : `de ${rows.length} entregas · Responder`,
         count: rows.length,
         tone: 'warning',
@@ -245,7 +250,7 @@ function reviewQueueRow(submission, request) {
         requestId: request.id,
         aluno: studentOf(submission),
         examKey: submission.examKey,
-        prova: examTitle(submission.examKey, { evaluations: db.memory.evaluations || {} }),
+        prova: examTitle(submission.examKey, { evaluations: db.memory.evaluations || {}, classes: db.memory.classes || [] }),
         applicationId: submission.applicationId || null,
         attemptNumber: submission.attemptNumber || 1,
         questionNumber: request.questionNumber ?? null,
@@ -281,7 +286,7 @@ function createAdminCorrectionsRouter() {
                         submissionId: item.id,
                         aluno: studentOf(item),
                         examKey: item.examKey,
-                        prova: examTitle(item.examKey, { evaluations: db.memory.evaluations || {} }),
+                        prova: examTitle(item.examKey, { evaluations: db.memory.evaluations || {}, classes: db.memory.classes || [] }),
                         applicationId: item.applicationId || null,
                         studentClass: item.student?.studentClass || '',
                         courseId: item.student?.courseId || null,
@@ -313,7 +318,7 @@ function createAdminCorrectionsRouter() {
                 submissionId: submission.id,
                 aluno: studentOf(submission),
                 examKey: submission.examKey,
-                prova: examTitle(submission.examKey, { evaluations: db.memory.evaluations || {} }),
+                prova: examTitle(submission.examKey, { evaluations: db.memory.evaluations || {}, classes: db.memory.classes || [] }),
                 applicationId: submission.applicationId || null,
                 attemptNumber: submission.attemptNumber || 1,
                 enviadaEm: submission.timestamp || null,
@@ -367,7 +372,7 @@ function createAdminCorrectionsRouter() {
                 return res.status(400).json({ success: false, code: 'reason_required', field: 'motivo', error: 'Informe o motivo: esta nota já foi publicada para o aluno.' });
             }
             submissions[index] = draft;
-            const title = examTitle(draft.examKey, { evaluations: db.memory.evaluations || {} });
+            const title = examTitle(draft.examKey, { evaluations: db.memory.evaluations || {}, classes: db.memory.classes || [] });
             applied.changes.forEach(change => {
                 if (change.kind === 'comment') return;
                 const label = value => (value === null || value === undefined ? 'aguardando correção' : `${formatPoints(value)} de ${formatPoints(change.possible)}`);
@@ -383,6 +388,24 @@ function createAdminCorrectionsRouter() {
                     details: { questionNumber: change.number, situacao: draft.correcao.situacao, versao: draft.correcao.versao },
                 });
             });
+            // Nada acima foi auditado (só comentário), mas a nota mudou: a entrega antiga, sem
+            // o retrato da prova (examSnapshot), é recalculada pela prova de hoje e a nota
+            // gravada pode não bater com a conta. A mudança de nota vai para a Auditoria como
+            // as outras (grade_regrade), com a nota antiga, a nova e o motivo.
+            const auditedChange = applied.completing || applied.changes.some(change => change.kind !== 'comment');
+            if (!auditedChange && (before.score !== after.score || applied.reopened)) {
+                recordGradeAudit(db.memory, {
+                    req,
+                    actor: matchedAdmin,
+                    submission: draft,
+                    action: 'grade_regrade',
+                    field: 'Nota',
+                    oldValue: `${title}: ${gradeLabel(before.score)}`,
+                    newValue: `${gradeLabel(after.score)} · recalculada pela prova atual ao salvar a correção`,
+                    reason: reason || undefined,
+                    details: { versao: draft.correcao.versao, scoreAntes: before.score, scoreDepois: after.score, semRetratoDaProva: !submission.examSnapshot },
+                });
+            }
             if (applied.completing) {
                 recordGradeAudit(db.memory, {
                     req,
@@ -426,7 +449,7 @@ function createAdminCorrectionsRouter() {
                 now: Date.now(),
             });
             if (!answered.ok) return res.status(answered.status).json(answered.body);
-            const title = examTitle(submission.examKey, { evaluations: db.memory.evaluations || {} });
+            const title = examTitle(submission.examKey, { evaluations: db.memory.evaluations || {}, classes: db.memory.classes || [] });
             recordGradeAudit(db.memory, {
                 req,
                 actor: matchedAdmin,

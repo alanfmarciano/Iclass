@@ -290,6 +290,11 @@ export default function BemVindoPage() {
     }} />
   }
 
+  // Assistente já concluído ou pulado (setup.assistenteConcluidoEm): o endereço /bem-vindo
+  // leva ao painel, onde o cartão Primeiros passos mostra o que falta. Reabrir os passos
+  // criaria outro curso e outra turma (conferência J3, D17 do P6).
+  if (checklist.data && checklist.data.assistentePendente === false) return <Navigate to="/" replace />
+
   function onContinue() {
     if (step === 0) return saveInstitution()
     if (step === 1) return saveCourse()
@@ -382,7 +387,7 @@ export default function BemVindoPage() {
 
           {step === 2 && (
             <section className="space-y-4" aria-label="Alunos e professores">
-              <p className="text-sm text-muted">Quando quiser, cadastre os alunos e as contas dos professores. Os atalhos abrem a tela certa; para voltar a este passo, abra de novo o endereço /bem-vindo ou o Dashboard.</p>
+              <p className="text-sm text-muted">Quando quiser, cadastre os alunos e as contas dos professores. Os atalhos abrem a tela certa; para voltar a este assistente enquanto não o concluir, abra o Dashboard. Depois de concluído, o cartão Primeiros passos do Dashboard mostra o que falta.</p>
               <div className="grid gap-3 sm:grid-cols-3">
                 <StepShortcut to="/alunos" icon={Users} title="Cadastrar alunos" text="Um por um, na turma." onOpen={() => markDone('pessoas')} />
                 <StepShortcut to="/alunos" icon={ScrollText} title="Importar planilha" text="Vários alunos de uma vez, pela tela Alunos." onOpen={() => markDone('pessoas')} />

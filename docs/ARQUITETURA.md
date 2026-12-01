@@ -34,7 +34,7 @@ backend/
 4. `express.static(web/dist, { index: false })` — o resto da raiz do build, sem entregar o `index.html` sozinho.
 5. Guard de RBAC do admin em `/api/admin` (`adminRbacGuard`).
 6. `previewSessionGuard` (fase 3, P5-S6a, `utils/previewAccess.js`): pedido com `x-preview-session` (pré-visualização como aluno) fora de `/api/admin` só passa nas rotas de leitura de `PREVIEW_READ_ROUTES`; as outras respondem 403 `preview_read_only`. Fica antes de `proctoring` porque `log-activity` grava.
-7. Routers montados: `proctoring`, `testmode`, `setupMode`, `common`, `student`, `admin` (dentro dele, depois de `createAdminCoursesRouter`, o `createAdminPreviewRouter` de `adminPreview.js`).
+7. Routers montados, nesta ordem: `proctoring`, `testmode`, `setupMode`, `public` (fase 3: validação do certificado e `/iclass-licencas.txt`, sem login), `common`, `privacy` (Termos e Privacidade), as rotas novas do aluno da fase 3 antes do `student.js` (`studentAssignments`, `studentAcademic`, `studentMessages`), `student` e `admin`. Dentro do `admin.js`, depois de `createAdminCoursesRouter`, os routers da fase 3 na ordem do plano: `adminAcademic` (com o `adminGrading` registrado nele), `adminCorrections`, `adminQuestionBank`, `adminAssignments`, `adminDiary`, `adminReports`, `adminCertificates`, `adminStudentImport`, `adminGradeImport`, `adminCoursePackage`, `adminGroups`, `adminPreview`, `adminMessages` e `adminGuardians` (conferida por `test/backend/admin-router-order.test.js`, que também confere que nenhum caminho deles é engolido por rota declarada antes).
 8. Fallback do app: qualquer outro caminho (inclusive `/`) recebe o `index.html` com no-store; `/assets` nunca chega aqui.
 9. `errorHandler` no fim.
 
@@ -107,6 +107,18 @@ O `db.health()` e o `db.ping()` (`database.js`, H3b) dão o estado da gravação
 | `studentAcademic.js` (autoatendimento) | frequência do aluno por disciplina e dias com falta (`GET /api/student/attendance`, B18, pela conta do boletim em `studentReport.buildStudentAttendance`) e troca do próprio telefone e do responsável (`POST /api/student/profile`, B18, auditada como `student_self_updated`); a frequência entra na prévia, o telefone não |
 | `public.js` | rotas públicas sem login, fora de `/api/admin` (fase 3): validação do certificado `GET /api/public/certificates/:codigo` (B16, 30 consultas por minuto por IP, só o que está impresso e a situação). No `createApp`, logo depois do `setupMode.js` e antes do `common.js` e do `privacy.js` (ordem conferida por `test/backend/public-routes.test.js`); cada subetapa acrescenta a sua num bloco próprio |
 | `adminPreview.js` | pré-visualização como aluno: abrir e encerrar a sessão de leitura (fase 3, P5-S6a) |
+| `adminCorrections.js` | correção do professor (fase 3, P3-S4a / A18): fila da tela Corrigir (`GET /api/admin/corrections`), leitura e gravação da correção de uma entrega (pontos, rubrica, comentários, concluir) e a resposta ao pedido de revisão da nota (A19); registra os provedores da fila "Precisa de você" (provas aguardando correção e pedidos de revisão), que somem com a turma encerrada |
+| `adminQuestionBank.js` | banco de questões (fase 3, P3-S9a): lista, criar, alterar, arquivar, apagar, importar de uma avaliação e de arquivo (prévia e confirmação) e exportar |
+| `adminDiary.js` | diário de classe (fase 3, B11 / P4-S7): conteúdo de cada aula do dia e do mês, na Chamada |
+| `adminReports.js` | central de relatórios (fase 3, B13 / P4-S9): catálogo, filtros, tela, CSV, XLSX, impressão e boletins da turma |
+| `adminStudentImport.js` | importar alunos por planilha (fase 3, C20 / P4-S6): modelo, simular e confirmar, com o histórico de matrícula |
+| `adminGradeImport.js` | importar as notas de uma avaliação por planilha (fase 3, C21 / P4-S15): modelo da turma, simular e confirmar, com as regras do lançamento manual (passadas pelo `admin.js`) |
+| `adminCoursePackage.js` | pacote de curso (fase 3, P4-S14): exportar um curso e importar (prévia e confirmação) entre instalações |
+| `adminGroups.js` | grupos de alunos da turma (fase 3, C17 / P5-S4): criar, alterar, sortear, arquivar e reativar; as regras ficam em `utils/classGroups.js` |
+| `adminMessages.js` | conversas com os alunos no painel (fase 3, P5-S7a): lista, nova conversa, mensagens, marcar como lida, encerrar e reabrir; a leitura pelo administrador de conversa de outra pessoa passa por `admin-open`, auditada (`conversation_read_by_admin`) |
+| `adminGuardians.js` | aviso ao responsável e registro do contato (fase 3, B19 / P5-S8): texto do aviso por aluno e por turma, contatos registrados e registro em lote |
+| `studentMessages.js` | comunicação do portal do aluno (fase 3, P5): grupos do aluno, caderno, conversas com o professor (lista, destinatários, nova, mensagens, lida, arquivar); montado antes do `student.js` |
+| `privacy.js` | Termos e Privacidade (fase 2, H8a): documentos publicados, aceite do aluno e "Meus dados" do aluno (`GET /api/student/my-data`); montado depois do `common.js` e antes das rotas do aluno |
 | `adminSystem.js` | configuração de sistema, endereços da rede (`network-info`) e endereço da sala com QR (`room-address`, H6a), flush de estado |
 | `proctoring.js` | monitoramento antifraude da prova |
 | `setupMode.js` | modo de setup/acesso rápido local |
