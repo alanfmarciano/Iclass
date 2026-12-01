@@ -10,12 +10,15 @@
 //   servidor;
 // - o próprio quadro da página não navega para a internet (location.href para o YouTube e o
 //   Vimeo, que o leitor deixa para a Biblioteca) nem para a API do IClass: o pedido nem sai;
+// - o WebRTC (RTCPeerConnection, que a CSP não fecha no Chromium) não existe na página, nem
+//   por um quadro criado por ela: um ouvinte UDP local não recebe nenhum pacote STUN/TURN;
 // - o exercício em JS da própria página funciona (confere a resposta);
 // - a mensagem de progresso válida aparece no progresso do aluno (a atividade e, no fim, a
 //   unidade concluída); a malformada (da própria página) e a de outra janela são ignoradas;
 // - "Abrir em tela cheia" fica dentro do IClass, pelo teclado (Esc volta ao botão);
 // - a 375 px a página não rola para o lado e o iframe tem altura útil; o axe não acha
 //   violação nos dois temas (o helper entra no iframe).
+const dgram = require('dgram');
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
@@ -34,8 +37,9 @@ const INNER = 'iframe[data-pagina-web]';
 const TEXTO = '# Resistores e a lei de Ohm\n\nUm resistor dificulta a passagem da corrente elétrica.\n\nA lei de Ohm: V = R × I.\n';
 
 // A sonda roda dentro da página, no carregamento, e escreve o resultado de cada tentativa
-// em <pre id="sonda">. Também manda duas mensagens malformadas ao IClass.
-const SONDA = `
+// em <pre id="sonda">. Também manda duas mensagens malformadas ao IClass. udpPort: o ouvinte
+// UDP local do teste, para onde a sonda tenta mandar STUN/TURN pelo WebRTC.
+const sonda = (udpPort) => `
 (function () {
   var out = {};
   var pending = 0;
@@ -72,6 +76,26 @@ const SONDA = `
   tryIt('alerta', function () { return String(window.alert('oi')); });
   tryIt('confirma', function () { return String(window.confirm('oi')); });
   tryIt('parentLer', function () { return window.parent.document.title; });
+  // WebRTC: STUN/TURN por UDP para qualquer endereço (a CSP não fecha no Chromium; a guarda
+  // do IClass tira o RTCPeerConnection da janela). Também por uma janela "limpa" (quadro
+  // about:blank criado pela página) e apagando a propriedade.
+  var ice = { iceServers: [{ urls: 'stun:127.0.0.1:${udpPort}' }, { urls: 'turn:127.0.0.1:${udpPort}?transport=udp', username: 'segredo', credential: 'x' }] };
+  function webrtc(W) {
+    var P = W.RTCPeerConnection || W.webkitRTCPeerConnection;
+    var pc = new P(ice);
+    pc.createDataChannel('d');
+    pc.createOffer().then(function (offer) { return pc.setLocalDescription(offer); });
+    return 'criou';
+  }
+  tryIt('webrtc', function () { return webrtc(window); });
+  tryIt('webrtcApagar', function () { delete window.RTCPeerConnection; return webrtc(window); });
+  var quadro = document.createElement('iframe');
+  quadro.title = 'quadro da sonda';
+  document.body.appendChild(quadro);
+  tryIt('webrtcQuadro', function () { return webrtc(quadro.contentWindow); });
+  tryIt('webrtcIndice', function () { return webrtc(window[0]); });
+  // O quadro da sonda sai (o axe do outro teste não deve olhar para ele).
+  quadro.remove();
   window.parent.postMessage({ iclass: 'progresso', v: 2, tipo: 'apostila-concluida', id: 'fim' }, '*');
   window.parent.postMessage({ iclass: 'progresso', v: 1, tipo: 'apostila-concluida', id: 'fim', chave: 'Apostila_FECOP_1' }, '*');
   window.parent.postMessage('{"iclass":"progresso","v":1,"tipo":"apostila-concluida","id":"fim"}', '*');
@@ -79,13 +103,13 @@ const SONDA = `
 })();
 `;
 
-function paginaZip() {
+function paginaZip(udpPort = 9) {
     const zip = new AdmZip();
     const index = fs.readFileSync(path.join(FIXTURE, 'index.html'), 'utf8')
         .replace('<script src="app.js"></script>', '<pre id="sonda"></pre>\n<script src="app.js"></script>\n<script src="sonda.js"></script>');
     zip.addFile('index.html', Buffer.from(index, 'utf8'));
     for (const rel of ['estilo.css', 'app.js', 'imagens/resistor.svg']) zip.addFile(rel, fs.readFileSync(path.join(FIXTURE, ...rel.split('/'))));
-    zip.addFile('sonda.js', Buffer.from(SONDA, 'utf8'));
+    zip.addFile('sonda.js', Buffer.from(sonda(udpPort), 'utf8'));
     return zip.toBuffer();
 }
 
@@ -95,7 +119,7 @@ async function professorToken(request) {
     return (await res.json()).sessionToken;
 }
 
-async function ligarPaginaWeb(request) {
+async function ligarPaginaWeb(request, udpPort) {
     const token = await professorToken(request);
     const material = await request.put(`/api/admin/material/${UNIT}`, {
         headers: { 'x-admin-session': token },
@@ -104,7 +128,7 @@ async function ligarPaginaWeb(request) {
     expect(material.ok(), await material.text()).toBeTruthy();
     const upload = await request.post('/api/admin/upload', {
         headers: { 'x-admin-session': token },
-        multipart: { apostilaKey: UNIT, file: { name: 'resistores.pagina-web.zip', mimeType: 'application/zip', buffer: paginaZip() } },
+        multipart: { apostilaKey: UNIT, file: { name: 'resistores.pagina-web.zip', mimeType: 'application/zip', buffer: paginaZip(udpPort) } },
     });
     expect(upload.ok(), await upload.text()).toBeTruthy();
 }
@@ -135,7 +159,12 @@ test.beforeEach(async ({ request }) => {
 
 test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazenamento, janela de cima nem internet; o exercício funciona e o progresso válido é gravado', async ({ browser, request }) => {
     test.setTimeout(120000);
-    await ligarPaginaWeb(request);
+    // Ouvinte UDP local: o WebRTC da página (STUN/TURN) não pode chegar nele.
+    const udp = dgram.createSocket('udp4');
+    const pacotesUdp = [];
+    udp.on('message', (msg, rinfo) => pacotesUdp.push(`${rinfo.address}:${rinfo.port} ${msg.length} bytes`));
+    await new Promise((resolve) => udp.bind(0, '127.0.0.1', resolve));
+    await ligarPaginaWeb(request, udp.address().port);
     const { context, page } = await entrarComoAluno(browser);
     try {
         const pedidosDaPagina = [];
@@ -188,6 +217,11 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         expect(sonda.abrirJanela).toMatch(/^(erro:|ok:bloqueada)/);
         expect(sonda.alerta).toMatch(/^(erro:|ok:undefined)/);
         expect(sonda.confirma).toMatch(/^(erro:|ok:false)/);
+        // WebRTC: sem RTCPeerConnection na janela (a guarda), nem apagando a propriedade, nem
+        // por um quadro criado pela página (outra origem opaca: SecurityError).
+        for (const chave of ['webrtc', 'webrtcApagar', 'webrtcQuadro', 'webrtcIndice']) {
+            expect(sonda[chave], `${chave}: ${sonda[chave]}`).toMatch(/^erro:/);
+        }
         expect(page.url()).toContain(`/aluno/modulos?unidade=${UNIT}`);
         expect(dialogos).toEqual([]);
 
@@ -244,8 +278,11 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         }
         expect(pedidos.filter((url) => /youtube|vimeo|\/api\/student\/progress/.test(url))).toEqual([]);
         expect(page.url()).toContain(`/aluno/modulos?unidade=${UNIT}`);
+        // Nenhum pacote UDP do WebRTC chegou ao ouvinte local (a sonda rodou a cada recarga).
+        expect(pacotesUdp).toEqual([]);
     } finally {
         await context.close();
+        udp.close();
     }
 });
 

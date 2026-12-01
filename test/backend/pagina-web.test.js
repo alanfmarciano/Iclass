@@ -117,6 +117,14 @@ function writeFiles() {
         { name: '../fora.html', data: '<p>fora</p>' },
         { name: 'SA1\\invertida.html', data: '<p>invertida</p>' },
         { name: 'SA1/latin.html', data: Buffer.from('<p>Ol\xe1</p>', 'latin1') },
+        // Guarda do WebRTC (rodada 2 do AG9c): começo com comentário, UTF-16 com BOM, XHTML e
+        // arquivos que não são HTML mas podem trazer <script> se a página navegar até eles.
+        { name: 'SA1/comentario.html', data: '<!-- feito pelo gerador -->\n<!DOCTYPE html>\n<html><head><meta charset="ISO-8859-1"><script>window.x = 1;</script></head><body></body></html>' },
+        { name: 'SA1/utf16.html', data: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('<!doctype html><p>Olá</p>', 'utf16le')]) },
+        { name: 'SA1/pagina.xhtml', data: '<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml"><head><title>X</title></head><body/></html>' },
+        { name: 'SA1/sem-raiz.xhtml', data: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+        { name: 'SA1/figura.svg', data: '<svg xmlns="http://www.w3.org/2000/svg"><script>new RTCPeerConnection()</script></svg>' },
+        { name: 'SA1/dados.xml', data: '<html xmlns="http://www.w3.org/1999/xhtml"><script>new RTCPeerConnection()</script></html>' },
     ]));
     fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_B), makeZip([
         { name: 'index.html', data: '<p>Página B</p><section data-iclass-secao="b-intro"></section><div data-iclass-atividade=\'b:1\'></div><p data-iclass-secao="com espaço"></p>' },
@@ -245,7 +253,8 @@ test('[UC-MATERIAL-103] a página e os arquivos saem com a CSP isolada, o tipo r
     const url = await pageUrlFor();
     const page = await request(app).get(url);
     assert.equal(page.status, 200);
-    assert.equal(page.headers['content-type'], 'text/html');
+    // O charset do <meta> vai para o cabeçalho (a guarda do WebRTC entra antes do <meta>).
+    assert.equal(page.headers['content-type'], 'text/html; charset=utf-8');
     assert.match(page.text, /<h1>Página A<\/h1>/);
     const csp = page.headers['content-security-policy'];
     const directives = csp.split(';').map(item => item.trim());
@@ -287,7 +296,74 @@ test('[UC-MATERIAL-103] a página e os arquivos saem com a CSP isolada, o tipo r
     // HEAD só com os cabeçalhos.
     const head = await request(app).head(`${base}estilo.css`);
     assert.equal(head.status, 200);
-    assert.match(head.headers['content-security-policy'], /^sandbox allow-scripts;/);
+    // O que não é HTML sai com a política sem programa (rodada 2 do AG9c).
+    assert.match(head.headers['content-security-policy'], /^sandbox; default-src 'none'; script-src 'none';/);
+});
+
+// Rodada 2 do AG9c: o WebRTC (RTCPeerConnection) manda UDP para qualquer endereço e a CSP não
+// o fecha no Chromium. Todo HTML sai com a guarda na frente de qualquer programa da página;
+// SVG, XML e o resto saem sem programa nenhum. A prova no navegador está no e2e
+// pagina-web.spec.js (um ouvinte UDP local não recebe nada).
+test('[UC-MATERIAL-103] guarda do WebRTC: todo HTML leva o <script> que tira o RTCPeerConnection antes de qualquer programa; SVG e XML saem sem programa', async () => {
+    const url = await pageUrlFor();
+    const base = url.replace(/apostila\.html$/, '');
+    const guardTag = `<script>${paginaWeb.GUARD_SCRIPT}</script>`;
+    assert.match(paginaWeb.GUARD_SCRIPT, /RTCPeerConnection/);
+    assert.ok(!/[<&]/.test(paginaWeb.GUARD_SCRIPT), 'sem < nem & (vale no XHTML)');
+
+    const page = await request(app).get(url);
+    // Depois do <!doctype> (modo padrão), antes do <html>, do <meta> e de todo <script> da página.
+    assert.ok(page.text.startsWith(`<!doctype html>${guardTag}<html lang="pt-BR">`), page.text.slice(0, 120));
+    assert.equal(page.headers['content-length'], String(Buffer.byteLength(page.text)));
+    assert.equal(page.headers['x-dns-prefetch-control'], 'off');
+    assert.match(page.headers['content-security-policy'], /^sandbox allow-scripts;/);
+
+    const comentario = await request(app).get(`${base}comentario.html`);
+    assert.ok(comentario.text.startsWith(`<!-- feito pelo gerador -->\n<!DOCTYPE html>\n${guardTag}<html>`), comentario.text.slice(0, 120));
+    assert.ok(comentario.text.indexOf(guardTag) < comentario.text.indexOf('window.x'));
+    assert.equal(comentario.headers['content-type'], 'text/html; charset=iso-8859-1');
+
+    // UTF-16 com BOM: a guarda entra nos mesmos bytes (UTF-16LE).
+    const utf16 = await request(app).get(`${base}utf16.html`).buffer(true).parse((res, done) => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => done(null, Buffer.concat(chunks)));
+    });
+    assert.equal(utf16.status, 200);
+    assert.deepEqual(utf16.body.subarray(0, 2), Buffer.from([0xff, 0xfe]));
+    assert.equal(utf16.body.subarray(2).toString('utf16le'), `<!doctype html>${guardTag}<p>Olá</p>`);
+
+    // XHTML: depois da raiz <html>; sem raiz <html>, sai sem programa.
+    const xhtml = await request(app).get(`${base}pagina.xhtml`);
+    assert.match(xhtml.text, new RegExp(`<html xmlns="http://www.w3.org/1999/xhtml">${guardTag.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}<head>`));
+    assert.match(xhtml.headers['content-security-policy'], /^sandbox allow-scripts;/);
+    const semRaiz = await request(app).get(`${base}sem-raiz.xhtml`);
+    assert.ok(!semRaiz.text.includes(guardTag));
+    assert.match(semRaiz.headers['content-security-policy'], /^sandbox; default-src 'none'; script-src 'none';/);
+
+    for (const name of ['figura.svg', 'dados.xml', 'app.js', 'estilo.css', 'imagens/a.png']) {
+        const response = await request(app).get(`${base}${name}`).buffer(true);
+        assert.equal(response.status, 200, name);
+        const csp = response.headers['content-security-policy'];
+        assert.match(csp, /^sandbox; default-src 'none'; script-src 'none';/, `${name}: ${csp}`);
+        for (const wanted of ["connect-src 'none'", "frame-ancestors 'self'", "base-uri 'none'"]) assert.ok(csp.includes(wanted), `${name}: falta ${wanted}`);
+        assert.equal(response.headers['x-dns-prefetch-control'], 'off');
+    }
+    // O arquivo que não é HTML não muda.
+    assert.equal((await request(app).get(`${base}figura.svg`).buffer(true)).body.toString(), '<svg xmlns="http://www.w3.org/2000/svg"><script>new RTCPeerConnection()</script></svg>');
+});
+
+test('[UC-MATERIAL-103] withGuard: sem começo reconhecido a guarda vai no início; UTF-8 com BOM fica depois do BOM', () => {
+    const tag = `<script>${paginaWeb.GUARD_SCRIPT}</script>`;
+    assert.equal(paginaWeb.withGuard(Buffer.from('<p>oi</p>'), '.html').toString(), `${tag}<p>oi</p>`);
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    const out = paginaWeb.withGuard(Buffer.concat([bom, Buffer.from('  <!DOCTYPE html><p>é</p>')]), '.htm');
+    assert.deepEqual(out.subarray(0, 3), bom);
+    assert.equal(out.subarray(3).toString('utf8'), `  <!DOCTYPE html>${tag}<p>é</p>`);
+    const be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('<!doctype html><p>', 'utf16le').swap16()]);
+    const outBe = paginaWeb.withGuard(be, '.html');
+    assert.equal(Buffer.from(outBe.subarray(2)).swap16().toString('utf16le'), `<!doctype html>${tag}<p>`);
+    assert.equal(paginaWeb.withGuard(Buffer.from('<svg/>'), '.xhtml'), null);
 });
 
 test("[UC-MATERIAL-103] caminho preso à raiz da página: '..', barra invertida, NUL, letra de unidade, link simbólico e programa", async () => {

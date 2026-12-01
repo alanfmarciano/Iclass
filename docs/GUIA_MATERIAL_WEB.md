@@ -104,6 +104,8 @@ elas:
 | `localStorage`, `sessionStorage` e `indexedDB` | bloqueados na área protegida | idem; o progresso que vale vai pelo aviso ao IClass (seção 3) |
 | outra página **dentro** da página (`<iframe>`, `<frame>`) | o quadro de dentro não abre (fica em branco) | ponha o conteúdo na própria página; um simulador vai em `simuladores/<nome>/` e vira unidade |
 | `Worker` e `SharedWorker` | bloqueados | rode o cálculo no programa da página |
+| WebRTC (`RTCPeerConnection`, `RTCDataChannel`) | o IClass tira esses nomes da página (mandariam dados para fora) | não use chamada de vídeo nem conexão entre alunos |
+| `<script>` dentro de um `.svg` ou `.xml` aberto sozinho | o que não é HTML abre sem programa | ponha o programa no HTML; o SVG como imagem (`<img>`) funciona normal |
 | abrir outra janela ou aba (`window.open`, `target="_blank"`) | bloqueado | mostre o conteúdo na própria página |
 | mudar a janela de cima (`window.top.location = ...`) | bloqueado | use os botões do leitor do IClass |
 | `alert`, `confirm` e `prompt` | bloqueados | escreva a mensagem na página (`elemento.textContent = ...`) |
@@ -112,6 +114,10 @@ elas:
 
 Use `try { ... } catch (e) { ... }` em volta de qualquer coisa que possa falhar, para um
 erro não parar o resto da página.
+
+O IClass põe um `<script>` curto no começo de cada HTML que entrega (logo depois do
+`<!DOCTYPE html>`), antes dos programas da página: é ele que tira o WebRTC. Não conte os
+`<script>` da página pela posição (`document.scripts[0]`); use um `id`.
 
 ## 3. Avisar o IClass do progresso (opcional)
 
@@ -192,7 +198,8 @@ Antes de entregar a pasta, confira:
 - [ ] Nenhum endereço começa com `http://`, `https://`, `//`, `/` ou `C:\`.
 - [ ] Os nomes dos arquivos no HTML batem com os da pasta, letra por letra.
 - [ ] Não uso `fetch`, formulário que envia, cookies, `localStorage`, `indexedDB`,
-      `Worker`, `<iframe>`, `window.open`, `alert` nem `confirm`.
+      `Worker`, `<iframe>`, WebRTC (`RTCPeerConnection`), `window.open`, `alert` nem
+      `confirm`.
 - [ ] A apostila funciona sem os links "Índice", "Anterior" e "Próximo" (no IClass eles
       não abrem) e sem abrir o PDF.
 - [ ] Os botões são `<button type="button">` e funcionam também pelo teclado (Tab e
