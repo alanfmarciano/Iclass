@@ -741,7 +741,7 @@ describe('[UC-LEITOR-005] Módulos do aluno · anotar trechos pelo teclado e lix
     '',
     'Texto da apostila para anotar pelo teclado.',
     '',
-    'Veja o [manual da rede](https://exemplo.local/manual) antes da aula.',
+    'Veja o [manual da rede](https://exemplo.local/manual) e a [**abertura**](#unidade-1) antes da aula.',
     '',
     '> Citação importante da aula.',
     '',
@@ -859,6 +859,42 @@ describe('[UC-LEITOR-005] Módulos do aluno · anotar trechos pelo teclado e lix
     fireEvent.keyDown(p.plain, { key: 'Enter' })
     fireEvent.keyUp(p.plain, { key: ' ' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  // Revisão do AG5: Enter num link gera um clique, que subia até o onclick do trecho e abria
+  // a anotação junto com o link (com o modo ligado ou desligado, pelo teclado ou pelo mouse).
+  it('o clique no link dentro do trecho (o que o Enter no link gera) segue o link e não abre a anotação, com o modo ligado ou desligado', async () => {
+    const article = await openKeyboardUnit()
+    const p = parts(article)
+    const external = within(p.withLink).getByRole('link', { name: 'manual da rede' })
+    const internal = within(p.withLink).getByRole('link', { name: 'abertura' })
+    // O jsdom não navega para fora; o clique ainda sobe até o trecho.
+    external.addEventListener('click', (event) => event.preventDefault())
+    const followed = []
+    const watch = (event) => followed.push(event.target.textContent)
+    article.addEventListener('click', watch)
+
+    const clickLinks = async () => {
+      fireEvent.click(external)
+      fireEvent.click(internal)
+      // Um clique dentro do link (no negrito dele) também é do link.
+      expect(internal.firstChild.tagName).toBe('STRONG')
+      fireEvent.click(internal.firstChild)
+      await readerEffectsDone()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    }
+    await clickLinks()
+    fireEvent.click(screen.getByRole('button', { name: 'Anotar trechos' }))
+    await waitFor(() => expect(p.withLink).toHaveAttribute('tabindex', '0'))
+    await clickLinks()
+    // Os cliques chegaram ao texto (ninguém parou o clique do link): só a anotação não abriu.
+    expect(followed).toEqual(['manual da rede', 'abertura', 'abertura', 'manual da rede', 'abertura', 'abertura'])
+    article.removeEventListener('click', watch)
+
+    // O clique no texto do mesmo trecho, fora do link, continua abrindo a anotação.
+    fireEvent.click(p.withLink)
+    const dialog = await screen.findByRole('dialog', { name: 'Anotação do parágrafo' })
+    expect(dialog).toHaveTextContent('Veja o manual da rede e a abertura antes da aula.')
   })
 
   it('o trecho já anotado diz "Revisar anotação"; o clique continua valendo sempre e abre a anotação do trecho de fora', async () => {

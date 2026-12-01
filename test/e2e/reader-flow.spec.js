@@ -562,6 +562,23 @@ test('[UC-LEITOR-005] anotar trechos só pelo teclado no celular, lixeiras do f�
         await expect(comLink).toHaveAttribute('tabindex', '0');
         await expect(comLink).not.toHaveAttribute('role');
 
+        // Enter no link de dentro do trecho segue o link e não abre a anotação (o clique que o
+        // Enter gera subia até o trecho e abria o diálogo junto). O link é de fora da rede da
+        // sala: o teste segura a navegação no próprio link, e o clique continua subindo.
+        const linkDoManual = comLink.getByRole('link');
+        await linkDoManual.evaluate((link) => {
+            window.__cliquesNoTrecho = 0;
+            link.addEventListener('click', (event) => event.preventDefault());
+            link.closest('p').addEventListener('click', () => { window.__cliquesNoTrecho += 1; });
+        });
+        await comLink.focus();
+        await page.keyboard.press('Tab');
+        await expect(linkDoManual).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => page.evaluate(() => window.__cliquesNoTrecho)).toBe(1);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(linkDoManual).toBeFocused();
+
         // 375 px sem rolagem lateral com o modo ligado e o aviso à vista.
         const medida = await larguras(page);
         expect(medida.doc.scroll, `página: ${JSON.stringify(medida)}`).toBeLessThanOrEqual(medida.doc.client);
@@ -587,6 +604,10 @@ test('[UC-LEITOR-005] anotar trechos só pelo teclado no celular, lixeiras do f�
         await expect(dialogo.getByRole('textbox')).toHaveValue('Anotado só com o teclado.');
         await page.keyboard.press('Escape');
         await expect(dialogo).toBeHidden();
+        // Desligado, o clique no link também é só do link.
+        await linkDoManual.click();
+        await expect.poll(() => page.evaluate(() => window.__cliquesNoTrecho)).toBe(2);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
 
         // Lixeira pelo teclado: Enter, confirmar, e a resposta some.
         await cartao.getByRole('button', { name: 'Excluir resposta' }).focus();

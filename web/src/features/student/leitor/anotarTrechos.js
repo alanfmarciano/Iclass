@@ -37,6 +37,26 @@ const FOCUSABLE_INSIDE = [
 const SPACE_KEYS = new Set([' ', 'Spacebar'])
 const PREVIOUS_TABINDEX = 'anotarTabindex'
 
+// Controles que podem estar dentro de um trecho (link, botão de copiar código, resumo de
+// <details>, campo). Enter num link gera um clique que sobe até o trecho: sem esta lista,
+// seguir o link pelo teclado (ou com o mouse) abria também o diálogo da anotação.
+const CONTROL_INSIDE = [
+  'a[href]', 'area[href]', 'button', 'input', 'select', 'textarea', 'summary', 'label',
+  'iframe', 'audio[controls]', 'video[controls]', '[contenteditable]:not([contenteditable="false"])',
+].join(', ')
+
+// O clique veio de um controle dentro do trecho? Então é do controle, não da anotação.
+// (Uma região de rolagem com tabindex, como a da tabela, não conta: clicar no texto dela
+// continua abrindo a anotação, como sempre.)
+export function clickFromControlInside(event, node) {
+  let target = event && event.target
+  // O alvo pode ser um nó de texto (evento disparado por código): vale o elemento dele.
+  if (target && target.nodeType !== 1) target = target.parentElement
+  if (!node || !target || typeof target.closest !== 'function') return false
+  const control = target.closest(CONTROL_INSIDE)
+  return !!control && control !== node && node.contains(control)
+}
+
 // Trechos de fora: os nós (em ordem de documento) que não estão dentro de outro nó da lista.
 export function annotationTargets(nodes) {
   const all = new Set(nodes)
@@ -92,7 +112,8 @@ export function enableAnnotationKeys(node, { annotated = false, onOpen } = {}) {
   }
   // Enter abre na hora, como um botão; Espaço abre ao soltar a tecla (também como um botão:
   // abrir ao apertar deixaria o soltar cair no primeiro botão do diálogo) e não rola a
-  // página. Tecla vinda de um link ou campo dentro do trecho é dele.
+  // página. Tecla vinda de um link ou campo dentro do trecho é dele (e o clique que o Enter
+  // no link gera também: clickFromControlInside, no onclick do trecho).
   node.onkeydown = (event) => {
     if (event.target !== node || event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key === 'Enter') {

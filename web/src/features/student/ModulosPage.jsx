@@ -46,6 +46,7 @@ import {
   ANOTAR_DICA_ID,
   ANOTAR_DICA_TEXTO,
   annotationTargets,
+  clickFromControlInside,
   disableAnnotationKeys,
   enableAnnotationKeys,
 } from './leitor/anotarTrechos'
@@ -296,7 +297,9 @@ export default function ModulosPage() {
         const id = recordId || annotationIdForNew(index, nodes.length, annotations)
         setAnnotation({ paragraphId: id, highlightedText: node.textContent.trim(), note: annotations[id]?.note || '' })
       }
-      node.onclick = open
+      // O clique num link ou outro controle dentro do trecho (também o que o Enter no link
+      // gera) é do controle: não abre a anotação.
+      node.onclick = (event) => { if (!clickFromControlInside(event, node)) open() }
       if (annotateMode) enableAnnotationKeys(node, { annotated: !!recordId, onOpen: open })
       else disableAnnotationKeys(node)
     })
