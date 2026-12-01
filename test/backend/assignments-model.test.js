@@ -166,7 +166,7 @@ test('janela efetiva: prazo individual nunca deixa o aluno com menos tempo que a
     assert.match(assignments.extensionWindowError(open, { dueAt: due + DAY, closeAt: due + 2 * DAY }).error, /não tem encerramento/);
 });
 
-test('aceite do envio: situação da tarefa, abertura, devolvida, 20 versões, encerramento e regra de atraso pelo requestAt', () => {
+test('[UC-TAREFAS-005] aceite do envio: situação da tarefa, abertura, devolvida, 20 versões, encerramento e regra de atraso pelo requestAt', () => {
     const t = task();
     const accept = (assignment, sub, now) => assignments.submissionAcceptance(assignment, sub, { now });
     assert.equal(accept(task({ status: 'rascunho' }), null, due - DAY).code, 'nao_publicada');
@@ -295,6 +295,37 @@ test('lista da turma, contagens da tarefa (contrato C4) e donos da entrega', () 
     assert.deepEqual(assignments.assignmentsForClass(memory, { courseId: 'DES', studentClass: '1DES', statuses: ['publicada'] }).map(item => item.id), [t.id]);
 });
 
+test('[UC-TAREFAS-009] situação de cada aluno nas contagens (assignmentRosterStatus) e contagens só de alguns alunos; dias de atraso como o desconto conta', () => {
+    const memory = {};
+    const { t } = seedClass(memory);
+    // Fábio sem envio e com a nota zero explícita: continua não entregue (D10).
+    memory.assignmentSubmissions.push({ ...assignments.newSubmissionRecord(t, { email: 'fabio@escola.local' }), status: 'devolvida', grade: { score: 0, finalScore: 0, versionGraded: 0 }, returnedAt: due + DAY });
+    const rows = assignments.assignmentRosterStatus(memory, t);
+    assert.deepEqual(rows.map(row => [row.studentEmail, row.entregue, row.atrasada, row.situacao]), [
+        ['ana@escola.local', true, false, 'devolvida'],
+        ['bruno@escola.local', true, true, 'corrigida'],
+        ['carla@escola.local', true, true, 'para_corrigir'],
+        ['fabio@escola.local', false, false, 'nao_entregue'],
+    ]);
+    // As contagens saem destas linhas: com todos, as de sempre.
+    assert.deepEqual(assignments.assignmentStatusSummary(memory, t), { alunos: 4, enviadas: 3, paraCorrigir: 1, atrasadas: 2, naoEntregues: 1, devolvidas: 1, corrigidas: 1, refazer: 0 });
+    // Só alguns alunos (e-mail em qualquer caixa, lista ou Set): só eles nas contagens.
+    assert.deepEqual(assignments.assignmentStatusSummary(memory, t, { emails: ['FABIO@escola.local', 'carla@escola.local'] }), { alunos: 2, enviadas: 1, paraCorrigir: 1, atrasadas: 1, naoEntregues: 1, devolvidas: 0, corrigidas: 0, refazer: 0 });
+    assert.deepEqual(assignments.assignmentRosterStatus(memory, t, { emails: new Set(['ana@escola.local']) }).map(row => row.studentEmail), ['ana@escola.local']);
+    assert.equal(assignments.assignmentStatusSummary(memory, t, { emails: [] }).alunos, 0, 'lista vazia: ninguém');
+    assert.deepEqual(assignments.assignmentRosterStatus(memory, null), []);
+    // Dias de atraso por dia iniciado: 1 min já é 1 dia; 24 h exatas, 1; 24 h e 1 ms, 2.
+    assert.equal(assignments.lateDaysStarted(0), 0);
+    assert.equal(assignments.lateDaysStarted(-5), 0);
+    assert.equal(assignments.lateDaysStarted(null), 0);
+    assert.equal(assignments.lateDaysStarted(60 * 1000), 1);
+    assert.equal(assignments.lateDaysStarted(DAY), 1);
+    assert.equal(assignments.lateDaysStarted(DAY + 1), 2);
+    // O desconto usa a mesma conta.
+    const desconto = task({ latePolicy: { mode: 'desconto', penaltyPerDayPct: 10, penaltyMaxPct: 50 } });
+    assert.equal(assignments.latePenaltyPct(desconto, DAY + 1), 10 * assignments.lateDaysStarted(DAY + 1));
+});
+
 test('notas de tarefa para o quadro (contrato C1, K1): só devolvidas, das publicadas da turma, com desconto', () => {
     const memory = {};
     const { t, archived } = seedClass(memory);
@@ -399,7 +430,7 @@ test('arquivo recebido: assinatura, texto, tamanho, sha256 em streaming e nada f
     assert.equal((await files.validateReceivedFile(null, rules)).code, 'file_missing');
 });
 
-test('gravação da versão: tudo ou nada em data/entregas/<tarefa>/<entrega>, com renameWithRetry', async () => {
+test('[UC-TAREFAS-007] gravação da versão: tudo ou nada em data/entregas/<tarefa>/<entrega>, com renameWithRetry', async () => {
     const asg = 'asg_1795000000000_aaaaaa';
     const asub = 'asub_1795000000000_bbbbbb';
     const first = { tempPath: writeReceiving('ok1.part', '%PDF-1'), file: { id: 'f_0000000000000001', ext: '.pdf', originalName: 'um.pdf' } };
@@ -467,7 +498,7 @@ test('limpeza de .recebendo: só o que tem mais de 1 h sai', async () => {
     assert.equal(await files.cleanupReceivingDir(), 0, 'sem a pasta: nada a fazer');
 });
 
-test('download: sempre attachment com o nome acentuado, nosniff e CSP sandbox; inline só imagem e PDF', () => {
+test('[UC-TAREFAS-007] download: sempre attachment com o nome acentuado, nosniff e CSP sandbox; inline só imagem e PDF', () => {
     const headers = files.downloadHeaders({ originalName: 'Relatório final.pdf', ext: '.pdf' });
     assert.equal(headers['Content-Type'], 'application/pdf');
     assert.equal(headers['Content-Disposition'], `attachment; filename="Relatorio final.pdf"; filename*=UTF-8''${encodeURIComponent('Relatório final.pdf')}`);
@@ -490,7 +521,7 @@ test('lixeira: arquivo de entrega é só do administrador', () => {
     assert.equal(storage.isAdminOnlyTrashEntry({ originalRel: 'uploads/material.pdf', courseId: 'DES' }), false);
 });
 
-test('data/entregas nunca entra no backup (contrato C7)', async () => {
+test('[UC-TAREFAS-007] data/entregas nunca entra no backup (contrato C7)', async () => {
     assert.deepEqual(backupArchive.FOLDER_PREFIXES, ['content', 'data/alunos', 'cursos_arquivados', 'data/uploads']);
     assert.equal(backupArchive.folderSources().some(source => path.resolve(source.dir).startsWith(path.resolve(runtimePaths.ASSIGNMENT_FILES_DIR))), false);
     assert.equal(backupArchive.excludedDirs().has(path.resolve(runtimePaths.ASSIGNMENT_FILES_DIR)), true);

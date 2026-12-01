@@ -1820,18 +1820,45 @@ function studentEmailPeriods(student, changes) {
 //   ninguém usa hoje, vale o período (o registro da época do outro dono é dele, como a
 //   auditoria antiga, de versões que não renomeavam). Nos campos que não são
 //   renomeados (logins, autoria, texto livre, contestação), vale sempre o período.
+// - cadastro mesclado neste (C22 / P4-S4, D24: mergedInto = o id deste aluno, também em
+//   cadeia, quando o que saiu já tinha recebido outro): os e-mails dele (com as trocas
+//   dele) são deste aluno em qualquer data e em qualquer campo. A mesclagem passa os
+//   registros para o e-mail de quem ficou; o que continua com o e-mail do que saiu (a
+//   trilha de auditoria dele, os logins, a entrada student_merged) também é deste aluno
+//   na anonimização, no apagar de vez e em Meus dados.
+function mergedStudentsOf(students, self) {
+    const id = self && typeof self.id === 'string' ? self.id.trim() : '';
+    if (!id) return [];
+    const ids = new Set([id]);
+    const out = [];
+    for (let added = true; added;) {
+        added = false;
+        students.forEach(student => {
+            if (student === self || out.includes(student)) return;
+            const target = typeof student.mergedInto === 'string' ? student.mergedInto.trim() : '';
+            if (!target || !ids.has(target)) return;
+            out.push(student);
+            if (typeof student.id === 'string' && student.id) ids.add(student.id);
+            added = true;
+        });
+    }
+    return out;
+}
+
 function studentEmailOwnership(memory, email) {
     const current = normalizeEmailValue(email);
-    if (!current) return { emails: [], owns: () => false };
+    if (!current) return { emails: [], owns: () => false, merged: [] };
     const changes = emailChanges(memory);
     const students = ((memory && memory.students) || []).filter(Boolean);
     const self = students.find(student => normalizeEmailValue(student.email) === current) || { email: current };
     const selfPeriods = studentEmailPeriods(self, changes);
-    const emails = [...new Set(selfPeriods.map(period => period.email))];
+    const merged = mergedStudentsOf(students, self);
+    const mergedEmails = merged.flatMap(student => studentEmailPeriods(student, changes).map(period => period.email));
+    const emails = [...new Set([...selfPeriods.map(period => period.email), ...mergedEmails])];
     const known = new Set(emails);
     const foreign = new Map();
     students.forEach(student => {
-        if (student === self || normalizeEmailValue(student.email) === current) return;
+        if (student === self || normalizeEmailValue(student.email) === current || merged.includes(student)) return;
         studentEmailPeriods(student, changes).forEach(period => {
             if (!known.has(period.email)) return;
             if (!foreign.has(period.email)) foreign.set(period.email, []);
@@ -1842,6 +1869,10 @@ function studentEmailOwnership(memory, email) {
     // Quem usa hoje cada e-mail do aluno e se chegou a ele por uma troca registrada
     // (a cadeia de períodos tem mais de um e-mail).
     const holders = new Map([[current, { isSelf: true, arrived: selfPeriods.length > 1 }]]);
+    merged.forEach(student => {
+        const address = normalizeEmailValue(student.email);
+        if (address && !holders.has(address)) holders.set(address, { isSelf: true, arrived: true });
+    });
     students.forEach(student => {
         const address = normalizeEmailValue(student.email);
         if (!known.has(address) || holders.has(address)) return;
@@ -1859,7 +1890,10 @@ function studentEmailOwnership(memory, email) {
         if (!when) return candidate === current;
         return !others.some(period => when.start <= period.end && when.end >= period.start);
     };
-    return { emails, owns };
+    // merged: os cadastros mesclados neste (os registros de memory.students), para quem
+    // precisa também do nome e da matrícula deles (o contexto dos handlers do ciclo de
+    // vida, que tiram o nome dos textos livres; C22, rodada 3).
+    return { emails, owns, merged };
 }
 
 function deletedCopyEmail(copy) {
@@ -2016,6 +2050,16 @@ function anonymizeStudentAuditTrail(memory, identity = {}, { at = new Date().toI
         if (!entry || typeof entry !== 'object') return;
         const copy = entry.details && entry.details.deletedSubmission;
         const aboutStudent = isAboutStudent(entry);
+        // Mesclagem (C22, contrato da auditoria): a entrada student_merged é do cadastro
+        // que ficou e guarda em details.mergedEmail o e-mail do que saiu. Anonimizar ou
+        // apagar o que saiu sozinho (pela tela Cadastros encerrados) tira dela só esse
+        // e-mail; o resto da entrada é do outro cadastro, que continua vivo.
+        if (!aboutStudent && entry.action === 'student_merged' && entry.details && typeof entry.details === 'object'
+            && owns(entry.details.mergedEmail, entry, 'renamed') && living.has(normalizeEmailValue(entry.studentEmail))) {
+            memory.auditLogs[index] = { ...entry, details: { ...entry.details, mergedEmail: replacementEmail } };
+            changed += 1;
+            return;
+        }
         if (!aboutStudent && living.has(normalizeEmailValue(entry.studentEmail))) return;
         // E-mails do aluno nesta entrada (na data dela; o de professor fica).
         const entryEmails = emails.filter(email => owns(email, entry, 'anyone'));
@@ -2288,6 +2332,7 @@ module.exports = {
     anonymizeStudentAuditTrail,
     anonymizeStudentExamRecords,
     studentEmailOwnership,
+    mergedStudentsOf,
     buildApplicationAuditTrail,
     buildStudentReportModules,
     consolidatedStudentAverage,

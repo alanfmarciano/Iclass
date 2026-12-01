@@ -37,8 +37,10 @@ const { logError } = require('./errorLog.js');
 const { recordAudit } = require('./audit.js');
 const {
     ANONYMIZED_STATUS,
+    displayName,
     isAnonymizedStudent,
     isClosedStudentStatus,
+    isMergedStudent,
     lastStatusChangeIndex,
     normalizeEmail,
     studentClassEntries,
@@ -48,9 +50,11 @@ const {
     anonymizeStudentAuditTrail,
     tidyScrubbedText,
     anonymizeStudentExamRecords,
+    mergedStudentsOf,
     studentEmailOwnership,
 } = require('./gradebook.js');
 const { revokeStudentSession } = require('./authSessions.js');
+const { newStudentId } = require('./studentIdentity.js');
 const fileStore = require('./storage.js');
 const studentData = require('./studentDataHandlers.js');
 const { anonymizeReviewRequests } = require('./examReviewRequests.js');
@@ -461,7 +465,8 @@ function splitPurgeCounts(counts) {
 
 // Cópia profunda da memória (só as coleções, sem funções) e a volta para ela: as chaves
 // que mudaram recebem a cópia de antes, as que não existiam saem e as que não mudaram
-// ficam como estão (mesmo objeto).
+// ficam como estão (mesmo objeto). A mesclagem de cadastros (utils/studentMerge.js, C22)
+// usa as mesmas.
 function snapshotMemory(memory) {
     return structuredClone(Object.fromEntries(Object.entries(memory).filter(([, value]) => typeof value !== 'function')));
 }
@@ -497,12 +502,20 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     const before = studentData.hasStudentDataHandlers(anonymize ? 'anonymize' : 'purge') ? snapshotMemory(memory) : null;
     const pseudonym = anonymize ? newPseudonym(memory) : null;
     const replacement = anonymize ? pseudonym.email : '';
+    // Cadastros mesclados neste (C22 / P4-S4): o duplicado que saiu da mesclagem é a
+    // mesma pessoa. Os registros com o e-mail dele já entram pela posse dos e-mails
+    // (studentEmailOwnership junta os mesclados); o cadastro dele é anonimizado junto
+    // (com pseudônimo próprio, porque o e-mail é a chave do cadastro) ou sai junto, e o
+    // nome e a matrícula dele também saem dos textos.
+    const mergedRecords = mergedStudentsOf((memory.students || []).filter(Boolean), student);
+    const personNames = [student.name, student.nomeSocial, ...mergedRecords.flatMap(item => [item.name, item.nomeSocial])];
+    const personMatriculas = [student.matricula, ...mergedRecords.map(item => item.matricula)];
     // O motivo digitado pode citar o aluno ("pedido da Ana Souza"): o nome, o e-mail e a
     // matrícula saem dele antes de ir para a auditoria.
     const cleanReason = scrubReason(reason, {
         emails,
-        names: [student.name, student.nomeSocial],
-        matriculas: [student.matricula],
+        names: personNames,
+        matriculas: personMatriculas,
         replacement: anonymize ? pseudonym.name : 'aluno',
     });
 
@@ -515,13 +528,53 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     const index = (memory.students || []).indexOf(student);
     if (anonymize) memory.students[index] = anonymizedStudentRecord(student, pseudonym, { actor, at, closedSince });
     else memory.students = memory.students.filter(item => item !== student);
+    // Os mesclados nele (ver acima): anonimizados no lugar, continuando marcados como
+    // mesclados (não voltam a ser editados nem reativados), ou fora da lista.
+    // O cadastro anonimizado não leva o id de antes (o boot dá um novo, ensureStudentIds).
+    // Com mesclados, o anonimizado e os mesclados ganham id novo já, e o mergedInto dos
+    // mesclados aponta para o id novo (também em cadeia): o elo entre os anonimizados
+    // continua, e apagar de vez o anonimizado depois leva junto os mesclados nele (C22,
+    // rodada 3: o mergedInto ficava apontando para um id que não existia mais).
+    const mergedReplacements = new Map();
+    if (mergedRecords.length) {
+        if (anonymize) {
+            const taken = new Set((memory.students || []).map(item => item && item.id).filter(Boolean));
+            const freshId = () => {
+                const id = newStudentId(taken);
+                taken.add(id);
+                return id;
+            };
+            const renewed = new Map();
+            const anonymizedSelf = memory.students[index];
+            anonymizedSelf.id = freshId();
+            if (student.id) renewed.set(student.id, anonymizedSelf.id);
+            mergedRecords.forEach(item => {
+                const position = memory.students.indexOf(item);
+                if (position < 0) return;
+                const record = {
+                    ...anonymizedStudentRecord(item, newPseudonym(memory), { actor, at, closedSince: item.statusChangedAt || null }),
+                    id: freshId(),
+                    mergedInto: item.mergedInto,
+                    mergedAt: item.mergedAt || null,
+                };
+                if (item.id) renewed.set(item.id, record.id);
+                memory.students[position] = record;
+                mergedReplacements.set(item, record);
+            });
+            mergedReplacements.forEach(record => {
+                if (renewed.has(record.mergedInto)) record.mergedInto = renewed.get(record.mergedInto);
+            });
+        } else {
+            memory.students = memory.students.filter(item => !mergedRecords.includes(item));
+        }
+    }
 
     // Notas: com o pseudônimo, ou fora.
     if (anonymize) {
         const scrubText = text => scrubReason(text, {
             emails,
-            names: [student.name, student.nomeSocial],
-            matriculas: [student.matricula],
+            names: personNames,
+            matriculas: personMatriculas,
             replacement: pseudonym.name,
         });
         memory.submissions = (memory.submissions || []).map(item => (item && item.student && ownedRecord(item, item.student.email) ? anonymizedSubmission(item, pseudonym, scrubText) : item));
@@ -545,8 +598,8 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
     anonymizeStudentAuditTrail(memory, {
         emails,
         owns,
-        names: [student.name, student.nomeSocial],
-        matriculas: [student.matricula],
+        names: personNames,
+        matriculas: personMatriculas,
         replacementEmail: replacement,
         replacementName: anonymize ? pseudonym.name : undefined,
     }, { at: atIso });
@@ -654,6 +707,11 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
         deletedBy: actor,
         asName: anonymize ? fileStore.studentFolderName(memory.students[index]) : undefined,
     });
+    // A pasta de cada cadastro mesclado nele (os documentos de antes da mesclagem).
+    mergedRecords.forEach(item => moveStudentFolderToTrash(memory, item, studentFiles, {
+        deletedBy: actor,
+        asName: anonymize && mergedReplacements.has(item) ? fileStore.studentFolderName(mergedReplacements.get(item)) : undefined,
+    }));
 
     // Entrada da auditoria sem dado pessoal: no anonimizar, só o pseudônimo; no apagar,
     // nem isso (só as contagens e o motivo).
@@ -665,7 +723,7 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
             category: 'student',
             studentEmail: pseudonym.email,
             reason: cleanReason,
-            details: { ref: pseudonym.ref, kept: counts },
+            details: { ref: pseudonym.ref, kept: counts, ...(mergedRecords.length ? { mesclados: mergedRecords.length } : {}) },
         }, { timestamp: at });
     } else {
         recordAudit(memory, {
@@ -674,7 +732,7 @@ function applyCascade(db, { mode, student, ownership, keystrokeRows, actor, reas
             action: 'student_purged',
             category: 'student',
             reason: cleanReason,
-            details: { removed: purgeCounts.removed, kept: purgeCounts.kept, wasAnonymized: isAnonymizedStudent(student) },
+            details: { removed: purgeCounts.removed, kept: purgeCounts.kept, wasAnonymized: isAnonymizedStudent(student), ...(mergedRecords.length ? { mesclados: mergedRecords.length } : {}) },
         }, { timestamp: at });
     }
 
@@ -805,9 +863,18 @@ function closedStudentRows(memory, { sinceOf }) {
             if (aluno) Object.assign(byEmail.get(normalizeEmail(student.email)), studentData.countStudentData(memory, aluno));
         });
     }
+    // Mesclado em outro (C22): a tela diz em quem e não oferece Reativar.
+    const byId = new Map((memory.students || []).filter(item => item && typeof item.id === 'string' && item.id).map(item => [item.id, item]));
     return closed.map(student => {
         const anonymized = isAnonymizedStudent(student);
+        const mergedTarget = isMergedStudent(student) ? byId.get(student.mergedInto) || null : null;
+        const merged = isMergedStudent(student) ? {
+            mergedInto: student.mergedInto,
+            mergedAt: Number(student.mergedAt) || null,
+            mergedIntoName: mergedTarget && !anonymized && !isAnonymizedStudent(mergedTarget) ? displayName(mergedTarget) : '',
+        } : {};
         return {
+            ...merged,
             email: student.email,
             name: student.name || '',
             nomeSocial: anonymized ? '' : (student.nomeSocial || ''),
@@ -837,4 +904,6 @@ module.exports = {
     closedStudentRows,
     scrubReason,
     pseudonymNameFromEmail,
+    snapshotMemory,
+    restoreMemory,
 };

@@ -43,9 +43,12 @@
 //
 // 'aluno' (e 'fica' e 'sai') é o contexto de studentDataContext: { student (o cadastro
 // como estava antes do passo), email (o atual, minúsculo), id (students[].id ou null),
-// emails (todos os e-mails que ele já usou), owns(e-mail, registro, tipo) }. owns é o
-// de studentEmailOwnership (gradebook.js), o mesmo da anonimização e de Meus dados:
-// cada e-mail só no período em que foi do aluno. 'pseudonimo' é { ref, email, name }.
+// emails (todos os e-mails que ele já usou), owns(e-mail, registro, tipo), merged (os
+// cadastros mesclados nele: { id, name, nomeSocial, matricula }), names e matriculas (os
+// nomes, nomes sociais e matrículas do cadastro e dos mesclados, para tirar do texto
+// livre) }. owns é o de studentEmailOwnership (gradebook.js), o mesmo da anonimização e
+// de Meus dados: cada e-mail só no período em que foi do aluno. 'pseudonimo' é { ref,
+// email, name }.
 //
 // Registro: registerStudentDataHandler({ collection, label, ...funções }) devolve a
 // função que o retira (testes). collection é o nome da coleção (chave da seção de Meus
@@ -146,16 +149,41 @@ function hasStudentDataHandlers(name) {
     return name ? withFunction(name).length > 0 : studentDataHandlers().length > 0;
 }
 
-// Contexto do aluno para os handlers a partir do cadastro e da posse dos e-mails.
+function uniqueTexts(values) {
+    const out = [];
+    values.forEach(value => {
+        const item = typeof value === 'string' ? value.trim() : '';
+        if (item && !out.includes(item)) out.push(item);
+    });
+    return out;
+}
+
+// Contexto do aluno para os handlers a partir do cadastro e da posse dos e-mails. Os
+// cadastros mesclados neste (ownership.merged, de studentEmailOwnership; C22) são a mesma
+// pessoa: entram em merged (id, nome, nome social e matrícula de cada um) e nos nomes e
+// matrículas que o handler tira do texto livre ao anonimizar ou apagar (names e
+// matriculas: os do cadastro e os dos mesclados). Sem isso, a conversa que citava o nome
+// ou a matrícula do cadastro que saiu os guardava depois de anonimizar o que ficou.
 function studentContextFrom(student, ownership) {
     const record = student && typeof student === 'object' ? student : {};
     const own = ownership && typeof ownership.owns === 'function' ? ownership : { emails: [], owns: () => false };
+    const merged = (Array.isArray(own.merged) ? own.merged : [])
+        .filter(item => item && typeof item === 'object' && item !== record)
+        .map(item => Object.freeze({
+            id: typeof item.id === 'string' && item.id ? item.id : null,
+            name: typeof item.name === 'string' ? item.name : '',
+            nomeSocial: typeof item.nomeSocial === 'string' ? item.nomeSocial : '',
+            matricula: typeof item.matricula === 'string' || typeof item.matricula === 'number' ? String(item.matricula) : '',
+        }));
     return Object.freeze({
         student: record,
         email: normalizeEmail(record.email),
         id: typeof record.id === 'string' && record.id ? record.id : null,
         emails: [...own.emails],
         owns: own.owns,
+        merged: Object.freeze(merged),
+        names: Object.freeze(uniqueTexts([record.name, record.nomeSocial, ...merged.flatMap(item => [item.name, item.nomeSocial])])),
+        matriculas: Object.freeze(uniqueTexts([record.matricula === undefined || record.matricula === null ? '' : String(record.matricula), ...merged.map(item => item.matricula)])),
     });
 }
 
@@ -200,13 +228,42 @@ function deferredEffects(result) {
 function anonymizeStudentData(memory, aluno, pseudonimo) {
     const effects = [];
     withFunction('anonymize').forEach(handler => effects.push(...deferredEffects(handler.anonymize(memory, aluno, pseudonimo))));
+    scrubMergedFromEmails(memory, aluno);
     return effects;
 }
 
 function purgeStudentData(memory, aluno) {
     const effects = [];
     withFunction('purge').forEach(handler => effects.push(...deferredEffects(handler.purge(memory, aluno))));
+    scrubMergedFromEmails(memory, aluno);
     return effects;
+}
+
+// Depois dos handlers do anonimizar e do apagar de vez (C22, rodada 2): nenhum
+// mergedFrom de coleção com handler fica com um e-mail do aluno (os que ele já usou,
+// também os dos cadastros mesclados nele). A mesclagem não grava mais o e-mail ali
+// (mergeOwnedRecords), mas o registro que ficou com outro aluno (a conversa encerrada,
+// o grupo) não é dele e o handler não o toca; isto vale para o que foi gravado antes e
+// para um handler novo que ainda grave o e-mail. Devolve quantos tirou.
+function scrubMergedFromEmails(memory, aluno) {
+    const emails = new Set([...(aluno && Array.isArray(aluno.emails) ? aluno.emails : []), aluno && aluno.email]
+        .map(normalizeEmail).filter(Boolean));
+    if (!emails.size || !memory || typeof memory !== 'object') return 0;
+    let scrubbed = 0;
+    new Set(studentDataHandlers().map(handler => handler.collection)).forEach(collection => {
+        const records = memory[collection];
+        if (!Array.isArray(records)) return;
+        records.forEach(record => {
+            if (!record || typeof record !== 'object' || !Array.isArray(record.mergedFrom)) return;
+            record.mergedFrom.forEach(entry => {
+                if (!entry || typeof entry !== 'object' || typeof entry.studentEmail !== 'string') return;
+                if (!emails.has(normalizeEmail(entry.studentEmail))) return;
+                entry.studentEmail = null;
+                scrubbed++;
+            });
+        });
+    });
+    return scrubbed;
 }
 
 function mergeStudentData(memory, fica, sai) {
@@ -308,7 +365,9 @@ function relinkRecordsByEmail(memory, records, idsPorEmail, { emailField = 'stud
 //   ou sozinhas (se não tiver);
 // - mesma chave em coleção sem versões: o registro do 'sai' muda de dono e fica
 //   arquivado (archive) com mergedFrom.
-// mergedFrom é uma lista de { studentEmail, studentId, recordId, at, ...summary(sai) }.
+// mergedFrom é uma lista de { studentId, recordId, at, ...summary(sai) }, sem o e-mail
+// do 'sai' (C22, rodada 2: o id basta, e o e-mail ficaria na base depois de anonimizar
+// ou apagar os dois; origin.studentEmail é ignorado).
 // Muda os registros no lugar e devolve { records (a lista nova), moved, joined,
 // archived }; o handler grava records de volta na coleção.
 function mergeOwnedRecords(records, {
@@ -337,7 +396,6 @@ function mergeOwnedRecords(records, {
         if (key !== null && !ficaByKey.has(key)) ficaByKey.set(key, record);
     });
     const mergedEntry = record => ({
-        studentEmail: normalizeEmail(origin.studentEmail) || null,
         studentId: origin.studentId || null,
         recordId: record && record.id !== undefined ? record.id : null,
         at,
@@ -420,4 +478,5 @@ module.exports = {
     studentDataSectionsMeta,
     relinkRecordsByEmail,
     mergeOwnedRecords,
+    scrubMergedFromEmails,
 };

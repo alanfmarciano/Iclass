@@ -157,6 +157,9 @@ const PHASE3_ROUTES = [
     ['GET', '/reports/report-cards', 'reports.view'],
     ['GET', '/reports/filter-options', 'reports.view'],
     ['GET', '/reports/responsaveis-a-avisar', 'reports.view'],
+    // Entregas pendentes (C23): reports.view na rota; page.assignments é a permissão
+    // própria do relatório, conferida pelo motor (403 report_forbidden).
+    ['GET', '/reports/entregas-pendentes', 'reports.view'],
     ['GET', '/students/import/template', 'students.import'],
     ['POST', '/students/import', 'students.import'],
     ['GET', '/submissions/import/template', 'page.results'],

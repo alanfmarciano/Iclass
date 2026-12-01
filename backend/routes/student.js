@@ -35,7 +35,7 @@ const {
     sendInternalError
 } = require('../middlewares.js');
 const { isFullAdmin, accountScopeKind, outOfScopeMessage } = require('../utils/adminRoles.js');
-const { extractStudentFields, validateStudentFields, DEFAULT_STATUS, studentClassEntries, primaryStudentClassName } = require('../utils/students.js');
+const { extractStudentFields, validateStudentFields, DEFAULT_STATUS, studentClassEntries, primaryStudentClassName, isMergedStudent, mergeTargetOf } = require('../utils/students.js');
 const { recordLoginLog } = require('../utils/security.js');
 const legalAcceptance = require('../utils/legalAcceptance.js');
 const studentFeeds = require('../utils/studentFeeds.js');
@@ -1501,7 +1501,10 @@ router.post('/api/student/recover', STUDENT_SCHEMAS.recover, (req, res) => {
     const students = readJSON(DB_STUDENTS_FILE);
     // E-mail ou matrícula, como no login (C1 / P4-S3): matrícula repetida não marca ninguém.
     const normalizedEmail = studentIdentity.resolveStudentLogin(db.memory, String(email)).login.toLowerCase();
-    const student = students.find(s => s.email && s.email.toLowerCase() === normalizedEmail);
+    const found = students.find(s => s.email && s.email.toLowerCase() === normalizedEmail);
+    // E-mail de um cadastro mesclado em outro (C22): o pedido vai para o cadastro que
+    // ficou, o único que entra (o mesclado não tem senha).
+    const student = found && isMergedStudent(found) ? mergeTargetOf(students, found) : found;
 
     // Resposta igual com ou sem cadastro: não revela quais e-mails ou matrículas existem.
     if (student) {

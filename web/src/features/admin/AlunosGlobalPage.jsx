@@ -216,7 +216,7 @@ export default function AlunosGlobalPage() {
             {r.isOnline && <span className="absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full bg-success border-2 border-surface" title="Online agora" />}
           </span>
           <div className="min-w-0">
-            <span className="block truncate text-text">{displayName(r)}{r.matriculaRepetida && <Badge tone="warning" className="ml-2 whitespace-nowrap">matrícula repetida</Badge>}</span>
+            <span className="block truncate text-text">{displayName(r)}{r.matriculaRepetida && <Badge tone="warning" className="ml-2 whitespace-nowrap">matrícula repetida</Badge>}{r.mergedInto && <Badge tone="neutral" className="ml-2 whitespace-nowrap">mesclado</Badge>}</span>
             <span className={`block text-xs text-subtle truncate${!hasSocial && isPlaceholderEmail(r.email) ? ' italic' : ''}`}>{hasSocial ? r.name : displayEmail(r.email)}</span>
           </div>
         </div>)

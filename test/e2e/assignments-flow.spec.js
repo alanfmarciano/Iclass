@@ -48,7 +48,7 @@ test.beforeEach(async ({ request }) => {
     await request.post('/api/test/seed');
 });
 
-test('aluno no celular envia PDF e foto da atividade, vê o comprovante e depois a nota devolvida', async ({ browser, request }) => {
+test('[UC-TAREFAS-008] aluno no celular envia PDF e foto da atividade, vê o comprovante e depois a nota devolvida', async ({ browser, request }) => {
     test.setTimeout(90000);
     const token = await professorToken(request);
     const headers = { 'x-admin-session': token };
@@ -96,7 +96,8 @@ test('aluno no celular envia PDF e foto da atividade, vê o comprovante e depois
     await page.getByRole('link', { name: 'Atividades', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Atividades', exact: true })).toBeVisible();
     const todo = page.getByRole('region', { name: /^A fazer/ });
-    await expect(todo.getByText('A fazer', { exact: true })).toBeVisible();
+    // O seed também põe tarefas a fazer na turma (C23): confere o cartão desta.
+    await expect(todo.getByRole('listitem').filter({ hasText: 'Relatório da prática de redes' }).getByText('A fazer', { exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page, 'Lista de atividades');
     await expectNoWcagViolations(page, 'Lista de atividades');
 

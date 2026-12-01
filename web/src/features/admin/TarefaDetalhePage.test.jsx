@@ -110,7 +110,7 @@ describe('Detalhe da tarefa', () => {
     expect(rowOf('Eva Rocha')).toBeTruthy()
   })
 
-  it('corrige e devolve: o corpo vai para /grade e a linha muda na hora; "Próximo aluno" segue a fila de quando abriu', async () => {
+  it('[UC-TAREFAS-006] corrige e devolve: o corpo vai para /grade e a linha muda na hora; "Próximo aluno" segue a fila de quando abriu', async () => {
     const user = userEvent.setup()
     const returnedRow = { ...roster[0], status: 'devolvida', returnedAt: NOW, grade: { score: 85, penaltyPct: 0, finalScore: 85, comment: 'Bom', versionGraded: 2, penaltyWaived: false } }
     mocks.post.mockImplementation(async (path) => {

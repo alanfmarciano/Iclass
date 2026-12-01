@@ -159,7 +159,7 @@ describe('BackupCard', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirme a senha para baixar' })).not.toBeInTheDocument())
   })
 
-  it('[UC-BACKUP-006] backups da atualização e de antes de juntar cadastros aparecem com nome em português, não com o código', () => {
+  it('[UC-BACKUP-006] backups da atualização e de antes de mesclar cadastros aparecem com nome em português, não com o código', () => {
     setData({ list: { ...LIST, itens: [
       { local: 'servidor', nome: 'pre-atualizacao_dados_2026-11-30T08-00-00-000Z.zip', origem: 'pre-atualizacao', variante: 'dados', formato: 'zip-2', bytes: 1024, criadoEm: '2026-11-30T08:00:00.000Z' },
       { local: 'servidor', nome: 'antes-mesclagem_dados_2026-11-30T09-00-00-000Z.zip', origem: 'antes-mesclagem', variante: 'dados', formato: 'zip-2', bytes: 1024, criadoEm: '2026-11-30T09:00:00.000Z' },
@@ -168,7 +168,7 @@ describe('BackupCard', () => {
     const list = screen.getByRole('list', { name: 'Lista de backups' })
     const [first, second] = within(list).getAllByRole('listitem')
     expect(first).toHaveTextContent('· Antes da atualização · só os dados')
-    expect(second).toHaveTextContent('· Antes de juntar cadastros de aluno · só os dados')
+    expect(second).toHaveTextContent('· Antes de mesclar cadastros · só os dados')
     expect(list).not.toHaveTextContent(/· pre-atualizacao|· antes-mesclagem/)
   })
 

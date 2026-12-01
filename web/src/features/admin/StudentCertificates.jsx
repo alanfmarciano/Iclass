@@ -6,7 +6,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { api } from '../../lib/api'
 import { useToast } from '../../context/ToastProvider'
 import { CertificateIssueDialog } from './CertificateIssueDialog'
-import { GENERATE_WARNING, OLD_FORMAT_TEXT, POPUP_BLOCKED, brDate, certificateRow, hoursText, printCertificateIds } from './certificateActions'
+import { GENERATE_WARNING, MERGED_ARCHIVED_TEXT, OLD_FORMAT_TEXT, POPUP_BLOCKED, brDate, certificateRow, hoursText, printCertificateIds } from './certificateActions'
 import { openPrintWindow } from '../../lib/printDocument'
 import { compareOrdinal } from '../../lib/textSearch'
 import { isAnonymizedStatus } from './studentDeletion'
@@ -83,6 +83,7 @@ export function StudentCertificates({ student, certificates, canManage = false, 
                   <p className="font-mono text-subtle">{row.codigo}</p>
                   <p className="text-subtle">Emitido em {brDate(row.emitidoEm)}{row.cargaHoraria !== null ? ` · ${hoursText(row.cargaHoraria)}` : ''}{row.dataConclusao ? ` · conclusão ${brDate(row.dataConclusao)}` : ''}</p>
                   {row.formatoAntigo && !row.cancelado && <p className="text-subtle">{OLD_FORMAT_TEXT}</p>}
+                  {row.arquivadoNaMesclagem && !row.cancelado && <p className="text-subtle" data-testid="certificado-mesclado">{MERGED_ARCHIVED_TEXT}</p>}
                   {row.cancelado && canManage && row.motivoCancelamento && <p className="text-subtle">Motivo: {row.motivoCancelamento}</p>}
                   {row.titular !== 'ativo' && <p className="text-subtle">{row.titular === 'apagado' ? 'Cadastro apagado: o código continua conferível, sem o nome.' : 'Cadastro anonimizado: o código continua conferível, sem o nome.'}</p>}
                 </div>

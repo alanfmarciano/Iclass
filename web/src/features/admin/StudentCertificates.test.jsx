@@ -70,6 +70,20 @@ describe('[UC-CERT-009] certificados na ficha do aluno', () => {
     expect(screen.getByText('2 emitido(s) · 1 cancelado(s)')).toBeInTheDocument()
   })
 
+  // C22 (rodada 3): o certificado do cadastro mesclado que colidiu com outro do mesmo curso
+  // e turma fica arquivado, mas válido; a ficha diz de onde ele veio.
+  it('marca o certificado que veio do cadastro mesclado (arquivado e ainda válido)', () => {
+    expect(certificateRow({ ...RAW_NEW, archived: true })).toMatchObject({ arquivadoNaMesclagem: true, temDocumento: true })
+    expect(certificateRow({ codigo: 'IC-1', situacao: 'Emitido', arquivadoNaMesclagem: true })).toMatchObject({ arquivadoNaMesclagem: true })
+    expect(certificateRow(RAW_NEW).arquivadoNaMesclagem).toBe(false)
+    render(<StudentCertificates student={STUDENT} certificates={[RAW_NEW, { ...RAW_NEW, id: 'c-dup', code: 'IC-DDDD-EEEE-FFFF', archived: true }]} canManage />)
+    const marks = screen.getAllByTestId('certificado-mesclado')
+    expect(marks).toHaveLength(1)
+    expect(marks[0]).toHaveTextContent('Veio do cadastro mesclado')
+    expect(within(marks[0].closest('li')).getByText('IC-DDDD-EEEE-FFFF')).toBeInTheDocument()
+    expect(within(marks[0].closest('li')).getByRole('button', { name: 'Cancelar certificado' })).toBeInTheDocument()
+  })
+
   it('o professor (sem students.certificates) só vê a lista', () => {
     render(<StudentCertificates student={STUDENT} certificates={[RAW_NEW, RAW_REVOKED]} />)
     expect(screen.queryByRole('button')).not.toBeInTheDocument()

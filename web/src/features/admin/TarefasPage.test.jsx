@@ -167,7 +167,7 @@ describe('Tarefas', () => {
     expect(mocks.refetch).toHaveBeenCalled()
   })
 
-  it('publicar, arquivar e excluir confirmam antes; a recusa do servidor aparece no diálogo', async () => {
+  it('[UC-TAREFAS-004] publicar, arquivar e excluir confirmam antes; a recusa do servidor aparece no diálogo', async () => {
     const user = userEvent.setup()
     renderAt()
     await user.click(screen.getByRole('button', { name: 'Arquivar a tarefa Relatório de redes' }))
@@ -237,6 +237,27 @@ describe('Tarefas', () => {
     const card = cardOf('Relatório de redes')
     expect(within(card).queryByRole('button', { name: /Arquivar|Publicar|Excluir/ })).not.toBeInTheDocument()
     expect(within(card).getByRole('link', { name: 'Ver a tarefa Relatório de redes' })).toHaveAttribute('href', '/tarefas/asg_1_aaaaaa')
+  })
+
+  it('[UC-TAREFAS-009] "Entregas pendentes" abre o relatório da turma em Relatórios para quem tira relatório; o Professor auxiliar não vê o link', async () => {
+    const user = userEvent.setup()
+    // A lista do servidor (effectivePermissions do whoami) manda; sessão antiga sem ela, o
+    // padrão do professor (que tem reports.view) e tudo para o administrador.
+    const coordenacao = { accountRole: 'coordenacao', readOnly: true, effectivePermissions: ['page.assignments', 'reports.view'] }
+    for (const auth of [{ accountRole: 'professor' }, coordenacao, { accountRole: 'admin' }]) {
+      mocks.auth = auth
+      renderAt()
+      expect(screen.getByRole('link', { name: 'Entregas pendentes da turma (relatório)' }), auth.accountRole).toHaveAttribute('href', '/relatorios?r=entregas-pendentes')
+      cleanup()
+    }
+    mocks.auth = { accountRole: 'monitor', effectivePermissions: ['page.assignments'] }
+    renderAt()
+    expect(screen.queryByRole('link', { name: /Entregas pendentes/ })).not.toBeInTheDocument()
+    cleanup()
+    mocks.auth = { accountRole: 'professor' }
+    renderAt()
+    await user.click(screen.getByRole('link', { name: 'Entregas pendentes da turma (relatório)' }))
+    expect(screen.getByTestId('where')).toHaveTextContent('/relatorios?r=entregas-pendentes')
   })
 
   it('turma sem tarefa mostra o convite para criar a primeira', () => {

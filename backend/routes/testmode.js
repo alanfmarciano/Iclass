@@ -18,6 +18,11 @@ const { modelDocumentId } = require('../utils/legalDocuments.js');
 const { assignStudentId } = require('../utils/studentIdentity.js');
 const { replaceGroupsWithPrefix } = require('../utils/classGroups.js');
 const { seedExamDemo } = require('../utils/demoExamSeed.js');
+const crypto = require('crypto');
+const zlib = require('zlib');
+const assignments = require('../utils/assignments.js');
+const assignmentFiles = require('../utils/assignmentFiles.js');
+const settingsUtil = require('../utils/settings.js');
 const schoolTime = require('../utils/schoolTime.js');
 
 const TEST = process.env.TEST_MODE === '1';
@@ -99,14 +104,15 @@ const RESULT_EXAMS = [
   'Avaliacao_IRCOM_1', 'Avaliacao_IRCOM_3'
 ];
 
-// Data civil 'AAAA-MM-DD' a days dias de hoje, no fuso da escola (settings.timezone), não
-// no do processo: com o servidor em UTC, entre 21h e 24h de Brasília o "hoje" do processo já
-// era amanhã e a chamada do dia aparecia lançada pelo seed.
-function dateOffset(days) {
-  const today = schoolTime.schoolDateOf(Date.now());
-  const date = new Date(`${today}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
+// Data civil 'AAAA-MM-DD' de hoje mais `days` dias, no relógio da escola
+// (settings.timezone, por schoolTime), e não no do servidor. Antes o seed usava a data
+// local do servidor: na nuvem (UTC), das 21h à meia-noite de Brasília o "hoje" do
+// servidor já era amanhã, então a chamada do dia da escola nascia lançada e os prazos das
+// tarefas andavam um dia. A conta dos dias é feita em UTC sobre a data civil (sem
+// horário de verão no meio).
+function dateOffset(days, now = Date.now()) {
+  const [year, month, day] = schoolTime.schoolDateOf(now).split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
 function weekdayOf(date) {
@@ -287,7 +293,7 @@ function seedAcademicData() {
   const accesses = [];
   const schoolDays = [];
   for (let offset = 1; schoolDays.length < 16; offset++) {
-    const date = dateOffset(-offset);
+    const date = dateOffset(-offset, now);
     if (weekdayOf(date) !== 0 && weekdayOf(date) !== 6) schoolDays.push(date);
   }
 
@@ -387,10 +393,11 @@ function seedCommunicationData() {
     ['seed_cal_1', 1, '08:00', '09:40', 'aula', 'Aula prática — montagem e diagnóstico', 'Laboratório 2. Levar o roteiro de atividades.', 'turma', TEST_CLASS],
     ['seed_cal_2', 3, '10:00', '10:30', 'aviso', 'Plantão de dúvidas online', 'Encontro para dúvidas sobre FUTEC e atividades pendentes.', 'curso', TEST_COURSE],
     ['seed_cal_3', 5, '08:00', '09:30', 'prova', 'Avaliação de Fundamentos de TI', 'Avaliação individual com duração de 90 minutos.', 'turma', TEST_CLASS],
-    ['seed_cal_4', 8, '23:00', '', 'entrega', 'Entrega do projeto integrador — etapa 1', 'Enviar documentação e diagrama da solução.', 'turma', TEST_CLASS],
+    // As duas entregas que eram evento ('seed_cal_4' e 'seed_cal_7') viraram tarefas de
+    // verdade (seedAssignments, C23 / P1-k): o calendário as mostra pelo provedor das
+    // tarefas, com o prazo de cada aluno.
     ['seed_cal_5', 11, '09:00', '10:00', 'reuniao', 'Reunião de acompanhamento da turma', 'Revisão de progresso, frequência e próximos conteúdos.', 'turma', TEST_CLASS],
-    ['seed_cal_6', 15, '08:00', '11:30', 'aula', 'Visita técnica ao datacenter', 'Ponto de encontro na unidade às 07h40.', 'curso', TEST_COURSE],
-    ['seed_cal_7', 20, '18:00', '', 'entrega', 'Entrega da atividade de redes', 'Publicar o relatório final no ambiente do curso.', 'curso', TEST_COURSE]
+    ['seed_cal_6', 15, '08:00', '11:30', 'aula', 'Visita técnica ao datacenter', 'Ponto de encontro na unidade às 07h40.', 'curso', TEST_COURSE]
   ];
   const events = eventDefs.map(([id, days, startTime, endTime, eventType, title, message, target, targetValue], index) => ({
     ...common, id, kind: 'calendar', title, message, eventDate: dateOffset(days), startTime, endTime,
@@ -510,6 +517,265 @@ function seedConversations() {
     ...messageRows('seed_conv_alice', alice, aliceMessages),
     ...messageRows('seed_conv_bruno', bruno, brunoMessages),
   ]);
+}
+
+// Tarefas de demonstração (fase 3, C23 / P1-k; FUN-01): três tarefas publicadas na turma
+// 1DES no lugar dos eventos de entrega do calendário ('seed_cal_4' e 'seed_cal_7'), com
+// entregas de exemplo em situações diferentes (para corrigir com PDF e foto, corrigida sem
+// devolver, devolvida com nota, atrasada, refazer, entregue em mãos) e o resto da turma
+// sem envio, para a lista do aluno, a correção, o "Precisa de você", o quadro de notas e
+// o relatório "Entregas pendentes" não abrirem vazios.
+//
+// O seed roda a cada acesso rápido: cria só o que falta e nunca muda o que já existe (a
+// correção, a prorrogação ou o arquivamento feitos pela tela continuam). Tarefa e entrega
+// têm id fixo; os arquivos (um PDF e uma foto PNG pequenos, gerados aqui) vão para
+// data/entregas como os do envio pelo portal (storedRel, tamanho, sha256, tipo), e só são
+// escritos quando a entrega é criada. Aluno que não existe mais (apagado, anonimizado) não
+// ganha entrega.
+const SEED_ASSIGNMENTS = Object.freeze({
+  projeto: 'asg_1767225600001_5eed01',
+  redes: 'asg_1767225600002_5eed02',
+  cabos: 'asg_1767225600003_5eed03',
+});
+
+// PDF de uma página com as linhas de texto (Helvetica, WinAnsi: os acentos do português
+// cabem em latin1). Pequeno e válido: abre no navegador pelo "Abrir" da correção.
+function demoPdf(lines) {
+  const escape = value => String(value).replace(/[\\()]/g, char => `\\${char}`);
+  const content = ['BT', '/F1 14 Tf', '56 780 Td', '18 TL']
+    .concat(lines.map((line, index) => `${index ? 'T* ' : ''}(${escape(line)}) Tj`), ['ET']).join('\n');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    `<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`,
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const at = Buffer.byteLength(body, 'latin1');
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return at;
+  });
+  const xref = Buffer.byteLength(body, 'latin1');
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(at => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, 'latin1');
+}
+
+const CRC_TABLE = (() => {
+  const table = new Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const typed = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(typed));
+  return Buffer.concat([length, typed, crc]);
+}
+
+// Foto PNG pequena (120 x 80) de um "diagrama": fundo claro, três blocos e as ligações.
+function demoPng() {
+  const width = 120;
+  const height = 80;
+  // Retângulos [x, y, largura, altura, cor], pintados na ordem: as duas ligações (1 pixel
+  // de espessura) e depois os blocos por cima.
+  const shapes = [
+    [50, 24, 20, 1, [60, 60, 60]], [60, 38, 1, 12, [60, 60, 60]],
+    [10, 10, 40, 28, [79, 155, 245]], [70, 10, 40, 28, [51, 197, 121]], [40, 50, 40, 24, [240, 169, 41]],
+  ];
+  const rows = [];
+  for (let y = 0; y < height; y += 1) {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x += 1) {
+      let color = [248, 248, 244];
+      shapes.forEach(([bx, by, bw, bh, fill]) => { if (x >= bx && x < bx + bw && y >= by && y < by + bh) color = fill; });
+      row[1 + x * 3] = color[0];
+      row[2 + x * 3] = color[1];
+      row[3 + x * 3] = color[2];
+    }
+    rows.push(row);
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', zlib.deflateSync(Buffer.concat(rows))),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+// Grava o arquivo de exemplo em data/entregas e devolve a linha do arquivo da versão (os
+// mesmos campos do envio pelo portal). Id do arquivo fixo por entrega e posição.
+function writeDemoFile(assignmentId, submissionId, index, { originalName, ext, category, content }) {
+  const fileId = `f_${crypto.createHash('sha256').update(`${submissionId}:${index}`).digest('hex').slice(0, 16)}`;
+  const storedRel = assignmentFiles.storedRelFor(assignmentId, submissionId, fileId, ext);
+  const abs = assignmentFiles.absFromStoredRel(storedRel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  if (!fs.existsSync(abs)) fs.writeFileSync(abs, content);
+  return {
+    id: fileId,
+    originalName,
+    storedRel,
+    size: content.length,
+    sha256: crypto.createHash('sha256').update(content).digest('hex'),
+    mime: assignmentFiles.DOWNLOAD_MIME[ext] || 'application/octet-stream',
+    ext,
+    category,
+  };
+}
+
+function seedAssignments() {
+  const now = Date.now();
+  const hour = 3600000;
+  const day = 24 * hour;
+  const tz = settingsUtil.getSettings().timezone;
+  const prof = TEST_PROFESSOR.email;
+  db.memory.assignments = Array.isArray(db.memory.assignments) ? db.memory.assignments : [];
+  db.memory.assignmentSubmissions = Array.isArray(db.memory.assignmentSubmissions) ? db.memory.assignmentSubmissions : [];
+  const deadline = (days, time) => assignments.deadlineFromLocal(dateOffset(days), time, tz);
+
+  const taskDefs = [
+    {
+      id: SEED_ASSIGNMENTS.projeto,
+      title: 'Entrega do projeto integrador — etapa 1',
+      instructions: 'Envie a **documentação** e o **diagrama da solução** da sua equipe.\n\n- PDF com a descrição do problema e da solução\n- Foto ou imagem do diagrama (pode ser desenhado no papel)',
+      moduleId: 'FUTEC',
+      response: { files: true, text: true, link: false },
+      files: { maxFiles: 3, maxSizeMb: 10, types: ['pdf', 'image'], extraExtensions: [] },
+      dueAt: deadline(8, '23:00'),
+      latePolicy: { mode: 'desconto', penaltyPerDayPct: 10, penaltyMaxPct: 50 },
+      createdAt: now - 6 * day,
+    },
+    {
+      id: SEED_ASSIGNMENTS.redes,
+      title: 'Entrega da atividade de redes',
+      instructions: 'Publique o relatório final da atividade de redes: mande o link do documento compartilhado ou o arquivo.',
+      moduleId: 'IRCOM',
+      response: { files: true, text: false, link: true },
+      files: { maxFiles: 2, maxSizeMb: 10, types: ['pdf', 'doc'], extraExtensions: [] },
+      dueAt: deadline(20, '18:00'),
+      latePolicy: { mode: 'aceitar', penaltyPerDayPct: 10, penaltyMaxPct: 50 },
+      createdAt: now - 5 * day,
+    },
+    {
+      id: SEED_ASSIGNMENTS.cabos,
+      title: 'Questionário de cabeamento estruturado',
+      instructions: 'Responda às perguntas do roteiro da aula prática sobre o padrão T568B e mande a foto do cabo que você montou.',
+      moduleId: 'IRCOM',
+      response: { files: true, text: true, link: false },
+      files: { maxFiles: 3, maxSizeMb: 10, types: ['pdf', 'image'], extraExtensions: [] },
+      dueAt: deadline(-3, '23:59'),
+      latePolicy: { mode: 'aceitar', penaltyPerDayPct: 10, penaltyMaxPct: 50 },
+      createdAt: now - 12 * day,
+    },
+  ];
+  const tasks = {};
+  taskDefs.forEach(({ createdAt, ...fields }) => {
+    const existing = assignments.findAssignment(db.memory, fields.id);
+    if (existing) {
+      tasks[fields.id] = existing;
+      return;
+    }
+    const record = assignments.newAssignmentRecord({
+      ...fields, courseId: TEST_COURSE, studentClass: TEST_CLASS, unitKey: '', libraryIds: [],
+      opensAt: null, closeAt: null, countsInAverage: true, status: 'publicada',
+    }, { actor: prof, now: createdAt });
+    db.memory.assignments.push(record);
+    tasks[fields.id] = record;
+  });
+
+  const pdf = demoPdf(['Projeto integrador - etapa 1', 'Equipe 2: documentação da solução', '', 'Problema: o laboratório não tem inventário dos equipamentos.', 'Solução: planilha compartilhada e etiquetas com código.']);
+  const png = demoPng();
+  const cabosPdf = demoPdf(['Questionário de cabeamento estruturado', '', '1. Ordem T568B: branco-laranja, laranja, branco-verde, azul,', '   branco-azul, verde, branco-marrom, marrom.', '2. O cabo direto liga computador ao switch.']);
+  const version = (task, n, requestAt, extra = {}) => {
+    const dueAt = assignments.normalizeAssignment(task).dueAt;
+    const lateMs = dueAt !== null && requestAt > dueAt ? requestAt - dueAt : 0;
+    return { n, requestAt, receivedAt: requestAt + 1200, late: lateMs > 0, lateMs, text: '', link: '', files: [], ip: '127.0.0.1', device: 'Demonstração', ...extra };
+  };
+  const grade = (score, versionGraded, gradedAt, comment) => ({
+    score, penaltyPct: 0, finalScore: score, comment, versionGraded, gradedBy: prof, gradedAt, scoreChangedAt: gradedAt, penaltyWaived: false,
+  });
+  // [id da entrega, tarefa, e-mail do aluno, monta(entrega) -> campos]
+  const subDefs = [
+    ['asub_1767225600101_5eed11', SEED_ASSIGNMENTS.projeto, 'bruno.souza@teste.local', (task, subId) => ({
+      status: 'enviada',
+      versions: [version(task, 1, now - 5 * hour, {
+        text: 'Segue a documentação da equipe 2 e a foto do diagrama.',
+        files: [
+          writeDemoFile(task.id, subId, 0, { originalName: 'Documentação - Equipe 2.pdf', ext: '.pdf', category: 'pdf', content: pdf }),
+          writeDemoFile(task.id, subId, 1, { originalName: 'diagrama.png', ext: '.png', category: 'image', content: png }),
+        ],
+      })],
+    })],
+    ['asub_1767225600102_5eed12', SEED_ASSIGNMENTS.projeto, 'carla.mendes@teste.local', (task, subId) => ({
+      status: 'enviada',
+      versions: [version(task, 1, now - 26 * hour, {
+        files: [writeDemoFile(task.id, subId, 0, { originalName: 'Projeto - Carla.pdf', ext: '.pdf', category: 'pdf', content: pdf })],
+      })],
+    })],
+    ['asub_1767225600103_5eed13', SEED_ASSIGNMENTS.projeto, 'diego.oliveira@teste.local', task => ({
+      status: 'corrigida',
+      versions: [version(task, 1, now - 2 * day, { text: 'Documentação no texto: o inventário fica numa planilha compartilhada, com etiquetas nos equipamentos.' })],
+      grade: grade(90, 1, now - 20 * hour, 'Boa solução. Falta o diagrama na próxima etapa.'),
+    })],
+    ['asub_1767225600104_5eed14', SEED_ASSIGNMENTS.cabos, TEST_STUDENT.email, (task, subId) => ({
+      status: 'devolvida',
+      versions: [version(task, 1, assignments.normalizeAssignment(task).dueAt - day, {
+        text: 'Respostas no PDF.',
+        files: [writeDemoFile(task.id, subId, 0, { originalName: 'Questionário - Alice.pdf', ext: '.pdf', category: 'pdf', content: cabosPdf })],
+      })],
+      grade: grade(90, 1, now - 2 * day, 'Muito bem. Confira a ordem do par marrom na questão 1.'),
+      returnedAt: now - 2 * day,
+      returnedBy: prof,
+    })],
+    ['asub_1767225600105_5eed15', SEED_ASSIGNMENTS.cabos, 'bruno.souza@teste.local', (task, subId) => ({
+      status: 'enviada',
+      versions: [version(task, 1, now - 20 * hour, {
+        files: [writeDemoFile(task.id, subId, 0, { originalName: 'foto do cabo.png', ext: '.png', category: 'image', content: png })],
+      })],
+    })],
+    ['asub_1767225600106_5eed16', SEED_ASSIGNMENTS.cabos, 'elisa.ferreira@teste.local', task => ({
+      status: 'refazer',
+      versions: [version(task, 1, assignments.normalizeAssignment(task).dueAt - 2 * hour, { text: 'Ordem: laranja, branco-laranja, verde, azul, branco-azul, branco-verde, marrom, branco-marrom.' })],
+      grade: grade(50, 1, now - 2 * day, 'A ordem dos pares está trocada. Refaça a questão 1.'),
+      extension: { dueAt: deadline(2, '23:59'), closeAt: null, by: prof, at: now - 2 * day, reason: 'Refazer a questão 1 (ordem do padrão T568B).' },
+    })],
+    ['asub_1767225600107_5eed17', SEED_ASSIGNMENTS.cabos, 'felipe.santos@teste.local', () => ({
+      status: 'entregue_em_maos',
+      manualEntry: { note: 'Entregou o questionário impresso na aula prática.', by: prof, at: now - 3 * day },
+    })],
+  ];
+  subDefs.forEach(([subId, taskId, email, build]) => {
+    const task = tasks[taskId];
+    const student = (db.memory.students || []).find(item => item.email && item.email.toLowerCase() === email);
+    if (!task || !student) return;
+    if (assignments.findSubmissionById(db.memory, subId) || assignments.findSubmission(db.memory, task.id, email)) return;
+    try {
+      const base = assignments.newSubmissionRecord(task, student, { now: now - 3 * day });
+      db.memory.assignmentSubmissions.push({ ...base, id: subId, ...build(task, subId), updatedAt: now - hour });
+    } catch (error) {
+      console.error('Seed: não foi possível criar a entrega de demonstração:', error.message);
+    }
+  });
 }
 
 // Apostila de demonstração gerada para cada unidade. Só é escrita quando o arquivo
@@ -637,6 +903,7 @@ function runSeed() {
   seedAdditionalData();
   seedGroups();
   seedConversations();
+  seedAssignments();
   seedDemoContent();
   seedDemoApplication(cls);
   // Provas da fase 3 (A24 / P3-S14): a prova dos seis tipos com imagem, tabela e código,
@@ -681,7 +948,7 @@ router.post('/api/test/seed', (req, res) => {
     professor: { email: TEST_PROFESSOR.email, password: TEST_PROFESSOR.password },
     student: { email: TEST_STUDENT.email, password: TEST_STUDENT.password },
     exam: { key: ACTIVE_EXAM, className: TEST_CLASS, courseId: TEST_COURSE },
-    demo: { students: STUDENTS.length, announcements: 5, calendarEvents: 7, submissions: STUDENTS.length * RESULT_EXAMS.length, groups: 5, conversations: 2, exams: examDemo }
+    demo: { students: STUDENTS.length, announcements: 5, calendarEvents: 5, submissions: STUDENTS.length * RESULT_EXAMS.length, groups: 5, conversations: 2, exams: examDemo, assignments: Object.keys(SEED_ASSIGNMENTS).length }
   });
 });
 

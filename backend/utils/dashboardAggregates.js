@@ -55,9 +55,10 @@ function evalTitle(memory, examKey) {
     return (ev && (ev.title || ev.titulo)) || examKey;
 }
 
-// Registros de chamada de hoje para a turma (origin 'chamada', alunos do escopo).
+// Registros de chamada de hoje para a turma (origin 'chamada', alunos do escopo), sem o
+// arquivado na mesclagem de cadastros (C22).
 function chamadaHoje(memory, cls, emails, today) {
-    return (memory.attendance || []).filter(r => r.date === today && r.origin === 'chamada'
+    return (memory.attendance || []).filter(r => r.date === today && r.origin === 'chamada' && !attendanceUtil.isArchivedAttendanceRecord(r)
         && (!cls || !r.studentClass || r.studentClass === cls.name)
         && emails.has(lower(r.studentEmail)));
 }

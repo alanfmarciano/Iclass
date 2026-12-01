@@ -55,6 +55,43 @@ describe('[UC-RELATORIO-001] formato das células', () => {
   })
 })
 
+// Entregas pendentes (C23 / P1-k): o resumo com rótulos em português (sem eles, viravam
+// "Alunos com pendencia" e "Para corrigir" sem acento) e o cartão do celular com o aluno no
+// título e a tarefa, a situação, o prazo e os dias de atraso à vista.
+describe('[UC-TAREFAS-009] relatório "Entregas pendentes" na tela', () => {
+  it('resumo com os rótulos do relatório', () => {
+    expect(resumoItems({ tarefas: 4, pendentes: 7, alunosComPendencia: 6, foraDoPrazo: 3, paraCorrigir: 1 })).toEqual([
+      { chave: 'tarefas', rotulo: 'Tarefas abertas', valor: '4' },
+      { chave: 'pendentes', rotulo: 'Entregas pendentes', valor: '7' },
+      { chave: 'alunosComPendencia', rotulo: 'Alunos com pendência', valor: '6' },
+      { chave: 'foraDoPrazo', rotulo: 'Fora do prazo', valor: '3' },
+      { chave: 'paraCorrigir', rotulo: 'Esperando correção', valor: '1' },
+    ])
+  })
+
+  it('cartão do celular: o aluno no título; tarefa, situação, prazo do aluno e dias de atraso primeiro', () => {
+    const colunas = [
+      { id: 'turma', rotulo: 'Turma', tipo: 'texto' },
+      { id: 'aluno', rotulo: 'Aluno', tipo: 'texto' },
+      { id: 'matricula', rotulo: 'Matrícula', tipo: 'texto' },
+      { id: 'tarefa', rotulo: 'Tarefa', tipo: 'texto', cartao: 1 },
+      { id: 'situacao', rotulo: 'Situação', tipo: 'texto', cartao: 2 },
+      { id: 'prazo', rotulo: 'Prazo do aluno', tipo: 'dataHora', cartao: 3 },
+      { id: 'diasAtraso', rotulo: 'Dias de atraso', tipo: 'numero', cartao: 4 },
+      { id: 'prazoIndividual', rotulo: 'Prazo individual', tipo: 'texto' },
+    ]
+    const { title, pares } = cardFields(colunas, { turma: '1DES', aluno: 'Bruno Lima', matricula: 'M-2', tarefa: 'Pesquisa de redes', situacao: 'Atrasada', prazo: '2026-11-28T23:59', diasAtraso: 3, prazoIndividual: false })
+    expect(title).toBe('Bruno Lima')
+    expect(pares.slice(0, 4)).toEqual([
+      { id: 'tarefa', rotulo: 'Tarefa', valor: 'Pesquisa de redes' },
+      { id: 'situacao', rotulo: 'Situação', valor: 'Atrasada' },
+      { id: 'prazo', rotulo: 'Prazo do aluno', valor: '28/11/2026 23:59' },
+      { id: 'diasAtraso', rotulo: 'Dias de atraso', valor: '3' },
+    ])
+    expect(pares.find((par) => par.id === 'prazoIndividual').valor).toBe('Não')
+  })
+})
+
 describe('[UC-RELATORIO-001] relatório impresso', () => {
   const payload = {
     relatorio: {

@@ -150,7 +150,7 @@ test('FUN-01: a lista de tarefas existe (era 404) e começa vazia', async () => 
     assert.equal(res.body.timezone, 'America/Sao_Paulo');
 });
 
-test('criar rascunho: só o título basta, sem prazo, com os padrões e a auditoria', async () => {
+test('[UC-TAREFAS-004] criar rascunho: só o título basta, sem prazo, com os padrões e a auditoria', async () => {
     const before = Date.now();
     const task = await create(DRAFT);
     assert.match(task.id, /^asg_\d+_[0-9a-f]{6}$/);
@@ -179,7 +179,7 @@ test('criar rascunho: só o título basta, sem prazo, com os padrões e a audito
     assert.equal(audits('assignment_published').length, 0);
 });
 
-test('criar publicada: prazo digitado no relógio da escola vira ms; instruções sem aparar; formatos do curso normalizados', async () => {
+test('[UC-TAREFAS-004] criar publicada: prazo digitado no relógio da escola vira ms; instruções sem aparar; formatos do curso normalizados', async () => {
     const task = await create();
     assert.equal(task.status, 'publicada');
     assert.equal(task.dueAt, deadline('2026-12-04', '23:00'));
@@ -266,7 +266,7 @@ test('módulo, unidade e materiais: unidade sem módulo leva o módulo dela; mat
     assert.equal(moved.body.assignment.unitKey, '');
 });
 
-test('papéis: Professor auxiliar e Secretaria sem a tela; coordenação lê e não grava; professor só na turma dele', async () => {
+test('[UC-TAREFAS-004] papéis: Professor auxiliar e Secretaria sem a tela; coordenação lê e não grava; professor só na turma dele', async () => {
     const task = await create();
     const other = await create({ ...DRAFT, studentClass: '2DES' }, 'professor2');
 

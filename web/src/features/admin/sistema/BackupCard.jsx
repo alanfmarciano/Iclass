@@ -269,7 +269,7 @@ function PasswordPrompt({ target, onCancel, onDone }) {
 const ORIGIN_LABEL = {
   automatico: 'Automático', manual: 'Manual', 'seguranca-restauracao': 'Segurança (antes de restaurar)', 'seguranca-completa': 'Segurança',
   'antes-limpeza-prova': 'Antes de limpar o estado de prova', 'antes-resetar-sala': 'Antes de resetar a sala',
-  'pre-atualizacao': 'Antes da atualização', 'antes-mesclagem': 'Antes de juntar cadastros de aluno',
+  'pre-atualizacao': 'Antes da atualização', 'antes-mesclagem': 'Antes de mesclar cadastros',
 }
 
 function StoredBackups({ list, onDownload, onRestore, checking }) {

@@ -139,6 +139,8 @@ const FORA_DO_PORTAO = [
     ['student.js', 'GET', '/api/student/sync', 'entrega automática da tentativa vencida pelo fim do tempo (settleStudentAttempt), como o envio do aluno; recusar perderia as respostas'],
     ['adminStudentRecords.js', 'POST', '/api/admin/students/anonymize', 'anonimizar o aluno encerrado troca o nome nas notas e na presença pelo pseudônimo; não muda nota nem presença'],
     ['adminStudentRecords.js', 'POST', '/api/admin/students/purge', 'apagar de vez o aluno encerrado (decisão do administrador, com motivo) tira o que é dele; não é mudança de nota da turma'],
+    // Mesclar cadastros (fase 3, C22 / P4-S4): o portão é a prévia (planMerge), não a turma.
+    ['adminStudentRecords.js', 'POST', '/api/admin/students/merge', 'mesclar dois cadastros do mesmo aluno passa as notas e a presença do que sai para o que fica (é o mesmo aluno); recusar toda turma encerrada travaria a mesclagem de quem já estudou. A nota ou a frequência que mudaria numa turma encerrada (prova dos dois com outro resultado ou feita só pelo que sai, tarefa dos dois com nota diferente ou entregue só pelo que sai, dia em que o registro do outro passa a valer ou que só o que sai tem) e a turma encerrada que o que fica ganharia bloqueiam na prévia e na confirmação (409 merge_blocked, nota_turma_encerrada, presenca_turma_encerrada e turma_encerrada: reabra a turma antes)'],
     ['testmode.js', 'POST', '/api/test/seed', 'dados de demonstração do TEST_MODE; não existe no computador da escola'],
     ['adminArchive.js', 'POST', '/api/admin/courses/:id/purge', 'arquivar o curso inteiro leva as notas para o pacote do curso; não é mudança de nota'],
     ['adminArchive.js', 'POST', '/api/admin/archived-courses/restore', 'restaurar o curso arquivado devolve as notas como estavam'],
@@ -180,6 +182,10 @@ const DIRECT_WRITE_MARKERS = [
     // reativar, publicar de novo e "Conta na média" mudam a média (gravam assignments e,
     // com a linha da tarefa no plano, classes).
     /only:[^;\n]*['"]assignments['"]/,
+    // Mesclar cadastros (C22 / P4-S4): as notas de prova e a presença do que sai mudam de
+    // dono no lugar (e-mail, número da tentativa, presença do mesmo dia arquivada), sem
+    // push nem atribuição da coleção; o sinal é a própria função.
+    /\bmergeStudentRecords\(/,
 ];
 
 const UTILS_DIR = path.join(__dirname, '../../backend/utils');

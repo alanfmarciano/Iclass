@@ -741,7 +741,7 @@ function mergeSubmissions(memory, fica, sai, { at = Date.now() } = {}) {
                 devolvidaEm: norm.returnedAt,
             };
         },
-        origin: { studentEmail: sai && sai.email, studentId: sai && sai.id },
+        origin: { studentId: sai && sai.id },
         at,
     });
     memory.assignmentSubmissions = result.records;

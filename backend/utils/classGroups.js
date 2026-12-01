@@ -970,7 +970,9 @@ registerStudentDataHandler({
     // Mesclar: o 'fica' entra nos grupos do 'sai'. Sem duplicar: no grupo em que os dois
     // estão, o 'sai' só sai; num conjunto em que o 'fica' já tem outro grupo ativo, o
     // 'sai' sai do grupo dele (a regra de um grupo por conjunto continua valendo) e o
-    // grupo leva mergedFrom.
+    // grupo leva mergedFrom ({ studentId, at }, sem o e-mail do 'sai': o grupo é da turma
+    // e não sai com o aluno, então o e-mail ficaria na base depois de anonimizar ou
+    // apagar os dois; C22, rodada 2).
     merge(memory, fica, sai) {
         const target = normalizeEmail(fica && fica.email);
         if (!target) return;
@@ -982,10 +984,9 @@ registerStudentDataHandler({
             const key = { courseId: read.courseId, studentClass: read.studentClass };
             const inGroup = memberEmailsOf(group).includes(target);
             const otherInSet = !isGroupArchived(group) && groupOfInSet(memory, key, read.conjunto, target, group.id);
-            const record = list(group.membros).find(isSai);
             if (inGroup || otherInSet) {
                 group.membros = list(group.membros).filter(member => !isSai(member));
-                group.mergedFrom = [...list(group.mergedFrom), { studentEmail: normalizeEmail(record && record.email) || null, studentId: (sai && sai.id) || null, at }];
+                group.mergedFrom = [...list(group.mergedFrom), { studentId: (sai && sai.id) || null, at }];
                 return;
             }
             list(group.membros).forEach(member => {

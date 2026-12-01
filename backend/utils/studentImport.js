@@ -30,7 +30,7 @@
 //   sempre com matrícula; o cadastro ganha o endereço interno na rota.
 // Nada do arquivo é guardado: a rota simula e depois confirma com o sha256 (D9).
 const crypto = require('node:crypto');
-const { normalizeEmail, isValidEmail, isValidPhone, isAnonymizedStudent, studentInClass } = require('./students.js');
+const { normalizeEmail, isValidEmail, isValidPhone, isAnonymizedStudent, isMergedStudent, studentInClass } = require('./students.js');
 const { checkBirthDate, todayIso } = require('./birthDate.js');
 
 const LIMITS = Object.freeze({
@@ -246,8 +246,8 @@ function classResolver(classes, courseId) {
     };
 }
 
-// Índices do cadastro: e-mail -> aluno e matrícula -> alunos (sem os anonimizados, como o
-// login por matrícula).
+// Índices do cadastro: e-mail -> aluno e matrícula -> alunos (sem os anonimizados e os
+// mesclados em outro, como o login por matrícula).
 function studentIndexes(students) {
     const byEmail = new Map();
     const byMatricula = new Map();
@@ -255,7 +255,7 @@ function studentIndexes(students) {
         if (!student || typeof student !== 'object') return;
         const email = normalizeEmail(student.email);
         if (email && !byEmail.has(email)) byEmail.set(email, student);
-        if (isAnonymizedStudent(student)) return;
+        if (isAnonymizedStudent(student) || isMergedStudent(student)) return;
         const key = matriculaKey(student.matricula);
         if (!key) return;
         if (!byMatricula.has(key)) byMatricula.set(key, []);
@@ -374,6 +374,7 @@ function analyzeImport(options) {
             if (seenStudent.has(existing)) { row.mensagens.push(`O mesmo aluno já está na linha ${seenStudent.get(existing)} da planilha.`); continue; }
             seenStudent.set(existing, n);
             if (isAnonymizedStudent(existing)) { row.acao = 'ignorar'; row.mensagens.push('Cadastro anonimizado: não é matriculado.'); continue; }
+            if (isMergedStudent(existing)) { row.acao = 'ignorar'; row.mensagens.push('Este e-mail é de um cadastro mesclado em outro: não é matriculado. Use o e-mail do cadastro que ficou.'); continue; }
             if (!canAccessStudent(existing)) {
                 row.acao = 'ignorar';
                 row.mensagens.push('Aluno já cadastrado fora das suas turmas: peça à secretaria ou ao administrador para matricular.');

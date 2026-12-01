@@ -31,8 +31,9 @@
 // impressão até 5.000 linhas (acima: 400 too_many_rows, "Filtre por período ou turma").
 //
 // Os relatórios da primeira leva estão em utils/reportDefinitions.js. Outros grupos
-// acrescentam os seus (entregas pendentes do C23; 'responsaveis-a-avisar' do B20, em
-// utils/guardianNotice.js) com registerReport no fim do próprio módulo, e esse módulo
+// acrescentam os seus ('entregas-pendentes' do C23, em utils/assignmentReports.js;
+// 'responsaveis-a-avisar' do B20, em utils/guardianNotice.js) com registerReport no fim
+// do próprio módulo, e esse módulo
 // entra na lista de require do fim de reportDefinitions.js (o catálogo não pode depender
 // de alguém ter carregado o módulo antes).
 const { adminCanAccessClass, adminCanAccessCourse, adminCanAccessStudent, filterStudentsForAdmin, findClassByNameAndCourse } = require('../middlewares.js');

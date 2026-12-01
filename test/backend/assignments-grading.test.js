@@ -198,7 +198,7 @@ test('entrega no painel: todas as versões, desconto por versão, prévia possí
     assert.equal((await get('monitor', `/api/admin/assignments/${task.id}/submissions/${sub.id}`)).status, 403);
 });
 
-test('download pelo painel: anexo com nome acentuado, nosniff, CSP sandbox; inline só imagem e PDF; HTML nunca como text/html', async () => {
+test('[UC-TAREFAS-007] download pelo painel: anexo com nome acentuado, nosniff, CSP sandbox; inline só imagem e PDF; HTML nunca como text/html', async () => {
     const task = addTask();
     const sub = addSubmission(task, ANA, [{ files: [['Relatório final.pdf', PDF], ['foto.png', PNG], ['site.html', Buffer.from('<h1>x</h1>')]] }]);
     const [pdf, png, html] = sub.versions[0].files;
@@ -231,7 +231,7 @@ test('download pelo painel: anexo com nome acentuado, nosniff, CSP sandbox; inli
     assert.equal((db.memory.auditLogs || []).length, 0);
 });
 
-test('salvar não aparece para o aluno; devolver publica com o desconto; "8,5" vira 85; mudar nota devolvida só com motivo', async () => {
+test('[UC-TAREFAS-006] salvar não aparece para o aluno; devolver publica com o desconto; "8,5" vira 85; mudar nota devolvida só com motivo', async () => {
     const task = addTask();
     addSubmission(task, ANA, [{ lateMs: DAY + 1000 }]);
 
@@ -292,7 +292,7 @@ test('salvar não aparece para o aluno; devolver publica com o desconto; "8,5" v
     assert.match(bad.body.error, /de 0 a 10/);
 });
 
-test('sem entrega: só o zero explícito (ninguém ganha nota sem entregar); aluno fora da lista 404', async () => {
+test('[UC-TAREFAS-006] sem entrega: só o zero explícito (ninguém ganha nota sem entregar); aluno fora da lista 404', async () => {
     const task = addTask();
     const refused = await grade(task, { studentEmail: BIA, grade: '5', action: 'devolver' });
     assert.equal(refused.status, 409);
@@ -317,7 +317,7 @@ test('sem entrega: só o zero explícito (ninguém ganha nota sem entregar); alu
     assert.equal(empty.body.field, 'grade');
 });
 
-test('refazer: pede comentário e prazo novo, reabre o envio só para aquele aluno e volta para a fila com a versão nova', async () => {
+test('[UC-TAREFAS-006] refazer: pede comentário e prazo novo, reabre o envio só para aquele aluno e volta para a fila com a versão nova', async () => {
     const task = addTask({ dueAt: Date.now() - HOUR, latePolicy: { mode: 'bloquear', penaltyPerDayPct: 0, penaltyMaxPct: 0 } });
     addSubmission(task, ANA, [{ requestAt: Date.now() - 2 * HOUR }]);
     addSubmission(task, BIA, [{ requestAt: Date.now() - 2 * HOUR }]);
@@ -370,7 +370,7 @@ test('refazer: pede comentário e prazo novo, reabre o envio só para aquele alu
     assert.equal(audits('assignment_redo_requested')[1].details.notaEscondida, true);
 });
 
-test('devolver todas as corrigidas: só as que têm nota e nenhuma versão nova esperando', async () => {
+test('[UC-TAREFAS-006] devolver todas as corrigidas: só as que têm nota e nenhuma versão nova esperando', async () => {
     const task = addTask();
     addSubmission(task, ANA);
     addSubmission(task, BIA);

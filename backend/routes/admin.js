@@ -103,6 +103,7 @@ const {
     normalizeClassEntriesForStorage,
     isClosedStudentStatus,
     isAnonymizedStudent,
+    isMergedStudent,
     applyStudentStatus,
     cleanStatusReason,
     STATUS_REASON_MAX,
@@ -114,6 +115,10 @@ const {
 
 // Recusas do cadastro anonimizado (H7c).
 const ANONYMIZED_EDIT_REFUSAL = 'Este cadastro foi anonimizado e não pode ser alterado.';
+// Cadastro mesclado em outro (C22 / P4-S4): o duplicado que saiu da mesclagem não volta a
+// ser editado, ter senha, ser matriculado nem reativado; tudo dele foi para o que ficou.
+const MERGED_EDIT_REFUSAL = 'Este cadastro foi mesclado em outro e não pode ser alterado. Abra o cadastro que ficou.';
+const MERGED_SKIP_REASON = 'Cadastro mesclado em outro.';
 const ANONYMIZED_STATUS_REFUSAL = 'A situação Anonimizado só é aplicada em Cadastros encerrados.';
 const { recordAudit, auditTimestamp, normalizeAuditEntry, auditEntryWithoutSecrets } = require('../utils/audit.js');
 // Grupos da turma (P5-S5): aviso e evento com destino 'grupo' e a chamada por grupo
@@ -158,6 +163,7 @@ const {
     scoreFromCounts,
     scoreFromGrade,
     structureExamIndex,
+    mergedStudentsOf,
 } = require('../utils/gradebook.js');
 const { XLSX_CONTENT_TYPE } = require('../utils/tabularFile.js');
 const { buildScopedClassGradebook, buildStudentReport } = require('../utils/studentReport.js');
@@ -479,6 +485,11 @@ router.post('/api/admin/enrollment-requests/:id/approve', (req, res) => {
             return res.status(403).json({ error: outOfScopeMessage(matchedAdmin, 'O curso solicitado') });
         }
         if (found.request.status !== 'pending') return res.status(409).json({ error: 'Esta solicitação já foi analisada.' });
+        // Cadastro mesclado em outro (C22) não é matriculado: a mesclagem passa os pedidos
+        // para o cadastro que ficou; este só aparece de dado antigo.
+        if (isMergedStudent(found.student)) {
+            return res.status(409).json({ success: false, code: 'student_merged', error: 'Este pedido é de um cadastro mesclado em outro: aprove o pedido no cadastro que ficou.' });
+        }
         const className = String(req.body.className || found.request.requestedClassName || '').trim();
         const cls = (db.memory.classes || []).find(item => item.courseId === found.request.courseId && item.name === className);
         if (!cls) return res.status(400).json({ error: 'Escolha uma turma válida deste curso.' });
@@ -584,6 +595,7 @@ router.post('/api/admin/reset-password', ADMIN_SCHEMAS.resetPassword, (req, res)
         if (!target) return res.status(404).json({ error: 'Estudante não encontrado.' });
         // Cadastro anonimizado (H7c) não volta a ter acesso.
         if (isAnonymizedStudent(target)) return res.status(409).json({ success: false, code: 'student_anonymized', error: ANONYMIZED_EDIT_REFUSAL });
+        if (isMergedStudent(target)) return res.status(409).json({ success: false, code: 'student_merged', error: MERGED_EDIT_REFUSAL });
 
         const mode = typed ? 'typed' : 'generated';
         let temporaryPassword = null;
@@ -1670,7 +1682,7 @@ function adminStudentListEntry(s, matchedAdmin, { now = Date.now(), repeated = n
     const loginProtection = s.email ? loginGuard.protectionFor(loginGuard.accountKey('student', s.email), now) : null;
     if (loginProtection) enriched.loginProtection = loginProtection;
     const matricula = studentIdentity.normalizeMatricula(s.matricula);
-    if (matricula && repeated.has(matricula) && !isAnonymizedStudent(s)) enriched.matriculaRepetida = true;
+    if (matricula && repeated.has(matricula) && !isAnonymizedStudent(s) && !isMergedStudent(s)) enriched.matriculaRepetida = true;
     return enriched;
 }
 
@@ -1858,6 +1870,9 @@ router.post('/api/admin/student/update', (req, res) => {
         // Cadastro anonimizado (H7c) não é editado: os dados pessoais não voltam por aqui.
         if (isAnonymizedStudent(students[studentIndex])) {
             return res.status(409).json({ success: false, code: 'student_anonymized', error: ANONYMIZED_EDIT_REFUSAL });
+        }
+        if (isMergedStudent(students[studentIndex])) {
+            return res.status(409).json({ success: false, code: 'student_merged', error: MERGED_EDIT_REFUSAL });
         }
         const current = students[studentIndex];
         const currentPlaceholder = studentIdentity.hasPlaceholderEmail(current);
@@ -2091,6 +2106,10 @@ router.post('/api/admin/student/bulk-enroll', (req, res) => {
                 skipped.push({ email: before.email, reason: 'Cadastro anonimizado.' });
                 return;
             }
+            if (isMergedStudent(before)) {
+                skipped.push({ email: before.email, reason: MERGED_SKIP_REASON });
+                return;
+            }
             if (studentInClass(before, cls.name, cls.courseId)) {
                 skipped.push({ email: before.email, reason: 'Já matriculado nesta turma.' });
                 return;
@@ -2158,6 +2177,10 @@ router.post('/api/admin/student/bulk-status', (req, res) => {
             const before = students[index];
             if (isAnonymizedStudent(before)) {
                 skipped.push({ email: before.email, reason: 'Cadastro anonimizado.' });
+                return;
+            }
+            if (isMergedStudent(before)) {
+                skipped.push({ email: before.email, reason: MERGED_SKIP_REASON });
                 return;
             }
             if ((before.status || DEFAULT_STATUS) === nextStatus) {
@@ -2340,9 +2363,11 @@ router.get('/api/admin/student/attendance', (req, res) => {
         if (month) list = list.filter(a => (a.date || '').slice(0, 7) === month);
         // Dia com a presença automática do login em dia não letivo, que não conta na
         // frequência (naoLetivoId): 'nao_letivo', a não ser que outro registro do dia valha.
+        // O registro arquivado na mesclagem de cadastros (C22) não marca o dia: o do
+        // cadastro que ficou é o que vale.
         const days = {};
         list.forEach(a => {
-            if (!a.date) return;
+            if (!a.date || attendanceUtil.isArchivedAttendanceRecord(a)) return;
             if (attendanceUtil.isIgnoredNonSchoolRecord(a)) {
                 if (!days[a.date]) days[a.date] = 'nao_letivo';
                 return;
@@ -2397,7 +2422,8 @@ router.get('/api/admin/student/academic', (req, res) => {
             .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
         const progressMap = (db.memory.progress && db.memory.progress[email]) || {};
         const completedUnits = Object.keys(progressMap).filter(k => progressMap[k]);
-        const attendance = (db.memory.attendance || []).filter(a => a.studentEmail === email).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        // Sem o registro arquivado na mesclagem de cadastros (C22), que não conta.
+        const attendance = (db.memory.attendance || []).filter(a => a.studentEmail === email && !attendanceUtil.isArchivedAttendanceRecord(a)).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         // Certificados (B16): sem students.certificates (professor, Coordenação, Professor
         // auxiliar), o registro vem sem a justificativa, o motivo do cancelamento e o hash
         // do modelo (certificateRecordWithoutInternalText); a lista em si continua visível.
@@ -2554,9 +2580,11 @@ const ATT_STATUS = ['presente', 'ausente', 'atrasado', 'justificado'];
 // curso ou sem turma, de versões antigas (ou de turma sem curso), também conta. É o mesmo
 // filtro para mostrar (roster), para substituir (bulk) e para a marcação individual:
 // assim o registro antigo que a chamada mostra sai quando ela é regravada, em vez de
-// ficar ao lado do novo e contar duas vezes na frequência.
+// ficar ao lado do novo e contar duas vezes na frequência. O registro arquivado na
+// mesclagem de cadastros (C22, attendanceUtil.isArchivedAttendanceRecord) fica de fora:
+// a chamada não o mostra e, ao regravar o dia, ele continua guardado (nunca apagar).
 function _isRosterDayRecord(a, email, date, className, courseId) {
-    return !!a && a.studentEmail === email && a.date === date
+    return !!a && a.studentEmail === email && a.date === date && !attendanceUtil.isArchivedAttendanceRecord(a)
         && (!courseId || !a.courseId || String(a.courseId) === courseId)
         && (!a.studentClass || a.studentClass === className);
 }
@@ -2866,6 +2894,8 @@ router.post('/api/admin/attendance/bulk', (req, res) => {
 
 // Origem do registro como o professor lê ("login" é a presença automática pelo acesso).
 const ATT_ORIGIN_LABEL = { chamada: 'Chamada', manual: 'Manual', login: 'Automática (acesso do aluno)' };
+// Coluna "Fora da frequência" do registro arquivado na mesclagem de cadastros (C22).
+const MERGED_ATTENDANCE_EXPORT_NOTE = 'Sim: registro do cadastro mesclado (vale o do mesmo dia no cadastro que ficou)';
 
 // Exporta presença da turma em CSV (uma linha por aula; respeita período opcional).
 // Turma do curso (FUN-09, B11): com courseId, só os alunos da turma daquele curso e só as
@@ -2928,7 +2958,8 @@ router.get('/api/admin/attendance/export', (req, res) => {
         // aspas ainda era executado pelo Excel).
         const stLabel = { presente: 'Presente', falta: 'Falta', justificada: 'Justificada' };
         // Fora da frequência: a presença automática do login em dia não letivo (naoLetivoId)
-        // fica no arquivo, com o dia que a tirou da conta.
+        // fica no arquivo, com o dia que a tirou da conta; o registro arquivado na mesclagem
+        // de cadastros (C22) também, com o motivo.
         const header = ['Data', 'Aluno', 'E-mail', 'Turma', 'Aula', 'Disciplina', 'Início', 'Status', 'Abonado', 'Justificativa', 'Origem', 'Fora da frequência'];
         const lines = [header];
         const nonSchoolName = new Map((Array.isArray(db.memory.nonSchoolDays) ? db.memory.nonSchoolDays : [])
@@ -2936,7 +2967,9 @@ router.get('/api/admin/attendance/export', (req, res) => {
         rows.forEach(a => {
             const just = a.justificativa || null;
             const ignored = attendanceUtil.isIgnoredNonSchoolRecord(a);
-            const foraDaFrequencia = ignored ? `Sim: dia não letivo${nonSchoolName.get(String(a.naoLetivoId)) ? ` (${nonSchoolName.get(String(a.naoLetivoId))})` : ''}` : '';
+            const foraDaFrequencia = attendanceUtil.isArchivedAttendanceRecord(a)
+                ? MERGED_ATTENDANCE_EXPORT_NOTE
+                : (ignored ? `Sim: dia não letivo${nonSchoolName.get(String(a.naoLetivoId)) ? ` (${nonSchoolName.get(String(a.naoLetivoId))})` : ''}` : '');
             const abonado = just && just.abonado ? 'Sim' : '';
             const justTxt = just ? (just.texto || just.tipo || '') : '';
             attendanceUtil.recordAulas(a).forEach(aula => {
@@ -4218,9 +4251,18 @@ router.get('/api/admin/attendance/justification-file', (req, res) => {
         if (!student) return res.status(404).json({ error: 'Aluno não encontrado.' });
         if (!adminCanAccessStudent(matchedAdmin, student)) return res.status(403).json({ error: 'Fora do seu escopo.' });
         if (!fileStore.isInsideStudents(file)) return res.status(400).json({ error: 'Caminho inválido.' });
-        const base = path.resolve(fileStore.studentDir(student));
         const target = path.resolve(fileStore.absFromData(file));
-        if (target !== base && !target.startsWith(base + path.sep)) return res.status(403).json({ error: 'Arquivo fora da pasta do aluno.' });
+        // Só dentro da pasta do aluno ou da pasta de um cadastro mesclado nele (C22: a
+        // presença do que saiu passou para o que ficou com o comprovante na pasta do
+        // outro). Citar o caminho num registro de presença não basta: justificativa.arquivo
+        // vem de quem grava a chamada (POST /attendance/bulk) e abriria o atestado de um
+        // aluno de outra turma (rodada 2 do C22).
+        const owners = [student, ...mergedStudentsOf((db.memory.students || []).filter(Boolean), student)];
+        const insideFolder = owners.some(owner => {
+            const base = path.resolve(path.join(fileStore.ALUNOS_DIR, fileStore.studentFolderName(owner)));
+            return target === base || target.startsWith(base + path.sep);
+        });
+        if (!insideFolder) return res.status(403).json({ error: 'Arquivo fora da pasta do aluno.' });
         if (!fs.existsSync(target)) return res.status(404).json({ error: 'Arquivo não encontrado.' });
         res.sendFile(target);
     });

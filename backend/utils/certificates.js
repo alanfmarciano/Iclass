@@ -452,6 +452,13 @@ function studentCertificates(memory, student) {
 
 // Certificado Emitido do aluno no mesmo curso e turma (o antigo, sem turma, conta para
 // qualquer turma do curso).
+// Chave de colisão da mesclagem de cadastros (C22): certificado não cancelado, por curso
+// e turma (o mesmo par que issuedDuplicate recusa na emissão). Cancelado não colide.
+function certificateMergeKey(cert) {
+    if (!isPlainObject(cert) || cert.status === STATUS_REVOKED) return null;
+    return `${text(cert.courseId)}::${text(cert.studentClass)}`;
+}
+
 function issuedDuplicate(memory, student, cls) {
     return studentCertificates(memory, student).find(cert => cert.status !== STATUS_REVOKED
         && text(cert.courseId) === text(cls.courseId)
@@ -759,6 +766,8 @@ function adminCertificateView(memory, cert) {
         titular: state,
         elegibilidade: isPlainObject(cert.elegibilidade) ? cert.elegibilidade : null,
         ...(revoked ? { canceladoEm: cert.revokedAt || null, canceladoPor: text(cert.revokedBy) || null, motivoCancelamento: text(cert.revokeReason) || null } : {}),
+        // O do cadastro mesclado que tinha outro do mesmo curso e turma (merge, abaixo).
+        ...(cert.archived === true ? { arquivadoNaMesclagem: true } : {}),
     };
 }
 
@@ -886,12 +895,14 @@ function ownedByAluno(cert, aluno) {
     return typeof aluno.owns === 'function' && !!aluno.owns(cert.studentEmail, cert, 'renamed');
 }
 
+// Nome impresso, nomes e matrículas do cadastro e dos cadastros mesclados nele (aluno.names
+// e aluno.matriculas do contexto; C22, rodada 3).
 function scrubTargets(cert, aluno) {
     const student = (aluno && aluno.student) || {};
     return {
-        names: [cert.nomeImpresso, student.name, student.nomeSocial],
+        names: [cert.nomeImpresso, ...(Array.isArray(aluno && aluno.names) ? aluno.names : [student.name, student.nomeSocial])],
         emails: (aluno && aluno.emails) || [],
-        matriculas: [student.matricula],
+        matriculas: Array.isArray(aluno && aluno.matriculas) ? [...aluno.matriculas] : [student.matricula],
     };
 }
 
@@ -1016,17 +1027,25 @@ studentData.registerStudentDataHandler({
             .filter(item => typeof aluno.owns === 'function' && aluno.owns(item.studentEmail, item, 'renamed'))
             .map(item => cleanExportRecord(studentExportRecord(item), 'aluno'));
     },
-    // Mesclar cadastros (P4-S4): os certificados do 'sai' passam para o 'fica'.
+    // Mesclar cadastros (P4-S4): os certificados do 'sai' passam para o 'fica'. Regra de
+    // colisão do registro (certificateMergeKey; coleção sem versões): o certificado válido
+    // do 'sai' do mesmo curso e turma de um do 'fica' fica arquivado (archived,
+    // archivedAt) com mergedFrom, mas não é cancelado: o papel impresso continua
+    // conferível pelo código (D12). A ficha mostra que ele veio do cadastro mesclado
+    // (adminCertificateView.arquivadoNaMesclagem), e a prévia avisa, para a escola decidir
+    // se cancela. mergedFrom sem o e-mail do 'sai' (sairia junto com ele). Antes da
+    // rodada 3 do C22 o arquivamento era desligado e só o mergedFrom marcava a colisão.
     merge(memory, fica, sai) {
         if (!Array.isArray(memory.certificates)) return;
         const { records } = studentData.mergeOwnedRecords(memory.certificates, {
             isFica: record => ownedByAluno(record, fica),
             isSai: record => ownedByAluno(record, sai),
+            keyOf: certificateMergeKey,
             reassign: record => {
                 record.studentEmail = fica.email;
                 if (isNewFormat(record) || record.studentId) record.studentId = fica.id || null;
             },
-            origin: { studentEmail: sai.email, studentId: sai.id },
+            origin: { studentId: sai.id },
         });
         memory.certificates = records;
     },
@@ -1039,6 +1058,7 @@ studentData.registerStudentDataHandler({
 });
 
 module.exports = {
+    certificateMergeKey,
     SCHEMA_VERSION,
     STATUS_ISSUED,
     STATUS_REVOKED,

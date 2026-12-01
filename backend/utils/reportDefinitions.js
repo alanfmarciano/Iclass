@@ -21,8 +21,8 @@
 //   data, o que está liberado hoje sem histórico (de antes desta atualização, o padrão do
 //   curso, ou o que a turma nascida depois recebeu ao nascer).
 //
-// "Entregas pendentes" é do fechamento das tarefas (C23) e "Responsáveis a avisar" do B20:
-// cada um registra o seu.
+// "Entregas pendentes" é do fechamento das tarefas (C23, utils/assignmentReports.js) e
+// "Responsáveis a avisar" do B20 (utils/guardianNotice.js): cada um registra o seu.
 const { getReleasedItemsForClass } = require('../middlewares.js');
 const attendanceUtil = require('./attendance.js');
 const { effectiveStructure } = require('./classContent.js');
@@ -610,5 +610,8 @@ module.exports.FIRST_WAVE_IDS = Object.freeze(['lista-alunos', 'frequencia-turma
 // carregados daqui, depois da primeira leva, para o catálogo não depender de quem já
 // carregou o módulo. Vale em qualquer ordem de carga: num ciclo, o require devolve o
 // módulo já em carga e o relatório entra quando ele termina, uma vez só e depois desta
-// leva (B20, pendência da trilha).
+// leva (B20, pendência da trilha). 'Entregas pendentes' (C23, utils/assignmentReports.js)
+// vem antes de 'Responsáveis a avisar' (B20, utils/guardianNotice.js): é a ordem do
+// catálogo na tela.
+require('./assignmentReports.js');
 require('./guardianNotice.js');

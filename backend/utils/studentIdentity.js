@@ -24,7 +24,7 @@
 //
 // Puro (sem database.js): o registro de migrações o carrega também na backup-cli.
 const crypto = require('crypto');
-const { normalizeEmail, isAnonymizedStudent } = require('./students.js');
+const { normalizeEmail, isAnonymizedStudent, isMergedStudent } = require('./students.js');
 const studentData = require('./studentDataHandlers.js');
 
 const STUDENT_ID_PREFIX = 'alu_';
@@ -184,9 +184,11 @@ function normalizeMatricula(value) {
     return String(value === undefined || value === null ? '' : value).replace(/\s+/g, '').toLowerCase();
 }
 
-// Cadastros que entram no login por matrícula: com matrícula e não anonimizados.
+// Cadastros que entram no login por matrícula: com matrícula, não anonimizados e não
+// mesclados em outro (C22: o duplicado que saiu da mesclagem não tira do que ficou o login
+// pela matrícula que os dois tinham).
 function matriculaCandidates(memory) {
-    return list(memory && memory.students).filter(student => student && !isAnonymizedStudent(student) && normalizeMatricula(student.matricula));
+    return list(memory && memory.students).filter(student => student && !isAnonymizedStudent(student) && !isMergedStudent(student) && normalizeMatricula(student.matricula));
 }
 
 // Mapa matrícula normalizada -> cadastros com ela.

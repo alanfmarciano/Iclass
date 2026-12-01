@@ -129,7 +129,7 @@ test.after(async () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
-test('FUN-01: lista do aluno (era 404) só com tarefa publicada e aberta da turma dele, por prazo; outra turma 403', async () => {
+test('[UC-TAREFAS-005] FUN-01: lista do aluno (era 404) só com tarefa publicada e aberta da turma dele, por prazo; outra turma 403', async () => {
     const later = task({ title: 'Depois', dueAt: Date.now() + 5 * DAY });
     const soon = task({ title: 'Antes', dueAt: Date.now() + DAY });
     const draft = task({ title: 'Rascunho', status: 'rascunho' });
@@ -189,7 +189,7 @@ test('detalhe: o que enviar, regra de atraso por extenso, materiais da Bibliotec
     assert.equal(res.body.timezone, 'America/Sao_Paulo');
 });
 
-test('FUN-01: envio com PDF (nome acentuado) grava a versão 1, move o arquivo para data/entregas, limpa .recebendo e audita', async () => {
+test('[UC-TAREFAS-005] FUN-01: envio com PDF (nome acentuado) grava a versão 1, move o arquivo para data/entregas, limpa .recebendo e audita', async () => {
     const item = task();
     db.memory.assignments = [item];
     const before = Date.now();
@@ -250,7 +250,7 @@ test('FUN-01: envio com PDF (nome acentuado) grava a versão 1, move o arquivo p
     assert.ok(!JSON.stringify(detail.body).includes('storedRel'));
 });
 
-test('recusas do envio: executável, assinatura errada, tamanho, arquivos demais, vazio, link, tipo de resposta; nada fica em data/entregas', async () => {
+test('[UC-TAREFAS-005] recusas do envio: executável, assinatura errada, tamanho, arquivos demais, vazio, link, tipo de resposta; nada fica em data/entregas', async () => {
     const item = task();
     const textOnly = task({ title: 'Só texto', response: { files: false, text: true, link: false } });
     db.memory.assignments = [item, textOnly];
@@ -310,7 +310,7 @@ test('aceita código, imagem e formato do curso (.pkt), texto e link https; exec
     assert.equal(storedFiles().length, 3);
 });
 
-test('reenvio: a versão 2 guarda a 1; a 21ª é recusada; refazer volta a "enviada"; devolvida não recebe', async () => {
+test('[UC-TAREFAS-005] reenvio: a versão 2 guarda a 1; a 21ª é recusada; refazer volta a "enviada"; devolvida não recebe', async () => {
     const item = task();
     db.memory.assignments = [item];
     assert.equal((await submit(ANA, item.id, { files: [['v1.pdf', PDF]] })).status, 201);
