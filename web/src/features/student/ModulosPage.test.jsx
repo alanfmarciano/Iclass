@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, RouterProvider, createMemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import ModulosPage from './ModulosPage'
+import ModulosPage, { READING_SAVE_DELAY_MS } from './ModulosPage'
 import { clearCourseContentCache } from './useCourseContent'
 import { eagerImagesHtml, printSheetHtml, startsWithTitle } from './ApostilaImpressao'
 import { unitNeighbors } from './leitor/NavegacaoUnidades'
@@ -53,6 +53,17 @@ function renderAt(path) {
 // AG3). Esperar os efeitos é o que o navegador faz antes de o aluno conseguir apertar Ctrl+P.
 async function readerEffectsDone() {
   await act(async () => {})
+}
+
+// O próximo quadro, pelo mesmo agendador que o leitor usa para seguir o alvo
+// (followTargetWhileImagesLoad): o que ele agendou antes roda antes deste.
+async function nextFrame() {
+  await act(async () => {
+    await new Promise((resolve) => {
+      if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => resolve())
+      else setTimeout(resolve, 0)
+    })
+  })
 }
 
 beforeEach(() => {
@@ -552,8 +563,53 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     // O aluno rolou: a figura que chega depois não puxa mais a página.
     act(() => { window.dispatchEvent(new Event('wheel')) })
     act(() => { f2.dispatchEvent(new Event('load')) })
-    await new Promise((resolve) => { setTimeout(resolve, 50) })
+    // Espera o quadro em que o leitor rolaria de novo (o seguir agenda a rolagem no próximo
+    // quadro, ou num setTimeout 0 sem requestAnimationFrame): o nosso vem depois dele.
+    await nextFrame()
     expect(calls()).toBe(before + 1)
+  })
+
+  // Pendência do AG3 (fase4-pre, AGpend): a posição recuava um parágrafo a cada vez que o
+  // aluno reabria a unidade sem rolar (no celular, p20, p19, p18...): a rolagem da retomada
+  // gravava o parágrafo de antes, que fica por baixo do aviso preso no topo.
+  it('reabrir a unidade 3 vezes sem rolar mantém a posição; a rolagem do aluno conta a partir de baixo do aviso', async () => {
+    courseData.Apostila_DES_2 = '# Começo\n\nPrimeiro parágrafo.\n\nSegundo parágrafo.\n\nTerceiro parágrafo, onde o aluno parou.\n\nQuarto parágrafo.'
+    const target = { email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }
+    saveReadingPosition(target, { paragrafo: 'p3', trecho: 'Terceiro parágrafo' })
+    // jsdom não faz layout: o aviso preso cobre de 0 a 70 px; a retomada põe o p3 8 px
+    // abaixo dele e o p2 fica por baixo do aviso.
+    const layout = (shift = 0) => {
+      const rect = (top, bottom) => () => ({ top: top + shift, bottom: bottom + shift, left: 0, right: 0, width: 0, height: bottom - top })
+      screen.getByTestId('aviso-retomada').getBoundingClientRect = () => ({ top: 0, bottom: 70, left: 0, right: 0, width: 0, height: 70 })
+      const [p1, p2, p3, p4] = document.querySelectorAll('article p')
+      p1.getBoundingClientRect = rect(-300, -200)
+      p2.getBoundingClientRect = rect(10, 60)
+      p3.getBoundingClientRect = rect(78, 130)
+      p4.getBoundingClientRect = rect(140, 200)
+    }
+    for (let vez = 1; vez <= 3; vez += 1) {
+      renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+      expect(await screen.findByText('Continuando de onde você parou.')).toBeInTheDocument()
+      expect(Element.prototype.scrollIntoView.mock.contexts).toContain(screen.getByText(/^Terceiro parágrafo/))
+      layout()
+      // Relógio falso só depois de abrir: a espera de 400 ms é contada só pelo teste.
+      vi.useFakeTimers()
+      // A rolagem da retomada (do leitor, não do aluno) chega como evento de rolagem.
+      act(() => { window.dispatchEvent(new Event('scroll')) })
+      act(() => { vi.advanceTimersByTime(READING_SAVE_DELAY_MS) })
+      expect(loadReadingPosition(target), `reabertura ${vez}`).toMatchObject({ paragrafo: 'p3' })
+      vi.useRealTimers()
+      if (vez < 3) cleanup()
+    }
+
+    // O aluno rola um pouco (roda do mouse): o p3 sobe para baixo do aviso, e a posição vai
+    // para o p4, o primeiro à vista abaixo do aviso (pelo topo da área seria o p3).
+    vi.useFakeTimers()
+    act(() => { window.dispatchEvent(new Event('wheel')) })
+    layout(-60)
+    act(() => { window.dispatchEvent(new Event('scroll')) })
+    act(() => { vi.advanceTimersByTime(READING_SAVE_DELAY_MS) })
+    expect(loadReadingPosition(target)).toMatchObject({ paragrafo: 'p4' })
   })
 
   it('sem posição guardada o leitor começa do topo; ?busca= e ?paragrafo= não retomam a posição', async () => {
@@ -702,7 +758,11 @@ describe('[UC-CADERNO-003] Módulos do aluno · caderno da unidade salva sozinho
     fireEvent.change(field, { target: { value: 'nota com destaque' } })
     fireEvent.click(screen.getByRole('button', { name: 'Tirar destaque' }))
     await waitFor(() => expect(screen.getByTestId('local').textContent).toBe('/aluno/modulos?unidade=Apostila_DES_2'))
-    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 450) }) })
+    // O leitor já mostra a unidade sem o destaque (a troca do endereço terminou) e os
+    // efeitos dessa tela rodaram: uma guarda que gravasse antes ou abrisse o diálogo já
+    // teria feito isso.
+    await waitFor(() => expect(screen.queryByText(/Destacando/)).toBeNull())
+    await readerEffectsDone()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(notesSaved()).toHaveLength(0)
     expect(screen.getByRole('textbox', { name: 'Caderno desta unidade' })).toHaveValue('nota com destaque')

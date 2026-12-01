@@ -32,12 +32,15 @@ import { enhanceContent } from './leitor/enhanceContent'
 import {
   annotationIdForNew,
   clearReadingPosition,
+  FOLLOW_IMAGES_MS,
+  USER_SCROLL_EVENTS,
   currentReadingPosition,
   followTargetWhileImagesLoad,
   loadReadingPosition,
   locateAnnotations,
   paragraphIndex,
   readerParagraphs,
+  readingLineTop,
   readingPositionTarget,
   saveReadingPosition,
   scrollAreaTop,
@@ -141,6 +144,9 @@ export default function ModulosPage() {
   const [resumed, setResumed] = useState('')
   const resumeTargetRef = useRef(null)
   const resumeNoticeRef = useRef(null)
+  // A retomada acabou de rolar até o parágrafo: até o aluno mexer na página (ou o leitor
+  // parar de seguir o alvo), a rolagem é do leitor e a posição guardada não muda.
+  const resumeHoldRef = useRef(false)
   const paragraphDoneRef = useRef('')
   const restoredRef = useRef('')
   const focusTopRef = useRef(false)
@@ -415,6 +421,7 @@ export default function ModulosPage() {
   useLayoutEffect(() => {
     const top = readerTopRef.current
     if (!resumed) {
+      resumeHoldRef.current = false
       if (top) { top.style.removeProperty('--leitor-topo'); top.style.removeProperty('--leitor-aviso-topo') }
       return undefined
     }
@@ -427,8 +434,20 @@ export default function ModulosPage() {
     measure()
     const target = resumeTargetRef.current
     if (target && typeof target.scrollIntoView === 'function') scrollAndFollow(() => target.scrollIntoView({ block: 'start' }))
+    // A rolagem da retomada (e as de novo, enquanto as figuras carregam) não regrava a
+    // posição: o aluno que reabre a unidade e não rola continua no mesmo parágrafo. O
+    // primeiro toque, clique, tecla ou roda do mouse solta (as rolagens dele gravam), e o
+    // fim da espera das figuras também (o leitor de tela que rola sem tecla na página).
+    resumeHoldRef.current = true
+    const release = () => { resumeHoldRef.current = false }
+    const holdTimer = setTimeout(release, FOLLOW_IMAGES_MS)
+    USER_SCROLL_EVENTS.forEach((name) => window.addEventListener(name, release, { capture: true, passive: true }))
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
+    return () => {
+      clearTimeout(holdTimer)
+      USER_SCROLL_EVENTS.forEach((name) => window.removeEventListener(name, release, { capture: true }))
+      window.removeEventListener('resize', measure)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumed])
 
@@ -451,8 +470,10 @@ export default function ModulosPage() {
     let timer = null
     const save = () => {
       const root = articleRef.current
-      if (!root) return
-      saveReadingPosition(target, currentReadingPosition(root, scrollAreaTop(root)))
+      if (!root || resumeHoldRef.current) return
+      // Com o aviso de retomada preso no topo, o que está por baixo dele não está à vista.
+      const notice = resumeTargetRef.current ? resumeNoticeRef.current : null
+      saveReadingPosition(target, currentReadingPosition(root, readingLineTop(root, notice)))
     }
     const onScroll = () => {
       clearTimeout(timer)

@@ -147,3 +147,59 @@ for (const [nome, options] of [['celular 375 px', MOBILE], ['computador 1280 px'
         }
     });
 }
+
+// Pendência do AG3 (fase4-pre, AGpend): a posição recuava um parágrafo a cada vez que o
+// aluno reabria a unidade sem rolar (no celular, p20, p19, p18...): a rolagem da retomada
+// gravava o parágrafo de antes, que fica por baixo do aviso preso no topo.
+async function posicaoGuardada(page) {
+    return page.evaluate(() => {
+        const chave = Object.keys(localStorage).find((key) => key.startsWith('iclass-leitura:'));
+        return chave ? JSON.parse(localStorage.getItem(chave)).paragrafo : null;
+    });
+}
+
+// Espera a rolagem do <main> parar por 600 ms (três leituras iguais, de 300 em 300 ms):
+// mais que os 400 ms que o leitor espera para gravar a posição depois da última rolagem.
+async function esperarRolagemParada(page, texto) {
+    const leituras = [];
+    await expect.poll(async () => {
+        const agora = await medidas(page, texto);
+        leituras.push(agora);
+        const [a, b, c] = leituras.slice(-3);
+        return !!c && c.rolou > 200 && a.rolou === c.rolou && b.rolou === c.rolou && Math.abs(a.alvo.top - c.alvo.top) < 0.5;
+    }, { intervals: [300], timeout: 8000 }).toBe(true);
+}
+
+for (const [nome, options] of [['celular 375 px', MOBILE], ['computador 1280 px', DESKTOP]]) {
+    test(`[UC-LEITOR-004] reabrir a unidade 3 vezes sem rolar mantém a posição no ${nome}`, async ({ browser, request }) => {
+        test.setTimeout(120000);
+        await gravarApostila(request);
+        const { context, page } = await entrarComoAluno(browser, options);
+        try {
+            await abrirUnidade(page);
+            await lerAte(page, 'Parágrafo 20 ');
+            await expect.poll(() => posicaoGuardada(page)).toBe('p20');
+
+            for (let vez = 1; vez <= 3; vez += 1) {
+                await page.goto('/aluno');
+                await abrirUnidade(page);
+                await expect(page.getByText('Continuando de onde você parou.')).toBeVisible();
+                await esperarRolagemParada(page, 'Parágrafo 20 ');
+                const m = await medidas(page, 'Parágrafo 20 ');
+                const detalhe = `reabertura ${vez}: ${JSON.stringify(m)}`;
+                expect(await posicaoGuardada(page), detalhe).toBe('p20');
+                // O parágrafo retomado continua logo abaixo do aviso.
+                expect(m.alvo.top, detalhe).toBeGreaterThanOrEqual(m.aviso.bottom);
+                expect(m.alvo.top - m.aviso.bottom, detalhe).toBeLessThan(80);
+            }
+
+            // O aluno rola com a roda do mouse até o parágrafo 25: a posição vai junto.
+            await page.mouse.move(150, 400);
+            await page.mouse.wheel(0, 10);
+            await lerAte(page, 'Parágrafo 25 ');
+            await expect.poll(() => posicaoGuardada(page)).toBe('p25');
+        } finally {
+            await context.close();
+        }
+    });
+}

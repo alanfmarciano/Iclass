@@ -234,6 +234,20 @@ export function stickyNoticeLayout(notice) {
   return { top, offset: Math.ceil(padding + top + notice.getBoundingClientRect().height + STICKY_NOTICE_GAP) }
 }
 
+// Linha de leitura do leitor: o topo da área que rola ou, com o aviso "Continuando de onde
+// você parou" preso no topo (`notice`), a borda de baixo do aviso mais a folga, que é onde
+// a retomada põe o parágrafo (stickyNoticeLayout). O parágrafo por baixo do aviso não está
+// à vista: contado como lido, a posição recuava um parágrafo a cada vez que o aluno reabria
+// a unidade sem rolar (pendência do AG3). Com o aviso solto (no lugar dele, acima do texto,
+// ou já fora da tela), vale o maior dos dois.
+export function readingLineTop(root, notice = null) {
+  const top = scrollAreaTop(root)
+  if (!notice || typeof notice.getBoundingClientRect !== 'function') return top
+  const box = notice.getBoundingClientRect()
+  if (!box || !(box.height > 0)) return top
+  return Math.max(top, box.bottom + STICKY_NOTICE_GAP)
+}
+
 // Onde o aluno está: o primeiro parágrafo que ainda aparece abaixo do topo e o último
 // título que já passou. null no começo do texto (nada a retomar). Se todos os parágrafos
 // já passaram do topo (o aluno chegou ao fim do texto, ao Anterior/Próxima ou, no celular,
@@ -264,7 +278,8 @@ export function readingPositionTarget(root, position) {
 
 // Quanto tempo o leitor segue o alvo enquanto as imagens acima dele carregam.
 export const FOLLOW_IMAGES_MS = 15000
-const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'mousedown', 'keydown']
+// O que o aluno faz para mexer na página (roda do mouse, toque, clique, tecla).
+export const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'mousedown', 'keydown']
 
 // As imagens da apostila são loading=lazy e chegam sem largura e altura: a que fica acima
 // do alvo e carrega depois da rolagem (Wi-Fi da sala, cache vazio) empurra o parágrafo

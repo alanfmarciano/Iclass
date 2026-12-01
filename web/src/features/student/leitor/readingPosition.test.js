@@ -10,6 +10,7 @@ import {
   loadReadingPosition,
   locateAnnotations,
   readerParagraphs,
+  readingLineTop,
   readingPositionKey,
   readingPositionTarget,
   STICKY_NOTICE_GAP,
@@ -335,5 +336,43 @@ describe('[UC-LEITOR-004] aviso de retomada preso no topo não cobre o alvo', ()
     expect(scrollAreaTop(notice)).toBe(0)
     expect(stickyNoticeLayout(notice)).toEqual({ top: 0, offset: 48 + STICKY_NOTICE_GAP })
     expect(stickyNoticeLayout(null)).toEqual({ top: 0, offset: 0 })
+  })
+})
+
+// Pendência do AG3 (fase4-pre, AGpend): a posição era medida do topo da área que rola, e o
+// aviso preso no topo cobre o parágrafo de antes do retomado: cada vez que o aluno reabria
+// a unidade sem rolar, a posição recuava um parágrafo (p20, p19, p18...).
+describe('[UC-LEITOR-004] linha de leitura abaixo do aviso de retomada preso no topo', () => {
+  afterEach(() => { document.body.innerHTML = '' })
+
+  function box(top, bottom) {
+    return () => ({ top, bottom, left: 0, right: 375, width: 375, height: bottom - top })
+  }
+
+  it('com o aviso preso, o parágrafo por baixo dele não conta como à vista', () => {
+    const root = article('<p>Um</p><p>Dois</p><p>Três</p><p>Quatro</p>')
+    const [p1, p2, p3, p4] = root.querySelectorAll('p')
+    p1.getBoundingClientRect = box(-300, -200)
+    // O aviso cobre de 8 a 56; o retomado (p3) começa 8 px abaixo dele.
+    p2.getBoundingClientRect = box(10, 60)
+    p3.getBoundingClientRect = box(64, 120)
+    p4.getBoundingClientRect = box(130, 200)
+    const notice = document.createElement('div')
+    notice.getBoundingClientRect = box(8, 56)
+    document.body.appendChild(notice)
+    expect(readingLineTop(root, notice)).toBe(56 + STICKY_NOTICE_GAP)
+    expect(currentReadingPosition(root, readingLineTop(root, notice))).toMatchObject({ paragrafo: 'p3', trecho: 'Três' })
+    // Sem descontar o aviso, era o p2 (a posição recuava).
+    expect(currentReadingPosition(root, readingLineTop(root))).toMatchObject({ paragrafo: 'p2' })
+  })
+
+  it('aviso vazio (sem altura) ou que já saiu por cima da área: vale o topo da área que rola', () => {
+    const root = article('<p>Um</p>')
+    const notice = document.createElement('div')
+    notice.getBoundingClientRect = box(0, 0)
+    expect(readingLineTop(root, notice)).toBe(0)
+    notice.getBoundingClientRect = box(-120, -60)
+    expect(readingLineTop(root, notice)).toBe(0)
+    expect(readingLineTop(root, null)).toBe(0)
   })
 })
