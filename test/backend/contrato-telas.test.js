@@ -839,12 +839,11 @@ test('[UC-CONTEUDO-002] index.css tem @media print do leitor: só a folha da apo
 // (web/src/components/ui/ConfirmDialog.jsx, contrato C12 do P3). As que ainda existem
 // estão na lista abaixo, com quantas há em cada arquivo; a lista só diminui (a Biblioteca,
 // o Fórum, o Monitor e Provas do professor saíram no C0a; Resultados, no P3-S8; o
-// assistente de horários, em TurmaPresencaConfig.jsx, no B8). Arquivo novo ou chamada nova
-// reprova. E, onde há o histórico do git, arquivo da lista que mudou desde o começo da
-// fase 3 (PHASE3_BASE) também reprova: quem toca a tela troca as caixas dela.
-const NATIVE_DIALOGS_LEFT = {
-    'features/admin/EditorPage.jsx': 2,
-};
+// assistente de horários, em TurmaPresencaConfig.jsx, no B8; o Editor de conteúdo, no AG8a
+// da fase 4, e a integradora tirou o arquivo da lista na F0b). Arquivo novo ou chamada
+// nova reprova. E, onde há o histórico do git, arquivo da lista que mudou desde o começo
+// da fase 3 (PHASE3_BASE) também reprova: quem toca a tela troca as caixas dela.
+const NATIVE_DIALOGS_LEFT = {};
 // Exceções combinadas no plano (a tela muda antes de quem troca a caixa dela).
 // A K15 (ResultadosPage até o P3-S8) acabou: o confirm das questões em branco virou o
 // ConfirmDialog no P3-S8.
@@ -856,6 +855,8 @@ const PHASE3_BASE = '281029f1846543c2b33b181f6d9a9bb304aa6f0a';
 // foi para commit). null quando não há git ou o commit não está no clone (pacote de
 // release, clone raso): aí vale só a lista.
 function filesChangedSincePhase3(files) {
+    // Lista vazia: nada a conferir (sem caminho, o git diff listaria o repositório inteiro).
+    if (!files.length) return [];
     const repo = path.join(__dirname, '..', '..');
     const { spawnSync } = require('node:child_process');
     const known = spawnSync('git', ['-C', repo, 'cat-file', '-e', `${PHASE3_BASE}^{commit}`], { encoding: 'utf8' });
@@ -897,8 +898,9 @@ test('[UC-CONFIRMACAO-001] guarda: nenhuma caixa nova do navegador (confirm, pro
         if (lines.length > allowed) problems.push(`${source.file}: ${lines.length} (linhas ${lines.join(', ')}); o máximo é ${allowed}`);
     }
     assert.deepEqual(problems, [], `use o ConfirmDialog (web/src/components/ui/ConfirmDialog.jsx):\n${problems.join('\n')}`);
-    // As telas tocadas no C0a não usam mais as caixas do navegador.
-    for (const file of ['features/admin/BibliotecaPage.jsx', 'features/admin/ForumPage.jsx', 'features/admin/MonitorPage.jsx', 'features/admin/ProvasPage.jsx', 'features/admin/QuestionEditor.jsx', 'features/admin/QuestionBankPanel.jsx', 'features/admin/ResultadosPage.jsx']) {
+    // As telas tocadas no C0a e o Editor de conteúdo (AG8a, fase 4) não usam mais as
+    // caixas do navegador.
+    for (const file of ['features/admin/BibliotecaPage.jsx', 'features/admin/ForumPage.jsx', 'features/admin/MonitorPage.jsx', 'features/admin/ProvasPage.jsx', 'features/admin/QuestionEditor.jsx', 'features/admin/QuestionBankPanel.jsx', 'features/admin/ResultadosPage.jsx', 'features/admin/EditorPage.jsx']) {
         assert.equal(nativeDialogCalls({ text: fs.readFileSync(path.join(WEB_SRC, file), 'utf8') }).length, 0, file);
         assert.equal(NATIVE_DIALOGS_LEFT[file], undefined, file);
     }
