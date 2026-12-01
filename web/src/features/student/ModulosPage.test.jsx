@@ -1109,6 +1109,26 @@ describe('[UC-CONTEUDO-003] Módulos do aluno · código realçado com "Linguage
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pronto' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
+
+  // F0 da fase 4: a correção da fase 3 no ManualCopyModal (texto de várias linhas num
+  // <textarea>; o <input> juntava as linhas) vale também para o "Copiar" do código.
+  it('código de várias linhas pelo http://IP: o ManualCopyModal mostra o código num campo de várias linhas, com as quebras de linha', async () => {
+    const MULTI_DATA = {
+      ...CODE_DATA,
+      Apostila_DES_1: '# Unidade 1\n\nTexto da apostila.\n\n```python\ndef dobro(n):\n    return n * 2\n\nprint(dobro(21))\n```\n\nDepois do código.',
+    }
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => (url.startsWith('/api/data.js') ? `const courseData = ${JSON.stringify(MULTI_DATA)};` : base(url, options)))
+    setNavigatorCopy({ secure: false, clipboard: undefined })
+    document.execCommand = vi.fn(() => false)
+    renderAt('/aluno/modulos?unidade=Apostila_DES_1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Copiar código Python' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Selecione e copie (Ctrl+C)' })
+    const field = within(dialog).getByLabelText('Código Python')
+    expect(field.tagName).toBe('TEXTAREA')
+    expect(field).toHaveAttribute('readonly')
+    expect(field.value).toBe('def dobro(n):\n    return n * 2\n\nprint(dobro(21))')
+  })
 })
 
 // Fase 4, AG11 (G3-L4 do desenho; L4U e contradição X11 do plano): o PDF e os anexos da
