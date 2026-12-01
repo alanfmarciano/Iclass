@@ -1,8 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import AjudaPage from './AjudaPage'
+
+// Tema que existe mas ainda está sem texto (só o recado de quem escreve). O instrutor.md
+// real não tem mais nenhum (o último, "Diretório de alunos", ganhou texto no C22), então a
+// tela recebe o instrutor.md real com este tema a mais no fim, como o AjudaAlunoPage.test.
+const help = vi.hoisted(() => ({ emptyTopic: '\n\n## Tema ainda sem texto {#tema-sem-texto}\n\n<!-- P9 escreve aqui. -->\n' }))
+vi.mock('./helpDocs', async (importOriginal) => {
+  const real = await importOriginal()
+  const { default: instrutor } = await import('./conteudo/instrutor.md?raw')
+  const withEmpty = real.parseHelpDocument(`${instrutor}${help.emptyTopic}`)
+  return { ...real, loadHelpDoc: (id) => (id === 'instrutor' ? Promise.resolve(withEmpty) : real.loadHelpDoc(id)) }
+})
 import { HelpLink, HELP_LINK_LABEL, helpHref } from '../../components/ui/HelpLink'
 import { PageHeader } from '../../components/ui/PageHeader'
 
@@ -34,10 +45,10 @@ describe('[UC-AJUDA-001] tela Ajuda do painel', () => {
     })
     expect(within(nav).getByRole('link', { name: 'Para o professor' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('heading', { level: 3, name: 'Sistema' })).toBeInTheDocument()
-    // Tema ainda sem texto (P5 escreve depois) não aparece. Tarefas ganhou texto no C7 e
-    // Grupos no C12 e Ver como aluno no C15; o exemplo de tema vazio passou a ser
-    // "Diretório de alunos" (P4, C22).
-    expect(screen.queryByRole('heading', { level: 3, name: 'Diretório de alunos' })).not.toBeInTheDocument()
+    // Tema ainda sem texto não aparece. Tarefas ganhou texto no C7, Grupos no C12, Ver como
+    // aluno no C15 e Diretório de alunos no C22; o exemplo de tema vazio é o do mock.
+    expect(screen.queryByRole('heading', { level: 3, name: 'Tema ainda sem texto' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Diretório de alunos' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 3, name: 'Ver como aluno' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 3, name: 'Grupos' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 3, name: 'Tarefas' })).toBeInTheDocument()
@@ -53,8 +64,10 @@ describe('[UC-AJUDA-001] tela Ajuda do painel', () => {
   })
 
   it('âncora de tema ainda sem texto avisa e mostra o resto', async () => {
-    renderAt('/ajuda#diretorio')
+    renderAt('/ajuda#tema-sem-texto')
     expect(await screen.findByText('O texto sobre esta tela ainda está sendo escrito. Veja os outros temas abaixo.')).toBeInTheDocument()
+    expect(document.getElementById('tema-sem-texto')).toBeNull()
+    expect(screen.getByRole('heading', { level: 3, name: 'Sistema' })).toBeInTheDocument()
   })
 
   it('hash malformado na URL não derruba a tela: abre o manual sem âncora', async () => {
@@ -83,8 +96,8 @@ describe('[UC-AJUDA-001] tela Ajuda do painel', () => {
     expect(within(results).getByRole('link', { name: 'A prova travou ou a conexão caiu' })).toHaveAttribute('href', '/ajuda?doc=aluno#prova-e-conexao')
     // Tema sem texto não aparece na busca.
     await user.clear(screen.getByRole('searchbox', { name: 'Buscar na ajuda' }))
-    await user.type(screen.getByRole('searchbox', { name: 'Buscar na ajuda' }), 'diretorio de alunos')
-    expect(await within(screen.getByRole('region', { name: 'Resultado da busca' })).findByText('Nenhum tema com “diretorio de alunos” no título.')).toBeInTheDocument()
+    await user.type(screen.getByRole('searchbox', { name: 'Buscar na ajuda' }), 'tema ainda sem texto')
+    expect(await within(screen.getByRole('region', { name: 'Resultado da busca' })).findByText('Nenhum tema com “tema ainda sem texto” no título.')).toBeInTheDocument()
   })
 
   it('link para outra tela do IClass dentro do texto abre pelo roteador, sem recarregar', async () => {

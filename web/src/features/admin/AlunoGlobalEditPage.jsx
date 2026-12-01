@@ -1,6 +1,6 @@
 import { useMemo, useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, KeyRound, Save, UserMinus } from 'lucide-react'
+import { Link, useParams, useNavigate } from 'react-router-dom'
+import { ArrowLeft, GitMerge, KeyRound, Save, UserMinus } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { Card } from '../../components/ui/Card'
@@ -15,6 +15,7 @@ import { StudentFormTabs } from './AlunosPage'
 import { StudentAuditPanel } from './StudentAuditPanel'
 import { StudentPasswordResetDialog, TemporaryPasswordNotice } from './StudentPasswordDialogs'
 import { StudentCloseDialog } from './StudentCloseDialog'
+import { MesclarAlunosDialog, canMergeStudent } from './MesclarAlunosDialog'
 import { isAnonymizedStatus, isClosedStatus } from './studentDeletion'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { displayEmail, isStudentIdParam, studentFormIdentity, studentFormProblem, studentIdentityPayload, studentLoginLabel } from '../../lib/studentProfile'
@@ -51,6 +52,9 @@ export default function AlunoGlobalEditPage() {
   // Salvar, cadastrar e redefinir a senha pedem students.edit (D16 do P4). Quem só
   // consulta (Coordenação, Professor auxiliar) abre a ficha sem esses botões.
   const canEditStudent = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_EDIT)
+  // Mesclar com outro cadastro do mesmo aluno (C22 / P4-S4): só o administrador
+  // (students.merge, não concedível a outro papel).
+  const canMergeStudents = canAccessAdminPermission(auth, ADMIN_PERMISSIONS.STUDENTS_MERGE)
   const students = useApi('/api/admin/students')
   const { data: classes } = useApi('/api/admin/classes')
   const { data: courses } = useApi('/api/courses')
@@ -62,6 +66,7 @@ export default function AlunoGlobalEditPage() {
   const [tab, setTab] = useState('cadastro')
   const [resetOpen, setResetOpen] = useState(false)
   const [createdPassword, setCreatedPassword] = useState(null)
+  const [merging, setMerging] = useState(false)
 
   const student = useMemo(() => {
     if (isNew) return null
@@ -120,6 +125,15 @@ export default function AlunoGlobalEditPage() {
       nav('/diretorio')
     } catch (e) { toast.error(e.message) } finally { setSaving(false) }
   }
+  // Depois de mesclar: a lista relida e a ficha do cadastro que ficou (o formulário é
+  // montado de novo com os dados de agora: turmas que vieram do outro cadastro).
+  async function afterMerge(keepId) {
+    setMerging(false)
+    await students.refetch()
+    setForm(null)
+    setTab('cadastro')
+    if (keepId && keepId !== param) nav(`/diretorio/${keepId}`)
+  }
   // Desligar aluno (H7c): a situação muda no servidor; a ficha relê o cadastro.
   function afterClose(status) {
     if (status) setForm((f) => (f ? { ...f, status } : f))
@@ -129,8 +143,12 @@ export default function AlunoGlobalEditPage() {
   const enrollCount = form ? form.classes.length : 0
   // Cadastro anonimizado não se edita (o servidor responde 409); encerrado não se desliga de novo.
   const anonymized = !isNew && !!form && isAnonymizedStatus(form.status)
-  const canSave = canEditStudent && !anonymized
-  const canClose = !isNew && !!form && !isProfessor && !isClosedStatus(student?.status)
+  // Cadastro mesclado em outro (C22): só leitura, com o caminho para o que ficou.
+  const mergedInto = !isNew && student?.mergedInto ? student.mergedInto : null
+  const mergedTarget = mergedInto ? (students.data || []).find((s) => s.id === mergedInto) || null : null
+  const canSave = canEditStudent && !anonymized && !mergedInto
+  const canClose = !isNew && !!form && !isProfessor && !isClosedStatus(student?.status) && !mergedInto
+  const canMerge = !isNew && !!form && canMergeStudents && canMergeStudent(student)
   const tabs = [
     { id: 'cadastro', label: 'Cadastro' },
     ...(canAudit ? [{ id: 'auditoria', label: 'Auditoria' }] : []),
@@ -146,7 +164,8 @@ export default function AlunoGlobalEditPage() {
         ) : form ? (
           <div className="space-y-5">
             <PageHeader title={isNew ? 'Novo aluno' : (displayName(form) || form.name || 'Aluno')} subtitle={isNew ? 'Cadastro global — turmas de qualquer curso' : displayEmail(form.originalEmail)}>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {canMerge && <Button variant="secondary" icon={GitMerge} onClick={() => setMerging(true)}>Mesclar com...</Button>}
                 {!isNew && canSave && <Button variant="secondary" icon={KeyRound} onClick={() => setResetOpen(true)}>Redefinir senha</Button>}
                 {canClose && <Button variant="destructive" icon={UserMinus} onClick={() => setClosing({ email: form.originalEmail, name: form.name, nomeSocial: form.nomeSocial })}>Desligar aluno</Button>}
                 {canSave && <Button icon={Save} loading={saving} onClick={save}>{isNew ? 'Cadastrar' : 'Salvar'}</Button>}
@@ -165,6 +184,12 @@ export default function AlunoGlobalEditPage() {
 
             {!canEditStudent && !anonymized && (
               <p className="rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm text-muted">{isNew ? 'Sua conta não cadastra alunos.' : 'Sua conta consulta o cadastro do aluno, sem alterar.'}</p>
+            )}
+
+            {mergedInto && (
+              <p className="rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm text-text" data-testid="ficha-mesclada">
+                Este cadastro foi mesclado {mergedTarget ? <>em <Link className="font-medium text-primary underline" to={`/diretorio/${mergedTarget.id}`}>{displayName(mergedTarget) || 'outro cadastro'}</Link></> : 'em outro cadastro'}{student?.mergedAt ? ` em ${new Date(student.mergedAt).toLocaleDateString('pt-BR')}` : ''}. Ele fica Inativo, sem senha e sem turmas, e não pode ser editado: as notas, a presença e o resto estão no cadastro que ficou.
+              </p>
             )}
 
             {anonymized && (
@@ -194,6 +219,7 @@ export default function AlunoGlobalEditPage() {
         ) : null}
       </PageState>
       <StudentCloseDialog student={closing} onClose={() => setClosing(null)} onDone={afterClose} />
+      {canMerge && <MesclarAlunosDialog open={merging} student={student} students={students.data || []} onClose={() => setMerging(false)} onDone={afterMerge} />}
       {!isNew && form && <StudentPasswordResetDialog email={resetOpen ? form.originalEmail : null} matricula={student?.matricula || ''} onClose={() => setResetOpen(false)} />}
       <TemporaryPasswordNotice open={!!createdPassword} email={createdPassword?.email} password={createdPassword?.password} mustChangePassword={createdPassword?.mustChangePassword} deferred={createdPassword?.deferred} onClose={() => { setCreatedPassword(null); nav('/diretorio') }} />
     </div>

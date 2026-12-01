@@ -103,6 +103,7 @@ const {
     normalizeClassEntriesForStorage,
     isClosedStudentStatus,
     isAnonymizedStudent,
+    isMergedStudent,
     applyStudentStatus,
     cleanStatusReason,
     STATUS_REASON_MAX,
@@ -114,6 +115,10 @@ const {
 
 // Recusas do cadastro anonimizado (H7c).
 const ANONYMIZED_EDIT_REFUSAL = 'Este cadastro foi anonimizado e não pode ser alterado.';
+// Cadastro mesclado em outro (C22 / P4-S4): o duplicado que saiu da mesclagem não volta a
+// ser editado, ter senha, ser matriculado nem reativado; tudo dele foi para o que ficou.
+const MERGED_EDIT_REFUSAL = 'Este cadastro foi mesclado em outro e não pode ser alterado. Abra o cadastro que ficou.';
+const MERGED_SKIP_REASON = 'Cadastro mesclado em outro.';
 const ANONYMIZED_STATUS_REFUSAL = 'A situação Anonimizado só é aplicada em Cadastros encerrados.';
 const { recordAudit, auditTimestamp, normalizeAuditEntry, auditEntryWithoutSecrets } = require('../utils/audit.js');
 // Grupos da turma (P5-S5): aviso e evento com destino 'grupo' e a chamada por grupo
@@ -584,6 +589,7 @@ router.post('/api/admin/reset-password', ADMIN_SCHEMAS.resetPassword, (req, res)
         if (!target) return res.status(404).json({ error: 'Estudante não encontrado.' });
         // Cadastro anonimizado (H7c) não volta a ter acesso.
         if (isAnonymizedStudent(target)) return res.status(409).json({ success: false, code: 'student_anonymized', error: ANONYMIZED_EDIT_REFUSAL });
+        if (isMergedStudent(target)) return res.status(409).json({ success: false, code: 'student_merged', error: MERGED_EDIT_REFUSAL });
 
         const mode = typed ? 'typed' : 'generated';
         let temporaryPassword = null;
@@ -1670,7 +1676,7 @@ function adminStudentListEntry(s, matchedAdmin, { now = Date.now(), repeated = n
     const loginProtection = s.email ? loginGuard.protectionFor(loginGuard.accountKey('student', s.email), now) : null;
     if (loginProtection) enriched.loginProtection = loginProtection;
     const matricula = studentIdentity.normalizeMatricula(s.matricula);
-    if (matricula && repeated.has(matricula) && !isAnonymizedStudent(s)) enriched.matriculaRepetida = true;
+    if (matricula && repeated.has(matricula) && !isAnonymizedStudent(s) && !isMergedStudent(s)) enriched.matriculaRepetida = true;
     return enriched;
 }
 
@@ -1858,6 +1864,9 @@ router.post('/api/admin/student/update', (req, res) => {
         // Cadastro anonimizado (H7c) não é editado: os dados pessoais não voltam por aqui.
         if (isAnonymizedStudent(students[studentIndex])) {
             return res.status(409).json({ success: false, code: 'student_anonymized', error: ANONYMIZED_EDIT_REFUSAL });
+        }
+        if (isMergedStudent(students[studentIndex])) {
+            return res.status(409).json({ success: false, code: 'student_merged', error: MERGED_EDIT_REFUSAL });
         }
         const current = students[studentIndex];
         const currentPlaceholder = studentIdentity.hasPlaceholderEmail(current);
@@ -2091,6 +2100,10 @@ router.post('/api/admin/student/bulk-enroll', (req, res) => {
                 skipped.push({ email: before.email, reason: 'Cadastro anonimizado.' });
                 return;
             }
+            if (isMergedStudent(before)) {
+                skipped.push({ email: before.email, reason: MERGED_SKIP_REASON });
+                return;
+            }
             if (studentInClass(before, cls.name, cls.courseId)) {
                 skipped.push({ email: before.email, reason: 'Já matriculado nesta turma.' });
                 return;
@@ -2158,6 +2171,10 @@ router.post('/api/admin/student/bulk-status', (req, res) => {
             const before = students[index];
             if (isAnonymizedStudent(before)) {
                 skipped.push({ email: before.email, reason: 'Cadastro anonimizado.' });
+                return;
+            }
+            if (isMergedStudent(before)) {
+                skipped.push({ email: before.email, reason: MERGED_SKIP_REASON });
                 return;
             }
             if ((before.status || DEFAULT_STATUS) === nextStatus) {

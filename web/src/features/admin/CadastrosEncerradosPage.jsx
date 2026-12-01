@@ -28,7 +28,8 @@ import { displayEmail } from '../../lib/studentProfile'
 // (guarda notas, presença e certificados sem os dados pessoais) ou Apagar de vez. Nada
 // disso acontece sozinho depois de um prazo. Os filtros (situação e "encerrados há mais
 // de N anos") rodam no navegador; cadastro desligado antes da atualização sem data na
-// auditoria aparece como "data não registrada".
+// auditoria aparece como "data não registrada". O cadastro mesclado em outro (C22) diz em
+// quem e não tem Reativar (o servidor também recusa).
 const YEAR_MS = 365.25 * 24 * 60 * 60 * 1000
 const STATUS_TONE = { Inativo: 'neutral', 'Concluído': 'success', Transferido: 'warning', Evadido: 'warning', [ANONYMIZED_STATUS]: 'neutral' }
 // Tom pela situação sem acento nem maiúscula (situação antiga "Concluido" ou "inativo").
@@ -160,12 +161,13 @@ export default function CadastrosEncerradosPage() {
                   <div className="text-sm text-text space-y-1">
                     <p>{row.since ? `Encerrado em ${fmtDate(row.since)} (${ageText(age)})` : 'Encerrado em data não registrada'}{row.by ? ` por ${row.by}` : ''}.</p>
                     {row.anonymized && row.anonymizedAt && <p>Anonimizado em {fmtDate(row.anonymizedAt)}.</p>}
+                    {row.mergedInto && <p data-testid="cadastro-mesclado">Mesclado{row.mergedIntoName ? <> em <b>{row.mergedIntoName}</b></> : ' em outro cadastro'}{row.mergedAt ? ` em ${fmtDate(row.mergedAt)}` : ''}: as notas, a presença e o resto estão no cadastro que ficou.</p>}
                     {row.reason && <p className="text-muted break-words">Motivo: {row.reason}</p>}
                     {Array.isArray(row.classes) && row.classes.length > 0 && <p className="text-muted break-words">Turmas: {row.classes.map((entry) => entry.name).join(', ')}</p>}
                     <p className="text-muted">Guardados: {plural(counts.submissions || 0, 'nota', 'notas')}, {plural(counts.attendance || 0, 'presença', 'presenças')}, {plural(counts.certificates || 0, 'certificado', 'certificados')}{extraCounts ? `, ${extraCounts}` : ''}.</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {!row.anonymized && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => open('reactivate', row)}>Reativar</Button>}
+                    {!row.anonymized && !row.mergedInto && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => open('reactivate', row)}>Reativar</Button>}
                     {!row.anonymized && <Button size="sm" variant="secondary" icon={ShieldOff} onClick={() => open('anonymize', row)}>Anonimizar</Button>}
                     <Button size="sm" variant="destructive" icon={Trash2} onClick={() => open('purge', row)}>Apagar de vez</Button>
                   </div>

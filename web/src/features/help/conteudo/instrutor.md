@@ -562,6 +562,27 @@ Quem já tem nota na avaliação fica como está (a conferência diz qual: a not
 
 <!-- P4 (C22) escreve aqui: mesclar cadastros. -->
 
+**Alunos** (em Instituição, no menu) lista todos os alunos da instituição, de qualquer curso e escola. Toque no aluno para abrir a ficha dele: os dados do cadastro, as turmas, a situação e a auditoria.
+
+### Mesclar dois cadastros do mesmo aluno
+
+Às vezes o mesmo aluno fica com dois cadastros: ele se cadastrou sozinho e a secretaria também, o e-mail foi digitado errado ou a planilha foi importada duas vezes. A lista marca **matrícula repetida** quando os dois têm a mesma matrícula. Só o administrador mescla.
+
+1. Abra a ficha de um dos dois e toque em **Mesclar com...**.
+2. Escolha o outro cadastro. Com a busca vazia, aparecem os **Cadastros parecidos** (mesmo nome ou mesma matrícula); se não aparecer, busque pelo nome, pelo e-mail ou pela matrícula.
+3. Confira a prévia. **Fica** é o cadastro que continua; **Sai** é o que passa tudo para ele. O que fica mantém o nome, o e-mail, a senha e os dados dele, então deixe como **Fica** o que tem o e-mail certo. Se for o contrário, toque em **Trocar**.
+4. A prévia mostra o que passa (notas, presenças, caderno, certificados, matrículas, trabalhos entregues e o resto), as turmas novas, as notas de prova que mudam (com as tentativas dos dois juntas, vale a regra da prova: maior nota, última...) e os avisos.
+5. Escreva o **Motivo**, digite **MESCLAR** e toque em **Mesclar**. Antes de mudar qualquer coisa, o IClass faz uma cópia de segurança (em **Sistema > Backup**, com a origem "Antes de mesclar cadastros"). Para desfazer, restaure essa cópia.
+
+Depois de mesclar:
+
+- Tudo o que era do cadastro que saiu fica no que ficou. Quando os dois têm a mesma coisa, nada se perde: na tarefa entregue pelos dois, as entregas viram versões de uma só e vale a correção do que fica; no caderno, os dois textos ficam juntos; na presença do mesmo dia, vale o registro de maior peso (a chamada vale mais que o registro do login).
+- O cadastro que saiu não é apagado: fica **Inativo**, sem senha e sem turmas, com o aviso "Este cadastro foi mesclado em..." e o caminho para o que ficou. Ele não entra mais e não pode ser editado, reativado nem matriculado. O e-mail dele continua com ele: se o aluno precisa entrar com esse e-mail, ele devia ter ficado como **Fica**.
+- As sessões abertas dos dois são encerradas. O aluno entra de novo com o e-mail e a senha do cadastro que ficou (ou com a matrícula).
+- Anonimizar ou apagar de vez o cadastro que ficou leva junto o que foi mesclado nele.
+
+A mesclagem não acontece (o botão **Mesclar** fica desligado e a prévia diz por quê) quando um dos dois está fazendo uma prova agora, quando os dois têm uma tentativa aberta na mesma prova, ou quando uma nota ou uma presença mudaria numa turma encerrada. Nesse último caso, reabra a turma, mescle e encerre de novo.
+
 ## Cadastros encerrados {#cadastros-encerrados}
 
 Só o administrador vê esta tela. Ela lista os alunos desligados e os anonimizados, com a busca e o filtro **Encerrados há mais de (anos)**. Nada acontece sozinho depois de um prazo: decida caso a caso.

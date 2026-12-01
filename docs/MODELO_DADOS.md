@@ -241,6 +241,17 @@ Antes, toda questão era "uma correta" (2 a 8 alternativas, `correctAnswer` com 
 - Nenhuma migração: aplicação sem os campos é regular, da turma inteira e sem exceções (leitura com padrão). As preparadas desta versão em diante gravam os três campos. Voltar para o 281029f pelo backup `pre-atualizacao` não tem problema; abrir o banco novo no 281029f faria a segunda chamada aparecer para a turma inteira.
 - **Ciclo de vida do aluno** (handler `examParticipation` em `utils/studentDataHandlers.js`): troca de e-mail renomeia a lista e as exceções; anonimizar e apagar de vez tiram o aluno das duas; mesclar passa o que era do que sai para o que fica; Meus dados ganha a seção "Participação e exceções em provas" (o administrador vê também quem concedeu e quando).
 
+## Cadastros mesclados (fase 3, C22 / P4-S4)
+
+Campos novos em `students`, opcionais (nenhuma migração; cadastro sem eles é o de sempre). Mesclar dois cadastros do mesmo aluno (`POST /api/admin/students/merge`, `utils/studentMerge.js`) passa tudo do que sai para o que fica e deixa o que sai na lista, sem apagar:
+
+- **`mergedInto`**: o `id` (`alu_...`) do cadastro que ficou. Com ele, o cadastro é só leitura: `status: 'Inativo'`, `password: ''`, `classes: []`, `studentClass: ''`, sem `historicoMatriculas` (foi para o que ficou), `statusReason` "Cadastro mesclado em outro cadastro do mesmo aluno.", `statusChangedAt`/`statusChangedBy`. Mantém o e-mail, o nome e a matrícula (que não contam mais como repetidos nem entram no login pela matrícula).
+- **`mergedAt`** (ms) e **`mergedBy`** (e-mail de quem mesclou).
+- A posse dos e-mails (`studentEmailOwnership`, `gradebook.js`) do que ficou junta os e-mails dos cadastros mesclados nele (`mergedStudentsOf`, também em cadeia): os registros que continuam com o e-mail antigo (auditoria, logins, o estado de prova de chave repetida) são do aluno que ficou em Meus dados, anonimizar e apagar de vez. Anonimizar o que ficou anonimiza o mesclado junto (pseudônimo próprio, com `mergedInto`/`mergedAt`); apagar de vez o que ficou tira os dois.
+- Coleções com registros juntados pela regra de colisão (`mergeOwnedRecords`) ganham `mergedFrom` (ver cada coleção). Presença do mesmo dia: os dois registros ficam, o do que saiu antes na lista.
+- O backup `antes-mesclagem` (`BACKUP_ORIGINS`, retenção 10 local e 10 externo) é feito antes de cada mesclagem: é o "desfazer".
+- Abrir o banco numa versão anterior ignora os três campos: o cadastro mesclado aparece como um aluno Inativo sem senha e sem turmas.
+
 ## Notas importadas por planilha (fase 3, C21 / P4-S15)
 
 Campos novos em `submissions`, opcionais e só de registro (nenhuma migração; entrega sem eles é a de sempre):

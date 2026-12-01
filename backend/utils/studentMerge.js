@@ -1,0 +1,872 @@
+// Mesclar dois cadastros do mesmo aluno (fase 3, C22 / P4-S4: CRIT-05; decisão D24 do P4).
+//
+// Quando o mesmo aluno tem dois cadastros (autocadastro e cadastro pela secretaria, e-mail
+// digitado errado, planilha importada duas vezes), o administrador escolhe o que FICA e o
+// que SAI. Tudo o que era do que sai passa para o que fica; o que sai continua na lista,
+// Inativo, sem senha e sem turmas, com mergedInto (o id do que ficou), mergedAt e mergedBy.
+// Nunca é apagado: o backup 'antes-mesclagem' (rota, antes de gravar) é o "desfazer".
+//
+// - planMerge(memory, { keepId, mergeId }) é a prévia: os dois cadastros lado a lado, as
+//   contagens do que passa, as notas de prova que mudam de resultado (calculateAttemptResult
+//   com as tentativas dos dois juntas), os conflitos e se algo bloqueia. Bloqueiam: prova
+//   aberta agora por um dos dois numa aplicação em andamento (a mesclagem encerra as
+//   sessões), duas tentativas abertas na mesma aplicação e nota de prova, nota de tarefa
+//   ou presença que muda numa turma encerrada (reabra a turma antes; é o portão da turma
+//   encerrada para a mesclagem). O resto é aviso.
+// - mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at, today, backup })
+//   grava na memória (a rota faz o backup antes e o db.save() depois). Primeiro os blocos
+//   de hoje, os mesmos de renameStudentEmailEverywhere (admin.js), trocando "renomear" por
+//   "juntar" onde o mapa é por e-mail: progresso (união), caderno (os textos dos dois,
+//   com separador), anotações (união; nota repetida junta), liberações individuais (vale a
+//   do que fica), tempo extra e versão da prova (vale a do que fica). Depois os handlers
+//   das coleções novas (studentDataHandlers.mergeStudentData, com a regra de colisão de
+//   mergeOwnedRecords: entregas de tarefa, grupos, conversas, contatos com responsáveis,
+//   histórico de matrícula, certificados, listas da aplicação de prova). Se qualquer passo
+//   falha, a memória volta inteira ao que era (nada fica pela metade) e o pedido é recusado.
+// - Quem é de quem: os contextos ('fica' e 'sai') são montados ANTES de mudar qualquer
+//   coisa, com studentEmailOwnership (gradebook.js). Depois da mesclagem,
+//   studentEmailOwnership do que ficou junta os e-mails dos cadastros mesclados nele
+//   (mergedInto): anonimizar, apagar de vez e Meus dados do que ficou pegam também o que
+//   ainda está com o e-mail do que saiu (a trilha de auditoria dele, os logins).
+// - Presença no mesmo dia e turma nos dois: os registros ficam (nada é apagado) e o do
+//   'sai' vai para antes na lista; dedupeByDate e effectiveDayRecord escolhem pela origem
+//   (a chamada vale mais que o registro do login) e, na mesma origem, pelo último da
+//   lista: vale o do que fica.
+// - Prova: a entrega do que sai passa a ser uma tentativa do que fica (o resultado da
+//   prova segue a regra da aplicação: maior nota, última, média...). O estado da
+//   tentativa (studentExamState) muda de chave; se o que fica já tem a mesma chave, o do
+//   que sai fica onde está (é histórico; continua sendo do aluno pela posse dos e-mails).
+// - Não passam: os dados do cadastro (nome, e-mail, telefone, responsável, aceites), a
+//   trilha de auditoria (as entradas continuam com o e-mail do que saiu, na ficha dele; a
+//   cópia da nota na lixeira passa, para restaurar no que ficou) e o registro de logins.
+const studentData = require('./studentDataHandlers.js');
+const { studentEmailOwnership, manualAssessmentTitle } = require('./gradebook.js');
+const { calculateAttemptResult, roundGrade } = require('./submissionAttempts.js');
+const {
+    normalizeEmail,
+    displayName,
+    isAnonymizedStudent,
+    isClosedStudentStatus,
+    isMergedStudent,
+    classEntryName,
+    classEntryCourseId,
+    studentClassEntries,
+} = require('./students.js');
+const { publicStudentEmail, isPlaceholderEmail } = require('./studentIdentity.js');
+const { revokeStudentSession } = require('./authSessions.js');
+const { recordAudit } = require('./audit.js');
+const { logError } = require('./errorLog.js');
+const { snapshotMemory, restoreMemory } = require('./studentLifecycle.js');
+const studentNotes = require('./studentNotes.js');
+const academicCalendar = require('./academicCalendar.js');
+const assignments = require('./assignments.js');
+const attendanceUtil = require('./attendance.js');
+const enrollmentHistory = require('./enrollmentHistory.js');
+const { ACTIVE_APPLICATION_STATUSES, CLOSED_ATTEMPT_STATUSES } = require('./examApplications.js');
+
+const MERGE_WORD = 'MESCLAR';
+const REASON_MIN = 3;
+const REASON_MAX = 500;
+const MERGED_STATUS = 'Inativo';
+// Motivo gravado no cadastro que saiu (Cadastros encerrados mostra): sem nome nem e-mail.
+const MERGED_STATUS_REASON = 'Cadastro mesclado em outro cadastro do mesmo aluno.';
+// Entre o texto do que fica e o do que sai, quando os dois escreveram na mesma unidade do
+// caderno ou no mesmo trecho das anotações.
+const TEXT_SEPARATOR = '\n\n---- Texto do outro cadastro (mesclagem) ----\n\n';
+const ATTENDANCE_ORIGIN_RANK = { chamada: 3, manual: 2, login: 1 };
+
+class StudentMergeError extends Error {
+    constructor(status, message, { code, field, conflitos } = {}) {
+        super(message);
+        this.status = status;
+        this.code = code;
+        this.field = field;
+        this.conflitos = conflitos;
+    }
+}
+
+function mergeErrorBody(err) {
+    const body = { success: false, error: err.message };
+    if (err.code) body.code = err.code;
+    if (err.field) body.field = err.field;
+    if (Array.isArray(err.conflitos)) body.conflitos = err.conflitos;
+    return body;
+}
+
+function list(value) {
+    return Array.isArray(value) ? value : [];
+}
+
+function isPlainObject(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function own(map, key) {
+    return isPlainObject(map) && Object.prototype.hasOwnProperty.call(map, key);
+}
+
+function text(value) {
+    return String(value === undefined || value === null ? '' : value).trim();
+}
+
+function idText(value) {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+// ------------------------------------------------------------ pedido
+// Confere o corpo: os dois ids e, na confirmação, a palavra e o motivo. Devolve
+// { keepId, mergeId, reason } ou lança StudentMergeError (400).
+function validateMergeRequest(body, { confirm = false } = {}) {
+    const input = isPlainObject(body) ? body : {};
+    const keepId = idText(input.keepId);
+    const mergeId = idText(input.mergeId);
+    if (!keepId) throw new StudentMergeError(400, 'Escolha o cadastro que fica.', { field: 'keepId' });
+    if (!mergeId) throw new StudentMergeError(400, 'Escolha o cadastro que vai ser mesclado.', { field: 'mergeId' });
+    if (!confirm) return { keepId, mergeId };
+    if (typeof input.confirm !== 'string' || input.confirm.trim().toUpperCase() !== MERGE_WORD) {
+        throw new StudentMergeError(400, `Digite ${MERGE_WORD} para confirmar.`, { code: 'confirm_required', field: 'confirm' });
+    }
+    const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    if (reason.length < REASON_MIN || reason.length > REASON_MAX) {
+        throw new StudentMergeError(400, `Informe o motivo (de ${REASON_MIN} a ${REASON_MAX} caracteres).`, { code: 'reason_required', field: 'reason' });
+    }
+    return { keepId, mergeId, reason };
+}
+
+// Os dois cadastros, ou a recusa: mesmo cadastro (400), não achado (404), anonimizado ou
+// já mesclado (409).
+function findPair(memory, keepId, mergeId) {
+    if (keepId === mergeId) throw new StudentMergeError(400, 'Escolha dois cadastros diferentes.', { code: 'same_student' });
+    const students = list(memory && memory.students);
+    const fica = students.find(student => student && student.id === keepId) || null;
+    const sai = students.find(student => student && student.id === mergeId) || null;
+    if (!fica || !sai) throw new StudentMergeError(404, 'Aluno não encontrado. Atualize a página e escolha de novo.', { code: 'student_not_found' });
+    [fica, sai].forEach(student => {
+        if (isAnonymizedStudent(student)) {
+            throw new StudentMergeError(409, `O cadastro de ${displayName(student) || 'aluno'} está anonimizado e não pode ser mesclado.`, { code: 'student_anonymized' });
+        }
+        if (isMergedStudent(student)) {
+            throw new StudentMergeError(409, `O cadastro de ${displayName(student) || 'aluno'} já foi mesclado em outro. Escolha o cadastro que ficou.`, { code: 'student_merged' });
+        }
+    });
+    if (!normalizeEmail(fica.email) || !normalizeEmail(sai.email)) {
+        throw new StudentMergeError(409, 'Um dos cadastros está sem e-mail interno. Abra e salve a ficha antes de mesclar.', { code: 'student_without_key' });
+    }
+    return { fica, sai };
+}
+
+// ------------------------------------------------------------ quem é de quem
+// Contextos dos dois (studentDataHandlers.studentContextFrom), montados antes de mudar
+// qualquer coisa. isSai(valor, registro, tipo): o registro com esse e-mail é do que sai
+// (e não também do que fica, que é quem ganha na dúvida).
+function mergeContexts(memory, fica, sai) {
+    const ficaOwnership = studentEmailOwnership(memory, fica.email);
+    const saiOwnership = studentEmailOwnership(memory, sai.email);
+    const ficaCtx = studentData.studentContextFrom(fica, ficaOwnership);
+    const saiCtx = studentData.studentContextFrom(sai, saiOwnership);
+    const isSai = (value, record = null, kind = 'renamed') => {
+        if (!normalizeEmail(value)) return false;
+        return saiCtx.owns(value, record, kind) && !ficaCtx.owns(value, record, kind);
+    };
+    const isFica = (value, record = null, kind = 'renamed') => !!normalizeEmail(value) && ficaCtx.owns(value, record, kind);
+    return { ficaCtx, saiCtx, isSai, isFica };
+}
+
+// ------------------------------------------------------------ leitura para a prévia
+function examTitle(memory, examKey) {
+    const key = text(examKey);
+    const evaluation = memory && memory.evaluations && memory.evaluations[key];
+    if (evaluation && (evaluation.title || evaluation.name)) return text(evaluation.title || evaluation.name);
+    for (const course of list(memory && memory.courses)) {
+        for (const module of list(course && course.structure)) {
+            const unit = list(module && (module.units || module.items)).find(item => item && item.avaliacaoKey === key);
+            if (unit && (unit.name || unit.title)) return text(unit.name || unit.title);
+        }
+    }
+    const manual = manualAssessmentTitle(list(memory && memory.classes), key);
+    if (manual) return manual;
+    return key.replace(/_/g, ' ') || 'Prova';
+}
+
+function courseName(memory, courseId) {
+    const course = list(memory && memory.courses).find(item => item && String(item.id) === String(courseId));
+    return course ? text(course.name) || text(course.id) : text(courseId);
+}
+
+function findClass(memory, name, courseId) {
+    return list(memory && memory.classes).find(cls => cls && cls.name === name && (!courseId || !cls.courseId || String(cls.courseId) === String(courseId))) || null;
+}
+
+function submissionCourse(sub) {
+    return text((sub && sub.student && sub.student.courseId) || (sub && sub.courseId));
+}
+
+function submissionClass(sub) {
+    return text((sub && sub.student && sub.student.studentClass) || (sub && sub.studentClass));
+}
+
+// Grupo da prova sem o e-mail (o attemptGroupKey de submissionAttempts.js sem o aluno).
+function groupKeyWithoutEmail(sub) {
+    const scope = sub && sub.applicationId ? `application:${sub.applicationId}` : `legacy-exam:${text(sub && sub.examKey)}`;
+    return [submissionCourse(sub), submissionClass(sub), scope].join('::');
+}
+
+function studentSummary(memory, student) {
+    const lastLogin = Number(student.lastLoginAt) || (student.loginTime ? Date.parse(student.loginTime) : NaN);
+    return {
+        id: student.id,
+        nome: text(student.name),
+        nomeSocial: text(student.nomeSocial),
+        email: publicStudentEmail(student),
+        semEmail: isPlaceholderEmail(student.email),
+        matricula: text(student.matricula),
+        situacao: text(student.status) || 'Ativo',
+        turmas: studentClassEntries(student).map(entry => ({ nome: entry.name, curso: courseName(memory, entry.courseId), courseId: entry.courseId })),
+        criadoEm: Number(student.createdAt) || (student.createdAt ? Date.parse(student.createdAt) || null : null),
+        ultimoAcesso: Number.isFinite(lastLogin) && lastLogin > 0 ? lastLogin : null,
+    };
+}
+
+function notesCount(root, emails) {
+    return emails.reduce((sum, email) => {
+        const { map } = studentNotes.studentMap(root, email);
+        return sum + Object.keys(map).filter(key => text(studentNotes.noteForScreen(map[key]))).length;
+    }, 0);
+}
+
+function annotationsCount(root, emails) {
+    return emails.reduce((sum, email) => {
+        const { map } = studentNotes.studentMap(root, email, { kind: 'annotations' });
+        return sum + Object.values(map).reduce((inner, unit) => inner + (isPlainObject(unit) ? Object.keys(unit).length : 1), 0);
+    }, 0);
+}
+
+function progressCount(root, emails) {
+    return emails.reduce((sum, email) => {
+        const map = own(root, email) && isPlainObject(root[email]) ? root[email] : {};
+        return sum + Object.values(map).filter(value => value === true || (Array.isArray(value) && value.length)).length;
+    }, 0);
+}
+
+// E-mails que são chave de um mapa (progresso, caderno, anotações, liberações) e são do
+// que sai.
+function saiKeys(map, isSai) {
+    return isPlainObject(map) ? Object.keys(map).filter(key => isSai(key, null, 'renamed')) : [];
+}
+
+function attendanceKey(record) {
+    return `${text(record.courseId)}::${text(record.studentClass)}::${text(record.date) || text(record.id)}`;
+}
+
+// Tentativas abertas (studentExamState) de um contexto: [{ key, state, application }].
+function openAttemptsOf(memory, owns) {
+    const applications = new Map(list(memory && memory.examApplications).filter(Boolean).map(item => [item.id, item]));
+    return Object.entries(isPlainObject(memory && memory.studentExamState) ? memory.studentExamState : {})
+        .filter(([, state]) => state && typeof state === 'object' && !CLOSED_ATTEMPT_STATUSES.has(state.status) && owns(state.studentEmail))
+        .map(([key, state]) => ({ key, state, application: state.applicationId ? applications.get(state.applicationId) || null : null }));
+}
+
+// Prévia (ver o começo do arquivo). Lança StudentMergeError se os dois não podem ser
+// mesclados; senão devolve a prévia com os contextos (que a mesclagem usa).
+function planMerge(memory, { keepId, mergeId } = {}) {
+    const { fica, sai } = findPair(memory, keepId, mergeId);
+    const ctx = mergeContexts(memory, fica, sai);
+    const { isSai, isFica, saiCtx } = ctx;
+    const ficaName = displayName(fica) || 'o cadastro que fica';
+    const saiName = displayName(sai) || 'o cadastro que sai';
+    const conflitos = [];
+    const add = (tipo, mensagem, bloqueia = false) => conflitos.push({ tipo, mensagem, bloqueia });
+
+    // Notas de prova: o que passa e o resultado que muda.
+    const submissions = list(memory.submissions).filter(sub => sub && sub.student && typeof sub.student === 'object');
+    const saiSubs = submissions.filter(sub => isSai(sub.student.email, sub));
+    const ficaSubs = submissions.filter(sub => isFica(sub.student.email, sub));
+    const groups = new Map();
+    const groupOf = key => {
+        if (!groups.has(key)) groups.set(key, { fica: [], sai: [] });
+        return groups.get(key);
+    };
+    ficaSubs.forEach(sub => groupOf(groupKeyWithoutEmail(sub)).fica.push(sub));
+    saiSubs.forEach(sub => groupOf(groupKeyWithoutEmail(sub)).sai.push(sub));
+    const notasQueMudam = [];
+    groups.forEach(group => {
+        if (!group.fica.length || !group.sai.length) return;
+        const antes = calculateAttemptResult(group.fica);
+        const outro = calculateAttemptResult(group.sai);
+        const depois = calculateAttemptResult([...group.fica, ...group.sai]);
+        const before = antes.score === null ? null : roundGrade(antes.score);
+        const after = depois.score === null ? null : roundGrade(depois.score);
+        if (before === after) return;
+        const sample = group.fica[0];
+        const turma = submissionClass(sample);
+        const courseId = submissionCourse(sample);
+        const cls = findClass(memory, turma, courseId);
+        const turmaEncerrada = !!(cls && academicCalendar.isClassClosed(cls));
+        notasQueMudam.push({
+            prova: examTitle(memory, sample.examKey),
+            turma,
+            curso: courseName(memory, courseId || (cls && cls.courseId)),
+            antes: before,
+            doOutro: outro.score === null ? null : roundGrade(outro.score),
+            depois: after,
+            turmaEncerrada,
+        });
+        if (turmaEncerrada) {
+            add('nota_turma_encerrada', `A nota de "${examTitle(memory, sample.examKey)}" na turma ${turma} muda com a mesclagem, e a turma está encerrada. Reabra a turma para mesclar; depois encerre de novo.`, true);
+        }
+    });
+    notasQueMudam.sort((a, b) => a.turma.localeCompare(b.turma, 'pt-BR') || a.prova.localeCompare(b.prova, 'pt-BR'));
+
+    // Tentativas abertas: as duas na mesma aplicação bloqueiam; uma prova aberta agora
+    // (aplicação em andamento) também, porque a mesclagem encerra as sessões dos dois.
+    const ficaOpen = openAttemptsOf(memory, value => isFica(value));
+    const saiOpen = openAttemptsOf(memory, value => isSai(value));
+    const doubled = new Set();
+    saiOpen.forEach(item => {
+        const appId = item.state.applicationId;
+        if (!appId || !ficaOpen.some(other => other.state.applicationId === appId)) return;
+        if (doubled.has(appId)) return;
+        doubled.add(appId);
+        const title = examTitle(memory, (item.application && item.application.examKey) || item.state.examKey);
+        add('duas_tentativas_abertas', `Os dois cadastros têm uma tentativa aberta na prova "${title}". Encerre a aplicação no Monitor (ou espere as entregas) antes de mesclar.`, true);
+    });
+    [[ficaOpen, ficaName], [saiOpen, saiName]].forEach(([items, name]) => {
+        items.forEach(item => {
+            if (!item.application || !ACTIVE_APPLICATION_STATUSES.has(item.application.status)) return;
+            if (doubled.has(item.application.id)) return;
+            const title = examTitle(memory, item.application.examKey || item.state.examKey);
+            add('prova_em_andamento', `${name} está com a prova "${title}" aberta agora. Espere a entrega (ou encerre a aplicação no Monitor) antes de mesclar: a mesclagem encerra a sessão dos dois.`, true);
+        });
+    });
+
+    // Presença no mesmo dia e turma.
+    const attendance = list(memory.attendance).filter(Boolean);
+    const saiAttendance = attendance.filter(record => isSai(record.studentEmail, record));
+    const ficaDays = new Set(attendance.filter(record => isFica(record.studentEmail, record)).map(attendanceKey));
+    const sameDays = new Set(saiAttendance.map(attendanceKey).filter(key => ficaDays.has(key)));
+    if (sameDays.size) {
+        add('presenca_no_mesmo_dia', `Em ${sameDays.size === 1 ? '1 dia' : `${sameDays.size} dias`} os dois têm presença na mesma turma. Os registros ficam; vale o de maior peso (a chamada do professor vale mais que a marcação manual e o registro do login) e, no empate, o do cadastro que fica.`);
+    }
+    // No mesmo dia, o registro que vale é o de maior origem (effectiveDayRecord): se o do
+    // que sai passa a valer com outra marcação, a presença do aluno naquele dia muda. Na
+    // turma encerrada isso bloqueia, como a nota.
+    const closedDays = new Map();
+    sameDays.forEach(key => {
+        const ficaRecords = attendance.filter(record => isFica(record.studentEmail, record) && attendanceKey(record) === key);
+        const saiRecords = saiAttendance.filter(record => attendanceKey(record) === key);
+        const before = attendanceUtil.effectiveDayRecord(ficaRecords);
+        const after = attendanceUtil.effectiveDayRecord([...saiRecords, ...ficaRecords]);
+        if (!before || !after || after === before || attendanceUtil.statusKey(after) === attendanceUtil.statusKey(before)) return;
+        const cls = findClass(memory, text(after.studentClass), text(after.courseId));
+        if (!cls || !academicCalendar.isClassClosed(cls)) return;
+        closedDays.set(cls.name, (closedDays.get(cls.name) || 0) + 1);
+    });
+    closedDays.forEach((count, turma) => {
+        add('presenca_turma_encerrada', `A presença de ${count === 1 ? '1 dia' : `${count} dias`} na turma ${turma} muda com a mesclagem (passa a valer o registro do outro cadastro, de maior peso), e a turma está encerrada. Reabra a turma para mesclar; depois encerre de novo.`, true);
+    });
+
+    // Entregas de tarefa nos dois (a regra de colisão junta as versões).
+    const tasks = new Map(list(memory.assignments).filter(Boolean).map(task => [String(task.id), task]));
+    const saiTaskIds = new Set(list(memory.assignmentSubmissions).filter(sub => sub && isSai(sub.studentEmail, sub)).map(sub => String(sub.assignmentId || '')).filter(Boolean));
+    const bothTasks = [...new Set(list(memory.assignmentSubmissions).filter(sub => sub && isFica(sub.studentEmail, sub) && saiTaskIds.has(String(sub.assignmentId || ''))).map(sub => String(sub.assignmentId)))];
+    if (bothTasks.length) {
+        const titles = bothTasks.map(id => text(tasks.get(id) && tasks.get(id).title) || 'Tarefa').slice(0, 5);
+        add('tarefa_nos_dois', `Os dois entregaram ${bothTasks.length === 1 ? 'a tarefa' : `${bothTasks.length} tarefas`} (${titles.join(', ')}${bothTasks.length > titles.length ? '...' : ''}): as entregas viram versões de uma só, e vale a correção do cadastro que fica.`);
+    }
+    // Na tarefa dos dois vale a nota do que fica: se a do que sai era outra (e havia nota),
+    // o resultado do aluno na tarefa muda. Na turma encerrada isso bloqueia, como a nota de
+    // prova (o portão da turma encerrada: nota não muda sem reabrir).
+    bothTasks.forEach(id => {
+        const task = tasks.get(id);
+        const cls = task ? findClass(memory, text(task.studentClass), text(task.courseId)) : null;
+        if (!cls || !academicCalendar.isClassClosed(cls)) return;
+        const scoreOf = predicate => {
+            const sub = list(memory.assignmentSubmissions).find(item => item && String(item.assignmentId || '') === id && predicate(item.studentEmail, item));
+            const grade = sub ? assignments.normalizeSubmission(sub).grade : null;
+            return grade && typeof grade.finalScore === 'number' ? grade.finalScore : null;
+        };
+        const saiScore = scoreOf(isSai);
+        if (saiScore === null || saiScore === scoreOf(isFica)) return;
+        add('nota_turma_encerrada', `A nota da tarefa "${text(task.title) || 'Tarefa'}" na turma ${cls.name} muda com a mesclagem (vale a do cadastro que fica), e a turma está encerrada. Reabra a turma para mesclar; depois encerre de novo.`, true);
+    });
+
+    // Caderno: unidade escrita nos dois.
+    const ficaEmail = normalizeEmail(fica.email);
+    const ficaNotes = studentNotes.studentMap(memory.notes, ficaEmail).map;
+    const bothNotes = saiKeys(memory.notes, isSai).reduce((sum, email) => {
+        const { map } = studentNotes.studentMap(memory.notes, email);
+        return sum + Object.keys(map).filter(key => text(studentNotes.noteForScreen(map[key])) && text(studentNotes.noteForScreen(ficaNotes[key])) && studentNotes.noteForScreen(map[key]) !== studentNotes.noteForScreen(ficaNotes[key])).length;
+    }, 0);
+    if (bothNotes) {
+        add('caderno_nos_dois', `Em ${bothNotes === 1 ? '1 unidade' : `${bothNotes} unidades`} do caderno os dois escreveram: os textos ficam juntos, primeiro o do cadastro que fica.`);
+    }
+
+    // Tempo extra e versão da prova dados aos dois na mesma aplicação: vale o do que fica.
+    let bothAdjustments = 0;
+    list(memory.examApplications).forEach(application => {
+        ['studentAdjustments', 'studentVersions'].forEach(field => {
+            const map = application && application[field];
+            if (!isPlainObject(map)) return;
+            if (Object.keys(map).some(key => isSai(key)) && Object.keys(map).some(key => isFica(key))) bothAdjustments += 1;
+        });
+    });
+    if (bothAdjustments) {
+        add('ajuste_de_prova_nos_dois', 'Os dois têm tempo extra ou versão da prova marcados na mesma aplicação: vale o do cadastro que fica.');
+    }
+
+    // Situações e turmas.
+    const ficaClosed = isClosedStudentStatus(fica.status || 'Ativo');
+    const saiClosed = isClosedStudentStatus(sai.status || 'Ativo');
+    if (ficaClosed && !saiClosed) {
+        add('cadastro_que_fica_encerrado', `O cadastro que fica está ${text(fica.status) || 'encerrado'} e o que sai está ${text(sai.status) || 'Ativo'}. Confira se escolheu o certo para ficar (use "Trocar").`);
+    }
+    const ficaEntries = studentClassEntries(fica);
+    const newEntries = studentClassEntries(sai).filter(entry => !ficaEntries.some(other => other.name === entry.name && (!other.courseId || !entry.courseId || other.courseId === entry.courseId)));
+    if (newEntries.length && saiClosed) {
+        add('turmas_no_historico', `O cadastro que sai está ${text(sai.status) || 'encerrado'}: as turmas dele (${newEntries.map(entry => entry.name).join(', ')}) entram só no histórico de matrículas do que fica.`);
+    }
+    if (text(fica.matricula) && text(sai.matricula) && text(fica.matricula).toLowerCase() !== text(sai.matricula).toLowerCase()) {
+        add('matricula_diferente', `O cadastro que fica continua com a matrícula ${text(fica.matricula)}; a matrícula ${text(sai.matricula)} do que sai deixa de valer para entrar no IClass.`);
+    }
+
+    // Contagens do que passa para o que fica.
+    const saiEmails = saiCtx.emails.filter(email => isSai(email));
+    const forum = list(memory.forum).filter(Boolean);
+    const forumCount = forum.filter(comment => isSai(comment.studentEmail, comment)).length
+        + forum.reduce((sum, comment) => sum + list(comment.replies).filter(reply => reply && isSai(reply.authorEmail, reply, replyKind(reply))).length, 0);
+    const handlerCounts = studentData.countStudentData(memory, saiCtx);
+    const labels = studentData.studentDataCountLabels();
+    const coreHandlerKeys = new Set(['certificates', enrollmentHistory.HISTORY_FIELD]);
+    const outros = Object.keys(handlerCounts)
+        .filter(key => !coreHandlerKeys.has(key) && handlerCounts[key] > 0 && labels[key])
+        .map(key => ({ chave: key, rotulo: labels[key], quantidade: handlerCounts[key] }));
+    const contagens = {
+        notas: saiSubs.length,
+        presencas: saiAttendance.length,
+        progresso: progressCount(memory.progress, saiEmails),
+        caderno: notesCount(memory.notes, saiEmails),
+        anotacoes: annotationsCount(memory.annotations, saiEmails),
+        forum: forumCount,
+        certificados: list(memory.certificates).filter(item => item && isSai(item.studentEmail, item)).length,
+        matriculas: studentClassEntries(sai).length + list(sai[enrollmentHistory.HISTORY_FIELD]).length,
+    };
+
+    return {
+        fica: studentSummary(memory, fica),
+        sai: studentSummary(memory, sai),
+        contagens,
+        outros,
+        turmasNovas: saiClosed ? [] : newEntries.map(entry => ({ nome: entry.name, curso: courseName(memory, entry.courseId) })),
+        notasQueMudam,
+        conflitos,
+        bloqueado: conflitos.some(item => item.bloqueia),
+        // Só para mergeStudentRecords (a rota não devolve).
+        internal: { fica, sai, ...ctx },
+    };
+}
+
+// O que a rota devolve da prévia (sem os contextos).
+function publicPlan(plan) {
+    const { internal, ...rest } = plan;
+    return rest;
+}
+
+// ------------------------------------------------------------ junções dos mapas
+function replyKind(item) {
+    return item && (item.authorRole === 'Aluno' || item.role === 'Aluno') ? 'student' : 'anyone';
+}
+
+function hasProgress(value) {
+    return value === true || (Array.isArray(value) && value.length > 0);
+}
+
+// Progresso: união. Unidade concluída em qualquer um dos dois fica concluída; listas
+// (registro antigo) juntam os itens sem repetir.
+function mergeProgress(memory, target, isSai) {
+    const root = isPlainObject(memory.progress) ? memory.progress : null;
+    if (!root) return;
+    saiKeys(root, isSai).forEach(key => {
+        if (key === target) return;
+        const from = root[key];
+        delete root[key];
+        if (!isPlainObject(from)) {
+            if (!own(root, target) && from !== undefined && from !== null) root[target] = from;
+            return;
+        }
+        // Nada no que fica (ou um valor antigo que não é mapa, que não era lido como
+        // progresso): fica o mapa do que sai.
+        if (!own(root, target) || !isPlainObject(root[target])) {
+            root[target] = { ...from };
+            return;
+        }
+        const into = root[target];
+        Object.keys(from).forEach(unit => {
+            const theirs = from[unit];
+            if (!own(into, unit)) { into[unit] = theirs; return; }
+            const mine = into[unit];
+            if (Array.isArray(mine) && Array.isArray(theirs)) {
+                into[unit] = [...new Set([...mine, ...theirs])];
+                return;
+            }
+            if (!hasProgress(mine) && hasProgress(theirs)) into[unit] = theirs;
+        });
+    });
+}
+
+function joinTexts(mine, theirs) {
+    const a = studentNotes.noteForScreen(mine);
+    const b = studentNotes.noteForScreen(theirs);
+    if (!text(b) || a === b) return mine;
+    if (!text(a)) return theirs;
+    return `${a}${TEXT_SEPARATOR}${b}`;
+}
+
+// Caderno: as unidades do que sai passam; a unidade escrita nos dois fica com os dois
+// textos, o do que fica primeiro.
+function mergeNotes(memory, target, isSai) {
+    const root = isPlainObject(memory.notes) ? memory.notes : null;
+    if (!root) return;
+    saiKeys(root, isSai).forEach(key => {
+        if (key === target) return;
+        const from = studentNotes.studentMap(root, key).map;
+        delete root[key];
+        if (!Object.keys(from).length) return;
+        const current = studentNotes.studentMap(root, target);
+        const into = current.legacy || !own(root, target) ? { ...current.map } : current.map;
+        Object.keys(from).forEach(unit => {
+            if (!own(into, unit) || !text(studentNotes.noteForScreen(into[unit]))) { into[unit] = from[unit]; return; }
+            into[unit] = joinTexts(into[unit], from[unit]);
+        });
+        root[target] = into;
+    });
+}
+
+// Anotações: união por unidade e trecho; o mesmo trecho anotado nos dois junta as notas.
+function mergeAnnotations(memory, target, isSai) {
+    const root = isPlainObject(memory.annotations) ? memory.annotations : null;
+    if (!root) return;
+    saiKeys(root, isSai).forEach(key => {
+        if (key === target) return;
+        const from = studentNotes.studentMap(root, key, { kind: 'annotations' }).map;
+        delete root[key];
+        if (!Object.keys(from).length) return;
+        const current = studentNotes.studentMap(root, target, { kind: 'annotations' });
+        const into = current.legacy || !own(root, target) ? { ...current.map } : current.map;
+        Object.keys(from).forEach(unitKey => {
+            const theirs = from[unitKey];
+            if (!own(into, unitKey)) { into[unitKey] = theirs; return; }
+            const mine = into[unitKey];
+            if (!isPlainObject(mine) || !isPlainObject(theirs)) return;
+            Object.keys(theirs).forEach(paragraph => {
+                const other = theirs[paragraph];
+                if (!own(mine, paragraph)) { mine[paragraph] = other; return; }
+                const base = mine[paragraph];
+                if (!isPlainObject(base) || !isPlainObject(other)) return;
+                const joined = { ...base, note: joinTexts(base.note, other.note) };
+                if (!text(base.highlightedText) && text(other.highlightedText)) joined.highlightedText = other.highlightedText;
+                const times = [base.timestamp, other.timestamp].map(value => (value ? Date.parse(value) : NaN)).filter(Number.isFinite);
+                if (times.length) joined.timestamp = new Date(Math.max(...times)).toISOString();
+                mine[paragraph] = joined;
+            });
+        });
+        root[target] = into;
+    });
+}
+
+// Mapa por e-mail em que vale o do que fica (liberação individual, tempo extra, versão).
+function moveKeyed(map, target, isSai, kind = 'renamed') {
+    if (!isPlainObject(map)) return 0;
+    let changed = 0;
+    Object.keys(map).forEach(key => {
+        if (key === target || !isSai(key, null, kind)) return;
+        if (!own(map, target)) map[target] = map[key];
+        delete map[key];
+        changed += 1;
+    });
+    return changed;
+}
+
+// Liberação individual por turma: o que só o que sai tinha passa; o item liberado ou
+// bloqueado para os dois fica como estava no que fica.
+function mergeReleasedItems(memory, target, isSai) {
+    list(memory.classes).forEach(cls => {
+        const map = cls && cls.studentReleasedItems;
+        if (!isPlainObject(map)) return;
+        Object.keys(map).forEach(key => {
+            if (key === target || !isSai(key)) return;
+            const from = map[key];
+            delete map[key];
+            if (!isPlainObject(from)) return;
+            if (!isPlainObject(map[target])) { map[target] = { ...from }; return; }
+            Object.keys(from).forEach(item => { if (!own(map[target], item)) map[target][item] = from[item]; });
+        });
+    });
+}
+
+function renameList(values, target, isSai) {
+    const out = [];
+    list(values).forEach(value => {
+        const next = isSai(value) ? target : value;
+        if (!out.some(item => normalizeEmail(item) === normalizeEmail(next))) out.push(next);
+    });
+    return out;
+}
+
+// Turmas: as do que sai que o que fica não tem entram com o 'desde' que tinham. Do que
+// sai encerrado (desligado), não: as matrículas dele já foram para o histórico, que o
+// handler 'historicoMatriculas' junta no do que fica. Do que fica encerrado, entram e
+// terminam hoje no histórico, como no desligamento.
+function mergeClasses(memory, fica, sai, { today }) {
+    if (isClosedStudentStatus(sai.status || 'Ativo')) return [];
+    const ficaEntries = studentClassEntries(fica);
+    const raw = Array.isArray(sai.classes) && sai.classes.length ? sai.classes : (sai.studentClass ? [sai.studentClass] : []);
+    const fallback = text(sai.courseId);
+    const added = raw.filter(entry => {
+        const name = classEntryName(entry);
+        const courseId = classEntryCourseId(entry) || fallback;
+        return name && !ficaEntries.some(other => other.name === name && (!other.courseId || !courseId || other.courseId === courseId));
+    }).map(entry => {
+        if (entry && typeof entry === 'object') return { ...entry, courseId: classEntryCourseId(entry) || fallback };
+        return fallback ? { name: classEntryName(entry), courseId: fallback } : classEntryName(entry);
+    });
+    if (!added.length) return [];
+    const current = Array.isArray(fica.classes) && fica.classes.length ? fica.classes : (fica.studentClass ? [fica.studentClass] : []);
+    fica.classes = [...current, ...added];
+    if (!text(fica.studentClass)) fica.studentClass = classEntryName(fica.classes[0]);
+    if (isClosedStudentStatus(fica.status || 'Ativo')) {
+        // As matrículas que chegam a um cadastro encerrado terminam hoje (o desligamento
+        // não tira ninguém da turma: elas ficam na lista e entram no histórico).
+        const closedNow = enrollmentHistory.applyEnrollmentStatusChange(memory, { status: 'Ativo', classes: added }, { status: fica.status, classes: added }, { today });
+        const fresh = list(closedNow && closedNow[enrollmentHistory.HISTORY_FIELD]);
+        if (fresh.length) fica[enrollmentHistory.HISTORY_FIELD] = [...list(fica[enrollmentHistory.HISTORY_FIELD]), ...fresh];
+    }
+    return added.map(entry => classEntryName(entry));
+}
+
+// ------------------------------------------------------------ os blocos de hoje
+function coreMerge(memory, plan, { today }) {
+    const { fica, sai, isSai, isFica } = plan.internal;
+    const target = normalizeEmail(fica.email);
+    const ficaName = text(fica.name);
+
+    // Notas de prova (como a cascata das notas na troca de e-mail): o e-mail e o nome do
+    // aluno na entrega passam a ser os do que fica.
+    list(memory.submissions).forEach(sub => {
+        if (!sub || !sub.student || typeof sub.student !== 'object' || !isSai(sub.student.email, sub)) return;
+        sub.student = { ...sub.student, email: target, name: ficaName || sub.student.name };
+        if (sub.student.nomeSocial !== undefined) sub.student.nomeSocial = text(fica.nomeSocial);
+        if (sub.student.matricula !== undefined) sub.student.matricula = text(fica.matricula);
+        if (sub.studentEmail !== undefined && isSai(sub.studentEmail, sub)) sub.studentEmail = target;
+        if (sub.email !== undefined && isSai(sub.email, sub)) sub.email = target;
+        if (sub.studentName !== undefined) sub.studentName = ficaName || sub.studentName;
+        if (sub.name !== undefined) sub.name = ficaName || sub.name;
+        ['studentMatricula', 'matricula'].forEach(field => { if (sub[field] !== undefined) sub[field] = text(fica.matricula); });
+        if (sub.nomeSocial !== undefined) sub.nomeSocial = text(fica.nomeSocial);
+    });
+
+    // Presença: muda de dono. No mesmo dia e turma, o registro do que sai vai para antes
+    // (ver o começo do arquivo).
+    if (Array.isArray(memory.attendance)) {
+        const ficaDays = new Map();
+        memory.attendance.forEach(record => {
+            if (!record || !isFica(record.studentEmail, record)) return;
+            const key = attendanceKey(record);
+            const rank = ATTENDANCE_ORIGIN_RANK[record.origin] || 0;
+            if (!ficaDays.has(key) || ficaDays.get(key) < rank) ficaDays.set(key, rank);
+        });
+        const front = [];
+        const rest = [];
+        memory.attendance.forEach(record => {
+            if (!record || !isSai(record.studentEmail, record)) { rest.push(record); return; }
+            const key = attendanceKey(record);
+            record.studentEmail = target;
+            if (ficaDays.has(key)) front.push(record);
+            else rest.push(record);
+        });
+        if (front.length) memory.attendance = [...front, ...rest];
+    }
+
+    // Coleções por studentEmail (as da troca de e-mail, menos certificados, que têm handler,
+    // e a auditoria, que fica com o e-mail do que saiu).
+    ['moduleAccess', 'pedagogicalObservations', 'proctoringLogs'].forEach(collection => {
+        list(memory[collection]).forEach(item => { if (item && isSai(item.studentEmail, item)) item.studentEmail = target; });
+    });
+
+    // Fórum: as dúvidas e as respostas dele (e o histórico da dúvida).
+    list(memory.forum).forEach(comment => {
+        if (!comment) return;
+        if (isSai(comment.studentEmail, comment)) {
+            comment.studentEmail = target;
+            if (comment.studentName !== undefined) comment.studentName = displayName(fica) || comment.studentName;
+        }
+        list(comment.replies).forEach(reply => {
+            if (!reply || !isSai(reply.authorEmail, reply, replyKind(reply))) return;
+            reply.authorEmail = target;
+            if (reply.authorName !== undefined) reply.authorName = displayName(fica) || reply.authorName;
+        });
+        list(comment.events).forEach(event => {
+            if (event && isSai(event.by, { at: event.at }, replyKind(event))) event.by = target;
+        });
+    });
+
+    // Cópia da nota na lixeira: restaurar devolve a nota ao que ficou.
+    list(memory.auditLogs).forEach(entry => {
+        const copy = entry && entry.details && entry.details.deletedSubmission;
+        if (!copy || !copy.student || typeof copy.student !== 'object' || !isSai(copy.student.email, entry)) return;
+        copy.student.email = target;
+        if (ficaName) copy.student.name = ficaName;
+    });
+
+    // Mensagens da prova e avisos.
+    list(memory.broadcastMessages).forEach(message => {
+        if (!message) return;
+        if (isSai(message.targetEmail, message)) message.targetEmail = target;
+        ['acknowledgedBy', 'deletedFor'].forEach(field => {
+            if (Array.isArray(message[field])) message[field] = renameList(message[field], target, isSai);
+        });
+    });
+    list(memory.announcements).forEach(item => {
+        if (!item) return;
+        if (item.target === 'aluno' && isSai(item.targetValue, item)) item.targetValue = target;
+        if (Array.isArray(item.readBy)) item.readBy = renameList(item.readBy, target, isSai);
+    });
+
+    // Mapas por e-mail: junção.
+    mergeProgress(memory, target, isSai);
+    mergeNotes(memory, target, isSai);
+    mergeAnnotations(memory, target, isSai);
+    mergeReleasedItems(memory, target, isSai);
+
+    // Estado das tentativas de prova.
+    const examState = isPlainObject(memory.studentExamState) ? memory.studentExamState : null;
+    if (examState) {
+        Object.keys(examState).forEach(key => {
+            const state = examState[key];
+            if (!state || typeof state !== 'object' || !isSai(state.studentEmail)) return;
+            const from = normalizeEmail(state.studentEmail);
+            const renamedKey = key.includes('::') ? key.replace(`::${from}::`, `::${target}::`) : key.replace(`${from}_`, `${target}_`);
+            if (renamedKey !== key && own(examState, renamedKey)) return;
+            state.studentEmail = target;
+            if (renamedKey !== key) { examState[renamedKey] = state; delete examState[key]; }
+        });
+    }
+
+    // Aplicações de prova: tempo extra e versão (vale a do que fica), contestações e a
+    // decisão do encerramento; a configuração antiga na turma também.
+    const examHolder = (holder, kind) => {
+        if (!holder || typeof holder !== 'object') return;
+        moveKeyed(holder.studentAdjustments, target, isSai, kind);
+        moveKeyed(holder.studentVersions, target, isSai, kind);
+        list(holder.questionReports).forEach(report => {
+            if (!report || !isSai(report.studentEmail, report, 'student')) return;
+            report.studentEmail = target;
+            if (report.studentName !== undefined && ficaName) report.studentName = displayName(fica) || ficaName;
+        });
+    };
+    list(memory.examApplications).forEach(application => {
+        if (!application) return;
+        examHolder(application, 'renamed');
+        [application.finishResolution, ...list(application.previousFinishResolutions)].forEach(resolution => {
+            list(resolution && resolution.discardedAttempts).forEach(item => {
+                if (item && isSai(item.studentEmail)) item.studentEmail = target;
+            });
+        });
+    });
+    list(memory.classes).forEach(cls => {
+        Object.values((cls && isPlainObject(cls.onlineExamConfigs)) ? cls.onlineExamConfigs : {}).forEach(config => examHolder(config, 'student'));
+    });
+
+    return { turmasNovas: mergeClasses(memory, fica, sai, { today }) };
+}
+
+// O cadastro que saiu (ver o começo do arquivo): o mesmo objeto, mudado no lugar.
+function retireMergedStudent(sai, fica, { actor, at }) {
+    sai.status = MERGED_STATUS;
+    sai.statusChangedAt = at;
+    sai.statusChangedBy = actor;
+    sai.statusReason = MERGED_STATUS_REASON;
+    sai.password = '';
+    sai.classes = [];
+    sai.studentClass = '';
+    delete sai[enrollmentHistory.HISTORY_FIELD];
+    delete sai.mustChangePassword;
+    delete sai.passwordChangeReason;
+    sai.mergedInto = fica.id;
+    sai.mergedAt = at;
+    sai.mergedBy = actor;
+    sai.updatedAt = at;
+}
+
+function actorEmail(actor) {
+    return normalizeEmail(actor && typeof actor === 'object' ? actor.email : actor) || 'admin';
+}
+
+// Mescla (ver o começo do arquivo). Recusa com StudentMergeError: o par (400/404/409),
+// algo que bloqueia (409, com os conflitos) ou uma parte que falhou (500; a memória
+// volta ao que era). Devolve { plan, contagens, turmasNovas, renameKeystrokes: [{ from, to }] }.
+function mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at = Date.now(), today, backup = null } = {}) {
+    const plan = planMerge(memory, { keepId, mergeId });
+    if (plan.bloqueado) {
+        const first = plan.conflitos.find(item => item.bloqueia);
+        throw new StudentMergeError(409, first ? first.mensagem : 'A mesclagem está bloqueada.', { code: 'merge_blocked', conflitos: plan.conflitos });
+    }
+    const { fica, sai, ficaCtx, saiCtx } = plan.internal;
+    const by = actorEmail(actor);
+    const contagens = { ...plan.contagens, ...Object.fromEntries(plan.outros.map(item => [item.chave, item.quantidade])) };
+    const before = snapshotMemory(memory);
+    let turmasNovas = [];
+    try {
+        turmasNovas = coreMerge(memory, plan, { today }).turmasNovas;
+        // Coleções novas da fase 3: cada uma pelo handler dela, com a regra de colisão.
+        studentData.mergeStudentData(memory, ficaCtx, saiCtx);
+        retireMergedStudent(sai, fica, { actor: by, at });
+        fica.updatedAt = at;
+        // As sessões dos dois acabam (o que saiu não entra mais; o que ficou entra de novo
+        // e vê tudo junto).
+        [normalizeEmail(fica.email), ...saiCtx.emails].forEach(email => revokeStudentSession(memory, email));
+        recordAudit(memory, {
+            req,
+            actor,
+            action: 'student_merged',
+            category: 'student',
+            studentEmail: normalizeEmail(fica.email),
+            reason,
+            details: {
+                keepId: fica.id,
+                mergedId: sai.id,
+                mergedEmail: normalizeEmail(sai.email),
+                contagens,
+                ...(turmasNovas.length ? { turmasNovas } : {}),
+                ...(plan.notasQueMudam.length ? { notasQueMudam: plan.notasQueMudam.length } : {}),
+                backup: backup || null,
+            },
+        }, { timestamp: at });
+    } catch (error) {
+        restoreMemory(memory, before);
+        logError('studentMerge: a mesclagem falhou e a memória voltou ao que era', error);
+        throw new StudentMergeError(500, 'Não foi possível mesclar os cadastros: uma parte dos dados não pôde ser tratada. Nada foi alterado.', { code: 'merge_failed' });
+    }
+    return {
+        plan: publicPlan(plan),
+        contagens,
+        turmasNovas,
+        fica,
+        sai,
+        renameKeystrokes: [{ from: normalizeEmail(sai.email), to: normalizeEmail(fica.email) }],
+    };
+}
+
+module.exports = {
+    MERGE_WORD,
+    REASON_MIN,
+    REASON_MAX,
+    MERGED_STATUS,
+    MERGED_STATUS_REASON,
+    TEXT_SEPARATOR,
+    StudentMergeError,
+    mergeErrorBody,
+    validateMergeRequest,
+    planMerge,
+    publicPlan,
+    mergeStudentRecords,
+};

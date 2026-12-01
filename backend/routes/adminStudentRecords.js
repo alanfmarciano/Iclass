@@ -12,11 +12,22 @@
 //
 // Antes de anonimizar ou apagar não roda backup de segurança (a resposta diz a data do
 // último backup automático, para a tela lembrar que o backup antigo ainda tem os dados).
+//
+// Mesclar cadastros do mesmo aluno (C22 / P4-S4, D24; utils/studentMerge.js), na ficha do
+// Diretório ("Mesclar com..."):
+// POST /api/admin/students/merge/preview  { keepId, mergeId }
+// POST /api/admin/students/merge          { keepId, mergeId, confirm: 'MESCLAR', reason }
+// Só o administrador (students.merge, regra de ADMIN_API_PERMISSION_RULES, conferida de
+// novo aqui). Antes de gravar, um backup de segurança 'antes-mesclagem' (o "desfazer");
+// se ele falha, 503 e nada muda. Outro backup em andamento: 409, nada muda.
 const express = require('express');
 const db = require('../database.js');
-const { validateAdminPermission } = require('../middlewares.js');
+const { validateAdminPermission, sendHandledFailure, sendRouteError } = require('../middlewares.js');
 const { lastStatusChangeIndex, studentStatusSince } = require('../utils/students.js');
-const { lastAutomaticBackupAt } = require('../utils/backup.js');
+const { lastAutomaticBackupAt, createSafetyBackup } = require('../utils/backup.js');
+const settingsUtil = require('../utils/settings.js');
+const { logError } = require('../utils/errorLog.js');
+const studentMerge = require('../utils/studentMerge.js');
 const {
     ANONYMIZE_WORD,
     PURGE_WORD,
@@ -29,6 +40,8 @@ const {
 const { studentDataCountLabels } = require('../utils/studentDataHandlers.js');
 
 const PERMISSION = 'students.destroy';
+const MERGE_PERMISSION = 'students.merge';
+const MERGE_BACKUP_ORIGIN = 'antes-mesclagem';
 
 // Data do último backup automático (ms) ou null, para a resposta e a tela.
 function lastBackupAt() {
@@ -41,6 +54,11 @@ function lastBackupAt() {
 function sendLifecycleError(res, err) {
     if (!(err instanceof StudentLifecycleError)) throw err;
     return res.status(err.status).json(lifecycleBody(err));
+}
+
+function sendMergeError(res, err) {
+    if (!(err instanceof studentMerge.StudentMergeError)) throw err;
+    return res.status(err.status).json(studentMerge.mergeErrorBody(err));
 }
 
 function createAdminStudentRecordsRouter() {
@@ -96,6 +114,77 @@ function createAdminStudentRecordsRouter() {
             } catch (err) {
                 return sendLifecycleError(res, err);
             }
+        });
+    });
+
+    // Prévia da mesclagem: os dois cadastros, as contagens do que passa, as notas que mudam,
+    // os conflitos e se algo bloqueia. Não grava nada.
+    router.post('/api/admin/students/merge/preview', (req, res) => {
+        validateAdminPermission(req, res, MERGE_PERMISSION, () => {
+            try {
+                const { keepId, mergeId } = studentMerge.validateMergeRequest(req.body);
+                const plan = studentMerge.planMerge(db.memory, { keepId, mergeId });
+                res.json({ success: true, ...studentMerge.publicPlan(plan) });
+            } catch (err) {
+                return sendMergeError(res, err);
+            }
+        });
+    });
+
+    router.post('/api/admin/students/merge', (req, res) => {
+        validateAdminPermission(req, res, MERGE_PERMISSION, async (config, matchedAdmin) => {
+            let request;
+            try {
+                request = studentMerge.validateMergeRequest(req.body, { confirm: true });
+                // Recusa o que já se sabe antes de gastar um backup (par inválido, bloqueio).
+                const plan = studentMerge.planMerge(db.memory, request);
+                if (plan.bloqueado) {
+                    const first = plan.conflitos.find(item => item.bloqueia);
+                    return res.status(409).json({ success: false, code: 'merge_blocked', error: first.mensagem, conflitos: plan.conflitos });
+                }
+            } catch (err) {
+                return sendMergeError(res, err);
+            }
+            // O "desfazer" da mesclagem: sem ele, nada muda.
+            let backup;
+            try {
+                backup = await createSafetyBackup(MERGE_BACKUP_ORIGIN);
+            } catch (error) {
+                if (error && error.code === 'ICLASS_BACKUP_BUSY') return sendRouteError(error, req, res);
+                return sendHandledFailure(error, req, res, 'Não foi possível salvar a cópia de segurança antes de mesclar; nada foi alterado.');
+            }
+            let result;
+            try {
+                // O backup roda sem travar o servidor: o par e os bloqueios são conferidos de
+                // novo com o estado de agora (uma prova pode ter começado enquanto isso).
+                result = studentMerge.mergeStudentRecords(db.memory, {
+                    ...request,
+                    actor: matchedAdmin,
+                    req,
+                    at: Date.now(),
+                    today: settingsUtil.today(),
+                    backup: backup && backup.name ? backup.name : null,
+                });
+            } catch (err) {
+                return sendMergeError(res, err);
+            }
+            // Histórico de digitação da prova (tabela própria): acompanha as notas, no mesmo
+            // ciclo da gravação, como na troca de e-mail.
+            result.renameKeystrokes.forEach(({ from, to }) => {
+                Promise.resolve(db.keystrokes.renameEmail(from, to)).catch(error => logError('mesclar: histórico de digitação não foi renomeado', error));
+            });
+            // Falha da gravação: o 503 de sempre (contrato de gravação da fase 2); a memória
+            // já mudou e a regravação em segundo plano a leva ao disco.
+            await db.save();
+            res.json({
+                success: true,
+                message: 'Cadastros mesclados. O cadastro que saiu ficou Inativo, sem senha, ligado ao que ficou.',
+                keepId: result.fica.id,
+                mergedId: result.sai.id,
+                contagens: result.contagens,
+                turmasNovas: result.turmasNovas,
+                backup: backup && backup.name ? backup.name : null,
+            });
         });
     });
 

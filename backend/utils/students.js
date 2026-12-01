@@ -37,6 +37,14 @@ function isAnonymizedStudent(student) {
     return foldStatus(student.status) === foldStatus(ANONYMIZED_STATUS) || !!student.anonymizedAt;
 }
 
+// Cadastro mesclado em outro (C22 / P4-S4, D24): o duplicado que saiu da mesclagem fica
+// na lista, Inativo, sem senha e sem turmas, com mergedInto (o id do cadastro que ficou),
+// mergedAt e mergedBy. Não volta a ser editado, reativado nem matriculado; não entra no
+// login por matrícula nem na checagem de matrícula repetida.
+function isMergedStudent(student) {
+    return !!student && typeof student === 'object' && typeof student.mergedInto === 'string' && !!student.mergedInto.trim();
+}
+
 // Motivo da mudança de situação (Desligar aluno, Reativar, bulk-status): opcional, até
 // 500 caracteres depois de aparar.
 const STATUS_REASON_MAX = 500;
@@ -209,7 +217,9 @@ function validateStudentFields(fields, students, selfEmail, { allowPlaceholder =
         // o Diretório avisa).
         const own = self ? students.find(s => s && normalizeEmail(s.email) === self) : null;
         const unchanged = own && matriculaKey(own.matricula) === wanted;
-        const matTaken = !unchanged && students.some(s => s.matricula && matriculaKey(s.matricula) === wanted && normalizeEmail(s.email) !== self);
+        // O cadastro mesclado em outro (C22) não conta: a matrícula dele pode passar para
+        // o que ficou.
+        const matTaken = !unchanged && students.some(s => s.matricula && !isMergedStudent(s) && matriculaKey(s.matricula) === wanted && normalizeEmail(s.email) !== self);
         if (matTaken) return { ok: false, error: 'Matrícula/código interno já cadastrado para outro aluno.', field: 'matricula' };
     }
     if (fields.phone !== undefined && !isValidPhone(fields.phone)) {
@@ -395,6 +405,7 @@ module.exports = {
     isClosedStudentStatus,
     ANONYMIZED_STATUS,
     isAnonymizedStudent,
+    isMergedStudent,
     STATUS_REASON_MAX,
     cleanStatusReason,
     applyStudentStatus,
