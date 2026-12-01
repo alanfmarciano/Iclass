@@ -169,7 +169,6 @@ function seed() {
 test.before(async () => { await db.init(); app = createApp(); });
 test.beforeEach(() => seed());
 test.after(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1000));
     await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -416,6 +415,15 @@ test('[UC-TAREFAS-009] quem não está mais ativo na turma: fora das linhas, no 
     const ana = (await report('prof', 'studentClass=1A&studentId=alu_000000000000a001')).body.relatorio;
     assert.equal(ana.avisos.some(item => /não está mais ativo|não estão mais ativos/.test(item)), false);
     assert.equal(ana.resumo.paraCorrigir, 0);
+
+    // Filtrado pela Carla, que não está mais ativa e deve a pesquisa (J4, leve do C23): não
+    // vira linha, mas o aviso conta a pendência, sem "Nenhuma entrega pendente".
+    const carla = (await report('admin', 'studentClass=1A&studentId=alu_000000000000a006'));
+    assert.equal(carla.status, 200, JSON.stringify(carla.body));
+    const carlaRel = carla.body.relatorio;
+    assert.equal(carlaRel.linhas.length, 0);
+    assert.ok(carlaRel.avisos.includes('1 pendência de aluno que não está mais ativo na turma (mudou de turma ou teve o cadastro encerrado) ficou de fora; ela continua na lista da tarefa, em Tarefas.'), JSON.stringify(carlaRel.avisos));
+    assert.equal(carlaRel.avisos.some(item => /Nenhuma entrega pendente/.test(item)), false, JSON.stringify(carlaRel.avisos));
 });
 
 test('[UC-TAREFAS-009] baixar: CSV com o cabeçalho da tela e "Sim/Não" no prazo individual; report_exported sem nome nem e-mail', async () => {

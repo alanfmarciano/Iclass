@@ -560,7 +560,10 @@ test('[UC-RESPONSAVEL-004] anonimizar tira a observação inteira: nem telefone,
     assert.equal(row.observacao, '[observação removida na anonimização]');
     assert.equal(row.motivo, 'faltas');
     assert.equal(row.canal, 'telefone');
-    const stored = JSON.stringify(db.memory.guardianContacts.filter(item => item.id !== caio.body.contato.id));
+    // Só os textos: o id (gc_<ms>_<hex>), o id do aluno e os instantes em ms podem conter
+    // '3333' por acaso e faziam o teste falhar de vez em quando sem defeito (J4).
+    const textOnly = (key, value) => (typeof value === 'number' || ['id', 'studentId', 'lote', 'corrige'].includes(key) ? undefined : value);
+    const stored = JSON.stringify(db.memory.guardianContacts.filter(item => item.id !== caio.body.contato.id), textOnly);
     ['Joana', 'joana', 'tia', 'Maria', 'familia.local', 'Ana', 'Souza', 'M-001', '98888', '3333', '95555'].forEach(secret => {
         assert.equal(stored.includes(secret), false, `${secret} nos contatos da aluna anonimizada`);
     });

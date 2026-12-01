@@ -127,7 +127,7 @@ test('[UC-NOTAS-008] critérios com 2 etapas, seminário de 8,5 na 2ª etapa, qu
     // 4) Aluno vê "Minhas notas" com a média final, a situação e as etapas.
     const studentContext = await browser.newContext({ viewport: { width: 375, height: 800 } });
     const aluno = await studentContext.newPage();
-    // Pelo formulário (o acesso rápido semeia a base de novo).
+    // Pelo formulário (o acesso rápido roda o seed de novo, que só completa o que falta).
     await aluno.goto('/login');
     await aluno.getByLabel('E-mail ou matrícula').fill('aluno@teste.local');
     await aluno.getByLabel('Senha', { exact: true }).fill('teste');

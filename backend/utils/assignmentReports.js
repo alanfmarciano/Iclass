@@ -25,8 +25,8 @@
 //
 // A tela da tarefa conta também quem já tem registro na tarefa e não está mais ativo na
 // turma (mudou de turma, cadastro encerrado ou anonimizado: assignmentRoster). Esses não
-// viram linha: sem filtro de grupo nem de aluno, um aviso conta quantas pendências deles
-// ficaram de fora, para a soma das linhas com o aviso bater com os "Sem envio" mais os
+// viram linha: sem filtro de grupo nem de aluno (ou com o filtro de um aluno que não está
+// mais ativo na turma), um aviso conta quantas pendências deles ficaram de fora, para a soma das linhas com o aviso bater com os "Sem envio" mais os
 // "Refazer" da tela. "Esperando correção" é o "Para corrigir" da tela (de todos os alunos
 // da tarefa; com filtro de grupo ou de aluno, só os deles).
 //
@@ -126,6 +126,14 @@ function buildPendingDeliveriesReport(memory, account, ctx) {
                 foraDaTurma += rows.filter(row => PENDING_SITUATIONS.has(row.situacao) && !students.has(row.studentEmail)).length;
             } else {
                 paraCorrigir += summary.paraCorrigir;
+                // Filtro de um aluno que não está mais ativo na turma (inativo, mudou de
+                // turma): ele não vira linha, mas as pendências dele entram no aviso, para o
+                // relatório não dizer "Nenhuma entrega pendente" (J4, leve do C23).
+                const alunoEmail = !ctx.grupo && ctx.aluno ? text(ctx.aluno.email).toLowerCase() : '';
+                if (alunoEmail && !students.has(alunoEmail)) {
+                    foraDaTurma += assignments.assignmentRosterStatus(memory, task, { emails: [alunoEmail] })
+                        .filter(row => PENDING_SITUATIONS.has(row.situacao) && row.studentEmail === alunoEmail).length;
+                }
             }
             rows.forEach(row => {
                 if (!PENDING_SITUATIONS.has(row.situacao) || !students.has(row.studentEmail)) return;
@@ -168,7 +176,7 @@ function buildPendingDeliveriesReport(memory, account, ctx) {
     }
     if (!tarefas) {
         avisos.push('Nenhuma tarefa publicada e aberta nas turmas escolhidas.');
-    } else if (!linhas.length) {
+    } else if (!linhas.length && !foraDaTurma) {
         avisos.push('Nenhuma entrega pendente: os alunos entregaram todas as tarefas abertas.');
     }
     if (foraDaTurma) avisos.push(leftOutNotice(foraDaTurma));

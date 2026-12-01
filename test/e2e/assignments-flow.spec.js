@@ -80,7 +80,7 @@ test('[UC-TAREFAS-008] aluno no celular envia PDF e foto da atividade, vê o com
 
     const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
-    // Login pelo formulário: o acesso rápido refaz a semente e apagaria a tarefa criada acima.
+    // Login pelo formulário: o acesso rápido roda o seed de novo (só completa o que falta, J4), e o teste não depende dele.
     await page.goto('/login');
     await page.getByLabel('E-mail ou matrícula').fill('aluno@teste.local');
     await page.getByLabel('Senha', { exact: true }).fill('teste');

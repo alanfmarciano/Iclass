@@ -51,11 +51,14 @@
 //   que muda de chave junto. Na prova antiga (chave sem aplicação), se o que fica já tem
 //   a mesma chave, o estado do que sai fica onde está (é histórico; continua sendo do
 //   aluno pela posse dos e-mails).
-// - Não passam: os dados do cadastro (nome, e-mail, matrícula, telefone, responsável,
-//   aceites), a trilha de auditoria (as entradas continuam com o e-mail do que saiu, na
-//   ficha dele; a cópia da nota na lixeira passa, para restaurar no que ficou) e o
-//   registro de logins. Passam, com aviso na prévia, a data de nascimento (quando o que
-//   fica não tem) e as adaptações de acessibilidade (somadas às do que fica; mergeProfile).
+// - Não passam: os dados do cadastro (nome, e-mail, matrícula, aceites), a trilha de
+//   auditoria (as entradas continuam com o e-mail do que saiu, na ficha dele; a cópia da
+//   nota na lixeira passa, para restaurar no que ficou) e o registro de logins. Passam,
+//   com aviso na prévia, a data de nascimento, o telefone, o telefone do responsável e o
+//   responsável (cada um só quando o que fica não tem; o responsável vai inteiro, nome,
+//   telefone, e-mail e parentesco juntos, nunca misturado com o do que fica) e as
+//   adaptações de acessibilidade (somadas às do que fica; mergeProfile). Sem isso o
+//   relatório "Responsáveis a avisar" ficava sem o contato (J4).
 const studentData = require('./studentDataHandlers.js');
 const { studentEmailOwnership, manualAssessmentTitle } = require('./gradebook.js');
 const { calculateAttemptResult, roundGrade } = require('./submissionAttempts.js');
@@ -230,15 +233,29 @@ function findClass(memory, name, courseId) {
     return list(memory && memory.classes).find(cls => cls && cls.name === name && (!courseId || !cls.courseId || String(cls.courseId) === String(courseId))) || null;
 }
 
-// Turma de um registro de presença: a do curso dele; registro antigo sem curso, a única
-// turma com aquele nome (com duas, nenhuma: na dúvida, não bloqueia por ela).
-function attendanceClass(memory, record) {
+// Turmas em que um registro de presença conta: a do curso dele; registro antigo sem curso,
+// toda turma com aquele nome, porque a frequência da turma (gradebook.classAttendanceByEmail)
+// conta o registro sem curso em todas elas. Com nomes repetidos, só as turmas de que um dos
+// dois cadastros é ou foi aluno (matrícula atual ou histórico); se nenhuma for, todas (na
+// dúvida, o portão da turma encerrada bloqueia). Antes (C22) devolvia nenhuma com nomes
+// repetidos e a mesclagem passava mudando a frequência da turma encerrada (J4).
+function attendanceClasses(memory, record, students = []) {
     const name = text(record && record.studentClass);
-    if (!name) return null;
+    if (!name) return [];
     const courseId = text(record && record.courseId);
     const classes = list(memory && memory.classes).filter(cls => cls && cls.name === name);
-    if (courseId) return classes.find(cls => String(cls.courseId || '') === courseId) || null;
-    return classes.length === 1 ? classes[0] : null;
+    if (courseId) return classes.filter(cls => String(cls.courseId || '') === courseId).slice(0, 1);
+    if (classes.length <= 1) return classes;
+    const courses = new Set();
+    students.forEach(student => {
+        const entries = [...studentClassEntries(student), ...list(student && student[enrollmentHistory.HISTORY_FIELD])];
+        entries.forEach(entry => {
+            if (!entry || typeof entry !== 'object' || text(entry.name) !== name) return;
+            if (text(entry.courseId)) courses.add(text(entry.courseId));
+        });
+    });
+    const mine = classes.filter(cls => courses.has(String(cls.courseId || '')));
+    return mine.length ? mine : classes;
 }
 
 function submissionCourse(sub) {
@@ -496,7 +513,7 @@ function planMerge(memory, { keepId, mergeId } = {}) {
         closedDays.get(cls)[field] += 1;
     };
     attendancePlan.changedDays.forEach(({ after, courseId }) => closedDay(findClass(memory, text(after.studentClass), courseId), 'changed'));
-    attendancePlan.newDays.forEach(({ record }) => closedDay(attendanceClass(memory, record), 'added'));
+    attendancePlan.newDays.forEach(({ record }) => attendanceClasses(memory, record, [fica, sai]).forEach(cls => closedDay(cls, 'added')));
     closedDays.forEach(({ changed, added }, cls) => {
         const parts = [];
         if (changed) parts.push(`em ${dayCount(changed)} passa a valer o registro do outro cadastro, de maior peso`);
@@ -709,6 +726,21 @@ function accessibilityText(access) {
     return parts.join(', ');
 }
 
+// Telefones do cadastro que passam quando o que fica não tem (J4). [campo, nome no aviso]
+const CONTACT_FIELDS = Object.freeze([
+    ['phone', 'telefone'],
+    ['guardianPhone', 'telefone do responsável'],
+]);
+
+// Responsável preenchido: nome, telefone ou e-mail.
+function hasGuardian(guardian) {
+    return isPlainObject(guardian) && !!(text(guardian.name) || text(guardian.phone) || text(guardian.email));
+}
+
+function guardianKey(guardian) {
+    return ['name', 'phone', 'email', 'parentesco'].map(field => text(guardian[field]).toLowerCase()).join('|');
+}
+
 function brDate(value) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text(value));
     return match ? `${match[3]}/${match[2]}/${match[1]}` : text(value);
@@ -720,6 +752,20 @@ function profileWarnings(fica, sai, add) {
     if (access) {
         const together = hasAccessibility(fica.accessibility);
         add('acessibilidade', `As adaptações de acessibilidade do cadastro que sai (${accessibilityText(sai.accessibility)}) passam para o que fica${together ? ', somadas às dele' : ''}. Confira na ficha depois de mesclar.`);
+    }
+    CONTACT_FIELDS.forEach(([field, label]) => {
+        const own = text(fica[field]);
+        const other = text(sai[field]);
+        if (other && !own) {
+            add(`${field}_passa`, `O ${label} do cadastro que sai passa para o que fica, que não tinha.`);
+        } else if (other && own && other !== own) {
+            add(`${field}_diferente`, `O ${label} é diferente nos dois cadastros: continua o do que fica. Se o certo é o outro, corrija na ficha depois de mesclar.`);
+        }
+    });
+    if (hasGuardian(sai.guardian) && !hasGuardian(fica.guardian)) {
+        add('responsavel_passa', `O responsável do cadastro que sai${text(sai.guardian.name) ? ` (${text(sai.guardian.name)})` : ''} passa para o que fica, que não tinha.`);
+    } else if (hasGuardian(sai.guardian) && hasGuardian(fica.guardian) && guardianKey(sai.guardian) !== guardianKey(fica.guardian)) {
+        add('responsavel_diferente', 'Os dois cadastros têm responsável, e são diferentes: continua o do cadastro que fica. Se o certo é o outro, corrija na ficha depois de mesclar.');
     }
     const mine = text(fica.birthDate);
     const theirs = text(sai.birthDate);
@@ -736,6 +782,16 @@ function mergeProfile(fica, sai) {
     if (text(sai.birthDate) && !text(fica.birthDate)) {
         fica.birthDate = text(sai.birthDate);
         changed.push('birthDate');
+    }
+    CONTACT_FIELDS.forEach(([field]) => {
+        if (text(sai[field]) && !text(fica[field])) {
+            fica[field] = text(sai[field]);
+            changed.push(field);
+        }
+    });
+    if (hasGuardian(sai.guardian) && !hasGuardian(fica.guardian)) {
+        fica.guardian = { ...sai.guardian };
+        changed.push('guardian');
     }
     const access = mergedAccessibility(fica.accessibility, sai.accessibility);
     if (access) {

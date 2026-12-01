@@ -50,7 +50,7 @@ async function expectLastMessageClear(page, context) {
 }
 
 async function loginStudent(page) {
-    // Login pelo formulário: o acesso rápido refaz a semente.
+    // Login pelo formulário: o acesso rápido roda o seed de novo (só completa o que falta, J4), e o teste não depende dele.
     await page.goto('/login');
     await page.getByLabel('E-mail ou matrícula').fill('aluno@teste.local');
     await page.getByLabel('Senha', { exact: true }).fill('teste');
