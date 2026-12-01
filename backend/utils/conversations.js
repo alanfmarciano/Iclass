@@ -935,7 +935,7 @@ registerStudentDataHandler({
                 conv.encerradaPor = 'sistema';
                 conv.motivoEncerramento = 'Cadastros mesclados';
             },
-            origin: { studentEmail: sai && sai.email, studentId: sai && sai.id },
+            origin: { studentId: sai && sai.id },
             at,
         });
         messageList(memory).forEach(msg => {

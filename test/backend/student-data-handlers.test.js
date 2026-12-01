@@ -367,12 +367,14 @@ test('[UC-FUNDACAO-003] mesclar: entrega na mesma tarefa junta as versões no re
     // As versões do que sai entram ANTES das do que fica (entre si por requestAt), mesmo a
     // de 400, mais nova que a 300 do que fica: a versão atual continua a do que fica (500).
     assert.deepEqual(f1.versions.map(version => [version.n, version.requestAt]), [[1, 100], [2, 400], [3, 300], [4, 500]]);
-    assert.deepEqual(f1.mergedFrom, [{ studentEmail: BIA, studentId: 'alu_sai', recordId: 's1', at: 1000, grade: 40 }]);
+    // mergedFrom sem o e-mail do que sai, mesmo com origin.studentEmail (C22, rodada 2: o
+    // e-mail ficaria na base depois de anonimizar ou apagar os dois; o id basta).
+    assert.deepEqual(f1.mergedFrom, [{ studentId: 'alu_sai', recordId: 's1', at: 1000, grade: 40 }]);
     const s2 = result.records[1];
     assert.equal(s2.studentEmail, ANA);
     assert.equal(s2.studentId, 'alu_fica');
     assert.deepEqual(s2.versions.map(version => [version.n, version.requestAt]), [[1, 200], [2, 250]]);
-    assert.deepEqual(s2.mergedFrom, [{ studentEmail: BIA, studentId: 'alu_sai', recordId: 's3', at: 1000, grade: null }]);
+    assert.deepEqual(s2.mergedFrom, [{ studentId: 'alu_sai', recordId: 's3', at: 1000, grade: null }]);
     assert.equal(result.records[2].studentEmail, CAIO, 'o registro de outro aluno não muda');
 });
 
@@ -396,7 +398,7 @@ test('[UC-FUNDACAO-003] mesclar: versão do que sai mais nova que a do que fica 
     assert.deepEqual(fica.versions.map(version => [version.n, version.file]), [[1, 's-old'], [2, 's-new'], [3, 'f1']]);
     assert.equal(fica.versions[fica.versions.length - 1].file, 'f1', 'a versão atual é a do que fica');
     assert.equal(fica.grade, 90);
-    assert.deepEqual(fica.mergedFrom, [{ studentEmail: BIA, studentId: null, recordId: 'sai', at: 3000, grade: 30 }]);
+    assert.deepEqual(fica.mergedFrom, [{ studentId: null, recordId: 'sai', at: 3000, grade: 30 }]);
 });
 
 test('[UC-FUNDACAO-003] mesclar: duas entregas do que sai na tarefa em que o que fica tem uma, versões do que sai entre si por requestAt', () => {
@@ -462,7 +464,7 @@ test('[UC-FUNDACAO-003] mesclar sem versões: o registro repetido do que sai mud
     });
     assert.equal(result.records, records, 'nenhuma linha sai');
     assert.deepEqual({ moved: result.moved, joined: result.joined, archived: result.archived }, { moved: 2, joined: 0, archived: 1 });
-    assert.deepEqual(records[1], { id: 'g2', membro: ANA, grupo: 'g', archived: true, archivedAt: 2000, mergedFrom: [{ studentEmail: BIA, studentId: null, recordId: 'g2', at: 2000 }] });
+    assert.deepEqual(records[1], { id: 'g2', membro: ANA, grupo: 'g', archived: true, archivedAt: 2000, mergedFrom: [{ studentId: null, recordId: 'g2', at: 2000 }] });
     assert.deepEqual(records[2], { id: 'g3', membro: ANA, grupo: 'h' });
     assert.deepEqual(records[3], { id: 'g4', membro: ANA });
     assert.throws(() => handlers.mergeOwnedRecords(records, {}), /obrigatórios/);

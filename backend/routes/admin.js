@@ -163,6 +163,7 @@ const {
     scoreFromCounts,
     scoreFromGrade,
     structureExamIndex,
+    mergedStudentsOf,
 } = require('../utils/gradebook.js');
 const { XLSX_CONTENT_TYPE } = require('../utils/tabularFile.js');
 const { buildScopedClassGradebook, buildStudentReport } = require('../utils/studentReport.js');
@@ -4250,15 +4251,18 @@ router.get('/api/admin/attendance/justification-file', (req, res) => {
         if (!student) return res.status(404).json({ error: 'Aluno não encontrado.' });
         if (!adminCanAccessStudent(matchedAdmin, student)) return res.status(403).json({ error: 'Fora do seu escopo.' });
         if (!fileStore.isInsideStudents(file)) return res.status(400).json({ error: 'Caminho inválido.' });
-        const base = path.resolve(fileStore.studentDir(student));
         const target = path.resolve(fileStore.absFromData(file));
-        // Fora da pasta de hoje do aluno, vale o comprovante citado numa presença dele: a
-        // pasta tem o nome e a matrícula de quando o arquivo chegou (o nome mudou depois,
-        // ou a presença veio de um cadastro mesclado neste, C22).
-        const insideFolder = target === base || target.startsWith(base + path.sep);
-        const citedInRecord = !insideFolder && (db.memory.attendance || []).some(record => record && record.studentEmail === email
-            && record.justificativa && typeof record.justificativa === 'object' && String(record.justificativa.arquivo || '') === file);
-        if (!insideFolder && !citedInRecord) return res.status(403).json({ error: 'Arquivo fora da pasta do aluno.' });
+        // Só dentro da pasta do aluno ou da pasta de um cadastro mesclado nele (C22: a
+        // presença do que saiu passou para o que ficou com o comprovante na pasta do
+        // outro). Citar o caminho num registro de presença não basta: justificativa.arquivo
+        // vem de quem grava a chamada (POST /attendance/bulk) e abriria o atestado de um
+        // aluno de outra turma (rodada 2 do C22).
+        const owners = [student, ...mergedStudentsOf((db.memory.students || []).filter(Boolean), student)];
+        const insideFolder = owners.some(owner => {
+            const base = path.resolve(path.join(fileStore.ALUNOS_DIR, fileStore.studentFolderName(owner)));
+            return target === base || target.startsWith(base + path.sep);
+        });
+        if (!insideFolder) return res.status(403).json({ error: 'Arquivo fora da pasta do aluno.' });
         if (!fs.existsSync(target)) return res.status(404).json({ error: 'Arquivo não encontrado.' });
         res.sendFile(target);
     });

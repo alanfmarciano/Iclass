@@ -878,7 +878,7 @@ registerStudentDataHandler({
                 row.studentEmail = target;
                 row.studentId = (fica && fica.id) || null;
             },
-            origin: { studentEmail: sai && sai.email, studentId: sai && sai.id },
+            origin: { studentId: sai && sai.id },
         });
     },
     relink(memory, idsPorEmail) {

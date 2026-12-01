@@ -570,7 +570,7 @@ Quem já tem nota na avaliação fica como está (a conferência diz qual: a not
 
 1. Abra a ficha de um dos dois e toque em **Mesclar com...**.
 2. Escolha o outro cadastro. Com a busca vazia, aparecem os **Cadastros parecidos** (mesmo nome ou mesma matrícula); se não aparecer, busque pelo nome, pelo e-mail ou pela matrícula.
-3. Confira a prévia. **Fica** é o cadastro que continua; **Sai** é o que passa tudo para ele. O que fica mantém o nome, o e-mail, a senha e os dados dele, então deixe como **Fica** o que tem o e-mail certo. Se for o contrário, toque em **Trocar**.
+3. Confira a prévia. **Fica** é o cadastro que continua; **Sai** é o que passa tudo para ele. O que fica mantém o nome, o e-mail, a senha e os dados dele, então deixe como **Fica** o que tem o e-mail certo. Se for o contrário, toque em **Trocar**. Quando o que fica não tem e-mail e o outro tem, a prévia avisa.
 4. A prévia mostra o que passa (notas, presenças, caderno, certificados, matrículas, trabalhos entregues e o resto), as turmas novas, as notas de prova que mudam (com as tentativas dos dois juntas, vale a regra da prova: maior nota, última...) e os avisos.
 5. Escreva o **Motivo**, digite **MESCLAR** e toque em **Mesclar**. Antes de mudar qualquer coisa, o IClass faz uma cópia de segurança (em **Sistema > Backup**, com a origem "Antes de mesclar cadastros"). Para desfazer, restaure essa cópia.
 

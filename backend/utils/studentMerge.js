@@ -35,7 +35,8 @@
 //   de studentDataHandlers para coleção sem versões): nada é apagado, e a frequência, a
 //   Chamada e o diário o ignoram (attendance.isArchivedAttendanceRecord). A escolha fica
 //   gravada no registro, e não na ordem da lista, que muda ao reiniciar o servidor ou
-//   restaurar um backup.
+//   restaurar um backup. O registro antigo sem curso é do mesmo dia que o do outro na
+//   mesma turma e data (como na Chamada) e ganha o curso dele.
 // - Pedidos de matrícula (enrollmentRequests) do 'sai' passam para o 'fica', com
 //   mergedFrom; o pendente para um curso em que o 'fica' já está matriculado (ou já tem
 //   pedido pendente) fica cancelado, com o motivo (mergeEnrollmentRequests).
@@ -266,8 +267,8 @@ function saiKeys(map, isSai) {
     return isPlainObject(map) ? Object.keys(map).filter(key => isSai(key, null, 'renamed')) : [];
 }
 
-function attendanceKey(record) {
-    return `${text(record.courseId)}::${text(record.studentClass)}::${text(record.date) || text(record.id)}`;
+function attendanceDayKey(record) {
+    return `${text(record.studentClass)}::${text(record.date) || text(record.id)}`;
 }
 
 // Presença no mesmo dia nos dois (ver o começo do arquivo). Só os registros que contam
@@ -275,26 +276,54 @@ function attendanceKey(record) {
 // que o 'fica' tem registro: peso (originRank) igual ou menor que o maior do 'fica' no
 // dia, ele fica arquivado (archive); maior, ele passa e vale (wins: o dia muda de
 // situação quando o registro que vale muda de statusKey). A prévia e a mesclagem usam o
-// mesmo plano, montado com o estado de agora. Devolve { sameDays, archive, changedDays:
-// [{ key, before, after }] }.
+// mesmo plano, montado com o estado de agora. Devolve { sameDays, archive, fill,
+// changedDays: [{ key, before, after }] }.
+// O dia é curso, turma e data. Registro antigo sem curso (de versões antigas) é do mesmo
+// dia que o registro do outro cadastro na mesma turma e data quando o outro tem um curso
+// só ali (a Chamada já trata os dois como o mesmo dia, _isRosterDayRecord de admin.js):
+// ele entra na conta com esse curso, e a mesclagem grava o curso nele (fill: registro ->
+// curso). Assim a frequência, que separa o dia por curso (attendance.dedupeByDate), não
+// conta o dia duas vezes depois da mesclagem (rodada 2 do C22).
 function attendanceMergePlan(attendance, isFica, isSai) {
+    const counted = list(attendance).filter(record => record && attendanceUtil.countsInAttendance(record));
+    const ficaRecords = counted.filter(record => isFica(record.studentEmail, record));
+    const saiRecords = counted.filter(record => isSai(record.studentEmail, record));
+    const coursesByDay = records => {
+        const byDay = new Map();
+        records.forEach(record => {
+            const courseId = text(record.courseId);
+            if (!courseId) return;
+            const day = attendanceDayKey(record);
+            if (!byDay.has(day)) byDay.set(day, new Set());
+            byDay.get(day).add(courseId);
+        });
+        return byDay;
+    };
+    const fill = new Map();
+    const resolveCourse = (records, otherCourses) => records.forEach(record => {
+        if (text(record.courseId)) return;
+        const courses = otherCourses.get(attendanceDayKey(record));
+        if (courses && courses.size === 1) fill.set(record, [...courses][0]);
+    });
+    resolveCourse(ficaRecords, coursesByDay(saiRecords));
+    resolveCourse(saiRecords, coursesByDay(ficaRecords));
+    const keyOf = record => `${fill.has(record) ? fill.get(record) : text(record.courseId)}::${attendanceDayKey(record)}`;
+
     const ficaByKey = new Map();
-    list(attendance).forEach(record => {
-        if (!record || !isFica(record.studentEmail, record) || !attendanceUtil.countsInAttendance(record)) return;
-        const key = attendanceKey(record);
+    ficaRecords.forEach(record => {
+        const key = keyOf(record);
         if (!ficaByKey.has(key)) ficaByKey.set(key, []);
         ficaByKey.get(key).push(record);
     });
     const sameDays = new Set();
     const archive = new Set();
     const wins = new Map();
-    list(attendance).forEach(record => {
-        if (!record || !isSai(record.studentEmail, record) || !attendanceUtil.countsInAttendance(record)) return;
-        const key = attendanceKey(record);
-        const ficaRecords = ficaByKey.get(key);
-        if (!ficaRecords) return;
+    saiRecords.forEach(record => {
+        const key = keyOf(record);
+        const dayRecords = ficaByKey.get(key);
+        if (!dayRecords) return;
         sameDays.add(key);
-        const best = Math.max(...ficaRecords.map(attendanceUtil.originRank));
+        const best = Math.max(...dayRecords.map(attendanceUtil.originRank));
         if (attendanceUtil.originRank(record) <= best) {
             archive.add(record);
             return;
@@ -302,14 +331,17 @@ function attendanceMergePlan(attendance, isFica, isSai) {
         if (!wins.has(key)) wins.set(key, []);
         wins.get(key).push(record);
     });
+    // Só ganha o curso o registro de um dia que os dois têm (o que não tem par fica como
+    // estava).
+    [...fill.keys()].forEach(record => { if (!sameDays.has(keyOf(record))) fill.delete(record); });
     const changedDays = [];
     wins.forEach((records, key) => {
         const before = attendanceUtil.effectiveDayRecord(ficaByKey.get(key));
         const after = attendanceUtil.effectiveDayRecord(records);
         if (!before || !after || attendanceUtil.statusKey(after) === attendanceUtil.statusKey(before)) return;
-        changedDays.push({ key, before, after });
+        changedDays.push({ key, before, after, courseId: fill.has(after) ? fill.get(after) : text(after.courseId) });
     });
-    return { sameDays, archive, changedDays };
+    return { sameDays, archive, fill, changedDays };
 }
 
 // Tentativas abertas (studentExamState) de um contexto: [{ key, state, application }].
@@ -404,8 +436,8 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     // Dia em que o registro do que sai, de peso maior, passa a valer com outra marcação: a
     // presença do aluno naquele dia muda. Na turma encerrada isso bloqueia, como a nota.
     const closedDays = new Map();
-    attendancePlan.changedDays.forEach(({ after }) => {
-        const cls = findClass(memory, text(after.studentClass), text(after.courseId));
+    attendancePlan.changedDays.forEach(({ after, courseId }) => {
+        const cls = findClass(memory, text(after.studentClass), courseId);
         if (!cls || !academicCalendar.isClassClosed(cls)) return;
         closedDays.set(cls.name, (closedDays.get(cls.name) || 0) + 1);
     });
@@ -475,6 +507,13 @@ function planMerge(memory, { keepId, mergeId } = {}) {
     }
     if (text(fica.matricula) && text(sai.matricula) && text(fica.matricula).toLowerCase() !== text(sai.matricula).toLowerCase()) {
         add('matricula_diferente', `O cadastro que fica continua com a matrícula ${text(fica.matricula)}; a matrícula ${text(sai.matricula)} do que sai deixa de valer para entrar no IClass.`);
+    }
+    // O que fica sem e-mail (D23, e-mail interno) e o que sai com e-mail de verdade: o
+    // e-mail continua no cadastro mesclado, que não muda mais, e não pode ser posto no que
+    // fica depois ("E-mail já cadastrado para outro aluno"). Só aviso: "Trocar" resolve.
+    const saiPublicEmail = isPlaceholderEmail(sai.email) ? '' : text(sai.email).toLowerCase();
+    if (isPlaceholderEmail(fica.email) && saiPublicEmail) {
+        add('email_no_cadastro_que_sai', `O cadastro que fica não tem e-mail e o que sai usa ${saiPublicEmail}. Depois de mesclar, esse e-mail continua no cadastro mesclado e não pode ser posto no que fica. Para manter o e-mail, use "Trocar" e deixe como Fica o cadastro que tem o e-mail.`);
     }
 
     // Pedidos de matrícula aguardando aprovação no que sai (mergeEnrollmentRequests): com
@@ -787,7 +826,9 @@ function coreMerge(memory, plan, { today, at }) {
     // Presença: muda de dono. No mesmo dia e turma, o do que sai que não vale fica
     // arquivado (attendanceMergePlan; ver o começo do arquivo). A lista não muda de ordem.
     if (Array.isArray(memory.attendance)) {
-        const { archive } = attendanceMergePlan(memory.attendance, isFica, isSai);
+        const { archive, fill } = attendanceMergePlan(memory.attendance, isFica, isSai);
+        // Registro antigo sem curso no dia que os dois têm: ganha o curso do outro.
+        fill.forEach((courseId, record) => { record.courseId = courseId; });
         memory.attendance.forEach(record => {
             if (!record || !isSai(record.studentEmail, record)) return;
             record.studentEmail = target;
