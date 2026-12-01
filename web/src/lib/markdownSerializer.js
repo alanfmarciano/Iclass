@@ -1,5 +1,6 @@
 import { marked } from 'marked'
-import { markdownToHtml, stripFileAccess } from './contentMarkdown'
+import { markdownToHtml, resolveContentUrl, stripFileAccess } from './contentMarkdown'
+import { findBlockMath, findInlineMath } from './mathSubset'
 
 // Editor sem perda (fase 4, AG8; L4U e CRIT-10, D11 e contrato C-G3-2 do G3).
 //
@@ -212,26 +213,74 @@ function isLiteral(text) {
 }
 
 // Trechos de fórmula ($...$, $$...$$) ficam sem barra: a fórmula é lida do texto cru pelo
-// leitor, e '\_' ou '\\' mudariam o que ela mostra.
-const MATH_SEGMENT_RE = /\$\$[^$]+\$\$|\$[^$\n]+\$/g
-const ESCAPE_RE = /[\\`*_[\]<>&~|]/g
+// leitor, e '\_' ou '\\' mudariam o que ela mostra. Só conta como fórmula o que o leitor lê
+// como fórmula (a regra do cifrão do mathSubset.js, a mesma do markdownToHtml): o trecho
+// entre dois 'R$' ('R$ 10 a fórmula =B2*C2*D2 dá R$ 30') é texto e continua escapado, senão
+// os '*' da fórmula de planilha virariam itálico para o aluno.
+const ESCAPE_CHAR_RE = /[\\`*_[\]<>&~|]/
+const NBSP = ' '
+const NBSP_RE = / /g
 
-function escapeOutsideMath(text, pattern) {
+// Espaço fixo (&nbsp;, U+00A0) entre duas letras ou sinais ('10&nbsp;km', 'R$&nbsp;10') é
+// do texto e fica. O que o editor do navegador põe sozinho (no fim do texto, junto de
+// outro espaço, para mostrar dois espaços seguidos) vira espaço comum.
+function keptNbsp(text, index) {
+  return text.charAt(index) === NBSP && index > 0 && index < text.length - 1
+    && /\S/.test(text.charAt(index - 1)) && /\S/.test(text.charAt(index + 1))
+}
+
+function plainChunk(text, start, end, escape) {
+  let out = ''
+  for (let index = start; index < end; index += 1) {
+    const char = text.charAt(index)
+    if (char === NBSP) out += keptNbsp(text, index) ? '&nbsp;' : ' '
+    else if (escape && ESCAPE_CHAR_RE.test(char)) out += `\\${char}`
+    else out += char
+  }
+  return out
+}
+
+// Fórmula que o leitor leria começando no '$' de `index`. prev é o caractere do Markdown
+// logo antes dele (o leitor olha esse caractere para decidir se o '$' abre fórmula).
+function mathAt(spaced, index, prev) {
+  if (index === 0 && !prev) {
+    const block = findBlockMath(spaced)
+    if (block && block.raw.trimEnd().length === spaced.trimEnd().length) return spaced.trimEnd()
+  }
+  const found = findInlineMath(spaced.slice(index), prev)
+  return found ? found.raw : ''
+}
+
+// prevChar é o último caractere do Markdown que vem antes deste texto no parágrafo.
+function escapeOutsideMath(text, escape, prevChar = '') {
+  const spaced = text.replace(NBSP_RE, ' ')
   let out = ''
   let last = 0
-  for (const match of text.matchAll(MATH_SEGMENT_RE)) {
-    out += text.slice(last, match.index).replace(pattern, '\\$&') + match[0]
-    last = match.index + match[0].length
+  let index = spaced.indexOf('$')
+  while (index >= 0) {
+    const prefix = plainChunk(text, last, index, escape)
+    const prev = prefix ? prefix.slice(-1) : (out ? out.slice(-1) : prevChar)
+    const raw = mathAt(spaced, index, prev)
+    if (raw) {
+      out += prefix + raw
+      last = index + raw.length
+      index = spaced.indexOf('$', last)
+    } else {
+      // Como no leitor: o '$' seguinte (o segundo de '$$') ainda pode abrir uma fórmula.
+      index = spaced.indexOf('$', index + 1)
+    }
   }
-  return out + text.slice(last).replace(pattern, '\\$&')
+  return out + plainChunk(text, last, text.length, escape)
 }
 
 function textToMarkdown(raw, ctx) {
-  let text = raw.replace(/\u00a0/g, ' ')
-  if (ctx.oneLine) text = text.replace(/\s*\n\s*/g, ' ')
-  else text = text.replace(/[ \t]*\n[ \t]*/g, '\n')
+  let text = raw
+  if (ctx.oneLine) text = text.replace(/[ \t\r\n\f ]*\n[ \t\r\n\f ]*/g, ' ')
+  else text = text.replace(/[ \t ]*\n[ \t ]*/g, '\n')
   if (!text) return ''
-  let out = isLiteral(text) ? text : escapeOutsideMath(text, ESCAPE_RE)
+  const keepsNbsp = Array.from(text).some((char, index) => keptNbsp(text, index))
+  const literal = !keepsNbsp && isLiteral(text.replace(NBSP_RE, ' '))
+  let out = escapeOutsideMath(text, !literal, ctx.prevChar || '')
   // Colchete solto dentro do texto de um link fecharia o link antes da hora.
   if (ctx.inLink) out = out.replace(/(^|[^\\])([[\]])/g, '$1\\$2')
   return out
@@ -277,10 +326,13 @@ function delimiterOf(node) {
 // group são elementos vizinhos da mesma ênfase ('<b>Rede</b><b>s</b>', que o editor do
 // navegador produz): saem juntos, '**Redes**', e não '**Rede****s**' (o aluno leria os
 // asteriscos).
+// Ênfase dentro da mesma ênfase ('<strong>a<b>b</b></strong>', de HTML colado de fora)
+// sai com a tag crua: '**a**b****' mostraria os asteriscos ao aluno.
 function delimited(group, delim, ctx, forceRaw = false) {
   const first = group[0]
   const last = group[group.length - 1]
-  const inner = group.map((el) => serializeInline(el.childNodes, ctx)).join('')
+  const innerCtx = { ...ctx, delims: [...(ctx.delims || []), delim] }
+  const inner = group.map((el) => serializeInline(el.childNodes, innerCtx)).join('')
   if (!inner.trim()) return inner
   const lead = /^\s*/.exec(inner)[0]
   const trail = /\s*$/.exec(inner)[0]
@@ -369,7 +421,9 @@ function serializeInline(nodes, ctx) {
       group = [node]
       while (index + 1 < list.length && delimiterOf(list[index + 1]) === delim) group.push(list[(index += 1)])
     }
-    let part = group ? delimited(group, delim, ctx) : serializeInlineNode(node, ctx)
+    const nested = !!group && (ctx.delims || []).includes(delim)
+    const nodeCtx = node.nodeType === TEXT_NODE ? { ...ctx, prevChar: out.slice(-1) } : ctx
+    let part = group ? delimited(group, delim, ctx, nested) : serializeInlineNode(node, nodeCtx)
     if (!part) continue
     const isDelimited = !!group && part.startsWith(delim) && part.endsWith(delim)
     // Sinal de ênfase colado em outro igual ('**a**' e '*b*', 'a*' e '**b**') mudaria a
@@ -637,10 +691,13 @@ function serializeBlocks(parent, ctx) {
   return blocks
 }
 
-export function htmlToMarkdown(root) {
+// original (opcional): o Markdown de onde o HTML do editor saiu. Com ele, os blocos que o
+// professor não mexeu voltam escritos como estavam no arquivo (keepSourceForm).
+export function htmlToMarkdown(root, { original } = {}) {
   if (!root) return ''
   const markdown = serializeBlocks(root, {}).join('\n\n').trim()
-  return markdown ? `${markdown}\n` : ''
+  const out = markdown ? `${markdown}\n` : ''
+  return typeof original === 'string' ? keepSourceForm(original, out) : out
 }
 
 // ---------------------------------------------------------------------------------------
@@ -649,8 +706,14 @@ export function htmlToMarkdown(root) {
 const BLOCK_TAGS_FOR_SPACE = new Set([...HTML_BLOCK_TAGS, 'pre', 'math'])
 const SAME_TAG = { b: 'strong', i: 'em', s: 'del', strike: 'del' }
 
+// Espaços seguidos contam como um (o navegador mostra um só), menos o espaço fixo entre
+// duas letras (keptNbsp), que o serializador guarda como &nbsp;.
+function canonicalText(data) {
+  return data.replace(/(?<=\S)\u00a0(?=\S)/g, '\u0001').replace(/\s+/g, ' ').replace(/\u0001/g, NBSP)
+}
+
 function canonicalNode(node, inPre) {
-  if (node.nodeType === TEXT_NODE) return inPre ? node.data : node.data.replace(/\s+/g, ' ')
+  if (node.nodeType === TEXT_NODE) return inPre ? node.data : canonicalText(node.data)
   if (node.nodeType !== ELEMENT_NODE) return ''
   const tag = tagOf(node)
   const name = SAME_TAG[tag] || tag
@@ -710,13 +773,16 @@ function excerpt(node) {
   return text.length > 40 ? `${text.slice(0, 39).trimEnd()}…` : text
 }
 
-function describeBlock(node) {
+const FORMULA_SELECTOR = 'math, code.formula'
+
+// formulaAppeared: a volta tem mais fórmulas que a ida (um '\$' que perdeu a barra).
+function describeBlock(node, formulaAppeared = false) {
   if (node.nodeType !== ELEMENT_NODE) return 'texto solto fora de um parágrafo'
   const tag = tagOf(node)
   const has = (selector) => node.matches(selector) || !!node.querySelector(selector)
   if (has('table')) return 'tabela especial'
   if (has('details')) return 'bloco que abre e fecha (<details>)'
-  if (has('math, code.formula')) return 'fórmula'
+  if (has(FORMULA_SELECTOR)) return 'fórmula'
   if (has('pre')) return 'bloco de código'
   if (node.matches('[role="note"]')) return 'aviso (> [!NOTE])'
   if (tag === 'ul' || tag === 'ol') return 'lista'
@@ -725,7 +791,7 @@ function describeBlock(node) {
   if (has('img')) return 'imagem'
   if (has('code')) return 'código no meio do texto'
   if (has('a')) return 'link'
-  if ((node.textContent || '').includes('$')) return 'cifrão escrito com barra (\\$), que viraria fórmula'
+  if (formulaAppeared && (node.textContent || '').includes('$')) return 'cifrão escrito com barra (\\$), que viraria fórmula'
   if (tag === 'p') return 'parágrafo com formatação especial'
   return `HTML (<${tag}>)`
 }
@@ -733,16 +799,19 @@ function describeBlock(node) {
 const MAX_MOTIVOS = 6
 
 function differences(htmlBefore, htmlAfter) {
-  const before = topLevel(parseHtml(htmlBefore))
-  const after = topLevel(parseHtml(htmlAfter))
+  const rootBefore = parseHtml(htmlBefore)
+  const rootAfter = parseHtml(htmlAfter)
+  const before = topLevel(rootBefore)
+  const after = topLevel(rootAfter)
   if (before.map((item) => item.key).join('\n') === after.map((item) => item.key).join('\n')) return null
   let missing = missingBlocks(before, after)
   // Nada sumiu, mas sobrou alguma coisa: descreve o que apareceu a mais.
   if (!missing.length) missing = missingBlocks(after, before)
+  const formulaAppeared = rootAfter.querySelectorAll(FORMULA_SELECTOR).length > rootBefore.querySelectorAll(FORMULA_SELECTOR).length
   const motivos = []
   const seen = new Set()
   for (const { node } of missing) {
-    const label = describeBlock(node)
+    const label = describeBlock(node, formulaAppeared)
     if (seen.has(label)) continue
     seen.add(label)
     const text = excerpt(node)
@@ -823,5 +892,113 @@ export function roundTripSafe(markdown) {
     return { seguro: motivos.length === 0, motivos }
   } catch {
     return { seguro: false, motivos: ['a apostila não pôde ser conferida pelo editor visual'] }
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Forma do arquivo
+//
+// O serializador escreve a apostila do seu jeito ('- ' nas listas, '| --- |' nas tabelas,
+// '/imagens/x.svg'): salvar uma palavra mudada pelo Visual reescrevia o arquivo inteiro, o
+// histórico de versões mostrava 120 linhas mudadas e o material mantido também fora do
+// IClass perdia a forma. keepSourceForm(original, serializado) põe de volta, bloco a bloco,
+// o texto do arquivo nos blocos que saem iguais (mesmo HTML) e deixa o serializado só no que
+// mudou. Só vale se a apostila inteira continuar igual à serializada para o aluno (modo
+// leitor) e no modo padrão; senão, fica a serializada.
+
+const MAX_BLOCK_PAIRS = 4000000
+
+// HTML do bloco sozinho, sem o espaço que o navegador não mostra (junto de tag de bloco) e
+// com os endereços como o leitor os abre: '<details>\n<summary>' do arquivo e
+// '<details><summary>' do serializador são o mesmo bloco, e 'imagens/x.svg' (caminho
+// relativo do arquivo) é o mesmo que '/imagens/x.svg' (o que o editor mostra).
+const BLOCK_TAG_SPACE_RE = /\s*(<\/?(?:address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|figcaption|figure|h[1-6]|hr|li|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul)\b[^>]*>)\s*/gi
+
+function blockKey(text) {
+  return marked.parse(text, { gfm: true, breaks: false })
+    .replace(/(\s(?:src|href)=")([^"]*)"/g, (_, attr, url) => `${attr}${stripFileAccess(resolveContentUrl(url))}"`)
+    .replace(BLOCK_TAG_SPACE_RE, '$1').replace(/\s+/g, ' ').trim()
+}
+
+// Blocos de primeiro nível do Markdown, com o texto e onde estão. A definição de link
+// ('[a]: http://...') não vira bloco no marked: fica no meio do espaço entre dois blocos.
+function sourceBlocks(markdown) {
+  const blocks = []
+  let cursor = 0
+  for (const token of marked.lexer(markdown, { gfm: true, breaks: false })) {
+    const raw = String(token.raw || '')
+    if (token.type === 'space' || !raw.trim()) continue
+    const start = markdown.indexOf(raw, cursor)
+    if (start < 0) return null
+    const text = raw.trimEnd()
+    blocks.push({ text, start, end: start + text.length, key: blockKey(text) })
+    cursor = start + raw.length
+  }
+  return blocks
+}
+
+// Para cada bloco de `after`, o índice do bloco igual de `before` (maior subsequência comum)
+// ou -1.
+function matchBlocks(before, after) {
+  const n = before.length
+  const m = after.length
+  const table = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1))
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      table[i][j] = before[i].key === after[j].key ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+    }
+  }
+  const match = new Array(m).fill(-1)
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (before[i].key === after[j].key) { match[j] = i; i += 1; j += 1 } else if (table[i + 1][j] >= table[i][j + 1]) i += 1
+    else j += 1
+  }
+  return match
+}
+
+function renderedKey(markdown, options) {
+  return canonicalNode(parseHtml(markdownToHtml(markdown, options)), false)
+}
+
+// O que o aluno vê (modo leitor) e o modo padrão, para comparar duas versões.
+function renderedKeys(markdown) {
+  return `${renderedKey(markdown, {})}\u0000${renderedKey(markdown, { leitor: true })}`
+}
+
+export function keepSourceForm(original, serialized) {
+  const out = String(serialized || '')
+  const source = String(original || '').replace(/\r\n?/g, '\n')
+  if (!source.trim() || !out.trim() || typeof DOMParser === 'undefined') return out
+  try {
+    const outKeys = renderedKeys(out)
+    // Nada mudou para quem lê: o arquivo fica como estava, letra por letra.
+    if (renderedKeys(source) === outKeys) return String(original)
+    const before = sourceBlocks(source)
+    const after = sourceBlocks(out)
+    if (!before || !after || before.length * after.length > MAX_BLOCK_PAIRS) return out
+    const match = matchBlocks(before, after)
+    let merged = ''
+    let previous = -2
+    after.forEach((block, j) => {
+      const i = match[j]
+      if (j > 0) {
+        // Dois blocos que estavam juntos no arquivo ficam com o espaço de antes (uma linha
+        // só, como em '# Título\ntexto'); o resto, com uma linha em branco.
+        const gap = i >= 0 && i === previous + 1 ? source.slice(before[previous].end, before[i].start) : ''
+        merged += /^[ \t]*\n\s*$/.test(gap) ? gap : '\n\n'
+      }
+      merged += i >= 0 ? before[i].text : block.text
+      previous = i
+    })
+    // O fim do arquivo (com ou sem a linha nova no fim) fica como estava.
+    const lastIndex = match[match.length - 1]
+    const tail = lastIndex === before.length - 1 ? source.slice(before[lastIndex].end) : '\n'
+    merged += /^\s*$/.test(tail) ? tail : '\n'
+    if (merged === out || renderedKeys(merged) !== outKeys) return out
+    return merged
+  } catch {
+    return out
   }
 }

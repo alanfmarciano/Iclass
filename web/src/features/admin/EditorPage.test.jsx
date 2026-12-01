@@ -13,6 +13,7 @@ vi.mock('../../context/ToastProvider', () => ({ useToast: () => mocks.toast }))
 vi.mock('../../hooks/useAdminWorkspace', () => ({ useAdminWorkspace: () => ({ courseId: 'DES', courseName: 'Técnico em TI', className: '1DES' }) }))
 
 import EditorPage from './EditorPage'
+import { markdownToHtml } from '../../lib/contentMarkdown'
 
 const STRUCTURE = [{ id: 'm1', title: 'Módulo 1', units: [{ apostilaKey: 'Apostila_Redes', name: 'Redes' }] }]
 const APOSTILA = '# Redes\n\nTexto da aula sobre cabos.\n'
@@ -339,10 +340,12 @@ describe('[UC-CONTEUDO-005] Editor sem perda: tabela, código e <details> pelo m
     fireEvent.input(editor)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
     const saved = mocks.put.mock.calls[0][1].markdownText
-    expect(saved).toContain('| Camada | Protocolo |\n| :--- | :---: |\n| Transporte | TCP |')
+    // Ajuste 2 do AG8: só o parágrafo mexido muda; a tabela ('|:--|:-:|'), o código e o
+    // <details> ficam escritos como estavam no arquivo.
+    expect(saved).toBe(APOSTILA_RICA.replace('Texto da aula sobre cabos.', 'Texto da aula sobre fibra.'))
+    expect(saved).toContain('| Camada | Protocolo |\n|:--|:-:|\n| Transporte | TCP |')
     expect(saved).toContain('```python\nprint("oi")\n```')
-    expect(saved).toContain('<details>\n<summary>Ver resposta</summary>\n\n**Resposta:** C) Nuvem.\n\n</details>')
-    expect(saved).toContain('Texto da aula sobre fibra.')
+    expect(saved).toContain('<details>\n<summary>Ver resposta</summary>\n\n**Resposta:** C) Nuvem.\n</details>')
     expect(saved).not.toContain('cabos')
   })
 
@@ -495,5 +498,39 @@ describe('[UC-CONFIRMACAO-002] Link do Editor: endereço com & e seleção que p
     fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar link' }))
     expect(execCommand).toHaveBeenCalledWith('createLink', false, 'https://antigo.exemplo.com')
     expect(window.getSelection().toString()).toBe('a norma de cabeamento')
+  })
+})
+
+// Achados do revisor do AG8 (rodada 2).
+describe('[UC-CONTEUDO-005] Editor sem perda: preço com fórmula de planilha e a forma do arquivo', () => {
+  it('"R$ 10 ... =B2*C2*D2 ... R$ 30" escrito no Visual grava os * com barra (o aluno vê os asteriscos)', async () => {
+    mockApostila(APOSTILA_RICA)
+    const editor = await openApostila()
+    const paragraph = Array.from(editor.querySelectorAll('p')).find((p) => p.textContent.includes('cabos'))
+    paragraph.textContent = 'Se custa R$ 10 a fórmula =B2*C2*D2 dá R$ 30.'
+    fireEvent.input(editor)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    const saved = mocks.put.mock.calls[0][1].markdownText
+    expect(saved).toContain('Se custa R$ 10 a fórmula =B2\\*C2\\*D2 dá R$ 30.')
+    const leitor = new DOMParser().parseFromString(markdownToHtml(saved, { leitor: true }), 'text/html').body
+    expect(leitor.textContent).toContain('=B2*C2*D2')
+    expect(leitor.querySelector('em')).toBeNull()
+  })
+
+  it('passar do Visual para o Markdown depois de mudar um parágrafo mantém o resto escrito como no arquivo', async () => {
+    const original = '# Redes\n\n*   cabo\n*   fibra\n\n![Topologia](imagens/topologia.svg)\n\nTexto da aula sobre cabos.\n'
+    mockApostila(original)
+    const editor = await openApostila()
+    const paragraph = Array.from(editor.querySelectorAll('p')).find((p) => p.textContent.includes('cabos'))
+    paragraph.textContent = 'Texto da aula sobre fibra.'
+    fireEvent.input(editor)
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown' }))
+    expect(document.getElementById('material-md')).toHaveValue(original.replace('cabos', 'fibra'))
+  })
+
+  it('o botão de itálico tem o nome com acento', async () => {
+    mockApostila(APOSTILA_RICA)
+    await openApostila()
+    expect(screen.getByRole('button', { name: 'Itálico' })).toBeInTheDocument()
   })
 })

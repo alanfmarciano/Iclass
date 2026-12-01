@@ -223,9 +223,15 @@ export default function EditorPage() {
     visualEdited.current = true
   }
 
-  // Markdown do que está na tela: no Visual sem mudança, o texto que veio do arquivo.
+  // Markdown do que está na tela: no Visual sem mudança, o texto que veio do arquivo. Com
+  // mudança, só os blocos mexidos saem na forma do serializador; o resto fica escrito como
+  // estava no arquivo (markdown é o texto de onde o editor visual foi carregado).
+  function visualMarkdown() {
+    return htmlToMarkdown(editorRef.current, { original: markdown })
+  }
+
   function currentMarkdown() {
-    if (mode === 'visual' && editorRef.current && visualEdited.current) return htmlToMarkdown(editorRef.current)
+    if (mode === 'visual' && editorRef.current && visualEdited.current) return visualMarkdown()
     return markdown
   }
 
@@ -312,7 +318,7 @@ export default function EditorPage() {
       return
     }
     if (visualEdited.current && editorRef.current) {
-      const nextMarkdown = htmlToMarkdown(editorRef.current)
+      const nextMarkdown = visualMarkdown()
       setMarkdown(nextMarkdown)
       setHtml(markdownToHtml(nextMarkdown))
     }
@@ -481,7 +487,7 @@ export default function EditorPage() {
                 <ToolButton icon={Heading1} label="Título 1" disabled={mode !== 'visual'} onClick={() => setBlock('h1')} />
                 <ToolButton icon={Heading2} label="Título 2" disabled={mode !== 'visual'} onClick={() => setBlock('h2')} />
                 <ToolButton icon={Bold} label="Negrito" disabled={mode !== 'visual'} onClick={() => runCommand('bold')} />
-                <ToolButton icon={Italic} label="Italico" disabled={mode !== 'visual'} onClick={() => runCommand('italic')} />
+                <ToolButton icon={Italic} label="Itálico" disabled={mode !== 'visual'} onClick={() => runCommand('italic')} />
                 <ToolButton icon={List} label="Lista" disabled={mode !== 'visual'} onClick={() => runCommand('insertUnorderedList')} />
                 <ToolButton icon={ListOrdered} label="Lista numerada" disabled={mode !== 'visual'} onClick={() => runCommand('insertOrderedList')} />
                 <ToolButton icon={Quote} label="Citação" disabled={mode !== 'visual'} onClick={() => setBlock('blockquote')} />

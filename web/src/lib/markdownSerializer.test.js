@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { markdownToHtml } from './contentMarkdown'
 import * as contentMarkdown from './contentMarkdown'
-import { htmlToMarkdown, markEditorState, roundTripSafe } from './markdownSerializer'
+import { htmlToMarkdown, keepSourceForm, markEditorState, roundTripSafe } from './markdownSerializer'
 
 // Editor sem perda (fase 4, AG8; L4U e CRIT-10, D11 e contrato C-G3-2 do G3). O editor visual
 // mostra markdownToHtml(apostila) e salva htmlToMarkdown(editor): a volta tem de dar a mesma
@@ -110,7 +110,8 @@ describe('[UC-CONTEUDO-005] htmlToMarkdown: ida e volta fiel pelo editor visual'
 
   it('o que o editor do navegador produz: <b>, <i>, &nbsp;, <span> e parágrafo vazio', () => {
     const back = fromHtml('<p>Olá&nbsp;mundo <b>forte</b> e <i>itálico</i><span>solto</span></p><p><br></p><h2>Título #</h2><p>Veja!<a href="https://x.com">link</a> C:\\<strong>x</strong></p>')
-    expect(back).toBe('Olá mundo **forte** e *itálico*solto\n\n## Título \\#\n\nVeja\\![link](https://x.com) C:\\\\**x**\n')
+    // O &nbsp; entre duas palavras é do texto e fica (ajuste 2 do AG8); o do fim, não.
+    expect(back).toBe('Olá&nbsp;mundo **forte** e *itálico*solto\n\n## Título \\#\n\nVeja\\![link](https://x.com) C:\\\\**x**\n')
     const html = parse(markdownToHtml(back))
     expect(html.querySelector('h2').textContent).toBe('Título #')
     expect(html.querySelector('img')).toBeNull()
@@ -209,6 +210,125 @@ describe('[UC-CONTEUDO-005] roundTripSafe: o modo visual só abre o que preserva
   })
 })
 
+// Achados do revisor do AG8 (rodada 2).
+describe('[UC-CONTEUDO-005] htmlToMarkdown: preço e fórmula de planilha, ênfase dentro de ênfase e &nbsp;', () => {
+  it('o trecho entre dois R$ é texto: os * da fórmula de planilha ficam com barra e o aluno lê os asteriscos', () => {
+    // Revisor: 'R$ 10 ... R$ 30' era tratado como fórmula e saía sem barra; o leitor mostrava
+    // '=B2<em>C2</em>D2'.
+    const back = fromHtml('<p>Se custa R$ 10 a fórmula =B2*C2*D2 dá R$ 30.</p>')
+    expect(back).toBe('Se custa R$ 10 a fórmula =B2\\*C2\\*D2 dá R$ 30.\n')
+    const leitor = parse(markdownToHtml(back, { leitor: true }))
+    expect(leitor.textContent.trim()).toBe('Se custa R$ 10 a fórmula =B2*C2*D2 dá R$ 30.')
+    expect(leitor.querySelector('em, math')).toBeNull()
+    // '<', '&' e '_' entre dois R$ também: com barra quando o Markdown os leria diferente.
+    const sheet = fromHtml('<p>R$ 5 se A1&lt;B1 &amp;copy; _nome_ R$ 6</p>')
+    expect(sheet).toBe('R$ 5 se A1\\<B1 \\&copy; \\_nome\\_ R$ 6\n')
+    expect(parse(markdownToHtml(sheet, { leitor: true })).textContent.trim()).toBe('R$ 5 se A1<B1 &copy; _nome_ R$ 6')
+    // A fórmula de verdade continua sem barra, mesmo no meio de preços.
+    const formula = fromHtml('<p>Por R$ 10, a área $x_1*y_2$ e R$ 20 *promo*</p>')
+    expect(formula).toBe('Por R$ 10, a área $x_1*y_2$ e R$ 20 \\*promo\\*\n')
+    expect(parse(markdownToHtml(formula, { leitor: true })).querySelectorAll('math')).toHaveLength(1)
+    expect(roundTripSafe('Preço R$ 10 \\*promo\\* e R$ 20 =B2*C2\n')).toEqual({ seguro: true, motivos: [] })
+  })
+
+  it('ênfase dentro da mesma ênfase sai com a tag crua, sem asteriscos para o aluno', () => {
+    const back = fromHtml('<p><strong>a<b>b</b></strong> <i>c<i>d</i></i> <del>e<s>f</s></del> <strong>g<b>h</b>i</strong></p>')
+    expect(back).toBe('**a<b>b</b>** *c<i>d</i>* ~~e<s>f</s>~~ **g<b>h</b>i**\n')
+    const html = parse(markdownToHtml(back))
+    expect(html.textContent.trim()).toBe('ab cd ef ghi')
+    expect(html.querySelectorAll('strong b, em i, del s')).toHaveLength(4)
+  })
+
+  it('&nbsp; entre duas palavras fica; o do fim do texto e o junto de outro espaço viram espaço', () => {
+    expect(fromHtml('<p>10\u00a0km, R$\u00a010 e 2\u00a0*\u00a03</p>')).toBe('10&nbsp;km, R$&nbsp;10 e 2&nbsp;\\*&nbsp;3\n')
+    expect(fromHtml('<p>dois\u00a0 espaços e fim\u00a0</p><p>\u00a0</p>')).toBe('dois  espaços e fim\n')
+    const markdown = 'A distância é 10&nbsp;km.\n'
+    expect(viaEditor(markdown)).toBe(markdown)
+    expect(roundTripSafe(markdown)).toEqual({ seguro: true, motivos: [] })
+  })
+})
+
+describe('[UC-CONTEUDO-005] roundTripSafe: motivo do cifrão só quando aparece fórmula', () => {
+  it('parágrafo com R$ que muda por outro motivo não fala de cifrão com barra', () => {
+    const check = roundTripSafe('Preço R$ 10 <b>a</b><b>b</b>\n')
+    expect(check.seguro).toBe(false)
+    expect(check.motivos).toEqual(['parágrafo com formatação especial (“Preço R$ 10 ab”)'])
+    expect(roundTripSafe('Custa \\$x\\$ por hora.\n').motivos[0]).toMatch(/^cifrão escrito com barra/)
+  })
+})
+
+// Revisor do AG8 (rodada 2): salvar uma palavra mudada pelo Visual reescrevia o arquivo
+// inteiro ('*   ' virava '- ', 'imagens/x' virava '/imagens/x', '|---|' virava '| --- |').
+describe('[UC-CONTEUDO-005] htmlToMarkdown com o original: só o bloco mexido muda no arquivo', () => {
+  const ORIGINAL = [
+    '# Redes',
+    'Texto logo abaixo do título.',
+    '',
+    '*   item um',
+    '*   item dois',
+    '',
+    '![Topologia](imagens/redes/topologia.svg)',
+    '',
+    '|Camada|Porta|',
+    '|---|---|',
+    '|HTTP|80|',
+    '',
+    'Parágrafo que o professor vai mudar.',
+    '',
+    '<details>',
+    '<summary>Ver resposta</summary>',
+    '<b>Resposta:</b> C.',
+    '</details>',
+  ].join('\n')
+
+  function editParagraph(markdown, from, to) {
+    const root = parse(markdownToHtml(markdown))
+    markEditorState(root)
+    root.querySelectorAll('details').forEach((details) => details.setAttribute('open', ''))
+    const paragraph = Array.from(root.querySelectorAll('p')).find((p) => p.textContent === from)
+    paragraph.textContent = to
+    return root
+  }
+
+  it('mudar um parágrafo grava só esse parágrafo; o resto fica letra por letra como estava', () => {
+    const root = editParagraph(ORIGINAL, 'Parágrafo que o professor vai mudar.', 'Parágrafo mudado pelo professor.')
+    const back = htmlToMarkdown(root, { original: ORIGINAL })
+    expect(back).toBe(ORIGINAL.replace('Parágrafo que o professor vai mudar.', 'Parágrafo mudado pelo professor.'))
+    // Sem o original, o serializador escreve do jeito dele (o que a importação usa).
+    expect(htmlToMarkdown(root)).toContain('- item um')
+    const shown = (markdown) => markdownToHtml(markdown, { leitor: true }).replace(/\s+</g, '<').trim()
+    expect(shown(back)).toBe(shown(htmlToMarkdown(root)))
+  })
+
+  it('sem mudança, devolve o arquivo como veio (até com CRLF e sem linha nova no fim)', () => {
+    const crlf = '# Título\r\n\r\n*   a\r\n*   b\r\n\r\nfim'
+    expect(htmlToMarkdown(parse(markdownToHtml(crlf)), { original: crlf })).toBe(crlf)
+  })
+
+  it('bloco novo entra na forma do serializador, entre os do arquivo', () => {
+    const root = parse(markdownToHtml(ORIGINAL))
+    const extra = root.ownerDocument.createElement('p')
+    extra.textContent = 'Parágrafo novo com *asteriscos*.'
+    root.querySelector('h1').after(extra)
+    const back = htmlToMarkdown(root, { original: ORIGINAL })
+    expect(back.startsWith('# Redes\n\nParágrafo novo com \\*asteriscos\\*.\n\nTexto logo abaixo do título.\n\n*   item um\n')).toBe(true)
+    expect(back).toContain('|Camada|Porta|\n|---|---|')
+  })
+
+  it('quando juntar com o arquivo mudaria o que o aluno vê, fica tudo na forma do serializador', () => {
+    // Apagar o parágrafo do meio deixa duas listas numeradas vizinhas: com o '1.' do arquivo
+    // nas duas, viravam uma lista só. O serializador troca o marcador da segunda ('1)').
+    const original = '1. a\n\nmeio\n\n1. b\n'
+    const root = parse(markdownToHtml(original))
+    root.querySelector('p').remove()
+    const back = htmlToMarkdown(root, { original })
+    expect(back).toBe(htmlToMarkdown(root))
+    expect(parse(markdownToHtml(back)).querySelectorAll('ol')).toHaveLength(2)
+    expect(keepSourceForm(original, '')).toBe('')
+    expect(keepSourceForm('', 'x\n')).toBe('x\n')
+  })
+})
+
 // Todas as apostilas de content/ (as cópias iguais contam uma vez): passam pela trava e a
 // segunda volta pelo editor já não muda nada.
 const CONTENT_DIR = join(__dirname, '../../../content')
@@ -237,5 +357,7 @@ describe('[UC-CONTEUDO-005] corpus: as apostilas atuais pelo editor visual', () 
     const back = viaEditor(markdown)
     // A segunda volta pelo editor já não muda o texto (salvar de novo não mexe em nada).
     expect(viaEditor(back)).toBe(back)
+    // Com o original (o caminho do Editor), sem mudança volta o arquivo, letra por letra.
+    expect(htmlToMarkdown(parse(markdownToHtml(markdown)), { original: markdown })).toBe(markdown)
   }, 20000)
 })
