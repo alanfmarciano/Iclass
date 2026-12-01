@@ -23,6 +23,15 @@ const UNIT = 'Apostila_FECOP_5';
 // ponta escura, escolhida pelo texto escuro dos botões, e passava (falso verde). A cor do
 // link é dos tokens de contraste (F2a, contrato C-TOKENS: text-primary vira --primary-text).
 const DIVIDA_CONTRASTE_LEITOR = { claro: 2, escuro: 1 };
+// A faixa "Prova disponível" (StudentExamAvailability, fixa no rodapé do portal) não é do
+// leitor e só aparece quando outro spec da suíte deixou uma prova aberta para a 1DES: o
+// exam-flow.spec.js deixa a "Prova E2E fluxo editada" em andamento, e a semente não fecha
+// aplicação que ela não criou. Na e2e inteira (F0 da fase 4) ela entrava na conta do leitor:
+// no tema claro, o rótulo "Prova disponível" (text-primary em 10px) dava 1 nó de contraste
+// a mais, e a contagem dependia da ordem dos specs. O contraste dela é dívida dos tokens
+// (F2a, C-TOKENS: text-primary vira --primary-text) e fica para a varredura das telas
+// (AG23); as duas auditorias do leitor inteiro abaixo a deixam de fora.
+const FORA_DO_LEITOR = ['[aria-label="Aviso de prova disponível"]'];
 const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 
 const APOSTILA = [
@@ -156,7 +165,7 @@ test('[UC-LEITOR-002] apostila no celular: tabela rola na própria caixa, listas
         // O contraste tem dívida anterior a esta subetapa (o link da apostila em --primary e a
         // dica "Clique em um parágrafo" em text-subtle, no tema claro), que é do F2a (tokens de
         // contraste do G2): aqui a contagem só reprova se subir. Todo o resto do WCAG A/AA vale.
-        for (const resultado of await auditarTemas(page, 'Leitor 375 px')) {
+        for (const resultado of await auditarTemas(page, 'Leitor 375 px', { excluir: FORA_DO_LEITOR })) {
             expect(resultado.porRegra['scrollable-region-focusable'], descreverResultado(resultado)).toBeUndefined();
             expect(resultado.porRegra['color-contrast'] || 0, `Contraste acima da dívida em ${descreverResultado(resultado)}`)
                 .toBeLessThanOrEqual(DIVIDA_CONTRASTE_LEITOR[resultado.tema]);
@@ -464,16 +473,23 @@ test('[UC-CADERNO-003] "Sair sem salvar" não grava ao sair; dois cliques em Sai
         // entrar de novo como o mesmo aluno encerraria a sessão desta janela.
         expect(gravacoes.slice(antes)).toEqual([]);
 
-        // (2) Gravação lenta (1,2 s no servidor) e dois cliques em Sair: grava uma vez e
-        // encerra a sessão uma vez.
+        // (2) Gravação lenta e dois cliques em Sair: grava uma vez e encerra a sessão uma vez.
+        // O servidor "demora" até o teste liberar o pedido (sem pausa fixa: guarda das pausas
+        // da fase 3, test-sem-pausas.test.js), depois de ver o diálogo "Salvando antes de
+        // sair…" com a gravação no ar.
+        let liberarGravacao;
+        const gravacaoLiberada = new Promise((resolve) => { liberarGravacao = resolve; });
         await page.route('**/api/student/notes/save', async (route) => {
-            await new Promise((resolve) => setTimeout(resolve, 1200));
+            await gravacaoLiberada;
             await route.continue();
         });
         await campo.fill('Dois cliques em Sair.');
         // Os dois cliques no mesmo instante (o segundo antes de o diálogo "Salvando antes de
         // sair…" cobrir a tela).
         await page.getByRole('button', { name: 'Sair', exact: true }).first().evaluate((botao) => { botao.click(); botao.click(); });
+        await expect(page.getByText('Salvando antes de sair…')).toBeVisible({ timeout: 10000 });
+        expect(saidas).toHaveLength(0);
+        liberarGravacao();
         await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
         expect(saidas).toHaveLength(1);
         expect(await notaGeral()).toBe('Dois cliques em Sair.');
@@ -591,7 +607,7 @@ test('[UC-LEITOR-005] anotar trechos só pelo teclado no celular, lixeiras do f�
 
         // Axe no leitor inteiro, com o modo ligado e o fórum com as lixeiras, nos dois temas:
         // sem button-name, sem botão com link dentro (nested-interactive) e sem lista quebrada.
-        for (const resultado of await auditarTemas(page, 'Leitor com Anotar trechos 375 px')) {
+        for (const resultado of await auditarTemas(page, 'Leitor com Anotar trechos 375 px', { excluir: FORA_DO_LEITOR })) {
             expect(resultado.porRegra['button-name'], descreverResultado(resultado)).toBeUndefined();
             expect(resultado.porRegra['nested-interactive'], descreverResultado(resultado)).toBeUndefined();
             expect(resultado.porRegra.list, descreverResultado(resultado)).toBeUndefined();
