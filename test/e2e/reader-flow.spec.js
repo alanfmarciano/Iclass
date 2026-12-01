@@ -28,10 +28,15 @@ const DIVIDA_CONTRASTE_LEITOR = { claro: 2, escuro: 1 };
 // exam-flow.spec.js deixa a "Prova E2E fluxo editada" em andamento, e a semente não fecha
 // aplicação que ela não criou. Na e2e inteira (F0 da fase 4) ela entrava na conta do leitor:
 // no tema claro, o rótulo "Prova disponível" (text-primary em 10px) dava 1 nó de contraste
-// a mais, e a contagem dependia da ordem dos specs. O contraste dela é dívida dos tokens
-// (F2a, C-TOKENS: text-primary vira --primary-text) e fica para a varredura das telas
-// (AG23); as duas auditorias do leitor inteiro abaixo a deixam de fora.
-const FORA_DO_LEITOR = ['[aria-label="Aviso de prova disponível"]'];
+// a mais, e a contagem dependia da ordem dos specs. As duas auditorias do leitor inteiro
+// abaixo continuam auditando a faixa em todas as regras; só o contraste dela é contado à
+// parte, com a dívida própria abaixo: no tema claro, o rótulo (dívida dos tokens, F2a,
+// C-TOKENS: text-primary vira --primary-text); no escuro, nada. Quando a faixa não está na
+// tela (o spec sozinho), a conta dela é 0; medir a faixa com uma prova aberta de propósito
+// fica para a varredura das telas (AG23). Ajuste 1 da F0: antes a faixa ficava fora de
+// todas as regras do axe.
+const FAIXA_DA_PROVA = '[aria-label="Aviso de prova disponível"]';
+const DIVIDA_CONTRASTE_FAIXA_PROVA = { claro: 1, escuro: 0 };
 const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 
 const APOSTILA = [
@@ -101,6 +106,30 @@ async function abrirUnidade(page) {
     await expect(page.locator('article.prose-iclass h1')).toHaveText('Trabalho Remoto + VPN + Segurança', { timeout: 15000 });
 }
 
+// Nós de contraste com violação, separados entre a faixa "Prova disponível" e o resto da
+// tela (o leitor), pelos alvos que o axe devolveu.
+async function contrastePorArea(page, resultado) {
+    const regra = resultado.violacoes.find(violacao => violacao.id === 'color-contrast');
+    const alvos = regra ? regra.alvos : [];
+    const naFaixa = await page.evaluate(({ lista, faixa }) => lista.filter((alvo) => {
+        try {
+            const elemento = document.querySelector(alvo);
+            return !!(elemento && elemento.closest(faixa));
+        } catch {
+            return false;
+        }
+    }).length, { lista: alvos, faixa: FAIXA_DA_PROVA });
+    return { leitor: alvos.length - naFaixa, faixa: naFaixa };
+}
+
+async function conferirContraste(page, resultado) {
+    const { leitor, faixa } = await contrastePorArea(page, resultado);
+    expect(leitor, `Contraste do leitor acima da dívida em ${descreverResultado(resultado)}`)
+        .toBeLessThanOrEqual(DIVIDA_CONTRASTE_LEITOR[resultado.tema]);
+    expect(faixa, `Contraste da faixa "Prova disponível" acima da dívida em ${descreverResultado(resultado)}`)
+        .toBeLessThanOrEqual(DIVIDA_CONTRASTE_FAIXA_PROVA[resultado.tema]);
+}
+
 async function larguras(page) {
     return page.evaluate(() => {
         const main = document.querySelector('main');
@@ -165,10 +194,9 @@ test('[UC-LEITOR-002] apostila no celular: tabela rola na própria caixa, listas
         // O contraste tem dívida anterior a esta subetapa (o link da apostila em --primary e a
         // dica "Clique em um parágrafo" em text-subtle, no tema claro), que é do F2a (tokens de
         // contraste do G2): aqui a contagem só reprova se subir. Todo o resto do WCAG A/AA vale.
-        for (const resultado of await auditarTemas(page, 'Leitor 375 px', { excluir: FORA_DO_LEITOR })) {
+        for (const resultado of await auditarTemas(page, 'Leitor 375 px')) {
             expect(resultado.porRegra['scrollable-region-focusable'], descreverResultado(resultado)).toBeUndefined();
-            expect(resultado.porRegra['color-contrast'] || 0, `Contraste acima da dívida em ${descreverResultado(resultado)}`)
-                .toBeLessThanOrEqual(DIVIDA_CONTRASTE_LEITOR[resultado.tema]);
+            await conferirContraste(page, resultado);
             esperarSemViolacoes(resultado, { ignorar: ['color-contrast'] });
         }
 
@@ -607,12 +635,11 @@ test('[UC-LEITOR-005] anotar trechos só pelo teclado no celular, lixeiras do f�
 
         // Axe no leitor inteiro, com o modo ligado e o fórum com as lixeiras, nos dois temas:
         // sem button-name, sem botão com link dentro (nested-interactive) e sem lista quebrada.
-        for (const resultado of await auditarTemas(page, 'Leitor com Anotar trechos 375 px', { excluir: FORA_DO_LEITOR })) {
+        for (const resultado of await auditarTemas(page, 'Leitor com Anotar trechos 375 px')) {
             expect(resultado.porRegra['button-name'], descreverResultado(resultado)).toBeUndefined();
             expect(resultado.porRegra['nested-interactive'], descreverResultado(resultado)).toBeUndefined();
             expect(resultado.porRegra.list, descreverResultado(resultado)).toBeUndefined();
-            expect(resultado.porRegra['color-contrast'] || 0, `Contraste acima da dívida em ${descreverResultado(resultado)}`)
-                .toBeLessThanOrEqual(DIVIDA_CONTRASTE_LEITOR[resultado.tema]);
+            await conferirContraste(page, resultado);
             esperarSemViolacoes(resultado, { ignorar: ['color-contrast'] });
         }
 

@@ -1,5 +1,5 @@
 import { lazy } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,15 +15,18 @@ const apiGet = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/api', () => ({ api: { get: apiGet, post: apiPost }, hasActiveSession: () => true }))
 const branding = vi.hoisted(() => ({ interfacePreset: 'classic' }))
 vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ branding: {}, interfacePreset: branding.interfacePreset }) }))
+// logout e setActiveClass estáveis entre os desenhos, para os testes da guarda de saída
+// contarem as chamadas; classes muda quando o teste precisa do "Trocar curso/turma".
+const authMock = vi.hoisted(() => ({ logout: null, setActiveClass: null, classes: null }))
 vi.mock('../../context/AuthProvider', () => ({
   useAuth: () => ({
-    logout: vi.fn(),
-    setActiveClass: vi.fn(),
+    logout: authMock.logout,
+    setActiveClass: authMock.setActiveClass,
     auth: {
       role: 'student',
       email: 'ana@escola.local',
       activeClass: { name: '1DES', courseId: 'curso' },
-      student: { name: 'Ana', classes: [{ name: '1DES', courseId: 'curso' }], courses: [{ id: 'curso', name: 'Curso' }] },
+      student: { name: 'Ana', classes: authMock.classes, courses: [{ id: 'curso', name: 'Curso' }] },
     },
   }),
 }))
@@ -36,6 +39,8 @@ vi.mock('../../components/ui/NotificationBell', () => ({ NotificationBell: (prop
 vi.mock('../../components/ui/ThemeToggle', () => ({ ThemeToggle: () => null }))
 
 import { EXAM_PREFETCH_DELAY_MS, StudentShell } from './StudentShell'
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard'
+import { UnsavedChangesDialog } from '../../components/ui/UnsavedChangesDialog'
 import { resetClientErrorReportsForTests } from '../../lib/clientErrors'
 import { resetPrivacyGateCache } from './StudentPrivacyGate'
 import { resetMessageCountForTests } from '../../lib/messageCounter'
@@ -53,6 +58,9 @@ function renderPortal(child = <p>Início do aluno</p>) {
 }
 
 beforeEach(() => {
+  authMock.logout = vi.fn()
+  authMock.setActiveClass = vi.fn()
+  authMock.classes = [{ name: '1DES', courseId: 'curso' }]
   apiPost.mockReset()
   apiPost.mockResolvedValue({})
   apiGet.mockReset()
@@ -265,4 +273,98 @@ describe('[UC-BUSCA-003] portal do aluno · lupa da Busca no cabeçalho', () => 
       expect(screen.getAllByText('Busca').length).toBeGreaterThan(0)
     })
   }
+})
+
+// F0 da fase 4 (contrato M-GUARDA, AG4; UXA-18): o "Sair" e o "Trocar curso/turma" do portal
+// passam pela guarda única de texto não salvo (afterUnsavedChangesCheck). Antes o "Trocar"
+// limpava a turma na hora: o Caderno saía da tela com a anotação pendente e o texto ficava
+// só com o keepalive da saída, que se perde com a Wi-Fi caída. O "Sair" já passava (AG4),
+// mas nenhum teste do portal conferia.
+describe('[UC-CADERNO-003] portal do aluno · Sair e Trocar curso/turma esperam a anotação pendente', () => {
+  function CadernoPendente({ onSave }) {
+    const guard = useUnsavedChangesGuard({ when: true, onSave, saveFirst: typeof onSave === 'function' })
+    return (
+      <>
+        <p>Caderno com anotação pendente</p>
+        <UnsavedChangesDialog {...guard} title="Você tem anotações não salvas" />
+      </>
+    )
+  }
+
+  function renderComPendencia(onSave) {
+    return render(
+      <MemoryRouter initialEntries={['/aluno/caderno']}>
+        <Routes>
+          <Route path="/aluno" element={<StudentShell />}>
+            <Route index element={<p>Início do aluno</p>} />
+            <Route path="caderno" element={<CadernoPendente onSave={onSave} />} />
+          </Route>
+          <Route path="/login" element={<p>Tela de login</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('Sair pergunta antes de encerrar: "Continuar aqui" fica com a sessão; "Sair sem salvar" encerra uma vez e vai ao login', async () => {
+    renderComPendencia()
+    fireEvent.click(screen.getByRole('button', { name: 'Sair' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    expect(authMock.logout).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(authMock.logout).not.toHaveBeenCalled()
+    expect(screen.getByText('Caderno com anotação pendente')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sair' }))
+    dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sair sem salvar' }))
+    expect(await screen.findByText('Tela de login')).toBeInTheDocument()
+    expect(authMock.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it('Sair com a gravação dando certo encerra sem perguntar, depois de gravar', async () => {
+    let finish
+    const onSave = vi.fn(() => new Promise((resolve) => { finish = resolve }))
+    renderComPendencia(onSave)
+    fireEvent.click(screen.getByRole('button', { name: 'Sair' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(authMock.logout).not.toHaveBeenCalled()
+    await act(async () => { finish(true) })
+    expect(await screen.findByText('Tela de login')).toBeInTheDocument()
+    expect(authMock.logout).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  for (const preset of ['classic', 'lumen']) {
+    it(`no visual ${preset}, "Trocar curso/turma" não limpa a turma antes de a anotação ser gravada ou descartada`, async () => {
+      branding.interfacePreset = preset
+      authMock.classes = [{ name: '1DES', courseId: 'curso' }, { name: '2DES', courseId: 'curso' }]
+      renderComPendencia()
+      const trocar = preset === 'classic'
+        ? screen.getByRole('button', { name: 'Trocar curso/turma' })
+        : screen.getByTitle('Trocar curso ou turma')
+      fireEvent.click(trocar)
+      let dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+      expect(authMock.setActiveClass).not.toHaveBeenCalled()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar aqui' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(authMock.setActiveClass).not.toHaveBeenCalled()
+      expect(screen.getByText('Caderno com anotação pendente')).toBeInTheDocument()
+
+      fireEvent.click(trocar)
+      dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Sair sem salvar' }))
+      expect(await screen.findByText('Início do aluno')).toBeInTheDocument()
+      expect(authMock.setActiveClass).toHaveBeenCalledTimes(1)
+      expect(authMock.setActiveClass).toHaveBeenCalledWith(null)
+      expect(authMock.logout).not.toHaveBeenCalled()
+    })
+  }
+
+  it('sem nada pendente, "Trocar curso/turma" limpa a turma na hora', () => {
+    authMock.classes = [{ name: '1DES', courseId: 'curso' }, { name: '2DES', courseId: 'curso' }]
+    renderPortal()
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar curso/turma' }))
+    expect(authMock.setActiveClass).toHaveBeenCalledWith(null)
+  })
 })

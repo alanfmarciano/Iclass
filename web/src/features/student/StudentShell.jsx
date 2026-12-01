@@ -128,6 +128,13 @@ export function StudentShell() {
     // pergunta (fase 4, AG4; UXA-18). Sem nada pendente, sai na hora.
     afterUnsavedChangesCheck(() => { logout(); nav('/login') })
   }
+  // "Trocar curso/turma" também sai da tela aberta (a escolha de turma toma o lugar dela):
+  // com anotação pendente, grava antes ou pergunta, como o Sair. Antes a turma era limpa na
+  // hora e o texto ficava só com o keepalive da saída, que se perde com a Wi-Fi caída
+  // (F0 da fase 4, contrato M-GUARDA).
+  const switchClass = () => {
+    afterUnsavedChangesCheck(() => { setActiveClass(null); nav('/aluno') })
+  }
 
   if (interfacePreset === 'lumen') {
     const studentName = ((s.nomeSocial && s.nomeSocial.trim()) || s.name) || auth.email || 'Aluno'
@@ -146,7 +153,7 @@ export function StudentShell() {
             icon: BookOpen,
             label: contextLabel || 'Trocar curso',
             title: 'Trocar curso ou turma',
-            onClick: () => { setActiveClass(null); nav('/aluno') },
+            onClick: switchClass,
           } : null}
           onLogout={leavePortal}
           logoutLabel={preview ? 'Sair da pré-visualização' : undefined}
@@ -183,7 +190,7 @@ export function StudentShell() {
           <div className="mx-3 mb-3">
             <button
               type="button"
-              onClick={() => { setActiveClass(null); nav('/aluno') }}
+              onClick={switchClass}
               className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-left text-xs text-muted transition-all duration-300 hover:bg-surface-2 hover:text-text"
             >
               Trocar curso/turma

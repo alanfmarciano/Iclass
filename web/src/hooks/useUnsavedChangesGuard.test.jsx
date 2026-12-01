@@ -273,6 +273,49 @@ describe('[UC-CADERNO-003] useUnsavedChangesGuard + UnsavedChangesDialog', () =>
       expect(sair).toHaveBeenCalledTimes(1)
     })
 
+    // F0 da fase 4 (contrato M-GUARDA): o logout() e o clearActiveWorkspace() do
+    // AuthProvider também consultam esta guarda, e o "Sair" do portal chama o logout()
+    // dentro do sair já liberado; a troca de turma do aluno navega dentro dele. Antes, a
+    // segunda consulta abria o diálogo outra vez e a navegação parava no useBlocker.
+    it('dentro do sair liberado, outra consulta e a navegação do próprio sair passam sem perguntar de novo', async () => {
+      const sair = vi.fn()
+      const { router } = renderGuard({ when: true })
+      let result
+      let nested
+      let pendingInside
+      act(() => {
+        result = afterUnsavedChangesCheck(() => {
+          pendingInside = hasUnsavedChanges()
+          nested = afterUnsavedChangesCheck(sair)
+          router.navigate('/aluno/inicio')
+        })
+      })
+      const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+      expect(sair).not.toHaveBeenCalled()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Sair sem salvar' }))
+      await expect(result).resolves.toBe(true)
+      expect(pendingInside).toBe(false)
+      expect(sair).toHaveBeenCalledTimes(1)
+      await expect(nested).resolves.toBe(true)
+      expect(await screen.findByText('Página inicial')).toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('a liberação vale só enquanto o sair roda: depois, a tela que ficou volta a perguntar', async () => {
+      const sair = vi.fn()
+      renderGuard({ when: true })
+      let result
+      act(() => { result = afterUnsavedChangesCheck(sair) })
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sair sem salvar' }))
+      await expect(result).resolves.toBe(true)
+      expect(sair).toHaveBeenCalledTimes(1)
+      // A tela continua aberta com o texto pendente (o sair desta vez não saiu dela).
+      expect(hasUnsavedChanges()).toBe(true)
+      fireEvent.click(screen.getByRole('link', { name: 'Início' }))
+      expect(await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })).toBeInTheDocument()
+      expect(screen.getByTestId('local').textContent).toBe('/aluno/caderno')
+    })
+
     it('a tela que sai da lista ao desmontar não segura o Sair', () => {
       const { unmount } = renderGuard({ when: true })
       expect(hasUnsavedChanges()).toBe(true)

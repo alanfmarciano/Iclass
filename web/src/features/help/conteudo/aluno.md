@@ -165,7 +165,9 @@ Se a Wi-Fi ficar lenta e a barra parar, a tela avisa **A rede está lenta**. Voc
 
 ## Caderno {#caderno}
 
-Em **Minhas anotações** você escreve o que quiser e toca em **Salvar**. As anotações de cada unidade você faz na própria apostila: no quadro **Caderno desta unidade** e tocando num parágrafo.
+Em **Minhas anotações** você escreve o que quiser, e o texto se salva sozinho na sua conta pouco depois de você parar de digitar: embaixo do quadro aparece "Salvo às 14:32.". Para salvar na hora, toque em **Salvar agora**. Sem conexão, o texto continua na tela e se salva quando a conexão voltar. As anotações de cada unidade você faz na própria apostila: no quadro **Caderno desta unidade**, que também se salva sozinho, e tocando num parágrafo.
+
+Se você sair, trocar de curso ou turma ou tocar em **Sair** com texto ainda não salvo, o IClass salva antes. Se não conseguir, ele pergunta: **Salvar e sair**, **Sair sem salvar** ou **Continuar aqui**.
 
 **Minhas notas por unidade** junta tudo o que você escreveu em cada unidade (a nota e as anotações de parágrafo, com o trecho que você marcou), com o nome da unidade e do módulo, na ordem do curso. Toque no nome da unidade para abrir a apostila.
 

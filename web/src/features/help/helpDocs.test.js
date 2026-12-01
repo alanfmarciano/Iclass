@@ -64,6 +64,25 @@ describe('[UC-AJUDA-001] textos da ajuda', () => {
     ;['atividades', 'mensagens', 'busca', 'inicio', 'modulos', 'biblioteca', 'duvidas', 'meus-dados'].forEach((id) => expect(visible, id).toContain(id))
   })
 
+  // F0 da fase 4: o Caderno salva sozinho desde o AG4 (UXA-18), com "Salvar agora" e o aviso
+  // ao sair, mas a ajuda ainda mandava tocar em **Salvar**, um botão que não existe mais.
+  it('[UC-CADERNO-003] Caderno: a ajuda diz que o texto se salva sozinho e usa os nomes dos botões da tela', () => {
+    const caderno = parseHelpDocument(aluno).secoes.find((section) => section.id === 'caderno')
+    const pagina = readFileSync(join(__dirname, '../student/CadernoPage.jsx'), 'utf8')
+    const unidade = readFileSync(join(__dirname, '../student/leitor/NotaDaUnidade.jsx'), 'utf8')
+    const dialogo = readFileSync(join(__dirname, '../../components/ui/UnsavedChangesDialog.jsx'), 'utf8')
+    expect(pagina).toContain('>Salvar agora</Button>')
+    expect(unidade).toContain('title="Caderno desta unidade"')
+    expect(caderno.corpo).toContain('**Salvar agora**')
+    expect(caderno.corpo).toContain('se salva sozinho')
+    expect(caderno.corpo).toContain('**Caderno desta unidade**, que também se salva sozinho')
+    expect(caderno.corpo).not.toMatch(/toca em \*\*Salvar\*\*/)
+    for (const escolha of ['Salvar e sair', 'Sair sem salvar', 'Continuar aqui']) {
+      expect(dialogo).toContain(`'${escolha}'`)
+      expect(caderno.corpo).toContain(`**${escolha}**`)
+    }
+  })
+
   // Manual completo (fase 3, A22 / P6-S9b: OPS-13). Os temas das telas que já existiam e
   // não tinham dono escrevendo na fase 3 ganham texto; os de outro grupo ficam com ele.
   it('[UC-AJUDA-003] o manual do professor tem texto em cada tela que já existia', () => {

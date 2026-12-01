@@ -32,6 +32,11 @@ import { hasActiveSession } from '../lib/api'
 //   está no ar rodam o sair uma vez só. Sessão já encerrada (sessão revogada, o tempo
 //   acabou): a ida ao login passa sem perguntar, como na prova online (não há mais como
 //   gravar).
+// - Saídas que não mudam o endereço sozinhas ("Sair" e "Trocar curso ou turma" do topo do
+//   painel e do portal): o logout() e o clearActiveWorkspace() do AuthProvider também
+//   consultam esta guarda (hasUnsavedChanges + afterUnsavedChangesCheck), depois da
+//   guarda antiga do A18 (setLeaveGuard, Corrigir provas). O que o sair liberado faz
+//   (encerrar a sessão, limpar a turma, ir para outra tela) passa sem perguntar de novo.
 //
 // Devolve o estado do diálogo: { open, saving, error, message, canSave, stay, leave,
 // saveAndLeave, blocked }. Fora de um roteador de dados (createBrowserRouter; nos testes,
@@ -48,9 +53,26 @@ const pendingGuards = new Set()
 // Saída pelo "Sair" em andamento (grava ou pergunta): outro pedido enquanto ela não acaba
 // espera a mesma, sem encadear um segundo sair.
 let exitInFlight = null
+// Saída já liberada pelas guardas, com o action rodando agora. O action pode consultar a
+// guarda de novo (o "Sair" do portal chama o logout() do AuthProvider, que também
+// consulta) e navegar (a troca de turma do aluno vai a /aluno com o texto ainda
+// pendente, depois de "Sair sem salvar"): as duas coisas passam sem abrir o diálogo outra
+// vez (F0 da fase 4, contrato M-GUARDA).
+let approvedExit = 0
 
+function runApproved(action) {
+  approvedExit += 1
+  try {
+    action()
+  } finally {
+    approvedExit -= 1
+  }
+}
+
+// Há texto pendente que uma saída fora do roteador (logout, troca de turma) precisa
+// consultar? Durante uma saída já liberada, não.
 export function hasUnsavedChanges() {
-  return pendingGuards.size > 0
+  return pendingGuards.size > 0 && approvedExit === 0
 }
 
 // Sair do portal sem perder o que não foi salvo (fase 4, AG4; UXA-18): antes o "Sair" logo
@@ -61,9 +83,13 @@ export function hasUnsavedChanges() {
 // cliques no "Sair" com a gravação no ar), devolve a mesma promessa e não roda o segundo
 // action (antes o logout ia duas vezes).
 export function afterUnsavedChangesCheck(action) {
+  if (approvedExit) {
+    action()
+    return Promise.resolve(true)
+  }
   if (exitInFlight) return exitInFlight
   if (!pendingGuards.size) {
-    action()
+    runApproved(action)
     return Promise.resolve(true)
   }
   const requests = Array.from(pendingGuards)
@@ -71,7 +97,7 @@ export function afterUnsavedChangesCheck(action) {
     .reduce((chain, request) => chain.then((ok) => (ok ? request() : false)), Promise.resolve(true))
     .then((ok) => {
       exitInFlight = null
-      if (ok) action()
+      if (ok) runApproved(action)
       return ok
     }, (error) => {
       exitInFlight = null
@@ -107,6 +133,7 @@ export function useUnsavedChangesGuard({ when = false, message = UNSAVED_DEFAULT
 
   const shouldBlock = useCallback(({ currentLocation, nextLocation }) => {
     if (!whenRef.current) return false
+    if (approvedExit) return false
     if (currentLocation.pathname === nextLocation.pathname && currentLocation.search === nextLocation.search) return false
     if (typeof sameScreenRef.current === 'function' && sameScreenRef.current(currentLocation, nextLocation)) return false
     if (!hasActiveSession()) return false

@@ -6,6 +6,7 @@ import { clearExamTabAlive, examTabAliveElsewhere, isStudentExamPath, markExamTa
 import { clearAllExamDrafts } from '../lib/examDrafts'
 import { usePolling } from '../hooks/usePolling'
 import { useOnReconnect } from '../hooks/useServerConnection'
+import { afterUnsavedChangesCheck, hasUnsavedChanges } from '../hooks/useUnsavedChangesGuard'
 import { reduceStoredStudentAuth, studentSessionProfile } from '../lib/studentProfile'
 import { adminAccountFields, isReadOnlyAccount } from '../lib/adminPermissions'
 
@@ -432,12 +433,18 @@ export function AuthProvider({ children }) {
   // "Sair" do topo), perguntam a ela antes: guard devolve true quando assumiu a saída (mostra
   // o diálogo e chama proceed se a pessoa confirmar) e false quando não há o que perder.
   // setLeaveGuard(guard) devolve a função que tira o registro (para o efeito da tela).
+  // Depois dela vem a guarda única da fase 4 (useUnsavedChangesGuard, contrato M-GUARDA:
+  // o Caderno e a nota da unidade agora, o editor no A6): com texto pendente, grava antes
+  // ou pergunta, com a sessão e a turma ainda abertas. Antes só a guarda do A18 era
+  // consultada aqui, e o "Sair" do topo e o "Trocar curso ou turma" passavam por cima
+  // do texto pendente (F0 da fase 4).
   const leaveGuardRef = useRef(null)
   const setLeaveGuard = useCallback((guard) => {
     leaveGuardRef.current = typeof guard === 'function' ? guard : null
     return () => { if (leaveGuardRef.current === guard) leaveGuardRef.current = null }
   }, [])
-  // Devolve true quando saiu agora e false quando a tela segurou a saída para perguntar.
+  // Devolve true quando saiu agora e false quando a tela segurou a saída para perguntar
+  // (ou para gravar antes: a saída segue sozinha quando a gravação termina).
   const leaveGuarded = useCallback((proceed) => {
     const guard = leaveGuardRef.current
     let held = false
@@ -445,6 +452,10 @@ export function AuthProvider({ children }) {
       try { held = guard(proceed) === true } catch { held = false }
     }
     if (held) return false
+    if (hasUnsavedChanges()) {
+      afterUnsavedChangesCheck(proceed).catch(() => {})
+      return false
+    }
     proceed()
     return true
   }, [])

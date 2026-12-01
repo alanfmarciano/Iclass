@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Fase 2, H2-A (DES-06): com as telas sob demanda, o React espera o arquivo do painel
@@ -17,9 +17,13 @@ vi.mock('../lib/api', () => ({
   setAuthProvider: apiMock.setAuthProvider,
   setAdminAccessDeniedHandler: (fn) => { apiMock.deniedHandler = fn },
   setPasswordChangeRequiredHandler: (fn) => { apiMock.passwordChangeHandler = fn },
+  // A guarda única (useUnsavedChangesGuard) só pergunta com sessão aberta.
+  hasActiveSession: () => true,
 }))
 
 import { AuthProvider, useAuth } from './AuthProvider'
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard'
+import { UnsavedChangesDialog } from '../components/ui/UnsavedChangesDialog'
 
 beforeEach(() => {
   apiMock.get.mockReset().mockImplementation(async (url) => (url === '/api/admin/whoami' ? SESSION : {}))
@@ -207,5 +211,82 @@ describe('[UC-CORRECAO-001] guarda de saída: troca de turma e Sair perguntam à
     act(() => { result = ref.current.clearActiveWorkspace() })
     expect(result).toBe(true)
     expect(ref.current.auth.activeWorkspace).toBe(null)
+  })
+})
+
+// F0 da fase 4 (contrato M-GUARDA; contradição X2 do plano): a guarda única de texto não
+// salvo (useUnsavedChangesGuard, AG4) convivia com a do A18 (setLeaveGuard), e o logout() e
+// o clearActiveWorkspace() só consultavam a do A18. Com o editor no hook (A6), o "Sair" do
+// topo do painel encerraria a sessão sem perguntar, e o useBlocker não segura a ida ao login
+// sem sessão: o texto se perderia. Agora os dois consultam também a guarda única.
+describe('[UC-CADERNO-003] guarda única de texto não salvo no Sair e no Trocar curso ou turma do topo', () => {
+  function Tela({ when }) {
+    const guard = useUnsavedChangesGuard({ when })
+    return <UnsavedChangesDialog {...guard} title="Você tem alterações não salvas" />
+  }
+
+  async function mountWithScreen() {
+    const ref = { current: null }
+    function Probe() { ref.current = useAuth(); return null }
+    render(<AuthProvider><Probe /><Tela when /></AuthProvider>)
+    await act(async () => {})
+    await act(async () => { await ref.current.loginAdmin('professor@teste.local', 'teste') })
+    return ref
+  }
+
+  const dialogo = () => screen.findByRole('dialog', { name: 'Você tem alterações não salvas' })
+
+  it('com texto pendente, Trocar curso ou turma e Sair perguntam antes; o fim da sessão pelo sistema não', async () => {
+    const ref = await mountWithScreen()
+    const workspace = { courseId: 'DES', courseName: 'Desenvolvimento', className: '1DES' }
+    act(() => { ref.current.setActiveWorkspace(workspace) })
+
+    // "Trocar curso ou turma": segura; "Continuar aqui" fica na turma.
+    let result
+    act(() => { result = ref.current.clearActiveWorkspace({ type: 'click' }) })
+    expect(result).toBe(false)
+    fireEvent.click(within(await dialogo()).getByRole('button', { name: 'Continuar aqui' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(ref.current.auth.activeWorkspace).toMatchObject({ className: '1DES' })
+    // "Sair sem salvar" troca.
+    act(() => { ref.current.clearActiveWorkspace({ type: 'click' }) })
+    fireEvent.click(within(await dialogo()).getByRole('button', { name: 'Sair sem salvar' }))
+    await waitFor(() => expect(ref.current.auth.activeWorkspace).toBe(null))
+    expect(sessionStorage.getItem('iclass-workspace-switch')).toBe('1')
+
+    // "Sair" do topo: segura com a sessão aberta; "Continuar aqui" fica; "Sair sem salvar" encerra.
+    act(() => { result = ref.current.logout({ type: 'click' }) })
+    expect(result).toBe(false)
+    fireEvent.click(within(await dialogo()).getByRole('button', { name: 'Continuar aqui' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(ref.current.auth.role).toBe('admin')
+    act(() => { ref.current.logout({ type: 'click' }) })
+    fireEvent.click(within(await dialogo()).getByRole('button', { name: 'Sair sem salvar' }))
+    await waitFor(() => expect(ref.current.auth.role).toBeUndefined())
+
+    // Fim da sessão pelo sistema (reason em texto) e limpeza automática: sem perguntar.
+    await act(async () => { await ref.current.loginAdmin('professor@teste.local', 'teste') })
+    act(() => { ref.current.setActiveWorkspace(workspace) })
+    act(() => { result = ref.current.clearActiveWorkspace(false, { force: true }) })
+    expect(result).toBe(true)
+    expect(ref.current.auth.activeWorkspace).toBe(null)
+    act(() => { result = ref.current.logout('expired') })
+    expect(result).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(ref.current.auth.role).toBeUndefined()
+  })
+
+  it('a guarda do A18 (Corrigir provas) continua primeiro: quando ela segura, a única não abre outro diálogo', async () => {
+    const ref = await mountWithScreen()
+    let pending = null
+    act(() => { ref.current.setLeaveGuard((proceed) => { pending = proceed; return true }) })
+    let result
+    act(() => { result = ref.current.logout({ type: 'click' }) })
+    expect(result).toBe(false)
+    expect(typeof pending).toBe('function')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(ref.current.auth.role).toBe('admin')
+    act(() => { pending() })
+    expect(ref.current.auth.role).toBeUndefined()
   })
 })
