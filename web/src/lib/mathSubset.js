@@ -9,13 +9,19 @@
 // - formulaHtml, que o markdownToHtml do modo leitor chama para cada fórmula.
 // Se um dia entrar o KaTeX (pergunta 4 do Alan), a troca fica só dentro deste arquivo.
 //
-// Regra do cifrão (a do pandoc, com uma trava a mais para o "R$"):
+// Regra do cifrão (a do pandoc, com travas a mais para o "R$" e para a planilha):
 // - '$' abre só se o caractere de antes não for letra nem número (o "R$10" e o "US$5" não
-//   abrem) e o de depois não for espaço (o "R$ 10" não abre);
+//   abrem) e o de depois não for espaço (o "R$ 10" não abre) nem um sinal que nenhuma
+//   fórmula tem no começo: ) ] } , . ; : ! ? / % (o "dólar ($)" e o "$/h" não abrem);
 // - '$' fecha só se o caractere de antes não for espaço nem '\' e o de depois não for
-//   número (em "custa $5 e $10", o segundo '$' não fecha); diferente do pandoc, o primeiro
-//   '$' depois do de abrir tem de fechar, senão não há fórmula (o '$A$1' do Excel escrito
-//   fora de crases nunca vira fórmula com um '$' de linhas abaixo);
+//   letra nem número (em "custa $5 e $10", o segundo '$' não fecha; o "$A:$C" e o
+//   "$HOME/$USER" de fora das crases também não); diferente do pandoc, o primeiro '$'
+//   depois do de abrir tem de fechar, senão não há fórmula (o '$A$1' do Excel escrito fora
+//   de crases nunca vira fórmula com um '$' de linhas abaixo);
+// - o '$' de moeda (uma a três maiúsculas coladas nele depois de espaço ou parêntese, como
+//   em "para R$", "(US$") fecha só quando a fórmula tem sinal de conta (\ ^ _ = + - * /
+//   < > { }), parênteses que abrem antes de fechar e não vem um número logo depois
+//   ("de $5 para R$ 10" e "dólar ($US) ou real (R$)" ficam texto; "$V = I R$" é fórmula);
 // - '$$...$$' é fórmula em destaque (display); '\$' é um cifrão escrito;
 // - a fórmula não atravessa parágrafo (linha em branco) nem tem crase dentro (código entre
 //   crases ganha sempre do cifrão), e tem no máximo MATH_MAX_CHARS caracteres.
@@ -44,11 +50,32 @@ const LETTER_RE = /\p{L}/u
 // ---------------------------------------------------------------------------------------
 // Regra do cifrão
 
+// Sinais que não começam fórmula: quem escreve "dólar ($)" ou "$/h" fala da moeda.
+const NOT_FORMULA_START = ')]},.;:!?/%'
+// Moeda colada no '$' de fechar: "para R$", "(US$", "em C$".
+const CURRENCY_END_RE = /[\s([{"'“‘,;:]\p{Lu}{1,3}$/u
+const MATH_SIGNAL_RE = /[\\^_=+\-*/<>{}]/
+const PRICE_AFTER_RE = /^[ \t\u00a0]*[0-9]/
+
 function canOpen(prevChar, nextChar, display) {
   if (prevChar && WORD_CHAR_RE.test(prevChar)) return false
   if (prevChar === '\\' || !nextChar) return false
+  if (NOT_FORMULA_START.includes(nextChar)) return false
   // Em destaque ($$ x $$), a fórmula pode ter espaço junto do cifrão, como no pandoc.
   return display || !SPACE_RE.test(nextChar)
+}
+
+// Parênteses e colchetes que fecham antes de abrir: "US) ou real (R" é texto.
+function bracketsOpenFirst(tex) {
+  let depth = 0
+  for (const char of tex) {
+    if (char === '(' || char === '[') depth += 1
+    else if (char === ')' || char === ']') {
+      if (depth === 0) return false
+      depth -= 1
+    }
+  }
+  return true
 }
 
 function canClose(src, index, width) {
@@ -56,7 +83,13 @@ function canClose(src, index, width) {
   const after = src.charAt(index + width)
   if (!before || before === '\\') return false
   if (width === 1 && SPACE_RE.test(before)) return false
-  return !DIGIT_RE.test(after)
+  // Letra ou número logo depois: "$A:$C". O ordinal "$n$º" fecha.
+  if (after && WORD_CHAR_RE.test(after) && !'ºª'.includes(after)) return false
+  const tex = src.slice(width, index)
+  if (!CURRENCY_END_RE.test(tex)) return true
+  // '$' de moeda: só fecha com cara de conta, e nunca antes de um preço.
+  if (PRICE_AFTER_RE.test(src.slice(index + width))) return false
+  return MATH_SIGNAL_RE.test(tex) && bracketsOpenFirst(tex)
 }
 
 function acceptableTex(tex) {

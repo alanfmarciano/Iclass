@@ -42,6 +42,42 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     expect(findInlineMath(src, prev)).toBeNull()
   })
 
+  // Rodada de ajuste 1 do AG7: com um '$' solto antes, o 'R$' fechava a fórmula ('dólar ($)
+  // ou real (R$)' perdia os cifrões) e a referência de planilha fora de crases ('$A:$C',
+  // '$HOME/$USER') virava fórmula em itálico.
+  // Laço em vez de it.each: o título do it.each troca '$5' por 'undefined'.
+  for (const [src, prev, why] of [
+    ['$) ou real (R$).', '(', "'dólar ($) ou real (R$)': ')' não começa fórmula"],
+    ['$/h e R$/h', ' ', "'$/h': '/' não começa fórmula"],
+    ['$, ou R$.', ' ', "'$,': ',' não começa fórmula"],
+    ['$5 para R$ 10', ' ', "'de $5 para R$ 10': o '$' de moeda não fecha antes de preço"],
+    ['$5 + taxa para R$10', ' ', "'R$10' antes de número"],
+    ['$US) ou real (R$)', '(', "'(US) ... (R$)': moeda sem sinal de conta"],
+    ['$US) = real (R$)', '(', "'(US) = ... (R$)': parêntese que fecha antes de abrir"],
+    ['$A:$C;2;0)', ';', "'PROCV(A2;$A:$C;2;0)': letra logo depois do '$' de fechar"],
+    ['$A:$A)', '(', "'=SOMA($A:$A)'"],
+    ['$HOME/$USER', ' ', "'echo $HOME/$USER'"],
+    ['$x$y', ' ', 'letra logo depois do $ de fechar'],
+    ['$$x$$y', ' ', 'letra logo depois do $$ de fechar'],
+  ]) {
+    it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) não é fórmula: ${why}`, () => {
+      expect(findInlineMath(src, prev)).toBeNull()
+    })
+  }
+
+  it.each([
+    ['$V = I \\cdot R$', 'V = I \\cdot R'],
+    ['$V = I R$.', 'V = I R'],
+    ['$U/R$ e', 'U/R'],
+    ['$R$ do fio', 'R'],
+    ['$R_1 + R$)', 'R_1 + R'],
+    ['$(a + b) \\cdot R$', '(a + b) \\cdot R'],
+    ['$n$º termo', 'n'],
+    ['$x$-ésimo', 'x'],
+  ])('%j continua fórmula', (src, tex) => {
+    expect(findInlineMath(src, ' ').tex).toBe(tex)
+  })
+
   it('o \\$ dentro da fórmula não fecha; a fórmula pode ter quebra de linha simples', () => {
     expect(findInlineMath('$x\\$y$', '').tex).toBe('x\\$y')
     expect(findInlineMath('$a +\nb$', '').tex).toBe('a +\nb')

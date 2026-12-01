@@ -331,6 +331,31 @@ describe('[UC-CONTEUDO-004] fórmulas em MathML no modo leitor', () => {
     expect(leitor.textContent).toBe(parse(markdownToHtml(markdown)).textContent)
   })
 
+  // Rodada de ajuste 1 do AG7: o 'R$' fechava a fórmula aberta por um '$' solto antes, e
+  // a referência de planilha fora de crases perdia os cifrões.
+  // Laço em vez de it.each: o título do it.each troca '$5' por 'undefined'.
+  for (const markdown of [
+    'Moeda: dólar ($) ou real (R$).',
+    'O preço foi de $5 para R$ 10.',
+    'Tabela de preços em $/h e R$/h.',
+    'Contábil ($) ou Moeda (R$), e custos ($US) ou (R$).',
+    'Use =PROCV(A2;$A:$C;2;0) para buscar.',
+    'Some com =SOMA($A:$A) e =SOMA($B:$B).',
+    'No terminal: echo $HOME/$USER',
+  ]) {
+    it(`${JSON.stringify(markdown)} continua texto, com os cifrões`, () => {
+      const leitor = parse(markdownToHtml(markdown, { leitor: true }))
+      expect(leitor.querySelector('math, code.formula')).toBeNull()
+      expect(leitor.textContent).toBe(parse(markdownToHtml(markdown)).textContent)
+    })
+  }
+
+  it("a fórmula que termina numa letra maiúscula ($V = I \\cdot R$) continua fórmula, também com 'R$' depois", () => {
+    const root = parse(markdownToHtml('Lei de Ohm: $V = I \\cdot R$, com $R$ em ohms; custa R$ 10.', { leitor: true }))
+    expect(Array.from(root.querySelectorAll('math')).map((math) => math.textContent)).toEqual(['V=I⋅R', 'R'])
+    expect(root.textContent).toContain('custa R$ 10.')
+  })
+
   it("o código ganha do cifrão: '$A$1' entre crases e o bloco de código ficam como estão", () => {
     const markdown = 'Use `$A$1` e `=B2*$H$1`.\n\n```excel\n=SOMA($A$1:$A$9)\n```\n\nE $x$.'
     const root = parse(markdownToHtml(markdown, { leitor: true }))
@@ -392,6 +417,21 @@ describe('[UC-CONTEUDO-004] MathML escrito direto na apostila (modo leitor)', ()
     }
     expect(Array.from(root.querySelectorAll('mspace')).map((el) => el.getAttribute('width'))).toEqual([null, '1em'])
     expect(root.querySelector('mpadded').hasAttribute('width')).toBe(false)
+  })
+
+  // Rodada de ajuste 1 do AG7: scriptlevel negativo aumentava a letra sem limite (975 px a
+  // 375 px de largura), e o id do MathML podia repetir o id de um título.
+  it('scriptlevel só diminui, linethickness tem teto e o id sai do MathML', () => {
+    const raw = [
+      '<math id="sec-objetivos"><mstyle scriptlevel="-12"><mi>x</mi></mstyle><mstyle scriptlevel="+1"><mi>y</mi></mstyle>',
+      '<mstyle scriptlevel="1"><mi>z</mi></mstyle>',
+      '<mfrac linethickness="9999px"><mi>a</mi><mi>b</mi></mfrac><mfrac linethickness="0"><mi>c</mi><mi>d</mi></mfrac>',
+      '<mfrac linethickness="0.2em"><mi>e</mi><mi>f</mi></mfrac><mfrac linethickness="9em"><mi>g</mi><mi>h</mi></mfrac></math>',
+    ].join('')
+    const root = parse(markdownToHtml(raw, { leitor: true }))
+    expect(root.querySelector('math').hasAttribute('id')).toBe(false)
+    expect(Array.from(root.querySelectorAll('mstyle')).map((el) => el.getAttribute('scriptlevel'))).toEqual([null, '+1', '1'])
+    expect(Array.from(root.querySelectorAll('mfrac')).map((el) => el.getAttribute('linethickness'))).toEqual([null, '0', '0.2em', null])
   })
 
   // Vetores conhecidos de mXSS com MathML (confusão de namespace entre math, mtext,

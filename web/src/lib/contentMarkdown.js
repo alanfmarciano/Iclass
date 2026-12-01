@@ -94,14 +94,23 @@ function purifyConfig(leitor, extra = {}) {
 // largura (mathcolor, mathbackground, mathsize, href, width de mspace/mpadded com 9999px)
 // saem pelo mesmo motivo do style: o material de fora não muda a tela do aluno nem empurra
 // a página para o lado. O espaço das fórmulas do mathSubset (\, \quad) é em em e fica.
-const MATHML_ATTRS = new Set(['display', 'mathvariant', 'accent', 'accentunder', 'fence', 'separator', 'stretchy', 'symmetric', 'largeop', 'movablelimits', 'form', 'linethickness', 'displaystyle', 'scriptlevel', 'xmlns', 'columnalign', 'rowalign', 'columnspan', 'rowspan', 'id'])
+// scriptlevel só diminui (0 a 7, ou +N): o negativo aumenta a letra sem limite ('-12' dava
+// 975 px). linethickness da fração vai até 0,3em (ou thin/medium/thick). id sai: repetiria
+// o id de um título (sec-objetivos) e quebraria o sumário e a âncora.
+const MATHML_ATTRS = new Set(['display', 'mathvariant', 'accent', 'accentunder', 'fence', 'separator', 'stretchy', 'symmetric', 'largeop', 'movablelimits', 'form', 'displaystyle', 'xmlns', 'columnalign', 'rowalign', 'columnspan', 'rowspan'])
 const MATHML_SPACE_RE = /^(?:0|0?\.\d+|[0-2](?:\.\d+)?)em$/
+const MATHML_LIMITED_ATTRS = {
+  scriptlevel: /^\+?[0-7]$/,
+  linethickness: /^(?:0|thin|medium|thick|0?\.[0-2]\d*em|0?\.3em|[0-4](?:\.\d+)?px)$/,
+}
 
 function limitMathAttributes(root) {
   root.querySelectorAll('math, math *').forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase()
-      if (name === 'width' && el.localName === 'mspace' && MATHML_SPACE_RE.test(attr.value.trim())) continue
+      const value = attr.value.trim()
+      if (name === 'width' && el.localName === 'mspace' && MATHML_SPACE_RE.test(value)) continue
+      if (Object.prototype.hasOwnProperty.call(MATHML_LIMITED_ATTRS, name) && MATHML_LIMITED_ATTRS[name].test(value)) continue
       if (!MATHML_ATTRS.has(name)) el.removeAttribute(attr.name)
     }
   })
