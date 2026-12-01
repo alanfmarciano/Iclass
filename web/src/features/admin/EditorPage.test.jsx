@@ -280,3 +280,186 @@ describe('[UC-CONFIRMACAO-002] Editor de conteúdo: link e confirmação nos di�
     expect(mocks.toast.error).toHaveBeenCalledWith('Servidor fora do ar.')
   })
 })
+
+// Fase 4, AG8 (L4U e CRIT-10, D11 do G3): abrir e salvar no modo visual apagava tabelas, a
+// linguagem do código e os <details> das apostilas.
+const APOSTILA_RICA = [
+  '# Redes',
+  '',
+  '| Camada | Protocolo |',
+  '|:--|:-:|',
+  '| Transporte | TCP |',
+  '',
+  '```python',
+  'print("oi")',
+  '```',
+  '',
+  '<details>',
+  '<summary>Ver resposta</summary>',
+  '',
+  '**Resposta:** C) Nuvem.',
+  '</details>',
+  '',
+  'Texto da aula sobre cabos.',
+  '',
+].join('\n')
+
+function mockApostila(text) {
+  mocks.get.mockImplementation(async (url) => {
+    if (url === '/api/admin/course-summaries') return [{ id: 'DES', classes: [{ name: '1DES' }] }]
+    if (url.startsWith('/api/admin/courses/DES/structure')) return { structure: STRUCTURE }
+    if (url === '/Apostila_Redes.md') return text
+    throw Object.assign(new Error('não encontrado'), { status: 404 })
+  })
+}
+
+async function chooseApostila() {
+  render(<EditorPage />)
+  const select = await screen.findByRole('combobox', { name: 'Apostila' })
+  await screen.findByRole('option', { name: 'Módulo 1 - Redes' })
+  fireEvent.change(select, { target: { value: 'Apostila_Redes' } })
+}
+
+describe('[UC-CONTEUDO-005] Editor sem perda: tabela, código e <details> pelo modo visual', () => {
+  it('abre no Visual e Salvar sem mexer grava o arquivo igual, letra por letra', async () => {
+    mockApostila(APOSTILA_RICA)
+    const editor = await openApostila()
+    expect(editor.querySelector('table')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Visual' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText(/não preserva/)).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    expect(mocks.put.mock.calls[0][1].markdownText).toBe(APOSTILA_RICA)
+  })
+
+  it('mudar o texto no Visual e salvar mantém a tabela, a linguagem do código e o <details>', async () => {
+    mockApostila(APOSTILA_RICA)
+    const editor = await openApostila()
+    const paragraph = Array.from(editor.querySelectorAll('p')).find((p) => p.textContent.includes('cabos'))
+    paragraph.textContent = 'Texto da aula sobre fibra.'
+    fireEvent.input(editor)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    const saved = mocks.put.mock.calls[0][1].markdownText
+    expect(saved).toContain('| Camada | Protocolo |\n| :--- | :---: |\n| Transporte | TCP |')
+    expect(saved).toContain('```python\nprint("oi")\n```')
+    expect(saved).toContain('<details>\n<summary>Ver resposta</summary>\n\n**Resposta:** C) Nuvem.\n\n</details>')
+    expect(saved).toContain('Texto da aula sobre fibra.')
+    expect(saved).not.toContain('cabos')
+  })
+
+  it('passar do Visual para o Markdown sem mudar nada mostra o arquivo como ele é', async () => {
+    mockApostila(APOSTILA_RICA)
+    await openApostila()
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown' }))
+    expect(screen.getByRole('button', { name: 'Markdown' })).toHaveAttribute('aria-pressed', 'true')
+    expect(document.getElementById('material-md')).toHaveValue(APOSTILA_RICA)
+  })
+
+  it('apostila que o Visual estragaria abre em Markdown, com o aviso e o Visual desligado', async () => {
+    const text = '# Redes\n\n<!-- revisar com a coordenação -->\n\nCusta \\$x\\$ por hora.\n'
+    mockApostila(text)
+    await chooseApostila()
+    const field = await waitFor(() => {
+      const element = document.getElementById('material-md')
+      expect(element).toHaveValue(text)
+      return element
+    })
+    expect(document.querySelector('.wysiwyg-editor')).toBeNull()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Esta apostila tem partes que o editor visual ainda não preserva. Edite em Markdown.')
+    expect(status).toHaveTextContent('comentário escondido (<!-- ... -->)')
+    expect(status).toHaveTextContent('cifrão escrito com barra')
+    const visual = screen.getByRole('button', { name: 'Visual' })
+    expect(visual).toHaveAttribute('aria-disabled', 'true')
+    expect(visual).toHaveAttribute('aria-pressed', 'false')
+    expect(visual).toHaveAccessibleDescription(/não preserva/)
+    fireEvent.click(visual)
+    expect(document.querySelector('.wysiwyg-editor')).toBeNull()
+    expect(field).toHaveValue(text)
+
+    // Salvar em Markdown grava o texto como está.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })) })
+    expect(mocks.put.mock.calls[0][1].markdownText).toBe(text)
+
+    // Tirado o que o Visual não preserva, ele volta a ligar pouco depois de parar de digitar.
+    fireEvent.change(field, { target: { value: '# Redes\n\nCusta 10 reais por hora.\n' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Visual' })).not.toHaveAttribute('aria-disabled'), { timeout: 3000 })
+    expect(screen.queryByText(/não preserva/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Visual' }))
+    await waitFor(() => expect(document.querySelector('.wysiwyg-editor')?.textContent).toContain('Custa 10 reais por hora.'))
+  })
+
+  it('no Markdown, escrever algo que o Visual não preserva desliga o Visual na hora de trocar', async () => {
+    mockApostila(APOSTILA)
+    await openApostila()
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown' }))
+    fireEvent.change(document.getElementById('material-md'), { target: { value: '# Redes\n\n<iframe src="https://exemplo.com/v"></iframe>\n' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Visual' }))
+    expect(document.querySelector('.wysiwyg-editor')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('HTML que o editor visual não mostra (<iframe>)')
+    expect(screen.getByRole('button', { name: 'Visual' })).toHaveAttribute('aria-disabled', 'true')
+
+    // Corrigido o texto, o clique no Visual antes da pausa na digitação confere de novo e abre.
+    fireEvent.change(document.getElementById('material-md'), { target: { value: '# Redes\n\nVídeo na Biblioteca.\n' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Visual' }))
+    await waitFor(() => expect(document.querySelector('.wysiwyg-editor')?.textContent).toContain('Vídeo na Biblioteca.'))
+    expect(screen.queryByText(/não preserva/)).toBeNull()
+  })
+})
+
+// Achados do revisor do AG8a.
+describe('[UC-CONFIRMACAO-002] Link do Editor: endereço com & e seleção que pega parte de um link', () => {
+  it('link novo sem seleção: o & do endereço vai escapado no HTML (não vira entidade)', async () => {
+    const editor = await openApostila()
+    const paragraph = Array.from(editor.querySelectorAll('p')).find((p) => p.textContent.includes('cabos'))
+    placeCaret(paragraph.firstChild, 5)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Inserir link' })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Endereço do link' }), { target: { value: 'https://exemplo.com/busca?q=redes&copy=1&lt=2' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Inserir link' }))
+    const html = execCommand.mock.calls.find(([command]) => command === 'insertHTML')[2]
+    expect(html).toBe('<a href="https://exemplo.com/busca?q=redes&amp;copy=1&amp;lt=2">https://exemplo.com/busca?q=redes&amp;copy=1&amp;lt=2</a>')
+    const holder = document.createElement('div')
+    holder.innerHTML = html
+    expect(holder.querySelector('a').getAttribute('href')).toBe('https://exemplo.com/busca?q=redes&copy=1&lt=2')
+  })
+
+  it('seleção com o fim de um link e texto depois dele: edita o link inteiro, sem partir em dois', async () => {
+    mockApostila('Veja a [norma de cabeamento](https://antigo.exemplo.com) antes da aula.\n')
+    await chooseApostila()
+    await waitFor(() => expect(document.querySelector('.wysiwyg-editor a')).not.toBeNull())
+    const editor = document.querySelector('.wysiwyg-editor')
+    const anchor = editor.querySelector('a')
+    const after = anchor.nextSibling
+    const range = document.createRange()
+    range.setStart(anchor.firstChild, 'norma de '.length)
+    range.setEnd(after, ' antes'.length)
+    window.getSelection().removeAllRanges()
+    window.getSelection().addRange(range)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Editar link' })
+    expect(within(dialog).getByRole('textbox', { name: 'Endereço do link' })).toHaveValue('https://antigo.exemplo.com')
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Endereço do link' }), { target: { value: 'https://novo.exemplo.com' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar link' }))
+    expect(execCommand).toHaveBeenCalledWith('createLink', false, 'https://novo.exemplo.com')
+    expect(window.getSelection().toString()).toBe('norma de cabeamento antes')
+  })
+
+  it('seleção que começa antes de um link e termina dentro dele também pega o link inteiro', async () => {
+    mockApostila('Veja a [norma de cabeamento](https://antigo.exemplo.com) antes da aula.\n')
+    await chooseApostila()
+    await waitFor(() => expect(document.querySelector('.wysiwyg-editor a')).not.toBeNull())
+    const editor = document.querySelector('.wysiwyg-editor')
+    const anchor = editor.querySelector('a')
+    const range = document.createRange()
+    range.setStart(anchor.previousSibling, 'Veja '.length)
+    range.setEnd(anchor.firstChild, 'norma'.length)
+    window.getSelection().removeAllRanges()
+    window.getSelection().addRange(range)
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Editar link' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar link' }))
+    expect(execCommand).toHaveBeenCalledWith('createLink', false, 'https://antigo.exemplo.com')
+    expect(window.getSelection().toString()).toBe('a norma de cabeamento')
+  })
+})

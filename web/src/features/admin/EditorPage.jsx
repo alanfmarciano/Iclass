@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   Bold,
   Code2,
   Eye,
@@ -27,7 +28,8 @@ import { Modal } from '../../components/ui/Modal'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
-import { markdownToHtml, htmlToMarkdown, resolveContentUrl } from '../../lib/contentMarkdown'
+import { markdownToHtml, resolveContentUrl } from '../../lib/contentMarkdown'
+import { htmlToMarkdown, roundTripSafe } from '../../lib/markdownSerializer'
 import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { EditorLinkDialog } from './EditorLinkDialog'
@@ -47,13 +49,16 @@ function ToolButton({ icon: Icon, label, onClick, disabled }) {
   )
 }
 
-function escapeAttr(value) {
-  return String(value || '').replace(/"/g, '&quot;')
-}
-
+// Texto e atributo do HTML que o editor insere: o '&' vai primeiro, senão o endereço
+// '...?q=redes&copy' viraria 'q=redes©' (entidade) no link.
 function escapeHtml(value) {
   return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
+
+// Trava de ida e volta (fase 4, AG8; D11 do G3): depois de mudar o Markdown, a conferência
+// de que o modo visual preservaria a apostila roda de novo quando o professor para de
+// digitar.
+const RECHECK_DELAY_MS = 600
 
 // Link (<a>) onde está o nó, sem sair do editor.
 function closestAnchor(node, root) {
@@ -86,6 +91,15 @@ export default function EditorPage() {
   // guarda o que fazer depois do "sim" ('save' ou 'create').
   const [linkDialog, setLinkDialog] = useState(null)
   const [scopeConfirm, setScopeConfirm] = useState(null)
+  // Apostila que o modo visual não preserva (roundTripSafe): { motivos } e o Visual
+  // desligado. preferredMode é o modo que o professor escolheu por último (volta a valer
+  // na apostila que pode abrir no Visual). visualEdited diz se o texto do editor visual
+  // mudou: sem mudança, o Markdown salvo é o mesmo que veio do arquivo, letra por letra.
+  const [visualBlock, setVisualBlock] = useState(null)
+  const preferredMode = useRef('visual')
+  const visualEdited = useRef(false)
+  const checkedMarkdown = useRef(null)
+  const avisoId = useId()
   const editorRef = useRef(null)
   const fileRef = useRef(null)
   const toast = useToast()
@@ -95,6 +109,7 @@ export default function EditorPage() {
     setKey('')
     setMarkdown('')
     setHtml('')
+    setVisualBlock(null)
   }, [courseId, className])
 
   useEffect(() => {
@@ -135,21 +150,47 @@ export default function EditorPage() {
     }
   }, [html, mode])
 
+  // No modo Markdown, o Visual liga ou desliga conforme o texto: a conferência roda de
+  // novo um pouco depois da última tecla (não a cada tecla: ela converte a apostila
+  // inteira algumas vezes).
+  useEffect(() => {
+    if (mode !== 'markdown' || !key || loading || checkedMarkdown.current === markdown) return undefined
+    const timer = setTimeout(() => checkVisual(markdown), RECHECK_DELAY_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markdown, mode, key, loading])
+
+  // Confere se o modo visual preserva este Markdown e liga ou desliga o Visual.
+  function checkVisual(text) {
+    const check = roundTripSafe(text)
+    checkedMarkdown.current = text
+    setVisualBlock(check.seguro ? null : { motivos: check.motivos })
+    return check.seguro
+  }
+
   async function loadMd(nextKey) {
     setKey(nextKey)
     setMarkdown('')
     setHtml('')
+    setVisualBlock(null)
+    checkedMarkdown.current = null
+    visualEdited.current = false
     if (!nextKey) return
 
     setLoading(true)
     try {
       // A rota de apostilas exige sessão: passa pelo cliente de API (envia o token do instrutor).
-      const text = await api.get(`/${encodeURIComponent(nextKey)}.md`, { raw: true })
-      setMarkdown(text || '')
-      setHtml(markdownToHtml(text || ''))
+      const text = (await api.get(`/${encodeURIComponent(nextKey)}.md`, { raw: true })) || ''
+      // Apostila que o modo visual estragaria (tabela especial, fórmula, comentário...)
+      // abre em Markdown, com o aviso e o Visual desligado.
+      const safe = checkVisual(text)
+      setMode(safe ? preferredMode.current : 'markdown')
+      setMarkdown(text)
+      setHtml(markdownToHtml(text))
     } catch (error) {
       setMarkdown('')
       setHtml('')
+      setMode(preferredMode.current)
       // 404 = apostila nova (arquivo ainda não existe); outro erro não pode parecer apostila vazia.
       if (error?.status !== 404) toast.error(error?.message || 'Não foi possível carregar a apostila.')
     } finally {
@@ -157,11 +198,17 @@ export default function EditorPage() {
     }
   }
 
+  // O texto do editor visual mudou. A conversão para Markdown (a apostila inteira) fica
+  // para a hora de salvar ou de passar para o modo Markdown.
   function syncFromEditor() {
     if (!editorRef.current) return
-    const nextMarkdown = htmlToMarkdown(editorRef.current)
-    setMarkdown(nextMarkdown)
-    setHtml(editorRef.current.innerHTML)
+    visualEdited.current = true
+  }
+
+  // Markdown do que está na tela: no Visual sem mudança, o texto que veio do arquivo.
+  function currentMarkdown() {
+    if (mode === 'visual' && editorRef.current && visualEdited.current) return htmlToMarkdown(editorRef.current)
+    return markdown
   }
 
   function runCommand(command, value = null) {
@@ -186,8 +233,17 @@ export default function EditorPage() {
       const current = selection.getRangeAt(0)
       if (editor.contains(current.commonAncestorContainer)) range = current.cloneRange()
     }
-    const anchor = range ? (closestAnchor(range.startContainer, editor) || closestAnchor(range.endContainer, editor)) : null
+    const startAnchor = range ? closestAnchor(range.startContainer, editor) : null
+    const endAnchor = range ? closestAnchor(range.endContainer, editor) : null
+    const anchor = startAnchor || endAnchor
     if (range && anchor && range.collapsed) range.selectNodeContents(anchor)
+    else if (range && anchor) {
+      // Seleção que pega parte de um link (e talvez texto fora dele): o link inteiro entra
+      // na seleção. "Editar link" troca o endereço do link todo, em vez de partir o link
+      // em dois com endereços diferentes.
+      if (startAnchor) range.setStartBefore(startAnchor)
+      if (endAnchor) range.setEndAfter(endAnchor)
+    }
     setLinkDialog({
       range,
       initialUrl: anchor?.getAttribute('href') || '',
@@ -215,7 +271,7 @@ export default function EditorPage() {
       }
     }
     if (saved && !saved.collapsed) document.execCommand('createLink', false, url)
-    else document.execCommand('insertHTML', false, `<a href="${escapeAttr(url)}">${escapeHtml(text || url)}</a>`)
+    else document.execCommand('insertHTML', false, `<a href="${escapeHtml(url)}">${escapeHtml(text || url)}</a>`)
     syncFromEditor()
   }
 
@@ -225,14 +281,32 @@ export default function EditorPage() {
   }
 
   function switchMode(nextMode) {
-    if (mode === 'visual') syncFromEditor()
-    setMode(nextMode)
+    if (nextMode === mode) return
+    if (nextMode === 'visual') {
+      // O Markdown pode ter mudado depois da última conferência (antes da pausa na
+      // digitação): confere de novo antes de abrir o Visual.
+      const safe = checkedMarkdown.current === markdown ? !visualBlock : checkVisual(markdown)
+      if (!safe) return
+      preferredMode.current = 'visual'
+      visualEdited.current = false
+      setHtml(markdownToHtml(markdown))
+      setMode('visual')
+      return
+    }
+    if (visualEdited.current && editorRef.current) {
+      const nextMarkdown = htmlToMarkdown(editorRef.current)
+      setMarkdown(nextMarkdown)
+      setHtml(markdownToHtml(nextMarkdown))
+    }
+    visualEdited.current = false
+    preferredMode.current = 'markdown'
+    setMode('markdown')
   }
 
   // Grava a apostila. Erro sobe para quem chamou: o botão Salvar mostra no aviso e o
   // ConfirmDialog mostra dentro dele, que continua aberto para tentar de novo.
   async function persistMaterial() {
-    const finalMarkdown = mode === 'visual' && editorRef.current ? htmlToMarkdown(editorRef.current) : markdown
+    const finalMarkdown = currentMarkdown()
     setSaving(true)
     try {
       const response = await api.put(`/api/admin/material/${encodeURIComponent(key)}`, { markdownText: finalMarkdown, courseId, studentClass: className, scope })
@@ -240,6 +314,7 @@ export default function EditorPage() {
       setKey(nextKey)
       setMarkdown(finalMarkdown)
       setHtml(markdownToHtml(finalMarkdown))
+      visualEdited.current = false
       toast.success('Apostila salva')
     } finally {
       setSaving(false)
@@ -318,7 +393,7 @@ export default function EditorPage() {
         onMarkdownChange(`${markdown.trimEnd()}\n\n![${file.name}](${data.url})\n`)
       } else {
         editorRef.current?.focus()
-        document.execCommand('insertHTML', false, `<p><img src="${escapeAttr(url)}" alt="${escapeAttr(file.name)}"></p>`)
+        document.execCommand('insertHTML', false, `<p><img src="${escapeHtml(url)}" alt="${escapeHtml(file.name)}"></p>`)
         syncFromEditor()
       }
       toast.success('Imagem inserida')
@@ -366,9 +441,21 @@ export default function EditorPage() {
           />
           <CardBody className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-md border border-border overflow-hidden">
-                <button type="button" onClick={() => switchMode('visual')} className={`h-9 px-3 text-sm font-semibold ${mode === 'visual' ? 'bg-primary text-primary-fg' : 'bg-surface text-text'}`}>Visual</button>
-                <button type="button" onClick={() => switchMode('markdown')} className={`h-9 px-3 text-sm font-semibold ${mode === 'markdown' ? 'bg-primary text-primary-fg' : 'bg-surface text-text'}`}>Markdown</button>
+              <div role="group" aria-label="Modo de edição" className="inline-flex rounded-md border border-border overflow-hidden">
+                {/* Visual desligado com aria-disabled (e não disabled): o botão continua no Tab e
+                    o leitor de tela lê o motivo (o aviso abaixo, por aria-describedby). */}
+                <button
+                  type="button"
+                  aria-pressed={mode === 'visual'}
+                  aria-disabled={visualBlock ? 'true' : undefined}
+                  aria-describedby={visualBlock ? avisoId : undefined}
+                  title={visualBlock ? 'Desligado nesta apostila: o modo visual apagaria partes dela.' : undefined}
+                  onClick={() => switchMode('visual')}
+                  className={`h-9 px-3 text-sm font-semibold ${mode === 'visual' ? 'bg-primary text-primary-fg' : 'bg-surface text-text'} ${visualBlock ? 'cursor-not-allowed opacity-50' : ''}`}
+                >
+                  Visual
+                </button>
+                <button type="button" aria-pressed={mode === 'markdown'} onClick={() => switchMode('markdown')} className={`h-9 px-3 text-sm font-semibold ${mode === 'markdown' ? 'bg-primary text-primary-fg' : 'bg-surface text-text'}`}>Markdown</button>
               </div>
 
               <div className="flex flex-wrap gap-1">
@@ -395,6 +482,19 @@ export default function EditorPage() {
               />
             </div>
 
+            {/* Região sempre presente: o aviso que aparece nela é lido pelo leitor de tela. */}
+            <div role="status">
+              {visualBlock && (
+                <div id={avisoId} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-text">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+                  <div className="min-w-0 space-y-1 break-words">
+                    <p className="font-semibold">Esta apostila tem partes que o editor visual ainda não preserva. Edite em Markdown.</p>
+                    <p>O modo Visual fica desligado enquanto o texto tiver: {visualBlock.motivos.join('; ')}.</p>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {mode === 'visual' ? (
               <div
                 ref={editorRef}
@@ -406,6 +506,7 @@ export default function EditorPage() {
             ) : (
               <Textarea
                 id="material-md"
+                aria-label="Texto da apostila em Markdown"
                 value={loading ? 'Carregando...' : markdown}
                 onChange={(e) => onMarkdownChange(e.target.value)}
                 className="font-mono min-h-[520px]"
@@ -419,7 +520,7 @@ export default function EditorPage() {
               </div>
             )}
 
-            <div className="flex items-center gap-2 text-xs text-subtle">
+            <div className="flex items-center gap-2 text-xs text-muted">
               <Code2 size={14} />
               <span>O conteúdo visual é convertido para Markdown ao salvar.</span>
             </div>
