@@ -37,6 +37,7 @@ const ANA = 'ana@web.local';
 const CAIO = 'caio@web.local';
 const ZIP_A = 'pagina-a.pagina-web.zip';
 const ZIP_B = 'pagina-b.zip';
+const ZIP_C = 'pagina-c.pagina-web.zip';
 const tokens = { prof: 'prof-token-web', profOutro: 'prof-outro-token-web', ana: 'ana-token-web', caio: 'caio-token-web' };
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 let app;
@@ -104,7 +105,7 @@ const INDEX_HTML = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8
 function writeFiles() {
     fs.mkdirSync(process.env.ICLASS_CONTENT_DIR, { recursive: true });
     fs.mkdirSync(runtimePaths.UPLOADS_DIR, { recursive: true });
-    for (const key of ['Ap_web', 'Ap_texto', 'Ap_web_b', 'Ap_outro']) fs.writeFileSync(path.join(process.env.ICLASS_CONTENT_DIR, `${key}.md`), `# ${key}\n`);
+    for (const key of ['Ap_web', 'Ap_texto', 'Ap_web_b', 'Ap_web_c', 'Ap_outro']) fs.writeFileSync(path.join(process.env.ICLASS_CONTENT_DIR, `${key}.md`), `# ${key}\n`);
     fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_A), makeZip([
         { name: 'SA1/apostila.html', data: INDEX_HTML, deflate: true },
         { name: 'SA1/estilo.css', data: 'h1 { color: #123456; }' },
@@ -120,6 +121,13 @@ function writeFiles() {
     fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_B), makeZip([
         { name: 'index.html', data: '<p>Página B</p><section data-iclass-secao="b-intro"></section><div data-iclass-atividade=\'b:1\'></div><p data-iclass-secao="com espaço"></p>' },
         { name: 'so-da-b.html', data: '<p data-iclass-secao="b-fim">Só da B</p>' },
+    ]));
+    // ZIP enviado à mão com duas apostilas em pastas diferentes: os ids que valem são só os
+    // da pasta da entrada (a SA1, a mais rasa por nome).
+    fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_C), makeZip([
+        { name: 'SA1/apostila.html', data: '<section data-iclass-secao="c-sa1"></section>' },
+        { name: 'SA1/extra/parte.html', data: '<section data-iclass-atividade="c-sa1-ex"></section>' },
+        { name: 'SA2/apostila.html', data: '<section data-iclass-secao="c-sa2"></section>' },
     ]));
 }
 
@@ -145,6 +153,7 @@ function seed() {
             { id: '2', name: 'Só texto', apostilaKey: 'Ap_texto', files: [] },
             // Enviada pelo professor nos "Arquivos da unidade": vale o nome .pagina-web.zip.
             { id: '3', name: 'Outra página', apostilaKey: 'Ap_web_b', files: [{ id: 'f1', name: 'b.pagina-web.zip', path: `/uploads/${ZIP_B}`, type: 'other' }] },
+            { id: '4', name: 'Duas pastas', apostilaKey: 'Ap_web_c', files: [{ id: 'f2', name: ZIP_C, path: `/uploads/${ZIP_C}`, type: 'other' }] },
         ] }] },
         { id: OTHER_COURSE, name: 'Outro', schoolId: 'escola_a', structure: [{ id: 'm1', name: 'M', units: [
             { id: '1', name: 'Outra', apostilaKey: 'Ap_outro', files: [webFile(ZIP_B)] },
@@ -399,4 +408,40 @@ test('[UC-MATERIAL-102] utilitários: ids declarados, caminho pedido e unidade',
     assert.equal(paginaWeb.paginaWebOfUnit({ files: [{ path: '/uploads/x.zip', type: 'other', name: 'x.zip' }] }), null);
     assert.equal(paginaWeb.paginaWebOfUnit({ files: [{ path: '/uploads/../x.zip', type: 'pagina-web' }] }), null);
     assert.deepEqual(paginaWeb.paginaWebOfUnit({ files: [{ path: '/uploads/x.zip', type: 'pagina-web', entrada: '../a.html' }] }), { filename: 'x.zip', entrada: '', secoes: [], atividades: [] });
+});
+
+// Revisão do AG9c.
+test('[UC-MATERIAL-101] ZIP sem ids gravados: valem só os ids da pasta da entrada, não os de outra pasta do ZIP', async () => {
+    const response = await asAna(accessUrl('Ap_web_c'));
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.body.url, /\/$/);
+    assert.deepEqual(response.body.secoes, ['c-sa1']);
+    assert.deepEqual(response.body.atividades, ['c-sa1-ex']);
+    const redirect = await request(app).get(response.body.url);
+    assert.match(redirect.headers.location, /\/SA1\/apostila\.html$/);
+});
+
+test('[UC-MATERIAL-103] quadro e Worker fechados na política; Permissions-Policy só com recursos conhecidos', async () => {
+    const page = await request(app).get(await pageUrlFor());
+    const directives = page.headers['content-security-policy'].split(';').map(item => item.trim());
+    assert.ok(directives.includes("frame-src 'none'"), directives.join(' | '));
+    assert.ok(directives.includes("worker-src 'none'"), directives.join(' | '));
+    assert.ok(!page.headers['permissions-policy'].includes('bluetooth'), page.headers['permissions-policy']);
+    assert.match(page.headers['permissions-policy'], /camera=\(\), microphone=\(\), geolocation=\(\)/);
+});
+
+test('[UC-MATERIAL-102] uma pessoa que pede tokens sem parar só perde os dela; os dos colegas continuam valendo', async () => {
+    const colega = paginaWeb.issueToken({ role: 'aluno', email: CAIO, sessionToken: tokens.caio, unitKey: 'Ap_web', courseId: COURSE, className: OTHER_CLASS });
+    const primeiros = [];
+    for (let i = 0; i < paginaWeb.MAX_GRANTS_PER_PERSON + 20; i += 1) {
+        primeiros.push(paginaWeb.issueToken({ role: 'aluno', email: ANA, sessionToken: tokens.ana, unitKey: 'Ap_web', courseId: COURSE, className: CLASS }).token);
+    }
+    assert.ok(paginaWeb.readToken(colega.token), 'o token do colega continua');
+    assert.equal(paginaWeb.readToken(primeiros[0]), null, 'o mais antigo da própria pessoa sai');
+    assert.ok(paginaWeb.readToken(primeiros[primeiros.length - 1]), 'o mais novo vale');
+    const vivos = primeiros.filter(token => paginaWeb.readToken(token)).length;
+    assert.equal(vivos, paginaWeb.MAX_GRANTS_PER_PERSON);
+    // Pela rota também: a página aberta mais recente continua abrindo.
+    const url = await pageUrlFor();
+    assert.equal((await request(app).get(url)).status, 200);
 });

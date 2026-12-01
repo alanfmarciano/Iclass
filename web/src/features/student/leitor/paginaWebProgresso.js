@@ -8,13 +8,19 @@
 // importação, limite por minuto e de itens) e nunca responde à página.
 //
 // Onde fica no progresso do aluno (o mapa do POST /api/student/progress, que substitui o
-// mapa inteiro: sempre ler o atual e mesclar):
+// mapa inteiro: sempre ler o atual e mesclar, numa fila só, createProgressSaver):
 // - 'apostila-concluida' marca a própria unidade: progress[<chave da unidade>] = true (o
 //   mesmo "Concluir unidade" do leitor);
 // - seções vistas e atividades feitas vão numa chave companheira, '<chave>#itens', com a
-//   lista ['secao:<id>', 'atividade:<id>']. As chaves de apostila nunca têm '#'
-//   ([A-Za-z0-9_-]), então a companheira não colide com unidade nenhuma; quem conta
-//   unidades concluídas ignora as chaves com '#'.
+//   lista ['secao:<id>', 'atividade:<id>']. NÃO na própria chave: todo contador do IClass
+//   (o leitor, a Início e o boletim, em student.js e studentReport.js; o painel, em admin.js)
+//   lê uma lista não vazia na chave da unidade como "unidade concluída", e a unidade
+//   ficaria concluída na primeira seção vista (a página avisa a seção ao abrir). As chaves
+//   de apostila nunca têm '#' ([A-Za-z0-9_-]), então a companheira não colide com unidade
+//   nenhuma, e o leitor, a Início e o boletim só contam as chaves das unidades;
+// - quando a unidade é concluída (pela página ou pelo "Concluir unidade"), a companheira sai
+//   do mapa: concluída vale como tudo feito, e a contagem crua do painel (admin.js, que conta
+//   toda chave com valor) fica com uma chave por unidade, como antes.
 // A chave gravada é SEMPRE a da unidade mostrada (quem chama passa), nunca uma da mensagem.
 
 export const PROGRESSO_TIPOS = Object.freeze(['secao-vista', 'atividade-concluida', 'apostila-concluida'])
@@ -26,11 +32,14 @@ const MAX_KEY_LENGTH = 200
 const MESSAGE_KEYS = ['iclass', 'id', 'tipo', 'v']
 
 // A mensagem crua da página -> { tipo, id }, ou null quando não é exatamente o formato.
-// Objeto simples, só as quatro chaves, sem getters nem protótipo estranho.
+// Objeto simples, só as quatro chaves, sem getters nem protótipo estranho. O protótipo pode
+// ser o Object.prototype de OUTRA janela: a mensagem que chega pelo quadro de fora é
+// montada na janela dele, não na da casca (o cheque por igualdade recusava tudo).
 export function parseProgressMessage(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  if (Object.prototype.toString.call(data) !== '[object Object]') return null
   const proto = Object.getPrototypeOf(data)
-  if (proto !== Object.prototype && proto !== null) return null
+  if (proto !== null && Object.getPrototypeOf(proto) !== null) return null
   const keys = Object.keys(data).sort()
   if (keys.length !== MESSAGE_KEYS.length || keys.some((key, index) => key !== MESSAGE_KEYS[index])) return null
   for (const key of MESSAGE_KEYS) {
@@ -83,15 +92,31 @@ function itemEntry(item) {
   return item.tipo === 'secao-vista' ? `secao:${item.id}` : `atividade:${item.id}`
 }
 
-// Mapa de progresso novo com o item, ou null quando nada muda (já estava lá, ou não cabe).
-export function mergeProgress(current, unitKey, item) {
-  const map = current && typeof current === 'object' && !Array.isArray(current) ? current : {}
+const asMap = (current) => (current && typeof current === 'object' && !Array.isArray(current) ? current : {})
+const validKey = (key) => !!key && !key.includes('#') && key.length <= MAX_KEY_LENGTH
+
+// Mapa novo com a unidade concluída (done true: sem a companheira) ou desmarcada (false), ou
+// null quando nada muda. O "Concluir unidade" do leitor e o 'apostila-concluida' da página.
+export function concludeUnit(current, unitKey, done) {
+  const map = asMap(current)
   const key = String(unitKey || '')
-  if (!key || key.includes('#') || !item) return null
-  if (item.tipo === 'apostila-concluida') {
-    if (map[key] === true) return null
-    return { ...map, [key]: true }
-  }
+  if (!validKey(key)) return null
+  const companion = itemsKey(key)
+  if (!done) return map[key] === false ? null : { ...map, [key]: false }
+  if (map[key] === true && !(companion in map)) return null
+  const next = { ...map, [key]: true }
+  delete next[companion]
+  return next
+}
+
+// Mapa de progresso novo com o item, ou null quando nada muda (já estava lá, a unidade já
+// está concluída, ou não cabe).
+export function mergeProgress(current, unitKey, item) {
+  const map = asMap(current)
+  const key = String(unitKey || '')
+  if (!validKey(key) || !item) return null
+  if (item.tipo === 'apostila-concluida') return concludeUnit(map, key, true)
+  if (map[key] === true) return null
   const companion = itemsKey(key)
   if (companion.length > MAX_KEY_LENGTH) return null
   const list = Array.isArray(map[companion]) ? map[companion].filter((entry) => typeof entry === 'string') : []
@@ -101,9 +126,11 @@ export function mergeProgress(current, unitKey, item) {
 }
 
 // Resumo para o leitor: quantas das seções e atividades declaradas o aluno já fez.
+// Unidade concluída conta tudo como feito (a companheira sai quando ela é concluída).
 export function itemsSummary(map, unitKey, { secoes = [], atividades = [] } = {}) {
   const list = map && Array.isArray(map[itemsKey(unitKey)]) ? map[itemsKey(unitKey)] : []
-  const has = (prefix, id) => list.includes(`${prefix}:${id}`)
+  const done = !!map && map[unitKey] === true
+  const has = (prefix, id) => done || list.includes(`${prefix}:${id}`)
   const declaredSecoes = cleanList(secoes)
   const declaredAtividades = cleanList(atividades)
   return {
@@ -112,16 +139,18 @@ export function itemsSummary(map, unitKey, { secoes = [], atividades = [] } = {}
   }
 }
 
-// Gravação em fila: um item de cada vez, cada um lendo o progresso atual do servidor antes
-// de mesclar (o POST substitui o mapa inteiro; ler o que o leitor tinha na tela apagaria o
-// que outra aba gravou). get(email) -> mapa atual; post(email, mapa) grava. Devolve
-// save(email, unitKey, item) -> Promise<boolean> (true quando gravou).
+// Gravação em fila: uma mudança de cada vez, cada uma lendo o progresso atual do servidor
+// antes de mesclar (o POST substitui o mapa inteiro; gravar o que o leitor tinha na tela
+// apagaria o que outra aba ou a própria ponte gravou no meio). get(email) -> mapa atual;
+// post(email, mapa) grava. Devolve save(email, change) -> Promise<boolean> (true quando
+// gravou); change(mapaAtual) devolve o mapa novo ou null (nada muda): a ponte usa
+// mergeProgress, o "Concluir unidade" usa concludeUnit, na MESMA fila.
 export function createProgressSaver({ get, post }) {
   let queue = Promise.resolve()
-  return function save(email, unitKey, item) {
+  return function save(email, change) {
     const run = async () => {
       const current = await get(email)
-      const next = mergeProgress(current, unitKey, item)
+      const next = change(asMap(current))
       if (!next) return false
       await post(email, next)
       return true

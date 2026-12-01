@@ -25,20 +25,25 @@
 // A página vai num ZIP próprio (midia/uploads/<nome>.pagina-web.zip) com a entrada, o que ela
 // cita por caminho relativo (HTML, CSS com url() e @import, caminhos inteiros escritos no
 // JS) e os arquivos de página (estilo, programa, imagem, fonte, som) da pasta dela e das
-// subpastas. Nunca entram: material do professor (pasta ou nome), programa, ficha, manifesto,
-// Markdown e o que a área protegida não serve. A unidade ganha em files o item
+// subpastas. Só o que é DA UNIDADE (revisão do AG9c, pageMembers): página de outra apostila,
+// o índice e a subpasta de outra página web (simulador) não entram, mesmo com link, porque o
+// token de uma unidade serve qualquer arquivo do ZIP dela. Nunca entram também: material do
+// professor (pasta ou nome), programa, ficha, manifesto, Markdown, PDF e o que a área
+// protegida não serve; anexo só quando a página o cita (e ele continua na Biblioteca). A unidade ganha em files o item
 // { type: 'pagina-web', path: '/uploads/<nome>', entrada, secoes, atividades }, que o servidor
 // confere (utils/paginaWeb.js) e o import do pacote reescreve se o nome do arquivo mudar.
 import { buildZip, extensionOf } from './zipWriter.js'
-import { URL_SCHEME, baseName, clip, compareNames, dirName, formatCount, htmlLocalReferences, htmlTitle, humanize, joinRelative, lookupKey, shortPath, splitTarget, stemOf } from './materialText.js'
+import { URL_SCHEME, baseName, clip, compareNames, dirName, formatCount, htmlTaggedReferences, htmlTitle, humanize, joinRelative, lookupKey, shortPath, splitTarget, stemOf } from './materialText.js'
 import { leaveOut, warn } from './unitReport.js'
 
-// O que a área protegida serve (CONTENT_TYPES de backend/utils/paginaWeb.js).
+// O que a área protegida serve (CONTENT_TYPES de backend/utils/paginaWeb.js), menos o PDF: o
+// navegador não abre PDF numa página em sandbox (o Chromium recusa), então o PDF da apostila
+// fica na Biblioteca, como antes (AG9a).
 export const PAGINA_WEB_EXTENSIONS = new Set(['.html', '.htm', '.xhtml', '.css', '.js', '.mjs', '.json', '.map', '.txt', '.csv', '.xml', '.vtt', '.svg',
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico', '.bmp', '.woff', '.woff2', '.ttf', '.otf',
-  '.mp3', '.wav', '.ogg', '.oga', '.m4a', '.mp4', '.webm', '.ogv', '.pdf', '.wasm'])
-// Da pasta da página entram sozinhos só os arquivos de página; PDF e vídeo só quando citados.
-const FOLDER_EXTENSIONS = new Set([...PAGINA_WEB_EXTENSIONS].filter((ext) => !['.pdf', '.mp4', '.webm', '.ogv'].includes(ext)))
+  '.mp3', '.wav', '.ogg', '.oga', '.m4a', '.mp4', '.webm', '.ogv', '.wasm'])
+// Da pasta da página entram sozinhos só os arquivos de página; vídeo só quando citado.
+const FOLDER_EXTENSIONS = new Set([...PAGINA_WEB_EXTENSIONS].filter((ext) => !['.mp4', '.webm', '.ogv'].includes(ext)))
 const PARSED_EXTENSIONS = new Set(['.html', '.htm', '.xhtml', '.css', '.js', '.mjs', '.svg'])
 export const PAGINA_WEB_ITEM_ID = /^[A-Za-z0-9_.:-]{1,100}$/
 export const MAX_PAGINA_WEB_ITEMS = 200
@@ -69,22 +74,27 @@ export function declaredItems(htmlTexts) {
   return { secoes, atividades, invalidos }
 }
 
-// Destinos locais citados por um arquivo de página (relativos a ele).
+// Destinos locais citados por um arquivo de página (relativos a ele): [{ raw, kind }], kind
+// 'link' (a, area: o aluno clica e a página troca), 'quadro' (iframe, frame: outra página
+// dentro dela) ou 'recurso' (o resto: imagem, estilo, programa, fonte, som...).
+const LINK_TAGS = new Set(['a', 'area'])
+const FRAME_TAGS = new Set(['iframe', 'frame'])
 function references(text, ext) {
   const out = []
   const value = String(text || '')
+  const add = (raw, kind = 'recurso') => out.push({ raw, kind })
   const cssUrls = (css) => {
-    for (const match of css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)/gi)) out.push(match[1] ?? match[2] ?? match[3] ?? '')
-    for (const match of css.matchAll(/@import\s+(?:"([^"]+)"|'([^']+)')/gi)) out.push(match[1] ?? match[2] ?? '')
+    for (const match of css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)/gi)) add(match[1] ?? match[2] ?? match[3] ?? '')
+    for (const match of css.matchAll(/@import\s+(?:"([^"]+)"|'([^']+)')/gi)) add(match[1] ?? match[2] ?? '')
   }
   if (ext === '.css') { cssUrls(value); return out }
   if (ext === '.js' || ext === '.mjs') return out
-  htmlLocalReferences(value).forEach((raw) => out.push(raw))
+  htmlTaggedReferences(value).forEach(({ tag, value: raw }) => add(raw, LINK_TAGS.has(tag) ? 'link' : FRAME_TAGS.has(tag) ? 'quadro' : 'recurso'))
   for (const match of value.matchAll(/\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
-    String(match[1] ?? match[2] ?? '').split(',').forEach((part) => out.push(part.trim().split(/\s+/)[0] || ''))
+    String(match[1] ?? match[2] ?? '').split(',').forEach((part) => add(part.trim().split(/\s+/)[0] || ''))
   }
   cssUrls(value)
-  for (const match of value.matchAll(/\b(?:import|from)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) out.push(match[1])
+  for (const match of value.matchAll(/\b(?:import|from)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) add(match[1])
   return out
 }
 
@@ -96,19 +106,58 @@ function scriptPaths(text) {
   return out
 }
 
+const isHtmlPath = (caminho) => /\.x?html?$/i.test(caminho)
+const folderPrefix = (folder) => (folder ? `${folder}/` : '')
+
 // Os arquivos da página: a entrada, o que ela cita (de arquivo em arquivo) e os arquivos de
 // página da pasta dela. isExcluded(arquivo): professor, programa, ficha... nunca entram.
-async function pageMembers({ entry, folder, index, files, readText, isExcluded }) {
-  const allowed = (file) => file && !isExcluded(file) && PAGINA_WEB_EXTENSIONS.has(extensionOf(file.caminho))
+// O que é de outra unidade nunca entra (o token de uma unidade não pode servir outra, que
+// pode estar bloqueada para o aluno): otherEntries são as entradas e versões das outras
+// apostilas do pacote, e ownerFolder(caminho) diz de qual pasta de página web (a mais funda
+// que contém o caminho) o arquivo é. Por isso:
+// - página HTML e destino de link ou quadro só entram de dentro da pasta da própria página
+//   (o "Anterior/Próximo" e o índice do pacote não puxam as outras apostilas para o ZIP);
+// - recurso citado (estilo, programa, imagem) entra de qualquer pasta (a pasta comum assets/);
+// - da varredura da pasta fica de fora a subpasta de outra página web (um simulador).
+// Devolve { members, missing (citados que não estão no pacote), fora (links e quadros que
+// não entram: outra unidade ou fora da pasta), quadros (iframe local: não abre na área
+// protegida) }.
+async function pageMembers({ entry, folder, index, files, readText, isExcluded, isAttachment, otherEntries, ownerFolder }) {
+  const allowed = (file) => file && !isExcluded(file) && !otherEntries.has(file) && PAGINA_WEB_EXTENSIONS.has(extensionOf(file.caminho))
+  const prefix = folderPrefix(folder)
+  const ownFolder = (caminho) => caminho.startsWith(prefix) && ownerFolder(caminho) === folder
   const members = [entry]
   const seen = new Set([entry])
   const entryFolder = dirName(entry.caminho)
   const missing = []
-  const resolve = (from, raw) => {
+  const fora = []
+  const quadros = []
+  const local = (raw) => {
     const { path } = splitTarget(raw)
-    if (!path || URL_SCHEME.test(path) || path.startsWith('/') || path.startsWith('#')) return null
-    const target = joinRelative(from, path)
-    return target !== null ? index.get(lookupKey(target)) || null : null
+    return path && !URL_SCHEME.test(path) && !path.startsWith('/') && !path.startsWith('#') ? path : ''
+  }
+  const consider = (from, raw, kind) => {
+    const path = local(raw)
+    if (!path) return null
+    const caminho = joinRelative(from, path)
+    if (caminho === null) return null
+    if (kind === 'quadro') quadros.push(raw)
+    const document = kind !== 'recurso' || isHtmlPath(caminho)
+    const target = index.get(lookupKey(caminho)) || null
+    if (document && (!ownFolder(caminho) || (target && otherEntries.has(target)))) {
+      fora.push(raw)
+      return null
+    }
+    if (!target) {
+      missing.push(raw)
+      return null
+    }
+    // Link para o que a área protegida não serve (PDF, anexo, material do professor).
+    if (document && !allowed(target)) {
+      fora.push(raw)
+      return null
+    }
+    return target
   }
   for (let position = 0; position < members.length && members.length < MAX_PAGE_FILES; position += 1) {
     const file = members[position]
@@ -116,14 +165,18 @@ async function pageMembers({ entry, folder, index, files, readText, isExcluded }
     if (!PARSED_EXTENSIONS.has(ext)) continue
     const text = await readText(file)
     if (text === null) continue
-    const found = references(text, ext).map((raw) => {
-      const target = resolve(dirName(file.caminho), raw)
-      const { path } = splitTarget(raw)
-      if (!target && path && !URL_SCHEME.test(path) && !path.startsWith('/') && joinRelative(dirName(file.caminho), path) !== null) missing.push(raw)
-      return target
-    })
+    const from = dirName(file.caminho)
+    const found = references(text, ext).map(({ raw, kind }) => consider(from, raw, kind))
     if (ext === '.js' || ext === '.mjs') {
-      scriptPaths(text).forEach((raw) => found.push(resolve(entryFolder, raw) || resolve(dirName(file.caminho), raw)))
+      // Caminho escrito no programa: vale a partir da página ou do próprio .js (sem aviso de
+      // falta: um texto entre aspas nem sempre é arquivo).
+      scriptPaths(text).forEach((raw) => {
+        const path = local(raw)
+        if (!path) return
+        const target = [entryFolder, from].map((base) => joinRelative(base, path)).filter((caminho) => caminho !== null)
+          .map((caminho) => ((!isHtmlPath(caminho) || ownFolder(caminho)) ? index.get(lookupKey(caminho)) : null)).find(Boolean)
+        found.push(target || null)
+      })
     }
     for (const target of found) {
       if (!target || seen.has(target) || !allowed(target)) continue
@@ -131,17 +184,17 @@ async function pageMembers({ entry, folder, index, files, readText, isExcluded }
       members.push(target)
     }
   }
-  // A pasta da página e as subpastas: estilo, programa, imagem, fonte e som que o programa
-  // pode montar pelo nome.
-  const prefix = folder ? `${folder}/` : ''
-  files.filter((file) => file.caminho.startsWith(prefix) && !seen.has(file) && allowed(file) && FOLDER_EXTENSIONS.has(extensionOf(file.caminho)))
+  // A pasta da página e as subpastas (menos a de outra página web e a de anexos, que são da
+  // Biblioteca): estilo, programa, imagem, fonte e som que o programa pode montar pelo nome.
+  files.filter((file) => !seen.has(file) && ownFolder(file.caminho) && allowed(file) && !isAttachment(file) && FOLDER_EXTENSIONS.has(extensionOf(file.caminho)))
     .sort((a, b) => compareNames(a.caminho, b.caminho))
     .forEach((file) => {
       if (members.length >= MAX_PAGE_FILES) return
       seen.add(file)
       members.push(file)
     })
-  return { members, missing: [...new Set(missing)] }
+  const unique = (list) => [...new Set(list)]
+  return { members, missing: unique(missing), fora: unique(fora), quadros: unique(quadros) }
 }
 
 // Pasta comum de uma lista de caminhos ('a/b/x.html' e 'a/b/c/y.js' -> 'a/b').
@@ -217,16 +270,26 @@ export async function choosePaginasWeb({ modules, readText, roleOf, report }) {
 // Passo 2, depois das chaves e antes da Biblioteca: monta o ZIP de cada página web. Os
 // arquivos dela ficam fora da Biblioteca (pageFiles) e do "ficou de fora". Devolve
 // { uploads: [{ caminho, data, origem, apostila }], pageFiles: Set }.
-export async function buildPaginasWeb({ modules, index, files, readText, tryRead, isExcluded, uploadNameFor, limits, report }) {
+const quoteList = (list, max = 5) => `${list.slice(0, max).map((raw) => `"${clip(raw, 60)}"`).join(', ')}${list.length > max ? ` e mais ${formatCount(list.length - max)}` : ''}`
+export async function buildPaginasWeb({ modules, index, files, readText, tryRead, isExcluded, isAttachment = () => false, uploadNameFor, limits, report }) {
   const uploads = []
   const pageFiles = new Set()
   report.paginasWeb = []
+  const all = modules.flatMap((module) => module.apostilas)
+  const filesOf = (apostila) => [apostila.file, ...(apostila.versoes || []), apostila.paginaWeb && apostila.paginaWeb.entry].filter(Boolean)
+  const folderOf = (apostila) => apostila.paginaWeb.folder ?? dirName(apostila.paginaWeb.entry.caminho)
+  const pageFolders = [...new Set(all.filter((apostila) => apostila.paginaWeb).map(folderOf))]
+  // A pasta de página web mais funda que contém o caminho (de quem é o arquivo), ou null.
+  const ownerFolder = (caminho) => pageFolders.filter((folder) => caminho.startsWith(folderPrefix(folder)))
+    .reduce((best, folder) => (best === null || folder.length > best.length ? folder : best), null)
   for (const module of modules) {
     for (const apostila of module.apostilas) {
       if (!apostila.paginaWeb || !apostila.key) continue
       const { entry } = apostila.paginaWeb
-      const folder = apostila.paginaWeb.folder ?? dirName(entry.caminho)
-      const { members, missing } = await pageMembers({ entry, folder, index, files, readText, isExcluded })
+      const folder = folderOf(apostila)
+      const own = new Set(filesOf(apostila))
+      const otherEntries = new Set(all.filter((other) => other !== apostila).flatMap(filesOf).filter((file) => !own.has(file)))
+      const { members, missing, fora, quadros } = await pageMembers({ entry, folder, index, files, readText, isExcluded, isAttachment, otherEntries, ownerFolder })
       const entries = []
       let total = 0
       for (const member of members) {
@@ -243,8 +306,9 @@ export async function buildPaginasWeb({ modules, index, files, readText, tryRead
       }
       const base = commonFolder(entries.map((item) => item.member.caminho))
       const inside = (caminho) => (base ? caminho.slice(base.length + 1) : caminho)
+      // Os ids da ponte de progresso: só das páginas HTML desta unidade (todas da pasta dela).
       const htmlTexts = []
-      for (const item of entries.filter((entryItem) => /\.x?html?$/i.test(entryItem.member.caminho))) htmlTexts.push((await readText(item.member)) || '')
+      for (const item of entries.filter((entryItem) => isHtmlPath(entryItem.member.caminho))) htmlTexts.push((await readText(item.member)) || '')
       const { secoes, atividades, invalidos } = declaredItems(htmlTexts)
       let data
       try {
@@ -266,9 +330,13 @@ export async function buildPaginasWeb({ modules, index, files, readText, tryRead
       }
       uploads.push({ caminho: `midia/uploads/${filename}`, data, origem: entry.caminho, apostila })
       report.paginasWeb.push({ unidade: apostila.title || '', origem: shortPath(entry.caminho), arquivos: entries.length, bytes: data.length, secoes: secoes.length, atividades: atividades.length, semTexto: !!apostila.semTexto })
-      warn(report, 'pagina_web', `"${shortPath(entry.caminho)}" entrou como página web: o aluno abre a página como ela é, numa área protegida, sem internet (${formatCount(entries.length)} ${entries.length === 1 ? 'arquivo' : 'arquivos'}).${apostila.semTexto ? ' Ela não tem versão em texto.' : ' O texto fica como "Versão em texto" no leitor.'}`, { caminho: entry.caminho, nivel: 'info' })
-      if (invalidos.length) warn(report, 'pagina_web_id', `"${shortPath(entry.caminho)}" declara ids de seção ou atividade fora do padrão (letras sem acento, números e _ . : -, até 100 caracteres): ${invalidos.slice(0, 5).map((id) => `"${clip(id, 40)}"`).join(', ')}; eles não contam no progresso.`, { caminho: entry.caminho })
-      if (missing.length) warn(report, 'pagina_web_faltando', `"${shortPath(entry.caminho)}" cita ${missing.slice(0, 5).map((raw) => `"${clip(raw, 60)}"`).join(', ')}${missing.length > 5 ? ` e mais ${formatCount(missing.length - 5)}` : ''}, que não ${missing.length === 1 ? 'está' : 'estão'} na pasta; na página, ${missing.length === 1 ? 'esse arquivo não abre' : 'esses arquivos não abrem'}.`, { caminho: entry.caminho })
+      const nome = shortPath(entry.caminho)
+      warn(report, 'pagina_web', `"${nome}" entrou como página web: o aluno abre a página como ela é, numa área protegida, sem internet (arquivos: ${formatCount(entries.length)}).${apostila.semTexto ? ' Ela não tem versão em texto.' : ' O texto fica como "Versão em texto" no leitor.'}`, { caminho: entry.caminho, nivel: 'info' })
+      if (invalidos.length) warn(report, 'pagina_web_id', `"${nome}" declara ids de seção ou atividade fora do padrão (letras sem acento, números e _ . : -, até 100 caracteres), que não contam no progresso: ${quoteList(invalidos.map((id) => clip(id, 40)))}.`, { caminho: entry.caminho })
+      if (missing.length) warn(report, 'pagina_web_faltando', `"${nome}": arquivos citados que não estão no pacote (na página, não abrem): ${quoteList(missing)}.`, { caminho: entry.caminho })
+      if (quadros.length) warn(report, 'pagina_web_quadro', `"${nome}" mostra outra página dentro dela (iframe): ${quoteList(quadros)}. Na área protegida isso não abre (o quadro fica em branco). Troque por um link para a página; um simulador na pasta de simuladores já vira uma unidade própria do módulo.`, { caminho: entry.caminho })
+      const links = fora.filter((raw) => !quadros.includes(raw))
+      if (links.length) warn(report, 'pagina_web_links', `"${nome}": links que não abrem dentro da página (outra apostila ou unidade, fora da pasta dela, PDF ou anexo): ${quoteList(links)}. Cada unidade abre só a própria página; o aluno passa de uma unidade para outra pelo leitor do IClass, e PDF e anexos ficam na Biblioteca.`, { caminho: entry.caminho, nivel: 'info' })
     }
   }
   return { uploads, pageFiles }

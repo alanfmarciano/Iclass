@@ -72,7 +72,9 @@ export default function SumarioUnidade({ html, articleRef, variant = 'computador
     )
   }
   return (
-    <Card className="hidden lg:block" data-testid="sumario-computador">
+    // Some quando o leitor mostra a página web da unidade (fase 4, AG9c): os títulos são os da
+    // versão em texto, que fica escondida (data-leitor="web" na coluna, em ModulosPage.jsx).
+    <Card className="hidden lg:block group-data-[leitor=web]/leitor:!hidden" data-testid="sumario-computador">
       <CardHeader title={OUTLINE_TITLE} />
       <CardBody>
         <nav aria-label={OUTLINE_TITLE}>

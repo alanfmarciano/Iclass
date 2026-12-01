@@ -3,10 +3,13 @@
 // exemplo (test/fixtures/l4u/pagina-web-exemplo, com um script de sonda a mais) e o aluno
 // abre a unidade:
 // - a página abre num iframe sandbox="allow-scripts", pelo endereço com o token curto (nunca
-//   a sessão), com a CSP 'sandbox allow-scripts' sem allow-same-origin;
+//   a sessão), com a CSP 'sandbox allow-scripts' sem allow-same-origin, dentro do quadro de
+//   fora do IClass (srcdoc, sem programa);
 // - de dentro dela, fetch('/api/...'), XHR, document.cookie, localStorage, sessionStorage,
 //   window.top.location, window.open e uma URL externa falham, e nada disso chega ao
 //   servidor;
+// - o próprio quadro da página não navega para a internet (location.href para o YouTube e o
+//   Vimeo, que o leitor deixa para a Biblioteca) nem para a API do IClass: o pedido nem sai;
 // - o exercício em JS da própria página funciona (confere a resposta);
 // - a mensagem de progresso válida aparece no progresso do aluno (a atividade e, no fim, a
 //   unidade concluída); a malformada (da própria página) e a de outra janela são ignoradas;
@@ -25,7 +28,9 @@ const FIXTURE = path.join(__dirname, '..', 'fixtures', 'l4u', 'pagina-web-exempl
 const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 // O título do iframe leva o nome da unidade na estrutura do curso (não o da página).
 const UNIT_NAME = 'Trabalho Remoto + VPN + Segurança';
+// O quadro de fora (do IClass) e, dentro dele, o iframe da página.
 const FRAME = `iframe[title="Material interativo: ${UNIT_NAME}"]`;
+const INNER = 'iframe[data-pagina-web]';
 const TEXTO = '# Resistores e a lei de Ohm\n\nUm resistor dificulta a passagem da corrente elétrica.\n\nA lei de Ohm: V = R × I.\n';
 
 // A sonda roda dentro da página, no carregamento, e escreve o resultado de cada tentativa
@@ -156,9 +161,13 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         expect(resposta.headers()['x-content-type-options']).toBe('nosniff');
         expect(resposta.headers()['content-type']).toMatch(/^text\/html/);
 
-        const iframe = page.locator(FRAME);
+        // O quadro de fora não tem programa nem sandbox próprio (é do IClass); o da página tem
+        // só allow-scripts.
+        await expect(page.locator(FRAME)).not.toHaveAttribute('src', /./);
+        expect(await page.locator(FRAME).getAttribute('srcdoc')).not.toMatch(/<script/i);
+        const iframe = page.frameLocator(FRAME).locator(INNER);
         await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
-        const src = await iframe.getAttribute('src');
+        const src = (await iframe.getAttribute('src')).replace(/^https?:\/\/[^/]+/, '');
         const sessao = await page.evaluate(() => JSON.parse(localStorage.getItem('iclass-v3-auth') || '{}').sessionToken || '');
         expect(sessao).not.toBe('');
         // Sem a entrada gravada (ZIP enviado como arquivo da unidade), o endereço termina na
@@ -166,7 +175,7 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         expect(src).toMatch(/^\/pagina-web\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\/(index\.html)?$/);
         expect(src).not.toContain(sessao);
 
-        const frame = page.frameLocator(FRAME);
+        const frame = page.frameLocator(FRAME).frameLocator(INNER);
         await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm');
         await expect(frame.locator('#sonda')).not.toBeEmpty({ timeout: 10000 });
         const sonda = JSON.parse(await frame.locator('#sonda').textContent());
@@ -197,6 +206,7 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         await expect(page.getByTestId('pagina-web-resumo')).toContainText('Atividades feitas: 1 de 1', { timeout: 10000 });
         let progresso = await progressoNoServidor(page);
         expect(progresso[`${UNIT}#itens`]).toEqual(expect.arrayContaining(['atividade:ohm-1', 'secao:intro']));
+        // Seção e atividade não concluem a unidade (nem na tela, nem no servidor).
         // Nem as malformadas da página nem a da janela de cima marcaram a unidade.
         expect(progresso[UNIT]).toBeFalsy();
         // A mensagem com outra chave não mexeu na outra unidade.
@@ -207,6 +217,8 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         await expect(page.getByText('Concluída', { exact: true })).toBeVisible({ timeout: 10000 });
         progresso = await progressoNoServidor(page);
         expect(progresso[UNIT]).toBe(true);
+        // Concluída, a lista de seções e atividades sai (concluída vale tudo).
+        expect(progresso[`${UNIT}#itens`]).toBeUndefined();
         expect(pedidosDaPagina).toEqual([]);
         bloqueados.forEach((linha) => expect(linha).toMatch(/ csp$|ERR_BLOCKED_BY_CSP/));
 
@@ -215,6 +227,23 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         await expect(page.locator('article.prose-iclass h1')).toHaveText('Resistores e a lei de Ohm');
         await page.getByRole('button', { name: 'Material interativo' }).click();
         await expect(page.locator(FRAME)).toBeVisible();
+
+        // O script da página tenta levar o próprio quadro para fora: o YouTube e o Vimeo (que o
+        // frame-src do leitor deixa, para a Biblioteca) e a API do IClass. O quadro de fora só
+        // deixa abrir a pasta da página: o pedido não sai (nem chega a ser feito).
+        const pedidos = [];
+        // Só os pedidos dos quadros (a casca relê o progresso dela pela janela de cima).
+        page.on('request', (req) => { if (req.frame() !== page.mainFrame()) pedidos.push(req.url()); });
+        for (const destino of ['https://www.youtube.com/embed/x?dados=segredo', 'https://player.vimeo.com/video/1?d=segredo', '/api/student/progress?email=aluno%40teste.local']) {
+            await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
+            const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+            expect(quadro, 'o quadro da página').toBeTruthy();
+            await quadro.evaluate((url) => { location.href = url; }).catch(() => {});
+            await page.waitForTimeout(1500);
+            await page.getByRole('button', { name: 'Recarregar' }).click();
+        }
+        expect(pedidos.filter((url) => /youtube|vimeo|\/api\/student\/progress/.test(url))).toEqual([]);
+        expect(page.url()).toContain(`/aluno/modulos?unidade=${UNIT}`);
     } finally {
         await context.close();
     }
@@ -226,7 +255,7 @@ test('[UC-MATERIAL-108] a 375 px: tela cheia dentro do IClass pelo teclado, sem 
     const { context, page } = await entrarComoAluno(browser, MOBILE);
     try {
         await page.goto(`/aluno/modulos?unidade=${UNIT}`);
-        const frame = page.frameLocator(FRAME);
+        const frame = page.frameLocator(FRAME).frameLocator(INNER);
         await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
         const medidas = await page.evaluate((selector) => {
             const main = document.querySelector('main');

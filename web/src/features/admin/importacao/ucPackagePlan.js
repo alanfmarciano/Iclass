@@ -497,12 +497,14 @@ export async function planUnitPackage(source, options = {}) {
     }
   }
   // O ZIP de cada página web, antes da Biblioteca: o que vai nele não vai sozinho para lá.
+  // Anexo citado pela página vai no ZIP dela e continua na Biblioteca; solto, só na Biblioteca.
+  const isAttachment = (file) => roleOfPath(file.caminho.split('/'), '').role === 'anexo'
   const paginas = paginaWebOn ? await buildPaginasWeb({
-    modules, index, files, readText, tryRead, uploadNameFor, limits, report,
+    modules, index, files, readText, tryRead, uploadNameFor, limits, report, isAttachment,
     isExcluded: (file) => special.has(file) || PROGRAM_EXTENSIONS.has(extensionOf(file.caminho)) || MARKDOWN_EXTENSIONS.has(extensionOf(file.caminho))
-      || ['professor'].includes(roleOfPath(file.caminho.split('/'), '').role),
+      || ['professor'].includes(roleOfPath(file.caminho.split('/'), '').role) || (roleOf.get(file) || {}).tipo === 'indice_modulo',
   }) : { uploads: [], pageFiles: new Set() }
-  paginas.pageFiles.forEach((file) => { htmlSupport.add(file); placed.add(file) })
+  paginas.pageFiles.forEach((file) => { if (!isAttachment(file)) { htmlSupport.add(file); placed.add(file) } })
   for (const module of modules) placeLibrary(module.inside, module.id, (file) => module.roles.get(file) || { role: 'livre' })
   for (const group of courseGroups) {
     // Arquivo solto na raiz (fora da ficha, do índice e do manifesto) e pasta sem papel:

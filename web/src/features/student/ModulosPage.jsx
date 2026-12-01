@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ArrowUp, BookOpen, CheckCircle2, FileText, Highlighter, History, Lock, MessageSquare, NotebookPen, Printer, Puzzle, Reply, Search, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowUp, BookOpen, CheckCircle2, Highlighter, History, Lock, MessageSquare, NotebookPen, Printer, Reply, Search, Trash2, X } from 'lucide-react'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -28,7 +28,8 @@ import SumarioUnidade from './leitor/SumarioUnidade'
 import NavegacaoUnidades, { PosicaoUnidade, unitNeighbors } from './leitor/NavegacaoUnidades'
 import NotaDaUnidade from './leitor/NotaDaUnidade'
 import { enhanceContent } from './leitor/enhanceContent'
-import PaginaWebFrame, { PaginaWebResumo, usePaginaWebGravacao } from './leitor/PaginaWebFrame'
+import PaginaWebFrame, { AlternarPaginaWeb, gravarProgresso } from './leitor/PaginaWebFrame'
+import { concludeUnit } from './leitor/paginaWebProgresso'
 import {
   annotationIdForNew,
   clearReadingPosition,
@@ -159,11 +160,8 @@ export default function ModulosPage() {
   const [copyStatus, setCopyStatus] = useState('')
   const [manualCopy, setManualCopy] = useState(null)
   const copyStatusTimerRef = useRef(null)
-  // Página web da unidade (fase 4, AG9c): a unidade importada de uma apostila HTML rica abre
-  // a página como ela é (leitor/PaginaWebFrame.jsx); "Versão em texto" mostra a conversão.
-  // Começa no texto quando o endereço pede um trecho dele (?busca= ou ?paragrafo=).
+  // Página web da unidade (AG9c, leitor/PaginaWebFrame.jsx) ou a versão em texto dela.
   const [textMode, setTextMode] = useState(false)
-  const [pageItems, setPageItems] = useState(null)
 
   const completed = (progress.data && progress.data.completedUnits) || {}
   const modules = readerModules(courseData, released)
@@ -185,8 +183,6 @@ export default function ModulosPage() {
   // "Unidade X de Y" e Anterior/Próxima só entre as liberadas (fase 4, AG3; D4 do G3).
   const neighbors = useMemo(() => (openUnit ? unitNeighbors(units, released, openUnit.key) : null), [openUnit, units, released])
   const readingTarget = openUnit ? { email, courseId, unitKey: openUnit.key } : null
-  // A ponte de progresso grava na chave da unidade mostrada (nunca na prévia).
-  const savePageItem = usePaginaWebGravacao({ email, preview: !!preview, onSaved: progress.refetch, onError: (e) => toast.error(e.message) })
   const pageMode = !!(openUnit && openUnit.paginaWeb && !textMode)
   const showText = !pageMode
 
@@ -195,7 +191,6 @@ export default function ModulosPage() {
     // Voltar a esta unidade com o mesmo ?paragrafo= (voltar do navegador) marca de novo.
     paragraphDoneRef.current = ''
     setTextMode(!!(highlightTerm || paragraphParam))
-    setPageItems(null)
     setOpenUnit(unit)
     setBlockedUnit('')
     let text = courseData[unit.key]
@@ -294,9 +289,8 @@ export default function ModulosPage() {
 
   async function markDone(done) {
     if (!openUnit || preview) return
-    const next = { ...completed, [openUnit.key]: done }
     try {
-      await api.post('/api/student/progress', { email, completedUnits: next })
+      await gravarProgresso(email, (current) => concludeUnit(current, openUnit.key, done))
       progress.refetch()
       toast.success(done ? 'Unidade concluída' : 'Conclusão removida')
     } catch (e) {
@@ -571,11 +565,7 @@ export default function ModulosPage() {
         <Button variant="ghost" icon={ArrowLeft} onClick={backToModules}>Voltar aos módulos</Button>
         <Badge tone={completed[openUnit.key] ? 'success' : 'neutral'}>{completed[openUnit.key] ? 'Concluída' : 'Em estudo'}</Badge>
         <Button size="sm" variant="secondary" icon={CheckCircle2} disabled={!!preview} title={preview ? PREVIEW_DISABLED_TEXT : undefined} onClick={() => markDone(!completed[openUnit.key])}>{completed[openUnit.key] ? 'Desmarcar' : 'Concluir unidade'}</Button>
-        {openUnit.paginaWeb && (
-          <Button type="button" size="sm" variant="secondary" icon={textMode ? Puzzle : FileText} onClick={() => setTextMode((on) => !on)} data-testid="alternar-pagina-web">
-            {textMode ? 'Material interativo' : 'Versão em texto'}
-          </Button>
-        )}
+        {openUnit.paginaWeb && <AlternarPaginaWeb textMode={textMode} onToggle={() => setTextMode((on) => !on)} />}
         {showText && <Button type="button" size="sm" variant={annotateMode ? 'primary' : 'secondary'} icon={Highlighter} aria-pressed={annotateMode} onClick={() => setAnnotateMode((on) => !on)}>Anotar trechos</Button>}
         {printAllowed && (
           <Button size="sm" variant="secondary" icon={Printer} className="ml-auto" aria-label="Imprimir ou salvar em PDF" title="Imprimir ou salvar em PDF" onClick={printer.print}>
@@ -643,8 +633,7 @@ export default function ModulosPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4">
         <Card className={pageMode ? 'min-w-0 p-3 sm:p-6' : 'min-w-0 p-6'}>
           {showText && <SumarioUnidade html={html} articleRef={articleRef} variant="celular" />}
-          {pageMode && <PaginaWebFrame key={openUnit.key} unitKey={openUnit.key} title={openUnit.title} courseId={courseId} studentClass={studentClass} preview={!!preview} onItem={(item) => savePageItem(openUnit.key, item)} onLoaded={setPageItems} />}
-          {pageMode && <PaginaWebResumo map={completed} unitKey={openUnit.key} items={pageItems} />}
+          {pageMode && <PaginaWebFrame key={openUnit.key} unitKey={openUnit.key} title={openUnit.title} courseId={courseId} studentClass={studentClass} email={email} progresso={completed} preview={!!preview} onSaved={progress.refetch} onError={(e) => toast.error(e.message)} />}
           <article ref={articleRef} hidden={pageMode} className="prose-iclass cursor-text [&_[data-anotar]]:cursor-pointer [&_h1]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h2]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h3]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_h4]:scroll-mt-[calc(var(--leitor-topo,0px)+1rem)] [&_p]:scroll-mt-[var(--leitor-topo,0px)] [&_li]:scroll-mt-[var(--leitor-topo,0px)] [&_blockquote]:scroll-mt-[var(--leitor-topo,0px)]" dangerouslySetInnerHTML={{ __html: html || '<p>Conteúdo indisponível.</p>' }} />
           <div className="mt-8 pt-5 border-t border-border">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -672,8 +661,8 @@ export default function ModulosPage() {
           )}
         </Card>
 
-        <div className="space-y-4">
-          {showText && <SumarioUnidade html={html} articleRef={articleRef} variant="computador" />}
+        <div className="group/leitor space-y-4" data-leitor={pageMode ? 'web' : undefined}>
+          <SumarioUnidade html={html} articleRef={articleRef} variant="computador" />
           {/* Caderno da unidade que se salva sozinho (fase 4, AG4; UXA-18): uma nota por
               unidade (key), presa à unidade em que foi digitada. */}
           <NotaDaUnidade key={openUnit.key} unitKey={openUnit.key} email={email} preview={!!preview} />

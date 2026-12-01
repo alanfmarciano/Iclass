@@ -176,7 +176,7 @@ router.get('/api/pagina-web/acesso', validateAnySession, async (req, res) => {
     // arquivo da unidade), os que o HTML do próprio ZIP guardado declara.
     let { secoes, atividades } = found.page;
     if (!secoes.length && !atividades.length) {
-        const declared = await paginaWeb.declaredItemsOfZip(path.join(runtimePaths.UPLOADS_DIR, found.page.filename));
+        const declared = await paginaWeb.declaredItemsOfZip(path.join(runtimePaths.UPLOADS_DIR, found.page.filename), found.page.entrada);
         secoes = declared.secoes;
         atividades = declared.atividades;
     }

@@ -99,9 +99,18 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    uma versão em texto curta que diz o que ela é. A versão HTML rica de um `.md` também
    vira a página web da unidade do `.md`. As marcas `data-iclass-secao="..."` e
    `data-iclass-atividade="..."` declaram os ids que a página pode avisar no progresso
-   (veja o guia). Página que, com tudo o que usa, passa do limite de um arquivo do
-   pacote fica só com o texto (aviso `pagina_web_grande`); arquivo citado que falta vira
-   aviso (`pagina_web_faltando`). A importação só em texto (sem página web) continua
+   (veja o guia); valem só os das páginas da própria apostila. **Cada ZIP leva só o que é
+   da unidade**: a página, os arquivos da pasta dela (menos a subpasta de outra página web,
+   como `simuladores/<nome>/`) e o que ela cita como estilo, programa, imagem ou fonte
+   (de qualquer pasta, como `assets/`). Página de outra apostila, o índice e o PDF não
+   entram, mesmo com link ("Índice", "Anterior", "Próximo", "PDF"): o token de uma unidade
+   liberada nunca serve a página de outra, que pode estar bloqueada para o aluno. Esses
+   links viram um aviso informativo (`pagina_web_links`), e o PDF da apostila continua na
+   Biblioteca do módulo (o navegador não abre PDF na área protegida). Um `<iframe>` com
+   outra página dentro da apostila não abre na área protegida (aviso `pagina_web_quadro`).
+   Página que, com tudo o que usa, passa do limite de um arquivo do pacote fica só com o
+   texto (aviso `pagina_web_grande`); arquivo citado que falta vira aviso
+   (`pagina_web_faltando`). A importação só em texto (sem página web) continua
    existindo como opção do planejador (`paginaWeb: false`): nela, a página não convertida
    vai como ZIP escondido, com o aviso, e o aviso do módulo diz que ele ficou sem
    unidade. Prefira sempre o `.md` para o texto.

@@ -24,7 +24,12 @@
 // - os cabeçalhos da resposta: CSP com 'sandbox allow-scripts' (vale também se a URL for
 //   aberta fora do iframe: origem opaca, sem cookie nem localStorage do IClass), tudo só da
 //   própria página, connect-src 'none' (nada de fetch, XHR, WebSocket ou beacon),
-//   form-action 'none', frame-ancestors 'self' e base-uri 'none'; nosniff e o tipo real.
+//   frame-src e worker-src 'none', form-action 'none', frame-ancestors 'self' e base-uri
+//   'none'; nosniff e o tipo real. A NAVEGAÇÃO do próprio quadro (location.href = ...) não
+//   é desta política: quem a limita é o frame-src da página que contém o quadro. Por isso a
+//   casca (PaginaWebFrame.jsx) põe o iframe da página dentro de um quadro do próprio IClass
+//   cuja política só deixa abrir /pagina-web/<token>/ (o frame-src geral do leitor deixa o
+//   YouTube e o Vimeo da Biblioteca, que a página usaria para mandar dados para fora).
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -32,6 +37,10 @@ const zipInspect = require('./zipInspect.js');
 
 const TOKEN_TTL_MS = 20 * 60 * 1000;
 const MAX_GRANTS = 5000;
+// Concessões vivas de uma pessoa (cada "Recarregar" e cada unidade aberta pede uma): passou
+// disto, sai a mais antiga DELA. Assim um aluno que pede tokens sem parar não enche a memória
+// nem derruba a página aberta dos colegas.
+const MAX_GRANTS_PER_PERSON = 40;
 const TOKEN_SECRET = crypto.randomBytes(32);
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,300}\.[A-Za-z0-9_-]{43}$/;
 // Ids de seção e de atividade que a página declara e manda na ponte de progresso.
@@ -127,17 +136,23 @@ function signature(payload) {
 
 const grants = new Map();
 
-function pruneGrants(now) {
+const personOf = grant => `${grant.role}:${grant.email}`;
+
+function pruneGrants(now, person) {
+    const own = [];
     for (const [id, grant] of grants) {
         if (grant.exp <= now) grants.delete(id);
+        else if (personOf(grant) === person) own.push(id);
     }
+    // A ordem do Map é a de criação: as primeiras são as mais antigas.
+    while (own.length >= MAX_GRANTS_PER_PERSON) grants.delete(own.shift());
     while (grants.size >= MAX_GRANTS) grants.delete(grants.keys().next().value);
 }
 
 // grant: { role: 'aluno'|'previa'|'equipe', email, sessionToken, unitKey, courseId,
 // className }. Devolve { token, expiresAt }.
 function issueToken(grant, now = Date.now()) {
-    pruneGrants(now);
+    pruneGrants(now, personOf(grant));
     const id = crypto.randomBytes(18).toString('base64url');
     const exp = now + TOKEN_TTL_MS;
     const expSeconds = Math.floor(exp / 1000);
@@ -241,8 +256,10 @@ async function zipIndex(filePath) {
         const lower = name.toLowerCase();
         byLower.set(lower, byLower.has(lower) ? null : entry);
     }
+    // A entrada padrão: o .html mais raso; empate pelo nome, por código de caractere (é só
+    // para a escolha ser sempre a mesma, não uma ordem para mostrar).
     const htmlNames = [...byName.keys()].filter(name => /\.html?$/i.test(name))
-        .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+        .sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : a > b ? 1 : 0));
     const index = htmlNames.find(name => /^index\.html?$/i.test(name));
     const result = { key, stat, directory, byName, byLower, defaultEntry: index || htmlNames[0] || '' };
     zipCache.set(filePath, result);
@@ -252,19 +269,26 @@ async function zipIndex(filePath) {
 
 // Ids que as páginas HTML do ZIP declaram para a ponte de progresso (data-iclass-secao e
 // data-iclass-atividade, a mesma leitura da importação, unitPaginasWeb.js), guardados junto
-// do índice (refeitos quando o arquivo muda). Lê no máximo DECLARED_SCAN_FILES páginas de
-// até DECLARED_SCAN_BYTES cada. { secoes, atividades } (listas vazias sem nada declarado).
+// do índice (refeitos quando o arquivo muda). Só as páginas da pasta da entrada (entrada
+// gravada ou, sem ela, a padrão) e das subpastas dela: uma página de outra pasta do ZIP não
+// declara ids desta unidade. Lê no máximo DECLARED_SCAN_FILES páginas de até
+// DECLARED_SCAN_BYTES cada. { secoes, atividades } (listas vazias sem nada declarado).
 const DECLARED_SCAN_FILES = 50;
 const DECLARED_SCAN_BYTES = 4 * 1024 * 1024;
 const DECLARED_ATTRIBUTE = /\bdata-iclass-(secao|atividade)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+))/gi;
-async function declaredItemsOfZip(filePath) {
+async function declaredItemsOfZip(filePath, entrada = '') {
     const empty = { secoes: [], atividades: [] };
     const index = await zipIndex(filePath);
     if (!index) return empty;
-    if (index.declared) return index.declared;
+    const start = (entrada && findEntry(index, entrada) ? safeRelativePath(findEntry(index, entrada).name) : '') || index.defaultEntry;
+    if (!start) return empty;
+    const folder = start.includes('/') ? start.slice(0, start.lastIndexOf('/') + 1) : '';
+    if (!index.declared) index.declared = new Map();
+    if (index.declared.has(folder)) return index.declared.get(folder);
     const secoes = [];
     const atividades = [];
-    const pages = [...index.byName.entries()].filter(([name, entry]) => /\.html?$/i.test(name) && entry.size <= DECLARED_SCAN_BYTES).slice(0, DECLARED_SCAN_FILES);
+    const pages = [...index.byName.entries()].filter(([name, entry]) => /\.html?$/i.test(name) && name.startsWith(folder) && entry.size <= DECLARED_SCAN_BYTES)
+        .sort(([a], [b]) => (a === start ? -1 : b === start ? 1 : 0)).slice(0, DECLARED_SCAN_FILES);
     let handle;
     try {
         handle = await fs.promises.open(filePath, 'r');
@@ -283,8 +307,8 @@ async function declaredItemsOfZip(filePath) {
     } finally {
         if (handle) await handle.close().catch(() => {});
     }
-    index.declared = { secoes, atividades };
-    return index.declared;
+    index.declared.set(folder, { secoes, atividades });
+    return index.declared.get(folder);
 }
 
 // Entrada pedida: o caminho exato ou, se não houver, o único com a mesma grafia sem
@@ -363,8 +387,11 @@ function contentSecurityPolicy(base) {
         `img-src ${base} data: blob:`,
         `font-src ${base} data:`,
         `media-src ${base} data: blob:`,
-        `frame-src ${base}`,
-        `worker-src ${base}`,
+        // Quadro dentro da página e Worker não abrem na área protegida (o quadro não passa no
+        // frame-ancestors 'self', porque a página de cima dele tem origem opaca; o Worker
+        // precisa da mesma origem): a política diz isso logo, em vez de um quadro em branco.
+        "frame-src 'none'",
+        "worker-src 'none'",
         "connect-src 'none'",
         "form-action 'none'",
         "frame-ancestors 'self'",
@@ -374,7 +401,9 @@ function contentSecurityPolicy(base) {
     ].join('; ');
 }
 
-const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), display-capture=(), clipboard-read=(), publickey-credentials-get=()';
+// Só recursos que o Chromium conhece (um nome desconhecido, como 'bluetooth', vira erro no
+// console a cada página).
+const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), display-capture=(), clipboard-read=(), publickey-credentials-get=()';
 
 // Cabeçalhos de toda resposta da rota (também do 403 e do 404): troca a CSP geral do
 // securityHeaders() pela da página, que é mais fechada.
@@ -391,6 +420,8 @@ module.exports = {
     CONTENT_TYPES,
     ITEM_ID_PATTERN,
     MAX_DECLARED_ITEMS,
+    MAX_GRANTS_PER_PERSON,
+    PERMISSIONS_POLICY,
     TOKEN_TTL_MS,
     _clearGrants,
     _expireAllTokens,

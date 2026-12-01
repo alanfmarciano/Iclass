@@ -77,7 +77,9 @@ describe('[UC-MATERIAL-104] página web na importação (AG9c)', () => {
       id: 'pw_Apostila_LOGP_SA2_1_0', name: 'Variáveis e tipos de dados (página web)', type: 'pagina-web',
       path: '/uploads/LOGP-sa-02-variaveis-e-tipos-apostila.pagina-web.zip', entrada: 'apostila.html', secoes: [], atividades: [],
     }])
-    expect(await zipPaths(plan, apostila)).toEqual(['apostila.html', 'estilo.css', 'imagens/memoria.png', 'simuladores/conversor/app.js', 'simuladores/conversor/index.html'])
+    // O script do simulador que a página usa vai junto; a página do simulador (outra unidade,
+    // que a página só cita por link) não.
+    expect(await zipPaths(plan, apostila)).toEqual(['apostila.html', 'estilo.css', 'imagens/memoria.png', 'simuladores/conversor/app.js'])
     // A página vai como veio (byte a byte), com o script e o estilo.
     const zip = await openZip(new Blob([pageFile(plan, apostila).data]))
     const original = nodeFs.readFileSync(nodePath.join(FIXTURE, 'sa-02 Variáveis e tipos', 'apostila.html'))
@@ -182,3 +184,134 @@ describe('[UC-MATERIAL-104] página web na importação (AG9c)', () => {
     expect(plan.report.avisos.find((item) => item.codigo === 'pagina_web_grande').mensagem).toContain('a unidade ficou só com o texto')
   })
 })
+
+// Revisão do AG9c: cada ZIP só com a própria página. O material gerado por programa (uma
+// apostila por pasta, com "Índice", "Anterior" e "Próximo", o PDF da apostila, imagens e um
+// simulador embutido) não pode levar as outras apostilas para dentro do ZIP de cada unidade:
+// o token de uma unidade liberada serviria a página de uma unidade bloqueada, e os ids de
+// progresso das outras valeriam nesta.
+describe('[UC-MATERIAL-104] cada página web só com o que é dela (revisão do AG9c)', () => {
+  const pageFile = (plan, unit) => plan.files.find((file) => file.caminho === `midia/uploads/${unit.files[0].path.slice('/uploads/'.length)}`)
+  const zipPaths = async (plan, unit) => (await openZip(new Blob([pageFile(plan, unit).data]))).files.map((file) => file.path).sort()
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9])
+  const nav = (n) => `<nav><a href="../index.html">Índice</a> <a href="../SA${n - 1}/apostila.html">Anterior</a> <a href="../SA${n + 1}/apostila.html">Próximo</a> <a href="apostila.pdf">PDF</a></nav>`
+  const sa = (n) => `<!doctype html><html><head><meta charset="utf-8"><title>Apostila ${n}</title><link rel="stylesheet" href="../assets/estilo.css"></head><body>${nav(n)}<h1>Apostila ${n}</h1><p>Texto da apostila ${n}.</p><img src="imagens/f${n}.png" alt="Figura ${n}"><iframe src="simuladores/sim${n}/index.html" title="Simulador"></iframe><section data-iclass-secao="s${n}">x</section><script src="../assets/app.js"></script><script>var proxima = "../SA${n + 1}/apostila.html"</script></body></html>`
+  function pacoteGerado() {
+    const map = {
+      'U/index.html': enc('<title>Índice</title><a href="SA1/apostila.html">1</a><a href="SA2/apostila.html">2</a><a href="SA3/apostila.html">3</a>'),
+      'U/assets/estilo.css': enc('body{color:#111} .x{background:url(fundo.png)}'),
+      'U/assets/fundo.png': PNG,
+      'U/assets/app.js': enc('console.log("ok")'),
+    }
+    for (const n of [1, 2, 3]) {
+      map[`U/SA${n}/apostila.html`] = enc(sa(n))
+      map[`U/SA${n}/apostila.pdf`] = enc('%PDF-1.4\n')
+      map[`U/SA${n}/imagens/f${n}.png`] = PNG
+      map[`U/SA${n}/simuladores/sim${n}/index.html`] = enc(`<title>Sim ${n}</title><script src="app.js"></script><button>x</button><section data-iclass-secao="sim-${n}"></section>`)
+      map[`U/SA${n}/simuladores/sim${n}/app.js`] = enc('1')
+    }
+    return map
+  }
+
+  it('o "Anterior/Próximo", o índice e o simulador embutido não levam as outras apostilas para o ZIP; os ids são só da unidade', async () => {
+    const plan = await planUnitPackage(sourceFromMap(pacoteGerado(), { name: 'U.zip' }), { now: 0, convertHtml: () => ({ markdown: '# T\n\ntexto\n' }) })
+    const modules = plan.manifest.curso.structure
+    expect(modules).toHaveLength(3)
+    for (const [i, module] of modules.entries()) {
+      const n = i + 1
+      const [apostila, simulador] = module.units
+      expect(await zipPaths(plan, apostila)).toEqual([`SA${n}/apostila.html`, `SA${n}/imagens/f${n}.png`, 'assets/app.js', 'assets/estilo.css', 'assets/fundo.png'])
+      expect(apostila.files[0]).toMatchObject({ entrada: `SA${n}/apostila.html`, secoes: [`s${n}`], atividades: [] })
+      // O simulador da pasta é outra unidade, com a página e os ids dele.
+      expect(simulador.files[0]).toMatchObject({ entrada: 'index.html', secoes: [`sim-${n}`] })
+      expect(await zipPaths(plan, simulador)).toEqual(['app.js', 'index.html'])
+    }
+    // O tamanho não cresce com o número de apostilas (antes, cada ZIP levava o pacote inteiro).
+    const sizes = plan.files.filter((file) => /sa\d-apostila\.pagina-web\.zip$/.test(file.caminho)).map((file) => file.data.length)
+    expect(Math.max(...sizes)).toBeLessThan(2000)
+    // O PDF da apostila fica na Biblioteca do módulo, como antes da página web (o navegador
+    // não abre PDF na área protegida).
+    expect(plan.manifest.biblioteca.filter((item) => item.originalName === 'apostila.pdf')).toHaveLength(3)
+    // O relatório explica os links que não abrem dentro da página e o quadro embutido.
+    const avisos = plan.report.avisos.filter((item) => item.caminho === 'SA2/apostila.html')
+    const links = avisos.find((item) => item.codigo === 'pagina_web_links')
+    expect(links).toMatchObject({ nivel: 'info' })
+    expect(links.mensagem).toContain('"../SA1/apostila.html", "../SA3/apostila.html", "apostila.pdf"')
+    expect(links.mensagem).toContain('"../index.html"')
+    expect(avisos.find((item) => item.codigo === 'pagina_web_quadro').mensagem).toContain('"simuladores/sim2/index.html"')
+    expect(codes(plan)).not.toContain('pagina_web_faltando')
+    // Sem plural local: "arquivos: 5".
+    expect(avisos.find((item) => item.codigo === 'pagina_web').mensagem).toContain('(arquivos: 5)')
+  })
+
+  it('duas apostilas na mesma pasta: o link de uma para a outra não leva a outra junto', async () => {
+    const pagina = (nome, outra, id) => enc(`<title>${nome}</title><h1>${nome}</h1><script src="comum.js"></script><a href="${outra}">outra</a><section data-iclass-atividade="${id}"></section>`)
+    const plan = await planUnitPackage(sourceFromMap({
+      'U/SA1/aula-a.html': pagina('Aula A', 'aula-b.html', 'a1'),
+      'U/SA1/aula-b.html': pagina('Aula B', 'aula-a.html', 'b1'),
+      'U/SA1/comum.js': enc('1'),
+    }), { now: 0, convertHtml: null })
+    const units = plan.manifest.curso.structure[0].units
+    expect(units.map((unit) => unit.name)).toEqual(['Aula A', 'Aula B'])
+    expect(await zipPaths(plan, units[0])).toEqual(['aula-a.html', 'comum.js'])
+    expect(await zipPaths(plan, units[1])).toEqual(['aula-b.html', 'comum.js'])
+    expect(units.map((unit) => unit.files[0].atividades)).toEqual([['a1'], ['b1']])
+  })
+
+  it('a página de uma pasta de imagens (que não vira unidade) entra pelo link, com os ids dela; o índice do módulo não', async () => {
+    const plan = await planUnitPackage(sourceFromMap({
+      'U/SA1/index.html': enc('<title>Índice</title><a href="apostila.html">Aula</a><section data-iclass-secao="indice"></section>'),
+      'U/SA1/apostila.html': enc('<title>Aula</title><h1>Aula</h1><script>1</script><a href="imagens/detalhe.html">Detalhe</a><a href="index.html">Índice</a><section data-iclass-secao="p1"></section>'),
+      'U/SA1/imagens/detalhe.html': enc('<title>Detalhe</title><section data-iclass-secao="p2"></section>'),
+    }), { now: 0, convertHtml: null })
+    const [unit, ...rest] = plan.manifest.curso.structure[0].units
+    expect(rest).toEqual([])
+    expect(await zipPaths(plan, unit)).toEqual(['apostila.html', 'imagens/detalhe.html'])
+    expect(unit.files[0].secoes).toEqual(['p1', 'p2'])
+  })
+})
+
+// docs/GUIA_MATERIAL_WEB.md: a árvore da seção 1 é aceita como o guia diz, e a página
+// sozinha (sem a pasta do módulo) é recusada, como o guia avisa.
+describe('[UC-MATERIAL-104] a pasta do guia do material web', () => {
+  const PAGINA = nodePath.join(REPO, 'test', 'fixtures', 'l4u', 'pagina-web-exemplo')
+  const exemplo = (rel) => new Uint8Array(nodeFs.readFileSync(nodePath.join(PAGINA, ...rel.split('/'))))
+  const zipPaths = async (plan, unit) => {
+    const file = plan.files.find((item) => item.caminho === `midia/uploads/${unit.files[0].path.slice('/uploads/'.length)}`)
+    return (await openZip(new Blob([file.data]))).files.map((item) => item.path).sort()
+  }
+
+  it('a árvore do guia vira dois módulos, com a apostila, o simulador e a Biblioteca nos lugares certos', async () => {
+    const map = {
+      'minha-unidade/FICHA_UC_ABC.md': enc('# Ficha\n\n| Campo | Valor |\n|---|---|\n| Unidade Curricular | Eletricidade básica |\n| Sigla | ABC |\n'),
+      'minha-unidade/index.html': enc('<title>Eletricidade</title><a href="SA1_Resistores/apostila.html">1</a>'),
+      'minha-unidade/assets/fontes/texto.woff2': enc('wOF2'),
+      'minha-unidade/SA1_Resistores/apostila.html': exemplo('index.html'),
+      'minha-unidade/SA1_Resistores/estilo.css': exemplo('estilo.css'),
+      'minha-unidade/SA1_Resistores/app.js': exemplo('app.js'),
+      'minha-unidade/SA1_Resistores/imagens/resistor.svg': exemplo('imagens/resistor.svg'),
+      'minha-unidade/SA1_Resistores/apostila.pdf': enc('%PDF-1.4\n'),
+      'minha-unidade/SA1_Resistores/anexos/tabela.csv': enc('a;b\n1;2\n'),
+      'minha-unidade/SA1_Resistores/simuladores/circuito/index.html': enc('<title>Circuito</title><script src="app.js"></script><button type="button">Ligar</button>'),
+      'minha-unidade/SA1_Resistores/simuladores/circuito/app.js': enc('1'),
+      'minha-unidade/SA1_Resistores/_professor/gabarito.md': enc('# Gabarito\n'),
+      'minha-unidade/SA2_Lei_de_Ohm/apostila.html': enc('<title>Lei de Ohm</title><h1>Lei de Ohm</h1><p>V = R × I.</p><script>1</script>'),
+    }
+    const plan = await planUnitPackage(sourceFromMap(map, { name: 'minha-unidade.zip' }), { now: 0, convertHtml: () => ({ markdown: '# Texto\n\nConvertido.\n' }) })
+    const modules = plan.manifest.curso.structure
+    expect(modules).toHaveLength(2)
+    const [apostila, simulador] = modules[0].units
+    expect(apostila.files[0]).toMatchObject({ type: 'pagina-web', entrada: 'apostila.html', secoes: ['intro', 'formula', 'exercicio', 'fim'], atividades: ['ohm-1'] })
+    expect(await zipPaths(plan, apostila)).toEqual(['apostila.html', 'app.js', 'estilo.css', 'imagens/resistor.svg'])
+    expect(simulador.files[0]).toMatchObject({ type: 'pagina-web', entrada: 'index.html' })
+    expect(modules[1].units[0].files[0]).toMatchObject({ type: 'pagina-web', entrada: 'apostila.html' })
+    const biblioteca = plan.manifest.biblioteca.map((item) => item.originalName)
+    expect(biblioteca).toEqual(expect.arrayContaining(['apostila.pdf', 'tabela.csv']))
+  })
+
+  it('a página sozinha, sem a pasta do módulo, é recusada (o guia avisa)', async () => {
+    const map = { 'minha-apostila/index.html': exemplo('index.html'), 'minha-apostila/app.js': exemplo('app.js') }
+    await expect(planUnitPackage(sourceFromMap(map, { name: 'x.zip' }), { now: 0 })).rejects.toMatchObject({ code: 'no_units' })
+  })
+})
+

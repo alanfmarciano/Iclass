@@ -113,9 +113,10 @@ test('[UC-ERRO-003] contrato das telas do aluno: Caderno, Módulos (caderno, ano
     ok(await asStudent('/api/student/track-access').send({ email, key: UNIT_KEY, moduleKey: '', courseId: COURSE_ID }), 'track-access sem módulo');
     ok(await asStudent('/api/student/track-access').send({ email, key: UNIT_KEY, moduleKey: 'FUTEC', courseId: COURSE_ID }), 'track-access');
 
-    // ModulosPage: concluir e desmarcar (mapa inteiro, com true e false).
-    screen('features/student/ModulosPage.jsx', "const next = { ...completed, [openUnit.key]: done }");
-    screen('features/student/ModulosPage.jsx', "api.post('/api/student/progress', { email, completedUnits: next })");
+    // ModulosPage: concluir e desmarcar (mapa inteiro, com true e false). Desde o AG9c pela
+    // fila do progresso (leitor/PaginaWebFrame.jsx), que lê o mapa atual antes de gravar.
+    screen('features/student/ModulosPage.jsx', "gravarProgresso(email, (current) => concludeUnit(current, openUnit.key, done))");
+    screen('features/student/leitor/PaginaWebFrame.jsx', "post: (email, completedUnits) => api.post('/api/student/progress', { email, completedUnits })");
     ok(await asStudent('/api/student/progress').send({ email, completedUnits: { Apostila_FUTEC_1: true, [UNIT_KEY]: true } }), 'progress concluir');
     ok(await asStudent('/api/student/progress').send({ email, completedUnits: { Apostila_FUTEC_1: true, [UNIT_KEY]: false } }), 'progress desmarcar');
 

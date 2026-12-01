@@ -1,10 +1,12 @@
 // Fase 4, AG9c: a ponte de progresso da página web (paginaWebProgresso.js).
 // [UC-MATERIAL-105] só o formato fechado vale; a porta aceita os ids declarados, uma vez
 //   cada, com limite por minuto e de itens; a gravação lê o progresso atual e mescla na
-//   chave da unidade mostrada ('<chave>#itens' para seção e atividade).
+//   chave da unidade mostrada ('<chave>#itens' para seção e atividade, que sai quando a
+//   unidade é concluída), numa fila só com o "Concluir unidade" do leitor.
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  PROGRESSO_MAX_ITENS, PROGRESSO_POR_MINUTO, createProgressGate, createProgressSaver, itemsKey, itemsSummary, mergeProgress, parseProgressMessage,
+  PROGRESSO_MAX_ITENS, PROGRESSO_POR_MINUTO, concludeUnit, createProgressGate, createProgressSaver, itemsKey, itemsSummary, mergeProgress, parseProgressMessage,
 } from './paginaWebProgresso'
 
 const msg = (tipo, id, extra = {}) => ({ iclass: 'progresso', v: 1, tipo, id, ...extra })
@@ -31,6 +33,16 @@ describe('[UC-MATERIAL-105] parseProgressMessage: só o formato fechado', () => 
     ]
     bad.forEach((data) => expect(parseProgressMessage(data)).toBeNull())
     expect(parseProgressMessage(Object.assign(Object.create(null), msg('secao-vista', 'a')))).toEqual({ tipo: 'secao-vista', id: 'a' })
+  })
+
+  it('aceita o objeto simples de outra janela (o quadro de fora monta a mensagem na janela dele)', () => {
+    const outra = runInNewContext("({ iclass: 'progresso', v: 1, tipo: 'atividade-concluida', id: 'ohm-1' })")
+    expect(Object.getPrototypeOf(outra)).not.toBe(Object.prototype)
+    expect(parseProgressMessage(outra)).toEqual({ tipo: 'atividade-concluida', id: 'ohm-1' })
+    const classe = runInNewContext("class F { constructor() { Object.assign(this, { iclass: 'progresso', v: 1, tipo: 'secao-vista', id: 'a' }) } }; new F()")
+    expect(parseProgressMessage(classe)).toBeNull()
+    expect(parseProgressMessage(runInNewContext("[1]"))).toBeNull()
+    expect(parseProgressMessage(runInNewContext("new Map()"))).toBeNull()
   })
 })
 
@@ -76,9 +88,25 @@ describe('[UC-MATERIAL-105] mergeProgress e itemsSummary', () => {
     const two = mergeProgress(one, 'Apostila_A', { tipo: 'atividade-concluida', id: 'ohm-1' })
     expect(two['Apostila_A#itens']).toEqual(['secao:intro', 'atividade:ohm-1'])
     expect(mergeProgress(two, 'Apostila_A', { tipo: 'secao-vista', id: 'intro' })).toBeNull()
-    // A unidade não fica concluída por seção ou atividade.
+    // A unidade não fica concluída por seção ou atividade (uma lista na chave dela contaria
+    // como concluída na Início, no boletim e no painel).
     expect(two.Apostila_A).toBe(false)
     expect(itemsKey('Apostila_A')).toBe('Apostila_A#itens')
+    // Concluída: a companheira sai; depois, seção nova não volta a criar a lista.
+    const done = mergeProgress(two, 'Apostila_A', { tipo: 'apostila-concluida', id: 'fim' })
+    expect(done).toEqual({ Apostila_A: true, Apostila_B: true })
+    expect(mergeProgress(done, 'Apostila_A', { tipo: 'secao-vista', id: 'outra' })).toBeNull()
+  })
+
+  it('concludeUnit: o "Concluir unidade" tira a companheira; desmarcar só põe false', () => {
+    const map = { A: false, 'A#itens': ['secao:intro'], B: true }
+    expect(concludeUnit(map, 'A', true)).toEqual({ A: true, B: true })
+    expect(concludeUnit({ A: true, B: true }, 'A', true)).toBeNull()
+    expect(concludeUnit({ A: true, 'A#itens': ['secao:x'] }, 'A', true)).toEqual({ A: true })
+    expect(concludeUnit({ A: true, B: true }, 'A', false)).toEqual({ A: false, B: true })
+    expect(concludeUnit({ A: false }, 'A', false)).toBeNull()
+    expect(concludeUnit({}, 'A#x', true)).toBeNull()
+    expect(concludeUnit({}, '', true)).toBeNull()
   })
 
   it('chave inválida ou longa demais para a companheira não grava; lista cheia para', () => {
@@ -94,6 +122,7 @@ describe('[UC-MATERIAL-105] mergeProgress e itemsSummary', () => {
     const map = { 'A#itens': ['secao:intro', 'secao:velha', 'atividade:ohm-1'] }
     expect(itemsSummary(map, 'A', { secoes: ['intro', 'fim'], atividades: ['ohm-1'] })).toEqual({ secoes: { feitas: 1, total: 2 }, atividades: { feitas: 1, total: 1 } })
     expect(itemsSummary({}, 'A', {})).toEqual({ secoes: { feitas: 0, total: 0 }, atividades: { feitas: 0, total: 0 } })
+    expect(itemsSummary({ A: true }, 'A', { secoes: ['intro', 'fim'], atividades: ['ohm-1'] })).toEqual({ secoes: { feitas: 2, total: 2 }, atividades: { feitas: 1, total: 1 } })
   })
 })
 
@@ -103,21 +132,26 @@ describe('[UC-MATERIAL-105] createProgressSaver: lê o atual e mescla, um de cad
     const get = vi.fn(async () => ({ ...server }))
     const post = vi.fn(async (email, map) => { Object.keys(server).forEach((k) => delete server[k]); Object.assign(server, map) })
     const save = createProgressSaver({ get, post })
-    const first = save('ana@x', 'Apostila_A', { tipo: 'secao-vista', id: 'intro' })
+    const item = (tipo, id) => (map) => mergeProgress(map, 'Apostila_A', { tipo, id })
+    const first = save('ana@x', item('secao-vista', 'intro'))
     server.Apostila_Y = true // outra aba, antes da segunda gravação
-    const second = save('ana@x', 'Apostila_A', { tipo: 'atividade-concluida', id: 'ohm-1' })
+    const second = save('ana@x', item('atividade-concluida', 'ohm-1'))
+    // O "Concluir unidade" de outra unidade entra na mesma fila e não apaga a lista.
+    const third = save('ana@x', (map) => concludeUnit(map, 'Apostila_Z', true))
     expect(await first).toBe(true)
     expect(await second).toBe(true)
-    expect(server).toEqual({ Apostila_X: true, Apostila_Y: true, 'Apostila_A#itens': ['secao:intro', 'atividade:ohm-1'] })
-    expect(await save('ana@x', 'Apostila_A', { tipo: 'secao-vista', id: 'intro' })).toBe(false)
-    expect(post).toHaveBeenCalledTimes(2)
+    expect(await third).toBe(true)
+    expect(server).toEqual({ Apostila_X: true, Apostila_Y: true, Apostila_Z: true, 'Apostila_A#itens': ['secao:intro', 'atividade:ohm-1'] })
+    expect(await save('ana@x', item('secao-vista', 'intro'))).toBe(false)
+    expect(post).toHaveBeenCalledTimes(3)
   })
 
   it('uma falha não trava a fila', async () => {
     const get = vi.fn().mockRejectedValueOnce(new Error('rede')).mockResolvedValue({})
     const post = vi.fn(async () => {})
     const save = createProgressSaver({ get, post })
-    await expect(save('a', 'U', { tipo: 'apostila-concluida', id: 'x' })).rejects.toThrow('rede')
-    await expect(save('a', 'U', { tipo: 'apostila-concluida', id: 'x' })).resolves.toBe(true)
+    const done = (map) => mergeProgress(map, 'U', { tipo: 'apostila-concluida', id: 'x' })
+    await expect(save('a', done)).rejects.toThrow('rede')
+    await expect(save('a', done)).resolves.toBe(true)
   })
 })
