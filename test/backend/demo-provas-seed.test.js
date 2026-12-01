@@ -12,8 +12,9 @@
 // - [UC-PROVA-008] a Avaliacao_FECOP_4 agendada para o próximo dia útil, 08:00 às 09:30
 //   no fuso da escola: a Alice vê "Abre em ..." e a varredura abre na hora.
 // Um seed de novo não duplica nada e volta a demonstração ao começo (as entregas da
-// regular, a segunda chamada já iniciada ou encerrada e o gabarito); a avaliação que o
-// professor editou pela tela fica como ele deixou.
+// regular, a segunda chamada já iniciada ou encerrada, o gabarito liberado e, [UC-PROVA-005],
+// o gabarito corrigido ou a questão anulada na regular); a avaliação que o professor editou
+// pela tela fica como ele deixou.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -277,3 +278,52 @@ for (const ending of ['em andamento', 'encerrada']) {
         assert.equal((await control('finish')).status, 200);
     });
 }
+
+// Ajuste 2 do A24: "Corrigir gabarito" na regular grava a letra nova na regular, na
+// configuração salva (eh_seed_ircom2) e na segunda chamada preparada; anular grava na
+// regular. Antes, o seed de novo reaproveitava a regular encerrada e a configuração salva,
+// e a demonstração ficava com o gabarito errado (na regular, na montagem e em toda
+// segunda chamada refeita) até apagar a pasta de dados.
+test('[UC-PROVA-005] seed de novo depois de Corrigir gabarito e anular na regular: o gabarito, as notas e a segunda chamada voltam ao começo', async () => {
+    delete db.memory.evaluations[demo.TYPES_EXAM];
+    await seed();
+    const gradesOf = () => demoSubmissions()
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+        .map(row => [row.score, row.correctCount, row.totalCount]);
+    const clean = gradesOf();
+    const answerOf = (snapshots, number) => {
+        const question = (snapshots || [])[0].questions.find(item => Number(item.originalNumber) === number);
+        return question.correctAnswer;
+    };
+    const entry = () => cls().examHistory[demo.TYPES_EXAM].find(item => item.id === demo.IDS.typesHistory);
+    assert.equal(answerOf(entry().versionSnapshots, 1), 'A');
+
+    const admin = createAdminSession(db.memory, 'admin@teste.local');
+    const corrected = await request(app)
+        .post(`/api/admin/exam-applications/${demo.IDS.regular}/answer-key-correction`)
+        .set('x-admin-session', admin)
+        .send({ questionNumber: 1, correctAnswer: 'B', motivo: 'Demonstração do Corrigir gabarito' });
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+    const annulled = await request(app)
+        .post('/api/admin/annul-question')
+        .set('x-admin-session', admin)
+        .send({ applicationId: demo.IDS.regular, questionNumber: 3, mode: 'remover_do_total', reason: 'Demonstração' });
+    assert.equal(annulled.status, 200, JSON.stringify(annulled.body));
+    // A correção chegou à configuração salva e à segunda chamada preparada (é o que o
+    // seed de novo precisa desfazer).
+    assert.equal(answerOf(entry().versionSnapshots, 1), 'B');
+    assert.equal(answerOf(application(demo.IDS.secondCall).versionSnapshots, 1), 'B');
+    assert.notDeepEqual(gradesOf(), clean);
+
+    await seed();
+    const regular = application(demo.IDS.regular);
+    assert.equal(regular.status, 'finished');
+    assert.deepEqual(regular.annulledQuestions || [], [], 'sem anulação');
+    assert.deepEqual(regular.answerKeyCorrections || [], [], 'sem correção de gabarito');
+    assert.equal(answerOf(regular.versionSnapshots, 1), 'A');
+    assert.equal(cls().examHistory[demo.TYPES_EXAM].filter(item => item.id === demo.IDS.typesHistory).length, 1);
+    assert.equal(answerOf(entry().versionSnapshots, 1), 'A', 'configuração salva montada de novo');
+    assert.equal(answerOf(application(demo.IDS.secondCall).versionSnapshots, 1), 'A', 'segunda chamada com o gabarito do seed');
+    assert.deepEqual(gradesOf(), clean, 'as 8 entregas com as notas do seed limpo');
+    assert.ok(demoSubmissions().every(row => row.totalCount === 6), 'as seis questões contam');
+});

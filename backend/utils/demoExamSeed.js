@@ -18,8 +18,10 @@
 // Tudo é refeito a cada seed sem duplicar (ids fixos com seed). Na prova dos seis tipos,
 // o seed de novo volta ao começo: tudo o que nasceu da regular e da segunda chamada do seed
 // (as entregas do seed, as entregas e tentativas de quem fez a segunda chamada, as mensagens
-// do Monitor e o registro de foco delas) sai, as 8 entregas voltam pendentes, a segunda
-// chamada volta preparada com a lista de quem faltou e o gabarito volta bloqueado. A
+// do Monitor e o registro de foco delas) sai, a configuração salva e a regular são montadas
+// de novo da avaliação (sem gabarito corrigido, anulação ou troca de questão), as 8
+// entregas voltam pendentes, a segunda chamada volta preparada com a lista de quem faltou
+// e o gabarito volta bloqueado. A
 // agendada só é refeita quando sumiu, terminou ou passou do horário sem abrir. A avaliação
 // dos seis tipos só é escrita quando não existe, quando ainda é a avaliação genérica do
 // seed ou quando é a do seed sem alteração pela tela (o PUT da tela soma revision): a
@@ -230,9 +232,13 @@ function isUntouchedDemo(evaluation) {
 }
 
 // ------------------------------------------------------------ configuração e aplicações
+// A configuração salva do seed (id fixo). Com replace, a anterior sai e uma nova é montada
+// da avaliação: "Corrigir gabarito" e a correção ao vivo gravam o gabarito novo também na
+// preparação (applyAnswerKeyToPreparation), e o seed de novo não pode herdar essa letra.
 function ensureHistoryEntry(cls, examKey, id, evaluation, now, extra = {}) {
     cls.examHistory = cls.examHistory && typeof cls.examHistory === 'object' ? cls.examHistory : {};
-    const list = Array.isArray(cls.examHistory[examKey]) ? cls.examHistory[examKey] : [];
+    let list = Array.isArray(cls.examHistory[examKey]) ? cls.examHistory[examKey] : [];
+    if (extra.replace === true) list = list.filter(entry => !(entry && entry.id === id));
     cls.examHistory[examKey] = list;
     const current = list.find(entry => entry && entry.id === id);
     if (current) return current;
@@ -410,20 +416,20 @@ function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone
 
     // A prova editada pela tela não ganha aplicações nem entregas de demonstração refeitas.
     if (isUntouchedDemo(typesExam)) {
-        const entry = ensureHistoryEntry(cls, TYPES_EXAM, IDS.typesHistory, typesExam, now, { label: 'Demonstração: seis tipos', durationMinutes: 50 });
+        // A configuração salva e a regular são sempre refeitas da avaliação do seed: o
+        // gabarito corrigido, a questão anulada ou trocada e os avisos de questão da
+        // demonstração anterior não ficam (nem na segunda chamada, que nasce da configuração).
+        const entry = ensureHistoryEntry(cls, TYPES_EXAM, IDS.typesHistory, typesExam, now, { label: 'Demonstração: seis tipos', durationMinutes: 50, replace: true });
 
         // Seed de novo: o que a demonstração anterior deixou nas aplicações do seed sai antes.
         resetTypesExamRun(memory, cls);
 
         // Regular, encerrada há dois dias, com as entregas dos alunos 2 a 9 (Bruno a Isabela).
-        let regular = findApplication(memory, IDS.regular);
-        if (!regular || regular.status !== 'finished') {
-            const startedAt = now - 2 * DAY_MS;
-            regular = newApplication({ id: IDS.regular, examKey: TYPES_EXAM, entry, cls, actor, now: startedAt - 10 * 60 * 1000 });
-            transitionExamApplication(regular, 'start', { actor, now: startedAt });
-            transitionExamApplication(regular, 'finish', { actor, now: startedAt + 55 * 60 * 1000 });
-            upsertApplication(memory, regular);
-        }
+        const startedAt = now - 2 * DAY_MS;
+        const regular = newApplication({ id: IDS.regular, examKey: TYPES_EXAM, entry, cls, actor, now: startedAt - 10 * 60 * 1000 });
+        transitionExamApplication(regular, 'start', { actor, now: startedAt });
+        transitionExamApplication(regular, 'finish', { actor, now: startedAt + 55 * 60 * 1000 });
+        upsertApplication(memory, regular);
         const rows = regularSubmissions({ application: regular, evaluation: typesExam, students: students.slice(1, 1 + REGULAR_ANSWERS.length), now });
         memory.submissions = memory.submissions.concat(rows);
         summary.regularSubmissions = rows.length;
@@ -454,7 +460,7 @@ function seedExamDemo(memory, { cls, students, actor, now = Date.now(), timezone
     if (scheduledExam && Array.isArray(scheduledExam.questions) && scheduledExam.questions.length) {
         let scheduled = findApplication(memory, IDS.scheduled);
         if (scheduledNeedsRefresh(scheduled, now)) {
-            const entry = ensureHistoryEntry(cls, SCHEDULED_EXAM, IDS.scheduledHistory, scheduledExam, now, { label: 'Demonstração: agendada', durationMinutes: 45 });
+            const entry = ensureHistoryEntry(cls, SCHEDULED_EXAM, IDS.scheduledHistory, scheduledExam, now, { label: 'Demonstração: agendada', durationMinutes: 45, replace: true });
             const date = nextWeekday(now, timezone);
             const abreEm = schoolTime.deadlineFromLocal(date, '08:00', timezone);
             const fechaEm = schoolTime.deadlineFromLocal(date, '09:30', timezone);
