@@ -111,7 +111,11 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    ao servir, o IClass troca a tag por `<x-iframe>` e também desliga `<link>` com `rel`
    fora da lista do guia, como `prerender`). Ao servir, o IClass também reescreve o começo
    de cada HTML (só o `<!DOCTYPE>` fica antes do programa de proteção) e manda o charset no
-   cabeçalho; o que ainda escapa da área protegida está na seção 6 do guia.
+   cabeçalho. Essa troca vale para `.html`, `.htm` e `.xhtml` (o `.xhtml` sai como HTML
+   comum); `.svg` e `.xml` saem como anexo (`Content-Disposition: attachment`): como
+   imagem funcionam, mas abertos como página o navegador não os mostra (um
+   `<link rel="prerender">` escrito num documento XML pediria um endereço de fora sem
+   programa nenhum). O que ainda escapa da área protegida está na seção 6 do guia.
    Página que, com tudo o que usa, passa do limite de um arquivo do pacote fica só com o
    texto (aviso `pagina_web_grande`); arquivo citado que falta vira aviso
    (`pagina_web_faltando`). A importação só em texto (sem página web) continua

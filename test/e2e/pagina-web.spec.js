@@ -19,6 +19,10 @@
 //   rodada 4 também pelo leitor de XML, com prefixo 'h:link' ou entidade da DTD), não manda
 //   nada: um ouvinte TCP local não recebe nenhum pedido (rodadas 3 e 4). Isto prova os
 //   caminhos testados, não todos: a guarda é JavaScript (GUIA_MATERIAL_WEB.md, seção 6);
+// - documento XML aberto como página (rodada 4 da revisão; XHTML, SVG com 'h:link' e XML
+//   com <link rel="prerender"> estático, por meta refresh sem programa e por location.href):
+//   o XHTML sai como HTML com o <link> desligado e o SVG e o XML como anexo; o ouvinte TCP
+//   não recebe nada e o SVG continua valendo como imagem;
 // - risco que continua, documentado aqui: quando a página leva o próprio quadro para outro
 //   endereço, o Chromium abre a conexão (DNS e TCP) antes de o quadro de fora recusar a
 //   navegação; o pedido HTTP não sai (o ouvinte TCP não recebe nenhuma linha);
@@ -156,6 +160,20 @@ const variante = (udpPort) => `(function () {
   } catch (e) { out.textContent = 'erro:' + (e && e.name); }
 })();`;
 
+// Rodada 4: documento XML que o quadro abre como página. Um <link rel="prerender"> estático
+// num XHTML, num SVG (com prefixo, 'h:link') ou num XML mandava um pedido ao ouvinte TCP sem
+// programa nenhum, só pelo <meta http-equiv="refresh"> de uma página sem script ou pelo
+// location.href. O XHTML agora sai como HTML (a marcação estática tratada) e o SVG e o XML
+// como anexo (download, que o sandbox recusa).
+const XHTML_NS = 'http://www.w3.org/1999/xhtml';
+const documentosXml = (tcpPort) => ({
+    'prerender.xhtml': `<?xml version="1.0"?><html xmlns="${XHTML_NS}"><head><title>X</title><link rel="prerender" href="http://127.0.0.1:${tcpPort}/xml-xhtml"/></head><body><p id="r">xhtml</p></body></html>`,
+    'prerender.svg': `<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="${XHTML_NS}" width="10" height="10"><h:link rel="prerender" href="http://127.0.0.1:${tcpPort}/xml-svg"/><rect width="10" height="10"/></svg>`,
+    'prerender.xml': `<?xml version="1.0"?><html xmlns="${XHTML_NS}"><head><link rel="prerender" href="http://127.0.0.1:${tcpPort}/xml-xml"/></head><body><p>xml</p></body></html>`,
+});
+// Página sem programa nenhum que leva o quadro ao documento (meta refresh).
+const refreshPara = (arquivo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Vai</title><meta http-equiv="refresh" content="0; url=${arquivo}"></head><body><p>vai</p></body></html>`;
+
 function paginaZip(udpPort = 9, tcpPort = 9) {
     const zip = new AdmZip();
     // Marcação estática que o servidor desliga: <link rel="prerender"> e quadro srcdoc com
@@ -163,12 +181,17 @@ function paginaZip(udpPort = 9, tcpPort = 9) {
     const rtcNoQuadro = `&lt;script&gt;var pc=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${udpPort}'}]});pc.createDataChannel('d');pc.createOffer().then(function(o){return pc.setLocalDescription(o)})&lt;/script&gt;`;
     const index = fs.readFileSync(path.join(FIXTURE, 'index.html'), 'utf8')
         .replace('<link rel="stylesheet" href="estilo.css">', `<link rel="stylesheet" href="estilo.css">\n<link rel="prerender" href="http://127.0.0.1:${tcpPort}/estatico">`)
-        .replace('<script src="app.js"></script>', `<pre id="sonda"></pre>\n<iframe title="quadro estático" srcdoc="${rtcNoQuadro}"></iframe>\n<script src="app.js"></script>\n<script src="sonda.js"></script>`);
+        // Rodada 4: o SVG com 'h:link' prerender como imagem também não pede nada.
+        .replace('<script src="app.js"></script>', `<img src="prerender.svg" alt="" width="10" height="10">\n<pre id="sonda"></pre>\n<iframe title="quadro estático" srcdoc="${rtcNoQuadro}"></iframe>\n<script src="app.js"></script>\n<script src="sonda.js"></script>`);
     zip.addFile('index.html', Buffer.from(index, 'utf8'));
     for (const rel of ['estilo.css', 'app.js', 'imagens/resistor.svg']) zip.addFile(rel, fs.readFileSync(path.join(FIXTURE, ...rel.split('/'))));
     zip.addFile('sonda.js', Buffer.from(sonda(udpPort, tcpPort), 'utf8'));
     for (const [name, data] of Object.entries(VARIANTES)) zip.addFile(name, data);
     zip.addFile('variante.js', Buffer.from(variante(udpPort), 'utf8'));
+    for (const [name, data] of Object.entries(documentosXml(tcpPort))) {
+        zip.addFile(name, Buffer.from(data, 'utf8'));
+        zip.addFile(`refresh-${name.split('.').pop()}.html`, Buffer.from(refreshPara(name), 'utf8'));
+    }
     return zip.toBuffer();
 }
 
@@ -373,6 +396,48 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
             await page.getByRole('button', { name: 'Recarregar' }).click();
         }
 
+        // Rodada 4: o SVG continua valendo como imagem (o anexo não conta para o <img>).
+        await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
+        for (const imagem of ['imagens/resistor.svg', 'prerender.svg']) {
+            expect(await frame.locator(`img[src="${imagem}"]`).evaluate((img) => img.complete && img.naturalWidth), imagem).toBeGreaterThan(0);
+        }
+        // Rodada 4: documento XML com <link rel="prerender"> estático, aberto como página por uma
+        // página sem programa (meta refresh) e pelo programa (location.href). Nada chega ao
+        // ouvinte TCP (conferido no fim); o XHTML abre como HTML e o SVG e o XML não abrem.
+        const respostasXml = [];
+        page.on('response', (res) => {
+            const nome = (/\/pagina-web\/[^/]+\/(prerender\.\w+)$/.exec(res.url()) || [])[1];
+            if (nome) respostasXml.push(`${nome} ${res.headers()['content-type']} ${res.headers()['content-disposition'] || '-'}`);
+        });
+        for (const nome of Object.keys(documentosXml(0))) {
+            for (const modo of ['refresh', 'programa']) {
+                await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
+                const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+                const destino = modo === 'refresh' ? `refresh-${nome.split('.').pop()}.html` : nome;
+                await quadro.evaluate((arquivo) => { location.href = arquivo; }, destino);
+                await page.waitForTimeout(2500);
+                if (nome.endsWith('.xhtml')) {
+                    // Lido como HTML: abre, com o <link> desligado pelo servidor (x-link).
+                    await expect(frame.locator('#r')).toHaveText('xhtml');
+                    expect(await frame.locator('link[rel~="prerender"]').count()).toBe(0);
+                    expect(await frame.locator('x-link').count()).toBe(1);
+                } else {
+                    // Anexo: o quadro não sai da página que pediu (o download é recusado).
+                    const atual = page.frames().find((item) => /\/pagina-web\//.test(item.url()));
+                    expect(atual.url()).not.toMatch(/prerender\.(svg|xml)$/);
+                }
+                await page.getByRole('button', { name: 'Recarregar' }).click();
+            }
+        }
+        // O aviso de resposta de um download recusado pode chegar atrasado ou não chegar: vale
+        // o conjunto (cada documento pedido e sempre com estes cabeçalhos).
+        expect([...new Set(respostasXml)].sort()).toEqual([
+            'prerender.svg image/svg+xml; charset=utf-8 attachment',
+            'prerender.xhtml text/html; charset=utf-8 -',
+            'prerender.xml application/xml; charset=utf-8 attachment',
+        ]);
+        expect(pedidosTcp).toEqual([]);
+
         // Risco que continua (documentado no GUIA_MATERIAL_WEB.md): a página leva o próprio
         // quadro para o ouvinte TCP. O quadro de fora recusa a navegação, mas o Chromium já
         // abriu a conexão (DNS e TCP) antes; nenhum pedido HTTP sai (nem o caminho com dados).
@@ -384,7 +449,8 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         test.info().annotations.push({ type: 'risco que continua', description: `conexões TCP abertas sem pedido ao navegar o quadro: ${conexoesTcp.length - conexoesAntes}` });
 
         // Nenhum pacote UDP do WebRTC chegou ao ouvinte local (a sonda rodou a cada recarga),
-        // nem pedido HTTP nenhum ao ouvinte TCP (prerender estático e do programa, navegação).
+        // nem pedido HTTP nenhum ao ouvinte TCP (prerender estático e do programa, documento
+        // XML aberto como página, navegação).
         expect(pacotesUdp).toEqual([]);
         expect(pedidosTcp).toEqual([]);
     } finally {

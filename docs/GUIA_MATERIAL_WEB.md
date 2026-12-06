@@ -108,7 +108,8 @@ elas:
 | `document.write` com texto que termina no meio de uma tag (`'<li'`) | recusado (juntaria com o resto da página) | escreva a tag inteira de uma vez |
 | `Worker` e `SharedWorker` | bloqueados | rode o cálculo no programa da página |
 | WebRTC (`RTCPeerConnection`, `RTCDataChannel`) | o IClass tira esses nomes da página (mandariam dados para fora) | não use chamada de vídeo nem conexão entre alunos |
-| `<script>` dentro de um `.svg`, `.xml` ou `.xhtml` | só `.html` e `.htm` rodam programa | salve a página como `.html`; o SVG como imagem (`<img>`) funciona normal |
+| `<script>` dentro de um `.svg` ou `.xml` | só as páginas HTML rodam programa (o `.xhtml` é lido como HTML comum, não como XML) | salve a página como `.html`; o SVG como imagem (`<img>`) funciona normal |
+| abrir um `.svg` ou `.xml` como página (link, `location.href`, `<meta http-equiv="refresh">`) | o IClass entrega SVG e XML como anexo; aberto como página, o navegador não mostra nada | use o SVG por `<img src="...">` ou no CSS (`background: url(...)`); para mostrar um desenho grande, ponha o `<img>` numa página `.html` |
 | abrir outra janela ou aba (`window.open`, `target="_blank"`) | bloqueado | mostre o conteúdo na própria página |
 | mudar a janela de cima (`window.top.location = ...`) | bloqueado | use os botões do leitor do IClass |
 | `alert`, `confirm` e `prompt` | bloqueados | escreva a mensagem na página (`elemento.textContent = ...`) |
@@ -185,8 +186,9 @@ Para marcar a seção quando ela aparece na tela, veja o `app.js` do exemplo
 
 ## 4. Tamanhos e tipos de arquivo
 
-- **Tipos aceitos dentro da página**: `.html`, `.htm`, `.css`, `.js`, `.mjs`, `.json`,
-  `.txt`, `.csv`, `.xml`, `.vtt` (legendas), imagens (`.svg`, `.png`, `.jpg`, `.jpeg`,
+- **Tipos aceitos dentro da página**: `.html`, `.htm`, `.xhtml` (lido como HTML comum),
+  `.css`, `.js`, `.mjs`, `.json`, `.txt`, `.csv`, `.xml` (só como dado, nunca aberto como
+  página), `.vtt` (legendas), imagens (`.svg` só como imagem, `.png`, `.jpg`, `.jpeg`,
   `.gif`, `.webp`, `.avif`, `.ico`, `.bmp`), fontes (`.woff`, `.woff2`, `.ttf`, `.otf`),
   som (`.mp3`, `.wav`, `.ogg`, `.m4a`), vídeo (`.mp4`, `.webm`, `.ogv`) e `.wasm`. Outro
   tipo não abre dentro da página (o PDF vai para a Biblioteca).
@@ -218,6 +220,8 @@ Antes de entregar a pasta, confira:
       `preconnect` nem `next`.
 - [ ] As páginas são `.html` em UTF-8, com `<!DOCTYPE html>` e `<meta charset="utf-8">` no
       começo, sem nada importante antes do `<html>`.
+- [ ] Nenhum link nem programa abre um `.svg` ou `.xml` como página (o SVG entra só por
+      `<img>` ou pelo CSS).
 - [ ] A apostila funciona sem os links "Índice", "Anterior" e "Próximo" (no IClass eles
       não abrem) e sem abrir o PDF.
 - [ ] Os botões são `<button type="button">` e funcionam também pelo teclado (Tab e
@@ -262,14 +266,26 @@ sabe que continua:
   endereço do pedido) para outro computador. Ela continua **sem** os dados do IClass: só
   manda o que ela mesma tem (o próprio conteúdo, o que o aluno digitou nela e o endereço da
   página, que só abre a própria página, por 20 minutos, enquanto o aluno tiver acesso).
+- **Documento XML aberto como página: fechado no servidor.** No Chromium, um
+  `<link rel="prerender">` escrito num SVG, num XML ou num XHTML (também com prefixo, como
+  `<h:link>`) pede o endereço de fora **sem programa nenhum**, só por o quadro abrir esse
+  arquivo como página (por um link, `location.href` ou `<meta http-equiv="refresh">`). Por
+  isso o IClass não deixa nenhum documento XML abrir como página: o `.xhtml` sai como HTML
+  (com o `<script>` do começo e a mesma troca de `<link>` e quadro do `.html`), e o `.svg`
+  e o `.xml` saem como anexo, que o navegador não mostra (no quadro isolado, o download
+  também é recusado). Isso não depende do `<script>` do IClass; foi conferido no Chromium
+  dos testes com o ouvinte de rede local, que não recebeu nada.
 - **Navegadores além do Chromium** (Firefox, Safari) recebem as mesmas regras e o mesmo
   `<script>`, mas os testes automáticos do IClass só rodam no Chromium.
 - **Até onde vai**: só até onde o aparelho do aluno alcança. O IClass funciona na rede da
   escola e não precisa de internet; se a rede da escola não tiver internet, nada disso
   chega lá fora. Um celular com dados móveis ligados pode ter internet por fora da rede da
   escola.
-- **Aberta fora do IClass**: se alguém abrir o endereço da página numa aba própria, ela não
-  carrega (aparece só "Este material interativo abre só dentro do IClass").
+- **Aberta fora do IClass**: se alguém abrir o endereço de uma página (`.html`, `.htm` ou
+  `.xhtml`) numa aba própria, ela não carrega (aparece só "Este material interativo abre só
+  dentro do IClass"). Um `.svg` ou `.xml` aberto assim é baixado como arquivo, sem abrir.
+  Os outros arquivos (estilo, programa, imagem, som) aparecem como texto ou mídia, sem rodar
+  programa.
 
 Nada disso dá à página acesso aos dados do IClass: ela continua sem cookies, sem
 armazenamento, sem a sessão do aluno e sem resposta do IClass.

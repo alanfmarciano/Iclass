@@ -228,9 +228,12 @@ async function servePage(req, res) {
     if (!entry) return refuse(res, 404);
     const file = await paginaWeb.openPageFile(filePath, index, entry);
     if (!file) return refuse(res, 404);
-    // Só o .html e o .htm com a guarda (paginaWebHtml.js) rodam programa; o resto (XHTML,
-    // SVG, XML...) sai com a política sem programa, caso a página navegue o quadro até ele.
+    // Só o HTML com a guarda (paginaWebHtml.js) roda programa; o resto (SVG, XML, CSS...)
+    // sai com a política sem programa, caso a página navegue o quadro até ele.
     if (!file.scripts) paginaWeb.setPageHeaders(req, res, token, { scripts: false });
+    // SVG e XML: anexo. Como imagem vale; aberto como documento vira download, que o sandbox
+    // recusa (o <link rel="prerender"> estático de um documento XML não chega a ser lido).
+    if (file.attachment) res.setHeader('Content-Disposition', 'attachment');
     // A página tem origem opaca (sandbox sem allow-same-origin): fonte, módulo de script e
     // imagem lida por canvas são pedidos de outra origem e precisam do CORS. O token já é a
     // permissão; sem credencial nenhuma.

@@ -30,11 +30,20 @@
 //   casca (PaginaWebFrame.jsx) põe o iframe da página dentro de um quadro do próprio IClass
 //   cuja política só deixa abrir /pagina-web/<token>/ (o frame-src geral do leitor deixa o
 //   YouTube e o Vimeo da Biblioteca, que a página usaria para mandar dados para fora);
-// - a guarda: todo .html e .htm servido leva na frente um <script> (paginaWebGuarda.js) que
-//   fecha o que a CSP não fecha no Chromium (WebRTC, <link rel="prerender">, quadro srcdoc),
-//   com o começo do arquivo, a codificação e a marcação estática tratados no servidor
-//   (paginaWebHtml.js); o resto (XHTML, SVG, XML, CSS, JS...) sai com a política sem
-//   programa.
+// - a guarda: todo .html, .htm e .xhtml servido leva na frente um <script>
+//   (paginaWebGuarda.js) que fecha o que a CSP não fecha no Chromium (WebRTC,
+//   <link rel="prerender">, quadro srcdoc), com o começo do arquivo, a codificação e a
+//   marcação estática tratados no servidor (paginaWebHtml.js); o resto (SVG, XML, CSS,
+//   JS...) sai com a política sem programa;
+// - documento XML (rodada 4): o NoState Prefetch do Chromium não precisa de programa; um
+//   <link rel="prerender"> estático (ou 'h:link' com prefixo, ou vindo de entidade) num SVG
+//   ou XML que o quadro abre como documento já manda um pedido para fora. Em vez de ler XML
+//   no servidor, o .xhtml sai como HTML (com a guarda e a marcação estática tratada) e o
+//   .svg e o .xml saem com 'Content-Disposition: attachment': como recurso (<img>, fundo
+//   do CSS) o navegador ignora o cabeçalho; como documento (navegação, meta refresh, link
+//   clicado, janela de cima) vira download, que o sandbox sem allow-downloads recusa. Não
+//   depende do Sec-Fetch-Dest, que o navegador só manda em endereço seguro (HTTPS ou
+//   localhost), e o IClass roda em HTTP na rede da escola.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -64,7 +73,9 @@ const MAX_TEXT_BYTES = 16 * 1024 * 1024;
 // Tipo de cada extensão servida. O que não está aqui não sai (programa, documento do
 // Office, Python...): a página só recebe o que um navegador usa para mostrá-la.
 const CONTENT_TYPES = Object.freeze({
-    '.html': 'text/html', '.htm': 'text/html', '.xhtml': 'application/xhtml+xml',
+    // O .xhtml sai como HTML: o leitor de XML do navegador não passa pela guarda nem pela
+    // marcação estática tratada (rodada 4).
+    '.html': 'text/html', '.htm': 'text/html', '.xhtml': 'text/html',
     '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript',
     '.json': 'application/json', '.map': 'application/json', '.txt': 'text/plain', '.csv': 'text/csv',
     '.xml': 'application/xml', '.vtt': 'text/vtt', '.svg': 'image/svg+xml',
@@ -75,9 +86,11 @@ const CONTENT_TYPES = Object.freeze({
     '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
     '.pdf': 'application/pdf', '.wasm': 'application/wasm',
 });
-// Só o .html e o .htm rodam programa (com a guarda); o XHTML (lido como XML, outro leitor)
-// sai sem programa.
-const HTML_EXTENSIONS = new Set(['.html', '.htm']);
+// Só o .html, o .htm e o .xhtml (lido como HTML) rodam programa, com a guarda.
+const HTML_EXTENSIONS = new Set(['.html', '.htm', '.xhtml']);
+// Documento que o navegador leria com o leitor de XML se o quadro o abrisse: sai sempre como
+// anexo (ver o começo do arquivo). Como imagem ou recurso continua valendo.
+const ATTACHMENT_EXTENSIONS = new Set(['.svg', '.xml']);
 const TEXT_TYPES = new Set(['.html', '.htm', '.xhtml', '.css', '.js', '.mjs', '.json', '.map', '.txt', '.csv', '.xml', '.vtt', '.svg']);
 
 // ------------------------------------------------------------------ unidade
@@ -346,9 +359,11 @@ function textContentType(type, ext, buffer) {
     }
 }
 
-// Lê a entrada inteira (texto) ou abre o fluxo (o resto). Devolve { type, buffer, scripts }
-// ou { type, stream, close, scripts }, ou null (não deu para ler). scripts: true só no HTML
-// que recebeu a guarda (paginaWebHtml.prepareHtml); o resto sai com a política sem programa.
+// Lê a entrada inteira (texto) ou abre o fluxo (o resto). Devolve { type, buffer, scripts,
+// attachment } ou { type, stream, close, scripts, attachment }, ou null (não deu para ler).
+// scripts: true só no HTML que recebeu a guarda (paginaWebHtml.prepareHtml); o resto sai com
+// a política sem programa. HTML que não deu para preparar não sai (nunca cru). attachment:
+// true no SVG e no XML (ATTACHMENT_EXTENSIONS).
 async function openPageFile(filePath, index, entry) {
     const ext = path.extname(entry.name).toLowerCase();
     const type = contentTypeOf(entry.name);
@@ -364,13 +379,13 @@ async function openPageFile(filePath, index, entry) {
             if (!buffer) return null;
             if (HTML_EXTENSIONS.has(ext)) {
                 const prepared = paginaWebHtml.prepareHtml(buffer);
-                if (prepared) return { type: `${type}; charset=${prepared.charset}`, buffer: prepared.buffer, scripts: true };
+                return prepared ? { type: `${type}; charset=${prepared.charset}`, buffer: prepared.buffer, scripts: true, attachment: false } : null;
             }
-            return { type: textContentType(type, ext, buffer), buffer, scripts: false };
+            return { type: textContentType(type, ext, buffer), buffer, scripts: false, attachment: ATTACHMENT_EXTENSIONS.has(ext) };
         }
         const stream = await zipInspect.openEntryStream(source, index.directory, entry);
         if (!stream) { await close(); return null; }
-        return { type, stream, close, size: entry.size, scripts: false };
+        return { type, stream, close, size: entry.size, scripts: false, attachment: ATTACHMENT_EXTENSIONS.has(ext) };
     } catch (error) {
         await close();
         return null;
@@ -439,6 +454,7 @@ function setPageHeaders(req, res, token, options = {}) {
 }
 
 module.exports = {
+    ATTACHMENT_EXTENSIONS,
     CONTENT_TYPES,
     GUARD_SCRIPT,
     ITEM_ID_PATTERN,

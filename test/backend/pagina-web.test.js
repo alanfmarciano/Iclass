@@ -134,6 +134,12 @@ function writeFiles() {
         { name: 'SA1/fecha-bang.html', data: '<!doctype html><!-- x --!><script>window.R=1</script>--><p>bang</p>' },
         { name: 'SA1/jis.html', data: Buffer.from('<!--\x1b$B-->\x1b(B--><script>window.R=1</script><meta charset="iso-2022-jp"><p>jis</p>', 'latin1') },
         { name: 'SA1/estatico.html', data: '<!doctype html><link rel="stylesheet" href="estilo.css"><link rel="next prerender" href="http://exemplo.invalid/x"><iframe srcdoc="<p>oi</p>"></iframe><p>estático</p>' },
+        // Rodada 4: documento XML que o quadro abre como página manda o <link rel="prerender">
+        // estático sem programa nenhum (também com prefixo, 'h:link').
+        { name: 'SA1/refresh.html', data: '<!doctype html><meta http-equiv="refresh" content="0; url=prerender.svg"><p>vai</p>' },
+        { name: 'SA1/prerender.xhtml', data: '<?xml version="1.0"?>\n<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="prerender" href="http://exemplo.invalid/x"/></head><body><p>x</p></body></html>' },
+        { name: 'SA1/prerender.svg', data: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:link rel="prerender" href="http://exemplo.invalid/x"/></svg>', deflate: true },
+        { name: 'SA1/prerender.xml', data: '<r xmlns:h="http://www.w3.org/1999/xhtml"><h:link rel="prerender" href="http://exemplo.invalid/x"/></r>' },
     ]));
     fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_B), makeZip([
         { name: 'index.html', data: '<p>Página B</p><section data-iclass-secao="b-intro"></section><div data-iclass-atividade=\'b:1\'></div><p data-iclass-secao="com espaço"></p>' },
@@ -317,7 +323,7 @@ test('[UC-MATERIAL-103] a página e os arquivos saem com a CSP isolada, o tipo r
 // saem sem programa nenhum. A prova no navegador está no e2e pagina-web.spec.js.
 const GUARD_TAG = `<script>${paginaWeb.GUARD_SCRIPT}</script>`;
 
-test('[UC-MATERIAL-103] guarda: todo HTML leva o <script> da guarda antes de qualquer programa; XHTML, SVG e XML saem sem programa', async () => {
+test('[UC-MATERIAL-103] guarda: todo HTML (e o XHTML, lido como HTML) leva o <script> da guarda antes de qualquer programa; SVG e XML saem sem programa e como anexo', async () => {
     const url = await pageUrlFor();
     const base = url.replace(/apostila\.html$/, '');
     assert.match(paginaWeb.GUARD_SCRIPT, /RTCPeerConnection/);
@@ -356,18 +362,70 @@ test('[UC-MATERIAL-103] guarda: todo HTML leva o <script> da guarda antes de qua
     assert.equal(utf16.body.subarray(2).toString('utf16le'), `<!doctype html>${GUARD_TAG}<p>Olá</p>`);
     assert.equal(utf16.headers['content-type'], 'text/html; charset=utf-16le');
 
-    // XHTML (outro leitor, o de XML) sai sem programa nenhum (rodada 3).
-    for (const name of ['pagina.xhtml', 'sem-raiz.xhtml', 'figura.svg', 'dados.xml', 'app.js', 'estilo.css', 'imagens/a.png']) {
+    // SVG, XML e o resto que não é HTML saem sem programa nenhum (rodada 3).
+    for (const name of ['figura.svg', 'dados.xml', 'app.js', 'estilo.css', 'imagens/a.png']) {
         const response = await request(app).get(`${base}${name}`).buffer(true);
         assert.equal(response.status, 200, name);
         const csp = response.headers['content-security-policy'];
         assert.match(csp, /^sandbox; default-src 'none'; script-src 'none';/, `${name}: ${csp}`);
         for (const wanted of ["connect-src 'none'", "frame-ancestors 'self'", "base-uri 'none'"]) assert.ok(csp.includes(wanted), `${name}: falta ${wanted}`);
         assert.equal(response.headers['x-dns-prefetch-control'], 'off');
+        // Rodada 4: só o SVG e o XML saem como anexo (aberto como página, vira download que o
+        // sandbox recusa); estilo, programa e imagem comum não.
+        assert.equal(response.headers['content-disposition'], /\.(svg|xml)$/.test(name) ? 'attachment' : undefined, name);
     }
     // O arquivo que não é HTML não muda.
     assert.equal((await request(app).get(`${base}figura.svg`).buffer(true)).body.toString(), '<svg xmlns="http://www.w3.org/2000/svg"><script>new RTCPeerConnection()</script></svg>');
-    assert.ok(!(await request(app).get(`${base}pagina.xhtml`)).text.includes(GUARD_TAG));
+    // Rodada 4: o XHTML sai como HTML, com a guarda (o <?xml ...?> do começo sai).
+    for (const name of ['pagina.xhtml', 'sem-raiz.xhtml']) {
+        const response = await request(app).get(`${base}${name}`);
+        assert.equal(response.status, 200, name);
+        assert.equal(response.headers['content-type'], 'text/html; charset=utf-8', name);
+        assert.match(response.headers['content-security-policy'], /^sandbox allow-scripts;/, name);
+        assert.equal(response.headers['content-disposition'], undefined, name);
+        assert.ok(response.text.startsWith(GUARD_TAG), `${name}: ${response.text.slice(0, 80)}`);
+    }
+    assert.equal((await request(app).get(`${base}pagina.xhtml`)).text, `${GUARD_TAG}<html xmlns="http://www.w3.org/1999/xhtml"><head><title>X</title></head><body/></html>`);
+});
+
+// Rodada 4 do AG9c: o <link rel="prerender"> estático num documento XML (XHTML, SVG, XML)
+// que o quadro abre como página (meta refresh, link, location.href) pedia o endereço de fora
+// sem programa nenhum. O XHTML sai como HTML (marcação estática tratada); o SVG e o XML como
+// anexo. A prova com o ouvinte TCP está no e2e pagina-web.spec.js.
+test('[UC-MATERIAL-103] documento XML aberto como página: XHTML vira HTML com o <link rel="prerender"> desligado; SVG e XML saem como anexo, também no HEAD', async () => {
+    const url = await pageUrlFor();
+    const base = url.replace(/apostila\.html$/, '');
+    const xhtml = await request(app).get(`${base}prerender.xhtml`);
+    assert.equal(xhtml.status, 200);
+    assert.equal(xhtml.headers['content-type'], 'text/html; charset=utf-8');
+    assert.equal(xhtml.text, `${GUARD_TAG}<html xmlns="http://www.w3.org/1999/xhtml"><head><x-link rel="prerender" href="http://exemplo.invalid/x"/></head><body><p>x</p></body></html>`);
+    for (const [name, type] of [['prerender.svg', 'image/svg+xml; charset=utf-8'], ['prerender.xml', 'application/xml; charset=utf-8']]) {
+        for (const method of ['get', 'head']) {
+            const response = await request(app)[method](`${base}${name}`).buffer(true);
+            assert.equal(response.status, 200, `${method} ${name}`);
+            assert.equal(response.headers['content-disposition'], 'attachment', `${method} ${name}`);
+            assert.equal(response.headers['content-type'], type, `${method} ${name}`);
+            assert.match(response.headers['content-security-policy'], /^sandbox; default-src 'none'; script-src 'none';/);
+        }
+    }
+    // A página que leva o quadro ao SVG continua uma página comum (com a guarda).
+    const refresh = await request(app).get(`${base}refresh.html`);
+    assert.ok(refresh.text.startsWith(`<!doctype html>${GUARD_TAG}<meta http-equiv="refresh"`), refresh.text.slice(0, 120));
+});
+
+test('[UC-MATERIAL-103] HTML que não deu para preparar não sai cru: 404', async () => {
+    const url = await pageUrlFor();
+    const original = paginaWebHtml.prepareHtml;
+    paginaWebHtml.prepareHtml = () => null;
+    try {
+        const response = await request(app).get(url);
+        assert.equal(response.status, 404);
+        assert.ok(!response.text.includes('Página A'), response.text);
+        assert.equal((await request(app).get(url.replace(/apostila\.html$/, 'pagina.xhtml'))).status, 404);
+    } finally {
+        paginaWebHtml.prepareHtml = original;
+    }
+    assert.equal((await request(app).get(url)).status, 200);
 });
 
 test("[UC-MATERIAL-103] guarda: comentário que o navegador fecha cedo ('<!-->', '--!>') e prólogo em ISO-2022-JP não põem programa da página antes dela", async () => {
