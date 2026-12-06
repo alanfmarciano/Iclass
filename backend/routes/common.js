@@ -326,12 +326,23 @@ router.get('/:key.md', async (req, res, next) => {
     });
 });
 
-// rejectInvalidBranding mora em utils/branding.js, não aqui (fase 4, F1c): a D12 do G5 dizia
-// "só em common.js, exportado", mas este arquivo exporta só o roteador e o adminSchools.js
-// também usa; quem mexer depois (A9, D14) importa de utils/branding.js.
-const { extractBranding, effectiveBrandingFor, rejectInvalidBranding } = require('../utils/branding.js');
+const { extractBranding, effectiveBrandingFor, validateBrandingPatch } = require('../utils/branding.js');
 const setupChecklist = require('../utils/setupChecklist.js');
 const { recordAudit } = require('../utils/audit.js');
+
+// Identidade visual inválida no pedido do painel (Identidade da instituição e da escola):
+// responde 400 { error, code, field } e devolve true; válida, devolve false sem responder.
+// Única definição (fase 4, F1c; ENG-11, decisão D12 do G5 e conflito K18: "só em
+// common.js, exportado"): era uma cópia aqui e outra no cadastro de escolas
+// (routes/adminSchools.js, antes no admin.js), que agora importa esta. A do curso
+// (rejectInvalidCourseBranding, em adminCourses.js) é outra regra: recusa também o que
+// não é objeto e responde com success: false.
+function rejectInvalidBranding(res, body) {
+    const validationError = validateBrandingPatch(body);
+    if (!validationError) return false;
+    res.status(400).json({ error: validationError.message, code: validationError.code, field: validationError.field });
+    return true;
+}
 
 // O nome da instituição salvo agora vira o "Licenciado para" da instalação nova quando
 // ainda não há (utils/setupChecklist.js fillLicensedToFromInstitution), com a auditoria
@@ -418,4 +429,7 @@ function courseRouteMoved(req, res) {
 router.post('/api/courses', courseRouteMoved);
 router.put('/api/courses/:id', courseRouteMoved);
 router.delete('/api/courses/:id', courseRouteMoved);
+
+// O server.js monta o roteador; o adminSchools.js usa rejectInvalidBranding (D12 do G5).
 module.exports = router;
+module.exports.rejectInvalidBranding = rejectInvalidBranding;

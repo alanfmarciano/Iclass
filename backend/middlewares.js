@@ -64,16 +64,9 @@ const {
 // Os endereços da rede local saíram daqui (o detectIP lia os adaptadores uma vez só, ao
 // subir): agora são relidos a cada pedido em utils/networkAddresses.js (H6a, OPS-10).
 
-function normalizeIp(ip) {
-    if (!ip) return '';
-    if (ip.startsWith('::ffff:')) {
-        return ip.substring(7);
-    }
-    if (ip === '::1') {
-        return '127.0.0.1';
-    }
-    return ip;
-}
+// normalizeIp e getClientIp moram em utils/security.js (F1c); normalizeIp continua
+// exportado daqui para quem já importava.
+const { normalizeIp, getClientIp } = require('./utils/security.js');
 
 // Respostas de sessão derrubada (contrato das respostas de estado: 401
 // { sessionRevoked: true, reason }). reason: 'expired' (sem sessão para o token, inclusive
@@ -214,7 +207,7 @@ function validateStudentSession(req, res, next) {
         return sendSessionRevoked(res, 401, 'Sessão expirada. Faça login novamente.', 'expired');
     }
 
-    const clientIp = normalizeIp(req.ip || req.socket.remoteAddress);
+    const clientIp = getClientIp(req);
     const sessionIp = normalizeIp(session.ip);
     
     // Sessão única: exige que a requisição apresente o token da sessão gravada. Um novo

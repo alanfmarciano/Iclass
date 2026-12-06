@@ -18,6 +18,11 @@
 //   responsáveis, Monitor, configuração da prova, alunos). Veio de lá na F1c com
 //   studentClassEntries, classEntryName e classEntryCourseId, que o cadastro do aluno
 //   continua reexportando.
+// - studentInClassForExamMaintenance(aluno, turma): "Limpar estado de prova" e "Resetar
+//   sala" (Sistema). Sem diferenciar maiúsculas, como o studentInClass, mas a entrada em
+//   objeto vale só com o curso dela (sem curso, vale para qualquer curso); o curso do
+//   cadastro só serve à entrada em texto. Era o studentInClass local do adminSystem.js,
+//   trazido na F1c com a regra de antes (rodada de ajuste 2).
 //
 // Ninguém copia estas regras em outro arquivo: o helpers-unicos.test.js procura a
 // leitura `classes`/`studentClass` fora daqui e só aceita a lista de exceções dele.
@@ -114,6 +119,22 @@ function studentInClass(student, className, courseId) {
         && (!wantedCourse || !entry.courseId || entry.courseId === wantedCourse));
 }
 
+// O aluno está na turma `cls` ({ name, courseId }) para "Limpar estado de prova" e
+// "Resetar sala"? A regra do adminSystem.js antes da divisão, sem mudança: nome sem
+// diferenciar maiúsculas nem espaços nas pontas; a entrada em objeto usa só o curso dela
+// (sem curso, qualquer curso serve) e a entrada em texto usa o curso do cadastro.
+function studentInClassForExamMaintenance(student, cls) {
+    const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+    const memberships = Array.isArray(student?.classes) && student.classes.length
+        ? student.classes
+        : (student?.studentClass ? [student.studentClass] : []);
+    return memberships.some(item => {
+        const name = typeof item === 'string' ? item : (item && (item.name || item.className));
+        const courseId = item && typeof item === 'object' ? item.courseId : (student.courseId || null);
+        return !!name && sameName(name, cls.name) && (!courseId || !cls.courseId || String(courseId) === String(cls.courseId));
+    });
+}
+
 module.exports = {
     studentClassNames,
     studentBelongsToClass,
@@ -122,4 +143,5 @@ module.exports = {
     classEntryCourseId,
     studentClassEntries,
     studentInClass,
+    studentInClassForExamMaintenance,
 };

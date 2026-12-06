@@ -61,7 +61,7 @@ const {
     planClassReset,
     planExamStateFlush,
 } = require('../utils/examMaintenance.js');
-const { studentInClass } = require('../utils/classMembership.js');
+const { studentInClassForExamMaintenance } = require('../utils/classMembership.js');
 
 function normalizedEmail(value) {
     return String(value || '').trim().toLowerCase();
@@ -85,7 +85,7 @@ function examTitleFor(examKey) {
 // Alunos matriculados e provas do curso da turma (para estados de prova antigos,
 // gravados sem aplicação nem turma).
 function classHelpers(cls) {
-    const emails = new Set((db.memory.students || []).filter(student => studentInClass(student, cls.name, cls.courseId)).map(student => normalizedEmail(student.email)));
+    const emails = new Set((db.memory.students || []).filter(student => studentInClassForExamMaintenance(student, cls)).map(student => normalizedEmail(student.email)));
     return {
         isClassStudent: email => emails.has(normalizedEmail(email)),
         courseExamKeys: getCourseItemKeys(cls),

@@ -228,7 +228,7 @@ D23 e D24 do desenho do P3, em `utils/examVersions.js` (montar e conferir as ver
 
 ## Rotas das provas: índice (fase 3, A24 / P3-S14)
 
-Todas as rotas da prova online numa tabela só, com a permissão que o servidor exige (`ADMIN_API_PERMISSION_RULES` de `utils/adminPermissions.js`, a primeira regra que casa; "ou" = qualquer uma basta). O detalhe de cada uma está nas seções acima. O `npm run test:docs` confere esta tabela com o código: toda rota de `adminExamConfig.js`, `adminCorrections.js`, `adminQuestionBank.js` e `proctoring.js`, as de avaliação, do Monitor e das entregas (`/api/admin/submissions`) do `admin.js`, o "Limpar estado de prova", a imagem da questão (`/uploads/:filename`) e as de prova do aluno (`studentExam.js`, montado pelo `student.js`) têm uma linha; cada linha é uma rota que existe; e a permissão escrita é a do servidor. Toda rota do painel confere também o escopo da turma do professor; as do aluno, a sessão dele e a matrícula na turma.
+Todas as rotas da prova online numa tabela só, com a permissão que o servidor exige (`ADMIN_API_PERMISSION_RULES` de `utils/adminPermissions.js`, a primeira regra que casa; "ou" = qualquer uma basta). O detalhe de cada uma está nas seções acima. O `npm run test:docs` confere esta tabela com o código: toda rota de `adminExamConfig.js`, `adminCorrections.js`, `adminQuestionBank.js` e `proctoring.js`, as de avaliação, do Monitor e das entregas (`/api/admin/submissions`) do `admin.js`, o "Limpar estado de prova", a imagem da questão (`/uploads/:filename`) e as de prova do `student.js` têm uma linha; cada linha é uma rota que existe; e a permissão escrita é a do servidor. Toda rota do painel confere também o escopo da turma do professor; as do aluno, a sessão dele e a matrícula na turma.
 
 | Método | Caminho | Permissão | O que faz |
 |---|---|---|---|
@@ -745,3 +745,7 @@ O desligamento ordenado (`serverLifecycle.requestShutdown`, um só para Ctrl+C, 
 - [ ] Nenhum dado sensível (gabarito/token/senha) na resposta.
 - [ ] Erros em pt-BR com status adequado.
 - [ ] Teste em `test/backend/`.
+
+## Fase 4 — fundação
+
+- Divisão do `student.js` (F1c; ENG-11): nenhuma rota nem resposta mudou. As rotas do aluno moram em `studentSession.js` (sessão e conta), `studentExam.js` (prova), `studentContent.js` (conteúdo e acompanhamento) e `forum.js` (fórum), todos montados pelo `student.js`. No "Rotas das provas: índice", "as de prova do `student.js`" são as do `studentExam.js`, que o `npm run test:docs` lê nos quatro arquivos.

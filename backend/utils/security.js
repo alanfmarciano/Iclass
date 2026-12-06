@@ -4,12 +4,27 @@
 
 const crypto = require('crypto');
 
-// IP de quem fez o pedido, sem o prefixo IPv4-mapeado (::ffff:) e com ::1 como 127.0.0.1.
-// Única definição (F1c; ENG-11, decisão D12 do G5): utils/audit.js usa e reexporta esta.
+// Endereço IP sem o prefixo IPv4-mapeado (::ffff:) e com ::1 como 127.0.0.1 (o do pedido,
+// o gravado na sessão, o do socket). Única definição (F1c, rodada de ajuste 2): era a do
+// middlewares.js, que reexporta esta.
+function normalizeIp(ip) {
+    if (!ip) return '';
+    if (ip.startsWith('::ffff:')) {
+        return ip.substring(7);
+    }
+    if (ip === '::1') {
+        return '127.0.0.1';
+    }
+    return ip;
+}
+
+// IP de quem fez o pedido (req.ip ou, sem ele, o endereço do socket), normalizado.
+// Única definição (F1c; ENG-11, decisão D12 do G5): utils/audit.js usa e reexporta esta, e
+// ninguém monta `normalizeIp(req.ip || req.socket.remoteAddress)` à mão
+// (helpers-unicos.test.js).
 function getClientIp(req) {
     try {
-        const raw = (req && (req.ip || (req.socket && req.socket.remoteAddress))) || '';
-        return raw.startsWith('::ffff:') ? raw.substring(7) : (raw === '::1' ? '127.0.0.1' : raw);
+        return normalizeIp((req && (req.ip || (req.socket && req.socket.remoteAddress))) || '');
     } catch (e) { return ''; }
 }
 
@@ -142,6 +157,7 @@ function cancelLoginLogSave() {
 }
 
 module.exports = {
+    normalizeIp,
     getClientIp,
     parseUserAgent,
     recordLoginLog,

@@ -23,7 +23,6 @@ const express = require('express');
 const crypto = require('crypto');
 const db = require('../database.js');
 const {
-    normalizeIp,
     validateStudentSession,
     validateAnySession,
     sanitizeOnlineExamConfigsForStudent,
@@ -41,7 +40,7 @@ const {
     isMergedStudent,
     mergeTargetOf,
 } = require('../utils/students.js');
-const { recordLoginLog } = require('../utils/security.js');
+const { recordLoginLog, getClientIp, normalizeIp } = require('../utils/security.js');
 const legalAcceptance = require('../utils/legalAcceptance.js');
 const attendanceUtil = require('../utils/attendance.js');
 const { lessonsForDate, isClassClosed } = require('../utils/academicCalendar.js');
@@ -178,7 +177,7 @@ function ensureDailyLoginAttendance(rawEmail, { req = null, source = 'login' } =
             origin: 'login',
             source: source === 'heartbeat' ? 'heartbeat' : 'login',
             horaAcesso,
-            ip: req ? normalizeIp(req.ip || (req.socket && req.socket.remoteAddress)) : '',
+            ip: req ? getClientIp(req) : '',
             userAgent: req ? String(req.get('user-agent') || '').slice(0, 300) : '',
             aulas,
             justificativa: null,
@@ -373,7 +372,7 @@ function createStudentSessionRouter() {
         // 60 cadastros a cada 10 min por IP (H5b, DES-X2): a turma toda se cadastrando na
         // primeira aula, atrás do mesmo roteador, cabe; antes eram 10 por minuto.
         const { rateLimit } = require('../utils/rateLimit.js');
-        const _rl = rateLimit(`student-register:${normalizeIp(req.ip || req.socket.remoteAddress)}`, { max: 60, windowMs: 10 * 60 * 1000 });
+        const _rl = rateLimit(`student-register:${getClientIp(req)}`, { max: 60, windowMs: 10 * 60 * 1000 });
         if (!_rl.allowed) {
             return res.status(429).json({ error: 'Muitos cadastros seguidos. Aguarde um instante e tente novamente.' });
         }
@@ -600,7 +599,7 @@ function createStudentSessionRouter() {
 
         student.loginTime = new Date().toISOString();
         student.lastLoginAt = Date.now();
-        student.lastLoginIp = normalizeIp(req.ip || req.socket.remoteAddress);
+        student.lastLoginIp = getClientIp(req);
         recordLoginLog(db.memory, { email: normalizedEmail, role: 'student', status: 'success', req });
         // Presença automática por login: respeita config (liga/desliga, janela, fuso). Máx. 1/dia.
         // (mesma lógica reaproveitada no heartbeat /api/ping para sessões já ativas)
@@ -612,7 +611,7 @@ function createStudentSessionRouter() {
         // navegador) vai para o registro da prova e, pela política da aplicação, a tentativa
         // em andamento trava até o professor liberar (utils/examSessionIntegrity.js). Sem
         // sessão de verdade antes (Sair, reinício longo) não há o que registrar.
-        const loginIp = normalizeIp(req.ip || req.socket.remoteAddress);
+        const loginIp = getClientIp(req);
         const loginUserAgent = requestUserAgent(req);
         const replacedSession = studentSessionByEmail(db.memory, normalizedEmail);
         const previousDevice = hasSessionCredential(replacedSession)
@@ -730,7 +729,7 @@ function createStudentSessionRouter() {
 
         // 30 pedidos a cada 10 min por IP (H5b, DES-X2).
         const { rateLimit } = require('../utils/rateLimit.js');
-        const _rl = rateLimit(`student-recover:${normalizeIp(req.ip || req.socket.remoteAddress)}`, { max: 30, windowMs: 10 * 60 * 1000 });
+        const _rl = rateLimit(`student-recover:${getClientIp(req)}`, { max: 30, windowMs: 10 * 60 * 1000 });
         if (!_rl.allowed) {
             return res.status(429).json({ error: 'Muitas solicitações seguidas. Aguarde um instante e tente novamente.' });
         }

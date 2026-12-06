@@ -14,7 +14,9 @@ const express = require('express');
 const db = require('../database.js');
 const { validateAdmin, filterSchoolsForAdmin } = require('../middlewares.js');
 const { recordAudit } = require('../utils/audit.js');
-const { extractBranding, extractInstitutional, rejectInvalidBranding } = require('../utils/branding.js');
+const { extractBranding, extractInstitutional } = require('../utils/branding.js');
+// A regra única da identidade inválida mora no common.js (D12 do G5, conflito K18).
+const { rejectInvalidBranding } = require('./common.js');
 const setupChecklist = require('../utils/setupChecklist.js');
 const { adminIdField, adminTextField, body, shape } = require('../utils/inputSchema.js');
 

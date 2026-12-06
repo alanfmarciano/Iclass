@@ -3,7 +3,8 @@
 // regras diferentes: studentClassNames (middlewares.js, utils/studentAnalytics.js e o
 // admin.js), studentBelongsToClass (middlewares.js e o admin.js), applicationForClass
 // (proctoring.js e student.js; a do aluno quebrava sem turma), getClientIp
-// (utils/security.js e utils/audit.js) e rejectInvalidBranding (common.js e o admin.js).
+// (utils/security.js e utils/audit.js; normalizeIp no middlewares.js, montada à mão no
+// student.js e no public.js) e rejectInvalidBranding (common.js e o admin.js).
 // Este teste:
 // 1) acha toda definição de cada helper no backend e exige uma só, no arquivo dono;
 // 2) reprova a fachada readJSON/writeJSON (e os nomes de arquivo dela) em qualquer arquivo
@@ -50,11 +51,13 @@ const HOMES = {
     studentInClassRoster: 'utils/classMembership.js',
     studentInClass: 'utils/classMembership.js',
     studentClassEntries: 'utils/classMembership.js',
+    studentInClassForExamMaintenance: 'utils/classMembership.js',
     classEntryName: 'utils/classMembership.js',
     classEntryCourseId: 'utils/classMembership.js',
     applicationForClass: 'utils/examApplications.js',
     getClientIp: 'utils/security.js',
-    rejectInvalidBranding: 'utils/branding.js',
+    normalizeIp: 'utils/security.js',
+    rejectInvalidBranding: 'routes/common.js',
     inferLegacyForumContext: 'utils/forumContext.js',
     studentApplicationLabel: 'utils/studentExamView.js',
     hasOwnAttemptIn: 'utils/studentExamView.js',
@@ -110,7 +113,9 @@ test('[UC-DIVISAO-010] cada helper das turmas, da aplicação, do IP e da identi
     const students = require('../../backend/utils/students.js');
     ['studentInClass', 'studentClassEntries', 'classEntryName', 'classEntryCourseId']
         .forEach(name => assert.equal(students[name], membership[name], `utils/students.js reexporta o ${name} de classMembership.js`));
-    assert.equal(require('../../backend/utils/audit.js').getClientIp, require('../../backend/utils/security.js').getClientIp);
+    const security = require('../../backend/utils/security.js');
+    assert.equal(require('../../backend/utils/audit.js').getClientIp, security.getClientIp);
+    assert.equal(middlewares.normalizeIp, security.normalizeIp, 'middlewares.js reexporta o normalizeIp de utils/security.js');
     // A conferência acha a cópia (não ficou cega).
     const sample = fs.mkdtempSync(path.join(TEMP_ROOT, 'copias-'));
     fs.writeFileSync(path.join(sample, 'a.js'), 'function getClientIp(req) { return req.ip; }\nconst studentClassNames = (s) => [];\n');
@@ -131,7 +136,7 @@ test('[UC-DIVISAO-010] cada helper das turmas, da aplicação, do IP e da identi
 // (gravar, montar resposta, outra regra) e ficam como estão, no máximo com esta contagem.
 const CLASS_LIST_READ = /\.classes(?:\.length)?\s*(?:\?\s*(?:[^:?;]|\?\.){0,60}?\??\.classes\s*:|\|\|)\s*\(\s*(?:[^()?;]|\?\.){0,60}?\??\.studentClass\s*\?\s*\[/g;
 const CLASS_LIST_READ_ALLOWED = {
-    'utils/classMembership.js': { max: 4, motivo: 'a casa das regras' },
+    'utils/classMembership.js': { max: 5, motivo: 'a casa das regras' },
     'database.js': { max: 1, motivo: 'migração do boot (versão escolhida no Monitor em 5b69148), antes de qualquer utilitário' },
     'middlewares.js': { max: 2, motivo: 'escopo do professor por turma (adminCanAccessStudent) e matrícula na turma da aplicação (studentEnrolledInApplicationClass)' },
     'utils/passwordChange.js': { max: 1, motivo: 'matrícula na turma da aplicação (a mesma pergunta do middlewares.js; unificar fica para a trilha dona)' },
@@ -164,6 +169,10 @@ test('[UC-DIVISAO-010] as regras de turma do aluno não são copiadas com outro 
     assert.doesNotMatch(source('routes/adminDashboard.js'), /\bscn\b/);
     assert.doesNotMatch(source('routes/adminGrading.js'), /function\s+studentInClass\b/);
     assert.doesNotMatch(source('routes/adminSystem.js'), /function\s+studentInClass\b/);
+    // "Limpar estado de prova" e "Resetar sala" usam a regra deles (a de antes da divisão),
+    // não a lista da turma do studentInClass (rodada de ajuste 2 da F1c).
+    assert.match(source('routes/adminSystem.js'), /\bstudentInClassForExamMaintenance\(student, cls\)/);
+    assert.doesNotMatch(source('routes/adminSystem.js'), /\bstudentInClass\(/);
     assert.doesNotMatch(source('utils/studentReport.js'), /function\s+classMember\b/);
     // A procura acha as formas que já apareceram (não ficou cega).
     [
@@ -240,6 +249,50 @@ test('[UC-DIVISAO-011] turmas do aluno: matrícula aprovada no portal e lista da
     assert.deepEqual(studentClassNames({ classes: ['1DES', { name: '2DES' }, { courseId: 'x' }, null] }), ['1DES', '2DES']);
 });
 
+// A regra do adminSystem.js de 8dfe877 (antes da rodada de ajuste 1), copiada aqui como
+// referência: "Limpar estado de prova" e "Resetar sala" não podem mudar quem conta como
+// aluno da turma.
+function examMaintenanceRuleBefore(student, cls) {
+    const sameClassName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+    const memberships = Array.isArray(student?.classes) && student.classes.length
+        ? student.classes
+        : (student?.studentClass ? [student.studentClass] : []);
+    return memberships.some(item => {
+        const name = typeof item === 'string' ? item : (item && (item.name || item.className));
+        const courseId = item && typeof item === 'object' ? item.courseId : (student.courseId || null);
+        return !!name && sameClassName(name, cls.name) && (!courseId || !cls.courseId || String(courseId) === String(cls.courseId));
+    });
+}
+
+test('[UC-DIVISAO-011] Limpar estado de prova e Resetar sala: o aluno da turma pela regra de antes da divisão', () => {
+    const { studentInClassForExamMaintenance, studentInClass } = require('../../backend/utils/classMembership.js');
+    const cls = { name: '1DES', courseId: 'DES' };
+    // O caso que a rodada de ajuste 1 mudou: turma gravada como objeto sem curso e outro
+    // curso no cadastro. Antes contava (a entrada sem curso vale para qualquer curso).
+    const legacy = { email: 'legado@x.local', classes: [{ name: '1DES' }], courseId: 'OUTRO' };
+    assert.equal(studentInClassForExamMaintenance(legacy, cls), true);
+    assert.equal(studentInClass(legacy, cls.name, cls.courseId), false, 'a lista da turma do painel é outra regra');
+    const samples = [
+        legacy,
+        { classes: [{ name: ' 1des ', courseId: 'DES' }] },
+        { classes: [{ className: '1DES', courseId: 'OUTRO' }] },
+        { classes: ['1DES'], courseId: 'OUTRO' },
+        { classes: ['1DES'], courseId: 'DES' },
+        { classes: ['1DES'] },
+        { classes: [], studentClass: '1DES', courseId: 'DES' },
+        { studentClass: '1des', courseId: 'OUTRO' },
+        { classes: [7, null, { courseId: 'DES' }] },
+        { classes: [{ name: '2DES', courseId: 'DES' }] },
+        { classes: [{ name: '1DES', courseId: 5 }] },
+        {},
+    ];
+    const classes = [cls, { name: '1DES' }, { name: '1des', courseId: 'OUTRO' }, { name: '1DES', courseId: 5 }];
+    samples.forEach(student => classes.forEach(turma => {
+        assert.equal(studentInClassForExamMaintenance(student, turma), examMaintenanceRuleBefore(student, turma),
+            `${JSON.stringify(student)} em ${JSON.stringify(turma)}`);
+    }));
+});
+
 test('[UC-DIVISAO-011] applicationForClass: a aplicação da prova na turma, e null sem turma (a cópia do aluno quebrava)', () => {
     const { applicationForClass } = require('../../backend/utils/examApplications.js');
     const applications = [
@@ -264,8 +317,26 @@ test('[UC-DIVISAO-011] getClientIp e rejectInvalidBranding: as regras de antes, 
     assert.equal(getClientIp({ ip: '::1' }), '127.0.0.1');
     assert.equal(getClientIp({ socket: { remoteAddress: '192.168.0.9' } }), '192.168.0.9');
     assert.equal(getClientIp(null), '');
+    assert.equal(getClientIp({}), '', 'sem req.ip nem socket: vazio, sem erro');
+    const { normalizeIp } = require('../../backend/utils/security.js');
+    assert.equal(normalizeIp('::ffff:10.0.0.5'), '10.0.0.5');
+    assert.equal(normalizeIp('::1'), '127.0.0.1');
+    assert.equal(normalizeIp('fe80::1'), 'fe80::1');
+    assert.equal(normalizeIp(undefined), '');
+    // Ninguém monta o IP do pedido à mão (era assim no login, no cadastro, na recuperação
+    // de senha e na sessão do aluno e na validação do certificado).
+    const handMade = /normalizeIp\(\s*req\.ip\b/;
+    const offenders = backendFiles().filter(file => handMade.test(withoutLineComments(fs.readFileSync(file, 'utf8'))))
+        .map(file => path.relative(BACKEND, file).split(path.sep).join('/'));
+    assert.deepEqual(offenders, [], 'use getClientIp(req) de utils/security.js');
+    assert.equal(handMade.test("const ip = normalizeIp(req.ip || req.socket.remoteAddress);"), true, 'a procura acha a forma de antes');
 
-    const { rejectInvalidBranding } = require('../../backend/utils/branding.js');
+    // D12 do G5 e conflito K18: só em common.js, exportado junto do roteador.
+    const common = require('../../backend/routes/common.js');
+    assert.equal(typeof common, 'function', 'o common.js continua exportando o roteador');
+    assert.ok(Array.isArray(common.stack) && common.stack.length > 0, 'o roteador continua com as rotas');
+    const { rejectInvalidBranding } = common;
+    assert.equal(require('../../backend/utils/branding.js').rejectInvalidBranding, undefined, 'utils/branding.js não tem outra');
     const sent = [];
     const res = { status(code) { sent.push(code); return this; }, json(body) { sent.push(body); return this; } };
     assert.equal(rejectInvalidBranding(res, { primaryColor: '#123456' }), false);
@@ -275,11 +346,9 @@ test('[UC-DIVISAO-011] getClientIp e rejectInvalidBranding: as regras de antes, 
     assert.equal(sent[1].code, 'INVALID_INTERFACE_PRESET');
     assert.equal(sent[1].field, 'interfacePreset');
     assert.equal(typeof sent[1].error, 'string');
-    // A identidade da instituição (common.js) e a da escola (adminSchools.js) usam esta.
-    ['common.js', 'adminSchools.js'].forEach(file => {
-        const source = fs.readFileSync(path.join(BACKEND, 'routes', file), 'utf8');
-        assert.match(source, /\{[^}]*\brejectInvalidBranding\b[^}]*\}\s*=\s*require\('\.\.\/utils\/branding\.js'\)/, `${file} não usa a de utils/branding.js`);
-    });
+    // A identidade da escola (adminSchools.js) usa a do common.js.
+    const schools = fs.readFileSync(path.join(BACKEND, 'routes', 'adminSchools.js'), 'utf8');
+    assert.match(schools, /\{\s*rejectInvalidBranding\s*\}\s*=\s*require\('\.\/common\.js'\)/, 'adminSchools.js não usa a do common.js');
 });
 
 test('[UC-DIVISAO-011] inferLegacyForumContext: a turma da dúvida antiga, gravada só quando pedido', () => {

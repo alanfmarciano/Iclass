@@ -124,19 +124,6 @@ function normalizeSavedThemes(savedThemes) {
     });
 }
 
-// Identidade visual inválida no pedido do painel (Identidade da instituição e da escola):
-// responde 400 { error, code, field } e devolve true; válida, devolve false sem responder.
-// Única definição (fase 4, F1c; ENG-11, decisão D12 do G5): era uma cópia em
-// routes/common.js e outra no cadastro de escolas (routes/adminSchools.js, antes no
-// admin.js). A do curso (rejectInvalidCourseBranding, em adminCourses.js) é outra regra:
-// recusa também o que não é objeto e responde com success: false.
-function rejectInvalidBranding(res, body) {
-    const validationError = validateBrandingPatch(body);
-    if (!validationError) return false;
-    res.status(400).json({ error: validationError.message, code: validationError.code, field: validationError.field });
-    return true;
-}
-
 function extractBranding(body) {
     const out = {};
     if (!body || typeof body !== 'object') return out;
@@ -213,7 +200,6 @@ module.exports = {
     INSTITUTIONAL_KEYS,
     DEFAULT_BRANDING,
     validateBrandingPatch,
-    rejectInvalidBranding,
     extractBranding,
     extractInstitutional,
     resolveEffectiveBranding,

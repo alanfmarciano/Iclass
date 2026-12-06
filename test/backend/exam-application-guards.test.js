@@ -949,3 +949,26 @@ test('[UC-APLICACAO-001] o gabarito segue a família da prova: a variante "só d
     delete classOf(classA).contentOverrides.evaluations[examKey];
     delete classOf(classA).contentOverrides.unitNames[examKey];
 });
+
+// Rodada de ajuste 2 da F1c: "Limpar estado de prova" e "Resetar sala" voltaram à regra de
+// antes da divisão para saber quem é aluno da turma (utils/classMembership.js
+// studentInClassForExamMaintenance). O cadastro antigo com a turma gravada como objeto sem
+// curso e outro curso no cadastro continua contando para a turma: a troca pelo
+// studentInClass da lista do painel (que usa o curso do cadastro) deixava a sobra de prova
+// dele fora da limpeza.
+test('[UC-DIVISAO-011] limpar estado de prova e resetar sala contam o cadastro antigo com a turma sem curso, como antes da divisão', async () => {
+    const legacyEmail = 'dora@guards.local';
+    const stateKey = `${legacyEmail}_${examKey}`;
+    const preview = () => admin('get', '/api/admin/maintenance/preview').query({ studentClass: classA, courseId }).expect(200);
+    const before = (await preview()).body;
+    db.memory.students.push({ name: 'Dora', email: legacyEmail, status: 'Ativo', classes: [{ name: classA }], courseId: 'curso-antigo' });
+    db.memory.studentExamState[stateKey] = { studentEmail: legacyEmail, examKey, answers: { 1: 'A' } };
+    try {
+        const after = (await preview()).body;
+        assert.equal(after.flush.counts.examStates, before.flush.counts.examStates + 1, 'a sobra da prova da Dora entra na limpeza da turma A');
+        assert.equal(after.reset.counts.examStates, before.reset.counts.examStates + 1, 'e no Resetar sala');
+    } finally {
+        db.memory.students = db.memory.students.filter(student => student.email !== legacyEmail);
+        delete db.memory.studentExamState[stateKey];
+    }
+});
