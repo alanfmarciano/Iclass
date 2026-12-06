@@ -1,0 +1,320 @@
+// Simulação do servidor Linux para os testes dos scripts de scripts/servidor (fase 4,
+// trilha N, N8a). Cria uma raiz de teste (o papel do / do servidor), uma pasta de comandos
+// falsos (systemctl, apt-get, ufw, caddy, useradd, groupadd, usermod, getent, chown,
+// timedatectl, runuser, curl, gpg) que anotam o que fariam num registro e guardam um
+// estado pequeno (usuários criados, serviços ligados, regras do firewall), e pacotes de
+// mentira do IClass (IClass-<versão>-linux-x64.zip com o .sha256 ao lado), com um node
+// falso que faz o papel da backup-cli.
+// Os scripts rodam com bash de verdade, em modo de simulação (ICLASS_SIMULAR=1): nada sai
+// da raiz de teste, e o script recusa rodar se um comando que mexe no sistema não for o
+// falso. O rclone, quando o teste quer, é o de verdade.
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+
+const RAIZ_REPO = path.resolve(__dirname, '..', '..', '..');
+const PASTA_SCRIPTS = path.join(RAIZ_REPO, 'scripts', 'servidor');
+
+// Comandos falsos. Todos anotam "<comando> <argumentos>" em $ICLASS_SIM_LOG.
+const FALSOS = {
+    systemctl: `
+u() { printf '%s' "$1"; }
+case "$1" in
+  daemon-reload) exit 0 ;;
+  enable|disable)
+    acao=$1; shift; agora=0
+    for x in "$@"; do
+      if [[ $x == --now ]]; then agora=1; continue; fi
+      if [[ $acao == enable ]]; then touch "$E/systemd/$x.habilitado"; [[ $agora == 1 ]] && touch "$E/systemd/$x.ativo"
+      else rm -f "$E/systemd/$x.habilitado"; fi
+    done; exit 0 ;;
+  start|restart|reload-or-restart) touch "$E/systemd/$2.ativo"; exit 0 ;;
+  stop) rm -f "$E/systemd/$2.ativo"; exit 0 ;;
+  is-active) shift; [[ $1 == --quiet ]] && shift; [[ -f $E/systemd/$1.ativo ]] && exit 0; exit 3 ;;
+  is-failed) shift; [[ $1 == --quiet ]] && shift; [[ -f $E/systemd/$1.falhou ]] && exit 0; exit 1 ;;
+esac
+exit 0`,
+    'apt-get': `
+for x in "$@"; do
+  case $x in -*|install|update) ;; *) printf '%s\\n' "$x" >> "$E/apt-instalados" ;; esac
+done
+exit 0`,
+    ufw: `
+touch "$E/ufw.regras"
+case "$1" in
+  allow) grep -qxF "ufw allow $2" "$E/ufw.regras" || printf 'ufw allow %s\\n' "$2" >> "$E/ufw.regras" ;;
+  status) if [[ -f $E/ufw.ativo ]]; then echo 'Status: active'; else echo 'Status: inactive'; fi ;;
+  --force) [[ $2 == enable ]] && touch "$E/ufw.ativo" ;;
+  enable) touch "$E/ufw.ativo" ;;
+  show) echo "Added user rules (see 'ufw status' for running firewall):"; cat "$E/ufw.regras" ;;
+esac
+exit 0`,
+    caddy: `
+if [[ $1 == validate ]]; then
+  [[ -f $3 ]] && grep -q reverse_proxy "$3" && exit 0
+  exit 1
+fi
+exit 0`,
+    useradd: `
+nome=\${!#}
+printf '%s:x:999:999::/nao-existe:/usr/sbin/nologin\\n' "$nome" >> "$E/passwd"
+for x in "$@"; do [[ $x == --user-group ]] && printf '%s:x:999:\\n' "$nome" >> "$E/group"; done
+exit 0`,
+    groupadd: `
+printf '%s:x:999:\\n' "\${!#}" >> "$E/group"
+exit 0`,
+    usermod: 'exit 0',
+    getent: `
+case "$1" in
+  passwd) grep "^$2:" "$E/passwd" 2> /dev/null && exit 0; exit 2 ;;
+  group) grep "^$2:" "$E/group" 2> /dev/null && exit 0; exit 2 ;;
+  ahostsv4) if [[ -n \${SIM_DNS:-} ]]; then printf '%s STREAM %s\\n' "$SIM_DNS" "$2"; exit 0; fi; exit 2 ;;
+esac
+exit 2`,
+    chown: 'exit 0',
+    timedatectl: 'exit 0',
+    gpg: `
+saida=''
+while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && saida=$2; shift; done
+cat > "$saida"
+exit 0`,
+    runuser: `
+while [[ $# -gt 0 && $1 != -- ]]; do shift; done
+shift
+exec "$@"`,
+    curl: `
+url=\${!#}
+case $url in
+  */api/health)
+    if [[ ! -f $E/systemd/iclass.service.ativo ]]; then echo 'curl: (7) Failed to connect' >&2; exit 7; fi
+    versao=$(tr -d '[:space:]' < "$ICLASS_RAIZ/opt/iclass/programa/versao-atual.txt")
+    for q in \${SIM_VERSOES_QUEBRADAS:-}; do
+      if [[ $q == "$versao" ]]; then printf '{"status":"starting","starting":true,"phase":"loading","version":"%s"}' "$versao"; exit 0; fi
+    done
+    printf '{"status":"ok","instanceId":"x","version":"%s","checks":{"database":"ok"}}' "$versao"; exit 0 ;;
+  */api/system/control/status)
+    if [[ ! -f $E/systemd/iclass.service.ativo ]]; then exit 7; fi
+    # O token vem num arquivo (-H @arquivo), nunca na linha de comando.
+    cabecalho=''
+    while [[ $# -gt 0 ]]; do [[ $1 == -H && $2 == @* ]] && cabecalho=$(cat "\${2#@}"); shift; done
+    if [[ -n \${SIM_TOKEN:-} && $cabecalho != "x-iclass-control: $SIM_TOKEN" ]]; then printf '{"success":false}'; exit 0; fi
+    printf '{"success":true,"versao":"x","provasEmAndamento":%s}' "\${SIM_PROVAS:-0}"; exit 0 ;;
+  *gpg.key) echo 'CHAVE FALSA DO CADDY'; exit 0 ;;
+esac
+exit 6`,
+};
+
+// Node falso do pacote de teste: faz o papel da backup-cli (criar, verificar, restaurar) e
+// anota cada chamada, com as pastas e a presença do TEST_MODE.
+function nodeFalso(versao) {
+    return `#!/usr/bin/env bash
+printf 'node[%s] %s | dados=%s test_mode=%s\\n' '${versao}' "$*" "\${ICLASS_DATA_DIR:-}" "\${TEST_MODE-ausente}" >> "\${ICLASS_SIM_LOG:-/dev/null}"
+[[ \${1:-} == --version ]] && { echo v22.23.5; exit 0; }
+script=\${1:-}; shift || true
+case $script in
+  */backup-cli.js)
+    cmd=\${1:-}; shift || true
+    case $cmd in
+      criar)
+        [[ -f \${ICLASS_SIM_ESTADO:-/nao}/falhar-backup ]] && { echo 'Banco de dados não encontrado.' >&2; exit 1; }
+        destino=''
+        while [[ $# -gt 0 ]]; do [[ $1 == --destino ]] && destino=$2; shift; done
+        nome="manual_dados_$(date -u +%Y-%m-%dT%H-%M-%S-%3N)Z.zip"
+        echo 'zip falso' > "$destino/$nome"
+        echo "Backup criado: $destino/$nome (1 KB)."
+        echo 'Soma de verificação (SHA-256): 00'
+        exit 0 ;;
+      verificar) echo 'Backup íntegro: conferido.'; exit 0 ;;
+      restaurar) echo 'Backup restaurado.'; exit 0 ;;
+    esac ;;
+esac
+exit 0
+`;
+}
+
+function sha256(buffer) {
+    return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+// Monta IClass-<versão>-linux-x64.zip (e o .sha256) em <pasta>. opcoes.semModoServidor:
+// pacote de uma versão sem o modo servidor; opcoes.scriptsServidor: leva scripts/servidor/
+// (o que o N8b vai fazer); opcoes.extra: { caminho: conteúdo }.
+async function criarPacote(pasta, versao, opcoes = {}) {
+    const archiver = require('archiver');
+    fs.mkdirSync(pasta, { recursive: true });
+    const arquivos = {
+        'release-manifest.json': { dados: `${JSON.stringify({ produto: 'IClass', formato: 1, versao, commit: 'f'.repeat(40), plataforma: 'linux-x64', arquivos: {} }, null, 2)}\n` },
+        'node/node': { dados: nodeFalso(versao), modo: 0o755 },
+        'backend/supervisor.js': { dados: `// supervisor ${versao}\n` },
+        'backend/scripts/backup-cli.js': { dados: `// backup-cli ${versao}\n` },
+        'backend/server.js': { dados: opcoes.semModoServidor ? '// servidor sem o modo servidor\n' : "const serverMode = require('./utils/serverMode.js');\n" },
+        'package.json': { dados: JSON.stringify({ name: 'iclass', version: versao }) },
+    };
+    if (!opcoes.semModoServidor) arquivos['backend/utils/serverMode.js'] = { dados: '// modo servidor\n' };
+    if (opcoes.scriptsServidor) {
+        fs.readdirSync(PASTA_SCRIPTS).forEach(nome => {
+            const completo = path.join(PASTA_SCRIPTS, nome);
+            arquivos[`scripts/servidor/${nome}`] = { dados: fs.readFileSync(completo), modo: (fs.statSync(completo).mode & 0o111) ? 0o755 : 0o644 };
+        });
+    }
+    Object.entries(opcoes.extra || {}).forEach(([nome, dados]) => { arquivos[nome] = { dados }; });
+    const zip = path.join(pasta, `IClass-${versao}-linux-x64.zip`);
+    await new Promise((resolve, reject) => {
+        const saida = fs.createWriteStream(zip);
+        const arquivo = archiver('zip', { zlib: { level: 1 } });
+        saida.on('close', resolve);
+        arquivo.on('error', reject);
+        arquivo.pipe(saida);
+        Object.entries(arquivos).forEach(([nome, { dados, modo }]) => arquivo.append(dados, { name: nome, mode: modo || 0o644 }));
+        arquivo.finalize();
+    });
+    fs.writeFileSync(`${zip}.sha256`, `${sha256(fs.readFileSync(zip))}  ${path.basename(zip)}\n`);
+    return zip;
+}
+
+// Uma simulação nova: { raiz, bin, estado, registro, rodar(script, args, opcoes), log() }.
+function criarSimulacao({ ubuntu = '24.04', base = os.tmpdir() } = {}) {
+    const topo = fs.mkdtempSync(path.join(base, 'iclass-servidor-'));
+    const raiz = path.join(topo, 'raiz');
+    const bin = path.join(topo, 'bin');
+    const estado = path.join(topo, 'estado');
+    const registro = path.join(topo, 'registro.log');
+    [raiz, bin, path.join(estado, 'systemd'), path.join(raiz, 'etc')].forEach(pasta => fs.mkdirSync(pasta, { recursive: true }));
+    fs.writeFileSync(path.join(raiz, 'etc', 'os-release'), `NAME="Ubuntu"\nVERSION_ID="${ubuntu}"\nID=ubuntu\nID_LIKE=debian\n`);
+    fs.writeFileSync(registro, '');
+    Object.entries(FALSOS).forEach(([nome, corpo]) => {
+        const arquivo = path.join(bin, nome);
+        fs.writeFileSync(arquivo, `#!/usr/bin/env bash
+E=\${ICLASS_SIM_ESTADO:?}
+printf '%s %s\\n' '${nome}' "$*" >> "\${ICLASS_SIM_LOG:?}"
+${corpo.trim()}
+`, { mode: 0o755 });
+    });
+    function ambiente(extra = {}) {
+        return {
+            PATH: `${bin}:${process.env.PATH}`,
+            HOME: topo,
+            LANG: 'C.UTF-8',
+            ICLASS_SIMULAR: '1',
+            ICLASS_RAIZ: raiz,
+            ICLASS_SIM_BIN: bin,
+            ICLASS_SIM_LOG: registro,
+            ICLASS_SIM_ESTADO: estado,
+            ICLASS_SAUDE_LIMITE: '2',
+            ICLASS_SAUDE_LIMITE_DADOS: '4',
+            ICLASS_SAUDE_INTERVALO: '0.1',
+            ...extra,
+        };
+    }
+    function rodar(script, args = [], { input = '', env = {}, pasta = PASTA_SCRIPTS } = {}) {
+        const resultado = spawnSync('bash', [path.join(pasta, script), ...args], {
+            env: ambiente(env),
+            input,
+            encoding: 'utf8',
+            timeout: 120000,
+        });
+        return { codigo: resultado.status, saida: resultado.stdout || '', erro: resultado.stderr || '', tudo: `${resultado.stdout || ''}${resultado.stderr || ''}` };
+    }
+    // Roda um script que pergunta: cada resposta é escrita quando a saída (as duas, juntas)
+    // casa com "quando"; "responder" recebe o resultado do match. Para a senha da cifra, que
+    // só se conhece ao ver.
+    function conversar(script, args = [], { env = {}, respostas = [], pasta = PASTA_SCRIPTS } = {}) {
+        return new Promise((resolve, reject) => {
+            const filho = spawn('bash', [path.join(pasta, script), ...args], { env: ambiente(env) });
+            let tudo = '';
+            let proxima = 0;
+            const tempo = setTimeout(() => { filho.kill(); reject(new Error(`${script} não terminou: ${tudo}`)); }, 120000);
+            const ouvir = pedaco => {
+                tudo += pedaco;
+                while (proxima < respostas.length) {
+                    const achou = respostas[proxima].quando.exec(tudo);
+                    if (!achou) break;
+                    proxima += 1;
+                    filho.stdin.write(respostas[proxima - 1].responder(achou));
+                }
+                if (proxima >= respostas.length) filho.stdin.end();
+            };
+            filho.stdout.on('data', ouvir);
+            filho.stderr.on('data', ouvir);
+            filho.stdin.on('error', () => {});
+            filho.on('error', reject);
+            filho.on('close', codigo => { clearTimeout(tempo); resolve({ codigo, tudo }); });
+            ouvir('');
+        });
+    }
+    // rclone que faz o papel do Google na autorização (config update ... config_refresh_token=
+    // true): confere que o ID e a chave já estão no rclone.conf (0600), mostra a seção com a
+    // chave e um token (como o rclone de verdade), e troca a ligação por uma pasta (alias), com
+    // o token gravado. O resto vai para o rclone de verdade. Devolve o PATH para o "env".
+    function rcloneGoogleFalso(pastaDrive) {
+        const pasta = path.join(topo, 'bin-google');
+        fs.mkdirSync(pasta, { recursive: true });
+        fs.mkdirSync(pastaDrive, { recursive: true });
+        const corpo = [
+            '#!/usr/bin/env bash',
+            'printf \'rclone %s\\n\' "$*" >> "${ICLASS_SIM_LOG:?}"',
+            'conf=\'\'; acao=\'\'; args=("$@")',
+            'for ((i = 0; i < ${#args[@]}; i++)); do',
+            '  [[ ${args[i]} == --config ]] && conf=${args[i+1]}',
+            '  [[ ${args[i]} == update && ${args[i-1]:-} == config ]] && acao=update',
+            'done',
+            'if [[ $acao == update ]]; then',
+            '  [[ $(stat -c %a "$conf") == 600 ]] || { echo "rclone.conf sem 0600" >&2; exit 1; }',
+            '  segredo=$(awk -F\' = \' \'/^\\[/{s=($0=="[iclass-drive]")} s && $1=="client_secret"{print $2}\' "$conf")',
+            '  [[ -n $segredo ]] || { echo "sem client_secret no rclone.conf" >&2; exit 1; }',
+            '  echo "NOTICE: If your browser does not open automatically go to the following link: http://127.0.0.1:53682/auth?state=abc" >&2',
+            '  printf -- \'--------------------\\n[iclass-drive]\\ntype = drive\\nclient_secret = %s\\nscope = drive.file\\ntoken = {"access_token":"ya29.TOKEN-SECRETO-DO-TESTE","refresh_token":"1//REFRESH-SECRETO"}\\n--------------------\\n\' "$segredo"',
+            `  awk -v pasta=${JSON.stringify(pastaDrive)} '/^\\[/{s=($0=="[iclass-drive]")} s && $0=="type = drive"{print "type = alias"; print "remote = " pasta; print "token = ya29.TOKEN-SECRETO-DO-TESTE"; next} {print}' "$conf" > "$conf.novo"`,
+            '  cat "$conf.novo" > "$conf"; rm -f "$conf.novo"',
+            '  exit 0',
+            'fi',
+            `exec ${JSON.stringify(caminhoDoRclone())} "$@"`,
+            '',
+        ];
+        fs.writeFileSync(path.join(pasta, 'rclone'), corpo.join('\n'), { mode: 0o755 });
+        return `${pasta}:${bin}:${process.env.PATH}`;
+    }
+    function log() {
+        return fs.readFileSync(registro, 'utf8').split('\n').filter(Boolean);
+    }
+    function limparLog() {
+        fs.writeFileSync(registro, '');
+    }
+    function apagar() {
+        fs.rmSync(topo, { recursive: true, force: true });
+    }
+    return { topo, raiz, bin, estado, registro, ambiente, rodar, conversar, rcloneGoogleFalso, log, limparLog, apagar };
+}
+
+function caminhoDoRclone() {
+    const resultado = spawnSync('bash', ['-c', 'command -v rclone'], { encoding: 'utf8' });
+    return (resultado.stdout || '').trim();
+}
+
+function rcloneDisponivel() {
+    const resultado = spawnSync('rclone', ['version'], { encoding: 'utf8' });
+    return resultado.status === 0;
+}
+
+function shellcheckDisponivel() {
+    const resultado = spawnSync('shellcheck', ['--version'], { encoding: 'utf8' });
+    return resultado.status === 0;
+}
+
+function unzipDisponivel() {
+    const resultado = spawnSync('unzip', ['-v'], { encoding: 'utf8' });
+    return resultado.status === 0;
+}
+
+module.exports = {
+    PASTA_SCRIPTS,
+    RAIZ_REPO,
+    criarPacote,
+    criarSimulacao,
+    rcloneDisponivel,
+    sha256,
+    shellcheckDisponivel,
+    unzipDisponivel,
+};

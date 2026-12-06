@@ -1,0 +1,34 @@
+# IClass: gerado pelo instalar.sh a partir de /opt/iclass/scripts/Caddyfile.modelo (fase 4,
+# trilha N, N8a). Para trocar o domínio ou o e-mail, rode o instalador de novo com
+# --dominio e --email: ele refaz este arquivo.
+#
+# O Caddy atende as portas 80 e 443 com HTTPS automático (certificado do Let's Encrypt,
+# renovado sozinho; quem entra por http vai para https) e repassa tudo para o IClass, que
+# escuta só no próprio servidor (127.0.0.1). Ele manda ao IClass o X-Forwarded-For (o IP de
+# quem acessou), o X-Forwarded-Proto e o X-Forwarded-Host, e não confia nesses cabeçalhos
+# quando vêm do visitante.
+# Sem registro de acesso (log) de propósito: os endereços pedidos podem trazer dados de
+# alunos, e o IClass já registra o que importa na Auditoria.
+{
+	email @EMAIL@
+}
+
+@DOMINIO@ {
+	reverse_proxy 127.0.0.1:@PORTA@ {
+		transport http {
+			# Conexão parada com o IClass fecha em 2 min, antes do IClass fechar a dele
+			# (130 s no modo servidor): o Caddy nunca manda um pedido por uma conexão que o
+			# IClass já está fechando.
+			keepalive 2m
+		}
+	}
+
+	# A linha "-Server" (tira o cabeçalho Server) faz o Caddy aplicar este bloco na hora
+	# de responder, por cima do que vem do IClass.
+	header {
+		# O navegador passa a usar só https neste domínio por 1 ano (sem subdomínios: o
+		# domínio da escola pode ter outros sites).
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

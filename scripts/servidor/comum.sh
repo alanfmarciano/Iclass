@@ -1,0 +1,483 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # os nomes e caminhos daqui são usados pelos scripts que carregam este arquivo
+# Funções comuns dos scripts do servidor do IClass (fase 4, trilha N, N8a). Os outros
+# scripts desta pasta carregam este arquivo com "source"; ele não roda sozinho.
+#
+# Modo de simulação (para os testes): --simular na linha de comando ou ICLASS_SIMULAR=1.
+# Nele:
+#   - ICLASS_RAIZ é a raiz de teste: todo caminho do servidor (/opt/iclass, /var/lib/iclass,
+#     /etc/iclass, /etc/caddy, /etc/systemd/system, /etc/apt) fica debaixo dela;
+#   - ICLASS_SIM_BIN é a pasta dos comandos falsos (systemctl, apt-get, ufw, caddy, useradd,
+#     groupadd, usermod, getent, chown, timedatectl, runuser, curl...), que precisa vir antes
+#     no PATH. O script confere que cada comando que mexe no sistema é o falso e recusa rodar
+#     se não for: a simulação nunca toca o sistema de verdade;
+#   - não precisa ser root.
+# Fora da simulação, os scripts só rodam como root (sudo).
+
+# Nomes fixos da instalação (os mesmos das unidades do systemd e do LEIAME.md).
+readonly ICLASS_USUARIO=iclass
+readonly ICLASS_USUARIO_BACKUP=iclass-backup
+readonly ICLASS_SERVICO=iclass.service
+readonly ICLASS_SERVICO_DRIVE=iclass-backup-drive.service
+readonly ICLASS_TIMER_DRIVE=iclass-backup-drive.timer
+readonly ICLASS_REMOTO_DRIVE=iclass-drive
+readonly ICLASS_REMOTO_CRIPTO=iclass-cripto
+readonly ICLASS_PASTA_NO_DRIVE=IClass-backup
+readonly ICLASS_PADRAO_VERSAO='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+readonly ICLASS_PATH_PADRAO=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# O que vai desta pasta para /opt/iclass/scripts (as unidades do systemd chamam de lá) e as
+# unidades que vão para /etc/systemd/system.
+readonly -a ICLASS_ARQUIVOS_SCRIPTS=(comum.sh instalar.sh atualizar.sh configurar-drive.sh backup-drive.sh restaurar-do-drive.sh iclass-iniciar.sh)
+readonly -a ICLASS_ARQUIVOS_MODELOS=(iclass.service iclass-backup-drive.service iclass-backup-drive.timer Caddyfile.modelo iclass.env.modelo LEIAME.md)
+readonly -a ICLASS_UNIDADES=(iclass.service iclass-backup-drive.service iclass-backup-drive.timer)
+
+SIMULAR=${SIMULAR:-0}
+# Erro dentro de $(...) também para o script.
+shopt -s inherit_errexit
+
+iclass_dizer() {
+    printf '%s\n' "$*"
+}
+
+iclass_aviso() {
+    printf 'Aviso: %s\n' "$*"
+}
+
+iclass_titulo() {
+    printf '\n== %s\n' "$*"
+}
+
+# Mensagem de erro em português simples, dizendo o que fazer, e sai.
+iclass_falhar() {
+    local codigo=1
+    if [[ $# -gt 1 && $1 =~ ^[0-9]+$ ]]; then
+        codigo=$1
+        shift
+    fi
+    printf 'ERRO: %s\n' "$*" >&2
+    exit "$codigo"
+}
+
+# Decide simulação ou servidor de verdade e define os caminhos. Chamado por todo script
+# logo depois de ler as opções.
+iclass_preparar() {
+    if [[ ${ICLASS_SIMULAR:-0} == 1 ]]; then
+        SIMULAR=1
+    fi
+    if [[ $SIMULAR == 1 ]]; then
+        [[ -n ${ICLASS_RAIZ:-} ]] || iclass_falhar 2 'Simulação sem ICLASS_RAIZ (a pasta que faz o papel da raiz do servidor).'
+        [[ -d $ICLASS_RAIZ ]] || iclass_falhar 2 "Simulação: a pasta ICLASS_RAIZ não existe ($ICLASS_RAIZ)."
+        RAIZ=$(cd -- "$ICLASS_RAIZ" && pwd -P)
+        [[ $RAIZ != / ]] || iclass_falhar 2 'Simulação com ICLASS_RAIZ=/ não é simulação: use uma pasta de teste.'
+        [[ -n ${ICLASS_SIM_BIN:-} && -d $ICLASS_SIM_BIN ]] || iclass_falhar 2 'Simulação sem ICLASS_SIM_BIN (a pasta dos comandos falsos).'
+        ICLASS_SIM_BIN=$(cd -- "$ICLASS_SIM_BIN" && pwd -P)
+        # Os scripts que este chama (configurar-drive.sh chama o backup-drive.sh) também
+        # ficam na simulação.
+        export ICLASS_SIMULAR=1 ICLASS_RAIZ=$RAIZ ICLASS_SIM_BIN
+    else
+        RAIZ=''
+        # O backup-drive.sh também roda como iclass-backup (o systemd o chama assim).
+        if [[ $EUID -ne 0 ]] && ! [[ ${ICLASS_PERMITE_USUARIO_BACKUP:-0} == 1 && $(id -un) == "$ICLASS_USUARIO_BACKUP" ]]; then
+            iclass_falhar 2 "Este comando precisa do administrador do servidor. Rode de novo com sudo na frente: sudo $0 $*"
+        fi
+    fi
+    OPT_ICLASS=$RAIZ/opt/iclass
+    PROGRAMA=$OPT_ICLASS/programa
+    SCRIPTS_INSTALADOS=$OPT_ICLASS/scripts
+    VARLIB=$RAIZ/var/lib/iclass
+    DADOS=$VARLIB/dados
+    CONTEUDO=$VARLIB/conteudo
+    ARQUIVADOS=$VARLIB/cursos-arquivados
+    DRIVE_DIR=$VARLIB/backup-drive
+    ETC_ICLASS=$RAIZ/etc/iclass
+    ENV_FILE=$ETC_ICLASS/iclass.env
+    RCLONE_DIR=$ETC_ICLASS/rclone
+    RCLONE_CONF=$RCLONE_DIR/rclone.conf
+    SYSTEMD_DIR=$RAIZ/etc/systemd/system
+    CADDY_DIR=$RAIZ/etc/caddy
+    APT_CONF_DIR=$RAIZ/etc/apt/apt.conf.d
+    PONTEIRO=$PROGRAMA/versao-atual.txt
+    PONTEIRO_ANTERIOR=$PROGRAMA/versao-anterior.txt
+    REGISTRO_ATUALIZACAO=$PROGRAMA/ultima-atualizacao.txt
+    ESTADO_DRIVE=$DRIVE_DIR/estado.json
+    PAUSA_DRIVE=$DRIVE_DIR/pausado
+}
+
+# Na simulação, cada comando listado precisa ser o falso de ICLASS_SIM_BIN.
+iclass_exigir_falsos() {
+    [[ $SIMULAR == 1 ]] || return 0
+    local comando caminho
+    for comando in "$@"; do
+        caminho=$(command -v -- "$comando" || true)
+        if [[ $caminho != "$ICLASS_SIM_BIN"/* ]]; then
+            iclass_falhar 2 "Simulação sem o comando falso \"$comando\" em ICLASS_SIM_BIN (achei: ${caminho:-nada}). Nada foi feito."
+        fi
+    done
+}
+
+# --- configuração (/etc/iclass/iclass.env) ---------------------------------------------
+
+# Lê o iclass.env para ICLASS_ENV (sem executar nada do arquivo): linhas CHAVE=valor,
+# comentários (#) e linhas vazias ignorados, aspas em volta do valor tiradas.
+iclass_ler_env() {
+    declare -gA ICLASS_ENV=()
+    local arquivo=$ENV_FILE linha chave valor
+    [[ -r $arquivo ]] || return 0
+    while IFS= read -r linha || [[ -n $linha ]]; do
+        linha=${linha%$'\r'}
+        [[ $linha =~ ^[[:space:]]*(#|$) ]] && continue
+        if [[ $linha =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+            chave=${BASH_REMATCH[1]}
+            valor=${BASH_REMATCH[2]}
+            if [[ $valor =~ ^\"(.*)\"$ || $valor =~ ^\'(.*)\'$ ]]; then
+                valor=${BASH_REMATCH[1]}
+            fi
+            ICLASS_ENV[$chave]=$valor
+        fi
+    done < "$arquivo"
+}
+
+# Valor de uma chave do iclass.env, ou o padrão.
+iclass_valor() {
+    local chave=$1 padrao=${2:-}
+    if [[ -v "ICLASS_ENV[$chave]" && -n ${ICLASS_ENV[$chave]} ]]; then
+        printf '%s' "${ICLASS_ENV[$chave]}"
+    else
+        printf '%s' "$padrao"
+    fi
+}
+
+# --- versões ---------------------------------------------------------------------------
+
+iclass_versao_valida() {
+    [[ $1 =~ $ICLASS_PADRAO_VERSAO ]]
+}
+
+# Conteúdo de um arquivo de versão (versao-atual.txt), sem espaços; vazio se não houver.
+iclass_ler_versao() {
+    local arquivo=$1 valor=''
+    if [[ -f $arquivo ]]; then
+        valor=$(tr -d '[:space:]' < "$arquivo")
+    fi
+    if [[ -n $valor ]] && iclass_versao_valida "$valor"; then
+        printf '%s' "$valor"
+    fi
+}
+
+# SemVer: imprime -1, 0 ou 1. A versão de teste (3.2.0-teste) vem antes da 3.2.0.
+iclass_comparar_versoes() {
+    local a=$1 b=$2 base_a base_b pre_a='' pre_b='' i
+    base_a=${a%%-*}
+    base_b=${b%%-*}
+    [[ $a == *-* ]] && pre_a=${a#*-}
+    [[ $b == *-* ]] && pre_b=${b#*-}
+    local -a pa pb
+    IFS=. read -r -a pa <<< "$base_a"
+    IFS=. read -r -a pb <<< "$base_b"
+    for i in 0 1 2; do
+        if (( 10#${pa[i]} < 10#${pb[i]} )); then printf '%s' -1; return 0; fi
+        if (( 10#${pa[i]} > 10#${pb[i]} )); then printf '%s' 1; return 0; fi
+    done
+    if [[ $pre_a == "$pre_b" ]]; then printf '%s' 0; return 0; fi
+    if [[ -z $pre_a ]]; then printf '%s' 1; return 0; fi
+    if [[ -z $pre_b ]]; then printf '%s' -1; return 0; fi
+    if [[ $pre_a < $pre_b ]]; then printf '%s' -1; else printf '%s' 1; fi
+}
+
+# --- arquivos --------------------------------------------------------------------------
+
+# Grava o que vem na entrada em <destino> de uma vez (arquivo provisório renomeado no fim),
+# com o modo pedido. Falha alta (sai do script) se não conseguir gravar: estas funções são
+# chamadas também dentro de "if", onde o set -e não vale.
+iclass_gravar_atomico() {
+    local destino=$1 modo=$2 provisorio
+    mkdir -p -- "$(dirname -- "$destino")" || iclass_falhar "Não deu para criar a pasta de $destino."
+    provisorio=$(mktemp "$destino.XXXXXX") || iclass_falhar "Não deu para gravar $destino (disco cheio ou sem permissão?)."
+    if ! cat > "$provisorio" || ! chmod "$modo" "$provisorio" || ! mv -f -- "$provisorio" "$destino"; then
+        rm -f -- "$provisorio"
+        iclass_falhar "Não deu para gravar $destino (disco cheio ou sem permissão?)."
+    fi
+}
+
+# Grava o texto só se ele mudou. Devolve 0 quando gravou, 1 quando já estava igual.
+iclass_gravar_se_mudou() {
+    local destino=$1 modo=$2 conteudo=$3
+    if [[ -f $destino ]] && [[ "$(cat -- "$destino"; printf x)" == "${conteudo}x" ]]; then
+        chmod "$modo" "$destino" || iclass_falhar "Não deu para acertar a permissão de $destino."
+        return 1
+    fi
+    iclass_gravar_atomico "$destino" "$modo" < <(printf '%s' "$conteudo")
+    return 0
+}
+
+# Copia o arquivo só se ele mudou. Devolve 0 quando copiou, 1 quando já estava igual.
+iclass_copiar_se_mudou() {
+    local origem=$1 destino=$2 modo=$3
+    [[ -f $origem ]] || iclass_falhar "Falta o arquivo $origem."
+    if [[ -f $destino ]] && cmp -s -- "$origem" "$destino"; then
+        chmod "$modo" "$destino" || iclass_falhar "Não deu para acertar a permissão de $destino."
+        return 1
+    fi
+    iclass_gravar_atomico "$destino" "$modo" < "$origem"
+    return 0
+}
+
+# Pasta com dono, grupo e modo certos (sem mexer no que está dentro).
+iclass_pasta() {
+    local caminho=$1 dono=$2 grupo=$3 modo=$4
+    mkdir -p -- "$caminho"
+    chown "$dono:$grupo" "$caminho"
+    chmod "$modo" "$caminho"
+}
+
+# Valor de uma opção da linha de comando (--opcao valor): recusa a opção sem valor.
+iclass_valor_da_opcao() {
+    local opcao=$1 valor=${2:-}
+    if [[ -z $valor || $valor == --* ]]; then
+        iclass_falhar 2 "A opção $opcao precisa de um valor."
+    fi
+    printf '%s' "$valor"
+}
+
+# Texto em JSON (com as aspas), sem caracteres de controle.
+iclass_json_texto() {
+    local texto=$1
+    texto=${texto//\\/\\\\}
+    texto=${texto//\"/\\\"}
+    texto=${texto//$'\n'/ }
+    texto=${texto//$'\r'/ }
+    texto=${texto//$'\t'/ }
+    texto=$(printf '%s' "$texto" | LC_ALL=C tr -d '\000-\037')
+    printf '"%s"' "$texto"
+}
+
+iclass_agora_utc() {
+    date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+# --- pacote do IClass (IClass-<versão>-linux-x64.zip) ----------------------------------
+
+# Confere o nome e o .sha256 ao lado. Define PACOTE (caminho absoluto) e PACOTE_VERSAO.
+iclass_conferir_pacote() {
+    local zip=$1 nome esperado='' resto atual
+    [[ -n $zip ]] || iclass_falhar 'Informe o pacote: --pacote IClass-<versão>-linux-x64.zip'
+    [[ -f $zip ]] || iclass_falhar "Pacote não encontrado: $zip. Confira o caminho do arquivo .zip que você copiou para o servidor."
+    PACOTE=$(cd -- "$(dirname -- "$zip")" && pwd -P)/$(basename -- "$zip")
+    nome=$(basename -- "$zip")
+    if [[ ! $nome =~ ^IClass-([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)-linux-x64\.zip$ ]]; then
+        iclass_falhar "O pacote do servidor se chama IClass-<versão>-linux-x64.zip (este é $nome). Use o pacote para Linux, não o do Windows."
+    fi
+    PACOTE_VERSAO=${BASH_REMATCH[1]}
+    [[ -f $PACOTE.sha256 ]] || iclass_falhar "Falta o arquivo $nome.sha256 ao lado do pacote. Copie os dois arquivos para o servidor."
+    { read -r esperado resto || [[ -n $esperado ]]; } < "$PACOTE.sha256"
+    : "${resto:=}"
+    esperado=${esperado,,}
+    [[ $esperado =~ ^[0-9a-f]{64}$ ]] || iclass_falhar "O arquivo $nome.sha256 não tem uma soma SHA-256 válida."
+    atual=$(sha256sum -- "$PACOTE")
+    atual=${atual%% *}
+    if [[ $atual != "$esperado" ]]; then
+        iclass_falhar "O pacote $nome não confere com o $nome.sha256: o arquivo veio incompleto ou alterado. Copie de novo e rode outra vez."
+    fi
+}
+
+# Extrai o pacote conferido para $PROGRAMA/<versão> (por uma pasta provisória renomeada no
+# fim) e confere o que tem dentro. Recusa pacote sem o modo servidor.
+iclass_extrair_pacote() {
+    local versao=$PACOTE_VERSAO final provisorio
+    final=$PROGRAMA/$versao
+    provisorio=$PROGRAMA/.instalando-$versao
+    rm -rf -- "$provisorio"
+    mkdir -p -- "$provisorio"
+    if ! unzip -q -o "$PACOTE" -d "$provisorio" > /dev/null; then
+        rm -rf -- "$provisorio"
+        iclass_falhar 'Não deu para abrir o pacote (ZIP danificado). Copie de novo e rode outra vez.'
+    fi
+    local problema=''
+    if [[ ! -f $provisorio/release-manifest.json ]]; then
+        problema='o pacote não tem o release-manifest.json'
+    elif ! grep -Eq "\"versao\"[[:space:]]*:[[:space:]]*\"${versao//./\\.}\"" "$provisorio/release-manifest.json"; then
+        problema="a versão de dentro do pacote não é a $versao do nome do arquivo"
+    elif ! grep -Eq '"plataforma"[[:space:]]*:[[:space:]]*"linux-x64"' "$provisorio/release-manifest.json"; then
+        problema='o pacote não é para Linux (linux-x64)'
+    elif [[ ! -x $provisorio/node/node ]]; then
+        problema='falta o Node do pacote (node/node)'
+    elif [[ ! -f $provisorio/backend/supervisor.js || ! -f $provisorio/backend/scripts/backup-cli.js ]]; then
+        problema='faltam arquivos do IClass (backend)'
+    elif [[ ! -f $provisorio/backend/utils/serverMode.js ]] || ! grep -q 'serverMode' "$provisorio/backend/server.js"; then
+        problema="a versão $versao não tem o modo servidor (sem ele, o IClass na internet fica sem as proteções de acesso). Use um pacote do IClass com o modo servidor"
+    fi
+    if [[ -n $problema ]]; then
+        rm -rf -- "$provisorio"
+        iclass_falhar "Pacote recusado: $problema. Nada foi instalado."
+    fi
+    if ! "$provisorio/node/node" --version > /dev/null 2>&1; then
+        rm -rf -- "$provisorio"
+        iclass_falhar 'O Node que vem no pacote não roda neste servidor (o servidor precisa ser Linux 64 bits, x86_64). Nada foi instalado.'
+    fi
+    # As pastas de dados também no iclass-pastas.json da versão (o mesmo arquivo que o
+    # launcher do Windows grava; backend/runtimePaths.js): quem rodar um script do IClass à
+    # mão, sem o iclass.env, ainda acha os dados certos.
+    printf '{\n  "dados": %s,\n  "conteudo": %s,\n  "cursosArquivados": %s\n}\n' \
+        "$(iclass_json_texto "$DADOS")" "$(iclass_json_texto "$CONTEUDO")" "$(iclass_json_texto "$ARQUIVADOS")" \
+        > "$provisorio/iclass-pastas.json"
+    chown -R root:root "$provisorio"
+    chmod -R u+rwX,go+rX,go-w "$provisorio"
+    rm -rf -- "$final"
+    mv -T -- "$provisorio" "$final"
+}
+
+# Copia os scripts e modelos de <origem> (a pasta scripts/servidor) para /opt/iclass/scripts
+# e as unidades para /etc/systemd/system. Define SCRIPTS_MUDARAM e UNIDADES_MUDARAM (1 quando
+# algo mudou).
+iclass_instalar_scripts() {
+    local origem=$1 arquivo
+    SCRIPTS_MUDARAM=0
+    UNIDADES_MUDARAM=0
+    for arquivo in "${ICLASS_ARQUIVOS_SCRIPTS[@]}" "${ICLASS_ARQUIVOS_MODELOS[@]}"; do
+        [[ -f $origem/$arquivo ]] || iclass_falhar "Falta $arquivo em $origem. Copie a pasta inteira dos scripts do servidor."
+    done
+    if [[ $origem != "$SCRIPTS_INSTALADOS" ]]; then
+        mkdir -p -- "$SCRIPTS_INSTALADOS"
+        for arquivo in "${ICLASS_ARQUIVOS_SCRIPTS[@]}"; do
+            if iclass_copiar_se_mudou "$origem/$arquivo" "$SCRIPTS_INSTALADOS/$arquivo" 0755; then SCRIPTS_MUDARAM=1; fi
+        done
+        for arquivo in "${ICLASS_ARQUIVOS_MODELOS[@]}"; do
+            if iclass_copiar_se_mudou "$origem/$arquivo" "$SCRIPTS_INSTALADOS/$arquivo" 0644; then SCRIPTS_MUDARAM=1; fi
+        done
+        chown -R root:root "$SCRIPTS_INSTALADOS"
+    fi
+    for arquivo in "${ICLASS_UNIDADES[@]}"; do
+        if iclass_copiar_se_mudou "$origem/$arquivo" "$SYSTEMD_DIR/$arquivo" 0644; then UNIDADES_MUDARAM=1; fi
+    done
+}
+
+# --- IClass ----------------------------------------------------------------------------
+
+# Roda um script do IClass (Node do pacote da versão pedida) como o usuário iclass, com a
+# configuração do iclass.env e as pastas de dados desta instalação. Nunca com TEST_MODE.
+#   iclass_node <versão> <script relativo à pasta da versão> [argumentos...]
+iclass_node() {
+    local versao=$1 script=$2 pasta chave
+    shift 2
+    declare -p ICLASS_ENV > /dev/null 2>&1 || iclass_ler_env
+    pasta=$PROGRAMA/$versao
+    [[ -x $pasta/node/node ]] || iclass_falhar "A versão $versao não está instalada em $pasta."
+    local -a ambiente=("PATH=$ICLASS_PATH_PADRAO" "HOME=$VARLIB" 'LANG=C.UTF-8')
+    for chave in "${!ICLASS_ENV[@]}"; do
+        case $chave in
+            TEST_MODE|PATH|HOME|ICLASS_DATA_DIR|ICLASS_CONTENT_DIR|ICLASS_ARCHIVE_DIR) ;;
+            *) ambiente+=("$chave=${ICLASS_ENV[$chave]}") ;;
+        esac
+    done
+    ambiente+=("ICLASS_DATA_DIR=$DADOS" "ICLASS_CONTENT_DIR=$CONTEUDO" "ICLASS_ARCHIVE_DIR=$ARQUIVADOS")
+    if [[ $SIMULAR == 1 ]]; then
+        ambiente+=("ICLASS_SIM_LOG=${ICLASS_SIM_LOG:-}" "ICLASS_SIM_ESTADO=${ICLASS_SIM_ESTADO:-}")
+    fi
+    (cd -- "$pasta" && runuser -u "$ICLASS_USUARIO" -- env -i "${ambiente[@]}" "$pasta/node/node" "$pasta/$script" "$@")
+}
+
+# iclass_ligar start|restart: liga (ou religa) o IClass. Antes, limpa a contagem de quedas
+# do systemd: depois de 5 quedas seguidas em 10 min (StartLimitBurst da unidade), ele
+# recusaria ligar até um reset-failed.
+iclass_ligar() {
+    local acao=$1
+    systemctl reset-failed "$ICLASS_SERVICO" > /dev/null 2>&1 || true
+    systemctl "$acao" "$ICLASS_SERVICO"
+}
+
+# O /api/health do IClass respondeu "ok" (e, se pedida, com esta versão)?
+iclass_saude_ok() {
+    local corpo=$1 esperada=${2:-}
+    [[ $corpo =~ \"status\"[[:space:]]*:[[:space:]]*\"ok\" ]] || return 1
+    [[ -z $esperada ]] && return 0
+    [[ $corpo =~ \"version\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] || return 1
+    [[ ${BASH_REMATCH[1]} == "$esperada" ]]
+}
+
+# Espera o IClass responder no /api/health (na porta do iclass.env, só no próprio servidor).
+# Enquanto ele atualiza os dados (fases backup-atualizacao e migrando), espera mais.
+# Devolve 0 quando respondeu ok, 1 quando passou do tempo.
+iclass_esperar_saude() {
+    local esperada=${1:-} porta corpo limite inicio fase='' fase_anterior=''
+    porta=$(iclass_valor PORT 3000)
+    local limite_normal=${ICLASS_SAUDE_LIMITE:-180}
+    local limite_dados=${ICLASS_SAUDE_LIMITE_DADOS:-900}
+    local intervalo=${ICLASS_SAUDE_INTERVALO:-2}
+    limite=$limite_normal
+    inicio=$SECONDS
+    while :; do
+        corpo=$(curl -sS --max-time 5 "http://127.0.0.1:${porta}/api/health" 2> /dev/null) || corpo=''
+        if iclass_saude_ok "$corpo" "$esperada"; then
+            return 0
+        fi
+        fase=''
+        if [[ $corpo =~ \"phase\"[[:space:]]*:[[:space:]]*\"([a-z-]+)\" ]]; then
+            fase=${BASH_REMATCH[1]}
+        fi
+        if [[ $fase == backup-atualizacao || $fase == migrando ]]; then
+            limite=$limite_dados
+        fi
+        if [[ -n $fase && $fase != "$fase_anterior" ]]; then
+            case $fase in
+                backup-atualizacao) iclass_dizer '  O IClass está fazendo o backup antes de atualizar os dados...' ;;
+                migrando) iclass_dizer '  O IClass está atualizando os dados para esta versão (pode demorar alguns minutos)...' ;;
+                *) iclass_dizer "  O IClass está iniciando ($fase)..." ;;
+            esac
+            fase_anterior=$fase
+        fi
+        if (( SECONDS - inicio >= limite )); then
+            return 1
+        fi
+        # O systemd desistiu (o IClass saiu com o código de configuração ou de banco
+        # danificado): não adianta esperar mais.
+        if systemctl is-failed --quiet "$ICLASS_SERVICO"; then
+            return 1
+        fi
+        sleep "$intervalo"
+    done
+}
+
+# --- rclone (backup no Google Drive) ---------------------------------------------------
+
+# rclone com a configuração do IClass, sempre como o usuário iclass-backup (dono da
+# configuração: o token do Google, renovado pelo próprio rclone, continua legível por ele).
+iclass_rclone() {
+    local -a comando=(rclone --config "$RCLONE_CONF" "$@")
+    if [[ $SIMULAR == 1 || $EUID -eq 0 ]]; then
+        runuser -u "$ICLASS_USUARIO_BACKUP" -- env "HOME=$DRIVE_DIR" "XDG_CACHE_HOME=$DRIVE_DIR/cache" "${comando[@]}"
+    else
+        HOME=$DRIVE_DIR XDG_CACHE_HOME=$DRIVE_DIR/cache "${comando[@]}"
+    fi
+}
+
+# Filtro para a saída do rclone que vai para a tela ou para o journal: esconde o valor de
+# token, segredo do cliente e senha (as linhas "chave = valor" da configuração, e os pares
+# "access_token": "..." e refresh_token=... de uma mensagem de erro).
+iclass_sem_segredos() {
+    sed -u -E \
+        -e 's/^([[:space:]]*(client_secret|token|password|password2)[[:space:]]*=).*/\1 (guardado, não mostrado)/' \
+        -e 's/("(access_token|refresh_token|client_secret|id_token)"[[:space:]]*:[[:space:]]*")[^"]*/\1(omitido)/g' \
+        -e 's/\b((access_token|refresh_token|client_secret|id_token)=)[^&"[:space:]]+/\1(omitido)/g'
+}
+
+# A configuração do rclone tem o remoto cifrado do IClass?
+iclass_drive_configurado() {
+    [[ -f $RCLONE_CONF ]] && grep -q "^\[$ICLASS_REMOTO_CRIPTO\]" "$RCLONE_CONF"
+}
+
+# Carimbo do nome de um backup do IClass (<origem>[_<variante>]_<carimbo>.zip), para
+# ordenar do mais antigo para o mais novo; vazio se o nome não for de backup.
+iclass_carimbo_backup() {
+    local nome=$1
+    if [[ $nome =~ _([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z)\.zip$ ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
+# Data legível de um carimbo (2026-12-06T21-30-00-000Z -> 06/12/2026 21:30 UTC).
+iclass_data_do_carimbo() {
+    local c=$1
+    if [[ $c =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2})-([0-9]{2}) ]]; then
+        printf '%s/%s/%s %s:%s UTC' "${BASH_REMATCH[3]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}"
+    fi
+}

@@ -1,0 +1,17 @@
+# Quando a cópia para o Google Drive roda (fase 4, trilha N, N8a): às 04:30 e às 16:30 (hora
+# do servidor, o fuso escolhido na instalação), com até 30 min de folga sorteada. O IClass
+# faz o backup automático uma vez por dia; cada cópia só manda o que ainda não está no
+# Drive. Persistent: se o servidor estava desligado na hora, a cópia roda quando ele ligar.
+[Unit]
+Description=IClass: cópia dos backups para o Google Drive, duas vezes por dia
+Documentation=file:///opt/iclass/scripts/LEIAME.md
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+OnCalendar=*-*-* 16:30:00
+RandomizedDelaySec=30min
+Persistent=true
+Unit=iclass-backup-drive.service
+
+[Install]
+WantedBy=timers.target

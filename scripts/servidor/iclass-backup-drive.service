@@ -1,0 +1,51 @@
+# Cópia cifrada dos backups do IClass para o Google Drive (fase 4, trilha N, N8a). O
+# instalar.sh copia este arquivo para /etc/systemd/system/; quem o chama é o
+# iclass-backup-drive.timer (duas vezes por dia). Para rodar agora:
+#   sudo systemctl start iclass-backup-drive.service
+# e para ver o resultado: sudo journalctl -u iclass-backup-drive -n 50
+#
+# Roda como iclass-backup, um usuário separado do IClass: só ele lê a configuração do
+# rclone (o acesso ao Google Drive e a senha da cifra). Ele está no grupo iclass, então lê
+# os backups, mas não escreve nas pastas do IClass.
+[Unit]
+Description=IClass: cópia cifrada dos backups para o Google Drive
+Documentation=file:///opt/iclass/scripts/LEIAME.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=iclass-backup
+Group=iclass-backup
+SupplementaryGroups=iclass
+ExecStart=/opt/iclass/scripts/backup-drive.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h
+UMask=0027
+
+# Endurecimento: só escreve na pasta da situação da cópia e na configuração do rclone (o
+# rclone grava ali o token do Google quando o renova).
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/iclass/backup-drive /etc/iclass/rclone
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

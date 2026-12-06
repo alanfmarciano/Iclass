@@ -1,0 +1,67 @@
+# IClass no servidor alugado (fase 4, trilha N, N8a). O instalar.sh copia este arquivo para
+# /etc/systemd/system/iclass.service. Depois de mudar: sudo systemctl daemon-reload e
+# sudo systemctl restart iclass.
+#
+# O IClass escuta só em 127.0.0.1 (porta do iclass.env); quem atende a internet é o Caddy,
+# com HTTPS. O supervisor do IClass (backend/supervisor.js) religa o servidor depois de uma
+# queda; o systemd religa o supervisor se ele sair com erro, menos com o código 2
+# (configuração) ou 3 (banco danificado), em que repetir não resolve.
+[Unit]
+Description=IClass (servidor)
+Documentation=file:///opt/iclass/scripts/LEIAME.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=iclass
+Group=iclass
+EnvironmentFile=/etc/iclass/iclass.env
+WorkingDirectory=/opt/iclass
+ExecStart=/opt/iclass/scripts/iclass-iniciar.sh
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2 3
+# SIGTERM só para o supervisor, que pede a parada ordenada ao servidor (grava o que está na
+# fila) e o encerra à força depois de 15 s; o systemd só mata tudo passados 45 s.
+KillMode=mixed
+TimeoutStopSec=45
+# Arquivos novos legíveis pelo grupo iclass (a cópia para o Google Drive lê os backups) e
+# por mais ninguém.
+UMask=0027
+LimitNOFILE=65536
+
+# Endurecimento: o IClass só escreve nas pastas de dados; o programa, a configuração e o
+# resto do sistema ficam só para leitura.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/iclass/dados /var/lib/iclass/conteudo /var/lib/iclass/cursos-arquivados
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+# AF_NETLINK: o Node lê os endereços de rede do servidor (os.networkInterfaces).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# MemoryDenyWriteExecute fica de fora de propósito: o Node (V8) compila JavaScript na
+# memória e não funciona com ele.
+
+[Install]
+WantedBy=multi-user.target
