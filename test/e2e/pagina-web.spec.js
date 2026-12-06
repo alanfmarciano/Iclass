@@ -32,13 +32,15 @@
 // - "Abrir em tela cheia" fica dentro do IClass, pelo teclado (Esc volta ao botão);
 // - a 375 px a página não rola para o lado e o iframe tem altura útil; o axe não acha
 //   violação nos dois temas (o helper entra no iframe).
+// Junção F0c (e2e inteira): cada teste tira no fim o ZIP que ligou à unidade, e o contraste
+// da faixa "Prova disponível" (de outro spec) conta à parte, como no reader-flow.spec.js.
 const dgram = require('dgram');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
 const { test, expect } = require('@playwright/test');
-const { auditarTemas, esperarSemViolacoes } = require('./support/acessibilidade');
+const { auditarTemas, descreverResultado, esperarSemViolacoes } = require('./support/acessibilidade');
 
 const COURSE = 'curso_legacy_01';
 const UNIT = 'Apostila_FECOP_5';
@@ -50,6 +52,21 @@ const UNIT_NAME = 'Trabalho Remoto + VPN + Segurança';
 const FRAME = `iframe[title="Material interativo: ${UNIT_NAME}"]`;
 const INNER = 'iframe[data-pagina-web]';
 const TEXTO = '# Resistores e a lei de Ohm\n\nUm resistor dificulta a passagem da corrente elétrica.\n\nA lei de Ohm: V = R × I.\n';
+// A faixa "Prova disponível" (StudentExamAvailability, fixa no rodapé do portal) não é da
+// página web: só aparece quando outro spec da e2e inteira deixou uma prova aberta para a 1DES
+// (o exam-flow.spec.js deixa a "Prova E2E fluxo editada" em andamento). O contraste dela conta
+// à parte, com a mesma dívida do reader-flow.spec.js (ajuste 1 da F0: no tema claro, o
+// rótulo "Prova disponível" em text-primary 10px, dívida dos tokens F2a, C-TOKENS; no escuro,
+// nada); o resto da tela, com o quadro da página, continua sem violação nenhuma. Spec
+// sozinho, sem a faixa, a conta dela é 0.
+const FAIXA_DA_PROVA = '[aria-label="Aviso de prova disponível"]';
+const DIVIDA_CONTRASTE_FAIXA_PROVA = { claro: 1, escuro: 0 };
+// Os arquivos que cada teste liga à unidade (POST /api/admin/upload). A semente
+// (/api/test/seed) não refaz a estrutura do curso que já existe e a unidade abre o primeiro
+// ZIP de página web da lista (paginaWebOfUnit): sem tirar no fim, o teste seguinte abria o
+// ZIP do anterior (com as portas dos ouvintes dele) e, na e2e inteira, os specs seguintes
+// que abrem a mesma unidade (reader-flow.spec.js) achavam a página web no lugar do texto.
+const ligados = [];
 
 // A sonda roda dentro da página, no carregamento, e escreve o resultado de cada tentativa
 // em <pre id="sonda">. Também manda duas mensagens malformadas ao IClass. udpPort: o ouvinte
@@ -213,6 +230,62 @@ async function ligarPaginaWeb(request, udpPort, tcpPort) {
         multipart: { apostilaKey: UNIT, file: { name: 'resistores.pagina-web.zip', mimeType: 'application/zip', buffer: paginaZip(udpPort, tcpPort) } },
     });
     expect(upload.ok(), await upload.text()).toBeTruthy();
+    const arquivos = (await upload.json()).files || [];
+    const novo = arquivos[arquivos.length - 1];
+    expect(novo && novo.name).toBe('resistores.pagina-web.zip');
+    ligados.push({ token, fileId: novo.id });
+    // O ZIP deste teste é o único de página web na unidade (o que a unidade abre).
+    expect(arquivos.filter((file) => /\.pagina-web\.zip$/.test(file.name || '')).map((file) => file.id)).toEqual([novo.id]);
+}
+
+// O quadro da página (o iframe de dentro), ainda no lugar, aberto na entrada.
+function quadroDaPagina(page) {
+    return page.frames().find((item) => !item.isDetached() && /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+}
+
+// "Recarregar" pede outro token e troca o quadro de fora (key = endereço novo), com o da
+// página dentro. Espera o quadro de antes sair (junção F0c, e2e inteira): sem isso, o h1
+// ainda conferia no quadro velho, o teste o achava em page.frames() e ele sumia no meio do
+// evaluate ("Frame was detached"), ou a navegação de prova (com .catch) ia para um quadro que
+// já tinha saído e a prova de ausência passava sem ter tentado nada. Vale o quadro de fora
+// porque o de dentro, depois de uma navegação recusada, nem sempre está mais em /pagina-web/.
+async function recarregarQuadro(page) {
+    const antigo = await (await page.locator(FRAME).elementHandle()).contentFrame();
+    expect(antigo, 'o quadro de fora antes do Recarregar').toBeTruthy();
+    await page.getByRole('button', { name: 'Recarregar' }).click();
+    await expect.poll(() => antigo.isDetached(), { message: 'o quadro de antes sai com o Recarregar', timeout: 15000 }).toBe(true);
+}
+
+// Tira da unidade os ZIPs que o teste ligou (POST /api/admin/material/delete-file).
+async function desligarPaginasWeb(request) {
+    while (ligados.length) {
+        const { token, fileId } = ligados.pop();
+        const res = await request.post('/api/admin/material/delete-file', {
+            headers: { 'x-admin-session': token },
+            data: { apostilaKey: UNIT, fileId },
+        });
+        expect(res.ok(), await res.text()).toBeTruthy();
+    }
+}
+
+// Sem violação do axe na tela, com o contraste da faixa "Prova disponível" contado à parte
+// (FAIXA_DA_PROVA). Os alvos dentro de um iframe vêm com o caminho do quadro e contam como da
+// página.
+async function esperarSemViolacoesForaDaFaixa(page, resultado) {
+    esperarSemViolacoes(resultado, { ignorar: ['color-contrast'] });
+    const regra = resultado.violacoes.find((violacao) => violacao.id === 'color-contrast');
+    const naFaixa = regra ? await page.evaluate(({ lista, faixa }) => lista.filter((alvo) => {
+        try {
+            const elemento = document.querySelector(alvo);
+            return !!(elemento && elemento.closest(faixa));
+        } catch {
+            return false;
+        }
+    }).length, { lista: regra.alvos, faixa: FAIXA_DA_PROVA }) : 0;
+    const total = regra ? regra.nos : 0;
+    expect(total - naFaixa, `Contraste da tela (fora da faixa "Prova disponível") em ${descreverResultado(resultado)}`).toBe(0);
+    expect(naFaixa, `Contraste da faixa "Prova disponível" acima da dívida em ${descreverResultado(resultado)}`)
+        .toBeLessThanOrEqual(DIVIDA_CONTRASTE_FAIXA_PROVA[resultado.tema]);
 }
 
 async function entrarComoAluno(browser, options = {}) {
@@ -237,6 +310,10 @@ async function progressoNoServidor(page) {
 
 test.beforeEach(async ({ request }) => {
     await request.post('/api/test/seed');
+});
+
+test.afterEach(async ({ request }) => {
+    await desligarPaginasWeb(request);
 });
 
 test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazenamento, janela de cima nem internet; o exercício funciona e o progresso válido é gravado', async ({ browser, request }) => {
@@ -376,13 +453,13 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         page.on('request', (req) => { if (req.frame() !== page.mainFrame()) pedidos.push(req.url()); });
         for (const destino of ['https://www.youtube.com/embed/x?dados=segredo', 'https://player.vimeo.com/video/1?d=segredo', '/api/student/progress?email=aluno%40teste.local']) {
             await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
-            const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+            const quadro = quadroDaPagina(page);
             expect(quadro, 'o quadro da página').toBeTruthy();
             await quadro.evaluate((url) => { location.href = url; }).catch(() => {});
             // pausa necessária: prova de ausência; a navegação recusada não muda estado nenhum
             // que dê para esperar, e o pedido para fora teria de sair dentro deste tempo.
             await page.waitForTimeout(1500);
-            await page.getByRole('button', { name: 'Recarregar' }).click();
+            await recarregarQuadro(page);
         }
         expect(pedidos.filter((url) => /youtube|vimeo|\/api\/student\/progress/.test(url))).toEqual([]);
         expect(page.url()).toContain(`/aluno/modulos?unidade=${UNIT}`);
@@ -392,10 +469,10 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         // não existe na página.
         for (const nome of Object.keys(VARIANTES)) {
             await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
-            const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+            const quadro = quadroDaPagina(page);
             await quadro.evaluate((arquivo) => { location.href = arquivo; }, nome);
             await expect(frame.locator('#r')).toHaveText('sem-rtc', { timeout: 15000 });
-            await page.getByRole('button', { name: 'Recarregar' }).click();
+            await recarregarQuadro(page);
         }
 
         // Rodada 4: o SVG continua valendo como imagem (o anexo não conta para o <img>).
@@ -414,7 +491,7 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         for (const nome of Object.keys(documentosXml(0))) {
             for (const modo of ['refresh', 'programa']) {
                 await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
-                const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+                const quadro = quadroDaPagina(page);
                 const destino = modo === 'refresh' ? `refresh-${nome.split('.').pop()}.html` : nome;
                 await quadro.evaluate((arquivo) => { location.href = arquivo; }, destino);
                 // pausa necessária: prova de ausência; o download recusado (SVG e XML) não muda
@@ -430,7 +507,7 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
                     const atual = page.frames().find((item) => /\/pagina-web\//.test(item.url()));
                     expect(atual.url()).not.toMatch(/prerender\.(svg|xml)$/);
                 }
-                await page.getByRole('button', { name: 'Recarregar' }).click();
+                await recarregarQuadro(page);
             }
         }
         // O aviso de resposta de um download recusado pode chegar atrasado ou não chegar: vale
@@ -447,7 +524,7 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         // abriu a conexão (DNS e TCP) antes; nenhum pedido HTTP sai (nem o caminho com dados).
         await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
         const conexoesAntes = conexoesTcp.length;
-        const quadroFinal = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+        const quadroFinal = quadroDaPagina(page);
         await quadroFinal.evaluate((porta) => { location.href = `http://127.0.0.1:${porta}/navegar?d=segredo`; }, tcp.address().port).catch(() => {});
         // pausa necessária: prova de ausência; nenhum pedido HTTP pode chegar ao ouvinte, e a
         // conexão aberta (o risco que continua) é contada depois deste tempo.
@@ -512,7 +589,7 @@ test('[UC-MATERIAL-108] a 375 px: tela cheia dentro do IClass pelo teclado, sem 
         await expect(abrir).toBeFocused();
         await expect(frame.locator('#resposta')).toHaveValue('15');
 
-        for (const resultado of await auditarTemas(page, 'Página web no leitor (375 px)')) esperarSemViolacoes(resultado);
+        for (const resultado of await auditarTemas(page, 'Página web no leitor (375 px)')) await esperarSemViolacoesForaDaFaixa(page, resultado);
     } finally {
         await context.close();
     }
