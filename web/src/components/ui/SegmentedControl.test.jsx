@@ -88,5 +88,9 @@ describe('[UC-PRIMITIVO-002] SegmentedControl (contrato C-PRIMITIVOS): grupo com
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     rerender(<SegmentedControl options={DENSIDADE} value="confortavel" onChange={onChange} />)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('SegmentedControl sem nome'))
+    // Avisa uma vez, não a cada render.
+    rerender(<SegmentedControl options={DENSIDADE} value="compacta" onChange={onChange} />)
+    rerender(<SegmentedControl options={DENSIDADE} value="confortavel" onChange={onChange} />)
+    expect(warn).toHaveBeenCalledTimes(1)
   })
 })

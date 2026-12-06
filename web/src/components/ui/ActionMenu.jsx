@@ -20,11 +20,12 @@ import { normalizeSearch } from '../../lib/textSearch'
 // Teclado e leitor de tela (padrão "menu button" da WAI-ARIA):
 // - o botão tem aria-haspopup="menu", aria-expanded e, aberto, aria-controls; sem
 //   showLabel ele é só o ícone, com o label como nome (aria-label e title); com showLabel
-//   o texto aparece e é o nome;
+//   o texto aparece e é o nome; no celular (abaixo de sm) ele tem 44 px de altura;
 // - Enter, Espaço, clique ou seta para baixo abrem com o foco no primeiro item; seta para
 //   cima abre no último;
 // - dentro do menu: setas andam (dando a volta), Home e End vão às pontas, uma letra vai
-//   ao próximo item que começa com ela (sem diferenciar acento), Enter ou Espaço escolhem;
+//   ao próximo item que começa com ela (sem diferenciar acento), Enter ou Espaço escolhem
+//   (também nos itens que são link);
 // - Esc fecha e devolve o foco ao botão; Tab (e Shift+Tab) fecha e leva o foco ao próximo
 //   (ou ao anterior) depois do botão, dando a volta dentro de um diálogo; clicar fora
 //   fecha sem mexer no foco;
@@ -222,7 +223,18 @@ export function ActionMenu({
     else if (event.key === 'ArrowUp') moveFocus(event, (index, length) => (index - 1 + length) % length)
     else if (event.key === 'Home' || event.key === 'PageUp') moveFocus(event, () => 0)
     else if (event.key === 'End' || event.key === 'PageDown') moveFocus(event, (index, length) => length - 1)
-    else if (event.key === 'Tab') {
+    else if (event.key === ' ' || event.key === 'Spacebar') {
+      // Espaço escolhe também os itens que são link (to/href): o <a> não age com Espaço e o
+      // navegador rolaria a página (o botão sairia da tela, o menu fecharia e o foco iria
+      // para o <body>). O <button> já age sozinho com Espaço (ao soltar a tecla).
+      const entry = event.target?.closest?.(MENU_ITEM_SELECTOR)
+      if (entry && entry.tagName !== 'BUTTON') {
+        event.preventDefault()
+        entry.click()
+      } else if (!entry) {
+        event.preventDefault()
+      }
+    } else if (event.key === 'Tab') {
       // Fecha e segue a ordem do Tab a partir do botão, como se o menu não estivesse lá (ele
       // fica no fim do <body>). Feito aqui, e não pelo navegador, para valer igual em todos
       // eles e não brigar com a volta do Tab dentro de um diálogo.
@@ -317,8 +329,8 @@ export function ActionMenu({
         className={cn(
           'inline-flex items-center justify-center gap-1.5 rounded-md border border-border text-muted hover:bg-surface-2 hover:text-text disabled:cursor-not-allowed disabled:opacity-50',
           showLabel
-            ? (size === 'sm' ? 'min-h-[32px] px-2.5 text-xs font-medium' : 'min-h-[38px] px-3 text-sm font-medium')
-            : (size === 'sm' ? 'h-8 w-8' : 'h-9 w-9'),
+            ? (size === 'sm' ? 'min-h-[44px] px-2.5 text-xs font-medium sm:min-h-[32px]' : 'min-h-[44px] px-3 text-sm font-medium sm:min-h-[38px]')
+            : (size === 'sm' ? 'h-11 w-11 sm:h-8 sm:w-8' : 'h-11 w-11 sm:h-9 sm:w-9'),
           buttonClassName,
         )}
       >

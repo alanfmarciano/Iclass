@@ -75,6 +75,22 @@ export function acceptTokens(accept) {
   return String(accept || '').split(',').map((token) => fold(token).trim()).filter(Boolean)
 }
 
+// Extensões dos tipos mais comuns: o tipo que o navegador dá ao arquivo varia (o .zip vem
+// como 'application/x-zip-compressed' no Windows, o .md costuma vir sem tipo), então um
+// accept só com o tipo ('application/zip') também aceita a extensão conhecida dele.
+const MIME_EXTENSIONS = {
+  'application/zip': ['.zip'],
+  'application/x-zip-compressed': ['.zip'],
+  'application/x-zip': ['.zip'],
+  'application/json': ['.json'],
+  'application/pdf': ['.pdf'],
+  'text/markdown': ['.md', '.markdown'],
+  'text/x-markdown': ['.md', '.markdown'],
+  'text/html': ['.html', '.htm'],
+  'text/plain': ['.txt'],
+  'text/csv': ['.csv'],
+}
+
 // O arquivo combina com o accept? Sem accept, tudo vale.
 export function matchesAccept(file, accept) {
   const tokens = acceptTokens(accept)
@@ -84,7 +100,8 @@ export function matchesAccept(file, accept) {
   return tokens.some((token) => {
     if (token.startsWith('.')) return name.endsWith(token)
     if (token.endsWith('/*')) return !!type && type.startsWith(token.slice(0, -1))
-    return !!type && type === token
+    if (type && type === token) return true
+    return (MIME_EXTENSIONS[token] || []).some((extension) => name.endsWith(extension))
   })
 }
 

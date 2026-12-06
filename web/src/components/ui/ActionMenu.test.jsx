@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -170,6 +170,45 @@ describe('[UC-PRIMITIVO-001] ActionMenu (contrato C14): menu de ações pelo tec
     expect(link.tagName).toBe('A')
     expect(link).toHaveAttribute('href', '/alunos/7')
     await user.keyboard('{Enter}')
+    expect(await screen.findByRole('heading', { name: 'Ficha da Ana' })).toBeInTheDocument()
+  })
+
+  it('Espaço num item que é link (to ou href) escolhe o item, sem rolar a página', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(
+      <MemoryRouter initialEntries={['/alunos']}>
+        <Routes>
+          <Route path="/alunos" element={(
+            <ActionMenu label="Ações de Ana Souza" items={[
+              { id: 'tempo', label: 'Dar mais tempo', onSelect: vi.fn() },
+              { id: 'ficha', label: 'Abrir a ficha', to: '/alunos/7', onSelect },
+              { id: 'manual', label: 'Baixar o manual', href: '#manual' },
+            ]} />
+          )} />
+          <Route path="/alunos/7" element={<h1>Ficha da Ana</h1>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    const button = screen.getByRole('button', { name: 'Ações de Ana Souza' })
+    button.focus()
+    await user.keyboard('{ArrowUp}')
+    const manual = screen.getByRole('menuitem', { name: 'Baixar o manual' })
+    expect(manual).toHaveFocus()
+    const clicks = vi.fn()
+    manual.addEventListener('click', (event) => { clicks(); event.preventDefault() })
+    // O keydown de Espaço é cancelado (o navegador não rola a página) e o link é clicado.
+    let notCanceled
+    act(() => { notCanceled = manual.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })) })
+    expect(notCanceled).toBe(false)
+    expect(clicks).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveFocus()
+
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: 'Abrir a ficha' })).toHaveFocus()
+    await user.keyboard(' ')
+    expect(onSelect).toHaveBeenCalledTimes(1)
     expect(await screen.findByRole('heading', { name: 'Ficha da Ana' })).toBeInTheDocument()
   })
 

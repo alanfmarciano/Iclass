@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { cn } from '../../lib/cn'
 
 // Grupo de botões de filtro ou de modo (fase 4, AG14; contrato C-PRIMITIVOS do G2: ACS-14).
@@ -10,7 +11,7 @@ import { cn } from '../../lib/cn'
 //     options={[{ value: 'confortavel', label: 'Confortável' }, { value: 'compacta', label: 'Compacta' }]} />
 //
 // - o grupo tem role="group" com o nome do label (ou aria-labelledby, se vier); um grupo
-//   sem nome avisa no console em desenvolvimento;
+//   sem nome avisa no console em desenvolvimento (uma vez, não a cada render);
 // - cada opção é um <button type="button"> com aria-pressed (true só na escolhida), na
 //   ordem do Tab como qualquer botão (Enter e Espaço escolhem);
 // - escolher a opção que já está escolhida não chama onChange;
@@ -27,10 +28,13 @@ const SIZES = {
   md: 'min-h-[40px] px-3 text-sm',
 }
 
-function warnUnnamed() {
-  if (typeof console !== 'undefined' && import.meta.env?.DEV) {
-    console.warn('SegmentedControl sem nome: passe label ou aria-labelledby (o leitor de tela lê o nome do grupo).')
-  }
+// Avisa uma vez por grupo (e não a cada render) que falta o nome.
+function useWarnUnnamed(unnamed) {
+  useEffect(() => {
+    if (unnamed && typeof console !== 'undefined' && import.meta.env?.DEV) {
+      console.warn('SegmentedControl sem nome: passe label ou aria-labelledby (o leitor de tela lê o nome do grupo).')
+    }
+  }, [unnamed])
 }
 
 export function SegmentedControl({
@@ -46,7 +50,7 @@ export function SegmentedControl({
   id,
 }) {
   const list = (options || []).filter((option) => option && option.value !== undefined && option.value !== null)
-  if (!label && !labelledBy) warnUnnamed()
+  useWarnUnnamed(!label && !labelledBy)
   if (list.length === 0) return null
 
   function choose(option) {

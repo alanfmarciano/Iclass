@@ -53,6 +53,12 @@ describe('[UC-FORM-002] FileDrop (contrato C5): regras de tipo e tamanho', () =>
     expect(matchesAccept(fileOf('Apostila.PDF'), '.pdf')).toBe(true)
     expect(matchesAccept(fileOf('foto.png', { type: 'image/png' }), 'image/*')).toBe(true)
     expect(matchesAccept(fileOf('pacote', { type: 'application/zip' }), '.zip, application/zip')).toBe(true)
+    // Accept só com o tipo: o .zip do Windows (outro tipo) ou sem tipo vale pela extensão.
+    expect(matchesAccept(fileOf('pacote.zip', { type: 'application/x-zip-compressed' }), 'application/zip')).toBe(true)
+    expect(matchesAccept(fileOf('pacote.ZIP'), 'application/zip')).toBe(true)
+    expect(matchesAccept(fileOf('apostila.md'), 'text/markdown')).toBe(true)
+    expect(matchesAccept(fileOf('apostila.pdf', { type: 'application/pdf' }), 'application/zip')).toBe(false)
+    expect(matchesAccept(fileOf('pacote.zip.exe'), 'application/zip')).toBe(false)
     expect(matchesAccept(fileOf('virus.exe'), '.pdf,image/*')).toBe(false)
     expect(matchesAccept(fileOf('sem-tipo'), 'image/*')).toBe(false)
     expect(matchesAccept(fileOf('qualquer.xyz'), '')).toBe(true)
