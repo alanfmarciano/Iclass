@@ -43,6 +43,7 @@ const { lockedAttemptMessage, noteAttemptIp, requestUserAgent } = require('../ut
 const { FIELD_LIMITS: KEYSTROKE_FIELD_LIMITS } = require('../utils/keystrokeStore.js');
 const { body, bool, either, list, num, shape, str } = require('../utils/inputSchema.js');
 const { filterKeystrokeEvents, isAssistiveKey, keystrokeModeOf, normalizeEventKind } = require('../utils/keystrokePolicy.js');
+const { createProctoringIndex, createRecentEventIds } = require('../utils/proctoringIndex.js');
 
 // Prova bloqueada por perda de foco: as questões ficam ocultas, então o rascunho só é
 // aceito logo depois do bloqueio (o que o aluno marcou antes dele e ainda estava a
@@ -57,6 +58,9 @@ const ACCOMMODATED_EXIT_EVENTS = new Set(['tab_blur', 'fullscreen_exit']);
 // Eventos registrados uma vez por tentativa: recarregar a página ou voltar à prova não
 // repete "Dispositivo sem tela cheia" no Monitor e nos logs.
 const ONCE_PER_ATTEMPT_EVENTS = new Set(['fullscreen_unsupported']);
+// Repetidos sem varrer os registros e eventId já recebido (fase 4, AG21; utils/proctoringIndex.js).
+const proctoringIndex = createProctoringIndex({ attemptEvents: ONCE_PER_ATTEMPT_EVENTS });
+const recentEventIds = createRecentEventIds();
 // Eventos que o navegador do aluno pode registrar (os que a prova envia, mais os de
 // versões anteriores da tela que o Monitor ainda sabe mostrar). Os gerados pelo próprio
 // servidor (page_return, focus_return, focus_unlocked) e qualquer outro texto são
@@ -93,6 +97,9 @@ const PROCTORING_SCHEMAS = {
         pageExit: bool({ nullable: true, label: 'saída da página' }),
         // Saída da tela cheia logo depois da tecla Esc (a tela da prova decide): só registra.
         viaEscape: bool({ nullable: true, label: 'saída pela tecla Esc' }),
+        // Identificador do evento (web/src/lib/examEventOutbox.js): a nova tentativa do
+        // mesmo evento traz o mesmo valor e não é gravada de novo. Opcional.
+        eventId: str({ max: 64, pattern: /^[A-Za-z0-9-]+$/, nullable: true, label: 'identificador do evento' }),
     }),
     // Lote de teclas: os identificadores com até 200 caracteres (contrato do H1-b) e os
     // eventos numa lista de até 2.000 itens (o corpo inteiro já fica em 512 KB; o
@@ -236,6 +243,13 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         const rule = focusRuleFor(application, req.studentAccount);
 
         const now = Date.now();
+        // Nova tentativa de um evento que já chegou (a resposta se perdeu): responde com a
+        // situação atual, sem gravar de novo. A memória é por aluno e tentativa.
+        const eventId = req.body.eventId || null;
+        const eventScope = eventId && `${normalizedEmail}\u0000${eventAttemptId || `\u0000${application ? application.id : normalizedExamKey}`}`;
+        if (eventId && recentEventIds.seen(eventScope, eventId, now)) {
+            return res.json({ success: true, deduplicated: true, ...focusStatus(context.state, rule, application, now) });
+        }
         // Volta à tela da prova: destrava sozinha dentro do prazo e vira 'focus_return'.
         const returnDecision = normalizedEventType === 'exam_return' && context.key && context.state
             ? focusReturnDecision(context.state, { sessionToken: req.studentSessionToken, now, outages: application?.outages })
@@ -247,9 +261,8 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         const sameTypes = normalizedEventType === 'exam_return'
             ? new Set(['exam_return', FOCUS_RETURN_EVENT])
             : new Set([normalizedEventType]);
-        const sameScope = log => log.studentEmail === normalizedEmail
-            && sameTypes.has(log.eventType)
-            && (application ? log.applicationId === application.id : log.examKey === normalizedExamKey);
+        const sameScope = { email: normalizedEmail, types: sameTypes, applicationId: application ? application.id : null, examKey: normalizedExamKey };
+        const logs = db.memory.proctoringLogs || [];
         // Evento que trava, repetido em menos de 1 s, é a mesma saída (a janela perde o foco
         // e a aba fica oculta juntas). Depois de a tentativa destravar (volta sozinha ou
         // professor), a saída seguinte é outra, mesmo colada à anterior. Do mesmo jeito, a
@@ -258,15 +271,15 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         let notBefore = 0;
         if (FOCUS_LOCK_EVENTS.has(normalizedEventType)) notBefore = Number(context.state?.focusUnlockedAt) || 0;
         else if (normalizedEventType === 'exam_return' && context.state?.focusLocked === true) notBefore = Number(context.state.focusLockedAt) || 0;
-        const duplicated = !returnDecision?.unlock && (db.memory.proctoringLogs || []).some(log => sameScope(log)
-            && now - Number(log.timestamp || 0) < 1000
-            && Number(log.timestamp || 0) > notBefore);
+        // Basta o registro mais recente do mesmo tipo (índice derivado, sem varrer a lista).
+        const lastSame = returnDecision?.unlock ? null : proctoringIndex.latestTimestamp(logs, sameScope);
+        const duplicated = lastSame !== null && now - lastSame < 1000 && lastSame > notBefore;
         // "Dispositivo sem tela cheia" vale uma vez por tentativa (o navegador perde a
         // marca ao recarregar a página e mandava de novo a cada volta à prova).
         const alreadyLoggedForAttempt = ONCE_PER_ATTEMPT_EVENTS.has(normalizedEventType)
-            && (db.memory.proctoringLogs || []).some(log => sameScope(log)
-                && (eventAttemptId ? log.attemptId === eventAttemptId : !log.attemptId));
+            && proctoringIndex.hasAttemptEvent(logs, { ...sameScope, attemptId: eventAttemptId });
         if (duplicated || alreadyLoggedForAttempt) {
+            recentEventIds.remember(eventScope, eventId, now);
             return res.json({ success: true, deduplicated: true, ...focusStatus(context.state, rule, application, now) });
         }
 
@@ -351,7 +364,7 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         // rotas do aluno anotadas levam também 'authSessions': a validação da sessão
         // registra o IP novo do aparelho, que vai para a tabela auth_sessions.
         db.save({ only: ['proctoringLogs', 'studentExamState', 'authSessions'] });
-        
+        recentEventIds.remember(eventScope, eventId, now);
         res.json({ success: true, ...focusStatus(context.state, rule, application, now) });
     } catch (err) {
         return sendInternalError(err, req, res);
