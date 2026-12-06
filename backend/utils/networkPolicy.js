@@ -43,8 +43,13 @@
 // "Pedido de professor": caminho em /api/admin, o POST /api/session/admin-login, pedido
 // com o cabeçalho x-admin-session, ou com um token de sessão de professor em ?access=
 // (link de arquivo de apostila; repetido, conta cada valor) ou em x-session-token (a
-// entrega de arquivos aceita os dois). Aluno e páginas públicas nunca passam por aqui.
-// O Sair do professor (POST /api/session/logout) também não: só apaga a própria sessão.
+// entrega de arquivos aceita os dois), ou (trilha N, N4a) o arquivo de /uploads ou
+// /imagens pedido com o cookie de professor (iclass_arq_prof, utils/fileAccessToken.js)
+// que abre e cuja sessão passa no mesmo checkAdminSessionToken: a mesma credencial que a
+// entrega do arquivo usaria (com ?vista=previa, ela usa só o cookie da prévia, e o pedido
+// não é de professor, como o ?access= da prévia hoje). Aluno e páginas públicas nunca
+// passam por aqui. O Sair do professor (POST /api/session/logout) também não: só apaga a
+// própria sessão.
 //
 // O middleware fica no createApp depois do persistenceContext e antes de /assets, dos
 // arquivos e de qualquer rota (contrato da ordem do createApp, passo 9).
@@ -73,6 +78,7 @@ const { checkAdminSessionToken } = require('./authSessions.js');
 const secureConnection = require('./secureConnection.js');
 const { networkAddresses, secureAddressStatus } = require('./networkAddresses.js');
 const serverMode = require('./serverMode.js');
+const { fileAccessCredentials } = require('./fileAccessToken.js');
 
 const LOCAL_ONLY_MESSAGE = 'O painel do professor só abre no computador onde o IClass está ligado. O administrador pode liberar outros aparelhos em Sistema → Rede.';
 // 'rede' com a conexão segura funcionando: o texto aponta para o endereço seguro e para o
@@ -334,7 +340,14 @@ function isInstructorRequest(req) {
     if (pathName === '/api/session/admin-login' || pathName === '/api/session/admin-login/') return true;
     const header = req.headers && req.headers['x-admin-session'];
     if ((typeof header === 'string' && header) || (Array.isArray(header) && header.length)) return true;
-    return otherSessionTokens(req).some(token => checkAdminSessionToken(token).ok);
+    if (otherSessionTokens(req).some(token => checkAdminSessionToken(token).ok)) return true;
+    return hasInstructorFileCookie(req);
+}
+
+// Arquivo pedido com o cookie de professor válido (trilha N, N4a): fileAccessCredentials só
+// abre cookie em /uploads e /imagens, na ordem de uso (com ?vista=previa, só a prévia).
+function hasInstructorFileCookie(req) {
+    return fileAccessCredentials(req).some(item => item.tipo === 'professor' && checkAdminSessionToken(item.credencial).ok);
 }
 
 // Decisão para um pedido de professor. Pura, para os testes (fora o modo do processo, que

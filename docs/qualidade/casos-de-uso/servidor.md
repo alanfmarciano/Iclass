@@ -115,3 +115,112 @@ Um aparelho abre uma página, entra como professor ou aluno, ou usa a API, pela 
 - O endereço seguro e o destino do redirecionamento saem só de `ICLASS_URL_PUBLICA`: `Host` e `X-Forwarded-Host` forjados, pedido em forma absoluta (`GET http://evil.com/...`) e caminhos como `//evil.com/...` nunca levam a outro site.
 - As trocas de regra dos testes (`createApp({ network })`) não valem no modo servidor.
 - No modo local nada muda: o loopback continua sendo este computador e o `X-Forwarded-Proto` não conta.
+
+## UC-ARQUIVO-001 — Token selado do link de arquivo
+
+- Estado: automatizado
+- Atores: professor, aluno, professor na prévia como aluno (pelo navegador; ninguém vê o token)
+- Telas: nenhuma nesta etapa (o N4b liga o cookie no `server.js` e muda o `withFileAccess` da tela, depois da J0)
+- APIs: `sealFileAccess(credencial, { escopo, agora, prazoMs, tipo })` e `openFileAccess(token, { agora, caminho, escopo, tipo })` de `backend/utils/fileAccessToken.js`
+- Testes: `arquivo-acesso-token.test.js`
+
+### Dado
+Uma credencial de hoje: a sessão de professor (`x-admin-session`), a sessão de aluno (`x-session-token`) ou o token da prévia (`x-preview-session`).
+
+### Quando
+O IClass sela a credencial para o cookie do arquivo e, depois, abre o token que o navegador manda.
+
+### Então — interface
+Nada muda na tela nesta etapa. Com o N4b, os links de `/uploads` e `/imagens` deixam de levar `?access=<sessão>`: a URL copiada, o print, o histórico e o registro do proxy ficam sem segredo nenhum.
+
+### Então — servidor e persistência
+- O token é `fa1.<base64url>`: a credencial, o tipo (`professor`, `aluno` ou `previa`), o escopo e as horas de emissão e de vencimento, cifrados com AES-256-GCM e uma chave aleatória que nasce a cada início do processo (como o `TOKEN_SECRET` do `utils/paginaWeb.js`). Nada vai para o banco.
+- Prazo padrão de 30 min (`FILE_ACCESS_TTL_MS`); quem sela pode dar outro, até 24 h.
+- Escopo `'*'` = qualquer arquivo de `/uploads` e `/imagens` (sem diferença de maiúsculas, como as rotas); um escopo de arquivo (`/uploads/a.pdf`) só abre nele, e um de pasta (`/imagens/fecop/`) só no que está dentro dela.
+- Abrir devolve `{ credencial, tipo, escopo, emitidoEm, expiraEm }`; quem serve o arquivo aplica as mesmas conferências de hoje (`checkAdminSessionToken`, `checkStudentSessionToken`, `checkPreviewToken`).
+
+### Segurança e bordas
+- Token adulterado (qualquer caractere trocado, cortado, emendado, outro prefixo, o vetor de um com o corpo de outro, a escrita base64 não canônica), vencido (a partir do milissegundo do vencimento), de outro processo (o IClass reiniciado), de outro escopo (`/api/...`, `/pagina-web/...`, `..`, caminho fora dos arquivos) ou de outro tipo (o do aluno aberto como professor) dá `null`, sem exceção. Lixo de qualquer tipo e tamanho também.
+- O token não mostra a credencial (nem em base64), e o mesmo pedido nunca dá o mesmo token (vetor novo a cada selo).
+- Selar com credencial vazia ou comprida (mais de 512 caracteres), escopo inválido, tipo desconhecido, prazo fora de 1 ms a 24 h ou hora inválida é erro de quem chama (`TypeError`).
+
+## UC-ARQUIVO-002 — Cookies de acesso a arquivo
+
+- Estado: automatizado
+- Atores: professor, aluno, professor na prévia como aluno (pelo navegador)
+- Telas: nenhuma nesta etapa (cookies `HttpOnly`, que a tela não lê)
+- APIs: `createFileAccessCookieMiddleware(deps)`, `fileAccessSetCookie`, `fileAccessClearCookie`, `fileAccessCookieSecure` e `parseCookies` de `backend/utils/fileAccessToken.js` (o N4b monta o middleware no `createApp`, logo depois da política de rede)
+- Testes: `arquivo-acesso-token.test.js`, `arquivo-acesso-cookie.test.js`
+
+### Dado
+O navegador de um professor, de um aluno ou do professor na prévia, que faz pedidos da API com o cabeçalho de sessão de hoje.
+
+### Quando
+Chega um pedido com (ou sem) `x-admin-session`, `x-session-token` ou `x-preview-session`.
+
+### Então — interface
+Nada muda na tela.
+
+### Então — servidor e persistência
+- Um cookie por tipo: `iclass_arq_prof`, `iclass_arq_aluno` e `iclass_arq_previa`, cada um em dois `Set-Cookie` com o mesmo token selado: `Path=/uploads` e `Path=/imagens` (nunca `Path=/`), `HttpOnly`, `SameSite=Strict`, `Max-Age` do prazo (1800) e `Secure` sempre no modo servidor (no modo local, só no pedido que chegou cifrado; o cabeçalho do proxy não conta no modo local).
+- Marca sem segredo, uma por tipo (`iclass_arq_marca_prof`, `iclass_arq_marca_aluno`, `iclass_arq_marca_previa`), em `Path=/api`, gravada sempre junto com os cookies do tipo: `m1.<vencimento>.<HMAC da credencial>`, com outra chave do processo. Como o cookie da credencial só vai para `/uploads` e `/imagens`, é pela marca que o pedido da API mostra o estado do navegador. Ela não abre arquivo nenhum e não revela a sessão.
+- Pedido com a sessão válida: recebe o cookie do tipo quando o navegador não tem um desta sessão (sem marca, marca de outro processo, adulterada ou de outra sessão) ou quando falta menos da metade do prazo; com folga, nenhum `Set-Cookie`. No download de `/uploads` com o cabeçalho, o próprio cookie mostra a folga.
+- Pedido com a sessão inválida (vencida, encerrada, desconhecida ou com mais de 512 caracteres): os dois cookies e a marca daquele tipo são apagados (`Max-Age=0`); os dos outros tipos ficam.
+- Pedido sem cabeçalho de sessão (ou com ele vazio): nada (nem conferência, nem `Set-Cookie`).
+- As conferências chegam por injeção (`checkAdminSessionToken`, `checkStudentSessionToken`, `checkPreviewToken`, obrigatórias); `isSecure`, `relogio`, `prazoMs` e `onError` são opcionais.
+
+### Segurança e bordas
+- Erro numa conferência não derruba o pedido nem tira o cookie dos outros tipos (vai para `onError`, se houver); dependência faltando ou prazo inválido é recusado ao criar o middleware.
+- O cabeçalho `Cookie` é lido por um leitor próprio: pares na ordem em que vieram, repetidos guardados, aspas em volta tiradas, valor sem decodificar; par sem `=`, nome fora do formato e valor de mais de 4 KB ficam de fora; no máximo 32 KB e 500 pares (outros programas no mesmo endereço também mandam cookies: o cookie não separa portas); `__proto__` não polui nada.
+- O valor do `Set-Cookie` só aceita os caracteres do token: nada de `;`, quebra de linha ou espaço.
+
+## UC-ARQUIVO-003 — Credenciais dos cookies na entrega do arquivo
+
+- Estado: automatizado
+- Atores: professor, aluno, professor na prévia como aluno; duas contas no mesmo navegador
+- Telas: imagens e arquivos das apostilas, da biblioteca e da prévia como aluno (com o N4b)
+- APIs: `fileAccessCredentials(req, { vista, agora })` de `backend/utils/fileAccessToken.js` (o N4b chama no `sendControlledFile` do `server.js`)
+- Testes: `arquivo-acesso-cookie.test.js`
+
+### Dado
+O navegador com os cookies de arquivo de um ou mais tipos.
+
+### Quando
+Um `<img>` ou um link do próprio site pede um arquivo de `/uploads` ou `/imagens` (sem cabeçalho de sessão).
+
+### Então — interface
+A imagem e o arquivo abrem como hoje, sem segredo na URL. Na prévia como aluno, a tela acrescenta só `vista=previa`.
+
+### Então — servidor e persistência
+- `fileAccessCredentials` devolve `[{ tipo, credencial, expiraEm }]` só num caminho de `/uploads` ou `/imagens` (em qualquer outro, `[]`), com os cookies abertos na ordem de uso: professor, aluno e, por último, a prévia (a ordem do `?access=` de hoje). Com `vista=previa` (do pedido ou dado por quem chama; repetido, vale o último), só a da prévia: sem ela, nada (nunca cai na sessão do painel).
+- Por tipo, vale o primeiro cookie que abre (o navegador manda primeiro o de caminho mais longo); o vencido, o de outro escopo, a marca e o lixo não contam.
+- Quem serve o arquivo confere cada credencial com a conferência do tipo e o acesso ao arquivo, como hoje.
+
+### Segurança e bordas
+- Presa à sessão viva: depois do Sair, de "Sair dos outros aparelhos" ou da troca de senha do professor, da conta apagada, do Sair do aluno, da conta de aluno desativada, da senha redefinida pelo professor e do fim da prévia, o cookie que o navegador ainda guarda não abre mais nada. Depois de 30 min sem pedido da API, o navegador nem manda mais o cookie.
+- Duas contas no mesmo navegador: um cookie por tipo. Sem marcador, o do professor vale antes do do aluno; o do aluno nunca passa na conferência do professor, nem posto no nome do cookie do professor. Dois alunos em seguida no computador da sala: o primeiro pedido da Bia troca o cookie, o navegador só manda o dela, e o cookie da Ana que saiu (copiado antes) não abre nada.
+- A API recebe só as marcas (sem token selado); as páginas, a raiz e a apostila web isolada (`/pagina-web/...`, AG9c) não recebem cookie nenhum do IClass. Além do `Path`, o iframe da apostila web tem sandbox sem `allow-same-origin` (origem opaca), e o navegador não manda cookie `SameSite=Strict` no pedido de uma origem opaca. A conferência com o navegador de verdade fica no N4b.
+
+## UC-ARQUIVO-004 — Política de rede conta o cookie de professor
+
+- Estado: automatizado
+- Atores: professor em outro aparelho, visitante pela internet no modo servidor
+- Telas: arquivos de `/uploads` e `/imagens`
+- APIs: `isInstructorRequest` e `createNetworkPolicy` de `backend/utils/networkPolicy.js`
+- Testes: `arquivo-acesso-rede.test.js`
+
+### Dado
+Um arquivo de `/uploads` ou `/imagens` pedido com o cookie `iclass_arq_prof`, sem cabeçalho de sessão (como o `<img>` faz).
+
+### Quando
+O pedido passa pela política de rede (antes dos arquivos).
+
+### Então — interface
+Na regra "só o computador do IClass", o arquivo pedido de outro aparelho com o cookie de professor não abre (como o `?access=` de professor hoje).
+
+### Então — servidor e persistência
+- O cookie de professor que abre (`fileAccessCredentials`) e cuja sessão passa no mesmo `checkAdminSessionToken` faz do pedido um pedido de professor: 403 `{ adminAccess: 'local-only' }` de outro aparelho na regra 'local'; no modo servidor, 403 `{ adminAccess: 'https-required', httpsUrl: <endereço público> }` por http (também com `X-Forwarded-Proto: http`), e pela conexão segura passa. Na regra padrão, passa como hoje.
+- Até o N4b, a entrega do arquivo ainda não lê o cookie: depois da política, o arquivo sem cabeçalho nem `?access=` continua pedindo autenticação.
+
+### Segurança e bordas
+Não contam: o cookie do aluno (também posto no nome do professor), o da prévia (mesmo com a sessão do professor dentro), o vencido, o de outro processo, o adulterado, a marca, o da sessão encerrada, o pedido com `?vista=previa` (a entrega usaria só a prévia, como o `?access=` da prévia hoje), e qualquer caminho fora de `/uploads` e `/imagens`. O Sair do professor continua passando sempre.
