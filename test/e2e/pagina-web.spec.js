@@ -379,6 +379,8 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
             const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
             expect(quadro, 'o quadro da página').toBeTruthy();
             await quadro.evaluate((url) => { location.href = url; }).catch(() => {});
+            // pausa necessária: prova de ausência; a navegação recusada não muda estado nenhum
+            // que dê para esperar, e o pedido para fora teria de sair dentro deste tempo.
             await page.waitForTimeout(1500);
             await page.getByRole('button', { name: 'Recarregar' }).click();
         }
@@ -415,6 +417,8 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
                 const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
                 const destino = modo === 'refresh' ? `refresh-${nome.split('.').pop()}.html` : nome;
                 await quadro.evaluate((arquivo) => { location.href = arquivo; }, destino);
+                // pausa necessária: prova de ausência; o download recusado (SVG e XML) não muda
+                // estado nenhum, e o prerender teria de chegar ao ouvinte dentro deste tempo.
                 await page.waitForTimeout(2500);
                 if (nome.endsWith('.xhtml')) {
                     // Lido como HTML: abre, com o <link> desligado pelo servidor (x-link).
@@ -445,6 +449,8 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         const conexoesAntes = conexoesTcp.length;
         const quadroFinal = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
         await quadroFinal.evaluate((porta) => { location.href = `http://127.0.0.1:${porta}/navegar?d=segredo`; }, tcp.address().port).catch(() => {});
+        // pausa necessária: prova de ausência; nenhum pedido HTTP pode chegar ao ouvinte, e a
+        // conexão aberta (o risco que continua) é contada depois deste tempo.
         await page.waitForTimeout(2000);
         test.info().annotations.push({ type: 'risco que continua', description: `conexões TCP abertas sem pedido ao navegar o quadro: ${conexoesTcp.length - conexoesAntes}` });
 
