@@ -28,7 +28,11 @@
 //      antes de todas as rotas da fixture (parser do JSON, persistenceContext,
 //      networkPolicy...), nem antes de um da raiz que vem antes de rotas da fixture do
 //      mesmo primeiro trecho de caminho (manutenção e previewSessionGuard antes das rotas
-//      de /api): sairia sem ele. Ao lado de /uploads, com outro primeiro trecho, pode.
+//      de /api): sairia sem ele. Ao lado de /uploads, com outro primeiro trecho, pode;
+//    - nenhuma das duas fica depois de um middleware da fixture que vem depois de todas as
+//      rotas dela e vale para ela (o fallback da interface, que devolve o index.html, e o
+//      errorHandler): o fallback atenderia o pedido antes, e o erro dela sairia sem o
+//      errorHandler.
 //    Assim uma trilha que monta roteador novo no seu bloco ou acrescenta rota no arquivo
 //    do domínio não quebra o teste nem edita a fixture.
 //
@@ -307,6 +311,10 @@ function compararPilha(esperada, atual) {
 
     // 3. Entradas a mais.
     const indiceDaPrimeiraRota = atual.findIndex(entrada => entrada.tipo === 'rota' && naFixture.has(entrada.chave));
+    let indiceDaUltimaRota = -1;
+    atual.forEach((entrada, indice) => {
+        if (entrada.tipo === 'rota' && naFixture.has(entrada.chave)) indiceDaUltimaRota = indice;
+    });
     atual.forEach((nova, k) => {
         if (naFixture.has(nova.chave)) return;
         if (nova.tipo === 'rota') {
@@ -335,6 +343,24 @@ function compararPilha(esperada, atual) {
             const url = alcancado(depois, nova);
             if (url) problemas.push(`${nova.chave} é nova e fica antes de ${depois.chave}, que vale para ${url}: sairia sem ele.`);
         });
+        // Nem depois de um middleware da fixture que vem depois de todas as rotas dela (o
+        // fallback da interface, que devolve o index.html, e o errorHandler) e que vale para
+        // ela: o fallback responderia antes (a rota nova nunca responde) e o errorHandler
+        // ficaria para trás (o erro dela sairia sem ele).
+        if (indiceDaUltimaRota >= 0 && k > indiceDaUltimaRota) {
+            const atras = [];
+            let pedido = null;
+            atual.slice(indiceDaUltimaRota + 1, k).forEach(antes => {
+                if (!naFixture.has(antes.chave) || antes.tipo !== 'middleware') return;
+                const url = alcancado(antes, nova);
+                if (!url) return;
+                atras.push(antes.chave);
+                pedido = pedido || url;
+            });
+            if (atras.length) {
+                problemas.push(`${nova.chave} é nova e fica depois de middleware da fixture que vem depois de todas as rotas dela e vale para ${pedido} (${atras.join(', ')}): ele atende o pedido antes ou a entrada nova fica sem ele.`);
+            }
+        }
         // Nem antes de um middleware da fixture na raiz que vem antes das rotas da fixture
         // (todas, ou as do mesmo primeiro trecho). Middleware novo na raiz já é avisado
         // acima ('cobre todo o caminho dele').
@@ -399,13 +425,33 @@ function prepararAmbiente() {
     return tempRoot;
 }
 
+// Fecha o banco que o require do server.js abriu na pasta temporária e apaga a pasta. No
+// Windows, apagar a pasta com o database.db ainda aberto dá EPERM/EBUSY (conferência no
+// Windows da F0). Devolve os arquivos da pasta que o processo ainda tinha abertos depois
+// de fechar o banco (lidos de /proc/self/fd; lista vazia onde não há /proc).
+async function encerrarAmbiente(tempRoot) {
+    const caminhoDoBanco = require.resolve('../../backend/database.js');
+    if (require.cache[caminhoDoBanco]) await require(caminhoDoBanco).close();
+    const abertos = [];
+    if (process.platform === 'linux' && fs.existsSync('/proc/self/fd')) {
+        fs.readdirSync('/proc/self/fd').forEach(descritor => {
+            try {
+                const alvo = fs.readlinkSync(path.join('/proc/self/fd', descritor));
+                if (alvo === tempRoot || alvo.startsWith(`${tempRoot}${path.sep}`)) abertos.push(alvo);
+            } catch (error) { /* descritor fechado no meio da leitura */ }
+        });
+    }
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    return abertos;
+}
+
 function pilhaDoServidor() {
     anotarMontagem();
     const { createApp } = require('../../backend/server.js');
     return descreverPilha(createApp());
 }
 
-function gerar() {
+async function gerar() {
     const tempRoot = prepararAmbiente();
     try {
         let commit = 'desconhecido';
@@ -422,14 +468,17 @@ function gerar() {
         const rotas = entradas.filter(entrada => entrada.tipo === 'rota').length;
         console.log(`${path.relative(RAIZ, FIXTURE)}: ${rotas} rotas, ${entradas.length - rotas} middlewares, ${colisoesDaPilha(entradas).length} pares que colidem (${origem}).`);
     } finally {
-        fs.rmSync(tempRoot, { recursive: true, force: true });
+        await encerrarAmbiente(tempRoot);
     }
 }
 
 module.exports = { anotarMontagem, descreverPilha, compararPilha, colisoesDaPilha, pedidoEmComum, lerFixture, textoDaFixture };
 
 if (require.main === module && process.argv.includes('--gerar')) {
-    gerar();
+    gerar().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
 } else if (require.main === module) {
     definirTestes();
 }
@@ -447,8 +496,10 @@ function definirTestes() {
         pilha = pilhaDoServidor();
         fixture = lerFixture();
     });
-    test.after(() => {
-        fs.rmSync(tempRoot, { recursive: true, force: true });
+    // Rede para o caso de um teste falhar antes do último (que já encerra): fechar de novo
+    // não faz nada (db.close devolve a mesma promessa) e o rmSync tem force.
+    test.after(async () => {
+        await encerrarAmbiente(tempRoot);
     });
 
     // Monta a pilha de mentira: cada item é ['use', caminho, nome] ou [metodo, caminho] ou
@@ -756,9 +807,48 @@ function definirTestes() {
         assert.deepEqual(compararPilha(fixture.pilha, comEsquema), []);
     });
 
+    test('[UC-DIVISAO-003] reprova entrada nova depois do fallback da interface ou do errorHandler', () => {
+        const fixtureMentira = appDeMentira(BASE);
+        // Rota nova depois do errorHandler: o erro dela sairia sem ele.
+        const depoisDoErro = appDeMentira([...BASE, ['get', '/api/admin/tardia']]);
+        assert.deepEqual(compararPilha(fixtureMentira, depoisDoErro), [
+            'GET /api/admin/tardia é nova e fica depois de middleware da fixture que vem depois de todas as rotas dela e vale para /api/admin/tardia (USE / errorHandler): ele atende o pedido antes ou a entrada nova fica sem ele.',
+        ]);
+        // Middleware novo no fim, também.
+        const middlewareNoFim = appDeMentira([...BASE, ['use', '/api', 'naoAchou']]);
+        assert.deepEqual(compararPilha(fixtureMentira, middlewareNoFim), [
+            'USE /api naoAchou é nova e fica depois de middleware da fixture que vem depois de todas as rotas dela e vale para /api (USE / errorHandler): ele atende o pedido antes ou a entrada nova fica sem ele.',
+        ]);
+        // Na pilha da J4 (a fixture): rota nova entre o fallback da interface (que devolve o
+        // index.html) e o errorHandler, e depois dos dois.
+        const ultima = fixture.pilha.length - 1;
+        assert.equal(fixture.pilha[ultima].chave, 'USE / errorHandler');
+        const fallback = fixture.pilha[ultima - 1];
+        assert.equal(fallback.tipo, 'middleware');
+        assert.equal(fallback.caminho, '/');
+        const manifesto = { tipo: 'rota', metodo: 'GET', caminho: '/manifest-novo.json', middlewares: [], chave: 'GET /manifest-novo.json' };
+        const entre = [...fixture.pilha.slice(0, ultima), manifesto, fixture.pilha[ultima]];
+        assert.deepEqual(compararPilha(fixture.pilha, entre), [
+            `GET /manifest-novo.json é nova e fica depois de middleware da fixture que vem depois de todas as rotas dela e vale para /manifest-novo.json (${fallback.chave}): ele atende o pedido antes ou a entrada nova fica sem ele.`,
+        ]);
+        assert.deepEqual(compararPilha(fixture.pilha, [...fixture.pilha, manifesto]), [
+            `GET /manifest-novo.json é nova e fica depois de middleware da fixture que vem depois de todas as rotas dela e vale para /manifest-novo.json (${fallback.chave}, USE / errorHandler): ele atende o pedido antes ou a entrada nova fica sem ele.`,
+        ]);
+        // Antes do fallback (no fim do admin.js ou num roteador novo montado antes dele), pode.
+        assert.deepEqual(compararPilha(fixture.pilha, [...fixture.pilha.slice(0, ultima - 1), manifesto, ...fixture.pilha.slice(ultima - 1)]), []);
+    });
+
     test('[UC-DIVISAO-001] a chave repete com #n para middlewares anônimos no mesmo caminho', () => {
         const entradas = appDeMentira([['use', '/', ''], ['use', '/', ''], ['get', '/x']]);
         assert.deepEqual(entradas.map(entrada => entrada.chave), ['USE / (anônima)', 'USE / (anônima) #2', 'GET /x']);
         assert.equal(pedidoEmComum(entradas[0], entradas[2]), '/x');
+    });
+
+    // Por último: os outros testes usam a pilha já lida, sem tocar no banco.
+    test('fecha o banco aberto pelo server.js antes de apagar a pasta temporária (no Windows, EPERM)', async () => {
+        assert.ok(fs.existsSync(path.join(tempRoot, 'database.db')), 'o require do server.js abriu o banco na pasta temporária');
+        const abertos = await encerrarAmbiente(tempRoot);
+        assert.deepEqual(abertos, [], 'nenhum arquivo da pasta temporária aberto depois de fechar o banco');
+        assert.equal(fs.existsSync(tempRoot), false, 'pasta temporária apagada');
     });
 }
