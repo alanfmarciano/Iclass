@@ -26,24 +26,41 @@ const { SERVER_FINALIZE_DELAY_MS, attemptOverdueMs, settleExpiredAttempts } = re
 const { OPEN_APPLICATION_STATUSES } = require('../utils/examFinish.js');
 const { stateWithoutSecrets } = require('../utils/examLocalCopy.js');
 const { answerIdScope, decodeAttemptAnswers, stateForStudent } = require('../utils/examAnswerIds.js');
-const { keepPageExitOnLock, lockedByOtherDevice, markPageExit } = require('../utils/examFocusRules.js');
+const {
+    ACCOMMODATION_DETAILS_SUFFIX,
+    ESCAPE_EXIT_DETAILS,
+    FOCUS_RETURN_EVENT,
+    focusReturnDecision,
+    focusReturnDetails,
+    focusReturnSecondsLeft,
+    focusRuleFor,
+    keepPageExitOnLock,
+    lockedByOtherDevice,
+    markFocusExit,
+    markPageExit,
+} = require('../utils/examFocusRules.js');
 const { lockedAttemptMessage, noteAttemptIp, requestUserAgent } = require('../utils/examSessionIntegrity.js');
 const { FIELD_LIMITS: KEYSTROKE_FIELD_LIMITS } = require('../utils/keystrokeStore.js');
 const { body, bool, either, list, num, shape, str } = require('../utils/inputSchema.js');
-const { filterKeystrokeEvents, keystrokeModeOf, normalizeEventKind } = require('../utils/keystrokePolicy.js');
+const { filterKeystrokeEvents, isAssistiveKey, keystrokeModeOf, normalizeEventKind } = require('../utils/keystrokePolicy.js');
 
 // Prova bloqueada por perda de foco: as questões ficam ocultas, então o rascunho só é
 // aceito logo depois do bloqueio (o que o aluno marcou antes dele e ainda estava a
 // caminho). Depois disso só volta a salvar quando o professor libera.
 const FOCUS_LOCK_SAVE_GRACE_MS = 15 * 1000;
-// Eventos que travam a tentativa aberta (o professor libera pelo Monitor).
+// Eventos que travam a tentativa aberta (o professor libera pelo Monitor; a saída da
+// aba, da janela, da tela cheia e da página também voltam sozinhas pela regra de foco,
+// utils/examFocusRules.js).
 const FOCUS_LOCK_EVENTS = new Set(['tab_blur', 'exam_left', 'fullscreen_exit']);
+// Saídas da tela que a acomodação de acessibilidade (programaApoio) só registra.
+const ACCOMMODATED_EXIT_EVENTS = new Set(['tab_blur', 'fullscreen_exit']);
 // Eventos registrados uma vez por tentativa: recarregar a página ou voltar à prova não
 // repete "Dispositivo sem tela cheia" no Monitor e nos logs.
 const ONCE_PER_ATTEMPT_EVENTS = new Set(['fullscreen_unsupported']);
 // Eventos que o navegador do aluno pode registrar (os que a prova envia, mais os de
 // versões anteriores da tela que o Monitor ainda sabe mostrar). Os gerados pelo próprio
-// servidor (page_return, focus_unlocked) e qualquer outro texto são recusados com 400:
+// servidor (page_return, focus_return, focus_unlocked) e qualquer outro texto são
+// recusados com 400:
 // antes qualquer tipo era gravado (o aluno podia forjar "Liberado pelo professor" no
 // Monitor) e um tipo ou detalhe que não fosse texto derrubava a rota com 500.
 const STUDENT_ACTIVITY_EVENTS = new Set([
@@ -74,6 +91,8 @@ const PROCTORING_SCHEMAS = {
         eventType: str({ max: 60, nullable: true, label: 'tipo de evento' }),
         details: str({ max: 2000, nullable: true, label: 'detalhes' }),
         pageExit: bool({ nullable: true, label: 'saída da página' }),
+        // Saída da tela cheia logo depois da tecla Esc (a tela da prova decide): só registra.
+        viaEscape: bool({ nullable: true, label: 'saída pela tecla Esc' }),
     }),
     // Lote de teclas: os identificadores com até 200 caracteres (contrato do H1-b) e os
     // eventos numa lista de até 2.000 itens (o corpo inteiro já fica em 512 KB; o
@@ -169,6 +188,24 @@ function stateContext({ application, studentEmail, examKey, attemptId } = {}) {
     return { key, state: db.memory.studentExamState[key] || null };
 }
 
+// Situação da tentativa depois de um evento de foco, para a tela da prova (contrato C4):
+// travada ou não, quantos segundos ainda há para voltar sozinha (null quando só o
+// professor libera) e se o aluno tem a acomodação de acessibilidade.
+function focusStatus(state, rule, application, now = Date.now()) {
+    const locked = !!state && state.focusLocked === true;
+    return {
+        locked,
+        returnSeconds: locked ? focusReturnSecondsLeft(state, { now, outages: application?.outages }) : null,
+        accommodation: rule.accommodation === true,
+    };
+}
+
+// Texto do registro com um sufixo, dentro do limite do campo.
+function detailsWithSuffix(details, fallback, suffix) {
+    const base = (details ? details.trim() : '') || fallback;
+    return `${base.slice(0, Math.max(0, ACTIVITY_DETAILS_MAX - suffix.length))}${suffix}`;
+}
+
 // 1. Recebe e grava logs de perda de foco do navegador do aluno (Proctoring)
 router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHEMAS.logActivity, (req, res) => {
     try {
@@ -194,19 +231,42 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         // informou, quando informou). Sem ela o evento vira só registro.
         const context = stateContext({ application, studentEmail: normalizedEmail, examKey: normalizedExamKey, attemptId, cls });
         const eventAttemptId = String(attemptId || context.state?.attemptId || '').trim() || null;
+        // Regra de foco desta aplicação para este aluno (utils/examFocusRules.js): prazo de
+        // volta, limite de voltas e acomodação do cadastro.
+        const rule = focusRuleFor(application, req.studentAccount);
 
         const sameScope = log => log.studentEmail === normalizedEmail
             && log.eventType === normalizedEventType
             && (application ? log.applicationId === application.id : log.examKey === normalizedExamKey);
+        // Evento que trava, repetido em menos de 1 s, é a mesma saída (a janela perde o foco
+        // e a aba fica oculta juntas). Depois de a tentativa destravar (volta sozinha ou
+        // professor), a saída seguinte é outra, mesmo colada à anterior.
+        const unlockedAt = FOCUS_LOCK_EVENTS.has(normalizedEventType) ? Number(context.state?.focusUnlockedAt) || 0 : 0;
         const duplicated = (db.memory.proctoringLogs || []).some(log => sameScope(log)
-            && Date.now() - Number(log.timestamp || 0) < 1000);
+            && Date.now() - Number(log.timestamp || 0) < 1000
+            && Number(log.timestamp || 0) > unlockedAt);
         // "Dispositivo sem tela cheia" vale uma vez por tentativa (o navegador perde a
         // marca ao recarregar a página e mandava de novo a cada volta à prova).
         const alreadyLoggedForAttempt = ONCE_PER_ATTEMPT_EVENTS.has(normalizedEventType)
             && (db.memory.proctoringLogs || []).some(log => sameScope(log)
                 && (eventAttemptId ? log.attemptId === eventAttemptId : !log.attemptId));
-        if (duplicated || alreadyLoggedForAttempt) return res.json({ success: true, deduplicated: true });
+        if (duplicated || alreadyLoggedForAttempt) {
+            return res.json({ success: true, deduplicated: true, ...focusStatus(context.state, rule, application) });
+        }
 
+        const now = Date.now();
+        // Saídas que só ficam registradas, sem travar: a da tela cheia pela tecla Esc e,
+        // para o aluno com a acomodação, a da aba, da janela e da tela cheia.
+        const escapeExit = normalizedEventType === 'fullscreen_exit' && req.body.viaEscape === true;
+        const accommodated = !escapeExit && rule.accommodation && ACCOMMODATED_EXIT_EVENTS.has(normalizedEventType);
+        // Volta à tela da prova: destrava sozinha dentro do prazo e vira 'focus_return'.
+        const returnDecision = normalizedEventType === 'exam_return' && context.key && context.state
+            ? focusReturnDecision(context.state, { sessionToken: req.studentSessionToken, now, outages: application?.outages })
+            : null;
+
+        let logDetails = details ? details.trim().slice(0, ACTIVITY_DETAILS_MAX) : '';
+        if (escapeExit) logDetails = ESCAPE_EXIT_DETAILS;
+        else if (accommodated) logDetails = detailsWithSuffix(details, 'Saiu da tela da prova', ACCOMMODATION_DETAILS_SUFFIX);
         const logEntry = {
             id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString() + '_' + Math.random().toString(36).substr(2, 9),
             studentEmail: normalizedEmail,
@@ -215,10 +275,12 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
             examKey: normalizedExamKey,
             applicationId: application?.id || null,
             attemptId: eventAttemptId,
-            timestamp: Date.now(),
-            eventType: normalizedEventType,
-            details: details ? details.trim().slice(0, ACTIVITY_DETAILS_MAX) : ''
+            timestamp: now,
+            eventType: returnDecision?.unlock ? FOCUS_RETURN_EVENT : normalizedEventType,
+            details: returnDecision?.unlock ? focusReturnDetails(returnDecision.seconds) : logDetails,
         };
+        if (escapeExit) logEntry.viaEscape = true;
+        if (accommodated) logEntry.accommodation = true;
         
         db.memory.proctoringLogs.push(logEntry);
         // Troca de IP com a tentativa aberta (P3-S13): registrada uma vez por IP novo.
@@ -232,7 +294,7 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         // antes era gravado um estado avulso travado, que o sync seguinte adotava como
         // tentativa nova ("Bloqueado" no Monitor para quem já entregou, mesmo com o
         // limite de tentativas esgotado).
-        if (FOCUS_LOCK_EVENTS.has(normalizedEventType) && context.key && context.state) {
+        if (FOCUS_LOCK_EVENTS.has(normalizedEventType) && !escapeExit && !accommodated && context.key && context.state) {
             const stateKey = context.key;
             const existing = context.state;
             if (lockedByOtherDevice(existing)) {
@@ -242,11 +304,15 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
                 // recusa e o Monitor não passam a dizer "perda de foco".
             } else {
                 // Saída da PÁGINA (recarregar, fechar): a mesma sessão que volta logo à
-                // tentativa destrava sozinha (regra única em utils/examFocusRules.js).
+                // tentativa destrava sozinha. Saída da aba, da janela ou da tela cheia: a
+                // mesma sessão que volta dentro do prazo da aplicação destrava sozinha
+                // (exam_return). Regras únicas em utils/examFocusRules.js, que também contam
+                // as saídas (limite de voltas automáticas por tentativa).
                 if (normalizedEventType === 'exam_left' && req.body.pageExit === true) {
-                    markPageExit(existing, { sessionToken: req.studentSessionToken, now: logEntry.timestamp });
+                    markPageExit(existing, { sessionToken: req.studentSessionToken, now: logEntry.timestamp, rule });
                 } else {
                     keepPageExitOnLock(existing, logEntry.timestamp);
+                    markFocusExit(existing, { sessionToken: req.studentSessionToken, kind: normalizedEventType, now: logEntry.timestamp, rule });
                 }
                 existing.focusLocked = true;
                 existing.focusLockedAt = logEntry.timestamp;
@@ -256,12 +322,26 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
             }
             db.memory.studentExamState[stateKey] = existing;
         }
+        if (returnDecision && context.state) {
+            const existing = context.state;
+            if (returnDecision.unlock) {
+                existing.focusLocked = false;
+                existing.focusUnlockedAt = now;
+                existing.focusUnlockedBy = null;
+                delete existing.focusExit;
+                delete existing.pageExit;
+            } else if (returnDecision.expired) {
+                // Passou do prazo: vale a regra de saída de sempre (o professor libera).
+                delete existing.focusExit;
+            }
+            db.memory.studentExamState[context.key] = existing;
+        }
         // Rota quente (H1-c, DES-01): grava só o log novo e o estado da tentativa. As
         // rotas do aluno anotadas levam também 'authSessions': a validação da sessão
         // registra o IP novo do aparelho, que vai para a tabela auth_sessions.
         db.save({ only: ['proctoringLogs', 'studentExamState', 'authSessions'] });
         
-        res.json({ success: true });
+        res.json({ success: true, ...focusStatus(context.state, rule, application, now) });
     } catch (err) {
         return sendInternalError(err, req, res);
     }
@@ -326,6 +406,10 @@ router.post('/api/student/log-keystrokes', validateStudentSession, PROCTORING_SC
         const rows = [];
         for (const ev of allowedEvents) {
             if (!ev || typeof ev !== 'object' || Array.isArray(ev)) continue;
+            // Zoom do navegador, lupa do Windows e modificador sozinho (ACS-03): tecla comum,
+            // nunca suspeita, mesmo com o código antigo da prova no navegador (que mandava
+            // suspicious true e kind 'shortcut').
+            const assistive = isAssistiveKey(ev);
             rows.push({
                 id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString() + '_' + Math.random().toString(36).substr(2, 9),
                 studentEmail: normalizedEmail,
@@ -340,10 +424,10 @@ router.post('/api/student/log-keystrokes', validateStudentSession, PROCTORING_SC
                 key: typeof ev.key === 'string' ? ev.key.slice(0, KEYSTROKE_FIELD_LIMITS.key) : '',
                 code: typeof ev.code === 'string' ? ev.code.slice(0, KEYSTROKE_FIELD_LIMITS.code) : '',
                 mods: typeof ev.mods === 'string' ? ev.mods.slice(0, KEYSTROKE_FIELD_LIMITS.mods) : '',
-                kind: normalizeEventKind(ev.kind).slice(0, KEYSTROKE_FIELD_LIMITS.kind),
+                kind: (assistive ? 'key' : normalizeEventKind(ev.kind)).slice(0, KEYSTROKE_FIELD_LIMITS.kind),
                 question: ev.question != null && typeof ev.question !== 'object' ? String(ev.question).slice(0, KEYSTROKE_FIELD_LIMITS.question) : null,
                 blocked: ev.blocked === true,
-                suspicious: ev.suspicious === true,
+                suspicious: !assistive && ev.suspicious === true,
             });
         }
 

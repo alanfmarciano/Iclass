@@ -131,6 +131,29 @@ function isServerShortcut(event) {
     return false;
 }
 
+// Teclas de acessibilidade (fase 4, ACS-03; decisão D11 do G1): não são atalho suspeito
+// nem entram no modo 'eventos'. A tela da prova usa a mesma lista
+// (web/src/features/student/exam/keystrokePolicy.js); o servidor reaplica para o
+// navegador com o código antigo da prova, que marcava tudo isso como suspeito:
+// - Control, Alt, Shift e AltGraph sozinhos (sem a tecla Windows/Meta);
+// - Ctrl ou Meta (Cmd no Mac) com '=', '+', '-', '_' ou '0': zoom do navegador;
+// - Meta com '+', '=' ou '-': lupa do Windows (Win e +, Win e -).
+// Shift junto não muda nada (Ctrl+Shift+'=' chega como '+'). A tecla Windows sozinha
+// continua 'tecla de sistema' (abre o Iniciar), e Ctrl com Alt não é zoom.
+const ASSISTIVE_MODIFIER_KEYS = new Set(['control', 'alt', 'shift', 'altgraph']);
+const ZOOM_KEYS = new Set(['=', '+', '-', '_', '0']);
+
+function isAssistiveKey(event) {
+    if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
+    const key = eventKey(event);
+    if (!key) return false;
+    const mods = eventMods(event);
+    if (ASSISTIVE_MODIFIER_KEYS.has(key)) return !mods.has('meta');
+    if (!ZOOM_KEYS.has(key)) return false;
+    const others = [...mods].filter(mod => mod !== 'shift');
+    return others.length === 1 && (others[0] === 'ctrl' || others[0] === 'meta');
+}
+
 // Eventos de cópia e de menu: o navegador manda o nome do evento no lugar da tecla.
 const CLIPBOARD_KEYS = new Set(['copy', 'cut', 'paste']);
 const CONTEXTMENU_KEYS = new Set(['contextmenu']);
@@ -140,6 +163,7 @@ const CONTEXTMENU_KEYS = new Set(['contextmenu']);
 // atalho de verdade), nunca com uma tecla digitada.
 function suspiciousKindOf(event) {
     if (!event || typeof event !== 'object' || isAltGrTyping(event)) return null;
+    if (isAssistiveKey(event)) return null;
     const kind = eventKind(event);
     const key = eventKey(event);
     const shortcut = isServerShortcut(event);
@@ -163,7 +187,12 @@ function filterKeystrokeEvents(mode, events) {
     const normalized = normalizeKeystrokeMode(mode);
     if (normalized === 'nada') return [];
     const valid = list.filter(event => event && typeof event === 'object' && !Array.isArray(event));
-    if (normalized === 'tudo') return valid.map(event => ({ ...event, kind: eventKind(event) }));
+    // 'tudo': a tecla de acessibilidade entra como tecla comum, sem suspeita.
+    if (normalized === 'tudo') {
+        return valid.map(event => (isAssistiveKey(event)
+            ? { ...event, kind: 'key', suspicious: false }
+            : { ...event, kind: eventKind(event) }));
+    }
     const out = [];
     for (const event of valid) {
         const kind = suspiciousKindOf(event);
@@ -181,6 +210,7 @@ module.exports = {
     SUSPICIOUS_EVENT_KINDS,
     filterKeystrokeEvents,
     isAltGrTyping,
+    isAssistiveKey,
     isServerShortcut,
     keystrokeAllowed,
     keystrokeModeIsLegacy,
