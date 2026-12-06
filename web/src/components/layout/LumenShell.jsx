@@ -63,14 +63,17 @@ export function LumenShell({
   // "Mais" do celular e o do menu completo no computador ganham um ponto, para o aviso não
   // ficar escondido.
   const hiddenBadge = allItems.slice(4).reduce((sum, item) => sum + (Number(item.badge) > 0 ? Number(item.badge) : 0), 0)
-  // Barra de baixo estreita (F2b): quando a barra tem menos de 21,5rem por dentro (celular abaixo
-  // de 375 px na fonte padrão, ou fonte maior), o 4º atalho sai dela (continua no menu completo) e o
-  // "Mais" passa a avisar o número dele. Quem decide é o CSS (@container lumen-barra em
-  // lumen.css), em rem: acompanha a fonte da raiz, inclusive a escala do aluno (C-MODOS).
-  const fourthBadge = hiddenBadge === 0 && Number(primaryItems[3]?.badge) > 0
   const activeItem = [...allItems]
     .sort((a, b) => b.to.length - a.to.length)
     .find((item) => item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`))
+  // Barra de baixo estreita (F2b): quando a barra tem menos de 21,5rem por dentro (celular abaixo
+  // de 360 px na fonte padrão, ou fonte maior), um atalho sai dela (continua no menu completo) e o
+  // "Mais" passa a avisar o número dele. Sai o 4º, ou o 3º quando o 4º é a página aberta: a tela
+  // atual nunca some da barra (em /aluno/provas, Provas continua lá e marcado). Quem decide se a
+  // barra é estreita é o CSS (@container lumen-barra em lumen.css), em rem: acompanha a fonte da
+  // raiz, inclusive a escala do aluno (C-MODOS).
+  const narrowHiddenIndex = activeItem && primaryItems.indexOf(activeItem) === 3 ? 2 : 3
+  const narrowBadge = hiddenBadge === 0 && Number(primaryItems[narrowHiddenIndex]?.badge) > 0
   const onSearchPage = !!(searchAction && pathname === searchAction.to)
   const activeLabel = onSearchPage ? searchAction.text : activeItem?.text
 
@@ -239,7 +242,7 @@ export function LumenShell({
             key={item.to}
             to={item.to}
             end={item.end}
-            className={({ isActive }) => cn('relative', index === 3 && 'lumen-bottom-optional', isActive && 'is-active')}
+            className={({ isActive }) => cn('relative', index === narrowHiddenIndex && 'lumen-bottom-optional', isActive && 'is-active')}
           >
             <item.icon size={19} aria-hidden="true" />
             <span>{item.text}</span>
@@ -256,7 +259,7 @@ export function LumenShell({
           <Menu size={20} aria-hidden="true" />
           <span>Mais</span>
           {hiddenBadge > 0 && <><span className="sr-only"> (há novidades no menu)</span><i aria-hidden="true" className="lumen-more-dot" /></>}
-          {fourthBadge && <><span className="sr-only lumen-narrow-only"> (há novidades no menu)</span><i aria-hidden="true" className="lumen-more-dot lumen-narrow-only" /></>}
+          {narrowBadge && <><span className="sr-only lumen-narrow-only"> (há novidades no menu)</span><i aria-hidden="true" className="lumen-more-dot lumen-narrow-only" /></>}
         </button>
       </nav>
     </div>

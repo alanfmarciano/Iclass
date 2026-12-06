@@ -3,8 +3,10 @@
 // no celular ("Dashboar d", "Matrícula s" a 360, 375 e 390 px; "Biblioteca" a 360 px no aluno).
 // Aqui a medida é a do navegador: nenhuma palavra dos atalhos quebra no meio nem fica cortada,
 // de 320 a 414 px, com a fonte da raiz em 100% e em 125% (a escala "maior" do aluno, A12), no
-// painel (dentro de uma turma, que é o uso normal, e sem turma) e na área do aluno. Quando a
-// barra fica estreita (menos de 21,5rem por dentro), o 4º atalho vai para o menu completo. E o anel de
+// painel (dentro de uma turma, que é o uso normal, e sem turma) e na área do aluno. A 360 px (a
+// largura mais comum dos Android) os 4 atalhos ficam na barra (rodada 2: o aluno perdia "Provas").
+// Quando a barra fica estreita (menos de 21,5rem por dentro: 320 px, ou fonte em 125%), um atalho
+// vai para o menu completo, nunca o da tela aberta (em /aluno/provas sai Biblioteca). E o anel de
 // /materiais, que tinha o número em 14 unidades do SVG (14 px fixos), cresce com a fonte.
 const { test, expect } = require('@playwright/test');
 
@@ -36,7 +38,8 @@ async function entrar(page, quem) {
         return;
     }
     const escolha = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
-    const dashboard = page.getByRole('link', { name: 'Dashboard', exact: true }).first();
+    // No Premium do celular o menu fica fechado (gaveta): vale o "Dashboard" da trilha do topo.
+    const dashboard = page.getByRole('link', { name: 'Dashboard', exact: true }).or(page.getByRole('heading', { name: 'Dashboard' })).filter({ visible: true }).first();
     await expect(escolha.or(dashboard)).toBeVisible({ timeout: 15000 });
     if (quem.endsWith('sem turma')) {
         await expect(escolha).toBeVisible();
@@ -91,8 +94,8 @@ for (const quem of ['Administrador', 'Administrador sem turma', 'Professor', 'Al
                     const onde = `${quem} a ${largura} px, fonte ${escala}%: ${JSON.stringify(itens)}`;
                     // Largura por dentro (sem borda e padding), que é o que o @container mede.
                     const dentro = await barra.evaluate((el) => { const cs = getComputedStyle(el); return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); });
-                    const estreita = dentro <= 21.5 * 16 * escala / 100;
-                    if (escala === 100) expect(estreita, `${onde}: barra estreita só abaixo de 375 px`).toBe(largura < 375);
+                    const estreita = dentro < 21.5 * 16 * escala / 100;
+                    if (escala === 100) expect(estreita, `${onde}: barra estreita só abaixo de 360 px`).toBe(largura < 360);
                     // Barra estreita: 3 atalhos + Mais; larga: 4 + Mais (todas as contas aqui têm 4 ou mais).
                     expect(itens.length, onde).toBe(estreita ? 4 : 5);
                     expect(itens.at(-1).texto, onde).toBe('Mais');
@@ -108,6 +111,86 @@ for (const quem of ['Administrador', 'Administrador sem turma', 'Professor', 'Al
         }
     });
 }
+
+test('[UC-CONTRASTE-015] Lumen no celular: a tela aberta nunca sai da barra de baixo (aluno em /aluno/provas)', async ({ browser, request }) => {
+    test.setTimeout(120000);
+    expect((await definirVisual(request, 'lumen')).ok()).toBe(true);
+    // 360 px na fonte padrão: os 4 atalhos; 320 px e 360 px com 125%: barra estreita, sai a Biblioteca.
+    for (const [largura, escala, esperado] of [[360, 100, ['Início', 'Módulos', 'Biblioteca', 'Provas', 'Mais']], [320, 100, ['Início', 'Módulos', 'Provas', 'Mais']], [360, 125, ['Início', 'Módulos', 'Provas', 'Mais']]]) {
+        const contexto = await browser.newContext({ viewport: { width: largura, height: 760 }, isMobile: true, hasTouch: true, locale: 'pt-BR' });
+        try {
+            const page = await contexto.newPage();
+            await entrar(page, 'Aluno');
+            await page.goto('/aluno/provas');
+            await expect(page.locator('.lumen-bottom-nav a.is-active')).toHaveText('Provas', { timeout: 15000 });
+            await page.evaluate((valor) => { document.documentElement.style.fontSize = `${valor}%`; }, escala);
+            await page.waitForFunction((px) => parseFloat(getComputedStyle(document.documentElement).fontSize) === px, 16 * escala / 100);
+            const itens = await page.evaluate(() => [...document.querySelectorAll('.lumen-bottom-nav a, .lumen-bottom-nav button')]
+                .filter((item) => item.getClientRects().length > 0)
+                .map((item) => ({ texto: item.querySelector(':scope > span:not(.sr-only)').textContent, ativo: item.classList.contains('is-active') })));
+            const onde = `aluno a ${largura} px, fonte ${escala}%: ${JSON.stringify(itens)}`;
+            expect(itens.map((item) => item.texto), onde).toEqual(esperado);
+            expect(itens.filter((item) => item.ativo).map((item) => item.texto), onde).toEqual(['Provas']);
+        } finally {
+            await contexto.close();
+        }
+    }
+});
+
+// Rodada 2: com a letra em rem, a fonte da raiz em 125% (o "Grande" do navegador) fazia a casca
+// Premium rolar para o lado a 1024 px (a trilha e o botão da turma não encolhiam e os botões da
+// topbar passavam da borda) e, no Dashboard a 375 px, o rótulo "Alunos que precisam de atenção"
+// numa linha só empurrava o "Mostrar mais alunos" para fora da tela.
+test('[UC-CONTRASTE-015] Fonte em 125%: a casca do painel não rola para o lado e os rótulos de seção quebram linha', async ({ browser, request }) => {
+    test.setTimeout(120000);
+    expect((await definirVisual(request, 'premium')).ok()).toBe(true);
+    const sobras = [];
+    for (const [largura, rotas] of [[1024, ['/', '/resultados', '/identidade', '/materiais', '/auditoria']], [768, ['/', '/provas']]]) {
+        const contexto = await browser.newContext({ viewport: { width: largura, height: 800 }, locale: 'pt-BR' });
+        try {
+            const page = await contexto.newPage();
+            await entrar(page, 'Administrador');
+            for (const rota of rotas) {
+                await page.goto(rota);
+                await page.waitForLoadState('networkidle');
+                await expect(page.locator('main').first()).toBeVisible({ timeout: 15000 });
+                await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
+                await page.waitForFunction(() => parseFloat(getComputedStyle(document.documentElement).fontSize) === 20);
+                const sobra = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+                const fora = await page.evaluate(() => [...document.querySelectorAll('header button')]
+                    .filter((el) => el.getClientRects().length > 0 && el.getBoundingClientRect().right > document.documentElement.clientWidth + 1)
+                    .map((el) => el.getAttribute('aria-label') || el.textContent.trim()));
+                if (sobra > 0 || fora.length) sobras.push(`${rota} a ${largura} px: ${sobra} px para o lado; fora da tela: ${fora.join(', ')}`);
+                await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+            }
+        } finally {
+            await contexto.close();
+        }
+    }
+    expect(sobras).toEqual([]);
+
+    const contexto = await browser.newContext({ viewport: { width: 375, height: 800 }, isMobile: true, hasTouch: true, locale: 'pt-BR' });
+    try {
+        const page = await contexto.newPage();
+        await entrar(page, 'Administrador');
+        await page.goto('/');
+        const rotulo = page.getByText('Alunos que precisam de atenção', { exact: true });
+        await expect(rotulo).toBeVisible({ timeout: 15000 });
+        await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
+        await page.waitForFunction(() => parseFloat(getComputedStyle(document.documentElement).fontSize) === 20);
+        const medida = await page.evaluate(() => {
+            const main = document.querySelector('main');
+            const largura = document.documentElement.clientWidth;
+            const fora = [...main.querySelectorAll('button, a')]
+                .filter((el) => el.getClientRects().length > 0 && el.getBoundingClientRect().right > largura + 1)
+                .map((el) => `${(el.getAttribute('aria-label') || el.textContent).trim()} (${Math.round(el.getBoundingClientRect().right)})`);
+            return { sobraMain: main.scrollWidth - main.clientWidth, sobraPagina: document.documentElement.scrollWidth - largura, fora };
+        });
+        expect(medida).toEqual({ sobraMain: 0, sobraPagina: 0, fora: [] });
+    } finally {
+        await contexto.close();
+    }
+});
 
 test('[UC-CONTRASTE-015] /materiais: o número do anel cresce junto com a fonte', async ({ browser, request }) => {
     expect((await definirVisual(request, 'premium')).ok()).toBe(true);
