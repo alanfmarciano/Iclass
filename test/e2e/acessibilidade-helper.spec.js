@@ -14,9 +14,10 @@ const {
 } = require('./support/acessibilidade');
 
 // Dívida de contraste do /login no tema claro, medida com o fundo neutralizado em 30/11/2026
-// (texto "subtle" sobre os cartões de vidro e o selo verde). A correção é do F2a (tokens de
-// contraste, G2); aqui a contagem só reprova se subir. O tema escuro não tem dívida.
-const DIVIDA_CONTRASTE_LOGIN_CLARO = { 1280: 8, 375: 1 };
+// (texto "subtle" sobre os cartões de vidro e o selo verde): era 8 a 1280 px e 1 a 375 px,
+// zerada pelos tokens de contraste do F2a (C-TOKENS); a contagem só reprova se subir. O
+// tema escuro não tem dívida.
+const DIVIDA_CONTRASTE_LOGIN_CLARO = { 1280: 0, 375: 0 };
 
 async function estadoVisual(page) {
     return page.evaluate(() => ({
@@ -180,12 +181,20 @@ test('[UC-ACESSIBILIDADE-001] auditarTela mede o contraste abaixo da dobra de um
     });
     expect(fimDaFaixa).toBeGreaterThan(0);
 
-    // Sem crescer a janela, o texto abaixo da dobra fica "parcialmente encoberto" e o
-    // contraste dele não é medido.
-    const naDobra = await auditarTela(page, 'Tela que rola, só a dobra', { expandir: false });
+    // Sem crescer a janela (e sem rolar o <main> por partes, que o helper faz nas caixas de
+    // altura fixa), o texto abaixo da dobra fica "parcialmente encoberto" e o contraste dele
+    // não é medido.
+    const naDobra = await auditarTela(page, 'Tela que rola, só a dobra', { expandir: false, rolarVertical: false });
     expect(naDobra.alturaAuditada).toBe(720);
     expect(naDobra.porRegra['color-contrast'] || 0).toBe(0);
     expect(naDobra.contraste.motivosIncompletos.elmPartiallyObscured || 0, descreverResultado(naDobra)).toBeGreaterThan(0);
+
+    // Sem crescer a janela, mas rolando o <main> por partes, o texto de baixo também é medido.
+    const rolandoOMain = await auditarTela(page, 'Tela que rola, rolando o main por partes', { expandir: false });
+    expect(rolandoOMain.alturaAuditada).toBe(720);
+    expect(rolandoOMain.porRegra, descreverResultado(rolandoOMain)).toEqual({ 'color-contrast': 1 });
+    expect(rolandoOMain.contraste.rolagemVertical.regioes).toBeGreaterThanOrEqual(1);
+    expect(await page.locator('main').evaluate(main => main.scrollTop)).toBe(150);
 
     const inteira = await auditarTela(page, 'Tela que rola');
     expect(inteira.alturaAuditada).toBeGreaterThan(720);
@@ -356,6 +365,57 @@ test('[UC-ACESSIBILIDADE-001] auditarTela rola por partes a tabela larga do celu
 
     // A rolagem lateral volta ao ponto em que estava.
     expect(await rolagem.evaluate(regiao => regiao.scrollLeft)).toBe(40);
+});
+
+// Caixa de altura fixa que rola por dentro na vertical (como o texto do documento na
+// Privacidade, numa caixa de 36rem): a janela que cresce não muda a altura dela, e o que está
+// abaixo da parte visível ficava "parcialmente encoberto". Só um parágrafo, perto do fim da
+// caixa, tem contraste ruim (achado da varredura das telas do AG23 no /lgpd a 375 px).
+const TELA_COM_CAIXA_ALTA = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Caixa com rolagem</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.5 sans-serif; color: #111; background: #fff; }
+  .caixa { max-height: 240px; overflow-y: auto; border: 1px solid #767676; padding: 8px; }
+  .fraco { color: #b8b8b8; }
+</style></head>
+<body><main>
+  <h1>Documento</h1>
+  <div class="caixa" id="caixa" tabindex="0" role="region" aria-label="Texto do documento">
+    ${Array.from({ length: 30 }, (_, indice) => (indice === 27
+        ? '<p class="fraco" id="fraco-embaixo">Parágrafo claro demais</p>'
+        : `<p>Parágrafo ${indice + 1} do documento.</p>`)).join('')}
+  </div>
+</main></body></html>`;
+
+test('[UC-ACESSIBILIDADE-001] auditarTela rola por partes a caixa de altura fixa que rola por dentro e mede o contraste do que fica abaixo da parte visível', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.setContent(TELA_COM_CAIXA_ALTA);
+    const caixa = page.locator('#caixa');
+    await caixa.evaluate(regiao => { regiao.scrollTop = 30; });
+    expect(await caixa.evaluate(regiao => regiao.scrollHeight > regiao.clientHeight * 3)).toBe(true);
+
+    // Sem rolar a caixa, o que está abaixo da parte visível dela fica "parcialmente
+    // encoberto" (a janela crescer não adianta): o parágrafo ruim passa e o helper acusa o
+    // falso verde.
+    const soVisivel = await auditarTela(page, 'Caixa alta, só a parte visível', { rolarVertical: false });
+    expect(soVisivel.porRegra['color-contrast'] || 0).toBe(0);
+    expect(soVisivel.contraste.motivosIncompletos.elmPartiallyObscured || 0, descreverResultado(soVisivel)).toBeGreaterThan(0);
+    expect(soVisivel.contraste.fracaoIncompleta).toBeGreaterThan(LIMITE_INCOMPLETO_CONTRASTE);
+    expect(soVisivel.contraste.rolagemVertical).toEqual({ regioes: 0, posicoes: 0, aprovados: 0, violacoes: 0 });
+
+    // Rolando por partes (padrão): todo parágrafo medido, o ruim como violação.
+    const inteira = await auditarTela(page, 'Caixa alta');
+    expect(inteira.largura).toBe(375);
+    expect(inteira.porRegra, descreverResultado(inteira)).toEqual({ 'color-contrast': 1 });
+    expect(inteira.violacoes[0].alvos).toEqual(['#fraco-embaixo']);
+    expect(inteira.contraste.incompletos, descreverResultado(inteira)).toBe(0);
+    expect(inteira.contraste.rolagemVertical).toMatchObject({ regioes: 1, violacoes: 1 });
+    expect(inteira.contraste.rolagemVertical.posicoes).toBeGreaterThan(1);
+    expect(inteira.contraste.rolagemLateral).toEqual({ regioes: 0, posicoes: 0, aprovados: 0, violacoes: 0 });
+    expect(descreverResultado(inteira)).toContain('rolagem vertical: 1 região');
+
+    // A rolagem da caixa volta ao ponto em que estava.
+    expect(await caixa.evaluate(regiao => regiao.scrollTop)).toBe(30);
 });
 
 // Fundo só de gradiente, sem background-color (como o avatar da barra de cima, com

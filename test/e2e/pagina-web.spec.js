@@ -55,12 +55,12 @@ const TEXTO = '# Resistores e a lei de Ohm\n\nUm resistor dificulta a passagem d
 // A faixa "Prova disponível" (StudentExamAvailability, fixa no rodapé do portal) não é da
 // página web: só aparece quando outro spec da e2e inteira deixou uma prova aberta para a 1DES
 // (o exam-flow.spec.js deixa a "Prova E2E fluxo editada" em andamento). O contraste dela conta
-// à parte, com a mesma dívida do reader-flow.spec.js (ajuste 1 da F0: no tema claro, o
-// rótulo "Prova disponível" em text-primary 10px, dívida dos tokens F2a, C-TOKENS; no escuro,
-// nada); o resto da tela, com o quadro da página, continua sem violação nenhuma. Spec
+// à parte, com a mesma dívida do reader-flow.spec.js (ajuste 1 da F0: era 1 no tema claro,
+// o rótulo "Prova disponível" em text-primary 10px; zerada pelos tokens do F2a, C-TOKENS);
+// o resto da tela, com o quadro da página, continua sem violação nenhuma. Spec
 // sozinho, sem a faixa, a conta dela é 0.
 const FAIXA_DA_PROVA = '[aria-label="Aviso de prova disponível"]';
-const DIVIDA_CONTRASTE_FAIXA_PROVA = { claro: 1, escuro: 0 };
+const DIVIDA_CONTRASTE_FAIXA_PROVA = { claro: 0, escuro: 0 };
 // Os arquivos que cada teste liga à unidade (POST /api/admin/upload). A semente
 // (/api/test/seed) não refaz a estrutura do curso que já existe e a unidade abre o primeiro
 // ZIP de página web da lista (paginaWebOfUnit): sem tirar no fim, o teste seguinte abria o

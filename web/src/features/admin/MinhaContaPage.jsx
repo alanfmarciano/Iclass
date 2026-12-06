@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthProvider'
 import { useToast } from '../../context/ToastProvider'
 import { api } from '../../lib/api'
 import { ADMIN_PERMISSIONS, accountRoleLabel, canAccessAdminPermission } from '../../lib/adminPermissions'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 export const NAME_MAX_LENGTH = 120
 export const END_OTHER_SESSIONS_TEXT = 'Os outros navegadores e computadores onde esta conta está aberta saem na hora. Este aparelho continua conectado.'
@@ -72,7 +73,7 @@ export default function MinhaContaPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <PageContainer size="leitura" className="space-y-5">
       <PageHeader title="Minha conta" subtitle="Seu nome, sua senha e os aparelhos onde a conta está aberta." />
 
       <Card>
@@ -139,6 +140,6 @@ export default function MinhaContaPage() {
         confirmLabel="Sair dos outros"
         tone="primary"
       />
-    </div>
+    </PageContainer>
   )
 }

@@ -89,11 +89,11 @@ export function AccountMenu({ name = '', email = '', detail = '', accountPath = 
             {detail && <p className="mt-1 truncate text-xs text-subtle">{detail}</p>}
           </div>
           <Link role="menuitem" to={accountPath} onClick={() => setOpen(false)}
-            className={cn('flex min-h-[44px] items-center gap-2 px-4 text-sm text-text hover:bg-surface-2 focus:bg-surface-2 focus:outline-none')}>
+            className={cn('flex min-h-[44px] items-center gap-2 px-4 text-sm text-text hover:bg-surface-2 focus:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus')}>
             <UserRound size={16} aria-hidden="true" />Minha conta
           </Link>
           <button role="menuitem" type="button" onClick={() => { setOpen(false); if (onLogout) onLogout() }}
-            className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm text-danger hover:bg-danger-soft focus:bg-danger-soft focus:outline-none">
+            className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm text-danger hover:bg-danger-soft focus:bg-danger-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus">
             <LogOut size={16} aria-hidden="true" />Sair
           </button>
         </div>

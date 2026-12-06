@@ -8,6 +8,7 @@ import { cn } from '../../lib/cn'
 import { matchesSearch } from '../../lib/textSearch'
 import { DEFAULT_HELP_DOC, HELP_DOCS, anchorFromHash, findHelpDoc, loadHelpDoc, visibleSections } from './helpDocs'
 import { HelpArticle } from './HelpArticle'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Tela /ajuda do painel (fase 3, A1 / P6-S9: OPS-13, UXI-04; D20 do P6): o índice dos
 // cinco textos da Ajuda e as Novidades, a busca pelo título dos temas (sem acento, em
@@ -83,7 +84,7 @@ export default function AjudaPage() {
   const anchorMissing = !!(doc && anchor && !sections.some((section) => section.id === anchor))
 
   return (
-    <div className="space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <PageHeader title="Ajuda" subtitle="Manual do IClass para o professor, o aluno e quem cuida do computador da escola." />
 
       <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
@@ -128,7 +129,7 @@ export default function AjudaPage() {
                     <ul className="mt-1 mb-2 ml-6 space-y-0.5 border-l border-border pl-3">
                       {sections.map((section) => (
                         <li key={section.id}>
-                          <Link to={docHref(item.id, section.id)} className={cn('block rounded px-1 py-0.5 text-[13px]', section.id === anchor ? 'font-semibold text-text' : 'text-muted hover:text-text')}>{section.titulo}</Link>
+                          <Link to={docHref(item.id, section.id)} className={cn('block rounded px-1 py-0.5 text-[0.8125rem]', section.id === anchor ? 'font-semibold text-text' : 'text-muted hover:text-text')}>{section.titulo}</Link>
                         </li>
                       ))}
                     </ul>
@@ -184,6 +185,6 @@ export default function AjudaPage() {
           )}
         </div>
       </div>
-    </div>
+    </PageContainer>
   )
 }

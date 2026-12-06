@@ -10,6 +10,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { api, downloadFile } from '../../lib/api'
 import { useToast } from '../../context/ToastProvider'
 import { displayEmail } from '../../lib/studentProfile'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Tela Auditoria (H7a-2; SEG-07, FUN-04): a trilha inteira, do mais novo para o mais
 // antigo, com filtros no servidor (GET /api/admin/audit) e exportação em CSV com os
@@ -124,9 +125,9 @@ function AuditRow({ item }) {
           </dl>
           {hasJson && (
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-              {item.before !== null && <div><p className="mb-1 font-medium text-muted">Antes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-[11px] text-text">{prettyJson(item.before)}</pre></div>}
-              {item.after !== null && <div><p className="mb-1 font-medium text-muted">Depois</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-[11px] text-text">{prettyJson(item.after)}</pre></div>}
-              {item.details !== null && item.details !== undefined && <div className="md:col-span-2"><p className="mb-1 font-medium text-muted">Detalhes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-[11px] text-text">{prettyJson(item.details)}</pre></div>}
+              {item.before !== null && <div><p className="mb-1 font-medium text-muted">Antes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-2xs text-text">{prettyJson(item.before)}</pre></div>}
+              {item.after !== null && <div><p className="mb-1 font-medium text-muted">Depois</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-2xs text-text">{prettyJson(item.after)}</pre></div>}
+              {item.details !== null && item.details !== undefined && <div className="md:col-span-2"><p className="mb-1 font-medium text-muted">Detalhes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-2xs text-text">{prettyJson(item.details)}</pre></div>}
             </div>
           )}
         </div>
@@ -246,7 +247,7 @@ export default function AuditoriaPage() {
   const withCurrent = (list, value, label = value) => (value && !list.some(item => item.value === value) ? [...list, { value, label }] : list)
 
   return (
-    <div className="space-y-5">
+    <PageContainer size="largo" className="space-y-5">
       <PageHeader title="Auditoria" subtitle="Quem fez o quê, quando e de onde. Só o administrador vê esta tela.">
         <Button variant="secondary" icon={Download} loading={exporting} onClick={exportCsv} disabled={loading || !!error || total === 0}>Exportar CSV</Button>
       </PageHeader>
@@ -320,6 +321,6 @@ export default function AuditoriaPage() {
           )}
         </CardBody>
       </Card>
-    </div>
+    </PageContainer>
   )
 }

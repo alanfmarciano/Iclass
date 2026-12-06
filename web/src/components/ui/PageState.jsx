@@ -15,7 +15,7 @@ export function PageState({ loading, error, onRetry, children, skeleton }) {
   if (error) return (
     <div className="flex flex-col items-center text-center py-16">
       <div className="w-14 h-14 grid place-items-center rounded-full bg-danger-soft text-danger mb-4"><AlertTriangle size={26} /></div>
-      <h3 className="text-[16px] font-semibold text-text">Não foi possível carregar</h3>
+      <h3 className="text-[1rem] font-semibold text-text">Não foi possível carregar</h3>
       <p className="text-sm text-muted mt-1 max-w-sm">{error.message || 'Erro de conexão com o servidor.'}</p>
       {onRetry && <Button className="mt-4" onClick={onRetry}>Tentar novamente</Button>}
     </div>

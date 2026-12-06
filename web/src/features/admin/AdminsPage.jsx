@@ -13,6 +13,7 @@ import { useToast } from '../../context/ToastProvider'
 import { api } from '../../lib/api'
 import { LoginProtectionBadge, UNLOCK_LOGIN_HINT } from './loginProtection'
 import { ADMIN_PERMISSIONS, accountRoleId, canAccessAdminPermission, permissionLabel, roleLabelOf, roleScopeOf } from '../../lib/adminPermissions'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 export default function AdminsPage() {
   const nav = useNavigate()
@@ -82,7 +83,7 @@ export default function AdminsPage() {
   ]
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Contas de acesso" subtitle="Administradores, professores, Secretaria e Coordenação com acesso ao painel">
         {canManage ? <Button icon={UserPlus} onClick={() => nav('/admins/novo')}>Nova conta</Button> : <Badge tone="neutral">Somente consulta</Badge>}
       </PageHeader>
@@ -98,6 +99,6 @@ export default function AdminsPage() {
           searchKeys={['name', 'email']} rowActions={(r) => open(r.email)} onRowClick={(r) => open(r.email)}
           emptyTitle="Nenhuma conta" />
       </PageState>
-    </div>
+    </PageContainer>
   )
 }

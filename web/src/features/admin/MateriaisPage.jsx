@@ -15,6 +15,7 @@ import { compareOrdinal } from '../../lib/textSearch'
 import { ReleaseScheduleDialog, cancelReleaseSchedule, releaseScheduleText } from './ReleaseSchedule'
 import { PreviewButton } from './PreviewLauncher'
 import { GroupReleaseBadges, GroupReleaseDialog, setGroupRelease } from './GroupRelease'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const TYPE_ICON = { 'Apostila': BookOpen, 'Prova online': ClipboardList, 'Gabarito': FileCheck2 }
 
@@ -97,15 +98,19 @@ function relTime(iso) {
   return d.toLocaleDateString('pt-BR')
 }
 
+// Anel do quanto está liberado. Em rem (F2b, ACS-09): o anel e o número crescem juntos com a
+// fonte (antes, 60 px fixos com o número em 14 unidades do SVG, que ficavam em 14 px).
 function Ring({ pct }) {
   const off = 157 - (157 * pct) / 100
   const color = pct >= 100 ? 'var(--success)' : pct > 0 ? 'var(--primary)' : 'var(--text-subtle)'
   return (
-    <svg width="60" height="60" viewBox="0 0 60 60" className="shrink-0" role="img" aria-label={`${pct}% liberado`}>
-      <circle cx="30" cy="30" r="25" fill="none" stroke="var(--surface-2)" strokeWidth="7" />
-      <circle cx="30" cy="30" r="25" fill="none" stroke={color} strokeWidth="7" strokeLinecap="round" strokeDasharray="157" strokeDashoffset={off} transform="rotate(-90 30 30)" />
-      <text x="30" y="34" textAnchor="middle" fontSize="14" fontWeight="500" fill="var(--text)">{pct}%</text>
-    </svg>
+    <div className="relative grid h-[3.75rem] w-[3.75rem] shrink-0 place-items-center" role="img" aria-label={`${pct}% liberado`}>
+      <svg viewBox="0 0 60 60" className="absolute inset-0 h-full w-full" aria-hidden="true">
+        <circle cx="30" cy="30" r="25" fill="none" stroke="var(--surface-2)" strokeWidth="7" />
+        <circle cx="30" cy="30" r="25" fill="none" stroke={color} strokeWidth="7" strokeLinecap="round" strokeDasharray="157" strokeDashoffset={off} transform="rotate(-90 30 30)" />
+      </svg>
+      <span aria-hidden="true" className="relative text-sm font-medium text-text">{pct}%</span>
+    </div>
   )
 }
 
@@ -226,7 +231,7 @@ export default function MateriaisPage() {
   const setAll = (value) => setBatch(modules.flatMap((m) => moduleItems(m)), value)
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Materiais e liberação" subtitle={`Libere apostilas, provas e gabaritos · ${courseName || courseId} · ${className}`}>
         {className && (
           <div className="flex flex-wrap gap-2">
@@ -401,6 +406,6 @@ export default function MateriaisPage() {
         onClose={() => setScheduleItem(null)}
         onSaved={setReleaseSchedule}
       />
-    </div>
+    </PageContainer>
   )
 }

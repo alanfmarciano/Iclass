@@ -24,6 +24,7 @@ import { api } from '../../lib/api'
 import { displayEmail } from '../../lib/studentProfile'
 import { matchesSearch, normalizeSearch } from '../../lib/textSearch'
 import { TOUCH, TOUCH_SQUARE } from './tarefas/touch'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 export { groupsPath } from './grupos/groupsPath'
 
@@ -169,7 +170,7 @@ function GroupFormModal({ open, mode, group, data, courseId, className, onClose,
         <datalist id="grupos-conjuntos">{conjuntoOptions.map(option => <option key={option} value={option} />)}</datalist>
         <div className="space-y-2">
           <div className="flex flex-wrap items-end justify-between gap-2">
-            <p className="text-[13px] font-medium text-muted">Alunos ({selected.size} marcados)</p>
+            <p className="text-[0.8125rem] font-medium text-muted">Alunos ({selected.size} marcados)</p>
           </div>
           <Input aria-label="Buscar aluno" value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar por nome ou matrícula" />
           {people.length === 0
@@ -373,7 +374,7 @@ export default function GruposPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <button type="button" onClick={() => nav(back)} className={`inline-flex items-center gap-1.5 text-sm text-muted hover:text-text ${TOUCH}`}>
         <ArrowLeft size={16} />{back === '/alunos' ? 'Voltar para Alunos' : 'Voltar para cursos e turmas'}
       </button>
@@ -442,6 +443,6 @@ export default function GruposPage() {
       <ConfirmDialog open={!!restoreTarget} onClose={() => setRestoreTarget(null)} onConfirm={restore}
         title={`Reativar ${restoreTarget?.nome || 'grupo'}?`} confirmLabel="Reativar"
         message="O grupo volta com os mesmos alunos. Se algum deles entrou em outro grupo do mesmo conjunto, o IClass avisa e não reativa." />
-    </div>
+    </PageContainer>
   )
 }

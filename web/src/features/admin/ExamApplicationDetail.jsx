@@ -181,7 +181,7 @@ export function ExamApplicationDetail({ entry, title, subtitle, onBack, onReprin
                     >
                       <span className="text-sm font-bold text-text">Versão {version.version}</span>
                       <span className="font-mono text-xs text-muted tracking-wide">#{version.examCode}</span>
-                      <span className="text-[11px] text-subtle">{version.count} questões</span>
+                      <span className="text-2xs text-subtle">{version.count} questões</span>
                     </button>
                   )
                 })}
@@ -223,9 +223,9 @@ export function ExamApplicationDetail({ entry, title, subtitle, onBack, onReprin
                         {index + 1}
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[15px] font-medium leading-relaxed text-text">{question.text}</p>
+                        <p className="text-[0.9375rem] font-medium leading-relaxed text-text">{question.text}</p>
                         {Number.isFinite(Number(question.originalNumber)) && (
-                          <p className="mt-0.5 text-[11px] text-subtle">Questão original nº {question.originalNumber}</p>
+                          <p className="mt-0.5 text-2xs text-subtle">Questão original nº {question.originalNumber}</p>
                         )}
                       </div>
                     </div>
@@ -241,7 +241,7 @@ export function ExamApplicationDetail({ entry, title, subtitle, onBack, onReprin
                           >
                             <span
                               className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-xs font-bold uppercase ${
-                                alt.isCorrect ? 'bg-success text-white' : 'bg-surface-2 text-text'
+                                alt.isCorrect ? 'bg-success text-success-fg' : 'bg-surface-2 text-text'
                               }`}
                             >
                               {letter}

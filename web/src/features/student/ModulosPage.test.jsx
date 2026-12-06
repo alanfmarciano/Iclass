@@ -487,6 +487,17 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     expect(document.querySelectorAll('article .ring-2')).toHaveLength(0)
   })
 
+  // Fase 4, AG14 (pendência da F0): o rodapé usa o plural() comum (contrato C11), com o
+  // número no jeito do Brasil e o verbo da frase seguinte no plural.
+  it('[UC-TEXTO-003] várias anotações deslocadas: plural no rodapé, com milhar em ponto', async () => {
+    const many = {}
+    for (let i = 1; i <= 1234; i += 1) many[`p${i + 10}`] = { highlightedText: `Trecho apagado número ${i}.`, note: 'x' }
+    annotationsAre(many)
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    const footer = await screen.findByText(/anotações suas não aparecem nesta versão da apostila/)
+    expect(normalize(footer.textContent)).toBe('1.234 anotações suas não aparecem nesta versão da apostila (o texto mudou). Elas continuam no Caderno.')
+  })
+
   it('volta ao parágrafo onde o aluno parou neste aparelho; "Voltar ao início" apaga a posição', async () => {
     saveReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }, { paragrafo: 'p2', trecho: 'Cada máquina', secao: 'sec-enderecos' })
     renderAt('/aluno/modulos?unidade=Apostila_DES_2')
@@ -1091,8 +1102,10 @@ describe('[UC-CONTEUDO-003] Módulos do aluno · código realçado com "Linguage
     renderAt('/aluno/modulos?unidade=Apostila_DES_1')
     fireEvent.click(await screen.findByRole('button', { name: 'Copiar código Python' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('print("oi")  # saudação'))
-    await waitFor(() => expect(screen.getByTestId('aviso-copiar')).toHaveTextContent('Código Python copiado.'))
-    expect(screen.getByTestId('aviso-copiar')).toHaveAttribute('role', 'status')
+    // Pelo anunciador único (lib/announce.js, AG12): a região polite no <body>, fora da tela.
+    await waitFor(() => expect(screen.getByTestId('anunciador-polite')).toHaveTextContent('Código Python copiado.'))
+    expect(screen.getByTestId('anunciador-polite')).toHaveAttribute('role', 'status')
+    expect(screen.getByTestId('anunciador-polite').parentElement).toBe(document.body)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
@@ -1105,7 +1118,7 @@ describe('[UC-CONTEUDO-003] Módulos do aluno · código realçado com "Linguage
     const field = within(dialog).getByLabelText('Código Python')
     expect(field).toHaveAttribute('readonly')
     expect(field.value).toContain('print("oi")')
-    expect(screen.getByTestId('aviso-copiar')).toHaveTextContent('')
+    expect(screen.queryByTestId('anunciador-polite')?.textContent || '').toBe('')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pronto' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })

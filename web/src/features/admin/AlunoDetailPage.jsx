@@ -29,6 +29,7 @@ import { ADMIN_PERMISSIONS, canAccessAdminPermission, canReadStudentGrades, canW
 import { GuardianContactsHistory, GuardianNoticeDialog } from './GuardianNoticePanel'
 import { displayEmail, isStudentIdParam, studentRouteKey } from '../../lib/studentProfile'
 import { compareOrdinal, compareText } from '../../lib/textSearch'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const STATUS_TONE = { Ativo: 'success', Inativo: 'neutral', Bloqueado: 'danger', 'Concluído': 'success', Transferido: 'warning', Evadido: 'warning', [ANONYMIZED_STATUS]: 'neutral' }
 const dn = (s) => (s?.nomeSocial && s.nomeSocial.trim()) || s?.name || ''
@@ -298,7 +299,7 @@ export default function AlunoDetailPage() {
   ]
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4">
+    <PageContainer size="padrao" className="space-y-4">
       <button onClick={() => nav('/alunos')} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text"><ArrowLeft size={15} /> Alunos</button>
 
       <PageState loading={loading} error={error}>
@@ -384,7 +385,7 @@ export default function AlunoDetailPage() {
                         return (
                           <div key={w.label} className="flex-1 flex flex-col items-center gap-1">
                             <div className="w-full flex-1 flex items-end bg-surface-2 rounded overflow-hidden"><div className="w-full bg-primary rounded" style={{ height: ((w.count / max) * 100) + '%' }} /></div>
-                            <span className="text-[10px] text-subtle">{w.label}</span>
+                            <span className="text-xs text-subtle">{w.label}</span>
                           </div>
                         )
                       })}
@@ -520,6 +521,6 @@ export default function AlunoDetailPage() {
         <GuardianNoticeDialog open={guardianOpen} onClose={() => setGuardianOpen(false)} email={email} studentName={dn(student)}
           classes={guardianClasses} readOnly={guardianReadOnly} onRecorded={() => setGuardianVersion((v) => v + 1)} />
       )}
-    </div>
+    </PageContainer>
   )
 }

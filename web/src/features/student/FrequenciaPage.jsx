@@ -70,7 +70,7 @@ function DisciplineCard({ item, limite }) {
   return (
     <li className="rounded-lg border border-border p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="min-w-0 break-words text-[15px] font-semibold text-text">{item.nome}</h3>
+        <h3 className="min-w-0 break-words text-[0.9375rem] font-semibold text-text">{item.nome}</h3>
         <strong className={`text-lg tabular-nums ${below ? 'text-danger' : 'text-text'}`}>{pct(item.frequencia)}</strong>
       </div>
       <div className="mt-2"><Bar value={item.frequencia} limite={limite} /></div>
@@ -142,7 +142,7 @@ export default function FrequenciaPage() {
                   {faltas.map((dia) => (
                     <li key={dia.date} className="py-3 first:pt-0 last:pb-0">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <strong className="text-[15px] capitalize text-text">{dayLabel(dia.date)}</strong>
+                        <strong className="text-[0.9375rem] capitalize text-text">{dayLabel(dia.date)}</strong>
                         <span className="flex flex-wrap gap-1.5">
                           {dia.automatica && <Badge size={BADGE_SIZE} tone="info">Pelo seu acesso</Badge>}
                           {dia.justificativa && <Badge size={BADGE_SIZE} tone={dia.justificativa.abonado ? 'success' : 'warning'}>{dia.justificativa.tipoRotulo}{dia.justificativa.abonado ? ' · abonada' : ''}</Badge>}

@@ -33,6 +33,7 @@ import {
   questionKey,
   validateDraft,
 } from './correctionForm'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Tela "Corrigir" (fase 3, P3-S4b / A18: AVA-07, UXA-17; D7 e D8 do desenho P3; API do
 // A9 em backend/routes/adminCorrections.js). Endereço: /resultados/correcao, com
@@ -557,7 +558,7 @@ export default function CorrecaoPage() {
     : (detail?.aluno?.name || detail?.aluno?.email || 'Aluno')
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-28">
+    <PageContainer size="padrao" className="space-y-5 pb-28">
       <PageHeader
         title="Corrigir provas"
         helpTopic="correcao"
@@ -572,7 +573,7 @@ export default function CorrecaoPage() {
 
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex w-full min-w-0 flex-col gap-1.5 sm:w-72">
-          <span className="text-[13px] font-medium text-muted">Prova</span>
+          <span className="text-[0.8125rem] font-medium text-muted">Prova</span>
           <select aria-label="Prova" value={examKey} onChange={(event) => selectExam(event.target.value)} className="h-11 min-w-0 rounded-lg border border-border bg-surface-2 px-3 text-sm text-text">
             <option value="">Todas as provas ({allPending.length})</option>
             {exams.map((exam) => <option key={exam.examKey} value={exam.examKey}>{exam.prova} ({exam.count})</option>)}
@@ -746,6 +747,6 @@ export default function CorrecaoPage() {
         tone="danger"
         onConfirm={leaveAnyway}
       />
-    </div>
+    </PageContainer>
   )
 }

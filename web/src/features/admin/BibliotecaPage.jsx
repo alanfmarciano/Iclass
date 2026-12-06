@@ -16,6 +16,7 @@ import { ManualCopyModal } from '../../components/ui/ManualCopyModal'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { matchesSearch } from '../../lib/textSearch'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const ICON = { image: ImageIcon, pdf: FileText, video: Film, link: Globe, zip: FileArchive, doc: FileText, sheet: FileText, other: File }
 function human(b) { if (!b) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i = 0, n = b; while (n >= 1024 && i < 3) { n /= 1024; i++ } return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${u[i]}` }
@@ -145,10 +146,10 @@ export default function BibliotecaPage() {
     }
   }
 
-  if (!courseId) return <div className="max-w-4xl mx-auto"><Card><EmptyState icon={FolderOpen} title="Escolha um curso" description="Entre em um curso para gerenciar sua biblioteca." /></Card></div>
+  if (!courseId) return <PageContainer size="leitura"><Card><EmptyState icon={FolderOpen} title="Escolha um curso" description="Entre em um curso para gerenciar sua biblioteca." /></Card></PageContainer>
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Biblioteca de Materiais" subtitle={`Apostilas, links e vídeos por matéria · ${courseName} · ${className}`} />
 
       <Card className="p-4 space-y-3">
@@ -226,6 +227,6 @@ export default function BibliotecaPage() {
       <ManualCopyModal open={!!manualCopy} text={manualCopy} label="URL do material" onClose={() => setManualCopy('')} />
       <ConfirmDialog open={!!pendingConfirm} onClose={() => setPendingConfirm(null)} onConfirm={runConfirmed}
         title={pendingConfirm?.title} message={pendingConfirm?.message} confirmLabel={pendingConfirm?.confirmLabel} tone={pendingConfirm?.tone} />
-    </div>
+    </PageContainer>
   )
 }

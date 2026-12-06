@@ -65,7 +65,7 @@ export function MessageList({ mensagens, side, temAnteriores, loadingOlder, onLo
               >
                 <p className={cn('text-xs font-semibold', own ? 'text-primary-fg' : 'text-muted')}>{own ? 'Você' : (message.nome || 'Professor')}</p>
                 <p className="mt-0.5 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{message.texto}</p>
-                <p className={cn('mt-1 text-right text-[11px]', own ? 'text-primary-fg' : 'text-muted')}>
+                <p className={cn('mt-1 text-right text-2xs', own ? 'text-primary-fg' : 'text-muted')}>
                   <time dateTime={new Date(Number(message.criadaEm) || 0).toISOString()} title={fullDateTime(message.criadaEm)}>{messageTime(message.criadaEm)}</time>
                 </p>
               </div>

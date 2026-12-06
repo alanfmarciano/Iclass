@@ -70,7 +70,7 @@ function ResultGroup({ title, icon: Icon, items }) {
       <h2 className="flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider text-subtle"><Icon size={14} aria-hidden="true" /> {title} ({items.length})</h2>
       <Card className="divide-y divide-border overflow-hidden">
         {items.map((item) => (
-          <Link key={`${item.kind}:${item.id}`} to={item.href} className="block min-h-[44px] px-4 py-3 transition hover:bg-surface-2/50 focus:outline-none focus-visible:bg-surface-2/60">
+          <Link key={`${item.kind}:${item.id}`} to={item.href} className="block min-h-[44px] px-4 py-3 transition hover:bg-surface-2 focus:outline-none focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus">
             <span className="block break-words text-sm font-semibold text-text">{item.titleParts ? <Highlighted parts={item.titleParts} /> : item.title}</span>
             {item.context && <span className="mt-0.5 block break-words text-xs text-muted">{item.contextParts ? <Highlighted parts={item.contextParts} /> : item.context}</span>}
             {item.snippet?.length > 0 && <span className="mt-1.5 block break-words text-sm text-muted"><Highlighted parts={item.snippet} /></span>}
@@ -154,7 +154,7 @@ export default function BuscaPage() {
             onChange={(event) => setInput(event.target.value)}
             maxLength={120}
             placeholder="Buscar nas apostilas, na biblioteca, nos avisos e no caderno"
-            className="h-12 w-full rounded-xl border border-border bg-surface pl-10 pr-3 text-base text-text placeholder:text-subtle focus:border-primary focus:outline-none"
+            className="h-12 w-full rounded-xl border border-border bg-surface pl-10 pr-3 text-base text-text placeholder:text-subtle focus:border-focus focus:outline-none focus:ring-1 focus:ring-focus"
           />
         </div>
       </form>

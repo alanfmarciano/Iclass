@@ -65,6 +65,7 @@ import {
   totalPoints,
   withBankLink,
 } from './questionEditorModel'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const EXAM_TOKEN_LENGTH = 5
 // Tema da prova e categoria do banco de questões: até 500 caracteres, o teto do servidor
@@ -140,7 +141,7 @@ function examBoardStatus(cfg) {
   return BOARD_STATUS[s] ? s : 'none'
 }
 // cor de referência por módulo, só para o visual do painel (ciclo determinístico).
-const MODULE_ACCENTS = ['var(--primary)', 'var(--info)', 'var(--violet, #a78bfa)', 'var(--success)', 'var(--warning)']
+const MODULE_ACCENTS = ['var(--primary-text)', 'var(--info)', 'var(--early)', 'var(--success)', 'var(--warning)']
 
 function clampCount(value, max) {
   return Math.max(1, Math.min(Number(value) || 1, Math.max(1, max || 1)))
@@ -845,7 +846,7 @@ export default function ProvasPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       {viewApplication ? (
         <ExamApplicationDetail
           entry={viewApplication}
@@ -867,15 +868,15 @@ export default function ProvasPage() {
         {!editor && <Button variant="ghost" icon={Library} onClick={() => openQuestionBank('page')}>Ver banco de questões</Button>}
         <div className="grid grid-cols-3 gap-2 min-w-[360px]">
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
-            <p className="text-[11px] uppercase font-semibold text-subtle">Curso</p>
+            <p className="text-2xs uppercase font-semibold text-subtle">Curso</p>
             <p className="text-sm font-semibold text-text truncate">{selectedCourse?.name || 'Não selecionado'}</p>
           </div>
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
-            <p className="text-[11px] uppercase font-semibold text-subtle">Turma</p>
+            <p className="text-2xs uppercase font-semibold text-subtle">Turma</p>
             <p className="text-sm font-semibold text-text truncate">{selectedClass?.name || className || 'Não selecionada'}</p>
           </div>
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
-            <p className="text-[11px] uppercase font-semibold text-subtle">Status</p>
+            <p className="text-2xs uppercase font-semibold text-subtle">Status</p>
             <p className="text-sm font-semibold text-text truncate">{onlineConfig?.status || 'Não aplicada'}</p>
           </div>
         </div>
@@ -1387,6 +1388,6 @@ export default function ProvasPage() {
         onSubmit={() => finishSelected('submit')}
         onDiscard={() => finishSelected('discard')}
       />
-    </div>
+    </PageContainer>
   )
 }

@@ -14,6 +14,7 @@ import { useToast } from '../../context/ToastProvider'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, ADMIN_ROLE_FALLBACK, accountRoleId, canAccessAdminPermission, findRole, grantableOptionsForRole, roleScopeOf, toggleAdditionalPermission } from '../../lib/adminPermissions'
 import { AccountPasswordResetDialog } from './AccountPasswordDialogs'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Papéis que a tela oferece (FUN-13): os do catálogo do servidor que não estão ocultos
 // (o Professor auxiliar fica fora por enquanto, decisão do plano); a conta que já tem um
@@ -115,7 +116,7 @@ export default function AdminEditPage() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <PageContainer size="leitura" className="space-y-5">
       <button onClick={() => nav('/admins')} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text"><ArrowLeft size={16} />Voltar aos administradores</button>
 
       <PageState loading={accounts.loading && !form} error={accounts.error} onRetry={accounts.refetch}>
@@ -246,6 +247,6 @@ export default function AdminEditPage() {
         ) : null}
       </PageState>
       <AccountPasswordResetDialog email={resetOpen && form ? form.email : null} onClose={() => setResetOpen(false)} onDone={() => accounts.refetch()} />
-    </div>
+    </PageContainer>
   )
 }

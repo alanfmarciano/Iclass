@@ -21,6 +21,7 @@ import {
 } from './studentDeletion'
 import { matchesSearch } from '../../lib/textSearch'
 import { displayEmail } from '../../lib/studentProfile'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Cadastros encerrados (H7c; FUN-03, decisão 4 do Alan), só do administrador. Lista quem
 // foi desligado (Inativo, Transferido, Evadido, Concluído) e os anonimizados, do mais
@@ -124,7 +125,7 @@ export default function CadastrosEncerradosPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <PageContainer size="largo" className="space-y-5">
       <PageHeader title="Cadastros encerrados" subtitle="Alunos desligados e anonimizados. Decida caso a caso: reativar, anonimizar (notas, presença e certificados ficam sem os dados pessoais) ou apagar de vez. Nada acontece sozinho depois de um prazo." />
 
       <Card className="p-4">
@@ -196,6 +197,6 @@ export default function CadastrosEncerradosPage() {
           </div>
         )}
       </Modal>
-    </div>
+    </PageContainer>
   )
 }

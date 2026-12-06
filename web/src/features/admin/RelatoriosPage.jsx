@@ -19,6 +19,7 @@ import { printBoletins } from './boletimPrint'
 import { ExportActions } from './relatorios/ExportActions'
 import { cardFields, formatCell, isNumericColumn, printReport, resumoItems } from './relatorios/reportView'
 import { GuardianLetterDialog } from './GuardianLetterDialog'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Central de relatórios (fase 3, B14 / P4-S10; FUN-12 e FUN-06, D6 e D7 do P4).
 //
@@ -163,7 +164,7 @@ function ReportCatalog({ relatorios, onOpen }) {
       {relatorios.map((report) => (
         <li key={report.id}>
           <Card as="button" type="button" className="flex h-full w-full flex-col items-start gap-2 p-4 text-left transition-colors hover:border-[var(--border-strong)]" onClick={() => onOpen(report.id)}>
-            <span className="text-[15px] font-semibold text-text">{report.titulo}</span>
+            <span className="text-[0.9375rem] font-semibold text-text">{report.titulo}</span>
             {report.descricao && <span className="text-sm text-muted">{report.descricao}</span>}
             <span className="mt-auto flex flex-wrap gap-1.5 pt-1">
               {(report.formatos || []).map((format) => <Badge key={format} tone="neutral">{FORMAT_LABELS[format] || format}</Badge>)}
@@ -360,7 +361,7 @@ function ReportResult({ result, onPage, paging }) {
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Resumo">
           {resumo.map((item) => (
             <div key={item.chave} className="rounded-xl border border-border bg-surface px-3 py-2">
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-subtle">{item.rotulo}</dt>
+              <dt className="text-2xs font-medium uppercase tracking-wide text-subtle">{item.rotulo}</dt>
               <dd className="text-lg font-semibold tabular-nums text-text">{item.valor}</dd>
             </div>
           ))}
@@ -621,7 +622,7 @@ export default function RelatoriosPage() {
   const open = (id) => setParams(id ? { r: id } : {})
 
   return (
-    <div className="space-y-5">
+    <PageContainer size="largo" className="space-y-5">
       <PageHeader title="Relatórios" helpTopic="relatorios" helpClassName="h-11 w-11 md:h-8 md:w-8" subtitle="Listas, frequência, notas, progresso e boletins das suas turmas, na tela, em planilha ou para imprimir." />
       <PageState loading={catalog.loading} error={catalog.error} onRetry={catalog.refetch}>
         {selected
@@ -634,6 +635,6 @@ export default function RelatoriosPage() {
           )}
       </PageState>
       <p className="text-xs text-subtle">Baixar ou imprimir um relatório fica registrado na Auditoria (qual relatório, os filtros e quantas linhas). Até 5.000 linhas por arquivo; o período vai até 400 dias.</p>
-    </div>
+    </PageContainer>
   )
 }

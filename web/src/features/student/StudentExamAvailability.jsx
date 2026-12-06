@@ -46,7 +46,7 @@ export function ExamAvailabilityPopup({ application, count = 1, now = Date.now()
           {!paused && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-surface-raised bg-primary" aria-hidden="true" />}
         </span>
         <div className="min-w-0 flex-1">
-          <p className={`text-[10px] font-bold uppercase tracking-[.16em] ${paused ? 'text-warning' : 'text-primary'}`}>
+          <p className={`text-xs font-bold uppercase tracking-[.16em] ${paused ? 'text-warning' : 'text-primary'}`}>
             {eyebrow}{count > 1 && <span className="ml-2 normal-case tracking-normal text-subtle">+{count - 1} {count === 2 ? 'prova' : 'provas'}</span>}
           </p>
           <h2 className="truncate text-sm font-bold text-text" title={statusText}>{application.examTitle || String(application.examKey || 'Prova').replace(/_/g, ' ')}</h2>
@@ -55,7 +55,7 @@ export function ExamAvailabilityPopup({ application, count = 1, now = Date.now()
         <button
           type="button"
           onClick={() => onOpen?.(application)}
-          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-bold transition active:translate-y-px ${paused ? 'bg-warning text-white hover:brightness-105' : 'bg-primary text-primary-fg hover:bg-primary-hover'}`}
+          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-bold transition active:translate-y-px ${paused ? 'bg-warning text-warning-fg hover:brightness-105' : 'bg-primary text-primary-fg hover:bg-primary-hover'}`}
         >
           <ClipboardList size={16} aria-hidden="true" className="hidden sm:block" />
           {actionLabel}

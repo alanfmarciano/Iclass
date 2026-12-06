@@ -167,7 +167,7 @@ export function NotificationBell({ endpoint, seenEndpoint, seenDisabledText = ''
       >
         <Bell size={17} />
         {unread > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none text-primary-fg ring-2 ring-surface">{unread > 9 ? '9+' : unread}</span>
+          <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-xs font-bold leading-none text-primary-fg ring-2 ring-surface">{unread > 9 ? '9+' : unread}</span>
         )}
       </button>
       {open && (
@@ -196,11 +196,11 @@ export function NotificationBell({ endpoint, seenEndpoint, seenDisabledText = ''
                 </span>
                 <span className="min-w-0 flex-1">
                   {/* Modo instituição: curso e turma em linha própria, sem esconder a descrição. */}
-                  {item.context && <span className="block truncate text-[11px] font-medium text-subtle">{item.context}</span>}
+                  {item.context && <span className="block truncate text-2xs font-medium text-subtle">{item.context}</span>}
                   <span className={cn('line-clamp-2 text-sm', item.unread ? 'font-semibold text-text' : 'font-medium text-text')}>{item.title}</span>
                   {item.text && <span className="mt-0.5 line-clamp-2 text-xs text-muted">{item.text}</span>}
                 </span>
-                <span className="flex shrink-0 items-center gap-1 text-[11px] text-subtle">{timeAgo(item.at)}<ChevronRight size={13} /></span>
+                <span className="flex shrink-0 items-center gap-1 text-2xs text-subtle">{timeAgo(item.at)}<ChevronRight size={13} /></span>
               </button>
             ))}
           </div>

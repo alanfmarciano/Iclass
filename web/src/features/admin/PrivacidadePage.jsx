@@ -4,6 +4,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { Tabs } from '../../components/ui/Tabs'
 import { DocumentosTab } from './lgpd/DocumentosTab'
 import { EncarregadoTab } from './lgpd/EncarregadoTab'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Página Privacidade (LGPD), só do administrador (H8a-1; SEG-08, OPS-12).
 // - Documentos: os Termos de Uso e a Política de Privacidade. O administrador revisa o
@@ -56,7 +57,7 @@ export default function PrivacidadePage() {
     setParams(next, { replace: true })
   }
   return (
-    <div className="space-y-5">
+    <PageContainer size="largo" className="space-y-5">
       <PageHeader title="Privacidade (LGPD)" subtitle="Termos de Uso, Política de Privacidade e encarregado pelo tratamento de dados pessoais." />
       {closedItems && (
         <p className="text-sm text-muted" data-testid="lgpd-encerrados">
@@ -69,6 +70,6 @@ export default function PrivacidadePage() {
       )}
       <Tabs tabs={TABS} active={active} onChange={choose} />
       {active === 'documentos' ? <DocumentosTab /> : <EncarregadoTab />}
-    </div>
+    </PageContainer>
   )
 }

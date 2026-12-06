@@ -13,7 +13,7 @@ export function EmptyLine({ icon: Icon, title, description, action, className })
       )}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-text">{title}</p>
-        {description && <p className="mt-0.5 text-[12.5px] text-subtle">{description}</p>}
+        {description && <p className="mt-0.5 text-[0.78125rem] text-subtle">{description}</p>}
       </div>
       {action}
     </div>

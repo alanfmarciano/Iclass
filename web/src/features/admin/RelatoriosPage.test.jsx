@@ -122,7 +122,7 @@ describe('[UC-RELATORIO-001] tela Relatórios', () => {
     renderPage()
     const list = await screen.findByRole('list', { name: 'Relatórios disponíveis' })
     const cards = within(list).getAllByRole('button')
-    expect(cards.map((card) => within(card).getByText(/./, { selector: 'span.text-\\[15px\\]' }).textContent)).toEqual([
+    expect(cards.map((card) => within(card).getByText(/./, { selector: 'span.text-\\[0\\.9375rem\\]' }).textContent)).toEqual([
       'Lista de alunos da turma', 'Frequência por disciplina e período', 'Notas da turma', 'Boletins da turma',
     ])
     expect(within(cards[0]).getByText('Excel')).toBeTruthy()

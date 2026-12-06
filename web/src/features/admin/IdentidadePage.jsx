@@ -13,6 +13,7 @@ import { useAuth } from '../../context/AuthProvider'
 import { useBranding } from '../../context/BrandingProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { CertificadoModeloSection } from './CertificadoModeloSection'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const PALETTE = ['#ef4444', '#6d28d9', '#2563eb', '#059669', '#d97706', '#db2777', '#0891b2', '#111827']
 const SCOPES = [
@@ -117,8 +118,8 @@ function InterfaceStyleCard({ preset, selected, effective, inherited, disabled, 
       <InterfaceMiniPreview preset={preset.id} />
       <span className="flex items-start gap-2 px-1 pb-1 pt-3">
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2 text-sm font-semibold text-text">{preset.name}{inherited && <small className="rounded-full bg-surface-2 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted">Herdado</small>}</span>
-          <span className="mt-1 block text-[11px] leading-relaxed text-muted">{preset.description}</span>
+          <span className="flex items-center gap-2 text-sm font-semibold text-text">{preset.name}{inherited && <small className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-muted">Herdado</small>}</span>
+          <span className="mt-1 block text-2xs leading-relaxed text-muted">{preset.description}</span>
         </span>
         <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border transition ${active ? 'border-primary bg-primary text-primary-fg' : 'border-border text-transparent group-hover:border-[var(--border-strong)]'}`}><Check size={12} strokeWidth={3} /></span>
       </span>
@@ -130,17 +131,17 @@ function LumenLivePreview({ name, primary, secondary }) {
   return (
     <div className="overflow-hidden rounded-2xl border border-[#dfe2d9] bg-[#f2f3ed] p-3" style={{ height: 300 }}>
       <div className="flex h-11 items-center gap-2 rounded-xl bg-white px-3 shadow-[0_4px_16px_rgba(23,26,36,.07)]">
-        <span className="grid h-7 w-7 place-items-center rounded-lg bg-[#171a24] text-[9px] font-bold text-white">{initials(name)}</span>
-        <span className="min-w-0 truncate text-[10px] font-bold text-[#171a24]">{name}</span>
+        <span className="grid h-7 w-7 place-items-center rounded-lg bg-[#171a24] text-[0.5625rem] font-bold text-white">{initials(name)}</span>
+        <span className="min-w-0 truncate text-[0.625rem] font-bold text-[#171a24]">{name}</span>
         <span className="ml-auto hidden gap-1 sm:flex"><i className="h-5 w-12 rounded-lg bg-[#f2f3ed]" /><i className="h-5 w-12 rounded-lg bg-[#f2f3ed]" /><i className="h-5 w-12 rounded-lg bg-[#e8ebff]" /></span>
         <span className="h-7 w-7 rounded-lg bg-[#c8f04b]" />
       </div>
       <div className="mt-3 grid grid-cols-[1.55fr_.72fr] gap-3">
         <div className="relative h-[124px] overflow-hidden rounded-2xl bg-[#3048e8] p-4 text-white shadow-[0_18px_35px_rgba(48,72,232,.2)]">
-          <span className="block text-[7px] font-bold uppercase tracking-[.15em] text-white/65">Visão geral</span>
+          <span className="block text-[0.4375rem] font-bold uppercase tracking-[.15em] text-white/65">Visão geral</span>
           <strong className="mt-2 block max-w-[70%] text-base leading-tight">Aprendizado em movimento</strong>
           <span className="mt-2 block h-1.5 w-20 rounded-full bg-white/35"><i className="block h-full w-14 rounded-full" style={{ background: primary }} /></span>
-          <span className="absolute bottom-3 left-4 rounded-lg bg-[#c8f04b] px-2.5 py-1.5 text-[7px] font-bold text-[#243000]">Continuar</span>
+          <span className="absolute bottom-3 left-4 rounded-lg bg-[#c8f04b] px-2.5 py-1.5 text-[0.4375rem] font-bold text-[#243000]">Continuar</span>
           <span className="absolute -right-5 -top-7 h-24 w-24 rounded-full border border-white/20" />
         </div>
         <div className="grid gap-3">
@@ -149,7 +150,7 @@ function LumenLivePreview({ name, primary, secondary }) {
         </div>
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
-        {[58, 82, 43].map((width, index) => <span key={width} className="h-[76px] rounded-xl border border-[#e1e4dc] bg-white p-3"><i className="block h-2 w-10 rounded-full bg-[#dfe2d9]" /><i className="mt-5 block h-1.5 rounded-full bg-[#eceee8]"><b className="block h-full rounded-full bg-[#3048e8]" style={{ width: `${width}%` }} /></i><small className="mt-2 block text-[7px] text-[#626862]">Módulo {index + 1}</small></span>)}
+        {[58, 82, 43].map((width, index) => <span key={width} className="h-[76px] rounded-xl border border-[#e1e4dc] bg-white p-3"><i className="block h-2 w-10 rounded-full bg-[#dfe2d9]" /><i className="mt-5 block h-1.5 rounded-full bg-[#eceee8]"><b className="block h-full rounded-full bg-[#3048e8]" style={{ width: `${width}%` }} /></i><small className="mt-2 block text-[0.4375rem] text-[#626862]">Módulo {index + 1}</small></span>)}
       </div>
     </div>
   )
@@ -342,7 +343,7 @@ export default function IdentidadePage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <PageHeader title="Identidade visual" subtitle="Personalize a marca por sistema, escola ou curso. Campos vazios herdam o nível acima.">
         {canManage && <Button variant="secondary" icon={RotateCcw} disabled={saving || themeLibraryBusy} onClick={restoreVisualDefaults}>Restaurar padrões</Button>}
         {canManage && <Button icon={Save} loading={saving} disabled={themeLibraryBusy} onClick={save}>Salvar</Button>}
@@ -385,9 +386,9 @@ export default function IdentidadePage() {
               <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary"><Layers3 size={17} /></span>
-                  <div><h2 id="interface-style-title" className="text-sm font-semibold text-text">Estilo da interface</h2><p className="mt-1 max-w-md text-[11px] leading-relaxed text-muted">Escolha a organização visual do aplicativo. Cores, logo e conteúdo continuam personalizados abaixo.</p></div>
+                  <div><h2 id="interface-style-title" className="text-sm font-semibold text-text">Estilo da interface</h2><p className="mt-1 max-w-md text-2xs leading-relaxed text-muted">Escolha a organização visual do aplicativo. Cores, logo e conteúdo continuam personalizados abaixo.</p></div>
                 </div>
-                <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${!validInterfacePreset && rawInterfacePreset ? 'bg-danger-soft text-danger' : 'bg-success-soft text-success'}`}>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${!validInterfacePreset && rawInterfacePreset ? 'bg-danger-soft text-danger' : 'bg-success-soft text-success'}`}>
                   {!validInterfacePreset && rawInterfacePreset ? 'Seleção inválida' : inheritsInterface ? `Herdado: ${effectiveInterfaceName}` : `Selecionado: ${effectiveInterfaceName}`}
                 </span>
               </div>
@@ -401,7 +402,7 @@ export default function IdentidadePage() {
                   aria-pressed={inheritsInterface}
                 >
                   <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${inheritsInterface ? 'bg-primary text-primary-fg' : 'bg-surface text-muted'}`}>{inheritsInterface ? <Check size={15} strokeWidth={3} /> : <RotateCcw size={15} />}</span>
-                  <span className="min-w-0 flex-1"><span className="block text-xs font-semibold text-text">Herdar estilo {scope === 'school' ? 'do sistema' : 'da escola'}</span><span className="mt-0.5 block text-[10px] text-muted">Usará {normalizeInterfacePreset(inherited.interfacePreset) === 'lumen' ? 'Lumen' : 'Premium'} enquanto a configuração superior não mudar.</span></span>
+                  <span className="min-w-0 flex-1"><span className="block text-xs font-semibold text-text">Herdar estilo {scope === 'school' ? 'do sistema' : 'da escola'}</span><span className="mt-0.5 block text-xs text-muted">Usará {normalizeInterfacePreset(inherited.interfacePreset) === 'lumen' ? 'Lumen' : 'Premium'} enquanto a configuração superior não mudar.</span></span>
                 </button>
               )}
 
@@ -414,14 +415,14 @@ export default function IdentidadePage() {
                   return <InterfaceStyleCard key={preset.id} preset={preset} selected={selected} effective={effective} inherited={inheritsInterface && effective} disabled={!canManage} onSelect={() => set({ interfacePreset: preset.id })} />
                 })}
               </div>
-              <p className="mt-3 text-[10px] leading-relaxed text-subtle">A escolha fica somente nesta prévia até você clicar em <span className="font-semibold text-text">Salvar</span>. O estilo não altera dados, permissões ou conteúdo dos cursos.</p>
+              <p className="mt-3 text-xs leading-relaxed text-subtle">A escolha fica somente nesta prévia até você clicar em <span className="font-semibold text-text">Salvar</span>. O estilo não altera dados, permissões ou conteúdo dos cursos.</p>
             </section>
             <section className="border-b border-border pb-5" aria-labelledby="saved-themes-title">
               <div className="mb-4 flex items-start gap-3">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-info-soft text-info"><SwatchBook size={17} /></span>
                 <div>
                   <h2 id="saved-themes-title" className="text-sm font-semibold text-text">Meus temas salvos</h2>
-                  <p className="mt-1 text-[11px] leading-relaxed text-muted">Guarde as cores e o estilo visual atuais neste nível para alternar depois. Nome e logos não entram no tema.</p>
+                  <p className="mt-1 text-2xs leading-relaxed text-muted">Guarde as cores e o estilo visual atuais neste nível para alternar depois. Nome e logos não entram no tema.</p>
                 </div>
               </div>
 
@@ -445,7 +446,7 @@ export default function IdentidadePage() {
                           </span>
                           <span className="min-w-0 flex-1">
                             <strong className="block truncate text-xs text-text">{theme.name}</strong>
-                            <small className="mt-1 block text-[10px] text-muted">{presetName} · {modeName}</small>
+                            <small className="mt-1 block text-xs text-muted">{presetName} · {modeName}</small>
                           </span>
                           <button type="button" disabled={!canManage || themeLibraryBusy} onClick={() => deleteSavedTheme(theme)} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-subtle transition hover:bg-danger-soft hover:text-danger disabled:opacity-50" aria-label={`Excluir tema ${theme.name}`}><Trash2 size={15} /></button>
                         </div>
@@ -454,8 +455,8 @@ export default function IdentidadePage() {
                     )
                   })}
                 </div>
-              ) : <p className="mt-4 rounded-xl border border-dashed border-border px-3 py-4 text-center text-[11px] text-subtle">Nenhum tema salvo neste nível.</p>}
-              <p className="mt-3 text-[10px] leading-relaxed text-subtle">Salvar um tema cria uma cópia reutilizável sem alterar a interface ativa. Depois de carregar um tema, use o botão <span className="font-semibold text-text">Salvar</span> no topo para aplicá-lo.</p>
+              ) : <p className="mt-4 rounded-xl border border-dashed border-border px-3 py-4 text-center text-2xs text-subtle">Nenhum tema salvo neste nível.</p>}
+              <p className="mt-3 text-xs leading-relaxed text-subtle">Salvar um tema cria uma cópia reutilizável sem alterar a interface ativa. Depois de carregar um tema, use o botão <span className="font-semibold text-text">Salvar</span> no topo para aplicá-lo.</p>
             </section>
             <Input label="Logo (tema claro) — URL" value={form.logoLightUrl || ''} disabled={!canManage} onChange={(e) => set({ logoLightUrl: e.target.value })} placeholder="https://... ou /uploads/..." />
             <Input label="Logo (tema escuro) — URL" value={form.logoDarkUrl || ''} disabled={!canManage} onChange={(e) => set({ logoDarkUrl: e.target.value })} placeholder="opcional (usa o claro)" />
@@ -523,8 +524,8 @@ export default function IdentidadePage() {
                     <span className="text-xs px-3 py-1.5 rounded-md text-white" style={{ background: primary }}>Ação</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 mb-4">
-                    <div className="rounded-lg p-3" style={{ background: '#131a24' }}><p className="text-[11px] mb-1.5" style={{ color: '#8b95a5' }}>Alunos</p><p className="text-xl font-semibold">248</p></div>
-                    <div className="rounded-lg p-3" style={{ background: '#131a24' }}><p className="text-[11px] mb-1.5" style={{ color: '#8b95a5' }}>Progresso</p><p className="text-xl font-semibold" style={{ color: form.secondaryColor || inherited.secondaryColor || primary }}>72%</p></div>
+                    <div className="rounded-lg p-3" style={{ background: '#131a24' }}><p className="text-2xs mb-1.5" style={{ color: '#8b95a5' }}>Alunos</p><p className="text-xl font-semibold">248</p></div>
+                    <div className="rounded-lg p-3" style={{ background: '#131a24' }}><p className="text-2xs mb-1.5" style={{ color: '#8b95a5' }}>Progresso</p><p className="text-xl font-semibold" style={{ color: form.secondaryColor || inherited.secondaryColor || primary }}>72%</p></div>
                   </div>
                   <div className="flex gap-4 mb-2" style={{ borderBottom: '1px solid #1f2733' }}>
                     <span className="text-xs pb-2" style={{ borderBottom: `2px solid ${primary}` }}>Visão geral</span>
@@ -547,6 +548,6 @@ export default function IdentidadePage() {
         confirmLabel="Excluir tema"
         tone="danger"
       />
-    </div>
+    </PageContainer>
   )
 }
