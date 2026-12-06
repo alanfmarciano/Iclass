@@ -6,7 +6,9 @@
 // [UC-PADROES-001] cada regra (R1 a R11) sobre trechos montados aqui, num repositório de
 //   mentira numa pasta temporária.
 // [UC-PADROES-002] a dívida só reprova quando sobe; o --atualizar recusa o que subiria; a R8
-//   só lista até a integradora gravar os tetos (--gravar-tetos-r8, na J0) e depois reprova.
+//   só lista até a integradora gravar os tetos (--atualizar --gravar-tetos-r8, na J0) e depois
+//   reprova; o --atualizar sozinho avisa que a R8 continua desligada; com git, a lista de
+//   arquivos é a dos versionados (content/ entra) mais os novos das pastas do código.
 // [UC-PADROES-003] o repositório: R1 e R2 com tolerância zero, a dívida bem formada e
 //   nenhum item acima da dívida.
 // Os textos proibidos (APIs fora do Node 20.19, marcadores de conflito) são montados por
@@ -26,9 +28,11 @@ const padroes = require(SCRIPT);
 const MARCA_ABRE = '<'.repeat(7);
 const MARCA_MEIO = '='.repeat(7);
 const MARCA_FECHA = '>'.repeat(7);
-const PROMISE_WR = ['Promise', 'withResolvers'].join('.');
-const ARRAY_FA = ['Array', 'fromAsync'].join('.');
-const BUILTIN = ['process', 'getBuiltinModule'].join('.');
+const MARCA_BASE = '|'.repeat(7);
+const WR = 'with' + 'Resolvers';
+const PROMISE_WR = ['Promise', WR].join('.');
+const ARRAY_FA = ['Array', 'from' + 'Async'].join('.');
+const BUILTIN = ['process', 'get' + 'BuiltinModule'].join('.');
 const SQLITE = ['node', 'sqlite'].join(':');
 const EXPERIMENTAL = `--${'experimental'}-test-coverage`;
 const GLOB = ['', 'glob'].join('.');
@@ -71,6 +75,17 @@ function linhasDosItens(lista) {
     return lista.map(item => item.linha);
 }
 
+function temGit() {
+    const git = spawnSync('git', ['--version'], { encoding: 'utf8' });
+    return !git.error && git.status === 0;
+}
+
+function git(raiz, ...args) {
+    const r = spawnSync('git', ['-C', raiz, '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+}
+
 test('[UC-PADROES-001] R1: API fora do Node 20.19 em código, package.json e workflow; comentário não conta', () => {
     const codigo = [
         "const { DatabaseSync } = require('" + SQLITE + "');",
@@ -86,6 +101,28 @@ test('[UC-PADROES-001] R1: API fora do Node 20.19 em código, package.json e wor
     ].join('\n');
     const itens = padroes.verificarR1('backend/x.js', codigo);
     assert.deepEqual(linhasDosItens(itens), [1, 2, 3, 4, 5, 6, 7, 8]);
+
+    // Outras formas do glob do fs e das APIs novas (rodada de ajuste do AG22).
+    const variantes = [
+        "require('node:fs')" + GLOB + "Sync('*.js')",
+        "const { promises } = require('fs'); promises" + GLOB + "('x')",
+        "const { promises: { " + GLOB.slice(1) + " } } = require('fs');",
+        "const g = require('fs')" + GLOB + ';',
+        "const { " + GLOB.slice(1) + "Sync } = fs;",
+        "const { " + GLOB.slice(1) + " } = fs.promises;",
+        "import fsp from 'node:fs/promises'; await fsp" + GLOB + "('x')",
+        'const { ' + WR + ' } = Promise;',
+        "const p = Promise['" + WR + "']();",
+        'const { lista } = await import(\'node:' + 'sq' + "lite');",
+        "const naoConta = import.meta" + GLOB + "('./*.js'); const { " + GLOB.slice(1) + "o } = require('fs');",
+    ].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR1('backend/x.js', variantes)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    // require de ESM: só em arquivo CommonJS e só quando o alvo é ESM.
+    const ehEsm = alvo => alvo === 'web/src/lib/x.js' || alvo === 'backend/m.mjs';
+    const requires = ["const x = require('../web/src/lib/x.js');", "const m = require('./m.mjs')", "const c = require('./c');", "// require('./m.mjs') no comentário"].join('\n');
+    assert.deepEqual(padroes.verificarR1('backend/a.js', requires, { ehEsm, commonjs: true }).map(item => `${item.linha} ${item.detalhe}`), ['1 require de ESM (../web/src/lib/x.js)', '2 require de ESM (./m.mjs)']);
+    assert.deepEqual(padroes.verificarR1('backend/a.js', requires, { ehEsm, commonjs: false }), [], 'em ESM o require nem existe; o import é o certo');
 
     const pacote = JSON.stringify({ scripts: { 'test:coverage:backend': `node ${EXPERIMENTAL} --test x`, outro: `node ${EXPERIMENTAL} y.js`, ok: 'node --test' } }, null, 2);
     const doPacote = padroes.verificarR1('package.json', pacote);
@@ -105,6 +142,11 @@ test('[UC-PADROES-001] R2: marcador de conflito em qualquer arquivo de texto; su
     assert.deepEqual(linhasDosItens(padroes.verificarR2('docs/x.md', ['Título', MARCA_MEIO, 'texto'].join('\n'))), []);
     assert.deepEqual(linhasDosItens(padroes.verificarR2('web/x.css', ['a {}', MARCA_MEIO].join('\n'))), [2]);
     assert.deepEqual(linhasDosItens(padroes.verificarR2('x.js', `const s = '${MARCA_ABRE} no meio';`)), []);
+    // Estilo diff3/zdiff3: a base entre '|||||||' e '======='.
+    const diff3 = [`${MARCA_ABRE} HEAD`, 'b', `${MARCA_BASE} merged common ancestors`, 'a', MARCA_MEIO, 'c', `${MARCA_FECHA} x`].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR2('docs/x.md', diff3)), [1, 3, 5, 7]);
+    assert.deepEqual(linhasDosItens(padroes.verificarR2('backend/x.js', `${MARCA_BASE}\n`)), [1]);
+    assert.deepEqual(linhasDosItens(padroes.verificarR2('docs/x.md', '| a | b |\n|||||||| nao é marcador\n')), []);
 });
 
 test('[UC-PADROES-001] R3: require e import que o arquivo não usa', () => {
@@ -119,6 +161,25 @@ test('[UC-PADROES-001] R3: require e import que o arquivo não usa', () => {
     const itensBackend = padroes.verificarR3('backend/utils/x.js', backend);
     assert.deepEqual(itensBackend.map(item => item.trecho), ['fs', 'CONFIG_FILE']);
     assert.deepEqual(linhasDosItens(itensBackend), [1, 2]);
+
+    // Sem ';', com let ou var, recuado dentro de função, com valor padrão e com o caminho na
+    // linha de baixo.
+    const variados = [
+        "const semPontoEVirgula = require('./a')",
+        "let comLet = require('./b');",
+        "var comVar = require('./c')",
+        'function f() {',
+        "    const dentro = require('./d');",
+        "    const { usadoDentro, naoUsado = 1 } = require('./e');",
+        '    return usadoDentro;',
+        '}',
+        'const quebrado = require(',
+        "    './f');",
+        "const usadaSemPonto = require('./g')",
+        'module.exports = { f, usadaSemPonto };',
+    ].join('\n');
+    const itensVariados = padroes.verificarR3('test/backend/x.test.js', variados);
+    assert.deepEqual(itensVariados.map(item => `${item.linha} ${item.trecho}`), ['1 semPontoEVirgula', '2 comLet', '3 comVar', '5 dentro', '6 naoUsado', '9 quebrado']);
 
     const tela = [
         "import React, { useState, useEffect as efeito } from 'react'",
@@ -155,10 +216,14 @@ test('[UC-PADROES-001] R4 a R7 e R11: fetch cru, caixa do navegador, impressão 
     ].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR4('web/src/lib/x.js', r4)), [1, 2, 8]);
     assert.deepEqual(padroes.verificarR4('web/src/lib/api.js', r4), [], 'api.js é o lugar do fetch');
+    const r4b = ['const r = await fetch', "  ('/api/x')", "globalThis['fetch']('/y')", 'const f = fetch; const ok = podeFetch', '  (x)'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR4('web/src/lib/x.js', r4b)), [1, 3]);
 
     const r5 = ["if (!window.confirm('Excluir?')) return", "window.alert('x'); const t = prompt('?')", 'dialog.confirm(); onConfirm()'].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR5('web/src/features/x/Tela.jsx', r5)), [1, 2, 2]);
     assert.deepEqual(linhasDosItens(padroes.verificarR5('web/src/features/x/Tela.jsx', 'async function confirm() {}\n<Button onClick={() => confirm()} />')), []);
+    const r5b = ["if (!globalThis.confirm('x')) return", "window['confirm']('y'); self.alert('z')", "globalThis.prompt ('?')", 'dialogo.confirm()'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR5('web/src/features/x/Tela.jsx', r5b)), [1, 2, 2, 3]);
 
     const r6 = ['window.print()', 'setTimeout(() => win.print(), 300)', 'printDocument({ titulo })', '// window.print() no comentário'].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR6('web/src/features/x/Tela.jsx', r6)), [1, 2]);
@@ -167,6 +232,9 @@ test('[UC-PADROES-001] R4 a R7 e R11: fetch cru, caixa do navegador, impressão 
     const r7 = ["<div style={{ color: '#fff', background: '#1e293b' }} />", '<a href="#conteudo">Ir</a> <span>&#123;</span>', '<p className="bg-[#AABBCCDD]">x</p>', "const corDoTema = 'var(--x)'"].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR7('web/src/features/x/Tela.jsx', r7)), [1, 1, 3]);
     assert.deepEqual(padroes.verificarR7('web/src/lib/colorContrast.js', r7), [], 'R7 olha só .jsx');
+    // Âncora e seletor não são cor, mesmo com nome que parece hexadecimal.
+    const ancoras = ['<a href="#add">Adicionar</a> <Link to="#cabeca">Topo</Link>', '<rect fill="url(#face)" /> <use xlinkHref="#bead" />', "document.querySelector('#abc'); if (location.hash === '#fade') x()", '<rect fill="#abcdef" stroke="#face" />'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR7('web/src/features/x/Tela.jsx', ancoras)), [4, 4]);
 
     const r11 = [
         '<p className="text-[11px] text-subtle">x</p>',
@@ -176,6 +244,9 @@ test('[UC-PADROES-001] R4 a R7 e R11: fetch cru, caixa do navegador, impressão 
         '.ok { font-size: 0.875rem; padding: 12px; }',
     ].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/features/x/Tela.jsx', r11)), [1, 3, 3, 4]);
+    // Atributo do SVG: número sem unidade é px.
+    const r11b = ['<text fontSize="14">a</text>', '<text fontSize={12} />', '<text fontSize="10px" />', '<text fontSize="0.875rem" />', '<text fontSize={tamanho} />', "<text fontSize={'11px'} />"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/features/x/Grafico.jsx', r11b)), [1, 2, 3, 6]);
 });
 
 test('[UC-PADROES-001] R9 e R10: tela grande sem teste, espaço no fim da linha e CRLF gravado no git', () => {
@@ -310,12 +381,22 @@ test('[UC-PADROES-002] R8: só lista até a J0; com os tetos gravados, arquivo g
     assert.deepEqual(saida.resumo.r8.arquivos.map(item => `${item.arquivo} ${item.linhas}`), [`backend/routes/grande.js ${limite + 90}`, `web/src/features/admin/Tela.jsx ${limite + 5}`]);
     const cli = rodar(raiz);
     assert.match(cli.stdout, /R8 \(só informativa até a J0\): backend\/routes\/grande\.js 890, web\/src\/features\/admin\/Tela\.jsx 805\./);
-    // O --atualizar comum não liga a R8.
-    assert.equal(rodar(raiz, '--atualizar').status, 0);
+    assert.match(cli.stdout, new RegExp(`Para gravar os tetos e ligar a R8 \\(integradora, na J0\\): ${padroes.COMO_LIGAR_R8.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.equal(saida.resumo.r8.comoLigar, padroes.COMO_LIGAR_R8);
+    assert.match(padroes.COMO_LIGAR_R8, /--atualizar --gravar-tetos-r8$/);
+    // O --atualizar sozinho não liga a R8 e diz isso em voz alta (o plano da J0 fala em
+    // "--atualizar"; quem rodar só ele fica sabendo que falta o --gravar-tetos-r8).
+    const sozinho = rodar(raiz, '--atualizar');
+    assert.equal(sozinho.status, 0);
+    assert.match(sozinho.stderr, /ATENÇÃO: a R8 continua só informativa .*--atualizar --gravar-tetos-r8/);
     assert.equal(JSON.parse(fs.readFileSync(arquivoDivida, 'utf8')).r8.ativa, false);
+    assert.match(JSON.parse(fs.readFileSync(arquivoDivida, 'utf8')).r8._leiame, /--atualizar --gravar-tetos-r8/);
+    assert.equal(rodarJson(raiz, '--atualizar').resumo.alertas.length, 1);
 
-    // J0: a integradora grava os tetos.
-    saida = rodarJson(raiz, '--gravar-tetos-r8');
+    // J0: a integradora grava os tetos e liga a R8, num comando só.
+    saida = rodarJson(raiz, '--atualizar', '--gravar-tetos-r8');
+    assert.deepEqual(saida.resumo.alertas, []);
+    assert.equal(saida.resumo.r8.comoLigar, undefined);
     assert.equal(saida.status, 0);
     let divida = JSON.parse(fs.readFileSync(arquivoDivida, 'utf8'));
     assert.equal(divida.r8.ativa, true);
@@ -342,8 +423,7 @@ test('[UC-PADROES-002] R8: só lista até a J0; com os tetos gravados, arquivo g
 });
 
 test('[UC-PADROES-002] R10: arquivo gravado no git com CRLF conta; a cópia de trabalho com CRLF não', t => {
-    const git = spawnSync('git', ['--version'], { encoding: 'utf8' });
-    if (git.error || git.status !== 0) {
+    if (!temGit()) {
         t.skip('sem git nesta máquina');
         return;
     }
@@ -351,12 +431,8 @@ test('[UC-PADROES-002] R10: arquivo gravado no git com CRLF conta; a cópia de t
         'backend/crlf.js': 'const a = 1;\r\nmodule.exports = a;\r\n',
         'backend/lf.js': 'module.exports = 2;\n',
     });
-    const comando = (...args) => {
-        const r = spawnSync('git', ['-C', raiz, '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', ...args], { encoding: 'utf8' });
-        assert.equal(r.status, 0, r.stderr);
-    };
-    comando('init', '-q');
-    comando('add', '.');
+    git(raiz, 'init', '-q');
+    git(raiz, 'add', '.');
     const resultado = padroes.verificar({ raiz });
     assert.equal(resultado.crlfConferido, true);
     assert.deepEqual(resultado.contagens.R10, { 'backend/crlf.js': 1 });
@@ -365,6 +441,55 @@ test('[UC-PADROES-002] R10: arquivo gravado no git com CRLF conta; a cópia de t
     const solta = repoDeMentira(t, { 'backend/crlf.js': 'const a = 1;\r\nmodule.exports = a;\r\n' });
     const semGit = padroes.verificar({ raiz: solta });
     assert.deepEqual(semGit.contagens.R10, {});
+});
+
+test('[UC-PADROES-002] com git: versionados (content/ e data/ inclusive) e os novos das pastas do código; cópias soltas e pastas de fora não', t => {
+    if (!temGit()) {
+        t.skip('sem git nesta máquina');
+        return;
+    }
+    const raiz = repoDeMentira(t, {
+        '.gitignore': 'backend/segredo.js\n',
+        'content/Apostila.md': `# Apostila\n${MARCA_ABRE} HEAD\n`,
+        'data/notas.csv': `${MARCA_FECHA} x\n`,
+        'web/package.json': '{ "type": "module" }\n',
+        'web/src/lib/esm.js': 'export const a = 1;\n',
+        'backend/esm-solto.js': "import x from 'y';\nexport default x;\n",
+        'backend/cjs.js': 'module.exports = 1;\n',
+        'backend/usa.js': [
+            "const { a } = require('../web/src/lib/esm.js');",
+            "const b = require('./esm-solto');",
+            "const c = require('./cjs');",
+            'module.exports = [a, b, c];',
+        ].join('\n') + '\n',
+    });
+    git(raiz, 'init', '-q');
+    git(raiz, 'add', '.');
+    escrever(raiz, {
+        'backend/novo.js': "const nunca = require('x');\nmodule.exports = 1;\n",
+        'backend/segredo.js': "const nunca = require('x');\nmodule.exports = 1;\n",
+        'backend/routes/admin (1).js': "const nunca = require('x');\nmodule.exports = 1;\n",
+        'backend/routes/admin - Cópia.js': "const nunca = require('x');\nmodule.exports = 1;\n",
+        'backup-antigo/backend/x.js': `const nunca = require('x');\n${MARCA_ABRE} HEAD\n`,
+        'content/solta.md': `${MARCA_ABRE} HEAD\n`,
+    });
+    const lista = padroes.listarArquivosDoGit(raiz);
+    assert.ok(lista.includes('content/Apostila.md') && lista.includes('backend/novo.js'));
+    for (const fora of ['backend/segredo.js', 'backend/routes/admin (1).js', 'backend/routes/admin - Cópia.js', 'backup-antigo/backend/x.js', 'content/solta.md']) assert.ok(!lista.includes(fora), fora);
+
+    const resultado = padroes.verificar({ raiz });
+    assert.equal(resultado.listagem, 'git');
+    assert.deepEqual(resultado.itens.R2.map(item => `${item.arquivo}:${item.linha}`), ['content/Apostila.md:2', 'data/notas.csv:1'], 'marcador em arquivo versionado, também em content/ e data/');
+    assert.deepEqual(resultado.contagens.R3, { 'backend/novo.js': 1 }, 'arquivo novo da pasta do código conta antes do git add');
+    assert.deepEqual(resultado.itens.R1.map(item => `${item.arquivo}:${item.linha} ${item.detalhe}`), [
+        'backend/usa.js:1 require de ESM (../web/src/lib/esm.js)',
+        'backend/usa.js:2 require de ESM (./esm-solto)',
+    ]);
+
+    // Pasta dentro de outro repositório não é a raiz dele: vale a lista da pasta.
+    const dentro = path.join(raiz, 'backup-antigo');
+    assert.equal(padroes.listarArquivosDoGit(dentro), null);
+    assert.equal(padroes.verificar({ raiz: dentro }).listagem, 'pasta');
 });
 
 test('[UC-PADROES-003] o repositório: R1 e R2 zerados, dívida bem formada e nada acima dela', t => {

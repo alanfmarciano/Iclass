@@ -79,6 +79,7 @@
       "web/src/features/admin/GruposPage.jsx": 1,
       "web/src/features/admin/GuardianNoticePanel.jsx": 1,
       "web/src/features/admin/IdentidadePage.jsx": 17,
+      "web/src/features/admin/MateriaisPage.jsx": 1,
       "web/src/features/admin/MonitorPage.jsx": 32,
       "web/src/features/admin/PrepareApplicationForm.jsx": 1,
       "web/src/features/admin/ProvasPage.jsx": 3,
@@ -118,7 +119,7 @@
     }
   },
   "r8": {
-    "_leiame": "R8: arquivo de backend/routes ou web/src/features acima de 800 linhas não cresce além do teto. Com \"ativa\": false a regra só lista (até a J0); a integradora grava os tetos e liga a regra na J0 com --gravar-tetos-r8.",
+    "_leiame": "R8: arquivo de backend/routes ou web/src/features acima de 800 linhas não cresce além do teto. Com \"ativa\": false a regra só lista (até a J0); na J0 a integradora grava os tetos e liga a regra com \"node scripts/qualidade/verificar-padroes.js --atualizar --gravar-tetos-r8\" (o --atualizar sozinho não liga a R8).",
     "ativa": false,
     "limite": 800,
     "tetos": {}
