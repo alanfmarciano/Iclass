@@ -8,8 +8,9 @@
 //
 // Regras (compararPilha):
 // 1. Toda entrada da fixture continua na pilha, e cada rota com os middlewares que tinha,
-//    na mesma ordem (validateStudentSession, validateAnySession, 'esquema' de entrada,
-//    multer...); middleware a mais na rota pode.
+//    na mesma ordem e na frente (validateStudentSession, validateAnySession, 'esquema' de
+//    entrada, multer...); middleware a mais na rota só depois deles (um esquema novo,
+//    sim; algo antes do validateStudentSession, que rodaria sem sessão, não).
 // 2. Duas entradas da fixture que atendem o mesmo pedido (rotas do mesmo método que casam
 //    com uma mesma URL, um middleware e uma rota que ele alcança, dois middlewares de
 //    caminhos sobrepostos) ficam na mesma ordem relativa. Entradas que não atendem
@@ -22,7 +23,12 @@
 //      um middleware da fixture que ele cobriria inteiro;
 //    - nenhuma das duas fica antes de um middleware da fixture montado num caminho próprio
 //      (adminRbacGuard em /api/admin, os de /api) que valeria para ela: sairia sem a
-//      guarda.
+//      guarda;
+//    - nenhuma das duas fica antes de um middleware da fixture montado na raiz que vem
+//      antes de todas as rotas da fixture (parser do JSON, persistenceContext,
+//      networkPolicy...), nem antes de um da raiz que vem antes de rotas da fixture do
+//      mesmo primeiro trecho de caminho (manutenção e previewSessionGuard antes das rotas
+//      de /api): sairia sem ele. Ao lado de /uploads, com outro primeiro trecho, pode.
 //    Assim uma trilha que monta roteador novo no seu bloco ou acrescenta rota no arquivo
 //    do domínio não quebra o teste nem edita a fixture.
 //
@@ -92,12 +98,10 @@ function nomeMiddleware(fn) {
     return (fn && fn.name) || '(anônima)';
 }
 
-// Os middlewares da fixture continuam na rota, na mesma ordem (um a mais, como um esquema
-// de entrada novo, pode).
-function contemEmOrdem(atuais, esperados) {
-    let i = 0;
-    atuais.forEach(nome => { if (i < esperados.length && nome === esperados[i]) i += 1; });
-    return i === esperados.length;
+// Os middlewares da fixture continuam na frente da rota, na mesma ordem; um a mais (um
+// esquema de entrada novo) só depois deles, para não rodar antes da sessão ou da guarda.
+function comecaCom(atuais, esperados) {
+    return atuais.length >= esperados.length && esperados.every((nome, i) => atuais[i] === nome);
 }
 
 function percorrer(stack, prefixo, saida) {
@@ -243,11 +247,19 @@ function cobre(middleware, outro) {
     return casador('middleware', middleware.caminho)(amostras(outro.caminho)[0]);
 }
 
-// URL desta entrada que o middleware alcança, ou null.
+// URL desta entrada que o middleware alcança, ou null. As amostras das duas são cruzadas,
+// como em pedidoEmComum: USE /api/admin/reports/especial alcança GET
+// /api/admin/reports/:id, e USE /api/admin alcança GET /api/:recurso/lista.
 function alcancado(middleware, entrada) {
-    const casa = casador('middleware', middleware.caminho);
-    const casaEntrada = casador(entrada.tipo, entrada.caminho);
-    return amostras(entrada.caminho).find(url => casa(url) && casaEntrada(url)) || null;
+    return pedidoEmComum(middleware, entrada);
+}
+
+// Primeiro trecho do caminho como middleware ('/api/admin/x' dá USE /api), para achar as
+// rotas do mesmo primeiro trecho; null quando o trecho tem parâmetro ou curinga (vale para
+// qualquer um).
+function primeiroTrecho(caminho) {
+    const trecho = caminho.split('/')[1] || '';
+    return /[:*{}\\]/.test(trecho) ? null : { tipo: 'middleware', caminho: `/${trecho}` };
 }
 
 function colisoesDaPilha(entradas) {
@@ -276,7 +288,7 @@ function compararPilha(esperada, atual) {
         }
         if (entrada.tipo !== 'rota') return;
         const agora = atual[posicao.get(entrada.chave)];
-        if (!contemEmOrdem(agora.middlewares, entrada.middlewares)) {
+        if (!comecaCom(agora.middlewares, entrada.middlewares)) {
             problemas.push(`${entrada.chave}: os middlewares da rota eram [${entrada.middlewares.join(', ')}] e agora são [${agora.middlewares.join(', ')}].`);
         }
     });
@@ -294,6 +306,7 @@ function compararPilha(esperada, atual) {
     }
 
     // 3. Entradas a mais.
+    const indiceDaPrimeiraRota = atual.findIndex(entrada => entrada.tipo === 'rota' && naFixture.has(entrada.chave));
     atual.forEach((nova, k) => {
         if (naFixture.has(nova.chave)) return;
         if (nova.tipo === 'rota') {
@@ -322,6 +335,27 @@ function compararPilha(esperada, atual) {
             const url = alcancado(depois, nova);
             if (url) problemas.push(`${nova.chave} é nova e fica antes de ${depois.chave}, que vale para ${url}: sairia sem ele.`);
         });
+        // Nem antes de um middleware da fixture na raiz que vem antes das rotas da fixture
+        // (todas, ou as do mesmo primeiro trecho). Middleware novo na raiz já é avisado
+        // acima ('cobre todo o caminho dele').
+        if (nova.caminho === '/') return;
+        // Um aviso só por entrada nova, com todos os middlewares da raiz que ela pularia.
+        const trecho = primeiroTrecho(nova.caminho);
+        const pulados = [];
+        let exemplo = null;
+        for (let m = k + 1; m < atual.length; m += 1) {
+            const depois = atual[m];
+            if (!naFixture.has(depois.chave) || depois.tipo !== 'middleware' || depois.caminho !== '/') continue;
+            const vizinha = indiceDaPrimeiraRota >= 0 && m < indiceDaPrimeiraRota
+                ? atual[indiceDaPrimeiraRota]
+                : atual.slice(m + 1).find(rota => rota.tipo === 'rota' && naFixture.has(rota.chave) && (trecho === null || pedidoEmComum(trecho, rota)));
+            if (!vizinha) continue;
+            pulados.push(depois.chave);
+            exemplo = exemplo || vizinha.chave;
+        }
+        if (pulados.length) {
+            problemas.push(`${nova.chave} é nova e fica antes de middleware da raiz que vale para ${exemplo} e as outras rotas da fixture depois dele (${pulados.join(', ')}): sairia sem ele.`);
+        }
     });
     return problemas;
 }
@@ -645,6 +679,81 @@ function definirTestes() {
         const nova = { tipo: 'rota', metodo, caminho: caminhoNovo, middlewares: [], chave: `${metodo} ${caminhoNovo}` };
         const reais = compararPilha(fixture.pilha, [...fixture.pilha.slice(0, genericaAt + 1), nova, ...fixture.pilha.slice(genericaAt + 1)]);
         assert.deepEqual(reais, [`Colisão nova: ${nova.chave} e ${generica} atendem ${caminhoNovo}.`]);
+    });
+
+    test('[UC-DIVISAO-003] reprova entrada nova que pula uma guarda (amostras das duas cruzadas, middlewares da raiz, middleware antes da sessão)', () => {
+        const fixtureMentira = appDeMentira(BASE);
+        // Middleware novo num caminho fixo antes da rota genérica que atendia esse caminho:
+        // /api/admin/submissions/especial era do GET /api/admin/submissions/:id.
+        const antesDaGenerica = appDeMentira([BASE[0], BASE[1], ['router', [
+            ['get', '/api/admin/submissions/deleted'],
+            ['use', '/api/admin/submissions/especial', 'interceptar'],
+            ...BASE[2][1].slice(1),
+        ]], ...BASE.slice(3)]);
+        assert.deepEqual(compararPilha(fixtureMentira, antesDaGenerica), [
+            'Middleware novo USE /api/admin/submissions/especial interceptar fica antes de GET /api/admin/submissions/:id, que é da fixture, e alcança /api/admin/submissions/especial.',
+        ]);
+        // Rota nova com parâmetro antes da guarda de /api/admin: /api/admin/lista sairia sem ela.
+        const paramAntesDaGuarda = appDeMentira([BASE[0], ['get', '/api/:recurso/lista'], ...BASE.slice(1)]);
+        assert.deepEqual(compararPilha(fixtureMentira, paramAntesDaGuarda), [
+            'GET /api/:recurso/lista é nova e fica antes de USE /api/admin adminRbacGuard, que vale para /api/admin/lista: sairia sem ele.',
+        ]);
+        // Middleware a mais na rota da fixture, mas na frente do que ela tinha (rodaria antes
+        // do validateAdmin).
+        const naFrente = appDeMentira(BASE.map(item => (item[0] === 'router'
+            ? ['router', item[1].map(rota => (rota[1] === '/api/admin/submissions/:id' ? ['get', rota[1], ['limitarConsultas', 'validateAdmin']] : rota))]
+            : item)));
+        assert.deepEqual(compararPilha(fixtureMentira, naFrente), [
+            'GET /api/admin/submissions/:id: os middlewares da rota eram [validateAdmin] e agora são [limitarConsultas, validateAdmin].',
+        ]);
+        // Rota nova antes de um middleware da raiz que vem antes de todas as rotas.
+        const antesDaRaiz = appDeMentira([['get', '/api/admin/atalho'], ...BASE]);
+        const problemas = compararPilha(fixtureMentira, antesDaRaiz);
+        assert.ok(problemas.includes('GET /api/admin/atalho é nova e fica antes de middleware da raiz que vale para GET /api/admin/submissions/deleted e as outras rotas da fixture depois dele (USE / assignRequestId): sairia sem ele.'), problemas.join('\n'));
+
+        // Na pilha da J4 (a fixture).
+        const at = chave => {
+            const indice = fixture.pilha.findIndex(entrada => entrada.chave === chave);
+            assert.ok(indice >= 0, `${chave} na fixture`);
+            return indice;
+        };
+        const inserir = (indice, ...novas) => [...fixture.pilha.slice(0, indice), ...novas, ...fixture.pilha.slice(indice)];
+        const rota = (metodo, caminho, middlewares = []) => ({ tipo: 'rota', metodo, caminho, middlewares, chave: `${metodo} ${caminho}` });
+        // Middleware novo em /api/admin/reports/especial antes do GET /api/admin/reports/:id.
+        const especial = { tipo: 'middleware', caminho: '/api/admin/reports/especial', nome: 'interceptar', chave: 'USE /api/admin/reports/especial interceptar' };
+        assert.deepEqual(compararPilha(fixture.pilha, inserir(at('GET /api/admin/reports/:id'), especial)), [
+            'Middleware novo USE /api/admin/reports/especial interceptar fica antes de GET /api/admin/reports/:id, que é da fixture, e alcança /api/admin/reports/especial.',
+        ]);
+        // GET /api/:recurso/lista antes do adminRbacGuard: sem a guarda, sem o middleware do
+        // fórum e sem o previewSessionGuard.
+        const lista = compararPilha(fixture.pilha, inserir(at('USE /api/admin adminRbacGuard'), rota('GET', '/api/:recurso/lista')));
+        assert.ok(lista.includes('GET /api/:recurso/lista é nova e fica antes de USE /api/admin adminRbacGuard, que vale para /api/admin/lista: sairia sem ele.'), lista.join('\n'));
+        assert.ok(lista.some(texto => texto.includes('(USE / previewSessionGuard)')), lista.join('\n'));
+        // Rota nova do aluno no server.js antes da compressão, do parser do JSON, do
+        // persistenceContext, da manutenção e do previewSessionGuard.
+        const atalho = compararPilha(fixture.pilha, inserir(at('USE / compressTextResponsesMiddleware'), rota('POST', '/api/student/atalho-novo')));
+        assert.equal(atalho.length, 1, atalho.join('\n'));
+        ['USE / compressTextResponsesMiddleware', 'USE / persistenceContext', 'USE / networkPolicy', 'USE / previewSessionGuard'].forEach(chave => {
+            assert.ok(atalho[0].includes(chave), `${chave} em: ${atalho[0]}`);
+        });
+        // Rota nova de /api ao lado de /uploads: antes da manutenção e do previewSessionGuard.
+        const aoLado = at('GET /uploads/:filename') + 1;
+        const apiAoLado = compararPilha(fixture.pilha, inserir(aoLado, rota('GET', '/api/publico/marca/:arquivo')));
+        assert.equal(apiAoLado.length, 1, apiAoLado.join('\n'));
+        assert.ok(apiAoLado[0].includes('USE / previewSessionGuard'), apiAoLado[0]);
+        // Com outro primeiro trecho, ao lado de /uploads, pode (nenhuma rota da fixture desse
+        // trecho depois da manutenção).
+        assert.deepEqual(compararPilha(fixture.pilha, inserir(aoLado, rota('GET', '/marca-publica/:arquivo'))), []);
+        // Middleware a mais na frente do validateStudentSession do log-activity.
+        const logActivity = fixture.pilha.find(entrada => entrada.chave === 'POST /api/student/log-activity');
+        assert.deepEqual(logActivity.middlewares.slice(0, 1), ['validateStudentSession']);
+        const comLimite = fixture.pilha.map(entrada => (entrada === logActivity ? { ...entrada, middlewares: ['limitarConsultas', ...entrada.middlewares] } : entrada));
+        assert.deepEqual(compararPilha(fixture.pilha, comLimite), [
+            `POST /api/student/log-activity: os middlewares da rota eram [${logActivity.middlewares.join(', ')}] e agora são [limitarConsultas, ${logActivity.middlewares.join(', ')}].`,
+        ]);
+        // Depois deles, pode.
+        const comEsquema = fixture.pilha.map(entrada => (entrada === logActivity ? { ...entrada, middlewares: [...entrada.middlewares, 'esquema'] } : entrada));
+        assert.deepEqual(compararPilha(fixture.pilha, comEsquema), []);
     });
 
     test('[UC-DIVISAO-001] a chave repete com #n para middlewares anônimos no mesmo caminho', () => {
