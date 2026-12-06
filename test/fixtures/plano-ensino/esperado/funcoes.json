@@ -1,0 +1,5516 @@
+{
+ "parse_tempo": [
+  {
+   "entrada": "0h00–0h30",
+   "saida": [
+    0,
+    30
+   ]
+  },
+  {
+   "entrada": "0h00—0h30",
+   "saida": [
+    0,
+    30
+   ]
+  },
+  {
+   "entrada": "0h00-0h30",
+   "saida": [
+    0,
+    30
+   ]
+  },
+  {
+   "entrada": "00h00-0h50",
+   "saida": [
+    0,
+    50
+   ]
+  },
+  {
+   "entrada": "0h00 – 0h50",
+   "saida": [
+    0,
+    50
+   ]
+  },
+  {
+   "entrada": "  0h00–0h50  ",
+   "saida": [
+    0,
+    50
+   ]
+  },
+  {
+   "entrada": "0 h 00 – 0 h 50",
+   "saida": [
+    0,
+    50
+   ]
+  },
+  {
+   "entrada": "3h30–4h00",
+   "saida": [
+    210,
+    240
+   ]
+  },
+  {
+   "entrada": "10h00–12h30",
+   "saida": [
+    600,
+    750
+   ]
+  },
+  {
+   "entrada": "12h00–11h00",
+   "saida": [
+    720,
+    660
+   ]
+  },
+  {
+   "entrada": "0h00–0h00",
+   "saida": [
+    0,
+    0
+   ]
+  },
+  {
+   "entrada": "0h5–0h10",
+   "saida": [
+    5,
+    10
+   ]
+  },
+  {
+   "entrada": "0h60–1h00",
+   "saida": [
+    60,
+    60
+   ]
+  },
+  {
+   "entrada": "0h000–1h00",
+   "saida": null
+  },
+  {
+   "entrada": "0:00–0:30",
+   "saida": null
+  },
+  {
+   "entrada": "0h00 às 1h00",
+   "saida": null
+  },
+  {
+   "entrada": "0h00–",
+   "saida": null
+  },
+  {
+   "entrada": "",
+   "saida": null
+  },
+  {
+   "entrada": null,
+   "saida": null
+  },
+  {
+   "entrada": 0,
+   "saida": null
+  },
+  {
+   "entrada": 5,
+   "erro": "TypeError"
+  },
+  {
+   "entrada": [],
+   "saida": null
+  },
+  {
+   "entrada": [
+    "0h00–0h30"
+   ],
+   "erro": "TypeError"
+  },
+  {
+   "entrada": "0H00–0H30",
+   "saida": null
+  },
+  {
+   "entrada": "0h00‒0h30",
+   "saida": null
+  },
+  {
+   "entrada": "0h00−0h30",
+   "saida": null
+  },
+  {
+   "entrada": "0h00–0h30\n",
+   "saida": [
+    0,
+    30
+   ]
+  },
+  {
+   "entrada": "0h00 – 0h30",
+   "saida": [
+    0,
+    30
+   ]
+  },
+  {
+   "entrada": "0h00 – 0h30",
+   "saida": [
+    0,
+    30
+   ]
+  },
+  {
+   "entrada": "﻿0h00–0h30",
+   "saida": null
+  },
+  {
+   "entrada": "\u001c0h00–0h30",
+   "saida": [
+    0,
+    30
+   ]
+  },
+  {
+   "entrada": "٣h00–٤h00",
+   "saida": [
+    180,
+    240
+   ]
+  },
+  {
+   "entrada": "１h00–２h00",
+   "saida": [
+    60,
+    120
+   ]
+  },
+  {
+   "entrada": "100h00–101h30",
+   "saida": [
+    6000,
+    6090
+   ]
+  }
+ ],
+ "pendente": [
+  {
+   "entrada": null,
+   "saida": true
+  },
+  {
+   "entrada": "",
+   "saida": true
+  },
+  {
+   "entrada": "  ",
+   "saida": true
+  },
+  {
+   "entrada": "\t\n",
+   "saida": true
+  },
+  {
+   "entrada": "A preencher",
+   "saida": true
+  },
+  {
+   "entrada": "a preencher",
+   "saida": true
+  },
+  {
+   "entrada": "A PREENCHER conforme norma",
+   "saida": true
+  },
+  {
+   "entrada": "  A preencher",
+   "saida": true
+  },
+  {
+   "entrada": "Apreencher",
+   "saida": false
+  },
+  {
+   "entrada": "A  preencher",
+   "saida": false
+  },
+  {
+   "entrada": "x A preencher",
+   "saida": false
+  },
+  {
+   "entrada": "Texto",
+   "saida": false
+  },
+  {
+   "entrada": "linha\nA preencher",
+   "saida": false
+  },
+  {
+   "entrada": "A preencher\nlinha",
+   "saida": true
+  },
+  {
+   "entrada": [],
+   "saida": true
+  },
+  {
+   "entrada": [
+    ""
+   ],
+   "saida": true
+  },
+  {
+   "entrada": [
+    "a",
+    ""
+   ],
+   "saida": false
+  },
+  {
+   "entrada": [
+    "",
+    null
+   ],
+   "saida": true
+  },
+  {
+   "entrada": [
+    []
+   ],
+   "saida": true
+  },
+  {
+   "entrada": [
+    null
+   ],
+   "saida": true
+  },
+  {
+   "entrada": [
+    "A preencher",
+    "  "
+   ],
+   "saida": true
+  },
+  {
+   "entrada": 0,
+   "saida": false
+  },
+  {
+   "entrada": 1,
+   "saida": false
+  },
+  {
+   "entrada": false,
+   "saida": false
+  },
+  {
+   "entrada": true,
+   "saida": false
+  },
+  {
+   "entrada": {},
+   "saida": false
+  },
+  {
+   "entrada": {
+    "a": ""
+   },
+   "saida": false
+  },
+  {
+   "entrada": " ",
+   "saida": true
+  },
+  {
+   "entrada": "​",
+   "saida": false
+  },
+  {
+   "entrada": "﻿",
+   "saida": false
+  },
+  {
+   "entrada": "\u001c",
+   "saida": true
+  },
+  {
+   "entrada": "",
+   "saida": true
+  },
+  {
+   "entrada": "　A preencher",
+   "saida": true
+  }
+ ],
+ "partes_enfase": [
+  {
+   "entrada": "",
+   "saida": []
+  },
+  {
+   "entrada": null,
+   "saida": []
+  },
+  {
+   "entrada": "texto simples",
+   "saida": [
+    [
+     "texto simples",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "*itálico*",
+   "saida": [
+    [
+     "itálico",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "**negrito**",
+   "saida": [
+    [
+     "negrito",
+     true,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "***ambos***",
+   "saida": [
+    [
+     "ambos",
+     true,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "SILVA. ***Big Data*:** guia.",
+   "saida": [
+    [
+     "SILVA. ",
+     false,
+     false
+    ],
+    [
+     "Big Data",
+     true,
+     true
+    ],
+    [
+     ":",
+     true,
+     false
+    ],
+    [
+     " guia.",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "**negrito com *itálico* dentro**",
+   "saida": [
+    [
+     "negrito com ",
+     true,
+     false
+    ],
+    [
+     "itálico",
+     true,
+     true
+    ],
+    [
+     " dentro",
+     true,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "preco*qtd",
+   "saida": [
+    [
+     "preco*qtd",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "a * b",
+   "saida": [
+    [
+     "a * b",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "* item",
+   "saida": [
+    [
+     "* item",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "*",
+   "saida": [
+    [
+     "*",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "**",
+   "saida": [
+    [
+     "**",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "***",
+   "saida": [
+    [
+     "*",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "****",
+   "saida": [
+    [
+     "**",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "*a**b*",
+   "saida": [
+    [
+     "a",
+     false,
+     true
+    ],
+    [
+     "b",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "**a*",
+   "saida": [
+    [
+     "*",
+     false,
+     false
+    ],
+    [
+     "a",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "*a b*",
+   "saida": [
+    [
+     "a b",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "* a*",
+   "saida": [
+    [
+     " a",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "*a *",
+   "saida": [
+    [
+     "a ",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "texto *um* e *dois*",
+   "saida": [
+    [
+     "texto ",
+     false,
+     false
+    ],
+    [
+     "um",
+     false,
+     true
+    ],
+    [
+     " e ",
+     false,
+     false
+    ],
+    [
+     "dois",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "**a** e *b*",
+   "saida": [
+    [
+     "a",
+     true,
+     false
+    ],
+    [
+     " e ",
+     false,
+     false
+    ],
+    [
+     "b",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "\\*escapado\\*",
+   "saida": [
+    [
+     "\\",
+     false,
+     false
+    ],
+    [
+     "escapado\\",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "*multi\nlinha*",
+   "saida": [
+    [
+     "multi\nlinha",
+     false,
+     true
+    ]
+   ]
+  },
+  {
+   "entrada": "**a**b**",
+   "saida": [
+    [
+     "a",
+     true,
+     false
+    ],
+    [
+     "b**",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "x **y** z ***w*** v",
+   "saida": [
+    [
+     "x ",
+     false,
+     false
+    ],
+    [
+     "y",
+     true,
+     false
+    ],
+    [
+     " z ",
+     false,
+     false
+    ],
+    [
+     "w",
+     true,
+     true
+    ],
+    [
+     " v",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "*K3.3 *Array**",
+   "saida": [
+    [
+     "K3.3 ",
+     false,
+     true
+    ],
+    [
+     "Array**",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "2*3*4",
+   "saida": [
+    [
+     "2",
+     false,
+     false
+    ],
+    [
+     "3",
+     false,
+     true
+    ],
+    [
+     "4",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "**ab",
+   "saida": [
+    [
+     "**ab",
+     false,
+     false
+    ]
+   ]
+  },
+  {
+   "entrada": "ab**",
+   "saida": [
+    [
+     "ab**",
+     false,
+     false
+    ]
+   ]
+  }
+ ],
+ "asteriscos_soltos": [
+  {
+   "entrada": "texto",
+   "saida": []
+  },
+  {
+   "entrada": "preco*qtd",
+   "saida": [
+    ""
+   ]
+  },
+  {
+   "entrada": "*ok*",
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": "x*y"
+   },
+   "saida": [
+    "a"
+   ]
+  },
+  {
+   "entrada": {
+    "logo_path": "a*b"
+   },
+   "saida": []
+  },
+  {
+   "entrada": {
+    "meta": {
+     "marca": {
+      "logo_path": "*",
+      "fonte": "A*"
+     }
+    }
+   },
+   "saida": [
+    "meta.marca.fonte"
+   ]
+  },
+  {
+   "entrada": [
+    "*a*",
+    "b*"
+   ],
+   "saida": [
+    "[1]"
+   ]
+  },
+  {
+   "entrada": {
+    "l": [
+     "ok",
+     "*"
+    ]
+   },
+   "saida": [
+    "l[1]"
+   ]
+  },
+  {
+   "entrada": "A preencher *",
+   "saida": []
+  },
+  {
+   "entrada": "",
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": {
+     "b": [
+      {
+       "c": "* x"
+      }
+     ]
+    }
+   },
+   "saida": [
+    "a.b[0].c"
+   ]
+  },
+  {
+   "entrada": 5,
+   "saida": []
+  },
+  {
+   "entrada": null,
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": "**ok**"
+   },
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": "***"
+   },
+   "saida": [
+    "a"
+   ]
+  },
+  {
+   "entrada": [
+    [
+     "x*"
+    ]
+   ],
+   "saida": [
+    "[0][0]"
+   ]
+  },
+  {
+   "entrada": {
+    "a": [
+     "",
+     "a preencher*"
+    ]
+   },
+   "saida": []
+  },
+  {
+   "entrada": {
+    "x": {
+     "y": "2 * 3",
+     "z": [
+      "*a* *b"
+     ]
+    }
+   },
+   "saida": [
+    "x.y",
+    "x.z[0]"
+   ]
+  }
+ ],
+ "contar_pendentes": [
+  {
+   "entrada": {
+    "a": ""
+   },
+   "saida": [
+    "a"
+   ]
+  },
+  {
+   "entrada": {
+    "logo_path": ""
+   },
+   "saida": []
+  },
+  {
+   "entrada": [
+    "",
+    "x"
+   ],
+   "saida": [
+    "[0]"
+   ]
+  },
+  {
+   "entrada": {
+    "a": {
+     "b": [
+      "A preencher",
+      "ok"
+     ]
+    }
+   },
+   "saida": [
+    "a.b[0]"
+   ]
+  },
+  {
+   "entrada": "",
+   "saida": [
+    ""
+   ]
+  },
+  {
+   "entrada": "x",
+   "saida": []
+  },
+  {
+   "entrada": null,
+   "saida": []
+  },
+  {
+   "entrada": [],
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": null
+   },
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": []
+   },
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": 0
+   },
+   "saida": []
+  },
+  {
+   "entrada": {
+    "a": "a preencher\nlinha"
+   },
+   "saida": [
+    "a"
+   ]
+  },
+  {
+   "entrada": {
+    "a": "linha\nA preencher"
+   },
+   "saida": []
+  },
+  {
+   "entrada": {
+    "meta": {
+     "marca": {
+      "logo_path": "",
+      "fonte": " "
+     }
+    }
+   },
+   "saida": [
+    "meta.marca.fonte"
+   ]
+  },
+  {
+   "entrada": [
+    [
+     " "
+    ]
+   ],
+   "saida": [
+    "[0][0]"
+   ]
+  }
+ ],
+ "txt": [
+  {
+   "entrada": null,
+   "saida": "A preencher"
+  },
+  {
+   "entrada": "",
+   "saida": "A preencher"
+  },
+  {
+   "entrada": "  ",
+   "saida": "A preencher"
+  },
+  {
+   "entrada": "abc",
+   "saida": "abc"
+  },
+  {
+   "entrada": " abc ",
+   "saida": " abc "
+  },
+  {
+   "entrada": [],
+   "saida": "A preencher"
+  },
+  {
+   "entrada": [
+    "a",
+    "b"
+   ],
+   "saida": "a; b"
+  },
+  {
+   "entrada": [
+    "a",
+    "",
+    null,
+    "A preencher",
+    "b"
+   ],
+   "saida": "a; b"
+  },
+  {
+   "entrada": [
+    1,
+    2
+   ],
+   "saida": "1; 2"
+  },
+  {
+   "entrada": [
+    true
+   ],
+   "saida": "True"
+  },
+  {
+   "entrada": 0,
+   "saida": "0"
+  },
+  {
+   "entrada": 5,
+   "saida": "5"
+  },
+  {
+   "entrada": true,
+   "saida": "True"
+  },
+  {
+   "entrada": false,
+   "saida": "False"
+  },
+  {
+   "entrada": {
+    "a": 1
+   },
+   "saida": "{'a': 1}"
+  },
+  {
+   "entrada": [
+    null
+   ],
+   "saida": "A preencher"
+  },
+  {
+   "entrada": [
+    []
+   ],
+   "saida": "A preencher"
+  },
+  {
+   "entrada": [
+    "  "
+   ],
+   "saida": "A preencher"
+  },
+  {
+   "entrada": "A preencher",
+   "saida": "A preencher"
+  },
+  {
+   "entrada": [
+    [
+     "a",
+     "b"
+    ],
+    "c"
+   ],
+   "saida": "['a', 'b']; c"
+  },
+  {
+   "entrada": -3,
+   "saida": "-3"
+  }
+ ],
+ "itens": [
+  {
+   "entrada": null,
+   "saida": []
+  },
+  {
+   "entrada": "",
+   "saida": [
+    ""
+   ]
+  },
+  {
+   "entrada": "  ",
+   "saida": [
+    "  "
+   ]
+  },
+  {
+   "entrada": "a",
+   "saida": [
+    "a"
+   ]
+  },
+  {
+   "entrada": "a\nb",
+   "saida": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "entrada": "a\n\nb",
+   "saida": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "entrada": " a \n b ",
+   "saida": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "entrada": "\n",
+   "saida": [
+    "\n"
+   ]
+  },
+  {
+   "entrada": "\n\n",
+   "saida": [
+    "\n\n"
+   ]
+  },
+  {
+   "entrada": "a\r\nb",
+   "saida": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "entrada": [],
+   "saida": []
+  },
+  {
+   "entrada": [
+    "a",
+    "b"
+   ],
+   "saida": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "entrada": [
+    "",
+    null
+   ],
+   "saida": [
+    "",
+    null
+   ]
+  },
+  {
+   "entrada": "a\n  \n",
+   "saida": [
+    "a"
+   ]
+  },
+  {
+   "entrada": "linha única",
+   "saida": [
+    "linha única"
+   ]
+  },
+  {
+   "entrada": 5,
+   "erro": "TypeError"
+  },
+  {
+   "entrada": {
+    "a": 1
+   },
+   "saida": [
+    "a"
+   ]
+  },
+  {
+   "entrada": "a\tb\nc",
+   "saida": [
+    "a\tb",
+    "c"
+   ]
+  },
+  {
+   "entrada": [
+    "  x  "
+   ],
+   "saida": [
+    "  x  "
+   ]
+  }
+ ],
+ "faixa_ids": [
+  {
+   "entrada": [],
+   "saida": "-"
+  },
+  {
+   "entrada": null,
+   "saida": "-"
+  },
+  {
+   "entrada": [
+    "CB01"
+   ],
+   "saida": "CB01"
+  },
+  {
+   "entrada": [
+    "CB01",
+    "CB02"
+   ],
+   "saida": "CB01–CB02"
+  },
+  {
+   "entrada": [
+    "CB01",
+    "CB02",
+    "CB03"
+   ],
+   "saida": "CB01–CB03"
+  },
+  {
+   "entrada": [
+    "K1",
+    "K6"
+   ],
+   "saida": "K1–K6"
+  },
+  {
+   "entrada": [
+    "b",
+    "a"
+   ],
+   "saida": "b–a"
+  },
+  {
+   "entrada": [
+    1,
+    2,
+    3
+   ],
+   "saida": "1–3"
+  },
+  {
+   "entrada": [
+    null
+   ],
+   "saida": null
+  },
+  {
+   "entrada": [
+    "",
+    ""
+   ],
+   "saida": "–"
+  },
+  {
+   "entrada": "abc",
+   "saida": "a–c"
+  },
+  {
+   "entrada": "",
+   "saida": "-"
+  },
+  {
+   "entrada": [
+    "x",
+    "x",
+    "x",
+    "x",
+    "x"
+   ],
+   "saida": "x–x"
+  },
+  {
+   "entrada": [
+    [
+     "a"
+    ],
+    [
+     "b"
+    ]
+   ],
+   "saida": "['a']–['b']"
+  },
+  {
+   "entrada": [
+    true,
+    false
+   ],
+   "saida": "True–False"
+  },
+  {
+   "entrada": [
+    "CS01",
+    null
+   ],
+   "saida": "CS01–None"
+  }
+ ],
+ "lista_num": [
+  {
+   "entrada": [],
+   "saida": ""
+  },
+  {
+   "entrada": [
+    1
+   ],
+   "saida": "1"
+  },
+  {
+   "entrada": [
+    1,
+    2,
+    3
+   ],
+   "saida": "1, 2, 3"
+  },
+  {
+   "entrada": [
+    3,
+    1
+   ],
+   "saida": "3, 1"
+  },
+  {
+   "entrada": [
+    "a",
+    "b"
+   ],
+   "saida": "a, b"
+  },
+  {
+   "entrada": [
+    null
+   ],
+   "saida": "None"
+  },
+  {
+   "entrada": [
+    true
+   ],
+   "saida": "True"
+  },
+  {
+   "entrada": [
+    "1",
+    2
+   ],
+   "saida": "1, 2"
+  },
+  {
+   "entrada": [
+    [
+     1
+    ]
+   ],
+   "saida": "[1]"
+  },
+  {
+   "entrada": "abc",
+   "saida": "a, b, c"
+  },
+  {
+   "entrada": [
+    0
+   ],
+   "saida": "0"
+  },
+  {
+   "entrada": [
+    -1,
+    10
+   ],
+   "saida": "-1, 10"
+  },
+  {
+   "entrada": [
+    "x y"
+   ],
+   "saida": "x y"
+  },
+  {
+   "entrada": [
+    {
+     "a": 1
+    }
+   ],
+   "saida": "{'a': 1}"
+  },
+  {
+   "entrada": [
+    null,
+    null
+   ],
+   "saida": "None, None"
+  },
+  {
+   "entrada": [
+    false,
+    0
+   ],
+   "saida": "False, 0"
+  }
+ ],
+ "intervalo": [
+  {
+   "entrada": [],
+   "saida": "-"
+  },
+  {
+   "entrada": [
+    1
+   ],
+   "saida": "1"
+  },
+  {
+   "entrada": [
+    1,
+    2
+   ],
+   "saida": "1 a 2"
+  },
+  {
+   "entrada": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "saida": "1 a 4"
+  },
+  {
+   "entrada": [
+    3,
+    1,
+    2
+   ],
+   "saida": "1 a 3"
+  },
+  {
+   "entrada": [
+    1,
+    3
+   ],
+   "saida": "1, 3"
+  },
+  {
+   "entrada": [
+    1,
+    2,
+    4
+   ],
+   "saida": "1, 2, 4"
+  },
+  {
+   "entrada": [
+    10,
+    9,
+    11
+   ],
+   "saida": "9 a 11"
+  },
+  {
+   "entrada": [
+    2,
+    2,
+    3
+   ],
+   "saida": "2, 2, 3"
+  },
+  {
+   "entrada": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+   ],
+   "saida": "5 a 20"
+  },
+  {
+   "entrada": [
+    "1",
+    "2"
+   ],
+   "erro": "TypeError"
+  },
+  {
+   "entrada": [
+    null
+   ],
+   "erro": "TypeError"
+  },
+  {
+   "entrada": [
+    1,
+    "a"
+   ],
+   "erro": "TypeError"
+  },
+  {
+   "entrada": [
+    0
+   ],
+   "saida": "0"
+  },
+  {
+   "entrada": [
+    -2,
+    -1,
+    0
+   ],
+   "saida": "-2 a 0"
+  },
+  {
+   "entrada": [
+    true,
+    2
+   ],
+   "saida": "1 a 2"
+  },
+  {
+   "entrada": [
+    1,
+    1
+   ],
+   "saida": "1, 1"
+  },
+  {
+   "entrada": [
+    20,
+    1
+   ],
+   "saida": "1, 20"
+  }
+ ],
+ "nn": [
+  {
+   "entrada": "SA01",
+   "saida": "01"
+  },
+  {
+   "entrada": "SA1",
+   "saida": "01"
+  },
+  {
+   "entrada": "SA10",
+   "saida": "10"
+  },
+  {
+   "entrada": "SA100",
+   "saida": "100"
+  },
+  {
+   "entrada": "",
+   "saida": ""
+  },
+  {
+   "entrada": null,
+   "saida": null
+  },
+  {
+   "entrada": "SA",
+   "saida": "SA"
+  },
+  {
+   "entrada": "X7",
+   "saida": "07"
+  },
+  {
+   "entrada": "SA01b",
+   "saida": "SA01b"
+  },
+  {
+   "entrada": "7",
+   "saida": "07"
+  },
+  {
+   "entrada": "SA-3",
+   "saida": "03"
+  },
+  {
+   "entrada": "SA 05",
+   "saida": "05"
+  },
+  {
+   "entrada": 5,
+   "erro": "TypeError"
+  },
+  {
+   "entrada": "SA٣",
+   "saida": "0٣"
+  },
+  {
+   "entrada": "SA001",
+   "saida": "001"
+  },
+  {
+   "entrada": "sa2",
+   "saida": "02"
+  },
+  {
+   "entrada": "SA０",
+   "saida": "0０"
+  }
+ ],
+ "iniciais_maiusculas": [
+  {
+   "entrada": "",
+   "saida": ""
+  },
+  {
+   "entrada": null,
+   "saida": ""
+  },
+  {
+   "entrada": "organizando os pedidos",
+   "saida": "Organizando Os Pedidos"
+  },
+  {
+   "entrada": "  dois  espaços",
+   "saida": "  Dois  Espaços"
+  },
+  {
+   "entrada": "já é",
+   "saida": "Já É"
+  },
+  {
+   "entrada": "élan",
+   "saida": "Élan"
+  },
+  {
+   "entrada": "a",
+   "saida": "A"
+  },
+  {
+   "entrada": "ABC def",
+   "saida": "ABC Def"
+  },
+  {
+   "entrada": "x-y z",
+   "saida": "X-y Z"
+  },
+  {
+   "entrada": "tab\taqui",
+   "saida": "Tab\taqui"
+  },
+  {
+   "entrada": "1a 2b",
+   "saida": "1a 2b"
+  },
+  {
+   "entrada": "ß rua",
+   "saida": "SS Rua"
+  },
+  {
+   "entrada": "𐐨bc def",
+   "saida": "𐐀bc Def"
+  },
+  {
+   "entrada": "ﬁm de ano",
+   "saida": "FIm De Ano"
+  },
+  {
+   "entrada": "o (projeto) e o *Array*",
+   "saida": "O (projeto) E O *Array*"
+  },
+  {
+   "entrada": " ",
+   "saida": " "
+  },
+  {
+   "entrada": "Lógica De programação",
+   "saida": "Lógica De Programação"
+  }
+ ],
+ "marca_efetiva": [
+  {
+   "entrada": {},
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": null,
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": null
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {}
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "nome_empresa": "X"
+    }
+   },
+   "saida": {
+    "nome_empresa": "X",
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "fonte": null
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "logo_path": null
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "logo_path": "a.png"
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": "a.png",
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "cor_primaria": ""
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "extra": 1
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente",
+    "extra": 1
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "nome_empresa": "   "
+    }
+   },
+   "saida": {
+    "nome_empresa": "   ",
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "nome_empresa": "A preencher"
+    }
+   },
+   "saida": {
+    "nome_empresa": "A preencher",
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "fonte": 0
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": 0,
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "descricao_logo": null,
+     "referencia_estrutural": "R"
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": "R",
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  },
+  {
+   "entrada": {
+    "cliente": "C",
+    "marca": {
+     "nome_empresa": "N",
+     "referencia_estrutural": "R",
+     "logo_path": "l.png"
+    }
+   },
+   "saida": {
+    "nome_empresa": "N",
+    "referencia_estrutural": "R",
+    "logo_path": "l.png",
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente"
+   }
+  }
+ ],
+ "MARCA_PADRAO": {
+  "nome_empresa": null,
+  "referencia_estrutural": null,
+  "logo_path": null,
+  "cor_primaria": "#000000",
+  "cor_secundaria": "#F2F2F2",
+  "fonte": "Arial",
+  "cor_texto_sobre_primaria": "#FFFFFF",
+  "cor_texto": "#000000",
+  "cor_borda": "#777777",
+  "cor_zebra": "#FAFAFA",
+  "cor_linha_cabecalho": "#000000",
+  "cor_linha_rodape": "#A0A0A0",
+  "fonte_progressao": "Arial Unicode MS",
+  "descricao_logo": "Logotipo do cliente"
+ },
+ "MARCA_OBRIGATORIAS": [
+  "nome_empresa",
+  "referencia_estrutural"
+ ],
+ "TEXTO_PENDENTE": "A preencher",
+ "arvores": {
+  "vazia": [],
+  "raiz_unica": [
+   {
+    "id": "K1",
+    "texto": "A",
+    "filhos": []
+   }
+  ],
+  "sem_chave_filhos": [
+   {
+    "id": "K1",
+    "texto": "A"
+   },
+   {
+    "id": "K2",
+    "texto": "B"
+   }
+  ],
+  "filhos_null": [
+   {
+    "id": "K1",
+    "texto": "A",
+    "filhos": null
+   }
+  ],
+  "sem_texto": [
+   {
+    "id": "K1",
+    "filhos": [
+     {
+      "id": "K1.1"
+     }
+    ]
+   }
+  ],
+  "id_repetido": [
+   {
+    "id": "K1",
+    "texto": "A",
+    "filhos": [
+     {
+      "id": "K1.1",
+      "texto": "x"
+     }
+    ]
+   },
+   {
+    "id": "K1",
+    "texto": "B",
+    "filhos": []
+   }
+  ],
+  "profunda": [
+   {
+    "id": "K1",
+    "texto": "N1",
+    "filhos": [
+     {
+      "id": "K1.1",
+      "texto": "N2",
+      "filhos": [
+       {
+        "id": "K1.1.1",
+        "texto": "N3",
+        "filhos": [
+         {
+          "id": "K1.1.1.1",
+          "texto": "N4a"
+         },
+         {
+          "id": "K1.1.1.2",
+          "texto": "N4b"
+         }
+        ]
+       },
+       {
+        "id": "K1.1.2",
+        "texto": "N3b"
+       }
+      ]
+     },
+     {
+      "id": "K1.2",
+      "texto": "N2b"
+     }
+    ]
+   }
+  ],
+  "sem_id": [
+   {
+    "texto": "sem id",
+    "filhos": [
+     {
+      "id": "K1.1",
+      "texto": "x"
+     }
+    ]
+   }
+  ],
+  "largura": [
+   {
+    "id": "K1",
+    "texto": "Raiz 1"
+   },
+   {
+    "id": "K2",
+    "texto": "Raiz 2"
+   },
+   {
+    "id": "K3",
+    "texto": "Raiz 3"
+   },
+   {
+    "id": "K4",
+    "texto": "Raiz 4"
+   },
+   {
+    "id": "K5",
+    "texto": "Raiz 5"
+   },
+   {
+    "id": "K6",
+    "texto": "Raiz 6"
+   },
+   {
+    "id": "K7",
+    "texto": "Raiz 7"
+   },
+   {
+    "id": "K8",
+    "texto": "Raiz 8"
+   }
+  ],
+  "irmaos_mistos": [
+   {
+    "id": "K1",
+    "texto": "A",
+    "filhos": [
+     {
+      "id": "K1.1",
+      "texto": "folha"
+     },
+     {
+      "id": "K1.2",
+      "texto": "ramo",
+      "filhos": [
+       {
+        "id": "K1.2.1",
+        "texto": "a"
+       },
+       {
+        "id": "K1.2.2",
+        "texto": "b"
+       }
+      ]
+     },
+     {
+      "id": "K1.3",
+      "texto": "folha"
+     },
+     {
+      "id": "K1.4",
+      "texto": "folha"
+     }
+    ]
+   }
+  ],
+  "folhas_irmas": [
+   {
+    "id": "K1",
+    "texto": "A",
+    "filhos": [
+     {
+      "id": "K1.1",
+      "texto": "f1"
+     },
+     {
+      "id": "K1.2",
+      "texto": "f2"
+     },
+     {
+      "id": "K1.3",
+      "texto": "f3"
+     },
+     {
+      "id": "K1.4",
+      "texto": "f4"
+     }
+    ]
+   }
+  ],
+  "filho_sem_id": [
+   {
+    "id": "K1",
+    "texto": "A",
+    "filhos": [
+     {
+      "texto": "x"
+     },
+     {
+      "id": "K1.2",
+      "texto": "y"
+     }
+    ]
+   }
+  ],
+  "id_numerico": [
+   {
+    "id": 1,
+    "texto": "Um",
+    "filhos": [
+     {
+      "id": 2,
+      "texto": "Dois"
+     },
+     {
+      "id": 3,
+      "texto": "Três"
+     }
+    ]
+   }
+  ],
+  "texto_enfase": [
+   {
+    "id": "K3",
+    "texto": "Estruturas",
+    "filhos": [
+     {
+      "id": "K3.3",
+      "texto": "*Array*",
+      "filhos": [
+       {
+        "id": "K3.3.1",
+        "texto": "Vetores"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "ArvoreK.construcao": [
+  {
+   "arvore": "vazia",
+   "args": [],
+   "saida": {
+    "ordem": [],
+    "nos": {}
+   }
+  },
+  {
+   "arvore": "raiz_unica",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "A",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "A"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "sem_chave_filhos",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K2"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "A",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "A"
+      ]
+     },
+     "K2": {
+      "texto": "B",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "B"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "filhos_null",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "A",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "A"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "sem_texto",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K1.1"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "",
+      "pai": null,
+      "filhos": [
+       "K1.1"
+      ],
+      "nivel": 1,
+      "caminho": [
+       ""
+      ]
+     },
+     "K1.1": {
+      "texto": "",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "",
+       ""
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K1.1",
+     "K1"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "B",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "B"
+      ]
+     },
+     "K1.1": {
+      "texto": "x",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "x"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "profunda",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K1.1",
+     "K1.1.1",
+     "K1.1.1.1",
+     "K1.1.1.2",
+     "K1.1.2",
+     "K1.2"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "N1",
+      "pai": null,
+      "filhos": [
+       "K1.1",
+       "K1.2"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "N1"
+      ]
+     },
+     "K1.1": {
+      "texto": "N2",
+      "pai": "K1",
+      "filhos": [
+       "K1.1.1",
+       "K1.1.2"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "N1",
+       "N2"
+      ]
+     },
+     "K1.1.1": {
+      "texto": "N3",
+      "pai": "K1.1",
+      "filhos": [
+       "K1.1.1.1",
+       "K1.1.1.2"
+      ],
+      "nivel": 3,
+      "caminho": [
+       "N1",
+       "N2",
+       "N3"
+      ]
+     },
+     "K1.1.1.1": {
+      "texto": "N4a",
+      "pai": "K1.1.1",
+      "filhos": [],
+      "nivel": 4,
+      "caminho": [
+       "N1",
+       "N2",
+       "N3",
+       "N4a"
+      ]
+     },
+     "K1.1.1.2": {
+      "texto": "N4b",
+      "pai": "K1.1.1",
+      "filhos": [],
+      "nivel": 4,
+      "caminho": [
+       "N1",
+       "N2",
+       "N3",
+       "N4b"
+      ]
+     },
+     "K1.1.2": {
+      "texto": "N3b",
+      "pai": "K1.1",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "N1",
+       "N2",
+       "N3b"
+      ]
+     },
+     "K1.2": {
+      "texto": "N2b",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "N1",
+       "N2b"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "sem_id",
+   "args": [],
+   "saida": {
+    "ordem": [
+     null,
+     "K1.1"
+    ],
+    "nos": {
+     "null": {
+      "texto": "sem id",
+      "pai": null,
+      "filhos": [
+       "K1.1"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "sem id"
+      ]
+     },
+     "K1.1": {
+      "texto": "x",
+      "pai": null,
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "sem id",
+       "x"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "largura",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K2",
+     "K3",
+     "K4",
+     "K5",
+     "K6",
+     "K7",
+     "K8"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "Raiz 1",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 1"
+      ]
+     },
+     "K2": {
+      "texto": "Raiz 2",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 2"
+      ]
+     },
+     "K3": {
+      "texto": "Raiz 3",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 3"
+      ]
+     },
+     "K4": {
+      "texto": "Raiz 4",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 4"
+      ]
+     },
+     "K5": {
+      "texto": "Raiz 5",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 5"
+      ]
+     },
+     "K6": {
+      "texto": "Raiz 6",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 6"
+      ]
+     },
+     "K7": {
+      "texto": "Raiz 7",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 7"
+      ]
+     },
+     "K8": {
+      "texto": "Raiz 8",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Raiz 8"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K1.1",
+     "K1.2",
+     "K1.2.1",
+     "K1.2.2",
+     "K1.3",
+     "K1.4"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "A",
+      "pai": null,
+      "filhos": [
+       "K1.1",
+       "K1.2",
+       "K1.3",
+       "K1.4"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "A"
+      ]
+     },
+     "K1.1": {
+      "texto": "folha",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "folha"
+      ]
+     },
+     "K1.2": {
+      "texto": "ramo",
+      "pai": "K1",
+      "filhos": [
+       "K1.2.1",
+       "K1.2.2"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "ramo"
+      ]
+     },
+     "K1.2.1": {
+      "texto": "a",
+      "pai": "K1.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "A",
+       "ramo",
+       "a"
+      ]
+     },
+     "K1.2.2": {
+      "texto": "b",
+      "pai": "K1.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "A",
+       "ramo",
+       "b"
+      ]
+     },
+     "K1.3": {
+      "texto": "folha",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "folha"
+      ]
+     },
+     "K1.4": {
+      "texto": "folha",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "folha"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "folhas_irmas",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K1.1",
+     "K1.2",
+     "K1.3",
+     "K1.4"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "A",
+      "pai": null,
+      "filhos": [
+       "K1.1",
+       "K1.2",
+       "K1.3",
+       "K1.4"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "A"
+      ]
+     },
+     "K1.1": {
+      "texto": "f1",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "f1"
+      ]
+     },
+     "K1.2": {
+      "texto": "f2",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "f2"
+      ]
+     },
+     "K1.3": {
+      "texto": "f3",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "f3"
+      ]
+     },
+     "K1.4": {
+      "texto": "f4",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "f4"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "filho_sem_id",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     null,
+     "K1.2"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "A",
+      "pai": null,
+      "filhos": [
+       null,
+       "K1.2"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "A"
+      ]
+     },
+     "null": {
+      "texto": "x",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "x"
+      ]
+     },
+     "K1.2": {
+      "texto": "y",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "A",
+       "y"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "id_numerico",
+   "args": [],
+   "saida": {
+    "ordem": [
+     1,
+     2,
+     3
+    ],
+    "nos": {
+     "1": {
+      "texto": "Um",
+      "pai": null,
+      "filhos": [
+       2,
+       3
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Um"
+      ]
+     },
+     "2": {
+      "texto": "Dois",
+      "pai": 1,
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Um",
+       "Dois"
+      ]
+     },
+     "3": {
+      "texto": "Três",
+      "pai": 1,
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Um",
+       "Três"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "texto_enfase",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K3",
+     "K3.3",
+     "K3.3.1"
+    ],
+    "nos": {
+     "K3": {
+      "texto": "Estruturas",
+      "pai": null,
+      "filhos": [
+       "K3.3"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Estruturas"
+      ]
+     },
+     "K3.3": {
+      "texto": "*Array*",
+      "pai": "K3",
+      "filhos": [
+       "K3.3.1"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Estruturas",
+       "*Array*"
+      ]
+     },
+     "K3.3.1": {
+      "texto": "Vetores",
+      "pai": "K3.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas",
+       "*Array*",
+       "Vetores"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "lpv",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K1.1",
+     "K1.2",
+     "K1.2.1",
+     "K1.2.2",
+     "K1.2.3",
+     "K1.3",
+     "K1.3.1",
+     "K1.3.2",
+     "K1.3.3",
+     "K2",
+     "K2.1",
+     "K2.2",
+     "K2.3",
+     "K2.4",
+     "K2.4.1",
+     "K2.4.2",
+     "K2.4.3",
+     "K2.4.4",
+     "K3",
+     "K3.1",
+     "K3.1.1",
+     "K3.1.2",
+     "K3.1.3",
+     "K3.2",
+     "K3.2.1",
+     "K3.2.2",
+     "K3.3",
+     "K3.3.1",
+     "K3.3.2",
+     "K4",
+     "K4.1",
+     "K4.2",
+     "K4.3",
+     "K4.3.1",
+     "K4.3.2",
+     "K4.3.3",
+     "K4.3.4",
+     "K5",
+     "K5.1",
+     "K5.2",
+     "K5.3",
+     "K5.4",
+     "K6",
+     "K6.1",
+     "K6.2",
+     "K6.3",
+     "K6.4",
+     "K6.5"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "Algoritmos",
+      "pai": null,
+      "filhos": [
+       "K1.1",
+       "K1.2",
+       "K1.3"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Algoritmos"
+      ]
+     },
+     "K1.1": {
+      "texto": "Definição",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Algoritmos",
+       "Definição"
+      ]
+     },
+     "K1.2": {
+      "texto": "Estruturas",
+      "pai": "K1",
+      "filhos": [
+       "K1.2.1",
+       "K1.2.2",
+       "K1.2.3"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Algoritmos",
+       "Estruturas"
+      ]
+     },
+     "K1.2.1": {
+      "texto": "Sequência",
+      "pai": "K1.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Algoritmos",
+       "Estruturas",
+       "Sequência"
+      ]
+     },
+     "K1.2.2": {
+      "texto": "Decisão",
+      "pai": "K1.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Algoritmos",
+       "Estruturas",
+       "Decisão"
+      ]
+     },
+     "K1.2.3": {
+      "texto": "Repetição",
+      "pai": "K1.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Algoritmos",
+       "Estruturas",
+       "Repetição"
+      ]
+     },
+     "K1.3": {
+      "texto": "Representação",
+      "pai": "K1",
+      "filhos": [
+       "K1.3.1",
+       "K1.3.2",
+       "K1.3.3"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Algoritmos",
+       "Representação"
+      ]
+     },
+     "K1.3.1": {
+      "texto": "Descrição narrativa",
+      "pai": "K1.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Algoritmos",
+       "Representação",
+       "Descrição narrativa"
+      ]
+     },
+     "K1.3.2": {
+      "texto": "Fluxogramas",
+      "pai": "K1.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Algoritmos",
+       "Representação",
+       "Fluxogramas"
+      ]
+     },
+     "K1.3.3": {
+      "texto": "Pseudocódigo",
+      "pai": "K1.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Algoritmos",
+       "Representação",
+       "Pseudocódigo"
+      ]
+     },
+     "K2": {
+      "texto": "Lógica de programação",
+      "pai": null,
+      "filhos": [
+       "K2.1",
+       "K2.2",
+       "K2.3",
+       "K2.4"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Lógica de programação"
+      ]
+     },
+     "K2.1": {
+      "texto": "Variáveis",
+      "pai": "K2",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Lógica de programação",
+       "Variáveis"
+      ]
+     },
+     "K2.2": {
+      "texto": "Constantes",
+      "pai": "K2",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Lógica de programação",
+       "Constantes"
+      ]
+     },
+     "K2.3": {
+      "texto": "Tipos de dados",
+      "pai": "K2",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Lógica de programação",
+       "Tipos de dados"
+      ]
+     },
+     "K2.4": {
+      "texto": "Operadores",
+      "pai": "K2",
+      "filhos": [
+       "K2.4.1",
+       "K2.4.2",
+       "K2.4.3",
+       "K2.4.4"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Lógica de programação",
+       "Operadores"
+      ]
+     },
+     "K2.4.1": {
+      "texto": "Atribuições",
+      "pai": "K2.4",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Lógica de programação",
+       "Operadores",
+       "Atribuições"
+      ]
+     },
+     "K2.4.2": {
+      "texto": "Aritméticos",
+      "pai": "K2.4",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Lógica de programação",
+       "Operadores",
+       "Aritméticos"
+      ]
+     },
+     "K2.4.3": {
+      "texto": "Relacionais",
+      "pai": "K2.4",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Lógica de programação",
+       "Operadores",
+       "Relacionais"
+      ]
+     },
+     "K2.4.4": {
+      "texto": "Lógicos",
+      "pai": "K2.4",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Lógica de programação",
+       "Operadores",
+       "Lógicos"
+      ]
+     },
+     "K3": {
+      "texto": "Estruturas de programação",
+      "pai": null,
+      "filhos": [
+       "K3.1",
+       "K3.2",
+       "K3.3"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Estruturas de programação"
+      ]
+     },
+     "K3.1": {
+      "texto": "Condicionais",
+      "pai": "K3",
+      "filhos": [
+       "K3.1.1",
+       "K3.1.2",
+       "K3.1.3"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Estruturas de programação",
+       "Condicionais"
+      ]
+     },
+     "K3.1.1": {
+      "texto": "Simples",
+      "pai": "K3.1",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas de programação",
+       "Condicionais",
+       "Simples"
+      ]
+     },
+     "K3.1.2": {
+      "texto": "Composta",
+      "pai": "K3.1",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas de programação",
+       "Condicionais",
+       "Composta"
+      ]
+     },
+     "K3.1.3": {
+      "texto": "Encadeada",
+      "pai": "K3.1",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas de programação",
+       "Condicionais",
+       "Encadeada"
+      ]
+     },
+     "K3.2": {
+      "texto": "Laços de repetição",
+      "pai": "K3",
+      "filhos": [
+       "K3.2.1",
+       "K3.2.2"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Estruturas de programação",
+       "Laços de repetição"
+      ]
+     },
+     "K3.2.1": {
+      "texto": "Contador",
+      "pai": "K3.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas de programação",
+       "Laços de repetição",
+       "Contador"
+      ]
+     },
+     "K3.2.2": {
+      "texto": "Condicional",
+      "pai": "K3.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas de programação",
+       "Laços de repetição",
+       "Condicional"
+      ]
+     },
+     "K3.3": {
+      "texto": "*Array*",
+      "pai": "K3",
+      "filhos": [
+       "K3.3.1",
+       "K3.3.2"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Estruturas de programação",
+       "*Array*"
+      ]
+     },
+     "K3.3.1": {
+      "texto": "Vetores",
+      "pai": "K3.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas de programação",
+       "*Array*",
+       "Vetores"
+      ]
+     },
+     "K3.3.2": {
+      "texto": "Matrizes",
+      "pai": "K3.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Estruturas de programação",
+       "*Array*",
+       "Matrizes"
+      ]
+     },
+     "K4": {
+      "texto": "Funções",
+      "pai": null,
+      "filhos": [
+       "K4.1",
+       "K4.2",
+       "K4.3"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Funções"
+      ]
+     },
+     "K4.1": {
+      "texto": "Definição",
+      "pai": "K4",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Funções",
+       "Definição"
+      ]
+     },
+     "K4.2": {
+      "texto": "Escopo",
+      "pai": "K4",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Funções",
+       "Escopo"
+      ]
+     },
+     "K4.3": {
+      "texto": "Tipos",
+      "pai": "K4",
+      "filhos": [
+       "K4.3.1",
+       "K4.3.2",
+       "K4.3.3",
+       "K4.3.4"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Funções",
+       "Tipos"
+      ]
+     },
+     "K4.3.1": {
+      "texto": "Parametrizada",
+      "pai": "K4.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Funções",
+       "Tipos",
+       "Parametrizada"
+      ]
+     },
+     "K4.3.2": {
+      "texto": "Não parametrizada",
+      "pai": "K4.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Funções",
+       "Tipos",
+       "Não parametrizada"
+      ]
+     },
+     "K4.3.3": {
+      "texto": "Com retorno",
+      "pai": "K4.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Funções",
+       "Tipos",
+       "Com retorno"
+      ]
+     },
+     "K4.3.4": {
+      "texto": "Sem retorno",
+      "pai": "K4.3",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Funções",
+       "Tipos",
+       "Sem retorno"
+      ]
+     },
+     "K5": {
+      "texto": "Código limpo",
+      "pai": null,
+      "filhos": [
+       "K5.1",
+       "K5.2",
+       "K5.3",
+       "K5.4"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Código limpo"
+      ]
+     },
+     "K5.1": {
+      "texto": "Definição",
+      "pai": "K5",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Código limpo",
+       "Definição"
+      ]
+     },
+     "K5.2": {
+      "texto": "Indentação",
+      "pai": "K5",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Código limpo",
+       "Indentação"
+      ]
+     },
+     "K5.3": {
+      "texto": "Nomenclaturas",
+      "pai": "K5",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Código limpo",
+       "Nomenclaturas"
+      ]
+     },
+     "K5.4": {
+      "texto": "Organização",
+      "pai": "K5",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Código limpo",
+       "Organização"
+      ]
+     },
+     "K6": {
+      "texto": "Sistemas de controle de versões distribuídos",
+      "pai": null,
+      "filhos": [
+       "K6.1",
+       "K6.2",
+       "K6.3",
+       "K6.4",
+       "K6.5"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Sistemas de controle de versões distribuídos"
+      ]
+     },
+     "K6.1": {
+      "texto": "Definição",
+      "pai": "K6",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Sistemas de controle de versões distribuídos",
+       "Definição"
+      ]
+     },
+     "K6.2": {
+      "texto": "Objetivos",
+      "pai": "K6",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Sistemas de controle de versões distribuídos",
+       "Objetivos"
+      ]
+     },
+     "K6.3": {
+      "texto": "Evolução",
+      "pai": "K6",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Sistemas de controle de versões distribuídos",
+       "Evolução"
+      ]
+     },
+     "K6.4": {
+      "texto": "Comandos",
+      "pai": "K6",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Sistemas de controle de versões distribuídos",
+       "Comandos"
+      ]
+     },
+     "K6.5": {
+      "texto": "Plataformas em nuvem",
+      "pai": "K6",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Sistemas de controle de versões distribuídos",
+       "Plataformas em nuvem"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "arvore": "minimo",
+   "args": [],
+   "saida": {
+    "ordem": [
+     "K1",
+     "K1.1",
+     "K1.2",
+     "K1.2.1",
+     "K1.2.2",
+     "K2"
+    ],
+    "nos": {
+     "K1": {
+      "texto": "Organização de informações",
+      "pai": null,
+      "filhos": [
+       "K1.1",
+       "K1.2"
+      ],
+      "nivel": 1,
+      "caminho": [
+       "Organização de informações"
+      ]
+     },
+     "K1.1": {
+      "texto": "Definição",
+      "pai": "K1",
+      "filhos": [],
+      "nivel": 2,
+      "caminho": [
+       "Organização de informações",
+       "Definição"
+      ]
+     },
+     "K1.2": {
+      "texto": "Representação",
+      "pai": "K1",
+      "filhos": [
+       "K1.2.1",
+       "K1.2.2"
+      ],
+      "nivel": 2,
+      "caminho": [
+       "Organização de informações",
+       "Representação"
+      ]
+     },
+     "K1.2.1": {
+      "texto": "Listas",
+      "pai": "K1.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Organização de informações",
+       "Representação",
+       "Listas"
+      ]
+     },
+     "K1.2.2": {
+      "texto": "Tabelas",
+      "pai": "K1.2",
+      "filhos": [],
+      "nivel": 3,
+      "caminho": [
+       "Organização de informações",
+       "Representação",
+       "Tabelas"
+      ]
+     },
+     "K2": {
+      "texto": "Registro padronizado",
+      "pai": null,
+      "filhos": [],
+      "nivel": 1,
+      "caminho": [
+       "Registro padronizado"
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "ArvoreK.folhas": [
+  {
+   "arvore": "vazia",
+   "args": [],
+   "saida": []
+  },
+  {
+   "arvore": "raiz_unica",
+   "args": [],
+   "saida": [
+    "K1"
+   ]
+  },
+  {
+   "arvore": "sem_chave_filhos",
+   "args": [],
+   "saida": [
+    "K1",
+    "K2"
+   ]
+  },
+  {
+   "arvore": "filhos_null",
+   "args": [],
+   "saida": [
+    "K1"
+   ]
+  },
+  {
+   "arvore": "sem_texto",
+   "args": [],
+   "saida": [
+    "K1.1"
+   ]
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [],
+   "saida": [
+    "K1",
+    "K1.1",
+    "K1"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [],
+   "saida": [
+    "K1.1.1.1",
+    "K1.1.1.2",
+    "K1.1.2",
+    "K1.2"
+   ]
+  },
+  {
+   "arvore": "sem_id",
+   "args": [],
+   "saida": [
+    "K1.1"
+   ]
+  },
+  {
+   "arvore": "largura",
+   "args": [],
+   "saida": [
+    "K1",
+    "K2",
+    "K3",
+    "K4",
+    "K5",
+    "K6",
+    "K7",
+    "K8"
+   ]
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [],
+   "saida": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.3",
+    "K1.4"
+   ]
+  },
+  {
+   "arvore": "folhas_irmas",
+   "args": [],
+   "saida": [
+    "K1.1",
+    "K1.2",
+    "K1.3",
+    "K1.4"
+   ]
+  },
+  {
+   "arvore": "filho_sem_id",
+   "args": [],
+   "saida": [
+    null,
+    "K1.2"
+   ]
+  },
+  {
+   "arvore": "id_numerico",
+   "args": [],
+   "saida": [
+    2,
+    3
+   ]
+  },
+  {
+   "arvore": "texto_enfase",
+   "args": [],
+   "saida": [
+    "K3.3.1"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [],
+   "saida": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.2.3",
+    "K1.3.1",
+    "K1.3.2",
+    "K1.3.3",
+    "K2.1",
+    "K2.2",
+    "K2.3",
+    "K2.4.1",
+    "K2.4.2",
+    "K2.4.3",
+    "K2.4.4",
+    "K3.1.1",
+    "K3.1.2",
+    "K3.1.3",
+    "K3.2.1",
+    "K3.2.2",
+    "K3.3.1",
+    "K3.3.2",
+    "K4.1",
+    "K4.2",
+    "K4.3.1",
+    "K4.3.2",
+    "K4.3.3",
+    "K4.3.4",
+    "K5.1",
+    "K5.2",
+    "K5.3",
+    "K5.4",
+    "K6.1",
+    "K6.2",
+    "K6.3",
+    "K6.4",
+    "K6.5"
+   ]
+  },
+  {
+   "arvore": "minimo",
+   "args": [],
+   "saida": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2",
+    "K2"
+   ]
+  }
+ ],
+ "ArvoreK.ancestrais": [
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1.2.1"
+   ],
+   "saida": [
+    "K1.2",
+    "K1"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K3.3.2"
+   ],
+   "saida": [
+    "K3.3",
+    "K3"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K6.5"
+   ],
+   "saida": [
+    "K6"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K9"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    ""
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    null
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K1.2.2"
+   ],
+   "saida": [
+    "K1.2",
+    "K1"
+   ]
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K2"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    "K1.1.1.1"
+   ],
+   "saida": [
+    "K1.1.1",
+    "K1.1",
+    "K1"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    "K1.2"
+   ],
+   "saida": [
+    "K1"
+   ]
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [
+    "K1.1"
+   ],
+   "saida": [
+    "K1"
+   ]
+  },
+  {
+   "arvore": "sem_id",
+   "args": [
+    "K1.1"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "vazia",
+   "args": [
+    "K1"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [
+    "K1.2.2"
+   ],
+   "saida": [
+    "K1.2",
+    "K1"
+   ]
+  }
+ ],
+ "ArvoreK.descendentes": [
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1",
+    "K1.2",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.2.3",
+    "K1.3",
+    "K1.3.1",
+    "K1.3.2",
+    "K1.3.3"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K2.4"
+   ],
+   "saida": [
+    "K2.4.1",
+    "K2.4.2",
+    "K2.4.3",
+    "K2.4.4"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K6"
+   ],
+   "saida": [
+    "K6.1",
+    "K6.2",
+    "K6.3",
+    "K6.4",
+    "K6.5"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1.1"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K9"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    null
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1",
+    "K1.2",
+    "K1.2.1",
+    "K1.2.2"
+   ]
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K1.2"
+   ],
+   "saida": [
+    "K1.2.1",
+    "K1.2.2"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1",
+    "K1.1.1",
+    "K1.1.1.1",
+    "K1.1.1.2",
+    "K1.1.2",
+    "K1.2"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    "K1.1.1"
+   ],
+   "saida": [
+    "K1.1.1.1",
+    "K1.1.1.2"
+   ]
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [
+    "K1"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "sem_id",
+   "args": [
+    null
+   ],
+   "saida": [
+    "K1.1"
+   ]
+  },
+  {
+   "arvore": "vazia",
+   "args": [
+    "K1"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1",
+    "K1.2",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.3",
+    "K1.4"
+   ]
+  },
+  {
+   "arvore": "largura",
+   "args": [
+    "K3"
+   ],
+   "saida": []
+  }
+ ],
+ "ArvoreK.rotulo": [
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1.2.1"
+   ],
+   "saida": "Algoritmos / Estruturas / Sequência"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K3.3.1"
+   ],
+   "saida": "Estruturas de programação / *Array* / Vetores"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1"
+   ],
+   "saida": "Algoritmos"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K6.5"
+   ],
+   "saida": "Sistemas de controle de versões distribuídos / Plataformas em nuvem"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K9"
+   ],
+   "saida": "K9"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    null
+   ],
+   "saida": null
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    ""
+   ],
+   "saida": ""
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K1.2.2"
+   ],
+   "saida": "Organização de informações / Representação / Tabelas"
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K2"
+   ],
+   "saida": "Registro padronizado"
+  },
+  {
+   "arvore": "sem_texto",
+   "args": [
+    "K1.1"
+   ],
+   "saida": " / "
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    "K1.1.1.2"
+   ],
+   "saida": "N1 / N2 / N3 / N4b"
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [
+    "K1"
+   ],
+   "saida": "B"
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [
+    "K1.1"
+   ],
+   "saida": "A / x"
+  },
+  {
+   "arvore": "sem_id",
+   "args": [
+    "K1.1"
+   ],
+   "saida": "sem id / x"
+  },
+  {
+   "arvore": "vazia",
+   "args": [
+    "K1"
+   ],
+   "saida": "K1"
+  }
+ ],
+ "ArvoreK.folhas_de": [
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.2.3",
+    "K1.3.1",
+    "K1.3.2",
+    "K1.3.3"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1.2"
+   ],
+   "saida": [
+    "K1.2.1",
+    "K1.2.2",
+    "K1.2.3"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K1.1"
+   ],
+   "saida": [
+    "K1.1"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K6"
+   ],
+   "saida": [
+    "K6.1",
+    "K6.2",
+    "K6.3",
+    "K6.4",
+    "K6.5"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    "K9"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    null
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2"
+   ]
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    "K2"
+   ],
+   "saida": [
+    "K2"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1.1.1",
+    "K1.1.1.2",
+    "K1.1.2",
+    "K1.2"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    "K1.1"
+   ],
+   "saida": [
+    "K1.1.1.1",
+    "K1.1.1.2",
+    "K1.1.2"
+   ]
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1"
+   ]
+  },
+  {
+   "arvore": "sem_id",
+   "args": [
+    null
+   ],
+   "saida": [
+    "K1.1"
+   ]
+  },
+  {
+   "arvore": "vazia",
+   "args": [
+    "K1"
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.3",
+    "K1.4"
+   ]
+  },
+  {
+   "arvore": "filhos_null",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    "K1"
+   ]
+  }
+ ],
+ "ArvoreK.compactar": [
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.1",
+     "K1.2.1",
+     "K1.2.2",
+     "K1.2.3",
+     "K1.3.1",
+     "K1.3.2",
+     "K1.3.3"
+    ]
+   ],
+   "saida": "K1"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.3",
+     "K2.1",
+     "K2.2",
+     "K2.3",
+     "K2.4.1",
+     "K2.4.2",
+     "K2.4.3",
+     "K2.4.4",
+     "K6.1",
+     "K6.2",
+     "K6.3",
+     "K6.4"
+    ]
+   ],
+   "saida": "K1.3.3; K2; K6.1–K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.2",
+     "K1.2.3",
+     "K2.4.3",
+     "K2.4.4",
+     "K3.1.1",
+     "K3.1.2",
+     "K3.1.3",
+     "K3.2.1",
+     "K3.2.2",
+     "K3.3.1",
+     "K3.3.2",
+     "K6.4"
+    ]
+   ],
+   "saida": "K1.2.2; K1.2.3; K2.4.3; K2.4.4; K3; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K4.1",
+     "K4.2",
+     "K4.3.1",
+     "K4.3.2",
+     "K4.3.3",
+     "K4.3.4",
+     "K5.1",
+     "K5.2",
+     "K5.3",
+     "K5.4",
+     "K6.4"
+    ]
+   ],
+   "saida": "K4; K5; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.2",
+     "K1.3.3",
+     "K3.1.3",
+     "K3.2.2",
+     "K3.3.1",
+     "K3.3.2",
+     "K4.3.1",
+     "K4.3.3",
+     "K5.3",
+     "K5.4",
+     "K6.1",
+     "K6.2",
+     "K6.4",
+     "K6.5"
+    ]
+   ],
+   "saida": "K1.3.2; K1.3.3; K3.1.3; K3.2.2; K3.3; K4.3.1; K4.3.3; K5.3; K5.4; K6.1; K6.2; K6.4; K6.5"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.1",
+     "K1.2.1",
+     "K1.3.1"
+    ]
+   ],
+   "saida": "K1.1; K1.2.1; K1.3.1"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.1",
+     "K1.2.2",
+     "K1.3.2"
+    ]
+   ],
+   "saida": "K1.2.1; K1.2.2; K1.3.2"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.2",
+     "K1.2.3",
+     "K1.3.2",
+     "K1.3.3"
+    ]
+   ],
+   "saida": "K1.2.2; K1.2.3; K1.3.2; K1.3.3"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.1",
+     "K1.2.1",
+     "K1.2.2",
+     "K1.2.3",
+     "K1.3.1",
+     "K1.3.2",
+     "K1.3.3"
+    ]
+   ],
+   "saida": "K1"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.3",
+     "K2.1",
+     "K2.3",
+     "K2.4.1",
+     "K6.4"
+    ]
+   ],
+   "saida": "K1.3.3; K2.1; K2.3; K2.4.1; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K2.2",
+     "K2.4.2",
+     "K2.4.3",
+     "K2.4.4",
+     "K6.4"
+    ]
+   ],
+   "saida": "K2.2; K2.4.2–K2.4.4; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K6.1",
+     "K6.2",
+     "K6.3",
+     "K6.4"
+    ]
+   ],
+   "saida": "K6.1–K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.2",
+     "K2.4.3",
+     "K3.1.1",
+     "K3.1.2"
+    ]
+   ],
+   "saida": "K1.2.2; K2.4.3; K3.1.1; K3.1.2"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K2.4.4",
+     "K3.1.3",
+     "K6.4"
+    ]
+   ],
+   "saida": "K2.4.4; K3.1.3; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.3",
+     "K3.2.1",
+     "K3.2.2"
+    ]
+   ],
+   "saida": "K1.2.3; K3.2"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K3.2.1",
+     "K3.3.1"
+    ]
+   ],
+   "saida": "K3.2.1; K3.3.1"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K3.2.1",
+     "K3.3.2",
+     "K6.4"
+    ]
+   ],
+   "saida": "K3.2.1; K3.3.2; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K5.1",
+     "K5.2",
+     "K5.3"
+    ]
+   ],
+   "saida": "K5.1–K5.3"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K4.1",
+     "K4.2",
+     "K4.3.1",
+     "K4.3.2",
+     "K4.3.4",
+     "K6.4"
+    ]
+   ],
+   "saida": "K4.1; K4.2; K4.3.1; K4.3.2; K4.3.4; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K4.3.1",
+     "K4.3.3",
+     "K5.4",
+     "K6.4"
+    ]
+   ],
+   "saida": "K4.3.1; K4.3.3; K5.4; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K4.3.3",
+     "K5.2",
+     "K5.3",
+     "K5.4",
+     "K6.4"
+    ]
+   ],
+   "saida": "K4.3.3; K5.2–K5.4; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.2",
+     "K1.3.3",
+     "K6.4"
+    ]
+   ],
+   "saida": "K1.3.2; K1.3.3; K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K6.1",
+     "K6.2",
+     "K6.4",
+     "K6.5"
+    ]
+   ],
+   "saida": "K6.1; K6.2; K6.4; K6.5"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K3.1.3",
+     "K3.2.2",
+     "K3.3.1",
+     "K3.3.2",
+     "K4.3.1",
+     "K4.3.3",
+     "K5.3",
+     "K5.4",
+     "K6.4",
+     "K6.5"
+    ]
+   ],
+   "saida": "K3.1.3; K3.2.2; K3.3; K4.3.1; K4.3.3; K5.3; K5.4; K6.4; K6.5"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.2",
+     "K4.3.3",
+     "K5.4",
+     "K6.4",
+     "K6.5"
+    ]
+   ],
+   "saida": "K1.3.2; K4.3.3; K5.4; K6.4; K6.5"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K6.1",
+     "K6.2",
+     "K6.3",
+     "K6.4"
+    ]
+   ],
+   "saida": "K6.1–K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K6.1",
+     "K6.2"
+    ]
+   ],
+   "saida": "K6.1; K6.2"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K6.1",
+     "K6.3",
+     "K6.4",
+     "K6.5"
+    ]
+   ],
+   "saida": "K6.1; K6.3–K6.5"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1",
+     "K2",
+     "K3"
+    ]
+   ],
+   "saida": "K1–K3"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1",
+     "K2",
+     "K3",
+     "K4",
+     "K5",
+     "K6"
+    ]
+   ],
+   "saida": "K1–K6"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2"
+    ]
+   ],
+   "saida": "K1.2"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    []
+   ],
+   "saida": "-"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    null
+   ],
+   "saida": "-"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K9"
+    ]
+   ],
+   "saida": "-"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.3",
+     "K1.2.1"
+    ]
+   ],
+   "saida": "K1.2.1; K1.2.3"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.1",
+     "K1.1"
+    ]
+   ],
+   "saida": "K1.1"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1",
+     "K1.1"
+    ]
+   ],
+   "saida": "K1"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3",
+     "K2.1",
+     "K2.2",
+     "K2.3"
+    ]
+   ],
+   "saida": "K1.3; K2.1–K2.3"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.3",
+     "K2.1",
+     "K2.2"
+    ]
+   ],
+   "saida": "K1.3.3; K2.1; K2.2"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K4",
+     "K5",
+     "K6"
+    ]
+   ],
+   "saida": "K4–K6"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K2.1",
+     "K2.2",
+     "K2.4.1"
+    ]
+   ],
+   "saida": "K2.1; K2.2; K2.4.1"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K3.1",
+     "K3.2",
+     "K3.3"
+    ]
+   ],
+   "saida": "K3"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K6.1",
+     "K6.2",
+     "K6.3",
+     "K6.4"
+    ],
+    ", "
+   ],
+   "saida": "K6.1–K6.4"
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.1",
+     "K2.1"
+    ],
+    " | "
+   ],
+   "saida": "K1.1 | K2.1"
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1"
+    ]
+   ],
+   "saida": "K1"
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1.1",
+     "K1.2.1",
+     "K1.2.2"
+    ]
+   ],
+   "saida": "K1"
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1.2.1",
+     "K1.2.2"
+    ]
+   ],
+   "saida": "K1.2"
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K2",
+     "K1.2"
+    ]
+   ],
+   "saida": "K1.2; K2"
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1",
+     "K2"
+    ]
+   ],
+   "saida": "K1; K2"
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1.2.2",
+     "K2"
+    ]
+   ],
+   "saida": "K1.2.2; K2"
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    [
+     "K1.1.1.1"
+    ]
+   ],
+   "saida": "K1.1.1.1"
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    [
+     "K1.1.1.1",
+     "K1.1.1.2",
+     "K1.1.2"
+    ]
+   ],
+   "saida": "K1.1"
+  },
+  {
+   "arvore": "largura",
+   "args": [
+    [
+     "K1",
+     "K2",
+     "K3",
+     "K5",
+     "K6",
+     "K7",
+     "K8"
+    ]
+   ],
+   "saida": "K1–K3; K5–K8"
+  },
+  {
+   "arvore": "largura",
+   "args": [
+    [
+     "K2",
+     "K4",
+     "K6"
+    ]
+   ],
+   "saida": "K2; K4; K6"
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [
+    [
+     "K1.1",
+     "K1.2.1",
+     "K1.3",
+     "K1.4"
+    ]
+   ],
+   "saida": "K1.1; K1.2.1; K1.3; K1.4"
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [
+    [
+     "K1.1",
+     "K1.3",
+     "K1.4"
+    ]
+   ],
+   "saida": "K1.1; K1.3; K1.4"
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [
+    [
+     "K1"
+    ]
+   ],
+   "saida": "K1; K1"
+  },
+  {
+   "arvore": "vazia",
+   "args": [
+    [
+     "K1"
+    ]
+   ],
+   "saida": "-"
+  },
+  {
+   "arvore": "folhas_irmas",
+   "args": [
+    [
+     "K1.1",
+     "K1.2",
+     "K1.3"
+    ]
+   ],
+   "saida": "K1.1–K1.3"
+  },
+  {
+   "arvore": "folhas_irmas",
+   "args": [
+    [
+     "K1.2",
+     "K1.3",
+     "K1.4"
+    ],
+    ", "
+   ],
+   "saida": "K1.2–K1.4"
+  },
+  {
+   "arvore": "filho_sem_id",
+   "args": [
+    [
+     "K1.2"
+    ]
+   ],
+   "saida": "K1.2"
+  },
+  {
+   "arvore": "id_numerico",
+   "args": [
+    [
+     2,
+     3
+    ]
+   ],
+   "erro": "TypeError"
+  },
+  {
+   "arvore": "id_numerico",
+   "args": [
+    [
+     2
+    ]
+   ],
+   "erro": "TypeError"
+  },
+  {
+   "arvore": "texto_enfase",
+   "args": [
+    [
+     "K3.3.1"
+    ]
+   ],
+   "saida": "K3"
+  }
+ ],
+ "ArvoreK.resumo_por_raiz": [
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.1",
+     "K1.2.1",
+     "K1.2.2",
+     "K1.2.3",
+     "K1.3.1",
+     "K1.3.2",
+     "K1.3.3"
+    ]
+   ],
+   "saida": [
+    "K1 - Algoritmos (todos os itens)"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.3",
+     "K2.1",
+     "K2.2",
+     "K2.3",
+     "K2.4.1",
+     "K2.4.2",
+     "K2.4.3",
+     "K2.4.4",
+     "K6.1",
+     "K6.2",
+     "K6.3",
+     "K6.4"
+    ]
+   ],
+   "saida": [
+    "K1 - Algoritmos: K1.3 Representação (K1.3.3 Pseudocódigo)",
+    "K2 - Lógica de programação (todos os itens)",
+    "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.3 Evolução; K6.4 Comandos"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.2",
+     "K1.2.3",
+     "K2.4.3",
+     "K2.4.4",
+     "K3.1.1",
+     "K3.1.2",
+     "K3.1.3",
+     "K3.2.1",
+     "K3.2.2",
+     "K3.3.1",
+     "K3.3.2",
+     "K6.4"
+    ]
+   ],
+   "saida": [
+    "K1 - Algoritmos: K1.2 Estruturas (K1.2.2 Decisão, K1.2.3 Repetição)",
+    "K2 - Lógica de programação: K2.4 Operadores (K2.4.3 Relacionais, K2.4.4 Lógicos)",
+    "K3 - Estruturas de programação (todos os itens)",
+    "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K4.1",
+     "K4.2",
+     "K4.3.1",
+     "K4.3.2",
+     "K4.3.3",
+     "K4.3.4",
+     "K5.1",
+     "K5.2",
+     "K5.3",
+     "K5.4",
+     "K6.4"
+    ]
+   ],
+   "saida": [
+    "K4 - Funções (todos os itens)",
+    "K5 - Código limpo (todos os itens)",
+    "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.3.2",
+     "K1.3.3",
+     "K3.1.3",
+     "K3.2.2",
+     "K3.3.1",
+     "K3.3.2",
+     "K4.3.1",
+     "K4.3.3",
+     "K5.3",
+     "K5.4",
+     "K6.1",
+     "K6.2",
+     "K6.4",
+     "K6.5"
+    ]
+   ],
+   "saida": [
+    "K1 - Algoritmos: K1.3 Representação (K1.3.2 Fluxogramas, K1.3.3 Pseudocódigo)",
+    "K3 - Estruturas de programação: K3.1 Condicionais (K3.1.3 Encadeada); K3.2 Laços de repetição (K3.2.2 Condicional); K3.3 *Array*",
+    "K4 - Funções: K4.3 Tipos (K4.3.1 Parametrizada, K4.3.3 Com retorno)",
+    "K5 - Código limpo: K5.3 Nomenclaturas; K5.4 Organização",
+    "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.4 Comandos; K6.5 Plataformas em nuvem"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1"
+    ]
+   ],
+   "saida": [
+    "K1 - Algoritmos (todos os itens)"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1.2.1"
+    ]
+   ],
+   "saida": [
+    "K1 - Algoritmos: K1.2 Estruturas (K1.2.1 Sequência)"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K2.4.1",
+     "K2.4.2"
+    ]
+   ],
+   "saida": [
+    "K2 - Lógica de programação: K2.4 Operadores (K2.4.1 Atribuições, K2.4.2 Aritméticos)"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    []
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    null
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K9"
+    ]
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K3.3.1",
+     "K3.3.2",
+     "K3.1.1"
+    ]
+   ],
+   "saida": [
+    "K3 - Estruturas de programação: K3.1 Condicionais (K3.1.1 Simples); K3.3 *Array*"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K1",
+     "K2",
+     "K3",
+     "K4",
+     "K5",
+     "K6"
+    ]
+   ],
+   "saida": [
+    "K1 - Algoritmos (todos os itens)",
+    "K2 - Lógica de programação (todos os itens)",
+    "K3 - Estruturas de programação (todos os itens)",
+    "K4 - Funções (todos os itens)",
+    "K5 - Código limpo (todos os itens)",
+    "K6 - Sistemas de controle de versões distribuídos (todos os itens)"
+   ]
+  },
+  {
+   "arvore": "lpv",
+   "args": [
+    [
+     "K2.4"
+    ]
+   ],
+   "saida": [
+    "K2 - Lógica de programação: K2.4 Operadores"
+   ]
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1"
+    ]
+   ],
+   "saida": [
+    "K1 - Organização de informações (todos os itens)"
+   ]
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1.2.2",
+     "K2"
+    ]
+   ],
+   "saida": [
+    "K1 - Organização de informações: K1.2 Representação (K1.2.2 Tabelas)",
+    "K2 - Registro padronizado (todos os itens)"
+   ]
+  },
+  {
+   "arvore": "minimo",
+   "args": [
+    [
+     "K1.1"
+    ]
+   ],
+   "saida": [
+    "K1 - Organização de informações: K1.1 Definição"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    [
+     "K1.1.1.1"
+    ]
+   ],
+   "saida": [
+    "K1 - N1: K1.1 N2 (K1.1.1.1 N4a)"
+   ]
+  },
+  {
+   "arvore": "profunda",
+   "args": [
+    [
+     "K1.1.1.1",
+     "K1.2"
+    ]
+   ],
+   "saida": [
+    "K1 - N1: K1.1 N2 (K1.1.1.1 N4a); K1.2 N2b"
+   ]
+  },
+  {
+   "arvore": "irmaos_mistos",
+   "args": [
+    [
+     "K1.2.1",
+     "K1.4"
+    ]
+   ],
+   "saida": [
+    "K1 - A: K1.2 ramo (K1.2.1 a); K1.4 folha"
+   ]
+  },
+  {
+   "arvore": "id_repetido",
+   "args": [
+    [
+     "K1.1"
+    ]
+   ],
+   "saida": []
+  },
+  {
+   "arvore": "texto_enfase",
+   "args": [
+    [
+     "K3.3.1"
+    ]
+   ],
+   "saida": [
+    "K3 - Estruturas (todos os itens)"
+   ]
+  },
+  {
+   "arvore": "id_numerico",
+   "args": [
+    [
+     2
+    ]
+   ],
+   "saida": [
+    "1 - Um: 2 Dois"
+   ]
+  },
+  {
+   "arvore": "filho_sem_id",
+   "args": [
+    [
+     "K1.2"
+    ]
+   ],
+   "saida": [
+    "K1 - A: K1.2 y"
+   ]
+  }
+ ]
+}

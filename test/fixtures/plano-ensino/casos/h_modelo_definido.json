@@ -1,0 +1,2974 @@
+{
+ "meta": {
+  "cliente": "SENAI-SP",
+  "documento": "Plano de Ensino",
+  "versao": "v0.1",
+  "status": "Rascunho",
+  "data_versao": "30/11/2026",
+  "marca": {
+   "nome_empresa": "SENAI-SP",
+   "logo_path": null,
+   "cor_primaria": "#000000",
+   "cor_secundaria": "#F2F2F2",
+   "fonte": "Arial",
+   "cor_texto_sobre_primaria": "#FFFFFF",
+   "cor_texto": "#000000",
+   "cor_borda": "#777777",
+   "cor_zebra": "#FAFAFA",
+   "cor_linha_cabecalho": "#000000",
+   "cor_linha_rodape": "#A0A0A0",
+   "referencia_estrutural": "MSEP - SENAI-SP",
+   "fonte_progressao": "Arial Unicode MS",
+   "descricao_logo": "Logotipo SENAI São Paulo"
+  }
+ },
+ "identificacao": {
+  "instituicao_unidade": "Definido no plano da turma",
+  "curso": "Aprendizagem Industrial - Assistente de Suporte em Tecnologia da Informação",
+  "eixo": "Informação e Comunicação",
+  "modulo": "Módulo Introdutório - Função 1 e 2",
+  "uc": "Lógica de Programação e Versionamento",
+  "sigla": "LPV",
+  "carga_horaria": 80,
+  "encontros": 20,
+  "horas_por_encontro": 4,
+  "periodicidade": "Definido no plano da turma",
+  "num_sas": 5,
+  "modalidade": "Presencial",
+  "periodo": "Definido no plano da turma",
+  "turma": "Definido no plano da turma",
+  "turno": "Definido no plano da turma",
+  "num_alunos": "Definido no plano da turma",
+  "docente": "Definido no plano da turma",
+  "ambientes": [
+   "Sala de aula",
+   "Laboratório de informática"
+  ],
+  "softwares_recursos": [
+   "Python 3 (gratuito, multiplataforma)",
+   "Editor Thonny ou VS Code",
+   "Git",
+   "Plataforma em nuvem GitHub (GitLab ou Bitbucket como alternativas), com conta conforme orientação da unidade",
+   "Ferramenta de diagramação para fluxogramas, ou papel e canetas",
+   "Projetor e acesso à internet conforme disponibilidade"
+  ],
+  "plano_de_curso_ref": "Plano de Curso CAI Assistente de Suporte em Tecnologia da Informação (SENAI-SP, 2026) - Ementa de Conteúdos Formativos"
+ },
+ "objetivo_uc": "Desenvolver capacidades básicas e socioemocionais que permitam desenvolver algoritmos, por meio de lógica de programação e versionamento, para resolução de problemas.",
+ "capacidades_basicas": [
+  {
+   "id": "CB01",
+   "texto": "Representar algoritmos para resolução de problemas computacionais."
+  },
+  {
+   "id": "CB02",
+   "texto": "Criar algoritmos por meio de linguagens de programação."
+  },
+  {
+   "id": "CB03",
+   "texto": "Aplicar estruturas de programação para tomada de decisões e repetições."
+  },
+  {
+   "id": "CB04",
+   "texto": "Criar funções de tarefas específicas, de acordo com princípios de código limpo."
+  },
+  {
+   "id": "CB05",
+   "texto": "Realizar versionamento por meio de repositórios."
+  }
+ ],
+ "capacidades_socioemocionais": [
+  {
+   "id": "CS01",
+   "grupo": "Autogestão",
+   "texto": "Planejar ações."
+  },
+  {
+   "id": "CS02",
+   "grupo": "Pensamento analítico",
+   "texto": "Demonstrar raciocínio lógico"
+  },
+  {
+   "id": "CS03",
+   "grupo": "Resolução de problemas complexos",
+   "texto": "Demonstrar capacidade de definição do problema."
+  }
+ ],
+ "conhecimentos": [
+  {
+   "id": "K1",
+   "texto": "Algoritmos",
+   "filhos": [
+    {
+     "id": "K1.1",
+     "texto": "Definição",
+     "filhos": []
+    },
+    {
+     "id": "K1.2",
+     "texto": "Estruturas",
+     "filhos": [
+      {
+       "id": "K1.2.1",
+       "texto": "Sequência",
+       "filhos": []
+      },
+      {
+       "id": "K1.2.2",
+       "texto": "Decisão",
+       "filhos": []
+      },
+      {
+       "id": "K1.2.3",
+       "texto": "Repetição",
+       "filhos": []
+      }
+     ]
+    },
+    {
+     "id": "K1.3",
+     "texto": "Representação",
+     "filhos": [
+      {
+       "id": "K1.3.1",
+       "texto": "Descrição narrativa",
+       "filhos": []
+      },
+      {
+       "id": "K1.3.2",
+       "texto": "Fluxogramas",
+       "filhos": []
+      },
+      {
+       "id": "K1.3.3",
+       "texto": "Pseudocódigo",
+       "filhos": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "texto": "Lógica de programação",
+   "filhos": [
+    {
+     "id": "K2.1",
+     "texto": "Variáveis",
+     "filhos": []
+    },
+    {
+     "id": "K2.2",
+     "texto": "Constantes",
+     "filhos": []
+    },
+    {
+     "id": "K2.3",
+     "texto": "Tipos de dados",
+     "filhos": []
+    },
+    {
+     "id": "K2.4",
+     "texto": "Operadores",
+     "filhos": [
+      {
+       "id": "K2.4.1",
+       "texto": "Atribuições",
+       "filhos": []
+      },
+      {
+       "id": "K2.4.2",
+       "texto": "Aritméticos",
+       "filhos": []
+      },
+      {
+       "id": "K2.4.3",
+       "texto": "Relacionais",
+       "filhos": []
+      },
+      {
+       "id": "K2.4.4",
+       "texto": "Lógicos",
+       "filhos": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "K3",
+   "texto": "Estruturas de programação",
+   "filhos": [
+    {
+     "id": "K3.1",
+     "texto": "Condicionais",
+     "filhos": [
+      {
+       "id": "K3.1.1",
+       "texto": "Simples",
+       "filhos": []
+      },
+      {
+       "id": "K3.1.2",
+       "texto": "Composta",
+       "filhos": []
+      },
+      {
+       "id": "K3.1.3",
+       "texto": "Encadeada",
+       "filhos": []
+      }
+     ]
+    },
+    {
+     "id": "K3.2",
+     "texto": "Laços de repetição",
+     "filhos": [
+      {
+       "id": "K3.2.1",
+       "texto": "Contador",
+       "filhos": []
+      },
+      {
+       "id": "K3.2.2",
+       "texto": "Condicional",
+       "filhos": []
+      }
+     ]
+    },
+    {
+     "id": "K3.3",
+     "texto": "*Array*",
+     "filhos": [
+      {
+       "id": "K3.3.1",
+       "texto": "Vetores",
+       "filhos": []
+      },
+      {
+       "id": "K3.3.2",
+       "texto": "Matrizes",
+       "filhos": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "K4",
+   "texto": "Funções",
+   "filhos": [
+    {
+     "id": "K4.1",
+     "texto": "Definição",
+     "filhos": []
+    },
+    {
+     "id": "K4.2",
+     "texto": "Escopo",
+     "filhos": []
+    },
+    {
+     "id": "K4.3",
+     "texto": "Tipos",
+     "filhos": [
+      {
+       "id": "K4.3.1",
+       "texto": "Parametrizada",
+       "filhos": []
+      },
+      {
+       "id": "K4.3.2",
+       "texto": "Não parametrizada",
+       "filhos": []
+      },
+      {
+       "id": "K4.3.3",
+       "texto": "Com retorno",
+       "filhos": []
+      },
+      {
+       "id": "K4.3.4",
+       "texto": "Sem retorno",
+       "filhos": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "K5",
+   "texto": "Código limpo",
+   "filhos": [
+    {
+     "id": "K5.1",
+     "texto": "Definição",
+     "filhos": []
+    },
+    {
+     "id": "K5.2",
+     "texto": "Indentação",
+     "filhos": []
+    },
+    {
+     "id": "K5.3",
+     "texto": "Nomenclaturas",
+     "filhos": []
+    },
+    {
+     "id": "K5.4",
+     "texto": "Organização",
+     "filhos": []
+    }
+   ]
+  },
+  {
+   "id": "K6",
+   "texto": "Sistemas de controle de versões distribuídos",
+   "filhos": [
+    {
+     "id": "K6.1",
+     "texto": "Definição",
+     "filhos": []
+    },
+    {
+     "id": "K6.2",
+     "texto": "Objetivos",
+     "filhos": []
+    },
+    {
+     "id": "K6.3",
+     "texto": "Evolução",
+     "filhos": []
+    },
+    {
+     "id": "K6.4",
+     "texto": "Comandos",
+     "filhos": []
+    },
+    {
+     "id": "K6.5",
+     "texto": "Plataformas em nuvem",
+     "filhos": []
+    }
+   ]
+  }
+ ],
+ "recomendacoes_metodologicas_oficiais": [
+  "Sugere-se para o controle de versionamento o uso da ferramenta *Git,* e para plataformas em nuvem: *Github*, *GitLab* e *BitBucket* dentre outras."
+ ],
+ "referencias_basicas": [
+  "PASCHOALINI, Glauber Roberto. **Princípios de Lógica de Programação**. São Paulo: SENAI-SP Editora, 2019.",
+  "SILVA, Jucelino Pinheiro de Andrade da. **Lógica de Programação e Algoritmos**. – 1. ed. – São Paulo: SENAI-SP Editora, 2025."
+ ],
+ "referencias_complementares": [
+  "MENEZES, Nilo Ney Coutinho. **Introdução à Programação com Python: Algoritmos e Lógica de Programação para Iniciantes**. 4. ed. São Paulo: Novatec, 2024.",
+  "MANZANO, José Augusto Navarro Garcia; OLIVEIRA, Jayr Figueiredo de. **Algoritmos: Lógica para Desenvolvimento de Programação Imperativa de Computadores.** 30. ed. Rio de Janeiro: LTC, 2025.",
+  "SKOULIKARI, Anna. **Aprendendo Git: Um Guia Prático e Visual para os Fundamentos do Git**. São Paulo: Novatec Editora, 2024."
+ ],
+ "observacoes_fonte": [
+  "Numeração dos conhecimentos: na tabela da ementa, '4. Funções' e '5. Código limpo' estão na mesma linha da capacidade 4, e '6. Sistemas de controle de versões distribuídos' está na linha da capacidade 5. A numeração dos conhecimentos (1 a 6) não corresponde à das capacidades básicas (1 a 5). Adotado: K1 Algoritmos, K2 Lógica de programação, K3 Estruturas de programação, K4 Funções, K5 Código limpo e K6 Sistemas de controle de versões distribuídos, com o texto literal preservado. Assim, CB04 corresponde a K4 e K5, e CB05 a K6.",
+  "Na ementa, os subitens dos conhecimentos são numerados por nível. Os códigos K1.1, K1.2.1 etc. foram atribuídos pela posição na árvore; os códigos CB01–CB05 e CS01–CS03 seguem a ordem da ementa.",
+  "A faixa da ementa diz 'Competências Específicas e Socioemocionais', embora a UC traga Capacidades Básicas; a confirmar com o cliente.",
+  "A categoria 'Autogestão' (CS01 - Planejar ações) é usada na UC, mas não aparece entre as competências socioemocionais do perfil profissional do Plano de Curso. A confirmar com o cliente.",
+  "Grafia literal mantida nos dados oficiais: '*Array*' em itálico, as plataformas em itálico ('*Git,*', '*Github*', '*GitLab*', '*BitBucket*') e a capacidade CS02 'Demonstrar raciocínio lógico', que na ementa não tem ponto final. Nos demais textos deste plano, adotam-se as grafias oficiais das plataformas: GitHub, GitLab e Bitbucket.",
+  "O cabeçalho da ementa diz 'MÓDULO INTRODUTÓRIO - FUNÇÃO 1 e 2', e o da UC seguinte diz 'FUNÇÕES 1 e 2'. O plano usa a grafia do cabeçalho desta UC.",
+  "Nas referências, os traços duplos da ementa foram grafados como travessão curto ('–'); o restante foi transcrito literalmente.",
+  "As referências básicas e complementares da ementa foram incluídas no bloco de referências deste plano.",
+  "A sigla LPV não consta da ementa; foi criada pelo projeto para identificar o documento e deve ser confirmada pelo cliente.",
+  "Ponto de atenção: os aprendizes podem ser menores de idade (o curso admite a partir de 14 anos). A conta em plataforma de nuvem segue a orientação da unidade e os termos da plataforma, os repositórios contêm só dados fictícios e, nas estações compartilhadas, a sessão é encerrada e a credencial salva é removida ao fim de cada aula."
+ ],
+ "diagnostico_turma": {
+  "perfil_esperado": "Perfil esperado, a confirmar pelo docente: turma de Aprendizagem Industrial com estudantes a partir de 14 anos completos e com idade que permita concluir o curso antes dos 24 anos, conforme os requisitos de acesso do Plano de Curso; parte deles é menor de idade. A UC é do Módulo Introdutório e não exige pré-requisito de programação. Espera-se familiaridade desigual com computador e pouca ou nenhuma experiência com programação e com Git.",
+  "conhecimentos_previos": [
+   "Leitura e interpretação de textos curtos e de instruções passo a passo.",
+   "Operações matemáticas básicas, comparação de valores e conversão entre horas e minutos.",
+   "Uso básico de computador: teclado, mouse, arquivos e pastas.",
+   "Organização de tarefas do dia a dia em sequência (base para a noção de algoritmo)."
+  ],
+  "atividade_diagnostica": "No E1, sem peso classificatório: (1) atividade \"robô obediente\", em que as duplas escrevem instruções para ligar um computador e entrar no sistema e o docente as executa ao pé da letra, revelando passos ausentes ou ambíguos; (2) levantamento oral do que a turma já sabe sobre programação; (3) questionário curto no ticket de saída sobre uso de computador, arquivos, digitação e experiência com programação. O resultado orienta o primeiro contato com o ambiente de programação no E5.",
+  "ajustes_previstos": "A preencher pelo docente após a atividade diagnóstica (por exemplo: formação de duplas com níveis diferentes, ritmo da SA02, apoio extra em digitação e uso de arquivos, roteiros com mais exemplos resolvidos)."
+ },
+ "metodologia": {
+  "principios": [
+   "Ativação de conhecimentos prévios e diagnóstico sem peso classificatório.",
+   "Apresentação de uma necessidade profissional plausível no cenário da Vetralis, começando pela definição do problema (entrada, processamento e saída).",
+   "Representação antes do código: descrição narrativa, fluxograma, pseudocódigo e teste de mesa.",
+   "Demonstração curta no editor (codificação ao vivo), explicação e prática guiada.",
+   "Exercício semelhante com apoio parcial, em pares com troca de papéis, e registro individual.",
+   "Desafio contextualizado com produto observável: programa testado e versionado.",
+   "Testes com casos fornecidos, revisão por critérios, feedback, correção, nova tentativa e recuperação paralela."
+  ],
+  "estrategias_desafiadoras": [
+   "Situação-problema nas SA01, SA02 e SA03; estudo de caso (script legado) na SA04; projeto integrador na SA05.",
+   "Pesquisa aplicada como opção do docente no E7 (evolução dos sistemas de controle de versões) ou no E18 (comparação de plataformas em nuvem).",
+   "Linguagem sugerida: Python, pela sintaxe enxuta e pela ponte quase direta com o pseudocódigo; pseudocódigo em português estruturado, como nas referências básicas.",
+   "Python, git tag, branches e pull request, README em Markdown e roteiro de testes de aceitação são escolhas didáticas deste plano para trabalhar K2 a K6; não constam da ementa.",
+   "Versionamento como rotina desde o E5: commit a cada etapa planejada (SA02), um commit por funcionalidade (SA03), branch e merge na refatoração (SA04) e publicação em plataforma em nuvem (SA05).",
+   "Teste de mesa, casos de teste e histórico de commits como evidências do processo, além do produto.",
+   "Capacidades socioemocionais: CS02 em todas as SAs; CS03 na abertura das situações-problema; CS01 no planejamento de entregas, commits, refatoração e cronograma do projeto."
+  ],
+  "cenario": {
+   "empresa": "Vetralis Serviços Técnicos (fictícia, vetralis.test)",
+   "descricao": "manutenção e assistência técnica de equipamentos para usinas e indústrias metalmecânicas, em Sertãozinho (SP).",
+   "setores": "atendimento (balcão), administração e estoque, que passaram de 12 para 28 postos de trabalho.",
+   "situacao": "pedidos de ajuda chegam por telefone, papel e conversa de corredor, sem procedimento, prioridade ou controle dos postos; programas ficam em arquivos soltos como 'calculadora_final_v2_agora_vai.py'.",
+   "percurso": "os estudantes atuam como aprendizes da equipe de suporte: padronizam procedimentos como algoritmos, criam a calculadora de tempo de atendimento e o triador de chamados, refatoram em funções, versionam com Git e publicam uma ferramenta integrada no GitHub.",
+   "personagens": [
+    {
+     "nome": "Lia Prado",
+     "papel": "aprendiz de suporte técnico em TI e protagonista, papel que os estudantes assumem."
+    },
+    {
+     "nome": "Rogério Tavares",
+     "papel": "técnico de suporte e redes; orienta a aprendiz, exige registro e histórico e é o 'dono' do código legado da SA04."
+    },
+    {
+     "nome": "Sônia Bastos",
+     "papel": "coordenadora do atendimento; descreve os problemas pelo sintoma e é a cliente da ferramenta do projeto integrador."
+    }
+   ],
+   "restricoes": "somente dados fictícios (ex.: suporte@vetralis.test), nenhum dado pessoal nos repositórios e conta em plataforma de nuvem conforme orientação da unidade."
+  },
+  "progressao": "representar o problema (SA01) -> programar e versionar (SA02) -> decidir, repetir e organizar dados (SA03) -> refatorar em funções (SA04) -> integrar e publicar na nuvem (SA05)."
+ },
+ "arquitetura": [
+  {
+   "sa": "SA01",
+   "titulo": "Do pedido de ajuda ao passo a passo: algoritmos do suporte",
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB01",
+    "CS01",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.2.3",
+    "K1.3.1",
+    "K1.3.2",
+    "K1.3.3"
+   ],
+   "encontros": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "carga": 16,
+   "produto": "Caderno de algoritmos do suporte: 3 procedimentos recorrentes em descrição narrativa, fluxograma e pseudocódigo, com teste de mesa e quadro de tarefas da equipe."
+  },
+  {
+   "sa": "SA02",
+   "titulo": "Primeiro programa e primeiro repositório do suporte",
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB02",
+    "CB05",
+    "CS01",
+    "CS02"
+   ],
+   "conhecimentos": [
+    "K1.3.3",
+    "K2.1",
+    "K2.2",
+    "K2.3",
+    "K2.4.1",
+    "K2.4.2",
+    "K2.4.3",
+    "K2.4.4",
+    "K6.1",
+    "K6.2",
+    "K6.3",
+    "K6.4"
+   ],
+   "encontros": [
+    5,
+    6,
+    7
+   ],
+   "carga": 12,
+   "produto": "Repositório Git local \"suporte-vetralis\" com atendimento.py e calculadora_atendimento.py (duração do chamado e prazo), registrados em commits que seguem o plano da dupla."
+  },
+  {
+   "sa": "SA03",
+   "titulo": "Triagem de chamados e inventário dos 28 postos",
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB02",
+    "CB03",
+    "CB05",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K1.2.2",
+    "K1.2.3",
+    "K2.4.3",
+    "K2.4.4",
+    "K3.1.1",
+    "K3.1.2",
+    "K3.1.3",
+    "K3.2.1",
+    "K3.2.2",
+    "K3.3.1",
+    "K3.3.2",
+    "K6.4"
+   ],
+   "encontros": [
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "carga": 20,
+   "produto": "Triador de chamados v1 (triador.py), versionado com um commit por funcionalidade: prioridade pela regra oficial, menu em laço, chamados do dia e matriz dos 28 postos."
+  },
+  {
+   "sa": "SA04",
+   "titulo": "Código que a equipe entende: funções e código limpo",
+   "estrategia": "Estudo de caso",
+   "capacidades": [
+    "CB04",
+    "CB05",
+    "CS01",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K4.1",
+    "K4.2",
+    "K4.3.1",
+    "K4.3.2",
+    "K4.3.3",
+    "K4.3.4",
+    "K5.1",
+    "K5.2",
+    "K5.3",
+    "K5.4",
+    "K6.4"
+   ],
+   "encontros": [
+    13,
+    14,
+    15,
+    16
+   ],
+   "carga": 16,
+   "produto": "Triador v2 (triador.py) refatorado em funções, com código limpo e o mesmo comportamento da v1, feito na branch refatoracao e integrado à main com a tag v2."
+  },
+  {
+   "sa": "SA05",
+   "titulo": "Projeto integrador: ferramenta de apoio ao suporte da Vetralis",
+   "estrategia": "Projeto (projeto integrador)",
+   "capacidades": [
+    "CB01",
+    "CB02",
+    "CB03",
+    "CB04",
+    "CB05",
+    "CS01",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K1.3.2",
+    "K1.3.3",
+    "K3.1.3",
+    "K3.2.2",
+    "K3.3.1",
+    "K3.3.2",
+    "K4.3.1",
+    "K4.3.3",
+    "K5.3",
+    "K5.4",
+    "K6.1",
+    "K6.2",
+    "K6.4",
+    "K6.5"
+   ],
+   "encontros": [
+    17,
+    18,
+    19,
+    20
+   ],
+   "carga": 16,
+   "produto": "Repositório publicado no GitHub com a Ferramenta de apoio ao suporte em Python (triagem, inventário dos 28 postos, resumo do dia), README e pasta docs/."
+  }
+ ],
+ "sas": [
+  {
+   "id": "SA01",
+   "titulo": "Do pedido de ajuda ao passo a passo: algoritmos do suporte",
+   "carga": 16,
+   "encontros": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB01",
+    "CS01",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K1.1",
+    "K1.2.1",
+    "K1.2.2",
+    "K1.2.3",
+    "K1.3.1",
+    "K1.3.2",
+    "K1.3.3"
+   ],
+   "contextualizacao": {
+    "cenario": "A Vetralis Serviços Técnicos (empresa fictícia de Sertãozinho, SP) passou de 12 para 28 postos de trabalho nos setores de atendimento, administração e estoque. Os pedidos de ajuda chegam por telefone, papel e conversa de corredor.",
+    "problema": "Sônia Bastos, coordenadora do atendimento, descreve os problemas pelo sintoma (\"a internet caiu\"), e cada pessoa do suporte resolve de um jeito, sem procedimento padrão.",
+    "consequencias": "O mesmo problema é atendido várias vezes, passos importantes são esquecidos e ninguém consegue repetir uma solução que deu certo.",
+    "papel_estudante": "Os estudantes atuarão como aprendizes da equipe de suporte da Vetralis, ao lado de Lia Prado, atendendo ao pedido do técnico Rogério Tavares para padronizar os atendimentos mais comuns.",
+    "relacao_curricular": "A SA desenvolve a representação de algoritmos (CB01), base para os programas em Python das SAs seguintes.",
+    "finalidade": "Criar procedimentos claros, que qualquer pessoa da equipe consiga seguir, usando apenas papel e raciocínio lógico, sem pré-requisito de programação."
+   },
+   "desafio": "Definir o problema a partir do sintoma relatado pela cliente e representar 3 procedimentos recorrentes do suporte em descrição narrativa, fluxograma e pseudocódigo, comprovando o funcionamento de cada um por teste de mesa, para entregar o Caderno de algoritmos do suporte da Vetralis ao técnico Rogério.",
+   "produto_principal": "Caderno de algoritmos do suporte: 3 procedimentos recorrentes em descrição narrativa, fluxograma e pseudocódigo, com teste de mesa e quadro de tarefas da equipe.",
+   "resultados_esperados": [
+    {
+     "id": "R1",
+     "texto": "Problema de atendimento definido a partir do sintoma relatado, com entrada, processamento e saída identificados."
+    },
+    {
+     "id": "R2",
+     "texto": "Três procedimentos em descrição narrativa, com passos numerados, em ordem lógica e sem ambiguidade: (1) reiniciar estação e roteador; (2) verificar \"a internet caiu\" com até 3 tentativas; (3) conferir os postos de um setor."
+    },
+    {
+     "id": "R3",
+     "texto": "Fluxogramas com simbologia básica correta, contendo sequência, decisão e repetição."
+    },
+    {
+     "id": "R4",
+     "texto": "Pseudocódigo em português estruturado, coerente com o fluxograma do mesmo procedimento."
+    },
+    {
+     "id": "R5",
+     "texto": "Testes de mesa que comprovam o funcionamento dos algoritmos, com erros encontrados e corrigidos."
+    },
+    {
+     "id": "R6",
+     "texto": "Quadro de tarefas da equipe para a produção do caderno, com responsáveis, entregas e prazos."
+    }
+   ],
+   "criterios": [
+    {
+     "id": "SA01-C1",
+     "resultado": "R1",
+     "capacidade": "CS03",
+     "criterio": "Reescreve o pedido \"a internet caiu\" como problema no quadro entrada–processamento–saída (o que já se sabe, o que verificar e o que indica o fim do atendimento) e, quando sorteado, explica oralmente cada parte do quadro da equipe.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C2",
+     "resultado": "R1",
+     "capacidade": "CS03",
+     "criterio": "Formula pelo menos 3 perguntas de esclarecimento à solicitante antes de propor a solução (por exemplo: o problema é em um posto ou no setor inteiro? desde quando?).",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA01-C3",
+     "resultado": "R2",
+     "capacidade": "CB01",
+     "criterio": "Escreve cada procedimento em passos numerados, um por linha, cada um iniciado por verbo no infinitivo, com início e fim definidos e sem passos fora de ordem.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C4",
+     "resultado": "R2",
+     "capacidade": "CB01",
+     "criterio": "Redige a descrição narrativa de modo que um colega de outra equipe consiga executá-la ao pé da letra sem pedir explicação.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA01-C5",
+     "resultado": "R3",
+     "capacidade": "CB01",
+     "criterio": "Usa os símbolos corretos de início/fim, processo, decisão e entrada/saída, liga-os com setas na direção do fluxo e rotula as duas saídas de cada decisão (Sim/Não).",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C6",
+     "resultado": "R3",
+     "capacidade": "CS02",
+     "criterio": "Representa a repetição \"testar a conexão até 3 tentativas\" com retorno do fluxo a uma decisão, contador de tentativas e condição de parada explícita, sem caminho que leve a laço infinito.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C7",
+     "resultado": "R4",
+     "capacidade": "CB01",
+     "criterio": "Escreve o pseudocódigo com as palavras-chave do português estruturado (início/fim, leia, escreva, se/senão/fimse, enquanto/fimenquanto ou para/fimpara) e recuo nos blocos internos.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C8",
+     "resultado": "R4",
+     "capacidade": "CB01",
+     "criterio": "Mantém correspondência entre cada símbolo do fluxograma e a linha equivalente do pseudocódigo do mesmo procedimento, sem passos a mais ou a menos.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA01-C9",
+     "resultado": "R5",
+     "capacidade": "CS02",
+     "criterio": "Registra na própria folha o teste de mesa em tabela, com o valor de cada variável e a saída a cada passo, para 2 casos do procedimento 2 (conexão volta na 2ª tentativa; conexão falha nas 3 tentativas).",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C10",
+     "resultado": "R5",
+     "capacidade": "CS02",
+     "criterio": "Encontra pelo menos um erro de lógica no teste de mesa (próprio ou de outra equipe) e registra o trecho antes e depois da correção.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA01-C11",
+     "resultado": "R6",
+     "capacidade": "CS01",
+     "criterio": "Monta com a equipe o quadro de tarefas com responsável, entrega e horário-limite para cada um dos 3 procedimentos antes de iniciar a produção e, quando perguntado, informa a própria tarefa e o prazo.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C12",
+     "resultado": "R6",
+     "capacidade": "CS01",
+     "criterio": "No ponto de checagem, compara o andamento com o quadro de tarefas e redistribui as tarefas quando uma etapa está atrasada.",
+     "tipo": "desejavel"
+    }
+   ],
+   "instrumentos": [
+    {
+     "id": "I1",
+     "nome": "Lista de verificação",
+     "descricao": "Itens Sim/Não/Parcial ligados aos critérios SA01-C3, C5, C6, C7, C8 e C9, usada pelas equipes durante a produção e pelo docente na entrega."
+    },
+    {
+     "id": "I2",
+     "nome": "Ficha de observação",
+     "descricao": "Registro por aprendiz, organizado por equipe, das evidências de definição do problema (CS03), raciocínio lógico (CS02) e planejamento de ações (CS01). Nos produtos coletivos, a evidência individual vem de pergunta dirigida a um integrante sorteado, do ticket de saída ou de commits próprios. Sem dados pessoais além do nome do aprendiz na turma."
+    },
+    {
+     "id": "I3",
+     "nome": "Caderno de algoritmos",
+     "descricao": "Análise do produto entregue (3 procedimentos × 3 representações, testes de mesa e quadro de tarefas) com base nos critérios da SA."
+    },
+    {
+     "id": "I4",
+     "nome": "Teste de mesa cruzado",
+     "descricao": "Folha em que uma equipe executa o algoritmo de outra com casos fornecidos pelo docente, registra a tabela de variáveis e aponta erros; serve de coavaliação."
+    },
+    {
+     "id": "I5",
+     "nome": "Ticket de saída",
+     "descricao": "Pergunta curta respondida individualmente no fim do encontro, para verificar o entendimento do dia e orientar a retomada no encontro seguinte."
+    }
+   ],
+   "recuperacao": "Contínua. Os tickets de saída (I5) e a ficha de observação (I2) indicam quem precisa de apoio já no encontro seguinte. Quem não atinge um critério crítico recebe devolutiva específica, refaz o trecho com roteiro guiado (exemplo resolvido + exercício semelhante) e apresenta nova evidência no mesmo encontro ou no E4. O que restar é retomado no E5, na conversão do algoritmo para Python.",
+   "aulas": [
+    {
+     "n": 1,
+     "data": "Definida no plano da turma",
+     "foco": "Do sintoma ao problema: algoritmo e narrativa.",
+     "carga": 4,
+     "capacidades": [
+      "CB01",
+      "CS02",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K1.1",
+      "K1.2.1",
+      "K1.3.1"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h50",
+       "atividade": "Acolhida, cenário e \"robô obediente\"."
+      },
+      {
+       "tempo": "0h50–1h50",
+       "atividade": "Mediação: algoritmo e entrada–processamento–saída; \"a internet caiu\"."
+      },
+      {
+       "tempo": "1h50–3h40",
+       "atividade": "Equipes definem o problema e narram o procedimento 1; colega executa."
+      },
+      {
+       "tempo": "3h40–4h00",
+       "atividade": "Síntese e ticket com questionário."
+      }
+     ],
+     "recursos": [
+      "Laboratório ou sala de aula",
+      "Projetor",
+      "Roteiro \"Pedido de Sônia\"",
+      "Modelo do quadro entrada–processamento–saída"
+     ],
+     "criterios": [
+      "SA01-C1",
+      "SA01-C2",
+      "SA01-C3",
+      "SA01-C4"
+     ],
+     "instrumentos": [
+      "I2",
+      "I5"
+     ],
+     "evidencias": "Quadro entrada–processamento–saída; procedimento 1 narrado; ticket.",
+     "recuperacao": "Refazer o quadro com pedido mais simples, com apoio."
+    },
+    {
+     "n": 2,
+     "data": "Definida no plano da turma",
+     "foco": "Fluxograma: simbologia, sequência e decisão.",
+     "carga": 4,
+     "capacidades": [
+      "CB01",
+      "CS02",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K1.2.1",
+      "K1.2.2",
+      "K1.3.2"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h20",
+       "atividade": "Retomada dos tickets do E1."
+      },
+      {
+       "tempo": "0h20–1h20",
+       "atividade": "Mediação: símbolos e decisão; cartões (\"luz do roteador\")."
+      },
+      {
+       "tempo": "1h20–3h40",
+       "atividade": "Fluxograma do procedimento 1 e início do 2; galeria."
+      },
+      {
+       "tempo": "3h40–4h00",
+       "atividade": "Ajustes pelos post-its da galeria e ticket."
+      }
+     ],
+     "recursos": [
+      "Cartões de símbolos",
+      "Papel A3 e post-its",
+      "Editor de diagramas (opcional)",
+      "Lista de verificação"
+     ],
+     "criterios": [
+      "SA01-C2",
+      "SA01-C5"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I5"
+     ],
+     "evidencias": "Fluxograma do procedimento 1; procedimento 2 com decisões Sim/Não.",
+     "recuperacao": "Refazer \"luz do roteador\" com cartões e conferência do docente."
+    },
+    {
+     "n": 3,
+     "data": "Definida no plano da turma",
+     "foco": "Repetição, pseudocódigo e teste de mesa.",
+     "carga": 4,
+     "capacidades": [
+      "CB01",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K1.2.2",
+      "K1.2.3",
+      "K1.3.2",
+      "K1.3.3"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h15",
+       "atividade": "Turma corrige um fluxograma com 2 erros."
+      },
+      {
+       "tempo": "0h15–1h30",
+       "atividade": "Mediação: repetição, condição de parada e pseudocódigo."
+      },
+      {
+       "tempo": "1h30–3h40",
+       "atividade": "Equipes completam o procedimento 2 e testam 2 casos."
+      },
+      {
+       "tempo": "3h40–4h00",
+       "atividade": "Socialização dos laços e ticket de saída."
+      }
+     ],
+     "recursos": [
+      "Fluxograma projetado com erros",
+      "Modelo de pseudocódigo",
+      "Folha de teste de mesa",
+      "Lista fictícia de postos"
+     ],
+     "criterios": [
+      "SA01-C6",
+      "SA01-C7",
+      "SA01-C8",
+      "SA01-C9"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I5"
+     ],
+     "evidencias": "Procedimento 2 com repetição; pseudocódigos; teste de mesa de 2 casos.",
+     "recuperacao": "Teste de mesa de laço curto (contar de 1 a 3), com apoio."
+    },
+    {
+     "n": 4,
+     "data": "Definida no plano da turma",
+     "foco": "Entrega do Caderno de algoritmos e avaliação.",
+     "carga": 4,
+     "capacidades": [
+      "CB01",
+      "CS01",
+      "CS02",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K1.1",
+      "K1.2.1",
+      "K1.2.2",
+      "K1.2.3",
+      "K1.3.1",
+      "K1.3.2",
+      "K1.3.3"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h50",
+       "atividade": "Pedido de \"Rogério\"; quadro de tarefas."
+      },
+      {
+       "tempo": "0h50–2h30",
+       "atividade": "Produção dos 3 procedimentos; checagem às 2h20."
+      },
+      {
+       "tempo": "2h30–3h40",
+       "atividade": "Teste de mesa cruzado, correções e apresentação a \"Rogério\"."
+      },
+      {
+       "tempo": "3h40–4h00",
+       "atividade": "Entrega, autoavaliação e ponte."
+      }
+     ],
+     "recursos": [
+      "Lista de verificação",
+      "Modelo de quadro de tarefas",
+      "Folha de teste cruzado",
+      "Papel A3 e cartões"
+     ],
+     "criterios": [
+      "SA01-C1",
+      "SA01-C2",
+      "SA01-C3",
+      "SA01-C4",
+      "SA01-C5",
+      "SA01-C6",
+      "SA01-C7",
+      "SA01-C8",
+      "SA01-C9",
+      "SA01-C10",
+      "SA01-C11",
+      "SA01-C12"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I3",
+      "I4"
+     ],
+     "evidencias": "Caderno entregue; quadro de tarefas; folhas de teste cruzado.",
+     "recuperacao": "Refazer o trecho pendente com roteiro; o que restar volta no E5."
+    }
+   ]
+  },
+  {
+   "id": "SA02",
+   "titulo": "Primeiro programa e primeiro repositório do suporte",
+   "carga": 12,
+   "encontros": [
+    5,
+    6,
+    7
+   ],
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB02",
+    "CB05",
+    "CS01",
+    "CS02"
+   ],
+   "conhecimentos": [
+    "K1.3.3",
+    "K2.1",
+    "K2.2",
+    "K2.3",
+    "K2.4.1",
+    "K2.4.2",
+    "K2.4.3",
+    "K2.4.4",
+    "K6.1",
+    "K6.2",
+    "K6.3",
+    "K6.4"
+   ],
+   "contextualizacao": {
+    "cenario": "Na Vetralis Serviços Técnicos (empresa fictícia), a equipe de suporte anota em papel a hora de abertura e de encerramento de cada chamado dos 28 postos.",
+    "problema": "No fim do dia, a equipe calcula à mão quanto durou cada atendimento e se passou do limite combinado com Sônia Bastos. As contas erram, e as soluções em Python que já existem ficam em arquivos soltos como \"calculadora_final_v2_agora_vai.py\".",
+    "consequencias": "Sônia recebe números diferentes a cada conferência e ninguém sabe qual arquivo é a versão certa nem o que mudou entre elas.",
+    "papel_estudante": "Os estudantes atuarão como aprendizes da equipe de suporte da Vetralis, ao lado de Lia Prado, atendendo ao pedido do técnico Rogério Tavares.",
+    "relacao_curricular": "Desenvolve a criação de algoritmos em linguagem de programação (CB02) e inicia o versionamento por repositório (CB05).",
+    "finalidade": "Automatizar o cálculo e registrar cada versão do programa com histórico confiável."
+   },
+   "desafio": "Transformar em Python o cálculo do tempo de atendimento que hoje é feito à mão: criar uma calculadora que receba a hora de abertura e de encerramento do chamado, calcule a duração, compare com o limite de atendimento definido como constante e informe se o atendimento ficou dentro do prazo. Desde o primeiro programa, registrar a evolução no repositório Git local \"suporte-vetralis\", em commits planejados e com mensagens que expliquem cada mudança.",
+   "produto_principal": "Repositório Git local \"suporte-vetralis\" com atendimento.py e calculadora_atendimento.py (duração do chamado e prazo), registrados em commits que seguem o plano da dupla.",
+   "resultados_esperados": [
+    {
+     "id": "R1",
+     "texto": "Algoritmo sequencial da SA01 convertido no programa atendimento.py, que executa sem erro, com variáveis, tipos de dados e atribuições corretos."
+    },
+    {
+     "id": "R2",
+     "texto": "Calculadora de tempo de atendimento que lê abertura e encerramento, calcula a duração em minutos, usa a constante LIMITE_ATENDIMENTO_MIN e operadores aritméticos, relacionais e lógicos e indica se o atendimento ficou dentro do prazo."
+    },
+    {
+     "id": "R3",
+     "texto": "Programa testado com casos definidos antes da execução, com resultado esperado e obtido registrados e erros corrigidos."
+    },
+    {
+     "id": "R4",
+     "texto": "Repositório Git local \"suporte-vetralis\" criado e configurado no E5, com os programas registrados em commits descritivos (pelo menos 3 para a calculadora), consultados com git log e git diff."
+    },
+    {
+     "id": "R5",
+     "texto": "Explicação, com palavras próprias, da definição, dos objetivos e da evolução dos sistemas de controle de versões."
+    },
+    {
+     "id": "R6",
+     "texto": "Plano de commits elaborado antes da programação da calculadora e comparado com o histórico final."
+    }
+   ],
+   "criterios": [
+    {
+     "id": "SA02-C1",
+     "resultado": "R1",
+     "capacidade": "CB02",
+     "criterio": "Converte o pseudocódigo do procedimento sequencial da SA01 em programa Python que executa sem erro e mantém a mesma ordem de passos (leia → input, escreva → print, ← → =).",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C2",
+     "resultado": "R1",
+     "capacidade": "CB02",
+     "criterio": "Nomeia as variáveis de forma descritiva, em minúsculas com sublinhado (por exemplo, hora_abertura), e converte o valor lido por input() com int() ou float() antes de usá-lo em cálculo.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C3",
+     "resultado": "R2",
+     "capacidade": "CB02",
+     "criterio": "Declara o limite de atendimento como constante em maiúsculas no início do programa (LIMITE_ATENDIMENTO_MIN) e usa a constante na comparação, sem repetir o número no meio do código.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C4",
+     "resultado": "R2",
+     "capacidade": "CB02",
+     "criterio": "Calcula a duração em minutos com operadores aritméticos (hora × 60 + minuto, encerramento − abertura) e obtém o valor correto em todos os casos da tabela de teste.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C5",
+     "resultado": "R2",
+     "capacidade": "CB02",
+     "criterio": "Usa operador relacional para guardar em variável do tipo bool se o atendimento ficou dentro do prazo (dentro_do_prazo = duracao <= LIMITE_ATENDIMENTO_MIN) e exibe esse resultado junto com a duração.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C6",
+     "resultado": "R2",
+     "capacidade": "CS02",
+     "criterio": "Monta uma expressão com operador lógico (and, or ou not) para conferir se o horário digitado é válido (por exemplo, 0 <= hora <= 23 and 0 <= minuto <= 59) e prevê o resultado True/False antes de executar.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA02-C7",
+     "resultado": "R3",
+     "capacidade": "CS02",
+     "criterio": "Calcula à mão o resultado esperado de pelo menos 4 casos (dentro do prazo, exatamente no limite, fora do prazo e atendimento que atravessa a hora cheia), executa o programa com cada um, registra o obtido e corrige toda divergência.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C8",
+     "resultado": "R3",
+     "capacidade": "CS02",
+     "criterio": "Lê a mensagem de erro do Python (NameError, TypeError, ValueError ou IndentationError), aponta a linha e a causa e registra a correção no quadro de erros.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA02-C9",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Cria o repositório \"suporte-vetralis\" com git init e registra atendimento.py no primeiro commit (git add e git commit -m).",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C10",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Configura user.name e user.email só no repositório (sem --global, porque a estação é compartilhada), com apelido da turma e e-mail fictício no domínio .test, sem dados pessoais.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C11",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Registra a calculadora em pelo menos 3 commits, cada um com uma única mudança coerente, comprovados por git log --oneline.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C12",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Escreve mensagens de commit que dizem o que mudou, com verbo no início (por exemplo, \"Adiciona constante de limite de atendimento\"), sem mensagens vagas como \"teste\", \"ajuste\" ou \"final\".",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C13",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Usa git diff e git log para mostrar quando e por que o limite mudou para 45 minutos.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA02-C14",
+     "resultado": "R5",
+     "capacidade": "CB05",
+     "criterio": "Explica, no ticket de saída ou oralmente quando sorteado, a diferença entre cópias manuais, controle centralizado e controle distribuído e cita 2 objetivos do controle de versões ligados ao caso da Vetralis.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C15",
+     "resultado": "R6",
+     "capacidade": "CS01",
+     "criterio": "Antes de programar a calculadora (E6), entrega o plano de commits com pelo menos 3 etapas em ordem, cada uma com a mensagem prevista, e segue esse plano durante a prática.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C16",
+     "resultado": "R6",
+     "capacidade": "CS01",
+     "criterio": "Compara o git log final com o plano de commits, registra o que mudou em relação ao planejado e anota uma melhoria para os commits da SA03.",
+     "tipo": "desejavel"
+    }
+   ],
+   "instrumentos": [
+    {
+     "id": "I1",
+     "nome": "Lista de verificação",
+     "descricao": "Itens Sim/Não/Parcial ligados aos critérios SA02-C1 a C5 e C9 a C12, usada pelas duplas como autoconferência e pelo docente na avaliação do E7."
+    },
+    {
+     "id": "I2",
+     "nome": "Ficha de observação",
+     "descricao": "Registro por aprendiz, organizado por dupla, das evidências de raciocínio lógico (CS02) na previsão de resultados e na correção de erros e de planejamento (CS01) no plano de commits. Nos produtos coletivos, a evidência individual vem de pergunta dirigida a um integrante sorteado, do ticket de saída ou de commits próprios. Sem dados pessoais além do nome do aprendiz na turma."
+    },
+    {
+     "id": "I3",
+     "nome": "Repositório (produto)",
+     "descricao": "Análise dos programas executados com casos sorteados pelo docente e do histórico (git log --oneline e git show), com base nos critérios da SA."
+    },
+    {
+     "id": "I4",
+     "nome": "Casos de teste e quadro de erros",
+     "descricao": "Folha da dupla com os casos (entradas, esperado calculado à mão, obtido) e com os erros do Python encontrados, a causa e a correção."
+    },
+    {
+     "id": "I5",
+     "nome": "Plano de commits",
+     "descricao": "Etapas e mensagens previstas pela dupla antes do E6, comparadas no E7 com o git log final."
+    },
+    {
+     "id": "I6",
+     "nome": "Ticket de saída",
+     "descricao": "Pergunta curta respondida individualmente no fim do encontro, para verificar o entendimento do dia e orientar a retomada no encontro seguinte."
+    }
+   ],
+   "recuperacao": "Contínua. Os tickets de saída (I6), o quadro de erros (I4) e a ficha de observação (I2) indicam quem precisa de apoio. Quem não atinge um critério crítico recebe devolutiva específica e refaz o trecho com roteiro guiado: exemplo resolvido no editor, exercício semelhante e, para o Git, a sequência comentada status → add → commit → log. A nova evidência vem no mesmo encontro ou no E7; o que restar é retomado nos E8 e E9, quando cada funcionalidade do Triador ganha um commit.",
+   "aulas": [
+    {
+     "n": 5,
+     "data": "Definida no plano da turma",
+     "foco": "Pseudocódigo em Python e primeiro repositório Git.",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CB05",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K1.3.3",
+      "K2.1",
+      "K2.3",
+      "K2.4.1",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h30",
+       "atividade": "Devolutiva da SA01; primeiro contato."
+      },
+      {
+       "tempo": "0h30–1h30",
+       "atividade": "Mediação: variáveis, tipos, atribuição e input()/int()."
+      },
+      {
+       "tempo": "1h30–3h30",
+       "atividade": "Duplas convertem o procedimento 1 em atendimento.py."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "git init, config local e 1º commit; ticket."
+      }
+     ],
+     "recursos": [
+      "Python 3 e Thonny (ou VS Code)",
+      "Git",
+      "Quadro pseudocódigo → Python",
+      "Quadro de erros da dupla"
+     ],
+     "criterios": [
+      "SA02-C1",
+      "SA02-C2",
+      "SA02-C8",
+      "SA02-C9",
+      "SA02-C10"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I4",
+      "I6"
+     ],
+     "evidencias": "atendimento.py executando; quadro de erros; 1º commit no git log.",
+     "recuperacao": "Algoritmo mais curto com exemplo resolvido; roteiro do 1º commit."
+    },
+    {
+     "n": 6,
+     "data": "Definida no plano da turma",
+     "foco": "Constantes e operadores na calculadora.",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CB05",
+      "CS01",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K2.2",
+      "K2.4.2",
+      "K2.4.3",
+      "K2.4.4",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h20",
+       "atividade": "\"Sônia\": quantos passaram do limite?"
+      },
+      {
+       "tempo": "0h20–1h20",
+       "atividade": "Mediação: constante e operadores; jogo \"verdadeiro ou falso\"."
+      },
+      {
+       "tempo": "1h20–3h40",
+       "atividade": "Plano de commits validado; calculadora com um commit a cada etapa."
+      },
+      {
+       "tempo": "3h40–4h00",
+       "atividade": "Testes esperado × obtido e ticket."
+      }
+     ],
+     "recursos": [
+      "Folha de chamados fictícios",
+      "Cartões \"verdadeiro ou falso\"",
+      "Folha do plano de commits",
+      "Tabela de casos de teste"
+     ],
+     "criterios": [
+      "SA02-C3",
+      "SA02-C4",
+      "SA02-C5",
+      "SA02-C6",
+      "SA02-C7",
+      "SA02-C11",
+      "SA02-C12",
+      "SA02-C15"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I4",
+      "I5",
+      "I6"
+     ],
+     "evidencias": "Calculadora testada; plano de commits; um commit por etapa no git log.",
+     "recuperacao": "Teste de mesa da expressão com o docente; reescrita com a constante."
+    },
+    {
+     "n": 7,
+     "data": "Definida no plano da turma",
+     "foco": "Por que versionar; git diff e log; avaliação.",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CB05",
+      "CS01",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K6.1",
+      "K6.2",
+      "K6.3",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h20",
+       "atividade": "Por que versionar? Cópias soltas."
+      },
+      {
+       "tempo": "0h20–1h45",
+       "atividade": "Linha do tempo até o Git; limite de 45 min no diff e no log."
+      },
+      {
+       "tempo": "1h45–3h30",
+       "atividade": "Avaliação: caso sorteado e git log × plano; recuperação."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Ticket individual, autoavaliação e ponte."
+      }
+     ],
+     "recursos": [
+      "Pasta com cópias soltas de exemplo",
+      "Cartões da linha do tempo",
+      "Roteiro de comandos Git",
+      "Lista de verificação"
+     ],
+     "criterios": [
+      "SA02-C1",
+      "SA02-C2",
+      "SA02-C3",
+      "SA02-C4",
+      "SA02-C5",
+      "SA02-C6",
+      "SA02-C7",
+      "SA02-C8",
+      "SA02-C9",
+      "SA02-C10",
+      "SA02-C11",
+      "SA02-C12",
+      "SA02-C13",
+      "SA02-C14",
+      "SA02-C15",
+      "SA02-C16"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I3",
+      "I4",
+      "I5",
+      "I6"
+     ],
+     "evidencias": "git log × plano de commits; commit do limite de 45 min; ticket.",
+     "recuperacao": "Roteiro guiado de comandos; o que restar volta no E8 e E9."
+    }
+   ]
+  },
+  {
+   "id": "SA03",
+   "titulo": "Triagem de chamados e inventário dos 28 postos",
+   "carga": 20,
+   "encontros": [
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB02",
+    "CB03",
+    "CB05",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K1.2.2",
+    "K1.2.3",
+    "K2.4.3",
+    "K2.4.4",
+    "K3.1.1",
+    "K3.1.2",
+    "K3.1.3",
+    "K3.2.1",
+    "K3.2.2",
+    "K3.3.1",
+    "K3.3.2",
+    "K6.4"
+   ],
+   "contextualizacao": {
+    "cenario": "Na Vetralis Serviços Técnicos (empresa fictícia de Sertãozinho, SP), os 28 postos dos setores de atendimento, administração e estoque geram vários pedidos de ajuda ao mesmo tempo no início do turno.",
+    "problema": "O suporte atende por ordem de chegada, sem regra de prioridade, e não sabe quais postos estão parados em cada setor.",
+    "consequencias": "Clientes esperam no balcão enquanto problemas menores são resolvidos, chamados em papel se perdem e Rogério Tavares não consegue planejar a manutenção dos postos.",
+    "papel_estudante": "Os estudantes atuarão como aprendizes da equipe de suporte da Vetralis, ao lado de Lia Prado, desenvolvendo o Triador de chamados pedido por Rogério.",
+    "relacao_curricular": "A SA desenvolve condicionais, laços e arrays (CB03), retoma a criação de programas em Python (CB02) e mantém o versionamento iniciado na SA02 (CB05).",
+    "finalidade": "Criar um programa que registre e priorize os chamados do dia com regras claras e mostre o status dos postos, usando apenas dados fictícios."
+   },
+   "desafio": "Definir com a coordenadora Sônia as regras de triagem e desenvolver em Python o Triador de chamados v1, que registra os chamados do turno, classifica a prioridade pela regra oficial (setor, impede o trabalho?, afeta o setor inteiro?), lista e conta os chamados do dia e mostra o status dos 28 postos por setor, registrando cada funcionalidade em um commit no repositório \"suporte-vetralis\".",
+   "produto_principal": "Triador de chamados v1 (triador.py), versionado com um commit por funcionalidade: prioridade pela regra oficial, menu em laço, chamados do dia e matriz dos 28 postos.",
+   "resultados_esperados": [
+    {
+     "id": "R1",
+     "texto": "Regras de triagem definidas com a cliente em tabela de decisão (entradas, condições e prioridade) e conferidas com a regra oficial fixada por \"Sônia\" no fim do E8."
+    },
+    {
+     "id": "R2",
+     "texto": "Classificação de prioridade alta, média ou baixa em Python, com condicionais simples, compostas e encadeadas e operadores relacionais e lógicos."
+    },
+    {
+     "id": "R3",
+     "texto": "Registro de vários chamados, menu em laço até \"0 - Sair\" e validação de entradas, com laços por contador e condicional, sem laço infinito."
+    },
+    {
+     "id": "R4",
+     "texto": "Vetor chamados em que cada chamado é a lista [numero, setor, sintoma, prioridade], com lista do dia e contagem por prioridade."
+    },
+    {
+     "id": "R5",
+     "texto": "Matriz de status dos 28 postos por setor (atendimento, administração, estoque), percorrida com laços aninhados."
+    },
+    {
+     "id": "R6",
+     "texto": "Triador de chamados v1 integrado e testado com os 8 casos da regra oficial, com divergências corrigidas."
+    },
+    {
+     "id": "R7",
+     "texto": "Histórico Git com um commit por funcionalidade, mensagens descritivas e o commit final \"Triador de chamados v1\"."
+    }
+   ],
+   "criterios": [
+    {
+     "id": "SA03-C1",
+     "resultado": "R1",
+     "capacidade": "CS03",
+     "criterio": "Transforma o relato de Sônia em tabela de decisão com as entradas (setor, impede o trabalho?, afeta o setor inteiro?), as condições e a prioridade, sem combinação sem prioridade definida, e, quando sorteado, explica uma linha da tabela.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C2",
+     "resultado": "R1",
+     "capacidade": "CS03",
+     "criterio": "Compara a tabela da equipe com a regra oficial fixada por \"Sônia\" e registra cada diferença e a pergunta que a esclareceu.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA03-C3",
+     "resultado": "R2",
+     "capacidade": "CB02",
+     "criterio": "Converte a primeira decisão da tabela de decisão da triagem (\"impede o trabalho?\") em programa Python que lê os dados com input(), padroniza a resposta (ex.: .lower()) e mostra a mensagem correta para \"s\" e \"n\".",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C4",
+     "resultado": "R2",
+     "capacidade": "CB03",
+     "criterio": "Usa condicional simples (if sem else) para o aviso extra do balcão de atendimento e condicional composta (if/else) para separar \"urgente\" de \"normal\", com indentação correta e == (não =) nas comparações.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C5",
+     "resultado": "R2",
+     "capacidade": "CB03",
+     "criterio": "Implementa a classificação alta/média/baixa com if/elif/else e operadores lógicos (and, or) conforme a regra oficial de triagem, obtendo a prioridade esperada em todos os casos da tabela de testes.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C6",
+     "resultado": "R2",
+     "capacidade": "CS02",
+     "criterio": "Mostra, com teste de mesa, por que a ordem dos elif altera o resultado, apresentando um caso classificado errado antes da reordenação e certo depois.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA03-C7",
+     "resultado": "R3",
+     "capacidade": "CB03",
+     "criterio": "Usa for com range() para registrar a quantidade de chamados informada pelo usuário.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C8",
+     "resultado": "R3",
+     "capacidade": "CB03",
+     "criterio": "Usa while para repetir o menu até a opção \"0 - Sair\", atualizando a variável de controle dentro do laço.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C9",
+     "resultado": "R3",
+     "capacidade": "CB03",
+     "criterio": "Valida as entradas com while (setor fora da lista, resposta diferente de s/n, opção inexistente no menu), usando not ou != na condição, e pede o dado de novo até ele ser válido.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA03-C10",
+     "resultado": "R3",
+     "capacidade": "CS02",
+     "criterio": "Faz, na própria folha, o teste de mesa do laço antes de executar, registrando a variável de controle a cada volta e a volta em que a condição de parada é atingida, e corrige pelo menos um laço infinito ou com volta a mais ou a menos.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C11",
+     "resultado": "R4",
+     "capacidade": "CB03",
+     "criterio": "Guarda cada chamado como lista [numero, setor, sintoma, prioridade] no vetor chamados, percorre-o com for e mostra a quantidade de cada prioridade, com soma igual ao total registrado.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C12",
+     "resultado": "R5",
+     "capacidade": "CB03",
+     "criterio": "Representa o status dos postos em matriz (lista de listas, uma linha por setor), percorre-a com laços aninhados e mostra quantos postos estão parados em cada setor e no total dos 28, com resultado igual à contagem manual da planilha de inventário.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C13",
+     "resultado": "R5",
+     "capacidade": "CS03",
+     "criterio": "Antes de programar, define as perguntas que a matriz precisa responder ao suporte (quais postos estão parados? qual setor tem mais problemas?) e justifica o que são as linhas e as colunas.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA03-C14",
+     "resultado": "R6",
+     "capacidade": "CB02",
+     "criterio": "Integra menu, classificação, lista e matriz em triador.py, que executa do início ao fim, sem mensagem de erro, os 8 casos de teste do docente, calculados pela regra oficial de triagem.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C15",
+     "resultado": "R6",
+     "capacidade": "CS02",
+     "criterio": "Preenche a tabela de casos de teste com resultado esperado e obtido, localiza a causa de cada divergência (linha e condição) e registra a correção feita.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C16",
+     "resultado": "R7",
+     "capacidade": "CB05",
+     "criterio": "Registra cada funcionalidade em commit próprio (git add + git commit), com mensagem que descreve a mudança (ex.: \"Adiciona prioridade por setor e impacto\"), e confirma com git status que não ficaram alterações sem registro.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA03-C17",
+     "resultado": "R7",
+     "capacidade": "CB05",
+     "criterio": "Usa git log --oneline e git diff para mostrar ao \"Rogério\" o que mudou entre dois commits e fecha a entrega com o commit \"Triador de chamados v1\".",
+     "tipo": "desejavel"
+    }
+   ],
+   "instrumentos": [
+    {
+     "id": "I1",
+     "nome": "Lista de verificação",
+     "descricao": "Itens Sim/Não/Parcial por funcionalidade (classificação, laços, validação, vetor, matriz, integração, commits), ligados aos critérios SA03-C3 a C5, C7 a C9, C11, C12, C14, C16 e C17; usada pelas equipes e pelo docente na entrega."
+    },
+    {
+     "id": "I2",
+     "nome": "Ficha de observação",
+     "descricao": "Registro por aprendiz, organizado por equipe, das evidências de definição do problema (CS03) e raciocínio lógico (CS02): perguntas à cliente, testes de mesa, explicação de erros. Nos produtos coletivos, a evidência individual vem de pergunta dirigida a um integrante sorteado, do ticket de saída ou de commits próprios. Sem dados pessoais além do nome do aprendiz na turma."
+    },
+    {
+     "id": "I3",
+     "nome": "Triador v1 (produto)",
+     "descricao": "Análise do triador.py executado pelo docente com casos sorteados, junto com a tabela de decisão e a tabela de casos de teste."
+    },
+    {
+     "id": "I4",
+     "nome": "Tabela de casos de teste",
+     "descricao": "Casos do docente calculados pela regra oficial (entradas, esperado, obtido, correção), preenchidos pela equipe e usados também no teste cruzado."
+    },
+    {
+     "id": "I5",
+     "nome": "Histórico do repositório",
+     "descricao": "Saída de git log --oneline do \"suporte-vetralis\", conferida quanto a um commit por funcionalidade e à clareza das mensagens; segue para o portfólio da SA05."
+    },
+    {
+     "id": "I6",
+     "nome": "Ticket de saída",
+     "descricao": "Pergunta curta respondida individualmente no fim do encontro, para verificar o entendimento do dia e orientar a retomada no encontro seguinte."
+    }
+   ],
+   "recuperacao": "Contínua. Os tickets de saída (I6), a ficha de observação (I2) e a tabela de casos (I4) indicam quem precisa de apoio. Quem não atinge um critério crítico recebe devolutiva específica, refaz o trecho com roteiro guiado (exemplo resolvido + exercício semelhante com outro caso da Vetralis) e apresenta nova evidência no mesmo encontro ou no E12. Dificuldades com condicionais, laços ou arrays que persistirem são retomadas na SA04 (E14 e E15) e na SA05 (E19).",
+   "aulas": [
+    {
+     "n": 8,
+     "data": "Definida no plano da turma",
+     "foco": "Regras de triagem e decisão: if e if/else.",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CB03",
+      "CS02",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K1.2.2",
+      "K2.4.3",
+      "K3.1.1",
+      "K3.1.2"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–1h00",
+       "atividade": "\"Sônia\" relata 6 chamados: tabela."
+      },
+      {
+       "tempo": "1h00–1h40",
+       "atividade": "Mediação ao vivo: if, if/else, indentação, == e .lower()."
+      },
+      {
+       "tempo": "1h40–3h30",
+       "atividade": "Duplas criam triador.py: 1ª decisão e aviso do balcão."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Regra oficial de \"Sônia\"; ticket."
+      }
+     ],
+     "recursos": [
+      "Roteiro \"manhã com 6 chamados\"",
+      "Modelo de tabela de decisão",
+      "Cartão da regra oficial",
+      "Casos de teste do E8"
+     ],
+     "criterios": [
+      "SA03-C1",
+      "SA03-C2",
+      "SA03-C3",
+      "SA03-C4"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I6"
+     ],
+     "evidencias": "Tabela de decisão × regra oficial; triador.py com if e if/else.",
+     "recuperacao": "Tabela com 2 entradas e exemplo resolvido; revisar == e recuo."
+    },
+    {
+     "n": 9,
+     "data": "Definida no plano da turma",
+     "foco": "Prioridade com if/elif/else e and, or, not.",
+     "carga": 4,
+     "capacidades": [
+      "CB03",
+      "CB05",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K2.4.4",
+      "K3.1.3",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h20",
+       "atividade": "1º commit da SA e combinado de commits."
+      },
+      {
+       "tempo": "0h20–1h20",
+       "atividade": "Mediação: if/elif/else e tabela-verdade da regra oficial."
+      },
+      {
+       "tempo": "1h20–3h10",
+       "atividade": "Duplas implementam a regra oficial, com um commit por regra."
+      },
+      {
+       "tempo": "3h10–4h00",
+       "atividade": "Elif fora de ordem; git log; ticket."
+      }
+     ],
+     "recursos": [
+      "Cartão da regra oficial",
+      "Tabela de casos de teste",
+      "Trecho com elif fora de ordem",
+      "Cartão de comandos Git"
+     ],
+     "criterios": [
+      "SA03-C5",
+      "SA03-C6",
+      "SA03-C16"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I4",
+      "I5",
+      "I6"
+     ],
+     "evidencias": "Classificação conforme a regra oficial; um commit por regra.",
+     "recuperacao": "Teste de mesa guiado da regra; reordenar os elif com o docente."
+    },
+    {
+     "n": 10,
+     "data": "Definida no plano da turma",
+     "foco": "Laços: for/range e while (menu e validação).",
+     "carga": 4,
+     "capacidades": [
+      "CB03",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K1.2.3",
+      "K3.2.1",
+      "K3.2.2"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–1h00",
+       "atividade": "Mediação: for, while e laço infinito."
+      },
+      {
+       "tempo": "1h00–1h30",
+       "atividade": "Teste de mesa de 2 laços com erro e correção."
+      },
+      {
+       "tempo": "1h30–3h30",
+       "atividade": "Registro (for), menu e validação (while); commits."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Teste cruzado com entradas inválidas."
+      }
+     ],
+     "recursos": [
+      "Folha de teste de mesa com 2 laços",
+      "Lista de setores válidos",
+      "Casos de entradas inválidas"
+     ],
+     "criterios": [
+      "SA03-C7",
+      "SA03-C8",
+      "SA03-C9",
+      "SA03-C10"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I4",
+      "I6"
+     ],
+     "evidencias": "Registro, menu e validação; teste de mesa do laço; commits.",
+     "recuperacao": "Teste de mesa de laço curto com o docente antes do menu."
+    },
+    {
+     "n": 11,
+     "data": "Definida no plano da turma",
+     "foco": "Vetor de chamados [numero, setor, sintoma, prioridade].",
+     "carga": 4,
+     "capacidades": [
+      "CB03",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K3.2.1",
+      "K3.3.1"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h20",
+       "atividade": "Problema: o triador \"esquece\" os chamados."
+      },
+      {
+       "tempo": "0h20–1h20",
+       "atividade": "Mediação: lista, índice, append e len; chamado = lista de 4 dados."
+      },
+      {
+       "tempo": "1h20–3h30",
+       "atividade": "Opção \"3 - Chamados do dia\" com contagem; commit."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Soma × total; busca (extra); ticket."
+      }
+     ],
+     "recursos": [
+      "Cartão-resumo de listas",
+      "Chamados fictícios do turno",
+      "Tabela de casos de teste"
+     ],
+     "criterios": [
+      "SA03-C10",
+      "SA03-C11"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I6"
+     ],
+     "evidencias": "\"Chamados do dia\" com contagem conferida; commit.",
+     "recuperacao": "Exercício guiado com 3 chamados fixos antes do menu."
+    },
+    {
+     "n": 12,
+     "data": "Definida no plano da turma",
+     "foco": "Matriz dos 28 postos; Triador v1 e avaliação.",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CB03",
+      "CB05",
+      "CS02",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K3.2.1",
+      "K3.3.2",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–1h00",
+       "atividade": "Matriz setor × posto e laços aninhados."
+      },
+      {
+       "tempo": "1h00–2h00",
+       "atividade": "8 casos da regra oficial; commit \"Triador de chamados v1\"."
+      },
+      {
+       "tempo": "2h00–3h30",
+       "atividade": "Avaliação: caso sorteado, explicação individual e histórico Git."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Recuperação com roteiros; desafio extra."
+      }
+     ],
+     "recursos": [
+      "Planilha de inventário fictício (28 postos)",
+      "8 casos da regra oficial",
+      "Cartões de sorteio",
+      "Roteiros de recuperação"
+     ],
+     "criterios": [
+      "SA03-C5",
+      "SA03-C7",
+      "SA03-C8",
+      "SA03-C11",
+      "SA03-C12",
+      "SA03-C13",
+      "SA03-C14",
+      "SA03-C15",
+      "SA03-C16",
+      "SA03-C17"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I3",
+      "I4",
+      "I5"
+     ],
+     "evidencias": "Matriz conferida; 8 casos esperado × obtido; commit \"Triador de chamados v1\".",
+     "recuperacao": "Roteiro guiado por estrutura e nova demonstração."
+    }
+   ]
+  },
+  {
+   "id": "SA04",
+   "titulo": "Código que a equipe entende: funções e código limpo",
+   "carga": 16,
+   "encontros": [
+    13,
+    14,
+    15,
+    16
+   ],
+   "estrategia": "Estudo de caso",
+   "capacidades": [
+    "CB04",
+    "CB05",
+    "CS01",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K4.1",
+    "K4.2",
+    "K4.3.1",
+    "K4.3.2",
+    "K4.3.3",
+    "K4.3.4",
+    "K5.1",
+    "K5.2",
+    "K5.3",
+    "K5.4",
+    "K6.4"
+   ],
+   "contextualizacao": {
+    "cenario": "Na Vetralis Serviços Técnicos (empresa fictícia), o Triador de chamados v1 já funciona, e a equipe de suporte também usa um script de inventário dos 28 postos herdado de um antigo estagiário.",
+    "problema": "O script de inventário funciona, mas ninguém consegue alterá-lo: tem variáveis chamadas x e a1, indentação irregular e o mesmo bloco copiado para cada setor. Sônia pediu para incluir um 4º setor (expedição), e ninguém teve coragem de mexer. O Triador v1 começa a crescer do mesmo jeito.",
+    "consequencias": "Cada ajuste pedido por Sônia Bastos leva horas, um conserto em um setor esquece os outros e o código passa a depender de uma única pessoa.",
+    "papel_estudante": "Os estudantes atuarão como aprendizes da equipe de suporte da Vetralis, ao lado de Lia Prado, reorganizando código a pedido de Rogério Tavares.",
+    "relacao_curricular": "Desenvolve a criação de funções de tarefas específicas com princípios de código limpo (CB04) e mantém o versionamento por repositório (CB05).",
+    "finalidade": "Deixar o Triador legível para toda a equipe, com cada mudança registrada no histórico."
+   },
+   "desafio": "Analisar o script legado de inventário como estudo de caso, diagnosticar o que torna o código difícil de entender e planejar a refatoração. Em seguida, aplicar o mesmo cuidado ao próprio Triador de chamados: reorganizá-lo em funções de tarefas específicas (com e sem parâmetro, com e sem retorno), com escopo correto, nomes claros, indentação padronizada e organização em constantes, funções e programa principal, sem mudar o que o programa faz. A refatoração é feita direto no repositório \"suporte-vetralis\", numa branch própria, com um commit por item da lista de tarefas, e integrada à main no fim.",
+   "produto_principal": "Triador v2 (triador.py) refatorado em funções, com código limpo e o mesmo comportamento da v1, feito na branch refatoracao e integrado à main com a tag v2.",
+   "resultados_esperados": [
+    {
+     "id": "R1",
+     "texto": "Diagnóstico do script legado de inventário: problema definido, problemas de legibilidade localizados e classificados, e refatoração planejada em lista de tarefas."
+    },
+    {
+     "id": "R2",
+     "texto": "Funções sem retorno, não parametrizadas (exibir_menu) e parametrizadas (mostrar_chamado(chamado), com chamado = [numero, setor, sintoma, prioridade]), com o escopo local e global explicado a partir do próprio código."
+    },
+    {
+     "id": "R3",
+     "texto": "Funções parametrizadas com retorno, calcular_prioridade(setor, impede_trabalho, afeta_setor) e contar_por_prioridade(chamados, prioridade), cujo valor devolvido é usado pelo programa principal."
+    },
+    {
+     "id": "R4",
+     "texto": "Triador v2 organizado em constantes, funções e programa principal, com nomes claros e indentação padronizada, e com o mesmo comportamento da v1 comprovado pelos casos de teste."
+    },
+    {
+     "id": "R5",
+     "texto": "Refatoração registrada na branch refatoracao em commits pequenos (um por item da lista de tarefas), integrada à main por merge, com as versões v1 e v2 marcadas por tag e comparadas com git diff."
+    },
+    {
+     "id": "R6",
+     "texto": "Revisão entre pares feita com o checklist de código limpo, com pelo menos uma sugestão aplicada."
+    }
+   ],
+   "criterios": [
+    {
+     "id": "SA04-C1",
+     "resultado": "R1",
+     "capacidade": "CS03",
+     "criterio": "Antes de propor qualquer mudança, descreve o que o script legado deve fazer (entrada: matriz de status dos postos; processamento: contagem por setor; saída: relatório na tela) e o que impede a equipe de mantê-lo.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C2",
+     "resultado": "R1",
+     "capacidade": "CB04",
+     "criterio": "Localiza no script legado pelo menos 5 problemas, cada um com o número da linha e a categoria (nome sem significado, indentação irregular, bloco repetido, número solto sem constante, trecho que faz mais de uma tarefa).",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C3",
+     "resultado": "R1",
+     "capacidade": "CS01",
+     "criterio": "Monta a lista de tarefas da refatoração em ordem de execução, com uma única mudança por item e o teste a repetir depois de cada item.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C4",
+     "resultado": "R2",
+     "capacidade": "CB04",
+     "criterio": "Define com def a função não parametrizada e sem retorno exibir_menu(), troca os blocos de print repetidos por chamadas a ela, e o menu aparece igual ao da v1.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C5",
+     "resultado": "R2",
+     "capacidade": "CB04",
+     "criterio": "Cria a função parametrizada e sem retorno mostrar_chamado(chamado), que recebe um chamado no formato da SA03 ([numero, setor, sintoma, prioridade]), usa somente o dado recebido pelo parâmetro (sem ler variável global) e é chamada com pelo menos 2 chamados diferentes.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C6",
+     "resultado": "R2",
+     "capacidade": "CS02",
+     "criterio": "Prevê, na folha de previsões e antes de executar, o resultado de usar fora da função uma variável criada dentro dela (NameError) e explica com um exemplo do próprio código a diferença entre variável local e global.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C7",
+     "resultado": "R3",
+     "capacidade": "CB04",
+     "criterio": "Cria calcular_prioridade(setor, impede_trabalho, afeta_setor), que devolve com return \"alta\", \"média\" ou \"baixa\" e dá o mesmo resultado da regra oficial de triagem da v1 em todos os casos da tabela de teste.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C8",
+     "resultado": "R3",
+     "capacidade": "CB04",
+     "criterio": "Cria contar_por_prioridade(chamados, prioridade), que devolve a quantidade com return, e o programa principal guarda o valor devolvido em variável antes de exibi-lo.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C9",
+     "resultado": "R3",
+     "capacidade": "CS02",
+     "criterio": "Separa cálculo de exibição: as funções que calculam usam return e não print, e a exibição fica em funções sem retorno ou no programa principal. Justifica a escolha de cada tipo de função em uma frase.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA04-C10",
+     "resultado": "R4",
+     "capacidade": "CB04",
+     "criterio": "Organiza o arquivo em três partes, nesta ordem: constantes em MAIÚSCULAS no topo, definições de funções e programa principal no fim. Cada função faz uma única tarefa e tem nome no formato verbo + objeto, em minúsculas com sublinhado.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C11",
+     "resultado": "R4",
+     "capacidade": "CB04",
+     "criterio": "Usa indentação de 4 espaços em todo o arquivo e não deixa nenhum nome sem significado (x, a1, aux2), exceto o contador de laço curto (i, j) quando o sentido é claro.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C12",
+     "resultado": "R4",
+     "capacidade": "CS02",
+     "criterio": "Comprova que a v2 se comporta igual à v1: executa os mesmos casos de teste antes e depois da refatoração e registra resultado esperado × obtido sem diferenças.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C13",
+     "resultado": "R5",
+     "capacidade": "CB05",
+     "criterio": "Faz a refatoração na branch refatoracao, com um commit por item da lista de tarefas e mensagem que diz o que mudou, executando os casos de teste antes de cada commit.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C14",
+     "resultado": "R5",
+     "capacidade": "CB05",
+     "criterio": "Integra a branch refatoracao à main com git merge, sem perder alterações, e confere o resultado com git log --oneline --graph.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C15",
+     "resultado": "R5",
+     "capacidade": "CB05",
+     "criterio": "Mostra ao docente, com git diff v1 v2, uma mudança da v1 para a v2 e explica o que mudou e por quê.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C16",
+     "resultado": "R6",
+     "capacidade": "CB04",
+     "criterio": "Preenche o checklist de código limpo do Triador de outra dupla, marcando cada item com a linha que serve de evidência, e aponta pelo menos 2 melhorias com sugestão concreta.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA04-C17",
+     "resultado": "R6",
+     "capacidade": "CB04",
+     "criterio": "Aplica no próprio código pelo menos 1 sugestão recebida na revisão entre pares e registra a mudança em commit próprio.",
+     "tipo": "desejavel"
+    }
+   ],
+   "instrumentos": [
+    {
+     "id": "I1",
+     "nome": "Checklist de código limpo",
+     "descricao": "Lista Sim/Não/Parcial com campo para a linha de evidência, ligada aos critérios SA04-C4, C5, C7, C8, C10 e C11; usada pela dupla, por outra dupla na revisão entre pares e pelo docente na entrega."
+    },
+    {
+     "id": "I2",
+     "nome": "Ficha de observação",
+     "descricao": "Registro por aprendiz, organizado por dupla, das evidências de definição do problema (CS03), raciocínio lógico nas previsões e testes (CS02) e planejamento da refatoração (CS01). Nos produtos coletivos, a evidência individual vem de pergunta dirigida a um integrante sorteado, do ticket de saída ou de commits próprios. Sem dados pessoais além do nome do aprendiz na turma."
+    },
+    {
+     "id": "I3",
+     "nome": "Triador v2 (produto)",
+     "descricao": "Análise do triador.py executado com casos sorteados e do histórico (git log --oneline --graph, git diff v1 v2), com base nos critérios da SA."
+    },
+    {
+     "id": "I4",
+     "nome": "Diagnóstico e lista de tarefas",
+     "descricao": "Folha da dupla com a definição do problema do script, a tabela de problemas (linha, categoria) e a lista ordenada de tarefas, depois comparada com o git log."
+    },
+    {
+     "id": "I5",
+     "nome": "Folha de testes e previsões",
+     "descricao": "Casos de teste v1 × v2 e registro individual dos experimentos de escopo (previsão, resultado e explicação)."
+    },
+    {
+     "id": "I6",
+     "nome": "Ticket de saída",
+     "descricao": "Pergunta curta respondida individualmente no fim do encontro, para verificar o entendimento do dia e orientar a retomada no encontro seguinte."
+    }
+   ],
+   "recuperacao": "Contínua. Os tickets de saída (I6), a folha de testes e previsões (I5) e a ficha de observação (I2) indicam quem precisa de apoio. Quem não atinge um critério crítico refaz o trecho com roteiro guiado: exemplo resolvido de função com e sem retorno, exercício semelhante (por exemplo, contar_postos_parados(status_setor) no script legado) e, para o Git, a sequência comentada branch → commit → merge. A nova evidência vem no mesmo encontro ou no E16; o que restar é retomado no E19.",
+   "aulas": [
+    {
+     "n": 13,
+     "data": "Definida no plano da turma",
+     "foco": "Estudo de caso: script legado de inventário.",
+     "carga": 4,
+     "capacidades": [
+      "CB04",
+      "CS01",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K5.1",
+      "K5.2",
+      "K5.3"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h20",
+       "atividade": "Pedido: incluir o 4º setor (expedição)."
+      },
+      {
+       "tempo": "0h20–1h40",
+       "atividade": "Leitura do script; mediação: código limpo, recuo e nomes."
+      },
+      {
+       "tempo": "1h40–3h30",
+       "atividade": "Problema, diagnóstico e lista de tarefas."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Ranking dos problemas da turma; ticket."
+      }
+     ],
+     "recursos": [
+      "Script legado impresso e digital",
+      "Folha de diagnóstico",
+      "Marca-texto"
+     ],
+     "criterios": [
+      "SA04-C1",
+      "SA04-C2",
+      "SA04-C3"
+     ],
+     "instrumentos": [
+      "I2",
+      "I4",
+      "I6"
+     ],
+     "evidencias": "Definição do problema; diagnóstico com linhas; lista de tarefas.",
+     "recuperacao": "Diagnóstico guiado de um trecho curto, com o docente."
+    },
+    {
+     "n": 14,
+     "data": "Definida no plano da turma",
+     "foco": "Funções sem retorno, escopo e branch refatoracao.",
+     "carga": 4,
+     "capacidades": [
+      "CB04",
+      "CB05",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K4.1",
+      "K4.2",
+      "K4.3.1",
+      "K4.3.2",
+      "K4.3.4",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h30",
+       "atividade": "git tag v1 e git switch -c refatoracao."
+      },
+      {
+       "tempo": "0h30–2h20",
+       "atividade": "Mediação: def, parâmetros e escopo com previsão."
+      },
+      {
+       "tempo": "2h20–3h45",
+       "atividade": "Na branch: exibir_menu e mostrar_chamado; um commit por item."
+      },
+      {
+       "tempo": "3h45–4h00",
+       "atividade": "Mapa \"quem enxerga qual variável\"; ticket."
+      }
+     ],
+     "recursos": [
+      "pratica_funcoes.py (fora do repositório)",
+      "Depurador do Thonny",
+      "Casos de teste da v1",
+      "Cartão de comandos Git"
+     ],
+     "criterios": [
+      "SA04-C4",
+      "SA04-C5",
+      "SA04-C6",
+      "SA04-C13"
+     ],
+     "instrumentos": [
+      "I2",
+      "I5",
+      "I6"
+     ],
+     "evidencias": "Previsões de escopo; commits de exibir_menu e mostrar_chamado.",
+     "recuperacao": "Exemplo resolvido de função; escopo retomado no início do E15."
+    },
+    {
+     "n": 15,
+     "data": "Definida no plano da turma",
+     "foco": "Funções com retorno e organização do arquivo.",
+     "carga": 4,
+     "capacidades": [
+      "CB04",
+      "CB05",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K4.3.1",
+      "K4.3.3",
+      "K5.4",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h50",
+       "atividade": "return × print: calcular_prioridade(...)."
+      },
+      {
+       "tempo": "0h50–2h20",
+       "atividade": "calcular_prioridade(setor, impede_trabalho, afeta_setor)."
+      },
+      {
+       "tempo": "2h20–3h40",
+       "atividade": "contar_por_prioridade(chamados, prioridade); arquivo em 3 partes."
+      },
+      {
+       "tempo": "3h40–4h00",
+       "atividade": "\"Troca de olhos\" pelos nomes; ticket."
+      }
+     ],
+     "recursos": [
+      "Regra oficial de triagem (SA03)",
+      "Folha de testes v1 × v2",
+      "Quadro dos 4 tipos de função"
+     ],
+     "criterios": [
+      "SA04-C7",
+      "SA04-C8",
+      "SA04-C9",
+      "SA04-C10",
+      "SA04-C13"
+     ],
+     "instrumentos": [
+      "I2",
+      "I5",
+      "I6"
+     ],
+     "evidencias": "Funções com retorno testadas; arquivo em 3 partes; commits na branch.",
+     "recuperacao": "Exemplo resolvido de função com retorno; contar_postos_parados."
+    },
+    {
+     "n": 16,
+     "data": "Definida no plano da turma",
+     "foco": "Revisão entre pares, merge, tag v2 e avaliação.",
+     "carga": 4,
+     "capacidades": [
+      "CB04",
+      "CB05",
+      "CS01",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K4.3.3",
+      "K5.2",
+      "K5.3",
+      "K5.4",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–1h00",
+       "atividade": "Revisão entre pares com o checklist."
+      },
+      {
+       "tempo": "1h00–1h40",
+       "atividade": "git merge refatoracao na main e git tag v2."
+      },
+      {
+       "tempo": "1h40–3h30",
+       "atividade": "Avaliação: casos sorteados e git diff v1 v2."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Lista × histórico; 4º setor; ponte."
+      }
+     ],
+     "recursos": [
+      "Checklist de código limpo",
+      "Casos de teste sorteados",
+      "Roteiro de merge e tag"
+     ],
+     "criterios": [
+      "SA04-C4",
+      "SA04-C5",
+      "SA04-C7",
+      "SA04-C8",
+      "SA04-C10",
+      "SA04-C11",
+      "SA04-C12",
+      "SA04-C13",
+      "SA04-C14",
+      "SA04-C15",
+      "SA04-C16",
+      "SA04-C17"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I3",
+      "I4",
+      "I5"
+     ],
+     "evidencias": "Checklist de outra dupla; merge com tags v1 e v2; git diff explicado.",
+     "recuperacao": "Roteiro de funções e de merge; o que restar volta no E19."
+    }
+   ]
+  },
+  {
+   "id": "SA05",
+   "titulo": "Projeto integrador: ferramenta de apoio ao suporte da Vetralis",
+   "carga": 16,
+   "encontros": [
+    17,
+    18,
+    19,
+    20
+   ],
+   "estrategia": "Projeto (projeto integrador)",
+   "capacidades": [
+    "CB01",
+    "CB02",
+    "CB03",
+    "CB04",
+    "CB05",
+    "CS01",
+    "CS02",
+    "CS03"
+   ],
+   "conhecimentos": [
+    "K1.3.2",
+    "K1.3.3",
+    "K3.1.3",
+    "K3.2.2",
+    "K3.3.1",
+    "K3.3.2",
+    "K4.3.1",
+    "K4.3.3",
+    "K5.3",
+    "K5.4",
+    "K6.1",
+    "K6.2",
+    "K6.4",
+    "K6.5"
+   ],
+   "contextualizacao": {
+    "cenario": "Na Vetralis Serviços Técnicos (empresa fictícia de Sertãozinho, SP), o suporte já tem o Triador de chamados v2 e a planilha de inventário dos 28 postos, mas tudo roda em uma só estação.",
+    "problema": "Sônia Bastos pede uma ferramenta única para registrar, priorizar e acompanhar os chamados e consultar os 28 postos, e Rogério Tavares exige que o código fique publicado na nuvem para toda a equipe acessar e manter.",
+    "consequencias": "Sem isso, o atendimento continua dependendo de papel e de uma única pessoa, e o código pode se perder ou voltar a virar cópias soltas.",
+    "papel_estudante": "Os estudantes atuarão como aprendizes da equipe de suporte da Vetralis, em equipes de desenvolvimento ao lado de Lia Prado.",
+    "relacao_curricular": "Projeto integrador que mobiliza CB01 a CB05 e CS01 a CS03 e consolida o versionamento em plataforma em nuvem (K6.5).",
+    "finalidade": "Entregar uma solução completa, do problema ao repositório publicado, usando apenas dados fictícios."
+   },
+   "desafio": "Definir com a coordenadora Sônia o problema e os requisitos da ferramenta, planejar as ações da equipe, representar a solução em fluxograma e pseudocódigo, desenvolver em Python a Ferramenta de apoio ao suporte da Vetralis (registro e priorização de chamados, consulta ao inventário dos 28 postos e resumo do dia) a partir de um esqueleto comum, publicá-la em repositório no GitHub com README e branches integradas e apresentá-la à \"cliente\".",
+   "produto_principal": "Repositório publicado no GitHub com a Ferramenta de apoio ao suporte em Python (triagem, inventário dos 28 postos, resumo do dia), README e pasta docs/.",
+   "resultados_esperados": [
+    {
+     "id": "R1",
+     "texto": "Problema da cliente definido, com requisitos numerados, escopo e restrições registrados."
+    },
+    {
+     "id": "R2",
+     "texto": "Plano de ações da equipe em quadro de tarefas e cronograma, com uma branch por integrante sobre um esqueleto comum, atualizado ao longo do projeto."
+    },
+    {
+     "id": "R3",
+     "texto": "Solução representada em fluxograma e pseudocódigo coerentes com o código entregue e publicados em docs/."
+    },
+    {
+     "id": "R4",
+     "texto": "Repositório publicado em plataforma em nuvem (GitHub), com README, branches integradas à main e commits de todos os integrantes, sem dados pessoais."
+    },
+    {
+     "id": "R5",
+     "texto": "Ferramenta em Python que registra e prioriza chamados, consulta o inventário dos 28 postos e mostra o resumo do dia."
+    },
+    {
+     "id": "R6",
+     "texto": "Código organizado em funções com parâmetros e retorno, segundo os princípios de código limpo."
+    },
+    {
+     "id": "R7",
+     "texto": "Solução testada com roteiro de aceitação e apresentada à cliente, do problema ao repositório."
+    }
+   ],
+   "criterios": [
+    {
+     "id": "SA05-C1",
+     "resultado": "R1",
+     "capacidade": "CS03",
+     "criterio": "Após a entrevista com \"Sônia\", escreve a frase-problema (quem tem o problema, o que acontece e por que importa), lista entradas e saídas e registra pelo menos 4 requisitos numerados (RQ1, RQ2...) verificáveis com sim ou não; quando sorteado, explica um requisito.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C2",
+     "resultado": "R2",
+     "capacidade": "CS01",
+     "criterio": "Monta o quadro de tarefas (A fazer / Fazendo / Feito) com cada requisito transformado em tarefa, com responsável e encontro previsto, e um cronograma do E17 ao E20 que cabe nas horas restantes do projeto.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C3",
+     "resultado": "R2",
+     "capacidade": "CS01",
+     "criterio": "Atualiza o quadro e o cronograma no fim do E18 e, no E20, compara o planejado com o realizado, registrando o que atrasou, o que foi adiado ou cortado e por quê.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C4",
+     "resultado": "R2",
+     "capacidade": "CS01",
+     "criterio": "Planeja uma branch por integrante (uma função cada) sobre um esqueleto comum, com as funções declaradas com pass e o programa principal pronto, registrado em commit na main.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA05-C5",
+     "resultado": "R3",
+     "capacidade": "CB01",
+     "criterio": "Representa o fluxo principal da ferramenta (menu → registrar e priorizar → consultar postos → resumo → sair) em fluxograma com a simbologia correta, pelo menos uma decisão e uma repetição, e escreve o pseudocódigo correspondente, conferido por teste de mesa com 2 chamados.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C6",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Conecta o repositório local ao remoto com git remote add origin e envia a main com git push.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C7",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Publica um README.md com nome da ferramenta, objetivo, como executar, funcionalidades e o aviso \"dados fictícios\".",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C8",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Trabalha em branch própria, com commits próprios, faz git pull antes de começar e integra a branch à main sem perder alterações de ninguém.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C9",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Integra a branch por pull request revisado por um colega com o checklist de código limpo.",
+     "tipo": "desejavel"
+    },
+    {
+     "id": "SA05-C10",
+     "resultado": "R4",
+     "capacidade": "CB05",
+     "criterio": "Confere, com a lista de verificação de publicação, que o repositório tem só dados fictícios (domínio vetralis.test) e nenhuma senha, token, e-mail pessoal, telefone ou nome completo de pessoa real.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C11",
+     "resultado": "R5",
+     "capacidade": "CB02",
+     "criterio": "A ferramenta atende aos requisitos definidos no E17 (registrar chamado, priorizar, consultar postos, mostrar resumo) e executa sem mensagem de erro todos os casos do roteiro de aceitação.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C12",
+     "resultado": "R5",
+     "capacidade": "CB03",
+     "criterio": "Calcula a prioridade com if/elif/else e operadores and/or, conforme a regra oficial de triagem.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C13",
+     "resultado": "R5",
+     "capacidade": "CB03",
+     "criterio": "Repete o menu e valida as entradas com while, sem laço infinito.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C14",
+     "resultado": "R5",
+     "capacidade": "CB03",
+     "criterio": "Percorre a matriz de status dos 28 postos com laços aninhados, e a contagem de postos parados confere com o inventário fictício.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C15",
+     "resultado": "R6",
+     "capacidade": "CB04",
+     "criterio": "Organiza o programa em funções de tarefa única, com pelo menos 3 funções parametrizadas com retorno (ex.: calcular_prioridade(setor, impede_trabalho, afeta_setor), contar_parados(matriz_postos), resumo_do_dia(chamados)), sem alterar variáveis globais dentro das funções.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C16",
+     "resultado": "R6",
+     "capacidade": "CB04",
+     "criterio": "Segue o checklist de código limpo da SA04: nomes que explicam o que guardam ou fazem, indentação de 4 espaços, constantes em maiúsculas (ex.: SETORES, PRIORIDADES) no topo, funções e programa principal, e nenhum bloco repetido.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C17",
+     "resultado": "R7",
+     "capacidade": "CS02",
+     "criterio": "Executa o roteiro de testes de aceitação, registra resultado esperado e obtido, localiza a causa de cada falha (arquivo, função e linha) e registra a correção em commit \"Corrige ...\".",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA05-C18",
+     "resultado": "R7",
+     "capacidade": "CS03",
+     "criterio": "Na apresentação, liga a frase-problema do E17 aos requisitos e à solução, demonstra a ferramenta a partir do repositório publicado e responde individualmente a uma pergunta da \"cliente\" ou do \"Rogério\".",
+     "tipo": "critico"
+    }
+   ],
+   "instrumentos": [
+    {
+     "id": "I1",
+     "nome": "Lista de verificação",
+     "descricao": "Itens Sim/Não/Parcial por requisito, por item de código limpo e por item de publicação (remote, push, README, branches, ausência de dados pessoais), ligados aos critérios SA05-C6 a C16; usada pela equipe e pelo docente na entrega."
+    },
+    {
+     "id": "I2",
+     "nome": "Ficha de observação",
+     "descricao": "Registro por aprendiz, organizado por equipe, das evidências de definição do problema (CS03), raciocínio lógico (CS02) e planejamento (CS01). Nos produtos coletivos, a evidência individual vem de pergunta dirigida a um integrante sorteado, do ticket de saída ou de commits próprios. Sem dados pessoais além do nome do aprendiz na turma."
+    },
+    {
+     "id": "I3",
+     "nome": "Ferramenta (produto)",
+     "descricao": "Execução pelo docente a partir de um clone do repositório publicado, com o roteiro de aceitação e casos novos sorteados."
+    },
+    {
+     "id": "I4",
+     "nome": "Portfólio no GitHub",
+     "descricao": "Repositório publicado da equipe: README, docs/, histórico de commits por integrante, branches e merges ou pull requests; reúne o histórico construído desde o E5."
+    },
+    {
+     "id": "I5",
+     "nome": "Quadro de tarefas",
+     "descricao": "Quadro A fazer / Fazendo / Feito e cronograma E17–E20, fotografado no fim de cada encontro para comparar planejado e realizado (CS01)."
+    },
+    {
+     "id": "I6",
+     "nome": "Rubrica da apresentação",
+     "descricao": "Rubrica de 4 níveis: problema → requisitos → solução, demonstração ao vivo, uso do histórico Git e resposta individual às perguntas."
+    },
+    {
+     "id": "I7",
+     "nome": "Ticket de saída",
+     "descricao": "Pergunta curta respondida individualmente no fim do encontro, para verificar o entendimento do dia e orientar a retomada no encontro seguinte."
+    },
+    {
+     "id": "I8",
+     "nome": "Autoavaliação",
+     "descricao": "Ficha individual com as capacidades da UC em linguagem simples, planejado × realizado e uma meta de melhoria, comparada pelo docente com as evidências registradas."
+    }
+   ],
+   "recuperacao": "Contínua. Os tickets de saída (I7), a ficha de observação (I2), o quadro de tarefas (I5) e a lista de verificação (I1) indicam quem precisa de apoio. Quem não atinge um critério crítico refaz o item com roteiro guiado e apresenta nova evidência no mesmo encontro ou no seguinte; o bloco de devolutiva do E20 é reservado para isso. Cada critério crítico é verificado individualmente pelos commits do aprendiz e pela observação. O que restar após o E20 segue a regra institucional do cliente.",
+   "aulas": [
+    {
+     "n": 17,
+     "data": "Definida no plano da turma",
+     "foco": "Requisitos, plano, fluxograma e esqueleto.",
+     "carga": 4,
+     "capacidades": [
+      "CB01",
+      "CB05",
+      "CS01",
+      "CS02",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K1.3.2",
+      "K1.3.3",
+      "K6.4"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–1h00",
+       "atividade": "Entrevista com \"Sônia\"; requisitos."
+      },
+      {
+       "tempo": "1h00–1h45",
+       "atividade": "Quadro de tarefas, cronograma e uma branch por integrante."
+      },
+      {
+       "tempo": "1h45–3h00",
+       "atividade": "Fluxograma e pseudocódigo; teste de mesa de 2 chamados."
+      },
+      {
+       "tempo": "3h00–4h00",
+       "atividade": "Esqueleto comum na main; ticket."
+      }
+     ],
+     "recursos": [
+      "Roteiro de entrevista",
+      "Cartolina e post-its",
+      "Caderno de algoritmos (SA01)",
+      "Triador v2 (SA04)"
+     ],
+     "criterios": [
+      "SA05-C1",
+      "SA05-C2",
+      "SA05-C4",
+      "SA05-C5"
+     ],
+     "instrumentos": [
+      "I2",
+      "I5",
+      "I7"
+     ],
+     "evidencias": "Requisitos; quadro e cronograma; fluxograma; commit do esqueleto.",
+     "recuperacao": "Reescrever requisitos vagos com exemplo resolvido."
+    },
+    {
+     "n": 18,
+     "data": "Definida no plano da turma",
+     "foco": "Do local para a nuvem e README.",
+     "carga": 4,
+     "capacidades": [
+      "CB05",
+      "CS01"
+     ],
+     "conhecimentos": [
+      "K6.1",
+      "K6.2",
+      "K6.4",
+      "K6.5"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h40",
+       "atividade": "Local × remoto; GitHub, GitLab e Bitbucket."
+      },
+      {
+       "tempo": "0h40–1h30",
+       "atividade": "Demonstração: remote, push, README.md, pull e clone."
+      },
+      {
+       "tempo": "1h30–3h30",
+       "atividade": "Equipes publicam a main, escrevem o README, clonam e executam."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Encerrar sessão e remover credencial."
+      }
+     ],
+     "recursos": [
+      "Contas conforme orientação da unidade",
+      "Roteiro de publicação e de README",
+      "Lista de verificação de publicação"
+     ],
+     "criterios": [
+      "SA05-C3",
+      "SA05-C6",
+      "SA05-C7",
+      "SA05-C10"
+     ],
+     "instrumentos": [
+      "I1",
+      "I4",
+      "I5",
+      "I7"
+     ],
+     "evidencias": "Repositório publicado com README; clone executado; lista de publicação.",
+     "recuperacao": "Roteiro de remote e push; publicação refeita no início do E19."
+    },
+    {
+     "n": 19,
+     "data": "Definida no plano da turma",
+     "foco": "Conflito, branches e integração uma a uma.",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CB03",
+      "CB04",
+      "CB05",
+      "CS02"
+     ],
+     "conhecimentos": [
+      "K3.1.3",
+      "K3.2.2",
+      "K3.3.1",
+      "K3.3.2",
+      "K4.3.1",
+      "K4.3.3",
+      "K5.3",
+      "K5.4",
+      "K6.4",
+      "K6.5"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h30",
+       "atividade": "Conflito provocado no README."
+      },
+      {
+       "tempo": "0h30–2h00",
+       "atividade": "Ciclo 1: cada integrante preenche a própria função na sua branch."
+      },
+      {
+       "tempo": "2h00–3h00",
+       "atividade": "Integração de uma branch por vez, com git pull entre elas."
+      },
+      {
+       "tempo": "3h00–4h00",
+       "atividade": "Ciclo 2: aceitação e correções; ticket."
+      }
+     ],
+     "recursos": [
+      "Roteiro de testes de aceitação",
+      "Inventário fictício dos 28 postos",
+      "Checklist de código limpo"
+     ],
+     "criterios": [
+      "SA05-C8",
+      "SA05-C9",
+      "SA05-C12",
+      "SA05-C13",
+      "SA05-C14",
+      "SA05-C15",
+      "SA05-C16",
+      "SA05-C17"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I4",
+      "I7"
+     ],
+     "evidencias": "Conflito resolvido; commits próprios; main integrada; aceitação parcial.",
+     "recuperacao": "Integração guiada, uma branch por vez; roteiro de função."
+    },
+    {
+     "n": 20,
+     "data": "Definida no plano da turma",
+     "foco": "Testes finais, apresentação e avaliação.",
+     "carga": 4,
+     "capacidades": [
+      "CB01",
+      "CB02",
+      "CB03",
+      "CB04",
+      "CB05",
+      "CS01",
+      "CS02",
+      "CS03"
+     ],
+     "conhecimentos": [
+      "K1.3.2",
+      "K4.3.3",
+      "K5.4",
+      "K6.4",
+      "K6.5"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–1h15",
+       "atividade": "Aceitação completa, docs/ e README."
+      },
+      {
+       "tempo": "1h15–1h35",
+       "atividade": "Versão final na main, push e clone seguindo só o README."
+      },
+      {
+       "tempo": "1h35–3h05",
+       "atividade": "Apresentações à \"cliente\", com pergunta individual."
+      },
+      {
+       "tempo": "3h05–4h00",
+       "atividade": "Devolutiva, recuperação e fechamento."
+      }
+     ],
+     "recursos": [
+      "Roteiro de aceitação e 3 casos novos",
+      "Rubrica da apresentação",
+      "Ficha de autoavaliação"
+     ],
+     "criterios": [
+      "SA05-C3",
+      "SA05-C5",
+      "SA05-C6",
+      "SA05-C7",
+      "SA05-C8",
+      "SA05-C10",
+      "SA05-C11",
+      "SA05-C12",
+      "SA05-C13",
+      "SA05-C14",
+      "SA05-C15",
+      "SA05-C16",
+      "SA05-C17",
+      "SA05-C18"
+     ],
+     "instrumentos": [
+      "I1",
+      "I2",
+      "I3",
+      "I4",
+      "I5",
+      "I6",
+      "I8"
+     ],
+     "evidencias": "Repositório final; roteiro de aceitação; rubrica; autoavaliação.",
+     "recuperacao": "Refazer o item crítico pendente e nova demonstração."
+    }
+   ]
+  }
+ ],
+ "avaliacao": {
+  "concepcao": "A avaliação segue a MSEP: é feita por capacidades e é diagnóstica, formativa e somativa ao longo das SAs.\nOs critérios derivam diretamente das capacidades básicas e socioemocionais da ementa e descrevem desempenhos observáveis, um desempenho por critério.\nCada SA tem critérios críticos, indispensáveis para considerar a capacidade evidenciada, e critérios desejáveis, que indicam qualidade e autonomia.\nAs evidências incluem o produto (algoritmo, programa, repositório), o processo (teste de mesa, casos de teste, histórico de commits) e a explicação do estudante.\nProdutos de equipe são acompanhados por evidência individual: pergunta dirigida a um integrante sorteado, ticket de saída individual, commits próprios ou explicação oral de um trecho do código.\nNão são definidas médias, pesos ou fórmulas institucionais sem fonte normativa confirmada.",
+  "regra_institucional": "A preencher conforme norma do cliente (média, pesos, frequência mínima)",
+  "niveis_desempenho": [
+   {
+    "nivel": "4 - Autônoma e consistente",
+    "descricao": "Atende a todos os critérios críticos e desejáveis com autonomia; explica as decisões do algoritmo ou do código e transfere a solução para uma situação equivalente."
+   },
+   {
+    "nivel": "3 - Evidenciada",
+    "descricao": "Atende a todos os critérios críticos e a parte dos desejáveis, com apoio pontual."
+   },
+   {
+    "nivel": "2 - Parcialmente evidenciada",
+    "descricao": "Atende a parte dos critérios críticos; precisa corrigir falhas, completar evidências ou reduzir a dependência de ajuda. Requer recuperação."
+   },
+   {
+    "nivel": "1 - Ainda não evidenciada",
+    "descricao": "Evidências insuficientes ou com falhas nos critérios críticos; requer recuperação e nova demonstração."
+   }
+  ],
+  "recuperacao_continua": "Feedback específico, indicando o critério não atendido e a evidência esperada.\nRetomada curta do conceito com exemplo menor ou demonstração no editor.\nTeste de mesa guiado para localizar o erro de lógica antes de corrigir o código.\nCorreção do produto ou refação apenas da parte ainda não evidenciada, registrada em novo commit.\nNova demonstração individual equivalente: execução com novos casos de teste e explicação do código.\nAtualização do registro qualitativo após a análise da nova evidência.",
+  "registro": "Registro qualitativo por critério e por aprendiz (organizado por equipe), com o nível de desempenho alcançado em cada SA, em instrumento próprio da unidade; este plano não contém nomes de estudantes.\nO histórico de commits, os casos de teste e os produtos entregues ficam como evidências do processo.\nA preencher conforme norma do cliente: forma de lançamento e conversão dos níveis em resultado oficial.",
+  "momentos": [
+   {
+    "momento": "Diagnóstica",
+    "finalidade": "Identificar conhecimentos prévios e necessidades de apoio.",
+    "instrumentos": "\"Robô obediente\", levantamento oral e questionário no ticket do E1.",
+    "uso": "Ajustar duplas, ritmo da SA02 e apoio em digitação e arquivos."
+   },
+   {
+    "momento": "Formativa",
+    "finalidade": "Acompanhar a progressão em cada encontro.",
+    "instrumentos": "Tickets de saída, ficha de observação, testes de mesa, casos de teste e git log.",
+    "uso": "Corrigir rotas antes da entrega e orientar nova tentativa."
+   },
+   {
+    "momento": "Somativa por SA",
+    "finalidade": "Verificar o desafio e as capacidades selecionadas.",
+    "instrumentos": "Produto da SA, lista de verificação, caso sorteado e explicação individual.",
+    "uso": "Registrar capacidades evidenciadas e pendências."
+   },
+   {
+    "momento": "Integradora",
+    "finalidade": "Articular as capacidades na solução final.",
+    "instrumentos": "Projeto SA05: repositório publicado, roteiro de aceitação e apresentação.",
+    "uso": "Consolidar a visão do problema ao repositório e a responsabilidade individual."
+   },
+   {
+    "momento": "Recuperação",
+    "finalidade": "Oferecer nova oportunidade de evidência.",
+    "instrumentos": "Roteiro guiado, atividade equivalente e nova demonstração.",
+    "uso": "Atualizar o registro após a análise da nova evidência."
+   }
+  ]
+ },
+ "recursos_acessibilidade": {
+  "recursos": [
+   "Laboratório de informática com computadores (Windows ou Linux) e Sala de aula, conforme a ementa.",
+   "Python 3, editor Thonny ou VS Code e Git instalados nos computadores, conforme disponibilidade.",
+   "Acesso à internet para a plataforma em nuvem (GitHub, ou GitLab ou Bitbucket como alternativa), conforme disponibilidade.",
+   "Projetor para demonstrações e codificação ao vivo.",
+   "Papel, canetas e folhas de modelo para fluxogramas e teste de mesa; ferramenta de diagramação como alternativa.",
+   "Roteiros, casos de teste, checklists (incluindo o de código limpo), rubricas e o script legado da SA04 preparados pelo docente.",
+   "Contingências: Python e Git funcionam sem internet; programação em pares e rodízio quando faltarem computadores."
+  ],
+  "acessibilidade": [
+   "Apresentar instruções oralmente e por escrito, em etapas curtas e numeradas.",
+   "Utilizar contraste adequado, tipografia legível e linguagem direta; permitir ampliar a fonte e usar tema de alto contraste no editor.",
+   "Fornecer descrição textual (narrativa ou pseudocódigo) de fluxogramas e diagramas.",
+   "Não depender apenas de cor para indicar estados, erros ou saídas do terminal (por exemplo, no git status).",
+   "Disponibilizar modelos editáveis e ferramentas compatíveis com leitor de tela e navegação por teclado quando possível.",
+   "Permitir adaptações, tecnologias assistivas e tempo adicional de digitação quando documentados ou informados.",
+   "Avaliar a capacidade, não características pessoais ou velocidade de digitação."
+  ]
+ },
+ "orientacoes_execucao": [
+  "Estratégias e recursos podem ser ajustados à disponibilidade da unidade, preservando critérios e evidências; sem computadores suficientes, pares e rodízio; sem internet, Python e Git seguem locais.",
+  "Contas na nuvem seguem a orientação da unidade, só com dados fictícios: ao fim da aula, encerrar a sessão na plataforma e remover a credencial salva na estação, conforme orientação da unidade.",
+  "A recuperação será contínua, com feedback, correção, nova tentativa e reavaliação equivalente."
+ ],
+ "documentos_fonte": [
+  "PC_CAI_Assistente_Suporte_TI_2026.docx - Plano de Curso CAI Assistente de Suporte em Tecnologia da Informação (SENAI-SP, 2026).",
+  "Ementa da UC Lógica de Programação e Versionamento (80 horas), Módulo Introdutório - Função 1 e 2, no Plano de Curso acima (Ementa de Conteúdos Formativos)."
+ ],
+ "aprovacao": [
+  {
+   "etapa": "Validação do plano",
+   "papel": "Docente",
+   "nome": "",
+   "data": "",
+   "decisao": "",
+   "ressalvas": ""
+  },
+  {
+   "etapa": "Validação do plano",
+   "papel": "Coordenação",
+   "nome": "",
+   "data": "",
+   "decisao": "",
+   "ressalvas": ""
+  }
+ ],
+ "historico_versoes": [
+  {
+   "versao": "v0.1",
+   "data": "30/11/2026",
+   "descricao": "Primeira versão do Plano de Ensino piloto no formato de ementa 2026: 5 SAs, 20 encontros de 4 horas, com a revisão pedagógica e de layout incorporada. Rascunho para validação.",
+   "responsavel": "Learn4Us"
+  }
+ ]
+}

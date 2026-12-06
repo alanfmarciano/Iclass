@@ -1,0 +1,2462 @@
+{
+ "arquivo": "casos/t_num_sas_4.json",
+ "bom": false,
+ "logo": {
+  "logo_path": null,
+  "existe": false
+ },
+ "esquema": {
+  "valido": true,
+  "erros": []
+ },
+ "validar": {
+  "erros": [
+   "identificacao.num_sas (4) diferente do número de SAs (5)."
+  ],
+  "avisos": [
+   "Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.",
+   "37 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word)."
+  ],
+  "tabela": [
+   [
+    "Carga horária",
+    "80 horas",
+    "Conforme"
+   ],
+   [
+    "Encontros",
+    "20 encontros de 4 horas",
+    "Conforme"
+   ],
+   [
+    "Situações de Aprendizagem",
+    "5 SAs - soma 80 h",
+    "Não conforme"
+   ],
+   [
+    "Sequência dos encontros",
+    "1 a 20, contínuos entre as SAs",
+    "Conforme"
+   ],
+   [
+    "Capacidades básicas",
+    "CB01–CB05 cobertas",
+    "Conforme"
+   ],
+   [
+    "Capacidades socioemocionais",
+    "CS01–CS03 cobertas",
+    "Conforme"
+   ],
+   [
+    "Conhecimentos",
+    "K1–K6 - 36 de 36 itens-folha cobertos",
+    "Conforme"
+   ],
+   [
+    "Aderência encontro x SA",
+    "Capacidades e conhecimentos de cada encontro contidos na SA",
+    "Conforme"
+   ],
+   [
+    "Blocos de tempo",
+    "Cada encontro soma 4h00",
+    "Conforme"
+   ],
+   [
+    "Critérios e instrumentos",
+    "IDs citados nos encontros existem",
+    "Conforme"
+   ],
+   [
+    "Arquitetura x fichas das SAs",
+    "Cargas e encontros coincidem",
+    "Conforme"
+   ],
+   [
+    "Marca do cliente",
+    "Nome e referência estrutural informados",
+    "Conforme"
+   ],
+   [
+    "Logotipo do cliente",
+    "Não informado: marcador no cabeçalho",
+    "Pendente"
+   ],
+   [
+    "Campos a preencher",
+    "37 campo(s) destacado(s) no documento",
+    "Pendente"
+   ],
+   [
+    "Aprovação",
+    "Aguardando: Docente; Coordenação",
+    "Pendente"
+   ]
+  ],
+  "cobertura": {
+   "uso_cap": {
+    "CB01": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CS02": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CS03": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CS01": [
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB02": [
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB05": [
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB03": [
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB04": [
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ]
+   },
+   "uso_k": {
+    "K1.1": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      4
+     ]
+    ],
+    "K1.2.1": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      4
+     ]
+    ],
+    "K1.3.1": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      4
+     ]
+    ],
+    "K1.2.2": [
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K1.3.2": [
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K1.2.3": [
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA03",
+      10
+     ]
+    ],
+    "K1.3.3": [
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA05",
+      17
+     ]
+    ],
+    "K2.1": [
+     [
+      "SA02",
+      5
+     ]
+    ],
+    "K2.3": [
+     [
+      "SA02",
+      5
+     ]
+    ],
+    "K2.4.1": [
+     [
+      "SA02",
+      5
+     ]
+    ],
+    "K6.4": [
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K2.2": [
+     [
+      "SA02",
+      6
+     ]
+    ],
+    "K2.4.2": [
+     [
+      "SA02",
+      6
+     ]
+    ],
+    "K2.4.3": [
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K2.4.4": [
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA03",
+      9
+     ]
+    ],
+    "K6.1": [
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA05",
+      18
+     ]
+    ],
+    "K6.2": [
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA05",
+      18
+     ]
+    ],
+    "K6.3": [
+     [
+      "SA02",
+      7
+     ]
+    ],
+    "K3.1.1": [
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K3.1.2": [
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K3.1.3": [
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K3.2.1": [
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA03",
+      12
+     ]
+    ],
+    "K3.2.2": [
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K3.3.1": [
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K3.3.2": [
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K5.1": [
+     [
+      "SA04",
+      13
+     ]
+    ],
+    "K5.2": [
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      16
+     ]
+    ],
+    "K5.3": [
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K4.1": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.2": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.3.1": [
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K4.3.2": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.3.4": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.3.3": [
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K5.4": [
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K6.5": [
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ]
+   },
+   "cobertura_k": {
+    "K1.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ],
+      [
+       "SA01",
+       4
+      ]
+     ],
+     "K1.1"
+    ],
+    "K1.2.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ],
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA01",
+       4
+      ]
+     ],
+     "K1.2.1"
+    ],
+    "K1.2.2": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K1.2.2"
+    ],
+    "K1.2.3": [
+     "direta",
+     [
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA03",
+       10
+      ]
+     ],
+     "K1.2.3"
+    ],
+    "K1.3.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ],
+      [
+       "SA01",
+       4
+      ]
+     ],
+     "K1.3.1"
+    ],
+    "K1.3.2": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA05",
+       17
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K1.3.2"
+    ],
+    "K1.3.3": [
+     "direta",
+     [
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA02",
+       5
+      ],
+      [
+       "SA05",
+       17
+      ]
+     ],
+     "K1.3.3"
+    ],
+    "K2.1": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ]
+     ],
+     "K2.1"
+    ],
+    "K2.2": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ]
+     ],
+     "K2.2"
+    ],
+    "K2.3": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ]
+     ],
+     "K2.3"
+    ],
+    "K2.4.1": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ]
+     ],
+     "K2.4.1"
+    ],
+    "K2.4.2": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ]
+     ],
+     "K2.4.2"
+    ],
+    "K2.4.3": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ],
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K2.4.3"
+    ],
+    "K2.4.4": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ],
+      [
+       "SA03",
+       9
+      ]
+     ],
+     "K2.4.4"
+    ],
+    "K3.1.1": [
+     "direta",
+     [
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K3.1.1"
+    ],
+    "K3.1.2": [
+     "direta",
+     [
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K3.1.2"
+    ],
+    "K3.1.3": [
+     "direta",
+     [
+      [
+       "SA03",
+       9
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.1.3"
+    ],
+    "K3.2.1": [
+     "direta",
+     [
+      [
+       "SA03",
+       10
+      ],
+      [
+       "SA03",
+       11
+      ],
+      [
+       "SA03",
+       12
+      ]
+     ],
+     "K3.2.1"
+    ],
+    "K3.2.2": [
+     "direta",
+     [
+      [
+       "SA03",
+       10
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.2.2"
+    ],
+    "K3.3.1": [
+     "direta",
+     [
+      [
+       "SA03",
+       11
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.3.1"
+    ],
+    "K3.3.2": [
+     "direta",
+     [
+      [
+       "SA03",
+       12
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.3.2"
+    ],
+    "K4.1": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.1"
+    ],
+    "K4.2": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.2"
+    ],
+    "K4.3.1": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ],
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K4.3.1"
+    ],
+    "K4.3.2": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.3.2"
+    ],
+    "K4.3.3": [
+     "direta",
+     [
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K4.3.3"
+    ],
+    "K4.3.4": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.3.4"
+    ],
+    "K5.1": [
+     "direta",
+     [
+      [
+       "SA04",
+       13
+      ]
+     ],
+     "K5.1"
+    ],
+    "K5.2": [
+     "direta",
+     [
+      [
+       "SA04",
+       13
+      ],
+      [
+       "SA04",
+       16
+      ]
+     ],
+     "K5.2"
+    ],
+    "K5.3": [
+     "direta",
+     [
+      [
+       "SA04",
+       13
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K5.3"
+    ],
+    "K5.4": [
+     "direta",
+     [
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K5.4"
+    ],
+    "K6.1": [
+     "direta",
+     [
+      [
+       "SA02",
+       7
+      ],
+      [
+       "SA05",
+       18
+      ]
+     ],
+     "K6.1"
+    ],
+    "K6.2": [
+     "direta",
+     [
+      [
+       "SA02",
+       7
+      ],
+      [
+       "SA05",
+       18
+      ]
+     ],
+     "K6.2"
+    ],
+    "K6.3": [
+     "direta",
+     [
+      [
+       "SA02",
+       7
+      ]
+     ],
+     "K6.3"
+    ],
+    "K6.4": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ],
+      [
+       "SA02",
+       6
+      ],
+      [
+       "SA02",
+       7
+      ],
+      [
+       "SA03",
+       9
+      ],
+      [
+       "SA03",
+       12
+      ],
+      [
+       "SA04",
+       14
+      ],
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       17
+      ],
+      [
+       "SA05",
+       18
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K6.4"
+    ],
+    "K6.5": [
+     "direta",
+     [
+      [
+       "SA05",
+       18
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K6.5"
+    ]
+   },
+   "pendentes": [
+    "identificacao.instituicao_unidade",
+    "identificacao.periodicidade",
+    "identificacao.periodo",
+    "identificacao.turma",
+    "identificacao.turno",
+    "identificacao.num_alunos",
+    "identificacao.docente",
+    "diagnostico_turma.ajustes_previstos",
+    "sas[0].aulas[0].data",
+    "sas[0].aulas[1].data",
+    "sas[0].aulas[2].data",
+    "sas[0].aulas[3].data",
+    "sas[1].aulas[0].data",
+    "sas[1].aulas[1].data",
+    "sas[1].aulas[2].data",
+    "sas[2].aulas[0].data",
+    "sas[2].aulas[1].data",
+    "sas[2].aulas[2].data",
+    "sas[2].aulas[3].data",
+    "sas[2].aulas[4].data",
+    "sas[3].aulas[0].data",
+    "sas[3].aulas[1].data",
+    "sas[3].aulas[2].data",
+    "sas[3].aulas[3].data",
+    "sas[4].aulas[0].data",
+    "sas[4].aulas[1].data",
+    "sas[4].aulas[2].data",
+    "sas[4].aulas[3].data",
+    "avaliacao.regra_institucional",
+    "aprovacao[0].nome",
+    "aprovacao[0].data",
+    "aprovacao[0].decisao",
+    "aprovacao[0].ressalvas",
+    "aprovacao[1].nome",
+    "aprovacao[1].data",
+    "aprovacao[1].decisao",
+    "aprovacao[1].ressalvas"
+   ]
+  }
+ },
+ "asteriscos_soltos": [],
+ "contar_pendentes": [
+  "identificacao.instituicao_unidade",
+  "identificacao.periodicidade",
+  "identificacao.periodo",
+  "identificacao.turma",
+  "identificacao.turno",
+  "identificacao.num_alunos",
+  "identificacao.docente",
+  "diagnostico_turma.ajustes_previstos",
+  "sas[0].aulas[0].data",
+  "sas[0].aulas[1].data",
+  "sas[0].aulas[2].data",
+  "sas[0].aulas[3].data",
+  "sas[1].aulas[0].data",
+  "sas[1].aulas[1].data",
+  "sas[1].aulas[2].data",
+  "sas[2].aulas[0].data",
+  "sas[2].aulas[1].data",
+  "sas[2].aulas[2].data",
+  "sas[2].aulas[3].data",
+  "sas[2].aulas[4].data",
+  "sas[3].aulas[0].data",
+  "sas[3].aulas[1].data",
+  "sas[3].aulas[2].data",
+  "sas[3].aulas[3].data",
+  "sas[4].aulas[0].data",
+  "sas[4].aulas[1].data",
+  "sas[4].aulas[2].data",
+  "sas[4].aulas[3].data",
+  "avaliacao.regra_institucional",
+  "aprovacao[0].nome",
+  "aprovacao[0].data",
+  "aprovacao[0].decisao",
+  "aprovacao[0].ressalvas",
+  "aprovacao[1].nome",
+  "aprovacao[1].data",
+  "aprovacao[1].decisao",
+  "aprovacao[1].ressalvas"
+ ],
+ "calculos": {
+  "sas": [
+   {
+    "id": "SA01",
+    "compactar": "K1",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 1,
+      "compactar": "K1.1; K1.2.1; K1.3.1"
+     },
+     {
+      "n": 2,
+      "compactar": "K1.2.1; K1.2.2; K1.3.2"
+     },
+     {
+      "n": 3,
+      "compactar": "K1.2.2; K1.2.3; K1.3.2; K1.3.3"
+     },
+     {
+      "n": 4,
+      "compactar": "K1"
+     }
+    ]
+   },
+   {
+    "id": "SA02",
+    "compactar": "K1.3.3, K2, K6.1–K6.4",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.3 Pseudocódigo)",
+     "K2 - Lógica de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.3 Evolução; K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 5,
+      "compactar": "K1.3.3; K2.1; K2.3; K2.4.1; K6.4"
+     },
+     {
+      "n": 6,
+      "compactar": "K2.2; K2.4.2–K2.4.4; K6.4"
+     },
+     {
+      "n": 7,
+      "compactar": "K6.1–K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA03",
+    "compactar": "K1.2.2, K1.2.3, K2.4.3, K2.4.4, K3, K6.4",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.2 Estruturas (K1.2.2 Decisão, K1.2.3 Repetição)",
+     "K2 - Lógica de programação: K2.4 Operadores (K2.4.3 Relacionais, K2.4.4 Lógicos)",
+     "K3 - Estruturas de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 8,
+      "compactar": "K1.2.2; K2.4.3; K3.1.1; K3.1.2"
+     },
+     {
+      "n": 9,
+      "compactar": "K2.4.4; K3.1.3; K6.4"
+     },
+     {
+      "n": 10,
+      "compactar": "K1.2.3; K3.2"
+     },
+     {
+      "n": 11,
+      "compactar": "K3.2.1; K3.3.1"
+     },
+     {
+      "n": 12,
+      "compactar": "K3.2.1; K3.3.2; K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA04",
+    "compactar": "K4, K5, K6.4",
+    "resumo_por_raiz": [
+     "K4 - Funções (todos os itens)",
+     "K5 - Código limpo (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 13,
+      "compactar": "K5.1–K5.3"
+     },
+     {
+      "n": 14,
+      "compactar": "K4.1; K4.2; K4.3.1; K4.3.2; K4.3.4; K6.4"
+     },
+     {
+      "n": 15,
+      "compactar": "K4.3.1; K4.3.3; K5.4; K6.4"
+     },
+     {
+      "n": 16,
+      "compactar": "K4.3.3; K5.2–K5.4; K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA05",
+    "compactar": "K1.3.2, K1.3.3, K3.1.3, K3.2.2, K3.3, K4.3.1, K4.3.3, K5.3, K5.4, K6.1, K6.2, K6.4, K6.5",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.2 Fluxogramas, K1.3.3 Pseudocódigo)",
+     "K3 - Estruturas de programação: K3.1 Condicionais (K3.1.3 Encadeada); K3.2 Laços de repetição (K3.2.2 Condicional); K3.3 *Array*",
+     "K4 - Funções: K4.3 Tipos (K4.3.1 Parametrizada, K4.3.3 Com retorno)",
+     "K5 - Código limpo: K5.3 Nomenclaturas; K5.4 Organização",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.4 Comandos; K6.5 Plataformas em nuvem"
+    ],
+    "aulas": [
+     {
+      "n": 17,
+      "compactar": "K1.3.2; K1.3.3; K6.4"
+     },
+     {
+      "n": 18,
+      "compactar": "K6.1; K6.2; K6.4; K6.5"
+     },
+     {
+      "n": 19,
+      "compactar": "K3.1.3; K3.2.2; K3.3; K4.3.1; K4.3.3; K5.3; K5.4; K6.4; K6.5"
+     },
+     {
+      "n": 20,
+      "compactar": "K1.3.2; K4.3.3; K5.4; K6.4; K6.5"
+     }
+    ]
+   }
+  ],
+  "arquitetura": [
+   {
+    "sa": "SA01",
+    "compactar": "K1"
+   },
+   {
+    "sa": "SA02",
+    "compactar": "K1.3.3, K2, K6.1–K6.4"
+   },
+   {
+    "sa": "SA03",
+    "compactar": "K1.2.2, K1.2.3, K2.4.3, K2.4.4, K3, K6.4"
+   },
+   {
+    "sa": "SA04",
+    "compactar": "K4, K5, K6.4"
+   },
+   {
+    "sa": "SA05",
+    "compactar": "K1.3.2, K1.3.3, K3.1.3, K3.2.2, K3.3, K4.3.1, K4.3.3, K5.3, K5.4, K6.1, K6.2, K6.4, K6.5"
+   }
+  ]
+ },
+ "word": {
+  "arquitetura": {
+   "cabecalho": [
+    "SA",
+    "Título",
+    "Estratégia desafiadora",
+    "Capacidades principais",
+    "Conhecimentos",
+    "Encontros",
+    "Carga"
+   ],
+   "linhas": [
+    [
+     "SA 01",
+     "Do Pedido De Ajuda Ao Passo A Passo: Algoritmos Do Suporte",
+     "Situação-problema",
+     "CB01, CS01, CS02, CS03",
+     "K1",
+     "4 (1 a 4)",
+     "16 h"
+    ],
+    [
+     "SA 02",
+     "Primeiro Programa E Primeiro Repositório Do Suporte",
+     "Situação-problema",
+     "CB02, CB05, CS01, CS02",
+     "K1.3.3, K2, K6.1–K6.4",
+     "3 (5 a 7)",
+     "12 h"
+    ],
+    [
+     "SA 03",
+     "Triagem De Chamados E Inventário Dos 28 Postos",
+     "Situação-problema",
+     "CB02, CB03, CB05, CS02, CS03",
+     "K1.2.2, K1.2.3, K2.4.3, K2.4.4, K3, K6.4",
+     "5 (8 a 12)",
+     "20 h"
+    ],
+    [
+     "SA 04",
+     "Código Que A Equipe Entende: Funções E Código Limpo",
+     "Estudo de caso",
+     "CB04, CB05, CS01, CS02, CS03",
+     "K4, K5, K6.4",
+     "4 (13 a 16)",
+     "16 h"
+    ],
+    [
+     "SA 05",
+     "Projeto Integrador: Ferramenta De Apoio Ao Suporte Da Vetralis",
+     "Projeto (projeto integrador)",
+     "CB01, CB02, CB03, CB04, CB05, CS01, CS02, CS03",
+     "K1.3.2, K1.3.3, K3.1.3, K3.2.2, K3.3, K4.3.1, K4.3.3, K5.3, K5.4, K6.1, K6.2, K6.4, K6.5",
+     "4 (17 a 20)",
+     "16 h"
+    ]
+   ],
+   "total": [
+    "TOTAL",
+    "",
+    "",
+    "CB01–CB05; CS01–CS03",
+    "K1–K6",
+    "20",
+    "80 h"
+   ]
+  },
+  "sas": [
+   {
+    "faixa": "SITUAÇÃO DE APRENDIZAGEM 01",
+    "ficha": [
+     [
+      "Carga horária",
+      "16 horas - 4 encontros"
+     ],
+     [
+      "Encontros",
+      "1 a 4"
+     ],
+     [
+      "Estratégia desafiadora",
+      "Situação-problema"
+     ],
+     [
+      "Produto principal",
+      "Caderno de algoritmos do suporte: 3 procedimentos recorrentes em descrição narrativa, fluxograma e pseudocódigo, com teste de mesa e quadro de tarefas da equipe."
+     ]
+    ],
+    "capacidades_selecionadas": [
+     "CB01",
+     "CS01, CS02, CS03"
+    ],
+    "conhecimentos_relacionados": [
+     "K1 - Algoritmos (todos os itens)"
+    ],
+    "consolidacao": [
+     {
+      "aula": "1\nA preencher\n4 h",
+      "capacidades": "CB01; CS02; CS03",
+      "conhecimentos": "K1.1; K1.2.1; K1.3.1",
+      "recursos": "Laboratório ou sala de aula; Projetor; Roteiro \"Pedido de Sônia\"; Modelo do quadro entrada–processamento–saída",
+      "criterios": "Críticos: SA01-C1, C3\nDesejáveis: SA01-C2, C4",
+      "instrumentos": "I2 Ficha de observação; I5 Ticket de saída\nEvidências: Quadro entrada–processamento–saída; procedimento 1 narrado; ticket.\nRecuperação: Refazer o quadro com pedido mais simples, com apoio."
+     },
+     {
+      "aula": "2\nA preencher\n4 h",
+      "capacidades": "CB01; CS02; CS03",
+      "conhecimentos": "K1.2.1; K1.2.2; K1.3.2",
+      "recursos": "Cartões de símbolos; Papel A3 e post-its; Editor de diagramas (opcional); Lista de verificação",
+      "criterios": "Críticos: SA01-C5\nDesejáveis: SA01-C2",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I5 Ticket de saída\nEvidências: Fluxograma do procedimento 1; procedimento 2 com decisões Sim/Não.\nRecuperação: Refazer \"luz do roteador\" com cartões e conferência do docente."
+     },
+     {
+      "aula": "3\nA preencher\n4 h",
+      "capacidades": "CB01; CS02",
+      "conhecimentos": "K1.2.2; K1.2.3; K1.3.2; K1.3.3",
+      "recursos": "Fluxograma projetado com erros; Modelo de pseudocódigo; Folha de teste de mesa; Lista fictícia de postos",
+      "criterios": "Críticos: SA01-C6, C7, C9\nDesejáveis: SA01-C8",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I5 Ticket de saída\nEvidências: Procedimento 2 com repetição; pseudocódigos; teste de mesa de 2 casos.\nRecuperação: Teste de mesa de laço curto (contar de 1 a 3), com apoio."
+     },
+     {
+      "aula": "4\nA preencher\n4 h",
+      "capacidades": "CB01; CS01; CS02; CS03",
+      "conhecimentos": "K1",
+      "recursos": "Lista de verificação; Modelo de quadro de tarefas; Folha de teste cruzado; Papel A3 e cartões",
+      "criterios": "Críticos: SA01-C1, C3, C5, C6, C7, C9, C11\nDesejáveis: SA01-C2, C4, C8, C10, C12",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I3 Caderno de algoritmos; I4 Teste de mesa cruzado\nEvidências: Caderno entregue; quadro de tarefas; folhas de teste cruzado.\nRecuperação: Refazer o trecho pendente com roteiro; o que restar volta no E5."
+     }
+    ]
+   },
+   {
+    "faixa": "SITUAÇÃO DE APRENDIZAGEM 02",
+    "ficha": [
+     [
+      "Carga horária",
+      "12 horas - 3 encontros"
+     ],
+     [
+      "Encontros",
+      "5 a 7"
+     ],
+     [
+      "Estratégia desafiadora",
+      "Situação-problema"
+     ],
+     [
+      "Produto principal",
+      "Repositório Git local \"suporte-vetralis\" com atendimento.py e calculadora_atendimento.py (duração do chamado e prazo), registrados em commits que seguem o plano da dupla."
+     ]
+    ],
+    "capacidades_selecionadas": [
+     "CB02, CB05",
+     "CS01, CS02"
+    ],
+    "conhecimentos_relacionados": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.3 Pseudocódigo)",
+     "K2 - Lógica de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.3 Evolução; K6.4 Comandos"
+    ],
+    "consolidacao": [
+     {
+      "aula": "5\nA preencher\n4 h",
+      "capacidades": "CB02; CB05; CS02",
+      "conhecimentos": "K1.3.3; K2.1; K2.3; K2.4.1; K6.4",
+      "recursos": "Python 3 e Thonny (ou VS Code); Git; Quadro pseudocódigo → Python; Quadro de erros da dupla",
+      "criterios": "Críticos: SA02-C1, C2, C9, C10\nDesejáveis: SA02-C8",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I4 Casos de teste e quadro de erros; I6 Ticket de saída\nEvidências: atendimento.py executando; quadro de erros; 1º commit no git log.\nRecuperação: Algoritmo mais curto com exemplo resolvido; roteiro do 1º commit."
+     },
+     {
+      "aula": "6\nA preencher\n4 h",
+      "capacidades": "CB02; CB05; CS01; CS02",
+      "conhecimentos": "K2.2; K2.4.2–K2.4.4; K6.4",
+      "recursos": "Folha de chamados fictícios; Cartões \"verdadeiro ou falso\"; Folha do plano de commits; Tabela de casos de teste",
+      "criterios": "Críticos: SA02-C3, C4, C5, C7, C11, C12, C15\nDesejáveis: SA02-C6",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I4 Casos de teste e quadro de erros; I5 Plano de commits; I6 Ticket de saída\nEvidências: Calculadora testada; plano de commits; um commit por etapa no git log.\nRecuperação: Teste de mesa da expressão com o docente; reescrita com a constante."
+     },
+     {
+      "aula": "7\nA preencher\n4 h",
+      "capacidades": "CB02; CB05; CS01; CS02",
+      "conhecimentos": "K6.1–K6.4",
+      "recursos": "Pasta com cópias soltas de exemplo; Cartões da linha do tempo; Roteiro de comandos Git; Lista de verificação",
+      "criterios": "Críticos: SA02-C1, C2, C3, C4, C5, C7, C9, C10, C11, C12, C14, C15\nDesejáveis: SA02-C6, C8, C13, C16",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I3 Repositório (produto); I4 Casos de teste e quadro de erros; I5 Plano de commits; I6 Ticket de saída\nEvidências: git log × plano de commits; commit do limite de 45 min; ticket.\nRecuperação: Roteiro guiado de comandos; o que restar volta no E8 e E9."
+     }
+    ]
+   },
+   {
+    "faixa": "SITUAÇÃO DE APRENDIZAGEM 03",
+    "ficha": [
+     [
+      "Carga horária",
+      "20 horas - 5 encontros"
+     ],
+     [
+      "Encontros",
+      "8 a 12"
+     ],
+     [
+      "Estratégia desafiadora",
+      "Situação-problema"
+     ],
+     [
+      "Produto principal",
+      "Triador de chamados v1 (triador.py), versionado com um commit por funcionalidade: prioridade pela regra oficial, menu em laço, chamados do dia e matriz dos 28 postos."
+     ]
+    ],
+    "capacidades_selecionadas": [
+     "CB02, CB03, CB05",
+     "CS02, CS03"
+    ],
+    "conhecimentos_relacionados": [
+     "K1 - Algoritmos: K1.2 Estruturas (K1.2.2 Decisão, K1.2.3 Repetição)",
+     "K2 - Lógica de programação: K2.4 Operadores (K2.4.3 Relacionais, K2.4.4 Lógicos)",
+     "K3 - Estruturas de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "consolidacao": [
+     {
+      "aula": "8\nA preencher\n4 h",
+      "capacidades": "CB02; CB03; CS02; CS03",
+      "conhecimentos": "K1.2.2; K2.4.3; K3.1.1; K3.1.2",
+      "recursos": "Roteiro \"manhã com 6 chamados\"; Modelo de tabela de decisão; Cartão da regra oficial; Casos de teste do E8",
+      "criterios": "Críticos: SA03-C1, C3, C4\nDesejáveis: SA03-C2",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I6 Ticket de saída\nEvidências: Tabela de decisão × regra oficial; triador.py com if e if/else.\nRecuperação: Tabela com 2 entradas e exemplo resolvido; revisar == e recuo."
+     },
+     {
+      "aula": "9\nA preencher\n4 h",
+      "capacidades": "CB03; CB05; CS02",
+      "conhecimentos": "K2.4.4; K3.1.3; K6.4",
+      "recursos": "Cartão da regra oficial; Tabela de casos de teste; Trecho com elif fora de ordem; Cartão de comandos Git",
+      "criterios": "Críticos: SA03-C5, C16\nDesejáveis: SA03-C6",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I4 Tabela de casos de teste; I5 Histórico do repositório; I6 Ticket de saída\nEvidências: Classificação conforme a regra oficial; um commit por regra.\nRecuperação: Teste de mesa guiado da regra; reordenar os elif com o docente."
+     },
+     {
+      "aula": "10\nA preencher\n4 h",
+      "capacidades": "CB03; CS02",
+      "conhecimentos": "K1.2.3; K3.2",
+      "recursos": "Folha de teste de mesa com 2 laços; Lista de setores válidos; Casos de entradas inválidas",
+      "criterios": "Críticos: SA03-C7, C8, C10\nDesejáveis: SA03-C9",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I4 Tabela de casos de teste; I6 Ticket de saída\nEvidências: Registro, menu e validação; teste de mesa do laço; commits.\nRecuperação: Teste de mesa de laço curto com o docente antes do menu."
+     },
+     {
+      "aula": "11\nA preencher\n4 h",
+      "capacidades": "CB03; CS02",
+      "conhecimentos": "K3.2.1; K3.3.1",
+      "recursos": "Cartão-resumo de listas; Chamados fictícios do turno; Tabela de casos de teste",
+      "criterios": "Críticos: SA03-C10, C11",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I6 Ticket de saída\nEvidências: \"Chamados do dia\" com contagem conferida; commit.\nRecuperação: Exercício guiado com 3 chamados fixos antes do menu."
+     },
+     {
+      "aula": "12\nA preencher\n4 h",
+      "capacidades": "CB02; CB03; CB05; CS02; CS03",
+      "conhecimentos": "K3.2.1; K3.3.2; K6.4",
+      "recursos": "Planilha de inventário fictício (28 postos); 8 casos da regra oficial; Cartões de sorteio; Roteiros de recuperação",
+      "criterios": "Críticos: SA03-C5, C7, C8, C11, C12, C14, C15, C16\nDesejáveis: SA03-C13, C17",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I3 Triador v1 (produto); I4 Tabela de casos de teste; I5 Histórico do repositório\nEvidências: Matriz conferida; 8 casos esperado × obtido; commit \"Triador de chamados v1\".\nRecuperação: Roteiro guiado por estrutura e nova demonstração."
+     }
+    ]
+   },
+   {
+    "faixa": "SITUAÇÃO DE APRENDIZAGEM 04",
+    "ficha": [
+     [
+      "Carga horária",
+      "16 horas - 4 encontros"
+     ],
+     [
+      "Encontros",
+      "13 a 16"
+     ],
+     [
+      "Estratégia desafiadora",
+      "Estudo de caso"
+     ],
+     [
+      "Produto principal",
+      "Triador v2 (triador.py) refatorado em funções, com código limpo e o mesmo comportamento da v1, feito na branch refatoracao e integrado à main com a tag v2."
+     ]
+    ],
+    "capacidades_selecionadas": [
+     "CB04, CB05",
+     "CS01, CS02, CS03"
+    ],
+    "conhecimentos_relacionados": [
+     "K4 - Funções (todos os itens)",
+     "K5 - Código limpo (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "consolidacao": [
+     {
+      "aula": "13\nA preencher\n4 h",
+      "capacidades": "CB04; CS01; CS03",
+      "conhecimentos": "K5.1–K5.3",
+      "recursos": "Script legado impresso e digital; Folha de diagnóstico; Marca-texto",
+      "criterios": "Críticos: SA04-C1, C2, C3",
+      "instrumentos": "I2 Ficha de observação; I4 Diagnóstico e lista de tarefas; I6 Ticket de saída\nEvidências: Definição do problema; diagnóstico com linhas; lista de tarefas.\nRecuperação: Diagnóstico guiado de um trecho curto, com o docente."
+     },
+     {
+      "aula": "14\nA preencher\n4 h",
+      "capacidades": "CB04; CB05; CS02",
+      "conhecimentos": "K4.1; K4.2; K4.3.1; K4.3.2; K4.3.4; K6.4",
+      "recursos": "pratica_funcoes.py (fora do repositório); Depurador do Thonny; Casos de teste da v1; Cartão de comandos Git",
+      "criterios": "Críticos: SA04-C4, C5, C6, C13",
+      "instrumentos": "I2 Ficha de observação; I5 Folha de testes e previsões; I6 Ticket de saída\nEvidências: Previsões de escopo; commits de exibir_menu e mostrar_chamado.\nRecuperação: Exemplo resolvido de função; escopo retomado no início do E15."
+     },
+     {
+      "aula": "15\nA preencher\n4 h",
+      "capacidades": "CB04; CB05; CS02",
+      "conhecimentos": "K4.3.1; K4.3.3; K5.4; K6.4",
+      "recursos": "Regra oficial de triagem (SA03); Folha de testes v1 × v2; Quadro dos 4 tipos de função",
+      "criterios": "Críticos: SA04-C7, C8, C10, C13\nDesejáveis: SA04-C9",
+      "instrumentos": "I2 Ficha de observação; I5 Folha de testes e previsões; I6 Ticket de saída\nEvidências: Funções com retorno testadas; arquivo em 3 partes; commits na branch.\nRecuperação: Exemplo resolvido de função com retorno; contar_postos_parados."
+     },
+     {
+      "aula": "16\nA preencher\n4 h",
+      "capacidades": "CB04; CB05; CS01; CS02",
+      "conhecimentos": "K4.3.3; K5.2–K5.4; K6.4",
+      "recursos": "Checklist de código limpo; Casos de teste sorteados; Roteiro de merge e tag",
+      "criterios": "Críticos: SA04-C4, C5, C7, C8, C10, C11, C12, C13, C14, C15, C16\nDesejáveis: SA04-C17",
+      "instrumentos": "I1 Checklist de código limpo; I2 Ficha de observação; I3 Triador v2 (produto); I4 Diagnóstico e lista de tarefas; I5 Folha de testes e previsões\nEvidências: Checklist de outra dupla; merge com tags v1 e v2; git diff explicado.\nRecuperação: Roteiro de funções e de merge; o que restar volta no E19."
+     }
+    ]
+   },
+   {
+    "faixa": "SITUAÇÃO DE APRENDIZAGEM 05",
+    "ficha": [
+     [
+      "Carga horária",
+      "16 horas - 4 encontros"
+     ],
+     [
+      "Encontros",
+      "17 a 20"
+     ],
+     [
+      "Estratégia desafiadora",
+      "Projeto (projeto integrador)"
+     ],
+     [
+      "Produto principal",
+      "Repositório publicado no GitHub com a Ferramenta de apoio ao suporte em Python (triagem, inventário dos 28 postos, resumo do dia), README e pasta docs/."
+     ]
+    ],
+    "capacidades_selecionadas": [
+     "CB01, CB02, CB03, CB04, CB05",
+     "CS01, CS02, CS03"
+    ],
+    "conhecimentos_relacionados": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.2 Fluxogramas, K1.3.3 Pseudocódigo)",
+     "K3 - Estruturas de programação: K3.1 Condicionais (K3.1.3 Encadeada); K3.2 Laços de repetição (K3.2.2 Condicional); K3.3 *Array*",
+     "K4 - Funções: K4.3 Tipos (K4.3.1 Parametrizada, K4.3.3 Com retorno)",
+     "K5 - Código limpo: K5.3 Nomenclaturas; K5.4 Organização",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.4 Comandos; K6.5 Plataformas em nuvem"
+    ],
+    "consolidacao": [
+     {
+      "aula": "17\nA preencher\n4 h",
+      "capacidades": "CB01; CB05; CS01; CS02; CS03",
+      "conhecimentos": "K1.3.2; K1.3.3; K6.4",
+      "recursos": "Roteiro de entrevista; Cartolina e post-its; Caderno de algoritmos (SA01); Triador v2 (SA04)",
+      "criterios": "Críticos: SA05-C1, C2, C5\nDesejáveis: SA05-C4",
+      "instrumentos": "I2 Ficha de observação; I5 Quadro de tarefas; I7 Ticket de saída\nEvidências: Requisitos; quadro e cronograma; fluxograma; commit do esqueleto.\nRecuperação: Reescrever requisitos vagos com exemplo resolvido."
+     },
+     {
+      "aula": "18\nA preencher\n4 h",
+      "capacidades": "CB05; CS01",
+      "conhecimentos": "K6.1; K6.2; K6.4; K6.5",
+      "recursos": "Contas conforme orientação da unidade; Roteiro de publicação e de README; Lista de verificação de publicação",
+      "criterios": "Críticos: SA05-C3, C6, C7, C10",
+      "instrumentos": "I1 Lista de verificação; I4 Portfólio no GitHub; I5 Quadro de tarefas; I7 Ticket de saída\nEvidências: Repositório publicado com README; clone executado; lista de publicação.\nRecuperação: Roteiro de remote e push; publicação refeita no início do E19."
+     },
+     {
+      "aula": "19\nA preencher\n4 h",
+      "capacidades": "CB02; CB03; CB04; CB05; CS02",
+      "conhecimentos": "K3.1.3; K3.2.2; K3.3; K4.3.1; K4.3.3; K5.3; K5.4; K6.4; K6.5",
+      "recursos": "Roteiro de testes de aceitação; Inventário fictício dos 28 postos; Checklist de código limpo",
+      "criterios": "Críticos: SA05-C8, C12, C13, C14, C15, C16, C17\nDesejáveis: SA05-C9",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I4 Portfólio no GitHub; I7 Ticket de saída\nEvidências: Conflito resolvido; commits próprios; main integrada; aceitação parcial.\nRecuperação: Integração guiada, uma branch por vez; roteiro de função."
+     },
+     {
+      "aula": "20\nA preencher\n4 h",
+      "capacidades": "CB01; CB02; CB03; CB04; CB05; CS01; CS02; CS03",
+      "conhecimentos": "K1.3.2; K4.3.3; K5.4; K6.4; K6.5",
+      "recursos": "Roteiro de aceitação e 3 casos novos; Rubrica da apresentação; Ficha de autoavaliação",
+      "criterios": "Críticos: SA05-C3, C5, C6, C7, C8, C10, C11, C12, C13, C14, C15, C16, C17, C18",
+      "instrumentos": "I1 Lista de verificação; I2 Ficha de observação; I3 Ferramenta (produto); I4 Portfólio no GitHub; I5 Quadro de tarefas; I6 Rubrica da apresentação; I8 Autoavaliação\nEvidências: Repositório final; roteiro de aceitação; rubrica; autoavaliação.\nRecuperação: Refazer o item crítico pendente e nova demonstração."
+     }
+    ]
+   }
+  ],
+  "matriz": {
+   "capacidades_basicas": {
+    "cabecalho": [
+     "Código",
+     "Capacidade",
+     "SA",
+     "Encontros",
+     "Critérios de avaliação"
+    ],
+    "linhas": [
+     [
+      "CB01",
+      "Representar algoritmos para resolução de problemas computacionais.",
+      "SA01, SA05",
+      "1, 2, 3, 4, 17, 20",
+      "SA01: C3, C4, C5, C7, C8; SA05: C5"
+     ],
+     [
+      "CB02",
+      "Criar algoritmos por meio de linguagens de programação.",
+      "SA02, SA03, SA05",
+      "5, 6, 7, 8, 12, 19, 20",
+      "SA02: C1, C2, C3, C4, C5; SA03: C3, C14; SA05: C11"
+     ],
+     [
+      "CB03",
+      "Aplicar estruturas de programação para tomada de decisões e repetições.",
+      "SA03, SA05",
+      "8, 9, 10, 11, 12, 19, 20",
+      "SA03: C4, C5, C7, C8, C9, C11, C12; SA05: C12, C13, C14"
+     ],
+     [
+      "CB04",
+      "Criar funções de tarefas específicas, de acordo com princípios de código limpo.",
+      "SA04, SA05",
+      "13, 14, 15, 16, 19, 20",
+      "SA04: C2, C4, C5, C7, C8, C10, C11, C16, C17; SA05: C15, C16"
+     ],
+     [
+      "CB05",
+      "Realizar versionamento por meio de repositórios.",
+      "SA02, SA03, SA04, SA05",
+      "5, 6, 7, 9, 12, 14, 15, 16, 17, 18, 19, 20",
+      "SA02: C9, C10, C11, C12, C13, C14; SA03: C16, C17; SA04: C13, C14, C15; SA05: C6, C7, C8, C9, C10"
+     ]
+    ]
+   },
+   "capacidades_socioemocionais": {
+    "cabecalho": [
+     "Capacidade",
+     "Encontros (situações de observação)",
+     "Critérios de avaliação",
+     "SAs com maior ênfase"
+    ],
+    "linhas": [
+     [
+      "CS01 - Planejar ações.",
+      "4, 6, 7, 13, 16, 17, 18, 20",
+      "SA01: C11, C12; SA02: C15, C16; SA04: C3; SA05: C2, C3, C4",
+      "SA05, SA02"
+     ],
+     [
+      "CS02 - Demonstrar raciocínio lógico",
+      "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 19, 20",
+      "SA01: C6, C9, C10; SA02: C6, C7, C8; SA03: C6, C10, C15; SA04: C6, C9, C12; SA05: C17",
+      "SA03, SA01"
+     ],
+     [
+      "CS03 - Demonstrar capacidade de definição do problema.",
+      "1, 2, 4, 8, 12, 13, 17, 20",
+      "SA01: C1, C2; SA03: C1, C2, C13; SA04: C1; SA05: C1, C18",
+      "SA01, SA03"
+     ]
+    ]
+   },
+   "conhecimentos": {
+    "cabecalho": [
+     "Código",
+     "Conhecimento",
+     "SA",
+     "Encontros"
+    ],
+    "linhas": [
+     [
+      "K1.1",
+      "Algoritmos / Definição",
+      "SA01",
+      "1, 4"
+     ],
+     [
+      "K1.2.1",
+      "Algoritmos / Estruturas / Sequência",
+      "SA01",
+      "1, 2, 4"
+     ],
+     [
+      "K1.2.2",
+      "Algoritmos / Estruturas / Decisão",
+      "SA01, SA03",
+      "2, 3, 4, 8"
+     ],
+     [
+      "K1.2.3",
+      "Algoritmos / Estruturas / Repetição",
+      "SA01, SA03",
+      "3, 4, 10"
+     ],
+     [
+      "K1.3.1",
+      "Algoritmos / Representação / Descrição narrativa",
+      "SA01",
+      "1, 4"
+     ],
+     [
+      "K1.3.2",
+      "Algoritmos / Representação / Fluxogramas",
+      "SA01, SA05",
+      "2, 3, 4, 17, 20"
+     ],
+     [
+      "K1.3.3",
+      "Algoritmos / Representação / Pseudocódigo",
+      "SA01, SA02, SA05",
+      "3, 4, 5, 17"
+     ],
+     [
+      "K2.1",
+      "Lógica de programação / Variáveis",
+      "SA02",
+      "5"
+     ],
+     [
+      "K2.2",
+      "Lógica de programação / Constantes",
+      "SA02",
+      "6"
+     ],
+     [
+      "K2.3",
+      "Lógica de programação / Tipos de dados",
+      "SA02",
+      "5"
+     ],
+     [
+      "K2.4.1",
+      "Lógica de programação / Operadores / Atribuições",
+      "SA02",
+      "5"
+     ],
+     [
+      "K2.4.2",
+      "Lógica de programação / Operadores / Aritméticos",
+      "SA02",
+      "6"
+     ],
+     [
+      "K2.4.3",
+      "Lógica de programação / Operadores / Relacionais",
+      "SA02, SA03",
+      "6, 8"
+     ],
+     [
+      "K2.4.4",
+      "Lógica de programação / Operadores / Lógicos",
+      "SA02, SA03",
+      "6, 9"
+     ],
+     [
+      "K3.1.1",
+      "Estruturas de programação / Condicionais / Simples",
+      "SA03",
+      "8"
+     ],
+     [
+      "K3.1.2",
+      "Estruturas de programação / Condicionais / Composta",
+      "SA03",
+      "8"
+     ],
+     [
+      "K3.1.3",
+      "Estruturas de programação / Condicionais / Encadeada",
+      "SA03, SA05",
+      "9, 19"
+     ],
+     [
+      "K3.2.1",
+      "Estruturas de programação / Laços de repetição / Contador",
+      "SA03",
+      "10, 11, 12"
+     ],
+     [
+      "K3.2.2",
+      "Estruturas de programação / Laços de repetição / Condicional",
+      "SA03, SA05",
+      "10, 19"
+     ],
+     [
+      "K3.3.1",
+      "Estruturas de programação / *Array* / Vetores",
+      "SA03, SA05",
+      "11, 19"
+     ],
+     [
+      "K3.3.2",
+      "Estruturas de programação / *Array* / Matrizes",
+      "SA03, SA05",
+      "12, 19"
+     ],
+     [
+      "K4.1",
+      "Funções / Definição",
+      "SA04",
+      "14"
+     ],
+     [
+      "K4.2",
+      "Funções / Escopo",
+      "SA04",
+      "14"
+     ],
+     [
+      "K4.3.1",
+      "Funções / Tipos / Parametrizada",
+      "SA04, SA05",
+      "14, 15, 19"
+     ],
+     [
+      "K4.3.2",
+      "Funções / Tipos / Não parametrizada",
+      "SA04",
+      "14"
+     ],
+     [
+      "K4.3.3",
+      "Funções / Tipos / Com retorno",
+      "SA04, SA05",
+      "15, 16, 19, 20"
+     ],
+     [
+      "K4.3.4",
+      "Funções / Tipos / Sem retorno",
+      "SA04",
+      "14"
+     ],
+     [
+      "K5.1",
+      "Código limpo / Definição",
+      "SA04",
+      "13"
+     ],
+     [
+      "K5.2",
+      "Código limpo / Indentação",
+      "SA04",
+      "13, 16"
+     ],
+     [
+      "K5.3",
+      "Código limpo / Nomenclaturas",
+      "SA04, SA05",
+      "13, 16, 19"
+     ],
+     [
+      "K5.4",
+      "Código limpo / Organização",
+      "SA04, SA05",
+      "15, 16, 19, 20"
+     ],
+     [
+      "K6.1",
+      "Sistemas de controle de versões distribuídos / Definição",
+      "SA02, SA05",
+      "7, 18"
+     ],
+     [
+      "K6.2",
+      "Sistemas de controle de versões distribuídos / Objetivos",
+      "SA02, SA05",
+      "7, 18"
+     ],
+     [
+      "K6.3",
+      "Sistemas de controle de versões distribuídos / Evolução",
+      "SA02",
+      "7"
+     ],
+     [
+      "K6.4",
+      "Sistemas de controle de versões distribuídos / Comandos",
+      "SA02, SA03, SA04, SA05",
+      "5, 6, 7, 9, 12, 14, 15, 16, 17, 18, 19, 20"
+     ],
+     [
+      "K6.5",
+      "Sistemas de controle de versões distribuídos / Plataformas em nuvem",
+      "SA05",
+      "18, 19, 20"
+     ]
+    ]
+   },
+   "evidencias": {
+    "cabecalho": [
+     "Encontro",
+     "SA",
+     "Evidência principal"
+    ],
+    "linhas": [
+     [
+      "E1",
+      "SA01",
+      "Quadro entrada–processamento–saída"
+     ],
+     [
+      "E2",
+      "SA01",
+      "Fluxograma do procedimento 1"
+     ],
+     [
+      "E3",
+      "SA01",
+      "Procedimento 2 com repetição"
+     ],
+     [
+      "E4",
+      "SA01",
+      "Caderno entregue"
+     ],
+     [
+      "E5",
+      "SA02",
+      "atendimento.py executando"
+     ],
+     [
+      "E6",
+      "SA02",
+      "Calculadora testada"
+     ],
+     [
+      "E7",
+      "SA02",
+      "git log × plano de commits"
+     ],
+     [
+      "E8",
+      "SA03",
+      "Tabela de decisão × regra oficial"
+     ],
+     [
+      "E9",
+      "SA03",
+      "Classificação conforme a regra oficial"
+     ],
+     [
+      "E10",
+      "SA03",
+      "Registro, menu e validação"
+     ],
+     [
+      "E11",
+      "SA03",
+      "\"Chamados do dia\" com contagem conferida"
+     ],
+     [
+      "E12",
+      "SA03",
+      "Matriz conferida"
+     ],
+     [
+      "E13",
+      "SA04",
+      "Definição do problema"
+     ],
+     [
+      "E14",
+      "SA04",
+      "Previsões de escopo"
+     ],
+     [
+      "E15",
+      "SA04",
+      "Funções com retorno testadas"
+     ],
+     [
+      "E16",
+      "SA04",
+      "Checklist de outra dupla"
+     ],
+     [
+      "E17",
+      "SA05",
+      "Requisitos"
+     ],
+     [
+      "E18",
+      "SA05",
+      "Repositório publicado com README"
+     ],
+     [
+      "E19",
+      "SA05",
+      "Conflito resolvido"
+     ],
+     [
+      "E20",
+      "SA05",
+      "Repositório final"
+     ]
+    ]
+   }
+  },
+  "nota_validacao": "Resultado da validação técnica: 1 erro(s) grave(s) encontrado(s) na conferência técnica do plano; o plano não deve seguir para aprovação antes da correção.",
+  "registro": [
+   [
+    "Unidade Curricular",
+    "Lógica de Programação e Versionamento - LPV"
+   ],
+   [
+    "Carga consolidada",
+    "80 horas - 20 encontros de 4 horas"
+   ],
+   [
+    "Situações de Aprendizagem",
+    "5 SAs"
+   ],
+   [
+    "Cobertura curricular",
+    "CB01–CB05; CS01–CS03; K1–K6 (36 de 36 itens-folha)"
+   ],
+   [
+    "Versão",
+    "v0.1 - Rascunho"
+   ],
+   [
+    "Campos a preencher",
+    "37"
+   ]
+  ]
+ },
+ "saida_cli": {
+  "codigo": 1,
+  "docx_gerado": true,
+  "relatorio": "========================================================================\nRELATÓRIO DE VALIDAÇÃO - Plano de Ensino LPV\n========================================================================\n  [Conforme    ] Carga horária                  80 horas\n  [Conforme    ] Encontros                      20 encontros de 4 horas\n  [Não conforme] Situações de Aprendizagem      5 SAs - soma 80 h\n  [Conforme    ] Sequência dos encontros        1 a 20, contínuos entre as SAs\n  [Conforme    ] Capacidades básicas            CB01–CB05 cobertas\n  [Conforme    ] Capacidades socioemocionais    CS01–CS03 cobertas\n  [Conforme    ] Conhecimentos                  K1–K6 - 36 de 36 itens-folha cobertos\n  [Conforme    ] Aderência encontro x SA        Capacidades e conhecimentos de cada encontro contidos na SA\n  [Conforme    ] Blocos de tempo                Cada encontro soma 4h00\n  [Conforme    ] Critérios e instrumentos       IDs citados nos encontros existem\n  [Conforme    ] Arquitetura x fichas das SAs   Cargas e encontros coincidem\n  [Conforme    ] Marca do cliente               Nome e referência estrutural informados\n  [Pendente    ] Logotipo do cliente            Não informado: marcador no cabeçalho\n  [Pendente    ] Campos a preencher             37 campo(s) destacado(s) no documento\n  [Pendente    ] Aprovação                      Aguardando: Docente; Coordenação\n------------------------------------------------------------------------\n  AVISO: Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.\n  AVISO: 37 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word).\n------------------------------------------------------------------------\n  Campos a preencher (37):\n    - identificacao.instituicao_unidade\n    - identificacao.periodicidade\n    - identificacao.periodo\n    - identificacao.turma\n    - identificacao.turno\n    - identificacao.num_alunos\n    - identificacao.docente\n    - diagnostico_turma.ajustes_previstos\n    - sas[0].aulas[0].data\n    - sas[0].aulas[1].data\n    - sas[0].aulas[2].data\n    - sas[0].aulas[3].data\n    - sas[1].aulas[0].data\n    - sas[1].aulas[1].data\n    - sas[1].aulas[2].data\n    - sas[2].aulas[0].data\n    - sas[2].aulas[1].data\n    - sas[2].aulas[2].data\n    - sas[2].aulas[3].data\n    - sas[2].aulas[4].data\n    - sas[3].aulas[0].data\n    - sas[3].aulas[1].data\n    - sas[3].aulas[2].data\n    - sas[3].aulas[3].data\n    - sas[4].aulas[0].data\n    - sas[4].aulas[1].data\n    - sas[4].aulas[2].data\n    - sas[4].aulas[3].data\n    - avaliacao.regra_institucional\n    - aprovacao[0].nome\n    - aprovacao[0].data\n    - aprovacao[0].decisao\n    - aprovacao[0].ressalvas\n    - aprovacao[1].nome\n    - aprovacao[1].data\n    - aprovacao[1].decisao\n    - aprovacao[1].ressalvas\n------------------------------------------------------------------------\n  ERRO GRAVE: identificacao.num_sas (4) diferente do número de SAs (5).\n========================================================================\nDOCX gerado: <TMP>/plano.docx  (COM ERROS GRAVES - não enviar para aprovação)\n"
+ }
+}

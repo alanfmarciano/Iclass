@@ -1,0 +1,1647 @@
+{
+ "arquivo": "casos/m_ctrl_char.json",
+ "bom": false,
+ "logo": {
+  "logo_path": null,
+  "existe": false
+ },
+ "esquema": {
+  "valido": false,
+  "erros": [
+   {
+    "caminho": [
+     "objetivo_uc"
+    ],
+    "palavra": "pattern",
+    "mensagem": "'Desenvolver capacidades básicas e socioemocionais que permitam desenvolver algoritmos, por meio de lógica de programação e versionamento, para resolução de problemas.\\x0b' does not match '^(?=[\\\\s\\\\S]*\\\\S)[^\\\\u0000-\\\\u0008\\\\u000B-\\\\u001F]*$'",
+    "caminho_esquema": [
+     "properties",
+     "objetivo_uc",
+     "pattern"
+    ]
+   }
+  ]
+ },
+ "validar": {
+  "erros": [],
+  "avisos": [
+   "Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.",
+   "37 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word)."
+  ],
+  "tabela": [
+   [
+    "Carga horária",
+    "80 horas",
+    "Conforme"
+   ],
+   [
+    "Encontros",
+    "20 encontros de 4 horas",
+    "Conforme"
+   ],
+   [
+    "Situações de Aprendizagem",
+    "5 SAs - soma 80 h",
+    "Conforme"
+   ],
+   [
+    "Sequência dos encontros",
+    "1 a 20, contínuos entre as SAs",
+    "Conforme"
+   ],
+   [
+    "Capacidades básicas",
+    "CB01–CB05 cobertas",
+    "Conforme"
+   ],
+   [
+    "Capacidades socioemocionais",
+    "CS01–CS03 cobertas",
+    "Conforme"
+   ],
+   [
+    "Conhecimentos",
+    "K1–K6 - 36 de 36 itens-folha cobertos",
+    "Conforme"
+   ],
+   [
+    "Aderência encontro x SA",
+    "Capacidades e conhecimentos de cada encontro contidos na SA",
+    "Conforme"
+   ],
+   [
+    "Blocos de tempo",
+    "Cada encontro soma 4h00",
+    "Conforme"
+   ],
+   [
+    "Critérios e instrumentos",
+    "IDs citados nos encontros existem",
+    "Conforme"
+   ],
+   [
+    "Arquitetura x fichas das SAs",
+    "Cargas e encontros coincidem",
+    "Conforme"
+   ],
+   [
+    "Marca do cliente",
+    "Nome e referência estrutural informados",
+    "Conforme"
+   ],
+   [
+    "Logotipo do cliente",
+    "Não informado: marcador no cabeçalho",
+    "Pendente"
+   ],
+   [
+    "Campos a preencher",
+    "37 campo(s) destacado(s) no documento",
+    "Pendente"
+   ],
+   [
+    "Aprovação",
+    "Aguardando: Docente; Coordenação",
+    "Pendente"
+   ]
+  ],
+  "cobertura": {
+   "uso_cap": {
+    "CB01": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CS02": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CS03": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CS01": [
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB02": [
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB05": [
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB03": [
+     [
+      "SA03",
+      8
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "CB04": [
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ]
+   },
+   "uso_k": {
+    "K1.1": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      4
+     ]
+    ],
+    "K1.2.1": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      4
+     ]
+    ],
+    "K1.3.1": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      4
+     ]
+    ],
+    "K1.2.2": [
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K1.3.2": [
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K1.2.3": [
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA03",
+      10
+     ]
+    ],
+    "K1.3.3": [
+     [
+      "SA01",
+      3
+     ],
+     [
+      "SA01",
+      4
+     ],
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA05",
+      17
+     ]
+    ],
+    "K2.1": [
+     [
+      "SA02",
+      5
+     ]
+    ],
+    "K2.3": [
+     [
+      "SA02",
+      5
+     ]
+    ],
+    "K2.4.1": [
+     [
+      "SA02",
+      5
+     ]
+    ],
+    "K6.4": [
+     [
+      "SA02",
+      5
+     ],
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      17
+     ],
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K2.2": [
+     [
+      "SA02",
+      6
+     ]
+    ],
+    "K2.4.2": [
+     [
+      "SA02",
+      6
+     ]
+    ],
+    "K2.4.3": [
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K2.4.4": [
+     [
+      "SA02",
+      6
+     ],
+     [
+      "SA03",
+      9
+     ]
+    ],
+    "K6.1": [
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA05",
+      18
+     ]
+    ],
+    "K6.2": [
+     [
+      "SA02",
+      7
+     ],
+     [
+      "SA05",
+      18
+     ]
+    ],
+    "K6.3": [
+     [
+      "SA02",
+      7
+     ]
+    ],
+    "K3.1.1": [
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K3.1.2": [
+     [
+      "SA03",
+      8
+     ]
+    ],
+    "K3.1.3": [
+     [
+      "SA03",
+      9
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K3.2.1": [
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA03",
+      12
+     ]
+    ],
+    "K3.2.2": [
+     [
+      "SA03",
+      10
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K3.3.1": [
+     [
+      "SA03",
+      11
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K3.3.2": [
+     [
+      "SA03",
+      12
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K5.1": [
+     [
+      "SA04",
+      13
+     ]
+    ],
+    "K5.2": [
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      16
+     ]
+    ],
+    "K5.3": [
+     [
+      "SA04",
+      13
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K4.1": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.2": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.3.1": [
+     [
+      "SA04",
+      14
+     ],
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA05",
+      19
+     ]
+    ],
+    "K4.3.2": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.3.4": [
+     [
+      "SA04",
+      14
+     ]
+    ],
+    "K4.3.3": [
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K5.4": [
+     [
+      "SA04",
+      15
+     ],
+     [
+      "SA04",
+      16
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ],
+    "K6.5": [
+     [
+      "SA05",
+      18
+     ],
+     [
+      "SA05",
+      19
+     ],
+     [
+      "SA05",
+      20
+     ]
+    ]
+   },
+   "cobertura_k": {
+    "K1.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ],
+      [
+       "SA01",
+       4
+      ]
+     ],
+     "K1.1"
+    ],
+    "K1.2.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ],
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA01",
+       4
+      ]
+     ],
+     "K1.2.1"
+    ],
+    "K1.2.2": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K1.2.2"
+    ],
+    "K1.2.3": [
+     "direta",
+     [
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA03",
+       10
+      ]
+     ],
+     "K1.2.3"
+    ],
+    "K1.3.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ],
+      [
+       "SA01",
+       4
+      ]
+     ],
+     "K1.3.1"
+    ],
+    "K1.3.2": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA05",
+       17
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K1.3.2"
+    ],
+    "K1.3.3": [
+     "direta",
+     [
+      [
+       "SA01",
+       3
+      ],
+      [
+       "SA01",
+       4
+      ],
+      [
+       "SA02",
+       5
+      ],
+      [
+       "SA05",
+       17
+      ]
+     ],
+     "K1.3.3"
+    ],
+    "K2.1": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ]
+     ],
+     "K2.1"
+    ],
+    "K2.2": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ]
+     ],
+     "K2.2"
+    ],
+    "K2.3": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ]
+     ],
+     "K2.3"
+    ],
+    "K2.4.1": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ]
+     ],
+     "K2.4.1"
+    ],
+    "K2.4.2": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ]
+     ],
+     "K2.4.2"
+    ],
+    "K2.4.3": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ],
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K2.4.3"
+    ],
+    "K2.4.4": [
+     "direta",
+     [
+      [
+       "SA02",
+       6
+      ],
+      [
+       "SA03",
+       9
+      ]
+     ],
+     "K2.4.4"
+    ],
+    "K3.1.1": [
+     "direta",
+     [
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K3.1.1"
+    ],
+    "K3.1.2": [
+     "direta",
+     [
+      [
+       "SA03",
+       8
+      ]
+     ],
+     "K3.1.2"
+    ],
+    "K3.1.3": [
+     "direta",
+     [
+      [
+       "SA03",
+       9
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.1.3"
+    ],
+    "K3.2.1": [
+     "direta",
+     [
+      [
+       "SA03",
+       10
+      ],
+      [
+       "SA03",
+       11
+      ],
+      [
+       "SA03",
+       12
+      ]
+     ],
+     "K3.2.1"
+    ],
+    "K3.2.2": [
+     "direta",
+     [
+      [
+       "SA03",
+       10
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.2.2"
+    ],
+    "K3.3.1": [
+     "direta",
+     [
+      [
+       "SA03",
+       11
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.3.1"
+    ],
+    "K3.3.2": [
+     "direta",
+     [
+      [
+       "SA03",
+       12
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K3.3.2"
+    ],
+    "K4.1": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.1"
+    ],
+    "K4.2": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.2"
+    ],
+    "K4.3.1": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ],
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K4.3.1"
+    ],
+    "K4.3.2": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.3.2"
+    ],
+    "K4.3.3": [
+     "direta",
+     [
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K4.3.3"
+    ],
+    "K4.3.4": [
+     "direta",
+     [
+      [
+       "SA04",
+       14
+      ]
+     ],
+     "K4.3.4"
+    ],
+    "K5.1": [
+     "direta",
+     [
+      [
+       "SA04",
+       13
+      ]
+     ],
+     "K5.1"
+    ],
+    "K5.2": [
+     "direta",
+     [
+      [
+       "SA04",
+       13
+      ],
+      [
+       "SA04",
+       16
+      ]
+     ],
+     "K5.2"
+    ],
+    "K5.3": [
+     "direta",
+     [
+      [
+       "SA04",
+       13
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       19
+      ]
+     ],
+     "K5.3"
+    ],
+    "K5.4": [
+     "direta",
+     [
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K5.4"
+    ],
+    "K6.1": [
+     "direta",
+     [
+      [
+       "SA02",
+       7
+      ],
+      [
+       "SA05",
+       18
+      ]
+     ],
+     "K6.1"
+    ],
+    "K6.2": [
+     "direta",
+     [
+      [
+       "SA02",
+       7
+      ],
+      [
+       "SA05",
+       18
+      ]
+     ],
+     "K6.2"
+    ],
+    "K6.3": [
+     "direta",
+     [
+      [
+       "SA02",
+       7
+      ]
+     ],
+     "K6.3"
+    ],
+    "K6.4": [
+     "direta",
+     [
+      [
+       "SA02",
+       5
+      ],
+      [
+       "SA02",
+       6
+      ],
+      [
+       "SA02",
+       7
+      ],
+      [
+       "SA03",
+       9
+      ],
+      [
+       "SA03",
+       12
+      ],
+      [
+       "SA04",
+       14
+      ],
+      [
+       "SA04",
+       15
+      ],
+      [
+       "SA04",
+       16
+      ],
+      [
+       "SA05",
+       17
+      ],
+      [
+       "SA05",
+       18
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K6.4"
+    ],
+    "K6.5": [
+     "direta",
+     [
+      [
+       "SA05",
+       18
+      ],
+      [
+       "SA05",
+       19
+      ],
+      [
+       "SA05",
+       20
+      ]
+     ],
+     "K6.5"
+    ]
+   },
+   "pendentes": [
+    "identificacao.instituicao_unidade",
+    "identificacao.periodicidade",
+    "identificacao.periodo",
+    "identificacao.turma",
+    "identificacao.turno",
+    "identificacao.num_alunos",
+    "identificacao.docente",
+    "diagnostico_turma.ajustes_previstos",
+    "sas[0].aulas[0].data",
+    "sas[0].aulas[1].data",
+    "sas[0].aulas[2].data",
+    "sas[0].aulas[3].data",
+    "sas[1].aulas[0].data",
+    "sas[1].aulas[1].data",
+    "sas[1].aulas[2].data",
+    "sas[2].aulas[0].data",
+    "sas[2].aulas[1].data",
+    "sas[2].aulas[2].data",
+    "sas[2].aulas[3].data",
+    "sas[2].aulas[4].data",
+    "sas[3].aulas[0].data",
+    "sas[3].aulas[1].data",
+    "sas[3].aulas[2].data",
+    "sas[3].aulas[3].data",
+    "sas[4].aulas[0].data",
+    "sas[4].aulas[1].data",
+    "sas[4].aulas[2].data",
+    "sas[4].aulas[3].data",
+    "avaliacao.regra_institucional",
+    "aprovacao[0].nome",
+    "aprovacao[0].data",
+    "aprovacao[0].decisao",
+    "aprovacao[0].ressalvas",
+    "aprovacao[1].nome",
+    "aprovacao[1].data",
+    "aprovacao[1].decisao",
+    "aprovacao[1].ressalvas"
+   ]
+  }
+ },
+ "asteriscos_soltos": [],
+ "contar_pendentes": [
+  "identificacao.instituicao_unidade",
+  "identificacao.periodicidade",
+  "identificacao.periodo",
+  "identificacao.turma",
+  "identificacao.turno",
+  "identificacao.num_alunos",
+  "identificacao.docente",
+  "diagnostico_turma.ajustes_previstos",
+  "sas[0].aulas[0].data",
+  "sas[0].aulas[1].data",
+  "sas[0].aulas[2].data",
+  "sas[0].aulas[3].data",
+  "sas[1].aulas[0].data",
+  "sas[1].aulas[1].data",
+  "sas[1].aulas[2].data",
+  "sas[2].aulas[0].data",
+  "sas[2].aulas[1].data",
+  "sas[2].aulas[2].data",
+  "sas[2].aulas[3].data",
+  "sas[2].aulas[4].data",
+  "sas[3].aulas[0].data",
+  "sas[3].aulas[1].data",
+  "sas[3].aulas[2].data",
+  "sas[3].aulas[3].data",
+  "sas[4].aulas[0].data",
+  "sas[4].aulas[1].data",
+  "sas[4].aulas[2].data",
+  "sas[4].aulas[3].data",
+  "avaliacao.regra_institucional",
+  "aprovacao[0].nome",
+  "aprovacao[0].data",
+  "aprovacao[0].decisao",
+  "aprovacao[0].ressalvas",
+  "aprovacao[1].nome",
+  "aprovacao[1].data",
+  "aprovacao[1].decisao",
+  "aprovacao[1].ressalvas"
+ ],
+ "calculos": {
+  "sas": [
+   {
+    "id": "SA01",
+    "compactar": "K1",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 1,
+      "compactar": "K1.1; K1.2.1; K1.3.1"
+     },
+     {
+      "n": 2,
+      "compactar": "K1.2.1; K1.2.2; K1.3.2"
+     },
+     {
+      "n": 3,
+      "compactar": "K1.2.2; K1.2.3; K1.3.2; K1.3.3"
+     },
+     {
+      "n": 4,
+      "compactar": "K1"
+     }
+    ]
+   },
+   {
+    "id": "SA02",
+    "compactar": "K1.3.3, K2, K6.1–K6.4",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.3 Pseudocódigo)",
+     "K2 - Lógica de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.3 Evolução; K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 5,
+      "compactar": "K1.3.3; K2.1; K2.3; K2.4.1; K6.4"
+     },
+     {
+      "n": 6,
+      "compactar": "K2.2; K2.4.2–K2.4.4; K6.4"
+     },
+     {
+      "n": 7,
+      "compactar": "K6.1–K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA03",
+    "compactar": "K1.2.2, K1.2.3, K2.4.3, K2.4.4, K3, K6.4",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.2 Estruturas (K1.2.2 Decisão, K1.2.3 Repetição)",
+     "K2 - Lógica de programação: K2.4 Operadores (K2.4.3 Relacionais, K2.4.4 Lógicos)",
+     "K3 - Estruturas de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 8,
+      "compactar": "K1.2.2; K2.4.3; K3.1.1; K3.1.2"
+     },
+     {
+      "n": 9,
+      "compactar": "K2.4.4; K3.1.3; K6.4"
+     },
+     {
+      "n": 10,
+      "compactar": "K1.2.3; K3.2"
+     },
+     {
+      "n": 11,
+      "compactar": "K3.2.1; K3.3.1"
+     },
+     {
+      "n": 12,
+      "compactar": "K3.2.1; K3.3.2; K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA04",
+    "compactar": "K4, K5, K6.4",
+    "resumo_por_raiz": [
+     "K4 - Funções (todos os itens)",
+     "K5 - Código limpo (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 13,
+      "compactar": "K5.1–K5.3"
+     },
+     {
+      "n": 14,
+      "compactar": "K4.1; K4.2; K4.3.1; K4.3.2; K4.3.4; K6.4"
+     },
+     {
+      "n": 15,
+      "compactar": "K4.3.1; K4.3.3; K5.4; K6.4"
+     },
+     {
+      "n": 16,
+      "compactar": "K4.3.3; K5.2–K5.4; K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA05",
+    "compactar": "K1.3.2, K1.3.3, K3.1.3, K3.2.2, K3.3, K4.3.1, K4.3.3, K5.3, K5.4, K6.1, K6.2, K6.4, K6.5",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.2 Fluxogramas, K1.3.3 Pseudocódigo)",
+     "K3 - Estruturas de programação: K3.1 Condicionais (K3.1.3 Encadeada); K3.2 Laços de repetição (K3.2.2 Condicional); K3.3 *Array*",
+     "K4 - Funções: K4.3 Tipos (K4.3.1 Parametrizada, K4.3.3 Com retorno)",
+     "K5 - Código limpo: K5.3 Nomenclaturas; K5.4 Organização",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.4 Comandos; K6.5 Plataformas em nuvem"
+    ],
+    "aulas": [
+     {
+      "n": 17,
+      "compactar": "K1.3.2; K1.3.3; K6.4"
+     },
+     {
+      "n": 18,
+      "compactar": "K6.1; K6.2; K6.4; K6.5"
+     },
+     {
+      "n": 19,
+      "compactar": "K3.1.3; K3.2.2; K3.3; K4.3.1; K4.3.3; K5.3; K5.4; K6.4; K6.5"
+     },
+     {
+      "n": 20,
+      "compactar": "K1.3.2; K4.3.3; K5.4; K6.4; K6.5"
+     }
+    ]
+   }
+  ],
+  "arquitetura": [
+   {
+    "sa": "SA01",
+    "compactar": "K1"
+   },
+   {
+    "sa": "SA02",
+    "compactar": "K1.3.3, K2, K6.1–K6.4"
+   },
+   {
+    "sa": "SA03",
+    "compactar": "K1.2.2, K1.2.3, K2.4.3, K2.4.4, K3, K6.4"
+   },
+   {
+    "sa": "SA04",
+    "compactar": "K4, K5, K6.4"
+   },
+   {
+    "sa": "SA05",
+    "compactar": "K1.3.2, K1.3.3, K3.1.3, K3.2.2, K3.3, K4.3.1, K4.3.3, K5.3, K5.4, K6.1, K6.2, K6.4, K6.5"
+   }
+  ]
+ },
+ "word": {
+  "erro": "ValueError",
+  "mensagem": "All strings must be XML compatible: Unicode or ASCII, no NULL bytes or control characters"
+ },
+ "saida_cli": {
+  "codigo": 2,
+  "docx_gerado": false,
+  "relatorio": "========================================================================\nRELATÓRIO DE VALIDAÇÃO - Plano de Ensino LPV\n========================================================================\n  [Conforme    ] Carga horária                  80 horas\n  [Conforme    ] Encontros                      20 encontros de 4 horas\n  [Conforme    ] Situações de Aprendizagem      5 SAs - soma 80 h\n  [Conforme    ] Sequência dos encontros        1 a 20, contínuos entre as SAs\n  [Conforme    ] Capacidades básicas            CB01–CB05 cobertas\n  [Conforme    ] Capacidades socioemocionais    CS01–CS03 cobertas\n  [Conforme    ] Conhecimentos                  K1–K6 - 36 de 36 itens-folha cobertos\n  [Conforme    ] Aderência encontro x SA        Capacidades e conhecimentos de cada encontro contidos na SA\n  [Conforme    ] Blocos de tempo                Cada encontro soma 4h00\n  [Conforme    ] Critérios e instrumentos       IDs citados nos encontros existem\n  [Conforme    ] Arquitetura x fichas das SAs   Cargas e encontros coincidem\n  [Conforme    ] Marca do cliente               Nome e referência estrutural informados\n  [Pendente    ] Logotipo do cliente            Não informado: marcador no cabeçalho\n  [Pendente    ] Campos a preencher             37 campo(s) destacado(s) no documento\n  [Pendente    ] Aprovação                      Aguardando: Docente; Coordenação\n------------------------------------------------------------------------\n  AVISO: Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.\n  AVISO: 37 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word).\n------------------------------------------------------------------------\n  Campos a preencher (37):\n    - identificacao.instituicao_unidade\n    - identificacao.periodicidade\n    - identificacao.periodo\n    - identificacao.turma\n    - identificacao.turno\n    - identificacao.num_alunos\n    - identificacao.docente\n    - diagnostico_turma.ajustes_previstos\n    - sas[0].aulas[0].data\n    - sas[0].aulas[1].data\n    - sas[0].aulas[2].data\n    - sas[0].aulas[3].data\n    - sas[1].aulas[0].data\n    - sas[1].aulas[1].data\n    - sas[1].aulas[2].data\n    - sas[2].aulas[0].data\n    - sas[2].aulas[1].data\n    - sas[2].aulas[2].data\n    - sas[2].aulas[3].data\n    - sas[2].aulas[4].data\n    - sas[3].aulas[0].data\n    - sas[3].aulas[1].data\n    - sas[3].aulas[2].data\n    - sas[3].aulas[3].data\n    - sas[4].aulas[0].data\n    - sas[4].aulas[1].data\n    - sas[4].aulas[2].data\n    - sas[4].aulas[3].data\n    - avaliacao.regra_institucional\n    - aprovacao[0].nome\n    - aprovacao[0].data\n    - aprovacao[0].decisao\n    - aprovacao[0].ressalvas\n    - aprovacao[1].nome\n    - aprovacao[1].data\n    - aprovacao[1].decisao\n    - aprovacao[1].ressalvas\n------------------------------------------------------------------------\n  Nenhum erro grave.\nERRO: falha ao gerar o DOCX (All strings must be XML compatible: Unicode or ASCII, no NULL bytes or control characters).\nTraceback (most recent call last):\n  <quadros omitidos>\nValueError: All strings must be XML compatible: Unicode or ASCII, no NULL bytes or control characters\n"
+ }
+}

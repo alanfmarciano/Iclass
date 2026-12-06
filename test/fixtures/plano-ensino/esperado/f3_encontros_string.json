@@ -1,0 +1,243 @@
+{
+ "arquivo": "casos/f3_encontros_string.json",
+ "bom": false,
+ "logo": {
+  "logo_path": null,
+  "existe": false
+ },
+ "esquema": {
+  "valido": false,
+  "erros": [
+   {
+    "caminho": [
+     "identificacao",
+     "encontros"
+    ],
+    "palavra": "type",
+    "mensagem": "'20' is not of type 'integer'",
+    "caminho_esquema": [
+     "properties",
+     "identificacao",
+     "properties",
+     "encontros",
+     "type"
+    ]
+   }
+  ]
+ },
+ "validar": {
+  "erro": "TypeError",
+  "mensagem": "can only concatenate str (not \"int\") to str"
+ },
+ "asteriscos_soltos": [],
+ "contar_pendentes": [
+  "identificacao.instituicao_unidade",
+  "identificacao.periodicidade",
+  "identificacao.periodo",
+  "identificacao.turma",
+  "identificacao.turno",
+  "identificacao.num_alunos",
+  "identificacao.docente",
+  "diagnostico_turma.ajustes_previstos",
+  "sas[0].aulas[0].data",
+  "sas[0].aulas[1].data",
+  "sas[0].aulas[2].data",
+  "sas[0].aulas[3].data",
+  "sas[1].aulas[0].data",
+  "sas[1].aulas[1].data",
+  "sas[1].aulas[2].data",
+  "sas[2].aulas[0].data",
+  "sas[2].aulas[1].data",
+  "sas[2].aulas[2].data",
+  "sas[2].aulas[3].data",
+  "sas[2].aulas[4].data",
+  "sas[3].aulas[0].data",
+  "sas[3].aulas[1].data",
+  "sas[3].aulas[2].data",
+  "sas[3].aulas[3].data",
+  "sas[4].aulas[0].data",
+  "sas[4].aulas[1].data",
+  "sas[4].aulas[2].data",
+  "sas[4].aulas[3].data",
+  "avaliacao.regra_institucional",
+  "aprovacao[0].nome",
+  "aprovacao[0].data",
+  "aprovacao[0].decisao",
+  "aprovacao[0].ressalvas",
+  "aprovacao[1].nome",
+  "aprovacao[1].data",
+  "aprovacao[1].decisao",
+  "aprovacao[1].ressalvas"
+ ],
+ "calculos": {
+  "sas": [
+   {
+    "id": "SA01",
+    "compactar": "K1",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 1,
+      "compactar": "K1.1; K1.2.1; K1.3.1"
+     },
+     {
+      "n": 2,
+      "compactar": "K1.2.1; K1.2.2; K1.3.2"
+     },
+     {
+      "n": 3,
+      "compactar": "K1.2.2; K1.2.3; K1.3.2; K1.3.3"
+     },
+     {
+      "n": 4,
+      "compactar": "K1"
+     }
+    ]
+   },
+   {
+    "id": "SA02",
+    "compactar": "K1.3.3, K2, K6.1–K6.4",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.3 Pseudocódigo)",
+     "K2 - Lógica de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.3 Evolução; K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 5,
+      "compactar": "K1.3.3; K2.1; K2.3; K2.4.1; K6.4"
+     },
+     {
+      "n": 6,
+      "compactar": "K2.2; K2.4.2–K2.4.4; K6.4"
+     },
+     {
+      "n": 7,
+      "compactar": "K6.1–K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA03",
+    "compactar": "K1.2.2, K1.2.3, K2.4.3, K2.4.4, K3, K6.4",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.2 Estruturas (K1.2.2 Decisão, K1.2.3 Repetição)",
+     "K2 - Lógica de programação: K2.4 Operadores (K2.4.3 Relacionais, K2.4.4 Lógicos)",
+     "K3 - Estruturas de programação (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 8,
+      "compactar": "K1.2.2; K2.4.3; K3.1.1; K3.1.2"
+     },
+     {
+      "n": 9,
+      "compactar": "K2.4.4; K3.1.3; K6.4"
+     },
+     {
+      "n": 10,
+      "compactar": "K1.2.3; K3.2"
+     },
+     {
+      "n": 11,
+      "compactar": "K3.2.1; K3.3.1"
+     },
+     {
+      "n": 12,
+      "compactar": "K3.2.1; K3.3.2; K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA04",
+    "compactar": "K4, K5, K6.4",
+    "resumo_por_raiz": [
+     "K4 - Funções (todos os itens)",
+     "K5 - Código limpo (todos os itens)",
+     "K6 - Sistemas de controle de versões distribuídos: K6.4 Comandos"
+    ],
+    "aulas": [
+     {
+      "n": 13,
+      "compactar": "K5.1–K5.3"
+     },
+     {
+      "n": 14,
+      "compactar": "K4.1; K4.2; K4.3.1; K4.3.2; K4.3.4; K6.4"
+     },
+     {
+      "n": 15,
+      "compactar": "K4.3.1; K4.3.3; K5.4; K6.4"
+     },
+     {
+      "n": 16,
+      "compactar": "K4.3.3; K5.2–K5.4; K6.4"
+     }
+    ]
+   },
+   {
+    "id": "SA05",
+    "compactar": "K1.3.2, K1.3.3, K3.1.3, K3.2.2, K3.3, K4.3.1, K4.3.3, K5.3, K5.4, K6.1, K6.2, K6.4, K6.5",
+    "resumo_por_raiz": [
+     "K1 - Algoritmos: K1.3 Representação (K1.3.2 Fluxogramas, K1.3.3 Pseudocódigo)",
+     "K3 - Estruturas de programação: K3.1 Condicionais (K3.1.3 Encadeada); K3.2 Laços de repetição (K3.2.2 Condicional); K3.3 *Array*",
+     "K4 - Funções: K4.3 Tipos (K4.3.1 Parametrizada, K4.3.3 Com retorno)",
+     "K5 - Código limpo: K5.3 Nomenclaturas; K5.4 Organização",
+     "K6 - Sistemas de controle de versões distribuídos: K6.1 Definição; K6.2 Objetivos; K6.4 Comandos; K6.5 Plataformas em nuvem"
+    ],
+    "aulas": [
+     {
+      "n": 17,
+      "compactar": "K1.3.2; K1.3.3; K6.4"
+     },
+     {
+      "n": 18,
+      "compactar": "K6.1; K6.2; K6.4; K6.5"
+     },
+     {
+      "n": 19,
+      "compactar": "K3.1.3; K3.2.2; K3.3; K4.3.1; K4.3.3; K5.3; K5.4; K6.4; K6.5"
+     },
+     {
+      "n": 20,
+      "compactar": "K1.3.2; K4.3.3; K5.4; K6.4; K6.5"
+     }
+    ]
+   }
+  ],
+  "arquitetura": [
+   {
+    "sa": "SA01",
+    "compactar": "K1"
+   },
+   {
+    "sa": "SA02",
+    "compactar": "K1.3.3, K2, K6.1–K6.4"
+   },
+   {
+    "sa": "SA03",
+    "compactar": "K1.2.2, K1.2.3, K2.4.3, K2.4.4, K3, K6.4"
+   },
+   {
+    "sa": "SA04",
+    "compactar": "K4, K5, K6.4"
+   },
+   {
+    "sa": "SA05",
+    "compactar": "K1.3.2, K1.3.3, K3.1.3, K3.2.2, K3.3, K4.3.1, K4.3.3, K5.3, K5.4, K6.1, K6.2, K6.4, K6.5"
+   }
+  ]
+ },
+ "word": {
+  "erro": "validar",
+  "mensagem": "validar() lançou exceção; gerar() não roda"
+ },
+ "saida_cli": {
+  "codigo": 1,
+  "docx_gerado": false,
+  "relatorio": "Traceback (most recent call last):\n  <quadros omitidos>\nTypeError: can only concatenate str (not \"int\") to str\n"
+ }
+}

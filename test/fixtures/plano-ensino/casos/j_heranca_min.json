@@ -1,0 +1,524 @@
+{
+ "meta": {
+  "cliente": "SENAI-SP",
+  "documento": "Plano de Ensino",
+  "versao": "v0.1",
+  "status": "Rascunho",
+  "data_versao": "30/11/2026",
+  "marca": {
+   "nome_empresa": "SENAI-SP",
+   "logo_path": null,
+   "cor_primaria": "#000000",
+   "cor_secundaria": "#F2F2F2",
+   "fonte": "Arial",
+   "referencia_estrutural": "MSEP - SENAI-SP"
+  }
+ },
+ "identificacao": {
+  "instituicao_unidade": "A preencher",
+  "curso": "Curso de Exemplo (fictício)",
+  "eixo": "Informação e Comunicação",
+  "modulo": "Módulo de Exemplo",
+  "uc": "Unidade Curricular de Exemplo",
+  "sigla": "EXM",
+  "carga_horaria": 16,
+  "encontros": 4,
+  "horas_por_encontro": 4,
+  "periodicidade": "Semanal",
+  "num_sas": 2,
+  "modalidade": "Presencial",
+  "periodo": "A preencher",
+  "turma": "A preencher",
+  "turno": "A preencher",
+  "num_alunos": "A preencher",
+  "docente": "A preencher",
+  "ambientes": [
+   "Sala de aula",
+   "Laboratório de informática"
+  ],
+  "softwares_recursos": [
+   "Editor de texto",
+   "Projetor"
+  ],
+  "plano_de_curso_ref": "Plano de Curso de Exemplo (fictício)"
+ },
+ "objetivo_uc": "Desenvolver capacidades básicas e socioemocionais que permitam organizar informações para resolver problemas simples (texto fictício de teste).",
+ "capacidades_basicas": [
+  {
+   "id": "CB01",
+   "texto": "Organizar informações para resolução de problemas."
+  },
+  {
+   "id": "CB02",
+   "texto": "Registrar soluções de forma padronizada."
+  }
+ ],
+ "capacidades_socioemocionais": [
+  {
+   "id": "CS01",
+   "grupo": "Autogestão",
+   "texto": "Planejar ações."
+  }
+ ],
+ "conhecimentos": [
+  {
+   "id": "K1",
+   "texto": "Organização de informações",
+   "filhos": [
+    {
+     "id": "K1.1",
+     "texto": "Definição",
+     "filhos": []
+    },
+    {
+     "id": "K1.2",
+     "texto": "Representação",
+     "filhos": [
+      {
+       "id": "K1.2.1",
+       "texto": "Listas",
+       "filhos": []
+      },
+      {
+       "id": "K1.2.2",
+       "texto": "Tabelas",
+       "filhos": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "K2",
+   "texto": "Registro padronizado",
+   "filhos": []
+  }
+ ],
+ "recomendacoes_metodologicas_oficiais": [
+  "Sugere-se o uso de exemplos do cotidiano profissional (texto fictício de teste)."
+ ],
+ "referencias_basicas": [
+  "AUTOR, Fictício. **Obra de exemplo**. São Paulo: Editora Exemplo, 2025."
+ ],
+ "referencias_complementares": [
+  "AUTOR, Outro. **Outra obra de exemplo**. São Paulo: Editora Exemplo, 2024."
+ ],
+ "observacoes_fonte": [
+  "Exemplo mínimo para teste do gerador; não é ementa oficial."
+ ],
+ "diagnostico_turma": {
+  "perfil_esperado": "Perfil esperado: Turma ingressante, sem experiência prévia na área (perfil esperado, a confirmar com o docente).",
+  "conhecimentos_previos": [
+   "Leitura e interpretação de textos simples.",
+   "Uso básico de computador."
+  ],
+  "atividade_diagnostica": "Desafio curto em duplas, sem peso classificatório, para organizar uma lista de tarefas.",
+  "ajustes_previstos": "A preencher"
+ },
+ "metodologia": {
+  "principios": [
+   "Ativação de conhecimentos prévios e diagnóstico sem peso classificatório.",
+   "Desafio contextualizado com produto observável."
+  ],
+  "estrategias_desafiadoras": [
+   "Situação-problema e estudo de caso."
+  ],
+  "cenario": {
+   "empresa": "Exemplo Serviços Ltda. (fictícia, exemplo.test)",
+   "descricao": "Pequena empresa de serviços que precisa organizar pedidos de suporte.",
+   "personagens": [
+    {
+     "nome": "Ana Exemplo",
+     "papel": "Coordenadora de atendimento (fictícia)"
+    }
+   ]
+  },
+  "progressao": "organizar → registrar → revisar"
+ },
+ "arquitetura": [
+  {
+   "sa": "SA01",
+   "titulo": "Organizando os pedidos",
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB01",
+    "CS01"
+   ],
+   "conhecimentos": [
+    "K1"
+   ],
+   "encontros": [
+    1,
+    2
+   ],
+   "carga": 8,
+   "produto": "Lista organizada de pedidos"
+  },
+  {
+   "sa": "SA02",
+   "titulo": "Registrando as soluções",
+   "estrategia": "Estudo de caso",
+   "capacidades": [
+    "CB02",
+    "CS01"
+   ],
+   "conhecimentos": [
+    "K2",
+    "K1.2"
+   ],
+   "encontros": [
+    3,
+    4
+   ],
+   "carga": 8,
+   "produto": "Modelo de registro preenchido"
+  }
+ ],
+ "sas": [
+  {
+   "id": "SA01",
+   "titulo": "Organizando os pedidos",
+   "carga": 8,
+   "encontros": [
+    1,
+    2
+   ],
+   "estrategia": "Situação-problema",
+   "capacidades": [
+    "CB01",
+    "CS01"
+   ],
+   "conhecimentos": [
+    "K1"
+   ],
+   "contextualizacao": {
+    "cenario": "A Exemplo Serviços Ltda. recebe pedidos de suporte por vários canais, sem padrão.",
+    "problema": "Pedidos se perdem e a equipe não sabe o que atender primeiro.",
+    "consequencias": "Atrasos e retrabalho no atendimento.",
+    "papel_estudante": "Os estudantes atuarão como assistentes da coordenação de atendimento.",
+    "relacao_curricular": "Mobiliza CB01 e CS01 com os conhecimentos K1.",
+    "finalidade": "Entregar uma lista organizada e priorizada de pedidos."
+   },
+   "desafio": "Organizar e priorizar os pedidos recebidos, justificando os critérios usados.",
+   "produto_principal": "Lista organizada de pedidos",
+   "resultados_esperados": [
+    {
+     "id": "R1",
+     "texto": "Lista de pedidos organizada por prioridade."
+    }
+   ],
+   "criterios": [
+    {
+     "id": "SA01-C1",
+     "resultado": "R1",
+     "capacidade": "CB01",
+     "criterio": "Organiza todos os pedidos sem omissões.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA01-C2",
+     "resultado": "R1",
+     "capacidade": "CS01",
+     "criterio": "Planeja as etapas antes de executar.",
+     "tipo": "desejavel"
+    }
+   ],
+   "instrumentos": [
+    {
+     "id": "I1",
+     "nome": "Lista de verificação",
+     "descricao": "Checklist dos critérios da SA01."
+    }
+   ],
+   "recuperacao": "Nova organização de um conjunto menor de pedidos, com apoio do docente.",
+   "aulas": [
+    {
+     "n": 1,
+     "data": "A preencher",
+     "foco": "Diagnóstico e definição de organização",
+     "carga": 4,
+     "capacidades": [
+      "CB01",
+      "CS01"
+     ],
+     "conhecimentos": [
+      "K1.1"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h30",
+       "atividade": "Acolhimento e diagnóstico."
+      },
+      {
+       "tempo": "0h30–3h30",
+       "atividade": "Leitura do cenário e organização inicial em duplas."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Socialização e registro."
+      }
+     ],
+     "recursos": [
+      "Sala de aula",
+      "Projetor"
+     ],
+     "criterios": [
+      "SA01-C2"
+     ],
+     "instrumentos": [
+      "I1"
+     ],
+     "evidencias": "Plano de etapas da dupla.",
+     "recuperacao": "Retomada do conceito com exemplo simples."
+    },
+    {
+     "n": 2,
+     "data": "A preencher",
+     "foco": "Representação em listas e tabelas",
+     "carga": 4,
+     "capacidades": [
+      "CB01"
+     ],
+     "conhecimentos": [
+      "K1"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–1h00",
+       "atividade": "Demonstração de listas e tabelas."
+      },
+      {
+       "tempo": "1h00–3h30",
+       "atividade": "Organização dos pedidos do cenário."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Entrega e checklist."
+      }
+     ],
+     "recursos": [
+      "Laboratório de informática",
+      "Editor de texto"
+     ],
+     "criterios": [
+      "SA01-C1"
+     ],
+     "instrumentos": [
+      "I1"
+     ],
+     "evidencias": "Lista organizada entregue.",
+     "recuperacao": "Reorganização de um conjunto menor."
+    }
+   ]
+  },
+  {
+   "id": "SA02",
+   "titulo": "Registrando as soluções",
+   "carga": 8,
+   "encontros": [
+    3,
+    4
+   ],
+   "estrategia": "Estudo de caso",
+   "capacidades": [
+    "CB02",
+    "CS01"
+   ],
+   "conhecimentos": [
+    "K2",
+    "K1.2"
+   ],
+   "contextualizacao": {
+    "cenario": "Com os pedidos organizados, a Exemplo Serviços Ltda. precisa registrar as soluções.",
+    "problema": "Cada atendente registra de um jeito diferente.",
+    "consequencias": "Informações incompletas e difíceis de consultar.",
+    "papel_estudante": "Os estudantes atuarão como responsáveis pelo padrão de registro.",
+    "relacao_curricular": "Mobiliza CB02 e CS01 com K2 e K1.2.",
+    "finalidade": "Propor e aplicar um modelo de registro."
+   },
+   "desafio": "Criar um modelo de registro e aplicá-lo a três pedidos resolvidos.",
+   "produto_principal": "Modelo de registro preenchido",
+   "resultados_esperados": [
+    {
+     "id": "R1",
+     "texto": "Modelo de registro com campos obrigatórios."
+    },
+    {
+     "id": "R2",
+     "texto": "Três registros preenchidos."
+    }
+   ],
+   "criterios": [
+    {
+     "id": "SA02-C1",
+     "resultado": "R1",
+     "capacidade": "CB02",
+     "criterio": "Define campos obrigatórios coerentes com o cenário.",
+     "tipo": "critico"
+    },
+    {
+     "id": "SA02-C2",
+     "resultado": "R2",
+     "capacidade": "CS01",
+     "criterio": "Organiza o tempo para concluir os três registros.",
+     "tipo": "desejavel"
+    }
+   ],
+   "instrumentos": [
+    {
+     "id": "I1",
+     "nome": "Rubrica",
+     "descricao": "Rubrica do modelo de registro."
+    },
+    {
+     "id": "I2",
+     "nome": "Observação",
+     "descricao": "Ficha de observação do planejamento."
+    }
+   ],
+   "recuperacao": "Revisão orientada do modelo e novo registro.",
+   "aulas": [
+    {
+     "n": 3,
+     "data": "A preencher",
+     "foco": "Modelo de registro",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CS01"
+     ],
+     "conhecimentos": [
+      "K2"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h45",
+       "atividade": "Análise de registros ruins."
+      },
+      {
+       "tempo": "0h45–3h30",
+       "atividade": "Criação do modelo em equipe."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Apresentação curta."
+      }
+     ],
+     "recursos": [
+      "Laboratório de informática"
+     ],
+     "criterios": [
+      "SA02-C1"
+     ],
+     "instrumentos": [
+      "I1"
+     ],
+     "evidencias": "Modelo de registro.",
+     "recuperacao": "Ajuste do modelo com checklist."
+    },
+    {
+     "n": 4,
+     "data": "A preencher",
+     "foco": "Aplicação do modelo",
+     "carga": 4,
+     "capacidades": [
+      "CB02",
+      "CS01"
+     ],
+     "conhecimentos": [
+      "K1.2.2",
+      "K2"
+     ],
+     "sequencia": [
+      {
+       "tempo": "0h00–0h30",
+       "atividade": "Planejamento das tarefas."
+      },
+      {
+       "tempo": "0h30–3h30",
+       "atividade": "Preenchimento de três registros."
+      },
+      {
+       "tempo": "3h30–4h00",
+       "atividade": "Autoavaliação."
+      }
+     ],
+     "recursos": [
+      "Laboratório de informática",
+      "Editor de texto"
+     ],
+     "criterios": [
+      "SA02-C2"
+     ],
+     "instrumentos": [
+      "I2"
+     ],
+     "evidencias": "Três registros preenchidos.",
+     "recuperacao": "Novo registro com apoio."
+    }
+   ]
+  }
+ ],
+ "avaliacao": {
+  "concepcao": "A avaliação é diagnóstica, formativa e somativa.\nOs critérios derivam das capacidades da ementa.",
+  "regra_institucional": "A preencher conforme norma do cliente",
+  "niveis_desempenho": [
+   {
+    "nivel": "3 - Evidenciada",
+    "descricao": "Atende aos critérios críticos com autonomia."
+   },
+   {
+    "nivel": "2 - Parcial",
+    "descricao": "Atende parte dos critérios críticos."
+   },
+   {
+    "nivel": "1 - Não evidenciada",
+    "descricao": "Evidências insuficientes."
+   }
+  ],
+  "recuperacao_continua": "Feedback indicando o critério não atendido.\nNova oportunidade equivalente.",
+  "registro": "Registro qualitativo por critério, sem nomes de alunos neste documento."
+ },
+ "recursos_acessibilidade": {
+  "recursos": [
+   "Computadores com editor de texto.",
+   "Projetor."
+  ],
+  "acessibilidade": [
+   "Instruções orais e escritas.",
+   "Não depender apenas de cor."
+  ]
+ },
+ "orientacoes_execucao": [
+  "As estratégias e os recursos podem ser ajustados pela coordenação e pelo docente conforme a disponibilidade, preservando os critérios."
+ ],
+ "documentos_fonte": [
+  "Exemplo - ementa fictícia para teste do gerador."
+ ],
+ "aprovacao": [
+  {
+   "etapa": "Validação pedagógica",
+   "papel": "Docente",
+   "nome": "",
+   "data": "",
+   "decisao": "",
+   "ressalvas": ""
+  },
+  {
+   "etapa": "Aprovação final",
+   "papel": "Coordenação",
+   "nome": "",
+   "data": "",
+   "decisao": "",
+   "ressalvas": ""
+  }
+ ],
+ "historico_versoes": [
+  {
+   "versao": "v0.1",
+   "data": "30/11/2026",
+   "descricao": "Exemplo mínimo para teste.",
+   "responsavel": "Learn4Us"
+  }
+ ]
+}
