@@ -14,50 +14,73 @@
 //
 // O que reprova:
 //   - violação do axe (WCAG 2.0, 2.1 e 2.2, A e AA) acima da dívida da tela registrada em
-//     test/e2e/acessibilidade-divida.json: regra que não estava lá, ou mais elementos com a
-//     regra do que lá;
+//     test/e2e/acessibilidade-divida.json: regra que não estava lá, ou mais nós com a regra do
+//     que lá;
 //   - falso verde: mais de 25% dos nós de contraste "incompletos" (o axe não conseguiu medir);
-//   - a 375 px, a página rolando para o lado;
+//   - a 375 px, a página rolando para o lado: o documento ou o <main> (nas cascas do painel e
+//     do aluno quem rola é o <main>, não o documento) e os ancestrais dele com rolagem própria.
+//     Uma caixa de dentro que rola de lado de propósito (tabela larga, abas, bloco de código)
+//     não conta. A medida é quantos pedaços de conteúdo passam da borda, e entra na dívida
+//     como a regra "rolagem-lateral" do tema claro a 375 px (as telas que já rolavam de lado
+//     quando a conferência passou a medir o <main> estão lá; nas outras, qualquer pedaço
+//     reprova);
 //   - a tela que não abre no endereço pedido (redirecionou para outro lugar, por exemplo o
 //     login ou o painel) ou que não termina de carregar.
 //
-// A dívida conta, por tela, por tema e largura e por regra, os ELEMENTOS DISTINTOS com a
-// violação: o alvo do axe sem os índices de posição (:nth-child, :nth-of-type), sem os números
-// dos ids e sem o valor dos atributos. Assim cinco linhas iguais de uma tabela, os trinta dias
-// do calendário ou o botão "Marcar <nome>" de cada aluno contam uma vez, e a dívida não muda
-// com a quantidade de linhas nem com o dia do mês. As telas que mudam com o relógio do
-// servidor (Dashboard e Chamada) abrem sempre no mesmo estado (ver PARAMETROS), e a Auditoria,
-// com uma lista fixa: conferido numa segunda às 9h30, numa segunda às 20h e num domingo às 5h.
-// A dívida vale para os dados da semente da demonstração: um spec que roda antes e cadastra
-// outro tipo de registro (um aluno sem nenhuma chamada, por exemplo) pode acrescentar um
-// elemento numa tela. Por isso a varredura roda sozinha (job de acessibilidade) ou logo depois
-// do acessibilidade-helper.spec.js, na ordem alfabética da e2e inteira, que não cadastra nada.
-// Quando a contagem cai, o teste só avisa no console (contrato D5 do G5): quem
-// corrige não edita a dívida. Só a trilha D e a integradora apertam, nas junções, rodando
-// este spec com -u (--update-snapshots): a dívida das telas que rodaram é gravada de novo
-// com o que foi medido, e a das telas que sumiram do App.jsx sai do arquivo.
-//   ICLASS_REPO=<pasta> npx playwright test -c <config> acessibilidade-telas.spec.js -u
+// Servidor próprio: a varredura sobe o servidor de demonstração num processo só dela (pasta de
+// dados temporária, TEST_MODE, semente), e não usa o servidor da e2e. Assim o que os outros
+// specs deixam (a prova que o exam-flow.spec.js deixa aberta para a 1DES, entregas, alunos,
+// materiais) não chega às telas, e a contagem não depende da ordem dos specs. O relógio do
+// servidor e o do navegador começam num instante fixo (INSTANTE_FIXO) e andam a partir dele:
+// a semente, o Dashboard, a Chamada e os prazos não dependem do dia nem da hora da rodada.
 //
-// Estado da demonstração: o exam-flow.spec.js termina com a "Prova E2E fluxo editada" aberta
-// para a 1DES, e a semente (/api/test/seed) não fecha aplicação que ela não criou. Com uma
-// prova aberta, todas as telas do aluno ganham a faixa "Prova disponível", e a contagem
-// passaria a depender da ordem dos specs. Por isso o beforeAll, depois da semente, encerra
-// toda aplicação em andamento (sala de espera, em andamento ou pausada), descartando as
-// tentativas abertas; a prova ativa é aberta de propósito só no cenário dela e encerrada no
-// fim (fica fechada para os specs seguintes).
+// A dívida conta, por tela, por tema e largura e por regra, os NÓS com a violação (contrato D7
+// do G5: contagem por tela e tema), sem juntar nós parecidos: uma coluna nova com contraste ruim
+// ou um segundo botão sem nome numa lista sobem a contagem e reprovam. Com o servidor próprio e
+// o relógio fixo os dados são sempre os da semente; o Dashboard e a Chamada abrem ainda num
+// estado fixado (ver PARAMETROS) e a Auditoria com uma lista fixa.
+// Quando a contagem cai, o teste só avisa no console (contrato D5 do G5): quem corrige não
+// edita a dívida. Só a trilha D e a integradora mexem nela, nas junções, por variável de
+// ambiente (o -u / --update-snapshots do Playwright NÃO mexe na dívida):
+//   ICLASS_ACESSIBILIDADE_ATUALIZAR=1     aperta: grava a contagem das telas que rodaram quando
+//                                         ela baixou e tira as telas que saíram do App.jsx; o
+//                                         que subiu continua reprovando e não é gravado;
+//   ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS=1  junto com a de cima, aceita o que subiu (na criação
+//                                         da dívida, na F0, ou quando a junção decide aceitar)
+//                                         e lista no console cada contagem que subiu.
+//   ICLASS_ACESSIBILIDADE_ATUALIZAR=1 ICLASS_REPO=<pasta> npx playwright test -c <config> acessibilidade-telas.spec.js
+//   ICLASS_ACESSIBILIDADE_ALVOS=<arquivo.jsonl>  grava os alvos de cada regra por tela e variante
+//                                         (quais nós contaram), para investigar uma subida.
+//
+// Plataforma: a dívida guarda a plataforma em que foi medida (o Chromium do Linux, como no job
+// de acessibilidade do CI). As fontes de outra plataforma (o Windows do VALIDAR_ICLASS) mudam a
+// medida de contraste e a largura do texto; lá o contraste (contagem e "incompleto") e a
+// rolagem lateral acima de uma dívida que já existia só avisam, as outras regras e a rolagem
+// lateral numa tela que não rolava continuam reprovando, e a dívida não pode ser regravada.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { test, expect } = require('@playwright/test');
+const { test, expect, request: clienteHttp } = require('@playwright/test');
 const {
     auditarTela,
     auditarTemas,
     descreverResultado,
     LIMITE_INCOMPLETO_CONTRASTE,
 } = require('./support/acessibilidade');
+const proc = require('../backend/fixtures/server-process.js');
 
 const RAIZ = path.resolve(__dirname, '..', '..');
 const ARQUIVO_APP = path.join(RAIZ, 'web', 'src', 'App.jsx');
 const ARQUIVO_DIVIDA = path.join(__dirname, 'acessibilidade-divida.json');
+// O servidor de verdade pelo startServer, como "node backend/server.js" (o mesmo filho dos
+// testes de servidor e do primeiro-uso.spec.js), com a conferência do build ligada e o relógio
+// deslocado para INSTANTE_FIXO (support/servidor-varredura.js).
+const SERVIDOR_FILHO = path.join(__dirname, 'support', 'servidor-varredura.js');
+// Instante em que a varredura começa, no servidor e no navegador: uma quarta-feira de aula, às
+// 10h de Brasília. O relógio anda a partir dele. Medido no AG23 (ajuste 1): com o relógio de
+// verdade, numa segunda às 9h30 o Dashboard tinha um aluno a mais em risco (frequência com a
+// aula do dia) do que num domingo; com o instante fixo, a contagem não muda com o dia nem a hora.
+const INSTANTE_FIXO = Date.parse('2026-11-25T13:00:00.000Z');
 
 const CURSO = 'curso_legacy_01';
 const TURMA = '1DES';
@@ -80,9 +103,10 @@ const STATUS_ABERTOS = new Set(['waiting', 'running', 'paused']);
 // varredura o monta a partir do App.jsx. Cada entrada diz:
 //   params(dados): o valor de cada :parâmetro, tirado dos dados da demonstração que o
 //     beforeAll busca pela API (dados.aluno, dados.entrega, dados.tarefa, dados.escola,
-//     dados.certificado, dados.curso, dados.turma, dados.professor);
+//     dados.certificado, dados.curso, dados.turma, dados.professor, dados.alunosDaTurma);
 //   preparar(page, dados) (opcional): roda antes de abrir a tela (por exemplo, page.route);
-//   pronta(page) (opcional): confere, depois de abrir, que a tela mostrou o registro pedido;
+//   pronta(page, dados) (opcional): confere, depois de abrir, que a tela mostrou o registro
+//     pedido (e terminou de montar);
 //   cenario (opcional): a rota é auditada num cenário próprio deste arquivo, não no laço.
 // ---------------------------------------------------------------------------------------
 // A ficha e os resultados abriram a aluna da demonstração (aluno@teste.local).
@@ -131,13 +155,18 @@ const PARAMETROS = {
     // Dashboard mostra a aula em curso e a Chamada mostra a turma com as aulas do dia; no
     // fim de semana e de madrugada, não (medido no AG23: 5 elementos a mais no Dashboard e
     // 62 na Chamada numa segunda às 9h30 do que num domingo às 5h). Para a dívida não
-    // depender do dia nem da hora em que a varredura roda, as duas abrem sempre no mesmo
-    // estado: o Dashboard com a 2ª aula em curso e a chamada ainda não lançada (a resposta
+    // depender do dia nem da hora em que a varredura roda, o relógio do servidor e do
+    // navegador começa num instante fixo (INSTANTE_FIXO) e, além disso, as duas abrem sempre no
+    // mesmo estado (assim a mudança de INSTANTE_FIXO não as muda): o Dashboard com a 2ª aula em curso e a chamada ainda não lançada (a resposta
     // de /api/admin/dashboard/now, no resto a do servidor), e a Chamada num dia letivo que
     // já passou (o "hoje" da escola trocado pela quarta-feira da semana passada; a semente
     // grava a presença dos 16 dias letivos antes de hoje).
     '/': { preparar: (page) => fixarAulaEmCurso(page) },
     '/chamada': { preparar: (page) => fixarDiaLetivoPassado(page) },
+    // O Monitor sem applicationId abre a aplicação preparada da semente e monta a tabela da
+    // turma em mais de uma passada: medido no AG23 (ajuste 1), às vezes o axe rodava com 4
+    // linhas em vez das 13 (10 nós de contraste a menos). Espera a turma inteira na tabela.
+    '/monitor': { pronta: (page, d) => expect(page.locator('main tbody tr'), 'o Monitor mostra a turma inteira').toHaveCount(d.alunosDaTurma, { timeout: 15000 }) },
     // --- fase 4 — trilha A ---
     // --- fase 4 — trilha B ---
     // --- fase 4 — trilha C ---
@@ -348,49 +377,78 @@ function preencherCaminho(caminho, valores) {
 // Dívida
 // ---------------------------------------------------------------------------------------
 
-// Alvo do axe sem o que muda com a posição ou com os dados: os índices (:nth-child,
-// :nth-of-type), os números dos ids (#dia-2026-12-06) e o valor dos atributos
-// ([aria-label="Marcar Alice"] e [aria-label="Marcar Bruno"] são o mesmo botão). O colchete
-// escapado de uma classe do Tailwind (.text-\[10px\]) é classe, e fica como está.
-function normalizarAlvo(alvo) {
-    return String(alvo)
-        .replace(/:nth-(?:last-)?(?:child|of-type)\([^)]*\)/g, '')
-        .replace(/#(?:\\.|[\w-])+/g, (id) => id.replace(/\d+/g, 'N'))
-        .replace(/(?<!\\)\[([\w:-]+)(?:[~|^$*]?=(?:"[^"]*"|'[^']*'|[^\]]*))?\]/g, '[$1]')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
-
-/** Por regra, quantos elementos distintos (alvo normalizado) têm a violação. */
+/** Por regra, quantos nós têm a violação (cada nó conta, também os de linhas iguais). */
 function medirViolacoes(resultado) {
     const medida = {};
     for (const violacao of resultado.violacoes) {
-        medida[violacao.id] = new Set(violacao.alvos.map(normalizarAlvo)).size;
+        medida[violacao.id] = Number.isInteger(violacao.nos) ? violacao.nos : violacao.alvos.length;
     }
     return medida;
 }
 
 /**
  * Compara a medida de uma tela, num tema e largura, com a dívida registrada.
+ * `contrasteInformativo`: em outra plataforma que não a da dívida, contraste acima só avisa.
  * @returns {{ problemas: string[], avisos: string[] }} problemas reprovam; avisos só aparecem
  */
-function compararComDivida(medida, divida = {}) {
+function compararComDivida(medida, divida = {}, { contrasteInformativo = false } = {}) {
     const problemas = [];
     const avisos = [];
     for (const [regra, quantos] of Object.entries(medida)) {
         const limite = Number(divida[regra]) || 0;
+        const unidade = (n) => (regra === REGRA_ROLAGEM ? (n === 1 ? 'pedaço fora da tela' : 'pedaços fora da tela') : (n === 1 ? 'nó' : 'nós'));
         if (quantos > limite) {
-            problemas.push(limite
-                ? `${regra}: ${quantos} elementos, acima da dívida (${limite})`
-                : `${regra}: ${quantos} ${quantos === 1 ? 'elemento' : 'elementos'} com uma regra que não estava na dívida`);
+            const texto = limite
+                ? `${regra}: ${quantos} ${unidade(quantos)}, acima da dívida (${limite})`
+                : `${regra}: ${quantos} ${unidade(quantos)} com uma regra que não estava na dívida`;
+            // Fora da plataforma da dívida, as fontes mudam o contraste medido e a largura do
+            // texto: contraste acima e rolagem lateral acima de uma dívida que já existia só
+            // avisam (rolagem lateral numa tela que não tinha continua reprovando).
+            if (contrasteInformativo && (regra === 'color-contrast' || (regra === REGRA_ROLAGEM && limite > 0))) avisos.push(`${texto} (só aviso: a dívida é de outra plataforma)`);
+            else problemas.push(texto);
         } else if (quantos < limite) {
-            avisos.push(`${regra}: ${quantos} elementos, abaixo da dívida (${limite})`);
+            avisos.push(`${regra}: ${quantos} ${unidade(quantos)}, abaixo da dívida (${limite})`);
         }
     }
     for (const [regra, limite] of Object.entries(divida)) {
-        if (!(regra in medida) && Number(limite) > 0) avisos.push(`${regra}: nenhum elemento, abaixo da dívida (${limite})`);
+        if (!(regra in medida) && Number(limite) > 0) avisos.push(`${regra}: nenhum ${regra === REGRA_ROLAGEM ? 'pedaço fora da tela' : 'nó'}, abaixo da dívida (${limite})`);
     }
     return { problemas, avisos };
+}
+
+// Problema que vem da dívida (o que ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS aceita).
+const ehSubidaDaDivida = (problema) => /(acima da dívida|não estava na dívida)/.test(problema.split('\n')[0]);
+
+/**
+ * Como a dívida é tratada nesta rodada, pelas variáveis de ambiente (nunca pelo -u do
+ * Playwright, que é das imagens de referência).
+ */
+function modoDaDivida(ambiente = process.env) {
+    const atualizar = ambiente.ICLASS_ACESSIBILIDADE_ATUALIZAR === '1';
+    const permitirNovas = ambiente.ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS === '1';
+    if (permitirNovas && !atualizar) throw new Error('ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS=1 só vale junto com ICLASS_ACESSIBILIDADE_ATUALIZAR=1.');
+    return { atualizar, permitirNovas };
+}
+
+/**
+ * Nova dívida de uma tela num tema e largura: a contagem que baixou é gravada; a que subiu só
+ * com permitirNovas (e entra em `subiram`), senão fica a de antes.
+ * @returns {{ divida: object, subiram: { regra: string, de: number, para: number }[] }}
+ */
+function apertarDivida(anterior = {}, medida = {}, { permitirNovas = false } = {}) {
+    const divida = {};
+    const subiram = [];
+    for (const regra of new Set([...Object.keys(anterior), ...Object.keys(medida)])) {
+        const antes = Number(anterior[regra]) || 0;
+        const agora = Number(medida[regra]) || 0;
+        let valor = agora;
+        if (agora > antes) {
+            if (permitirNovas) subiram.push({ regra, de: antes, para: agora });
+            else valor = antes;
+        }
+        if (valor > 0) divida[regra] = valor;
+    }
+    return { divida: ordenar(divida), subiram };
 }
 
 function lerDivida() {
@@ -402,10 +460,10 @@ function ordenar(objeto) {
     return Object.fromEntries(Object.keys(objeto).sort().map((chave) => [chave, objeto[chave]]));
 }
 
-// -u (--update-snapshots): grava a dívida com o que foi medido nesta rodada.
-function atualizando(testInfo) {
-    return ['all', 'changed'].includes(testInfo.config.updateSnapshots);
-}
+const MODO = modoDaDivida();
+// ICLASS_ACESSIBILIDADE_ALVOS=<arquivo>: grava, uma linha JSON por tela e variante, os alvos
+// de cada regra (para quem aperta a dívida ou investiga uma subida ver QUAIS nós contaram).
+const ARQUIVO_ALVOS = process.env.ICLASS_ACESSIBILIDADE_ALVOS || null;
 
 // Medidas desta rodada, uma por arquivo: o processo do Playwright que roda os testes troca
 // de worker depois de uma falha, e o que estava só na memória se perderia. A pasta leva o
@@ -421,15 +479,32 @@ function guardarMedida(tela, medidas) {
 function gravarDivida(telasValidas, versaoAxe) {
     if (!fs.existsSync(PASTA_MEDIDAS)) return;
     const atual = lerDivida();
+    if (atual.plataforma && atual.plataforma !== process.platform) {
+        fs.rmSync(PASTA_MEDIDAS, { recursive: true, force: true });
+        throw new Error(`acessibilidade-divida.json foi medida no ${atual.plataforma}; aqui é ${process.platform}. A dívida só é regravada na plataforma dela.`);
+    }
     const telas = { ...(atual.telas || {}) };
+    const subiram = [];
     for (const nome of fs.readdirSync(PASTA_MEDIDAS)) {
         const { tela, medidas } = JSON.parse(fs.readFileSync(path.join(PASTA_MEDIDAS, nome), 'utf8'));
-        telas[tela] = Object.fromEntries(VARIANTES.map((variante) => [variante, ordenar(medidas[variante] || {})]));
+        const anterior = telas[tela] || {};
+        telas[tela] = Object.fromEntries(VARIANTES.map((variante) => {
+            const nova = apertarDivida(anterior[variante], medidas[variante], MODO);
+            for (const { regra, de, para } of nova.subiram) subiram.push(`${tela}, ${variante}, ${regra}: de ${de} para ${para}`);
+            return [variante, nova.divida];
+        }));
     }
-    for (const tela of Object.keys(telas)) if (!telasValidas.has(tela)) delete telas[tela];
+    for (const tela of Object.keys(telas)) {
+        if (!telasValidas.has(tela)) {
+            console.log(`[acessibilidade] dívida: ${tela} saiu do App.jsx e sai do arquivo`);
+            delete telas[tela];
+        }
+    }
+    for (const linha of subiram) console.log(`[acessibilidade] dívida SUBIU (ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS=1): ${linha}`);
     const divida = {
-        _leia: 'Dívida de acessibilidade por tela (fase 4, AG23; contrato K2 do G5), lida por test/e2e/acessibilidade-telas.spec.js. Para cada tela (a rota do App.jsx ou o cenário), em cada tema e largura, quantos elementos distintos têm cada regra do axe (o alvo sem os índices de posição). O spec só reprova quando sobe. Só a trilha D e a integradora apertam, rodando o spec com -u; quem corrige não edita este arquivo.',
+        _leia: 'Dívida de acessibilidade por tela (fase 4, AG23; contrato K2 do G5), lida por test/e2e/acessibilidade-telas.spec.js. Para cada tela (a rota do App.jsx ou o cenário), em cada tema e largura, quantos nós têm cada regra do axe, medidos no servidor próprio da varredura (dados da semente) no Chromium da plataforma abaixo. O spec só reprova quando sobe. Só a trilha D e a integradora mexem, com ICLASS_ACESSIBILIDADE_ATUALIZAR=1 (aperta) e, para aceitar subida, ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS=1; quem corrige não edita este arquivo.',
         axe: versaoAxe || atual.axe || null,
+        plataforma: process.platform,
         telas: ordenar(telas),
     };
     fs.writeFileSync(ARQUIVO_DIVIDA, `${JSON.stringify(divida, null, 2)}\n`);
@@ -452,7 +527,8 @@ async function lerJson(request, url, headers) {
     return resposta.json();
 }
 
-// Encerra toda aplicação aberta (vazamento do exam-flow.spec.js; ver o cabeçalho).
+// Encerra toda aplicação aberta que a semente tenha deixado: as telas do aluno ganhariam a
+// faixa "Prova disponível". A prova é aberta de propósito só no cenário dela.
 async function encerrarAplicacoesAbertas(request, headers) {
     const { applications = [] } = await lerJson(request, '/api/admin/exam-applications?view=summary', headers);
     for (const aplicacao of applications.filter((item) => STATUS_ABERTOS.has(item.status))) {
@@ -482,6 +558,7 @@ async function buscarDados(request, headers) {
         turma: TURMA,
         professor: PROFESSOR,
         aluno: aluno && aluno.id,
+        alunosDaTurma: alunos.length,
         entrega: entrega && entrega.id,
         tarefa: tarefa && tarefa.id,
         escola: Array.isArray(escolas) && escolas[0] ? escolas[0].id : null,
@@ -491,8 +568,16 @@ async function buscarDados(request, headers) {
     return dados;
 }
 
+// Contexto do navegador no servidor da varredura, com o relógio no mesmo instante do servidor
+// (o relógio de mentira do Playwright, que anda sozinho a partir dele).
+async function novoContexto(browser) {
+    const contexto = await browser.newContext({ ...OPCOES_CONTEXTO, viewport: LARGO });
+    await contexto.clock.install({ time: Date.now() + deslocamentoRelogio });
+    return contexto;
+}
+
 async function entrarComoAdministrador(browser) {
-    const contexto = await browser.newContext({ viewport: LARGO });
+    const contexto = await novoContexto(browser);
     const page = await contexto.newPage();
     await page.goto('/login');
     await page.getByRole('button', { name: 'Administrador', exact: true }).click();
@@ -509,15 +594,25 @@ async function entrarComoAdministrador(browser) {
     return contexto;
 }
 
-async function entrarComoAluno(browser) {
-    const contexto = await browser.newContext({ viewport: LARGO });
+// `ficarNoPortal`: a aba do portal fica aberta (o aluno presente na sala). O portal avisa a
+// presença a cada 15 s e o servidor considera o aluno online por 90 s depois do último aviso:
+// com a aba fechada, as telas do professor que mostram quem está online (Monitor, ficha do
+// aluno) mudavam conforme o tempo que a rodada levou até elas (medido no AG23, ajuste 1: o
+// selo "Online" da Alice aparecia ou não). Com ela aberta, a Alice está sempre online.
+async function entrarComoAluno(browser, { ficarNoPortal = false } = {}) {
+    const contexto = await novoContexto(browser);
     const page = await contexto.newPage();
     await page.goto('/login');
     await page.getByLabel('E-mail').fill(ALUNO.email);
     await page.getByLabel('Senha').fill(ALUNO.password);
     await page.getByRole('button', { name: 'Entrar como aluno' }).click();
     await expect(page).toHaveURL(/\/aluno/, { timeout: 15000 });
-    await page.close();
+    if (ficarNoPortal) {
+        await expect(page.locator('main').first()).toBeVisible({ timeout: 15000 });
+        portalDoAluno = page;
+    } else {
+        await page.close();
+    }
     return contexto;
 }
 
@@ -539,14 +634,73 @@ async function abrir(page, url, pronta = null) {
     }).toBe(decodeURIComponent(esperado));
     await expect(page.locator('main').first(), `${url}: a tela não mostrou o conteúdo (<main>)`).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/^(Carregando|Validando sessão)\.\.\.$/), `${url}: a tela não terminou de carregar`).toHaveCount(0, { timeout: 15000 });
-    if (pronta) await pronta(page);
+    if (pronta) await pronta(page, dados);
 }
 
+/**
+ * Quem rola de lado na tela: o documento e, nas cascas do painel e do aluno (onde quem rola é o
+ * <main>), o <main> e cada ancestral dele com rolagem própria (overflow-x diferente de
+ * visible). Uma caixa de dentro do <main> que rola de lado de propósito (Table, abas, bloco de
+ * código, tabela-rolagem) não conta: o resto da página continua no lugar.
+ * Para cada um, `pedacos` é quantos elementos (os mais de dentro) passam da borda direita,
+ * sem contar o que está dentro de uma caixa que rola por dentro: a medida que vai à dívida
+ * (a largura em px muda com o texto, por exemplo a hora no nome de uma aplicação).
+ * @returns {Promise<{ onde: string, rolagem: number, largura: number, pedacos: number, exemplos: string[] }[]>}
+ */
 async function rolagemLateral(page) {
     return page.evaluate(() => {
-        const raiz = document.scrollingElement || document.documentElement;
-        return { rolagem: raiz.scrollWidth, largura: raiz.clientWidth };
+        const descrever = (elemento) => {
+            const classes = typeof elemento.className === 'string' ? elemento.className.trim().split(/\s+/).filter(Boolean).slice(0, 4) : [];
+            const texto = (elemento.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+            return `<${elemento.tagName.toLowerCase()}${elemento.id ? ` id="${elemento.id}"` : ''}${classes.length ? ` class="${classes.join(' ')}"` : ''}>${texto ? ` "${texto}"` : ''}`;
+        };
+        const pedacosFora = (raiz, borda) => {
+            const fora = [];
+            for (const elemento of raiz.querySelectorAll('*')) {
+                const caixa = elemento.getBoundingClientRect();
+                if (!(caixa.width > 0 && caixa.right > borda + 1)) continue;
+                let dentroDeCaixaQueRola = false;
+                for (let pai = elemento.parentElement; pai && pai !== raiz; pai = pai.parentElement) {
+                    if (getComputedStyle(pai).overflowX !== 'visible') { dentroDeCaixaQueRola = true; break; }
+                }
+                if (!dentroDeCaixaQueRola) fora.push(elemento);
+            }
+            // Só os mais de dentro: um bloco que passa da borda porque um filho passa conta uma vez.
+            return fora.filter((elemento) => !fora.some((outro) => outro !== elemento && elemento.contains(outro)));
+        };
+        const achados = [];
+        const anotar = (onde, raiz, rolagem, largura, borda) => {
+            const pedacos = pedacosFora(raiz, borda);
+            achados.push({ onde, rolagem, largura, pedacos: pedacos.length, exemplos: pedacos.slice(0, 3).map(descrever) });
+        };
+        const documento = document.scrollingElement || document.documentElement;
+        if (documento.scrollWidth > documento.clientWidth + 1) anotar('o documento', document.body, documento.scrollWidth, documento.clientWidth, documento.clientWidth);
+        const vistos = new Set();
+        for (const principal of document.querySelectorAll('main')) {
+            for (let elemento = principal; elemento && elemento !== document.body && elemento !== document.documentElement; elemento = elemento.parentElement) {
+                if (vistos.has(elemento)) break;
+                vistos.add(elemento);
+                if (getComputedStyle(elemento).overflowX === 'visible') continue;
+                if (elemento.scrollWidth > elemento.clientWidth + 1) {
+                    const borda = elemento.getBoundingClientRect().left + elemento.clientLeft + elemento.clientWidth;
+                    anotar(descrever(elemento).replace(/ ".*$/, ''), elemento, elemento.scrollWidth, elemento.clientWidth, borda);
+                }
+            }
+        }
+        return achados;
     });
+}
+
+// "Regra" da dívida para a rolagem lateral a 375 px: quantos pedaços de conteúdo passam da
+// borda da tela (no mínimo 1 por rolador que rola de lado).
+const REGRA_ROLAGEM = 'rolagem-lateral';
+
+function medirRolagem(achados) {
+    return achados.reduce((total, achado) => total + Math.max(1, achado.pedacos), 0);
+}
+
+function descreverRolagem(achados) {
+    return achados.map(({ onde, rolagem, largura, pedacos, exemplos }) => `  ${onde} tem ${rolagem} px de conteúdo em ${largura} px; ${pedacos} ${pedacos === 1 ? 'pedaço passa' : 'pedaços passam'} da borda: ${exemplos.join(' | ')}`).join('\n');
 }
 
 /**
@@ -554,20 +708,33 @@ async function rolagemLateral(page) {
  * trocar a largura); sem ele, a largura muda com a tela aberta.
  * @returns {{ problemas: string[], avisos: string[], medidas: object, versaoAxe: string }}
  */
-async function medirTela(page, nome, { reabrir = null, divida = {} } = {}) {
+async function medirTela(page, nome, { reabrir = null, divida = {}, contrasteInformativo = false } = {}) {
     const problemas = [];
     const avisos = [];
     const medidas = {};
     let versaoAxe = null;
-    const conferir = (variante, resultado) => {
+    const conferir = (variante, resultado, achados = []) => {
         versaoAxe = resultado.versaoAxe;
         const medida = medirViolacoes(resultado);
+        if (achados.length) medida[REGRA_ROLAGEM] = medirRolagem(achados);
+        if (ARQUIVO_ALVOS) {
+            const alvos = Object.fromEntries(resultado.violacoes.map((violacao) => [violacao.id, violacao.alvos]));
+            if (achados.length) alvos[REGRA_ROLAGEM] = achados.flatMap((achado) => achado.exemplos);
+            fs.appendFileSync(ARQUIVO_ALVOS, `${JSON.stringify({ tela: nome, variante, alvos })}\n`);
+        }
         medidas[variante] = medida;
-        const comparacao = compararComDivida(medida, divida[variante]);
-        for (const problema of comparacao.problemas) problemas.push(`${variante}: ${problema}\n${descreverResultado(resultado)}`);
+        const comparacao = compararComDivida(medida, divida[variante], { contrasteInformativo });
+        for (const problema of comparacao.problemas) {
+            const detalhe = problema.startsWith(`${REGRA_ROLAGEM}:`)
+                ? `a página rola para o lado ou corta o conteúdo a 375 px:\n${descreverRolagem(achados)}`
+                : descreverResultado(resultado);
+            problemas.push(`${variante}: ${problema}\n${detalhe}`);
+        }
         for (const aviso of comparacao.avisos) avisos.push(`${variante}: ${aviso}`);
         if (resultado.contraste.medidos > 0 && resultado.contraste.fracaoIncompleta > LIMITE_INCOMPLETO_CONTRASTE) {
-            problemas.push(`${variante}: falso verde, o axe não conseguiu medir o contraste em mais de ${LIMITE_INCOMPLETO_CONTRASTE * 100}% dos nós\n${descreverResultado(resultado)}`);
+            const texto = `${variante}: falso verde, o axe não conseguiu medir o contraste em mais de ${LIMITE_INCOMPLETO_CONTRASTE * 100}% dos nós`;
+            if (contrasteInformativo) avisos.push(`${texto} (só aviso fora da plataforma da dívida)`);
+            else problemas.push(`${texto}\n${descreverResultado(resultado)}`);
         }
     };
     await page.setViewportSize(LARGO);
@@ -577,19 +744,19 @@ async function medirTela(page, nome, { reabrir = null, divida = {} } = {}) {
     conferir('escuro 1280', escuro);
     await page.setViewportSize(ESTREITO);
     if (reabrir) await reabrir(page);
-    conferir('claro 375', await auditarTela(page, `${nome} a 375 px`, { tema: 'claro' }));
-    const { rolagem, largura } = await rolagemLateral(page);
-    if (rolagem > largura + 1) problemas.push(`claro 375: a página rola para o lado (${rolagem} px de conteúdo em ${largura} px)`);
+    const estreito = await auditarTela(page, `${nome} a 375 px`, { tema: 'claro' });
+    conferir('claro 375', estreito, await rolagemLateral(page));
     return { problemas, avisos, medidas, versaoAxe };
 }
 
-function relatar(tela, { problemas, avisos, medidas }, testInfo) {
-    for (const aviso of avisos) console.log(`[acessibilidade] ${tela}: dívida pode baixar — ${aviso}`);
-    if (atualizando(testInfo)) {
-        guardarMedida(tela, medidas);
-        // Com -u só a dívida muda; falso verde, rolagem lateral e tela que não abre continuam
-        // reprovando.
-        problemas = problemas.filter((problema) => !/(acima da dívida|não estava na dívida)/.test(problema.split('\n')[0]));
+function relatar(tela, { problemas, avisos, medidas }) {
+    for (const aviso of avisos) console.log(`[acessibilidade] ${tela}: ${aviso}`);
+    if (MODO.atualizar) guardarMedida(tela, medidas);
+    if (MODO.permitirNovas) {
+        // A subida é aceita e gravada no fim (gravarDivida lista cada uma); falso verde e
+        // tela que não abre continuam reprovando.
+        for (const problema of problemas.filter(ehSubidaDaDivida)) console.log(`[acessibilidade] ${tela}: a dívida vai subir: ${problema.split('\n')[0]}`);
+        problemas = problemas.filter((problema) => !ehSubidaDaDivida(problema));
     }
     expect(problemas, `Acessibilidade de ${tela}:\n${problemas.join('\n\n')}`).toEqual([]);
 }
@@ -607,24 +774,57 @@ const TELAS_VALIDAS = new Set([...NO_LACO.map((rota) => rota.caminho), CENARIO_P
 let contextos = null;
 let dados = null;
 let divida = null;
+let contrasteInformativo = false;
+let servidor = null;
+let pastaServidor = null;
+let api = null;
+let deslocamentoRelogio = 0;
+let portalDoAluno = null;
+// Opções dos contextos do navegador: o endereço do servidor próprio e o idioma e o fuso do
+// projeto (o browser.newContext não herda o "use" da configuração).
+const OPCOES_CONTEXTO = {};
 
-test.beforeAll(async ({ browser, request }) => {
-    test.setTimeout(120000);
-    expect((await request.post('/api/test/seed')).ok(), 'semente da demonstração').toBe(true);
-    const headers = await sessaoAdmin(request);
-    await encerrarAplicacoesAbertas(request, headers);
-    dados = await buscarDados(request, headers);
-    divida = lerDivida().telas || {};
+test.beforeAll(async ({ browser }, testInfo) => {
+    test.setTimeout(180000);
+    pastaServidor = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-e2e-acessibilidade-'));
+    deslocamentoRelogio = INSTANTE_FIXO - Date.now();
+    servidor = proc.launch(SERVIDOR_FILHO, {
+        dataDir: path.join(pastaServidor, 'data'),
+        port: await proc.freePort(),
+        env: { TEST_MODE: '1', ICLASS_TEST_BUILD: 'real', ICLASS_VERIFY_SAVES: '1', ICLASS_RELOGIO_DESLOCAMENTO_MS: String(deslocamentoRelogio) },
+    });
+    await proc.waitForHealth(servidor.base, { exited: servidor.exited, timeoutMs: 90000 });
+    const { locale = 'pt-BR', timezoneId = 'America/Sao_Paulo' } = testInfo.project.use || {};
+    Object.assign(OPCOES_CONTEXTO, { baseURL: servidor.base, locale, timezoneId });
+    api = await clienteHttp.newContext({ baseURL: servidor.base });
+    expect((await api.post('/api/test/seed')).ok(), 'semente da demonstração').toBe(true);
+    const { today } = await lerJson(api, '/api/settings/public');
+    expect(today, 'o "hoje" do servidor da varredura é o do instante fixo').toBe('2026-11-25');
+    const headers = await sessaoAdmin(api);
+    await encerrarAplicacoesAbertas(api, headers);
+    dados = await buscarDados(api, headers);
+    const arquivo = lerDivida();
+    divida = arquivo.telas || {};
+    contrasteInformativo = !!arquivo.plataforma && arquivo.plataforma !== process.platform;
+    if (contrasteInformativo) console.log(`[acessibilidade] a dívida foi medida no ${arquivo.plataforma}; aqui (${process.platform}) o contraste só avisa.`);
     contextos = {
         admin: await entrarComoAdministrador(browser),
-        aluno: await entrarComoAluno(browser),
-        publica: await browser.newContext({ viewport: LARGO }),
+        aluno: await entrarComoAluno(browser, { ficarNoPortal: true }),
+        publica: await novoContexto(browser),
     };
 });
 
-test.afterAll(async ({}, testInfo) => {
+test.afterAll(async () => {
     if (contextos) for (const contexto of Object.values(contextos)) await contexto.close().catch(() => {});
-    if (atualizando(testInfo)) gravarDivida(TELAS_VALIDAS, lerDivida().axe || require('axe-core').version);
+    if (api) await api.dispose().catch(() => {});
+    if (servidor) {
+        servidor.child.kill('SIGTERM');
+        await servidor.exited;
+        // Verificador de gravação parcial (H1), como no servidor da e2e.
+        expect(servidor.output(), 'log do servidor da varredura').not.toContain('[VERIFICAÇÃO DE GRAVAÇÃO]');
+    }
+    if (pastaServidor) fs.rmSync(pastaServidor, { recursive: true, force: true });
+    if (MODO.atualizar) gravarDivida(TELAS_VALIDAS, lerDivida().axe || require('axe-core').version);
 });
 
 test('[UC-ACESSIBILIDADE-002] toda rota do App.jsx está na varredura: parâmetro em PARAMETROS ou exclusão com motivo', () => {
@@ -666,46 +866,72 @@ test('[UC-ACESSIBILIDADE-002] toda rota do App.jsx está na varredura: parâmetr
     expect(problemas.some((p) => p.startsWith('/sumiu/:id: está em PARAMETROS, mas não existe mais'))).toBe(true);
 });
 
-test('[UC-ACESSIBILIDADE-002] dívida: regra nova ou contagem acima reprova, contagem abaixo só avisa; linhas iguais contam uma vez', ({}, testInfo) => {
+test('[UC-ACESSIBILIDADE-002] dívida: conta cada nó; regra nova ou contagem acima reprova, abaixo só avisa; só as variáveis de ambiente mexem no arquivo', ({}, testInfo) => {
     expect(compararComDivida({ 'color-contrast': 3 }, { 'color-contrast': 3 })).toEqual({ problemas: [], avisos: [] });
-    expect(compararComDivida({ 'color-contrast': 4 }, { 'color-contrast': 3 }).problemas).toHaveLength(1);
+    expect(compararComDivida({ 'color-contrast': 4 }, { 'color-contrast': 3 }).problemas).toEqual(['color-contrast: 4 nós, acima da dívida (3)']);
     expect(compararComDivida({ 'button-name': 1 }, { 'color-contrast': 3 })).toEqual({
-        problemas: ['button-name: 1 elemento com uma regra que não estava na dívida'],
-        avisos: ['color-contrast: nenhum elemento, abaixo da dívida (3)'],
+        problemas: ['button-name: 1 nó com uma regra que não estava na dívida'],
+        avisos: ['color-contrast: nenhum nó, abaixo da dívida (3)'],
     });
     expect(compararComDivida({ 'color-contrast': 2 }, { 'color-contrast': 3 })).toEqual({
         problemas: [],
-        avisos: ['color-contrast: 2 elementos, abaixo da dívida (3)'],
+        avisos: ['color-contrast: 2 nós, abaixo da dívida (3)'],
     });
     // Tela sem dívida registrada: qualquer violação reprova.
     expect(compararComDivida({ label: 1 }, undefined).problemas).toHaveLength(1);
+    // Fora da plataforma da dívida, só o contraste vira aviso.
+    const informativo = compararComDivida({ 'color-contrast': 9, 'button-name': 2 }, { 'color-contrast': 3, 'button-name': 1 }, { contrasteInformativo: true });
+    expect(informativo.problemas).toEqual(['button-name: 2 nós, acima da dívida (1)']);
+    expect(informativo.avisos).toEqual(['color-contrast: 9 nós, acima da dívida (3) (só aviso: a dívida é de outra plataforma)']);
+    // Rolagem lateral a 375 px: conta como uma regra da dívida (pedaços fora da tela).
+    expect(compararComDivida({ [REGRA_ROLAGEM]: 1 }, {}).problemas).toEqual(['rolagem-lateral: 1 pedaço fora da tela com uma regra que não estava na dívida']);
+    expect(compararComDivida({ [REGRA_ROLAGEM]: 3 }, { [REGRA_ROLAGEM]: 2 }).problemas).toEqual(['rolagem-lateral: 3 pedaços fora da tela, acima da dívida (2)']);
+    expect(compararComDivida({ [REGRA_ROLAGEM]: 1 }, {}, { contrasteInformativo: true }).problemas).toHaveLength(1);
+    expect(compararComDivida({ [REGRA_ROLAGEM]: 3 }, { [REGRA_ROLAGEM]: 2 }, { contrasteInformativo: true }).problemas).toEqual([]);
+    expect(medirRolagem([{ pedacos: 0 }, { pedacos: 4 }])).toBe(5);
 
-    const medida = medirViolacoes({
-        violacoes: [{
-            id: 'color-contrast',
-            alvos: [
-                'tr:nth-child(1) > td:nth-child(3) > .text-subtle',
-                'tr:nth-child(2) > td:nth-child(3) > .text-subtle',
-                '#dia-2026-12-06 > .text-xs',
-                '#dia-2026-12-07 > .text-xs',
-                '.badge[data-status="2"]',
-                '.badge[data-status="3"]',
-                'button[aria-label="Marcar Alice como presente"]',
-                'button[aria-label="Marcar Bruno como presente"]',
-                '.text-\\[10px\\]',
-                '.text-\\[11px\\]',
-                '.text-primary',
-            ],
-        }],
+    // Cada nó conta: as linhas de uma tabela, uma coluna nova (td:nth-child(5)) com o mesmo
+    // selo, os rádios "Atrasado", "Falta" e "Justificado" de cada aluno. Antes a dívida
+    // juntava alvos parecidos e uma coluna inteira nova com contraste ruim passava.
+    const alvos = [
+        'tr:nth-child(1) > td:nth-child(4) > .text-subtle',
+        'tr:nth-child(2) > td:nth-child(4) > .text-subtle',
+        'tr:nth-child(1) > td:nth-child(5) > .text-subtle',
+        'tr:nth-child(2) > td:nth-child(5) > .text-subtle',
+        'input[aria-label="Atrasado: Alice"]',
+        'input[aria-label="Falta: Alice"]',
+        'input[aria-label="Justificado: Alice"]',
+    ];
+    expect(medirViolacoes({ violacoes: [{ id: 'color-contrast', nos: 7, alvos }, { id: 'button-name', alvos: alvos.slice(0, 2) }] }))
+        .toEqual({ 'color-contrast': 7, 'button-name': 2 });
+    expect(compararComDivida(medirViolacoes({ violacoes: [{ id: 'color-contrast', nos: 4, alvos: alvos.slice(0, 4) }] }), { 'color-contrast': 2 }).problemas)
+        .toEqual(['color-contrast: 4 nós, acima da dívida (2)']);
+
+    // Atualizar: aperta o que baixou; o que subiu não entra sem PERMITIR_NOVAS, e com ela
+    // entra listado.
+    expect(apertarDivida({ 'color-contrast': 5, label: 1 }, { 'color-contrast': 3 })).toEqual({ divida: { 'color-contrast': 3 }, subiram: [] });
+    expect(apertarDivida({ 'color-contrast': 5 }, { 'color-contrast': 7, 'button-name': 1 })).toEqual({ divida: { 'color-contrast': 5 }, subiram: [] });
+    expect(apertarDivida({ 'color-contrast': 5 }, { 'color-contrast': 7, 'button-name': 1 }, { permitirNovas: true })).toEqual({
+        divida: { 'button-name': 1, 'color-contrast': 7 },
+        subiram: [{ regra: 'color-contrast', de: 5, para: 7 }, { regra: 'button-name', de: 0, para: 1 }],
     });
-    expect(medida).toEqual({ 'color-contrast': 7 });
-    expect(normalizarAlvo('li:nth-child(3) > .text-\\[10px\\][data-dia="2026-12-06"]')).toBe('li > .text-\\[10px\\][data-dia]');
-    // Com -u o arquivo pode ainda não existir: ele é gravado no fim da rodada.
-    if (!atualizando(testInfo)) expect(Object.keys(lerDivida().telas || {}).length, 'acessibilidade-divida.json com as telas').toBeGreaterThan(0);
+    expect(modoDaDivida({})).toEqual({ atualizar: false, permitirNovas: false });
+    expect(modoDaDivida({ ICLASS_ACESSIBILIDADE_ATUALIZAR: '1' })).toEqual({ atualizar: true, permitirNovas: false });
+    expect(modoDaDivida({ ICLASS_ACESSIBILIDADE_ATUALIZAR: '1', ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS: '1' })).toEqual({ atualizar: true, permitirNovas: true });
+    expect(() => modoDaDivida({ ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS: '1' })).toThrow(/só vale junto/);
+    // O -u (--update-snapshots) da suíte inteira, que regrava as imagens, não mexe na dívida:
+    // o modo vem só das variáveis de ambiente.
+    if (testInfo.config.updateSnapshots === 'all') expect(MODO).toEqual(modoDaDivida(process.env));
+
+    const arquivo = lerDivida();
+    if (!MODO.permitirNovas) {
+        expect(Object.keys(arquivo.telas || {}).length, 'acessibilidade-divida.json com as telas').toBeGreaterThan(0);
+        expect(arquivo.plataforma, 'acessibilidade-divida.json diz em que plataforma foi medida').toBeTruthy();
+    }
 });
 
 for (const rota of NO_LACO) {
-    test(`[UC-ACESSIBILIDADE-002] ${rota.caminho} (${rota.papel === 'publica' ? 'sem login' : rota.papel}): axe nos temas claro e escuro a 1280 px e claro a 375 px`, async ({}, testInfo) => {
+    test(`[UC-ACESSIBILIDADE-002] ${rota.caminho} (${rota.papel === 'publica' ? 'sem login' : rota.papel}): axe nos temas claro e escuro a 1280 px e claro a 375 px`, async () => {
         test.setTimeout(150000);
         const entrada = PARAMETROS[rota.caminho] || {};
         const url = preencherCaminho(rota.caminho, entrada.params ? entrada.params(dados) : {});
@@ -715,13 +941,66 @@ for (const rota of NO_LACO) {
             const medida = await medirTela(page, rota.caminho, {
                 reabrir: (p) => abrir(p, url, entrada.pronta),
                 divida: divida[rota.caminho],
+                contrasteInformativo,
             });
-            relatar(rota.caminho, medida, testInfo);
+            relatar(rota.caminho, medida);
         } finally {
             await page.close();
         }
     });
 }
+
+// As duas conferências que antes davam falso verde, provadas numa tela de verdade: uma coluna
+// nova com contraste ruim sobe a contagem (cada nó conta) e, a 375 px, o conteúdo mais largo
+// que o <main> da casca reprova mesmo com o documento sem rolagem.
+test('[UC-ACESSIBILIDADE-002] /diretorio: uma coluna nova com contraste ruim sobe a dívida; a 375 px, conteúdo largo no <main> da casca reprova', async () => {
+    test.setTimeout(150000);
+    const page = await contextos.admin.newPage();
+    try {
+        await page.setViewportSize(LARGO);
+        await abrir(page, '/diretorio');
+        const linhas = page.locator('main table tbody tr');
+        await expect(linhas.first()).toBeVisible({ timeout: 15000 });
+        const antes = medirViolacoes(await auditarTela(page, '/diretorio antes da coluna nova', { tema: 'claro' }));
+        const quantas = await page.evaluate(() => {
+            const corpo = [...document.querySelectorAll('main table tbody tr')];
+            for (const linha of corpo) {
+                const celula = document.createElement('td');
+                celula.setAttribute('data-varredura', 'coluna-nova');
+                celula.innerHTML = '<span style="color:#c8c8c8;background:#ffffff">Selo de teste</span>';
+                linha.appendChild(celula);
+            }
+            return corpo.length;
+        });
+        expect(quantas).toBeGreaterThan(1);
+        const depois = medirViolacoes(await auditarTela(page, '/diretorio com a coluna nova', { tema: 'claro' }));
+        expect(depois['color-contrast'] || 0, 'cada célula da coluna nova conta um nó').toBe((antes['color-contrast'] || 0) + quantas);
+        const reprovou = compararComDivida(depois, antes).problemas;
+        expect(reprovou, 'a dívida medida antes da coluna reprova a tela com a coluna').toHaveLength(1);
+        expect(reprovou[0]).toMatch(/^color-contrast: \d+ nós/);
+
+        await page.setViewportSize(ESTREITO);
+        await abrir(page, '/diretorio');
+        expect(await rolagemLateral(page), '/diretorio a 375 px sem nada largo').toEqual([]);
+        expect(await page.evaluate(() => {
+            const largo = document.createElement('div');
+            largo.setAttribute('data-varredura', 'largo');
+            largo.style.width = '700px';
+            largo.style.height = '10px';
+            document.querySelector('main').appendChild(largo);
+            const raiz = document.scrollingElement;
+            return raiz.scrollWidth <= raiz.clientWidth + 1;
+        }), 'o documento não rola: quem rola é o <main>').toBe(true);
+        const achados = await rolagemLateral(page);
+        expect(achados.map((achado) => achado.onde)).toEqual([expect.stringMatching(/^<main /)]);
+        expect(achados[0].rolagem).toBeGreaterThan(700);
+        expect(achados[0].pedacos).toBe(1);
+        expect(achados[0].exemplos[0]).toMatch(/^<div/);
+        expect(compararComDivida({ [REGRA_ROLAGEM]: medirRolagem(achados) }, {}).problemas).toHaveLength(1);
+    } finally {
+        await page.close();
+    }
+});
 
 // Prova do aluno em andamento e o Monitor com a aplicação aberta: uma aplicação por
 // tentativa da prova da demonstração, aberta só aqui e encerrada no fim.
@@ -753,12 +1032,17 @@ async function abrirAplicacao(request, headers) {
     return id;
 }
 
-test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação aberta: axe nos temas claro e escuro a 1280 px e claro a 375 px', async ({ browser, request }, testInfo) => {
+test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação aberta: axe nos temas claro e escuro a 1280 px e claro a 375 px', async ({ browser }) => {
     test.setTimeout(240000);
-    const headers = await sessaoAdmin(request);
-    const aplicacao = await abrirAplicacao(request, headers);
+    const headers = await sessaoAdmin(api);
+    const aplicacao = await abrirAplicacao(api, headers);
     // A prova num contexto próprio: entrar na prova marca a aba como a da prova, e o portal do
-    // aluno dos outros testes não pode ser "outro aparelho" dela.
+    // aluno dos outros testes não pode ser "outro aparelho" dela (a aba do portal que ficou
+    // aberta fecha antes; na prova, a sincronização mantém a Alice online).
+    if (portalDoAluno) {
+        await portalDoAluno.close().catch(() => {});
+        portalDoAluno = null;
+    }
     const contextoProva = await entrarComoAluno(browser);
     const monitor = await contextos.admin.newPage();
     try {
@@ -769,24 +1053,25 @@ test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação a
         await expect(prova.getByRole('button', { name: 'Enviar', exact: true })).toBeVisible({ timeout: 15000 });
         // Sem reabrir: recarregar a prova no meio da tentativa é outro caso (retomada). A
         // largura muda com a prova aberta (a tela se ajusta sozinha).
-        const medidaProva = await medirTela(prova, CENARIO_PROVA, { divida: divida[CENARIO_PROVA] });
+        const medidaProva = await medirTela(prova, CENARIO_PROVA, { divida: divida[CENARIO_PROVA], contrasteInformativo });
         await expect(prova.getByRole('button', { name: 'Enviar', exact: true }), 'a prova continua em andamento depois da auditoria').toBeVisible();
 
         const abrirMonitor = async (p) => {
             await abrir(p, `/monitor?applicationId=${encodeURIComponent(aplicacao)}`);
             await expect(p.getByText(/Alice Aluna/).first(), 'o Monitor mostra a aluna fazendo a prova').toBeVisible({ timeout: 15000 });
+            await PARAMETROS['/monitor'].pronta(p, dados);
         };
-        const medidaMonitor = await medirTela(monitor, CENARIO_MONITOR, { reabrir: abrirMonitor, divida: divida[CENARIO_MONITOR] });
+        const medidaMonitor = await medirTela(monitor, CENARIO_MONITOR, { reabrir: abrirMonitor, divida: divida[CENARIO_MONITOR], contrasteInformativo });
 
         let falha = null;
         for (const [tela, medida] of [[CENARIO_PROVA, medidaProva], [CENARIO_MONITOR, medidaMonitor]]) {
-            try { relatar(tela, medida, testInfo); } catch (erro) { falha = falha || erro; }
+            try { relatar(tela, medida); } catch (erro) { falha = falha || erro; }
         }
         if (falha) throw falha;
     } finally {
         await monitor.close().catch(() => {});
         await contextoProva.close().catch(() => {});
-        await request.post(`/api/admin/exam-applications/${encodeURIComponent(aplicacao)}/control`, {
+        await api.post(`/api/admin/exam-applications/${encodeURIComponent(aplicacao)}/control`, {
             headers,
             data: { action: 'finish', inProgressPolicy: 'discard' },
         });
