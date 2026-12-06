@@ -12,6 +12,7 @@ import { Textarea } from '../../components/ui/Textarea'
 import { api } from '../../lib/api'
 import { markdownToHtml } from '../../lib/contentMarkdown'
 import { announce } from '../../lib/announce'
+import { plural, pluralWord } from '../../lib/plural'
 import { useApi } from '../../hooks/useApi'
 import { useToast } from '../../context/ToastProvider'
 import { useStudent } from './useStudent'
@@ -607,7 +608,7 @@ export default function ModulosPage() {
         <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning bg-warning-soft px-3 py-2 text-sm text-text">
           <Search size={15} aria-hidden="true" className="shrink-0 text-warning" />
           <span className="min-w-0 flex-1 break-words">
-            {highlightCount === 0 ? `“${highlightTerm}” não aparece no texto desta unidade.` : `Destacando “${highlightTerm}” nesta unidade${highlightCount ? ` (${highlightCount === 1 ? '1 trecho' : `${highlightCount} trechos`})` : ''}.`}
+            {highlightCount === 0 ? `“${highlightTerm}” não aparece no texto desta unidade.` : `Destacando “${highlightTerm}” nesta unidade${highlightCount ? ` (${plural(highlightCount, 'trecho', 'trechos')})` : ''}.`}
           </span>
           <Button size="sm" variant="ghost" icon={X} onClick={clearHighlight}>Tirar destaque</Button>
         </div>
@@ -661,7 +662,7 @@ export default function ModulosPage() {
           <p className="mt-6 text-xs text-subtle flex items-center gap-1"><Highlighter size={14} aria-hidden="true" /> Clique em um parágrafo (ou ligue “Anotar trechos” e use Tab e Enter) para criar ou revisar uma anotação.</p>
           {missingAnnotations > 0 && (
             <p className="mt-2 text-xs text-muted">
-              {missingAnnotations === 1 ? '1 anotação sua não aparece' : `${missingAnnotations} anotações suas não aparecem`} nesta versão da apostila (o texto mudou). {missingAnnotations === 1 ? 'Ela continua' : 'Elas continuam'} no <Link to="/aluno/caderno" className="underline underline-offset-2 hover:text-text">Caderno</Link>.
+              {plural(missingAnnotations, 'anotação sua não aparece', 'anotações suas não aparecem')} nesta versão da apostila (o texto mudou). {pluralWord(missingAnnotations, 'Ela continua', 'Elas continuam')} no <Link to="/aluno/caderno" className="underline underline-offset-2 hover:text-text">Caderno</Link>.
             </p>
           )}
         </Card>

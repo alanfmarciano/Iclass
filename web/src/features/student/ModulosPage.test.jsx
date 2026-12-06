@@ -487,6 +487,17 @@ describe('[UC-LEITOR-004] Módulos do aluno · posição de leitura e link até 
     expect(document.querySelectorAll('article .ring-2')).toHaveLength(0)
   })
 
+  // Fase 4, AG14 (pendência da F0): o rodapé usa o plural() comum (contrato C11), com o
+  // número no jeito do Brasil e o verbo da frase seguinte no plural.
+  it('[UC-TEXTO-003] várias anotações deslocadas: plural no rodapé, com milhar em ponto', async () => {
+    const many = {}
+    for (let i = 1; i <= 1234; i += 1) many[`p${i + 10}`] = { highlightedText: `Trecho apagado número ${i}.`, note: 'x' }
+    annotationsAre(many)
+    renderAt('/aluno/modulos?unidade=Apostila_DES_2')
+    const footer = await screen.findByText(/anotações suas não aparecem nesta versão da apostila/)
+    expect(normalize(footer.textContent)).toBe('1.234 anotações suas não aparecem nesta versão da apostila (o texto mudou). Elas continuam no Caderno.')
+  })
+
   it('volta ao parágrafo onde o aluno parou neste aparelho; "Voltar ao início" apaga a posição', async () => {
     saveReadingPosition({ email: 'ana@x.local', courseId: 'DES', unitKey: 'Apostila_DES_2' }, { paragrafo: 'p2', trecho: 'Cada máquina', secao: 'sec-enderecos' })
     renderAt('/aluno/modulos?unidade=Apostila_DES_2')
