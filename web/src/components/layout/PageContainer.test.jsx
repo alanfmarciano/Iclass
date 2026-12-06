@@ -69,6 +69,58 @@ const EXTRA_ROOTS = [
 const ROUTE_WRAPPERS = new Set(['RequireAdminPath', 'RequireAdministrator', 'RequireRole', 'Navigate', 'Suspense'])
 const NON_PAGE_RETURNS = [/^null\b/, /^children\b/, /^<Navigate\b/]
 
+// Lê as tags <Route ...> do bloco do AppShell sem depender de linha: a tag pode ter os
+// atributos em várias linhas, o element={...} pode quebrar linha e a rota pode ter rotas
+// filhas (<Route ...>...</Route>). Chaves e aspas são contadas, então o ">" de dentro do
+// element={<Tela />} não fecha a tag. Comentários {/* ... */} saem antes.
+function routeTags(block) {
+  const text = block.replace(/\{\/\*[\s\S]*?\*\/\}/g, (comment) => comment.replace(/[^\n]/g, ' '))
+  const tags = []
+  const opening = /<Route(?=[\s/>])/g
+  let match
+  while ((match = opening.exec(text))) {
+    const line = text.slice(0, match.index).split('\n').length
+    let depth = 0
+    let quote = null
+    let end = -1
+    for (let at = match.index + '<Route'.length; at < text.length; at += 1) {
+      const char = text[at]
+      if (quote) {
+        if (char === '\\') at += 1
+        else if (char === quote) quote = null
+        continue
+      }
+      if (char === '"' || char === "'" || char === '`') {
+        quote = char
+        continue
+      }
+      if (char === '{') depth += 1
+      else if (char === '}') depth -= 1
+      else if (char === '>' && depth === 0) { end = at; break }
+    }
+    if (end < 0) throw new Error(`App.jsx: a <Route> da linha ${line} do bloco do AppShell não fecha a tag`)
+    tags.push({ line, tag: text.slice(match.index, end + 1) })
+    opening.lastIndex = end + 1
+  }
+  return tags
+}
+
+// O conteúdo de element={...}, com as chaves de dentro balanceadas.
+function routeElement(tag) {
+  const start = tag.search(/\selement=\{/)
+  if (start < 0) return null
+  const open = tag.indexOf('{', start)
+  let depth = 0
+  for (let at = open; at < tag.length; at += 1) {
+    if (tag[at] === '{') depth += 1
+    else if (tag[at] === '}') {
+      depth -= 1
+      if (depth === 0) return tag.slice(open + 1, at)
+    }
+  }
+  return null
+}
+
 function adminShellPages(appSource) {
   const lines = appSource.split('\n')
   const start = lines.findIndex((line) => line.includes('<AppShell />'))
@@ -81,16 +133,27 @@ function adminShellPages(appSource) {
     imports.set(match[1], { file: `../../${match[2].replace(/^\.\//, '')}.jsx`, exportName: match[3] || null })
   }
   const pages = new Map()
-  lines.slice(start + 1, end).forEach((line) => {
-    const element = line.match(/element=\{(.*)\}\s*\/>\s*$/)
-    if (!element) return
-    const names = [...element[1].matchAll(/<([A-Z]\w*)\b/g)].map((match) => match[1]).filter((name) => !ROUTE_WRAPPERS.has(name))
+  for (const { line, tag } of routeTags(lines.slice(start + 1, end).join('\n'))) {
+    const where = `App.jsx:${start + 1 + line}`
+    // Outro jeito de dizer a tela (Component=, lazy=) a guarda não sabe ler: reprova em vez
+    // de deixar a tela de fora.
+    if (/\s(?:Component|lazy|render)=/.test(tag)) throw new Error(`${where}: <Route> do AppShell com Component/lazy/render; use element={<Tela />}`)
+    const element = routeElement(tag)
+    if (element === null) {
+      // Só a rota que agrupa rotas filhas pode não ter element (ela não desenha página).
+      if (tag.endsWith('/>')) throw new Error(`${where}: <Route> do AppShell sem element={...} legível`)
+      continue
+    }
+    const names = [...element.matchAll(/<([A-Z]\w*)\b/g)].map((name) => name[1]).filter((name) => !ROUTE_WRAPPERS.has(name))
+    // Redirecionamento (<Navigate>) não desenha página.
+    if (!names.length && /<Navigate\b/.test(element)) continue
+    if (!names.length) throw new Error(`${where}: o element da <Route> não tem tela que a guarda conheça ("${element.trim().slice(0, 60)}")`)
     names.forEach((name) => {
       const source = imports.get(name)
       if (!source) throw new Error(`App.jsx: a tela ${name} do AppShell não vem de lazyPage(() => import(...))`)
       pages.set(name, { file: source.file, name: source.exportName })
     })
-  })
+  }
   return [...pages.entries()].map(([component, page]) => ({ component, ...page }))
 }
 
@@ -195,6 +258,70 @@ describe('[UC-CONTRASTE-017] guarda: página do painel com PageContainer na raiz
   it('toda tela do painel devolve <PageContainer> na raiz, em todo return da página', () => {
     const problems = [...pages, ...EXTRA_ROOTS].flatMap((page) => rootProblems(SOURCES[page.file] || '', page.name, page.file.replace('../../', 'web/src/')))
     expect(problems).toEqual([])
+  })
+
+  // App.jsx de mentira: o bloco do AppShell com as formas de rota que a guarda precisa
+  // ler (revisão da F2c: a versão anterior só via a <Route> inteira numa linha).
+  const appDeMentira = (rotas) => [
+    "const DashboardPage = lazyPage(() => import('./features/admin/DashboardPage'))",
+    "const NovaPage = lazyPage(() => import('./features/admin/NovaPage'))",
+    "const FilhaPage = lazyPage(() => import('./features/admin/FilhaPage'))",
+    "const OutraPage = lazyPage(() => import('./features/admin/OutraPage'), 'OutraPage')",
+    'export default function App() {',
+    '  return (',
+    '      <Routes>',
+    '      <Route element={<RequireRole role="admin"><AppShell /></RequireRole>}>',
+    '        <Route index element={<RequireAdminPath path="/"><DashboardPage /></RequireAdminPath>} />',
+    ...rotas,
+    '      </Route>',
+    '      <Route path="/fora" element={<OutraPage />} />',
+    '      </Routes>',
+    '  )',
+    '}',
+  ].join('\n')
+
+  it('acha a tela nova com a <Route> em várias linhas, com rotas filhas ou com element quebrado', () => {
+    const fonte = appDeMentira([
+      '        {/* <Route path="comentario" element={<OutraPage />} /> não conta */}',
+      '        <Route',
+      '          path="nova"',
+      '          element={<RequireAdminPath path="/nova"><NovaPage /></RequireAdminPath>}',
+      '        />',
+      '        <Route path="pai" element={<RequireAdminPath path="/pai"><FilhaPage /></RequireAdminPath>}>',
+      '          <Route path="filha" element={',
+      '            <RequireAdminPath path="/pai">',
+      '              <OutraPage />',
+      '            </RequireAdminPath>',
+      '          } />',
+      '        </Route>',
+      '        <Route path="grupo">',
+      '          <Route path="velho" element={<Navigate to="/nova" replace />} />',
+      '        </Route>',
+    ])
+    expect(adminShellPages(fonte)).toEqual([
+      { component: 'DashboardPage', file: '../../features/admin/DashboardPage.jsx', name: null },
+      { component: 'NovaPage', file: '../../features/admin/NovaPage.jsx', name: null },
+      { component: 'FilhaPage', file: '../../features/admin/FilhaPage.jsx', name: null },
+      { component: 'OutraPage', file: '../../features/admin/OutraPage.jsx', name: 'OutraPage' },
+    ])
+    // E a tela achada assim passa pela conferência da raiz como qualquer outra.
+    const novaAntiga = [
+      'export default function NovaPage() {',
+      '  return (',
+      '    <div className="max-w-3xl mx-auto space-y-6">',
+      '    </div>',
+      '  )',
+      '}',
+    ].join('\n')
+    expect(rootProblems(novaAntiga, null, 'NovaPage.jsx').join('\n')).toMatch(/NovaPage\.jsx:3: max-w com mx-auto na raiz/)
+  })
+
+  it('reprova a <Route> do AppShell que a guarda não sabe ler, em vez de pular a tela', () => {
+    expect(() => adminShellPages(appDeMentira(['        <Route path="nova" Component={NovaPage} />']))).toThrow(/App\.jsx:10: <Route> do AppShell com Component/)
+    expect(() => adminShellPages(appDeMentira(['        <Route path="nova" element={telaNova} />']))).toThrow(/App\.jsx:10: o element da <Route> não tem tela/)
+    expect(() => adminShellPages(appDeMentira(['        <Route path="nova" />']))).toThrow(/App\.jsx:10: <Route> do AppShell sem element/)
+    expect(() => adminShellPages(appDeMentira(['        <Route path="nova" element={<NovaPage />}']))).toThrow(/não fecha a tag/)
+    expect(() => adminShellPages(appDeMentira(['        <Route path="nova" element={<TelaSolta />} />']))).toThrow(/a tela TelaSolta do AppShell não vem de lazyPage/)
   })
 
   it('reprova o jeito antigo: max-w com mx-auto na raiz', () => {
