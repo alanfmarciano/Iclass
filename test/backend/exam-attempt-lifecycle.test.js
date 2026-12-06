@@ -1408,9 +1408,14 @@ test('[UC-TENTATIVA-001] recarregar a página da prova: a mesma sessão que volt
     stateOf(startedBruno.attemptId).pageExit.at -= 5000;
     assert.equal((await sync(bruno, application.id, startedBruno.attemptId)).body.state.focusLocked, false);
 
-    // Outra sessão (login em outro aparelho) não destrava a saída desta.
+    // Outra sessão (login em outro aparelho) não destrava a saída desta. O Bruno já saiu 3
+    // vezes nesta tentativa: a 4ª não voltaria sozinha pelo limite de voltas da regra de
+    // foco (fase 4, AG16, coberto em exam-focus-rule.test.js); aqui a contagem recomeça
+    // para a cena conferir só a sessão.
     ageLogs();
+    stateOf(startedBruno.attemptId).focusExits = 0;
     await logActivity(bruno, startedBruno, 'exam_left', 'Página da prova foi fechada ou recarregada', { pageExit: true });
+    assert.ok(stateOf(startedBruno.attemptId).pageExit, 'a saída da página fica marcada para a volta da mesma sessão');
     const otherDevice = { ...bruno, token: 'token-bruno-outro-aparelho' };
     const previousToken = db.memory.sessions[bruno.email].token;
     db.memory.sessions[bruno.email].token = otherDevice.token;

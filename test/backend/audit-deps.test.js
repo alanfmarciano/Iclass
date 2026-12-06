@@ -78,9 +78,11 @@ test('[UC-SEC-003] npm run test:audit existe e entra no npm run check', () => {
 });
 
 test('[UC-SEC-003] Dependabot semanal para o servidor e a interface', () => {
-    const yml = fs.readFileSync(path.join(ROOT, '.github', 'dependabot.yml'), 'utf8');
+    const yml = fs.readFileSync(path.join(ROOT, '.github', 'dependabot.yml'), 'utf8').replace(/\r\n?/g, '\n');
     assert.match(yml, /^version: 2$/m);
-    const blocks = yml.split(/\n\s*- package-ecosystem:/).slice(1);
+    // Desde a fase 4 (AG13) há também o bloco github-actions, conferido em ci-workflow.test.js;
+    // aqui contam só os blocos do npm.
+    const blocks = yml.split(/\n\s*- package-ecosystem:/).slice(1).filter(block => !/^\s*"github-actions"/.test(block));
     assert.equal(blocks.length, 2);
     const dirs = blocks.map(block => {
         assert.match(block, /^\s*"npm"/);

@@ -7,7 +7,7 @@
 // pontos que já existem percorrem a lista DEPOIS dos blocos de hoje, sem mudar a saída
 // de hoje (teste de igualdade em test/backend/igualdade-c0b.test.js; o resto do registro
 // em test/backend/student-data-handlers.test.js):
-// - troca de e-mail (renameStudentEmailEverywhere, admin.js): rename(memory, de, para);
+// - troca de e-mail (renameStudentEmailEverywhere, adminStudents.js): rename(memory, de, para);
 // - anonimizar e apagar de vez (studentLifecycle.applyCascade): anonymize(memory, aluno,
 //   pseudonimo) e purge(memory, aluno). Rodam depois dos blocos de hoje e antes da pasta
 //   do aluno ir para a lixeira; se um handler lança erro, a memória volta inteira ao que

@@ -23,7 +23,7 @@
 // os arquivos entram por link (nunca por cima de um que já existe) a partir de uma pasta
 // temporária no mesmo disco, e undo() os tira de novo se a gravação do banco falhar.
 //
-// remapCourseKeys é o remapeamento de chaves do "Duplicar curso" (admin.js), extraído
+// remapCourseKeys é o remapeamento de chaves do "Duplicar curso" (adminClasses.js), extraído
 // para as duas rotas usarem o mesmo código. Campo novo do curso que deve viajar entra em
 // COURSE_PACKAGE_FIELDS com teste de ida e volta; se guarda chave de apostila, avaliação,
 // módulo ou disciplina, entra também em remapCourseKeys (contrato do plano: o dono do

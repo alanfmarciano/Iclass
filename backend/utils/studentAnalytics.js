@@ -17,15 +17,11 @@ const {
     submissionMatchesContext,
     withResolvedContext,
 } = require('./gradebook.js');
+// Turmas do aluno: a regra única de utils/classMembership.js (F1c; ENG-11, decisão D12 do G5).
+const { studentClassNames } = require('./classMembership.js');
 
 function pad(n) { return String(n).padStart(2, '0'); }
 function ymd(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
-
-function studentClassNames(student) {
-    const raw = student && Array.isArray(student.classes) && student.classes.length
-        ? student.classes : (student && student.studentClass ? [student.studentClass] : []);
-    return raw.map(c => typeof c === 'string' ? c : (c && c.name)).filter(Boolean);
-}
 
 function courseIdOfStudent(memory, student) {
     const names = studentClassNames(student);

@@ -24,13 +24,13 @@ const {
     validateAdmin,
     validateAdminPermission,
     validateAnySession,
-    studentBelongsToClass,
     findClassByNameAndCourse,
     getReleasedItemsForClass,
     adminAllowedCourseIds
 } = require('../middlewares.js');
 const { accountScopeKind } = require('../utils/adminRoles.js');
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
+const { studentBelongsToClass } = require('../utils/classMembership.js');
 
 // Conteúdo pelo painel (/data.js e /:key.md): só quem mexe em conteúdo (editor, materiais
 // ou provas). Professor auxiliar, secretaria e coordenação não leem apostila nem
@@ -330,6 +330,20 @@ const { extractBranding, effectiveBrandingFor, validateBrandingPatch } = require
 const setupChecklist = require('../utils/setupChecklist.js');
 const { recordAudit } = require('../utils/audit.js');
 
+// Identidade visual inválida no pedido do painel (Identidade da instituição e da escola):
+// responde 400 { error, code, field } e devolve true; válida, devolve false sem responder.
+// Única definição (fase 4, F1c; ENG-11, decisão D12 do G5 e conflito K18: "só em
+// common.js, exportado"): era uma cópia aqui e outra no cadastro de escolas
+// (routes/adminSchools.js, antes no admin.js), que agora importa esta. A do curso
+// (rejectInvalidCourseBranding, em adminCourses.js) é outra regra: recusa também o que
+// não é objeto e responde com success: false.
+function rejectInvalidBranding(res, body) {
+    const validationError = validateBrandingPatch(body);
+    if (!validationError) return false;
+    res.status(400).json({ error: validationError.message, code: validationError.code, field: validationError.field });
+    return true;
+}
+
 // O nome da instituição salvo agora vira o "Licenciado para" da instalação nova quando
 // ainda não há (utils/setupChecklist.js fillLicensedToFromInstitution), com a auditoria
 // license_holder_set. Quem chama grava depois (a gravação completa).
@@ -344,13 +358,6 @@ function recordLicensedToFill(req, matchedAdmin, origem) {
         details: { licenciadoPara, origem },
     });
     return licenciadoPara;
-}
-
-function rejectInvalidBranding(res, body) {
-    const validationError = validateBrandingPatch(body);
-    if (!validationError) return false;
-    res.status(400).json({ error: validationError.message, code: validationError.code, field: validationError.field });
-    return true;
 }
 
 router.get('/api/branding', (req, res) => {
@@ -422,4 +429,7 @@ function courseRouteMoved(req, res) {
 router.post('/api/courses', courseRouteMoved);
 router.put('/api/courses/:id', courseRouteMoved);
 router.delete('/api/courses/:id', courseRouteMoved);
+
+// O server.js monta o roteador; o adminSchools.js usa rejectInvalidBranding (D12 do G5).
 module.exports = router;
+module.exports.rejectInvalidBranding = rejectInvalidBranding;

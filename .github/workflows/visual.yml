@@ -1,0 +1,248 @@
+# Referências visuais do IClass (fase 4, AG29 = G5-S9a; ENG-13, decisão D8 e contrato K7 do
+# G5). Conferido por test/backend/visual-config.test.js.
+#
+# Regras deste arquivo:
+# - As imagens de referência dos testes visuais são só do Linux
+#   (test/e2e/<spec>-snapshots/<nome>-linux.png, snapshotPathTemplate do playwright.config.js)
+#   e saem sempre do contêiner oficial do Playwright, na mesma versão do @playwright/test do
+#   package-lock.json (lida no job "versao"): fonte e suavização fixas. Ninguém faz commit de
+#   imagem gerada na própria máquina (K7).
+# - Comparar (job "visual"): em todo pull request para o main e no disparo manual sem
+#   "atualizar". Informativo até a J2 (o G5-S11 gera tudo de novo e o liga na proteção do
+#   main): na falha fica verde com um ::warning:: e guarda o relatório com as diferenças.
+# - Atualizar (só no disparo manual com "atualizar" marcado, numa branch que não é o main): o
+#   job "gerar" regrava as imagens no contêiner (--update-snapshots=all) e guarda só as
+#   -linux.png num artefato; o job "commit", o único com contents: write, não roda código do
+#   repositório nem npm: confere que o artefato só tem -linux.png de pastas -snapshots, troca
+#   as imagens dessas pastas e faz o commit do bot na própria branch, sobre o mesmo commit que
+#   gerou as imagens. Se a branch andou no meio, o push é recusado: é só disparar de novo.
+# - O commit do bot não dispara o ci.yml (push com o GITHUB_TOKEN não gera run novo); o
+#   próximo push da branch roda tudo.
+# - Specs com imagem: a variável SPECS_VISUAIS (o G5-S11 acrescenta Monitor, Resultados,
+#   Chamada e a prova do aluno, e tira os mesmos do job e2e do ci.yml).
+# - Actions oficiais fixadas pelo SHA completo, com a versão no comentário (as mesmas do
+#   ci.yml). Depois da fundação da fase 4, só a integradora mexe aqui (contrato K1).
+name: Referências visuais
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      atualizar:
+        description: 'Regravar as imagens -linux no contêiner do Playwright e fazer o commit nesta branch'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SPECS_VISUAIS: test/e2e/visual-layout.spec.js
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  versao:
+    name: versao
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      playwright: ${{ steps.playwright.outputs.versao }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # O contêiner traz o navegador do playwright-core da mesma versão: as duas precisam bater.
+      - name: Versão do Playwright (package-lock.json)
+        id: playwright
+        run: |
+          versao="$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")"
+          nucleo="$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")"
+          if ! [[ "$versao" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$versao" != "$nucleo" ]; then
+            echo "::error title=Referências visuais::Versão do Playwright no package-lock.json fora do formato X.Y.Z ou diferente do playwright-core (@playwright/test $versao, playwright-core $nucleo)."
+            exit 1
+          fi
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+
+  visual:
+    name: visual
+    needs: versao
+    if: ${{ github.event_name == 'pull_request' || !inputs.atualizar }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.versao.outputs.playwright }}-noble
+      options: --user 1001 --ipc=host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        run: npm ci
+      - name: Dependências da interface
+        run: npm --prefix web ci
+      - name: Compilação da interface
+        run: npm run build
+      # Imagem que falta reprova sem ser gravada (--update-snapshots=none).
+      - name: Comparar com as referências -linux
+        id: comparar
+        continue-on-error: true
+        run: npx playwright test $SPECS_VISUAIS --update-snapshots=none
+      - name: Aviso das referências visuais
+        if: steps.comparar.outcome == 'failure'
+        run: echo "::warning title=Referências visuais::A tela mudou em relação às imagens -linux (ou elas ainda não existem). Informativo até a J2. Veja as diferenças no relatório guardado neste run; se a mudança é de propósito, dispare este workflow com atualizar marcado."
+      - name: Relatório das diferenças
+        if: steps.comparar.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-diferencas
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  gerar:
+    name: gerar
+    needs: versao
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.atualizar }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.versao.outputs.playwright }}-noble
+      options: --user 1001 --ipc=host
+    steps:
+      - name: Só numa branch de trabalho
+        run: |
+          if [ "$GITHUB_REF_TYPE" != 'branch' ] || [ "$GITHUB_REF_NAME" = 'main' ]; then
+            echo "::error title=Referências visuais::Dispare com atualizar numa branch de trabalho (não no main nem numa tag): as imagens entram no main pelo pull request."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        run: npm ci
+      - name: Dependências da interface
+        run: npm --prefix web ci
+      - name: Compilação da interface
+        run: npm run build
+      # Qualquer outro erro do teste reprova aqui, e nada é gravado.
+      - name: Regravar as referências -linux
+        run: npx playwright test $SPECS_VISUAIS --update-snapshots=all
+      - name: Separar só as imagens -linux
+        run: |
+          rm -rf test-results/referencias-linux
+          mkdir -p test-results/referencias-linux
+          cd test/e2e
+          find . -path './*-snapshots/*-linux.png' -type f -exec cp --parents {} ../../test-results/referencias-linux/ \;
+      - name: Imagens geradas
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: referencias-linux
+          path: test-results/referencias-linux/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Relatório do Playwright
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-relatorio
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  commit:
+    name: commit
+    needs:
+      - versao
+      - gerar
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.atualizar && github.ref_type == 'branch' && github.ref_name != 'main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: referencias-linux
+          path: ${{ runner.temp }}/referencias-linux
+      - name: Trocar as imagens e fazer o commit na branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSAO_PLAYWRIGHT: ${{ needs.versao.outputs.playwright }}
+        run: |
+          set -euo pipefail
+          origem="$RUNNER_TEMP/referencias-linux"
+          # Só pastas <spec>-snapshots com imagens <nome>-linux.png de verdade (nada de link,
+          # subpasta ou outro arquivo).
+          estranhos="$(cd "$origem" && find . -mindepth 1 -regextype posix-extended \( \( -type d ! -regex '\./[A-Za-z0-9._-]+-snapshots' \) -o \( ! -type d ! -type f \) -o \( -type f ! -regex '\./[A-Za-z0-9._-]+-snapshots/[A-Za-z0-9._-]+-linux\.png' \) \) -print)"
+          if [ -n "$estranhos" ]; then
+            echo "::error title=Referências visuais::O artefato tem algo além de imagens -linux.png: $estranhos"
+            exit 1
+          fi
+          total=0
+          while IFS= read -r -d '' imagem; do
+            if [ "$(head -c 8 "$imagem" | od -An -tx1 | tr -d ' \n')" != '89504e470d0a1a0a' ]; then
+              echo "::error title=Referências visuais::$imagem não é uma imagem PNG."
+              exit 1
+            fi
+            total=$((total + 1))
+          done < <(find "$origem" -type f -print0)
+          if [ "$total" -eq 0 ]; then
+            echo "::error title=Referências visuais::O artefato veio sem imagens."
+            exit 1
+          fi
+          # Troca as -linux.png só das pastas que vieram no artefato.
+          for pasta in "$origem"/*-snapshots; do
+            nome="$(basename "$pasta")"
+            mkdir -p "test/e2e/$nome"
+            find "test/e2e/$nome" -maxdepth 1 -type f -name '*-linux.png' -delete
+            cp "$pasta"/*-linux.png "test/e2e/$nome/"
+          done
+          git add -A -- test/e2e
+          if git diff --cached --quiet; then
+            echo "::notice title=Referências visuais::As imagens geradas são iguais às da branch; nada a gravar."
+            exit 0
+          fi
+          fora="$(git diff --cached --name-only | grep -v -E '^test/e2e/[A-Za-z0-9._-]+-snapshots/[A-Za-z0-9._-]+-linux\.png$' || true)"
+          if [ -n "$fora" ]; then
+            echo "::error title=Referências visuais::O commit mexeria em outros arquivos: $fora"
+            exit 1
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Referências visuais -linux geradas no contêiner do Playwright v$VERSAO_PLAYWRIGHT" \
+            -m "Workflow Referências visuais (visual.yml), run $GITHUB_RUN_ID, disparado por $GITHUB_ACTOR com atualizar marcado sobre $GITHUB_SHA. $total imagens."
+          basico="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$basico"
+          if ! git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basico" push origin "HEAD:refs/heads/$GITHUB_REF_NAME"; then
+            echo "::error title=Referências visuais::A branch $GITHUB_REF_NAME andou depois do disparo (ou recusou o push). Dispare de novo sobre o commit mais novo."
+            exit 1
+          fi
+          echo "::notice title=Referências visuais::$total imagens -linux gravadas na branch $GITHUB_REF_NAME."

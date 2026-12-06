@@ -407,7 +407,7 @@ function describeAnswer(question, gradedAnswer, { blank = '' } = {}) {
 // Texto do gabarito das questões sem letra (A18): "3,5 (± 0,1) ms" na numérica e
 // "rede ou network" na resposta curta; vazio nos tipos com letra (o gabarito está nas
 // alternativas) e na dissertativa (a resposta esperada é só do professor, na tela
-// Corrigir). Usado pela revisão do professor (routes/admin.js) e, com o gabarito liberado,
+// Corrigir). Usado pela revisão do professor (utils/examReviewAnswers.js) e, com o gabarito liberado,
 // pela revisão do aluno (middlewares.js sanitizeSubmissionForStudent).
 function answerKeyText(question, type = questionType(question)) {
     const br = value => String(value).replace('.', ',');

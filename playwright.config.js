@@ -16,6 +16,18 @@ module.exports = defineConfig({
     expect: {
         toHaveScreenshot: { animations: 'disabled', maxDiffPixelRatio: 0.01 },
     },
+    // Referências visuais só do Linux (fase 4, AG29 = G5-S9a; ENG-13, decisão D8 e contrato K7
+    // do G5). Uma imagem por nome, sem a plataforma no nome do arquivo: a fonte e a suavização
+    // mudam entre Windows, a nuvem e o ubuntu do GitHub, e só o contêiner fixo do Playwright dá
+    // referência estável. Quem grava as imagens é só o workflow .github/workflows/visual.yml
+    // (disparo manual com atualizar=true, --update-snapshots=all); ninguém faz commit de imagem
+    // gerada na própria máquina, por isso nenhuma imagem que falta é gravada aqui
+    // (updateSnapshots 'none': a falta reprova). No Windows a comparação de imagem não roda
+    // (ignoreSnapshots): o visual-layout confere o resto da tela; o test/run-module.js também
+    // passa --ignore-snapshots e avisa. Conferido por test/backend/visual-config.test.js.
+    snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}-linux{ext}',
+    updateSnapshots: 'none',
+    ignoreSnapshots: process.platform === 'win32',
     use: {
         baseURL: 'http://127.0.0.1:3132',
         locale: 'pt-BR',

@@ -1,5 +1,3 @@
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const db = require('./database.js');
 const {
@@ -13,7 +11,6 @@ const {
 const { isFullAdmin, accountScopeKind, readOnlyRefusal, outOfScopeMessage } = require('./utils/adminRoles.js');
 const { SERVER_INSTANCE_ID } = require('./utils/sessionConfig.js');
 const { effectiveStructure } = require('./utils/classContent.js');
-const { DATA_DIR } = require('./runtimePaths.js');
 const { computeAttemptDeadline } = require('./utils/examDeadline.js');
 const { listExamApplications } = require('./utils/examApplications.js');
 const { keystrokeModeOf } = require('./utils/keystrokePolicy.js');
@@ -36,6 +33,9 @@ const {
     sendPreviewEnded,
 } = require('./utils/previewAccess.js');
 const { findGroup, groupReleasedItemsFor } = require('./utils/classGroups.js');
+// Turmas do aluno (F1c; ENG-11, decisão D12 do G5): a regra mora em utils/classMembership.js.
+// studentBelongsToClass continua exportado daqui para quem já o importava deste arquivo.
+const { studentBelongsToClass, studentClassNames } = require('./utils/classMembership.js');
 const { findConversation } = require('./utils/conversations.js');
 const {
     findStudentSession,
@@ -61,26 +61,12 @@ const {
     studentPasswordChangeState,
 } = require('./utils/passwordChange.js');
 
-// Caminhos dos arquivos de banco de dados locais
-const DB_STUDENTS_FILE = path.join(DATA_DIR, 'db_students.json');
-const DB_SUBMISSIONS_FILE = path.join(DATA_DIR, 'db_submissions.json');
-const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
-const DB_CLASSES_FILE = path.join(DATA_DIR, 'db_classes.json');
-const DB_ADMINS_FILE = path.join(DATA_DIR, 'db_admins.json');
-
 // Os endereços da rede local saíram daqui (o detectIP lia os adaptadores uma vez só, ao
 // subir): agora são relidos a cada pedido em utils/networkAddresses.js (H6a, OPS-10).
 
-function normalizeIp(ip) {
-    if (!ip) return '';
-    if (ip.startsWith('::ffff:')) {
-        return ip.substring(7);
-    }
-    if (ip === '::1') {
-        return '127.0.0.1';
-    }
-    return ip;
-}
+// normalizeIp e getClientIp moram em utils/security.js (F1c); normalizeIp continua
+// exportado daqui para quem já importava.
+const { normalizeIp, getClientIp } = require('./utils/security.js');
 
 // Respostas de sessão derrubada (contrato das respostas de estado: 401
 // { sessionRevoked: true, reason }). reason: 'expired' (sem sessão para o token, inclusive
@@ -221,7 +207,7 @@ function validateStudentSession(req, res, next) {
         return sendSessionRevoked(res, 401, 'Sessão expirada. Faça login novamente.', 'expired');
     }
 
-    const clientIp = normalizeIp(req.ip || req.socket.remoteAddress);
+    const clientIp = getClientIp(req);
     const sessionIp = normalizeIp(session.ip);
     
     // Sessão única: exige que a requisição apresente o token da sessão gravada. Um novo
@@ -365,27 +351,6 @@ function validateAnySession(req, res, next) {
             ? { role: 'student', email: req.studentEmail, preview: true }
             : { role: 'student', email: req.studentEmail };
         return next();
-    });
-}
-
-// Matrícula aprovada: a turma precisa estar em `classes` do aluno. O autocadastro
-// nasce com `classes` vazio e só ganha a turma quando o instrutor aprova a matrícula.
-function studentBelongsToClass(studentRecord, cls) {
-    if (!studentRecord || !cls || !cls.name) return false;
-
-    const memberships = studentRecord.classes || (studentRecord.studentClass ? [studentRecord.studentClass] : []);
-    return memberships.some(item => {
-        if (typeof item === 'string') {
-            return item === cls.name;
-        }
-
-        if (!item || typeof item !== 'object') {
-            return false;
-        }
-
-        const sameClass = item.name === cls.name;
-        const sameCourse = !cls.courseId || !item.courseId || item.courseId === cls.courseId;
-        return sameClass && sameCourse;
     });
 }
 
@@ -689,7 +654,7 @@ function validateAdmin(req, res, callback) {
         const tokenAdmin = check.account;
         touchSession(check.session, now, { active: isUserActivityRequest(req) });
         req.adminSessionToken = adminSessionToken;
-        const cfg = readJSON(CONFIG_FILE);
+        const cfg = db.memory.config;
         req.adminAccount = tokenAdmin;
         req.adminConfig = cfg;
         // Conta só de consulta (Coordenação, D17 do P4): nenhum POST, PUT ou DELETE, em
@@ -767,13 +732,6 @@ function adminAssignedSchoolIds(account) {
 
 function adminAssignedClassNames(account) {
     return new Set(adminAssignedClasses(account).map(value => value.className));
-}
-
-function studentClassNames(student) {
-    const values = student && Array.isArray(student.classes) && student.classes.length
-        ? student.classes
-        : (student && student.studentClass ? [student.studentClass] : []);
-    return values.map(item => typeof item === 'string' ? item : item && item.name).filter(Boolean);
 }
 
 function adminCanAccessClass(account, className, courseId) {
@@ -1043,27 +1001,6 @@ function adminRbacGuard(req, res, next) {
         if (scopeError) return refuse({ error: scopeError });
         next();
     });
-}
-
-// Função para ler dados JSON de forma segura via Memory DB
-function readJSON(file) {
-    if (file.includes('db_students.json')) return db.memory.students;
-    if (file.includes('db_classes.json')) return db.memory.classes;
-    if (file.includes('db_submissions.json')) return db.memory.submissions;
-    if (file.includes('config.json')) return db.memory.config;
-    if (file.includes('db_admins.json')) return db.memory.admins;
-    return [];
-}
-
-// Função para escrever dados JSON via Memory DB. Devolve a gravação (db.save()): quem
-// precisa do COMMIT espera; dentro de um pedido a resposta já espera por ela (CONF-04).
-function writeJSON(file, data) {
-    if (file.includes('db_students.json')) db.memory.students = data;
-    else if (file.includes('db_classes.json')) db.memory.classes = data;
-    else if (file.includes('db_submissions.json')) db.memory.submissions = data;
-    else if (file.includes('config.json')) db.memory.config = data;
-    else if (file.includes('db_admins.json')) db.memory.admins = data;
-    return db.save();
 }
 
 function getAnswerKeyReleaseKey(examKey) {
@@ -1392,7 +1329,7 @@ function canStudentViewAnswerKey(submission, studentEmail) {
     const normalizedEmail = (studentEmail || (submission.student && submission.student.email) || '').trim().toLowerCase();
     const submittedClass = (submission.student && submission.student.studentClass) || submission.studentClass;
     const submittedCourseId = (submission.student && submission.student.courseId) || submission.courseId;
-    const classes = readJSON(DB_CLASSES_FILE);
+    const classes = db.memory.classes;
     const cls = findClassByNameAndCourse(classes, submittedClass, submittedCourseId);
 
     if (!cls) return false;
@@ -1672,11 +1609,6 @@ function initializeExamState(state, onlineConfig) {
 }
 
 module.exports = {
-    DB_STUDENTS_FILE,
-    DB_SUBMISSIONS_FILE,
-    CONFIG_FILE,
-    DB_CLASSES_FILE,
-    DB_ADMINS_FILE,
     normalizeIp,
     checkPreviewToken,
     validateStudentSession,
@@ -1704,8 +1636,6 @@ module.exports = {
     adminAllowedSchoolIds,
     adminCanAccessSchool,
     filterSchoolsForAdmin,
-    readJSON,
-    writeJSON,
     sanitizeQuestionForStudent,
     sanitizeEvaluationForStudent,
     sanitizeSubmissionForStudent,

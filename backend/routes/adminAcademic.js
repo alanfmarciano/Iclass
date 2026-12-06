@@ -28,7 +28,7 @@
 //   POST /api/admin/academic/terms/create { nome, inicio, fim, schoolId?, etapas? },
 //   /update { id, ...os mesmos (o que não vier fica como está) }, /close { id } e
 //   /reopen { id, reason }. A turma liga ao período por classes[].periodoLetivoId em
-//   class/create e class/update (routes/admin.js, com resolveClassTermInput daqui).
+//   class/create e class/update (routes/adminClasses.js, com resolveClassTermInput daqui).
 //   Encerrar o período não encerra turma nem muda nota (o encerramento da turma é do
 //   B10): o período encerrado não recebe turma nova nem muda de data até reabrir, e
 //   reabrir pede motivo. Nada é apagado. Gravação parcial (academicTerms e auditLogs) e
@@ -202,7 +202,7 @@ function canSeeDay(account, day) {
 }
 
 // O evento do calendário (announcements com kind 'calendar') está no escopo da conta? A
-// mesma regra do calendário do painel (_annInScope em routes/admin.js): o evento de turma
+// mesma regra do calendário do painel (_annInScope em routes/adminAnnouncements.js): o evento de turma
 // só para quem tem a turma; o de curso para quem tem o curso.
 function calendarEventInScope(account, item) {
     if (!item) return false;
@@ -486,7 +486,7 @@ function saveTerms() {
     return db.save({ only: ['academicTerms', 'auditLogs'] });
 }
 
-// Período letivo pedido para a turma em class/create e class/update (routes/admin.js).
+// Período letivo pedido para a turma em class/create e class/update (routes/adminClasses.js).
 // value: o periodoLetivoId do corpo (undefined = não mexe; null ou '' = tira o período;
 // texto = o id). currentId: o período que a turma já tem (ligar de novo ao mesmo vale
 // mesmo com ele encerrado). Devolve { ok: true, change: false } (não mexe),

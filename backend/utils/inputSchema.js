@@ -101,6 +101,14 @@ function str(options = {}) {
     });
 }
 
+// Campos de texto opcionais das rotas do painel do professor (fase 2, H9b: só tipo e
+// tamanho; a presença de cada campo continua com a rota, com as mensagens de antes). Eram
+// do admin.js; na divisão por domínio (fase 4, F1b; ENG-11, decisão D10 do G5) os
+// roteadores do painel usam daqui, em vez de uma cópia em cada arquivo.
+const adminEmailField = (label = 'e-mail') => str({ max: 254, nullable: true, label });
+const adminIdField = (label) => str({ max: 100, nullable: true, label });
+const adminTextField = (max, label) => str({ max, nullable: true, label });
+
 function numberCheck(integer) {
     return (value, field, label, opts) => {
         let number = value;
@@ -296,6 +304,9 @@ module.exports = {
     BODY_FORMAT_ERROR,
     KEY_PATTERN,
     MESSAGES,
+    adminEmailField,
+    adminIdField,
+    adminTextField,
     body,
     bool,
     dict,

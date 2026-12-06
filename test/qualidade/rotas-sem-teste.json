@@ -1,0 +1,19 @@
+{
+  "_leiame": "Rotas do servidor que nenhum teste de test/backend executa (fora da varredura entrada-e-erros.test.js). A lista só diminui: rota nova precisa de teste de comportamento (contrato K4 do G5). Quem cria o teste de uma rota daqui não edita este arquivo; só o G5 e a integração o regravam, nas junções, com node scripts/qualidade/rotas-testadas.js --atualizar.",
+  "rotas": [
+    "GET /api/test-mode",
+    "POST /api/admin/course/grade-templates",
+    "POST /api/admin/evaluation/duplicate",
+    "POST /api/admin/forum/faq",
+    "POST /api/admin/forum/resolve",
+    "POST /api/admin/forum/restore",
+    "POST /api/admin/library/link",
+    "POST /api/admin/library/update",
+    "POST /api/admin/library/upload",
+    "POST /api/admin/material/create",
+    "POST /api/admin/material/delete-file",
+    "POST /api/admin/question-reports/resolve",
+    "POST /api/admin/upload",
+    "POST /api/admin/upload-image"
+  ]
+}

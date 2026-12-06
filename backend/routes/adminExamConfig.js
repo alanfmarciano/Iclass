@@ -7,7 +7,7 @@ const { parseEvaluationMarkdown } = require('../utils/parser.js');
 const db = require('../database.js');
 const { ensureExamToken, hashExamToken, normalizeExamToken, sealExamToken, unsealExamToken, withoutSealedToken } = require('../utils/examToken.js');
 const { normalizeMaxAttempts, parseMaxAttempts } = require('../utils/examAttempts.js');
-const { keystrokeModeOf, normalizeKeystrokeMode, parseKeystrokeModeOption, withKeystrokeMode } = require('../utils/keystrokePolicy.js');
+const { normalizeKeystrokeMode, parseKeystrokeModeOption, withKeystrokeMode } = require('../utils/keystrokePolicy.js');
 const { SESSION_POLICIES, normalizeSessionPolicy, withSessionTrail } = require('../utils/examSessionIntegrity.js');
 const {
     attemptQuestion,
@@ -194,7 +194,7 @@ function buildPreparedOnlineExamConfig(historyEntry, previousConfig = {}, applic
 
 // A avaliação da prova (sem herdar de Object.prototype): a gravada ou, na prova antiga só
 // em .md (content/<prova>.md, sem entrada em evaluations), a lida do arquivo, como na
-// entrega do aluno (student.js). Só lê; null quando não há nenhuma.
+// entrega do aluno (studentExam.js). Só lê; null quando não há nenhuma.
 function evaluationFor(examKey) {
     const evaluations = db.memory.evaluations || {};
     if (Object.prototype.hasOwnProperty.call(evaluations, examKey)) return evaluations[examKey];

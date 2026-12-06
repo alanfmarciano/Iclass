@@ -209,6 +209,22 @@ function findExamApplication(applications, applicationId) {
     return (Array.isArray(applications) ? applications : []).find(application => application && application.id === id) || null;
 }
 
+// Aplicação de uma prova da turma: a pedida (applicationId) ou, sem ela, a gravada na
+// configuração online da prova na turma (onlineExamConfigs[examKey].applicationId). Só
+// vale se for da mesma prova e da mesma turma (e do mesmo curso, quando os dois têm
+// curso); senão, ou sem turma, null. Era uma cópia em routes/proctoring.js e outra em
+// routes/student.js (a do aluno quebrava sem turma); uma só desde a fase 4 (F1c; ENG-11,
+// decisão D12 do G5).
+function applicationForClass(applications, cls, examKey, applicationId) {
+    const configApplicationId = cls?.onlineExamConfigs?.[examKey]?.applicationId;
+    const application = findExamApplication(applications, applicationId || configApplicationId);
+    if (!application || !cls) return null;
+    if (application.examKey !== examKey) return null;
+    if (application.studentClass !== cls.name) return null;
+    if (application.courseId && cls.courseId && application.courseId !== cls.courseId) return null;
+    return application;
+}
+
 function resolveExamApplication(memory, { applicationId, studentClass, courseId, examKey } = {}) {
     if (applicationId) return findExamApplication(memory && memory.examApplications, applicationId);
     return listExamApplications(memory && memory.examApplications, {
@@ -461,6 +477,7 @@ module.exports = {
     APPLICATION_PURPOSES,
     APPLICATION_STATUSES,
     applicationFinalidade,
+    applicationForClass,
     applicationParticipant,
     effectiveMaxAttempts,
     extraAttemptsFor,

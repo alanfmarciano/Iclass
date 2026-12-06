@@ -692,10 +692,10 @@ test('[UC-PAPEIS-003] guarda: nenhum arquivo do backend usa isProfessorAccount n
         // Texto da recusa do guarda para o professor (a de antes).
         { file: 'backend/middlewares.js', pattern: /return refuse\(\{ error: isProfessorAccount\(matchedAdmin\)$/ },
         // Contagem dos professores da turma (GET /classes e /course-summaries).
-        { file: 'backend/routes/admin.js', pattern: /^\s*isProfessorAccount,$/ },
-        { file: 'backend/routes/admin.js', pattern: /const professors = \(db\.memory\.admins \|\| \[\]\)\.filter\(account => isProfessorAccount\(account\)\);/ },
-        { file: 'backend/routes/admin.js', pattern: /professorCount: \(db\.memory\.admins \|\| \[\]\)\.filter\(account => isProfessorAccount\(account\) && adminCanAccessClass/ },
-        { file: 'backend/routes/admin.js', pattern: /Contagem dos professores da turma: papel professor mesmo \(isProfessorAccount\)/ },
+        { file: 'backend/routes/adminClasses.js', pattern: /^\s*isProfessorAccount,$/ },
+        { file: 'backend/routes/adminClasses.js', pattern: /const professors = \(db\.memory\.admins \|\| \[\]\)\.filter\(account => isProfessorAccount\(account\)\);/ },
+        { file: 'backend/routes/adminClasses.js', pattern: /professorCount: \(db\.memory\.admins \|\| \[\]\)\.filter\(account => isProfessorAccount\(account\) && adminCanAccessClass/ },
+        { file: 'backend/routes/adminClasses.js', pattern: /Contagem dos professores da turma: papel professor mesmo \(isProfessorAccount\)/ },
         // Professores da turma no cabeçalho do diário do mês (B12): papel professor mesmo.
         { file: 'backend/routes/adminDiary.js', pattern: /^const \{ adminCanAccessClass, filterStudentsForAdmin, findClassByNameAndCourse, isProfessorAccount, validateAdmin \} = require\('\.\.\/middlewares\.js'\);$/ },
         { file: 'backend/routes/adminDiary.js', pattern: /\.filter\(account => account && isProfessorAccount\(account\) && adminCanAccessClass\(account, cls\.name, cls\.courseId\)\)$/ },

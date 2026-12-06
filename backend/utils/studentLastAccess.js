@@ -9,7 +9,7 @@
 //   aluno; fica só em memória, então depois de religar o servidor volta a valer só o
 //   resto até o próximo pedido).
 // A presença só acrescenta horas, nunca dias: toda sessão de aluno nasce de um login
-// (student.js e setupMode.js gravam lastLoginAt na mesma hora) e vale no máximo a
+// (studentSession.js e setupMode.js gravam lastLoginAt na mesma hora) e vale no máximo a
 // "Sessão máxima" de Sistema (8 h por padrão, até 24 h; isSessionExpired), e a retomada
 // depois de religar descarta a sessão vencida. Então, depois de religar, o último acesso
 // de quem só usou o portal (prova, tarefa, mensagens) volta a ser o login daquela
