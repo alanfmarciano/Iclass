@@ -228,8 +228,8 @@ async function servePage(req, res) {
     if (!entry) return refuse(res, 404);
     const file = await paginaWeb.openPageFile(filePath, index, entry);
     if (!file) return refuse(res, 404);
-    // Só o HTML que recebeu a guarda do WebRTC roda programa; o resto (SVG, XML...) sai com a
-    // política sem programa, caso a página navegue o próprio quadro até ele.
+    // Só o .html e o .htm com a guarda (paginaWebHtml.js) rodam programa; o resto (XHTML,
+    // SVG, XML...) sai com a política sem programa, caso a página navegue o quadro até ele.
     if (!file.scripts) paginaWeb.setPageHeaders(req, res, token, { scripts: false });
     // A página tem origem opaca (sandbox sem allow-same-origin): fonte, módulo de script e
     // imagem lida por canvas são pedidos de outra origem e precisam do CORS. O token já é a

@@ -7,7 +7,7 @@ da letra e confira a lista do fim antes de entregar.
 
 O IClass mostra cada página numa **área protegida**: a página roda o programa dela, com o
 visual dela, mas **sem internet** e **sem acesso aos dados do IClass** (nem do aluno, nem
-da turma). O aluno vê a página no leitor, com o botão **Versão em texto** para ler a mesma
+da turma). O que ainda escapa dessa proteção está na seção 6. O aluno vê a página no leitor, com o botão **Versão em texto** para ler a mesma
 apostila convertida em texto (que serve para a busca, a impressão e as anotações).
 
 Um exemplo pronto, inventado, de uma apostila fica em
@@ -98,14 +98,17 @@ elas:
 | Não funciona | Por quê | O que fazer |
 |---|---|---|
 | `fetch(...)`, `XMLHttpRequest`, WebSocket, `EventSource`, `sendBeacon` | sem internet e sem falar com o servidor | ponha os dados num `.js` da pasta (`const dados = [...]`) |
-| ir para outro site (`location.href = 'https://...'`, link para a internet) | bloqueado: o quadro só abre a própria apostila | mostre o conteúdo na página |
+| ir para outro site (`location.href = 'https://...'`, link para a internet) | o quadro só abre a própria apostila (veja a seção 6) | mostre o conteúdo na página |
 | formulário que envia (`<form action=...>` com botão enviar) | não há para onde enviar | use `<button type="button">` e confira a resposta no `app.js` |
 | cookies (`document.cookie`) | a página não tem cookies | guarde o estado numa variável enquanto a página está aberta |
 | `localStorage`, `sessionStorage` e `indexedDB` | bloqueados na área protegida | idem; o progresso que vale vai pelo aviso ao IClass (seção 3) |
-| outra página **dentro** da página (`<iframe>`, `<frame>`) | o quadro de dentro não abre (fica em branco) | ponha o conteúdo na própria página; um simulador vai em `simuladores/<nome>/` e vira unidade |
+| outra página **dentro** da página (`<iframe>`, `<frame>`, também com `srcdoc`) | o IClass troca a tag escrita no HTML por `<x-iframe>` (não mostra nada) e recusa criar quadro pelo programa | ponha o conteúdo na própria página; um simulador vai em `simuladores/<nome>/` e vira unidade |
+| `<link>` com `rel` fora desta lista: `stylesheet`, `alternate`, `icon`, `shortcut`, `apple-touch-icon`, `author`, `license`, `help`, `canonical`, `preload`, `modulepreload`, `search`, `bookmark`, `nofollow`, `noopener`, `noreferrer`, `external`, `tag`, `me` (por exemplo `prerender`, `prefetch`, `next`, `preconnect`, `dns-prefetch`) | buscariam endereços fora da página | use só `<link rel="stylesheet" href="...">` (e `icon`); escreva o `rel` com letras, sem `&#...;` |
+| texto com `<iframe` ou `<link` dentro de `innerHTML`, `insertAdjacentHTML`, `DOMParser` ou `document.write` | recusado (erro `SecurityError`) | crie a folha de estilo com `document.createElement('link')` e `rel = 'stylesheet'`; quadro não |
+| `document.write` com texto que termina no meio de uma tag (`'<li'`) | recusado (juntaria com o resto da página) | escreva a tag inteira de uma vez |
 | `Worker` e `SharedWorker` | bloqueados | rode o cálculo no programa da página |
 | WebRTC (`RTCPeerConnection`, `RTCDataChannel`) | o IClass tira esses nomes da página (mandariam dados para fora) | não use chamada de vídeo nem conexão entre alunos |
-| `<script>` dentro de um `.svg` ou `.xml` aberto sozinho | o que não é HTML abre sem programa | ponha o programa no HTML; o SVG como imagem (`<img>`) funciona normal |
+| `<script>` dentro de um `.svg`, `.xml` ou `.xhtml` | só `.html` e `.htm` rodam programa | salve a página como `.html`; o SVG como imagem (`<img>`) funciona normal |
 | abrir outra janela ou aba (`window.open`, `target="_blank"`) | bloqueado | mostre o conteúdo na própria página |
 | mudar a janela de cima (`window.top.location = ...`) | bloqueado | use os botões do leitor do IClass |
 | `alert`, `confirm` e `prompt` | bloqueados | escreva a mensagem na página (`elemento.textContent = ...`) |
@@ -115,9 +118,20 @@ elas:
 Use `try { ... } catch (e) { ... }` em volta de qualquer coisa que possa falhar, para um
 erro não parar o resto da página.
 
-O IClass põe um `<script>` curto no começo de cada HTML que entrega (logo depois do
-`<!DOCTYPE html>`), antes dos programas da página: é ele que tira o WebRTC. Não conte os
-`<script>` da página pela posição (`document.scripts[0]`); use um `id`.
+O IClass põe um `<script>` no começo de cada HTML que entrega (logo depois do
+`<!DOCTYPE html>`), antes dos programas da página: é ele que tira o WebRTC e recusa quadro
+e `<link rel="prerender">`. Para ele vir sempre primeiro, o IClass também muda o começo do
+arquivo e a codificação:
+
+- **Tudo o que vem antes do primeiro elemento sai**, menos o `<!DOCTYPE ...>`: espaço,
+  comentário (`<!-- ... -->`) e `<?xml ...?>`. Não ponha nada importante ali.
+- **Codificação**: escreva em UTF-8 (com `<meta charset="utf-8">`). O IClass manda ao
+  navegador o charset do `<meta>` quando ele é de um byte ou dos comuns de vários bytes
+  (por exemplo `windows-1252`, `iso-8859-1`, `shift_jis`, `euc-kr`, `gbk`, `big5`). O
+  `iso-2022-jp` é convertido para UTF-8 no IClass. Sem `<meta charset>`, vale UTF-8 quando
+  o arquivo é UTF-8 e `windows-1252` quando não é.
+
+Não conte os `<script>` da página pela posição (`document.scripts[0]`); use um `id`.
 
 ## 3. Avisar o IClass do progresso (opcional)
 
@@ -200,6 +214,10 @@ Antes de entregar a pasta, confira:
 - [ ] Não uso `fetch`, formulário que envia, cookies, `localStorage`, `indexedDB`,
       `Worker`, `<iframe>`, WebRTC (`RTCPeerConnection`), `window.open`, `alert` nem
       `confirm`.
+- [ ] Cada `<link>` é `rel="stylesheet"` (ou `icon`), sem `prerender`, `prefetch`,
+      `preconnect` nem `next`.
+- [ ] As páginas são `.html` em UTF-8, com `<!DOCTYPE html>` e `<meta charset="utf-8">` no
+      começo, sem nada importante antes do `<html>`.
 - [ ] A apostila funciona sem os links "Índice", "Anterior" e "Próximo" (no IClass eles
       não abrem) e sem abrir o PDF.
 - [ ] Os botões são `<button type="button">` e funcionam também pelo teclado (Tab e
@@ -212,3 +230,46 @@ Antes de entregar a pasta, confira:
       inteira tem menos de 200 MB.
 - [ ] O texto principal também está no HTML (não só montado pelo programa), para a
       "Versão em texto" e a busca encontrarem.
+
+## 6. Riscos que continuam
+
+A área protegida é feita pelo navegador (o quadro isolado, sem cookies, sem armazenamento e
+sem acesso ao IClass) e por regras que o IClass manda com cada arquivo. Algumas saídas para
+a rede ficam fora dessas regras no Chromium (Chrome, Edge, o navegador da maioria dos
+celulares Android), e o IClass as fecha com o `<script>` do começo da página. Isso foi
+conferido no Chromium dos testes, com um ouvinte de rede local que não recebeu nada, mas
+**não é uma garantia do navegador**: um navegador novo pode trazer outro caminho. O que se
+sabe que continua:
+
+- **Ir para outro endereço**: quando a página leva o próprio quadro para outro endereço
+  (`location.href = 'https://...'`, um link clicado), o IClass recusa abrir, mas o
+  Chromium já fez a consulta do nome (DNS) e abriu a conexão com aquele computador antes da
+  recusa. **Nenhum pedido é enviado** (nem o caminho do endereço, nem dados), mas o nome
+  do site e a porta saem do aparelho do aluno. Uma página feita com má intenção poderia
+  esconder poucas letras no nome do site.
+- **`<link rel="prerender">` e WebRTC: proteção feita em JavaScript, não fechamento do
+  navegador.** No Chromium, o `<link rel="prerender">` manda um pedido (`GET`) para o
+  endereço que a página escolher, e as regras do IClass (a política de segurança do
+  arquivo) não o conferem; não há cabeçalho que o desligue num quadro (nos testes, nem a
+  regra `prefetch-src`, nem vigiar a página e tirar o `<link>` logo depois de entrar, nem
+  desligar "Pré-carregar páginas" nas preferências do navegador impediram o pedido). O que
+  impede é o `<script>` do IClass, que recusa o `<link>` e o quadro por todos os caminhos
+  conhecidos (atributo, `setAttribute`, `relList`, `innerHTML`, `DOMParser`, o leitor de
+  XML com prefixo ou entidade, `document.write`...) e tira o WebRTC. Cada revisão achou
+  caminhos novos, que foram fechados e entraram nos testes; **pode haver outro que ninguém
+  achou ainda**, principalmente numa versão nova do navegador. Uma página feita com má
+  intenção que achasse esse caminho conseguiria mandar dados escolhidos por ela (no
+  endereço do pedido) para outro computador. Ela continua **sem** os dados do IClass: só
+  manda o que ela mesma tem (o próprio conteúdo, o que o aluno digitou nela e o endereço da
+  página, que só abre a própria página, por 20 minutos, enquanto o aluno tiver acesso).
+- **Navegadores além do Chromium** (Firefox, Safari) recebem as mesmas regras e o mesmo
+  `<script>`, mas os testes automáticos do IClass só rodam no Chromium.
+- **Até onde vai**: só até onde o aparelho do aluno alcança. O IClass funciona na rede da
+  escola e não precisa de internet; se a rede da escola não tiver internet, nada disso
+  chega lá fora. Um celular com dados móveis ligados pode ter internet por fora da rede da
+  escola.
+- **Aberta fora do IClass**: se alguém abrir o endereço da página numa aba própria, ela não
+  carrega (aparece só "Este material interativo abre só dentro do IClass").
+
+Nada disso dá à página acesso aos dados do IClass: ela continua sem cookies, sem
+armazenamento, sem a sessão do aluno e sem resposta do IClass.

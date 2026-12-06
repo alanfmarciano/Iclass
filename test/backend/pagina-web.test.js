@@ -9,7 +9,9 @@
 // [UC-MATERIAL-102] token: adulterado, vencido, de outra unidade, sessão encerrada, aluno
 //   desativado, unidade escondida depois, manutenção e política de rede da equipe.
 // [UC-MATERIAL-103] arquivos: CSP com sandbox sem allow-same-origin, connect-src 'none',
-//   tipo real, nosniff, '..', barra invertida, NUL, letra de unidade e link simbólico.
+//   tipo real, nosniff, '..', barra invertida, NUL, letra de unidade e link simbólico; a
+//   guarda como primeiro programa (começo reescrito, charset sem estado no cabeçalho) e a
+//   marcação estática de quadro e de <link rel="prerender"> desligada (rodada 3).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -27,6 +29,7 @@ process.env.TEST_MODE = '1';
 const db = require('../../backend/database.js');
 const runtimePaths = require('../../backend/runtimePaths.js');
 const paginaWeb = require('../../backend/utils/paginaWeb.js');
+const paginaWebHtml = require('../../backend/utils/paginaWebHtml.js');
 const { createApp } = require('../../backend/server.js');
 
 const COURSE = 'curso-web';
@@ -125,6 +128,12 @@ function writeFiles() {
         { name: 'SA1/sem-raiz.xhtml', data: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
         { name: 'SA1/figura.svg', data: '<svg xmlns="http://www.w3.org/2000/svg"><script>new RTCPeerConnection()</script></svg>' },
         { name: 'SA1/dados.xml', data: '<html xmlns="http://www.w3.org/1999/xhtml"><script>new RTCPeerConnection()</script></html>' },
+        // Rodada 3: comentário que o navegador fecha cedo, prólogo em ISO-2022-JP e marcação
+        // estática de quadro e de <link rel="prerender">.
+        { name: 'SA1/fecha-cedo.html', data: '<!doctype html><!--><script>window.R=window.RTCPeerConnection</script><!-- fim --><p>cedo</p>' },
+        { name: 'SA1/fecha-bang.html', data: '<!doctype html><!-- x --!><script>window.R=1</script>--><p>bang</p>' },
+        { name: 'SA1/jis.html', data: Buffer.from('<!--\x1b$B-->\x1b(B--><script>window.R=1</script><meta charset="iso-2022-jp"><p>jis</p>', 'latin1') },
+        { name: 'SA1/estatico.html', data: '<!doctype html><link rel="stylesheet" href="estilo.css"><link rel="next prerender" href="http://exemplo.invalid/x"><iframe srcdoc="<p>oi</p>"></iframe><p>estático</p>' },
     ]));
     fs.writeFileSync(path.join(runtimePaths.UPLOADS_DIR, ZIP_B), makeZip([
         { name: 'index.html', data: '<p>Página B</p><section data-iclass-secao="b-intro"></section><div data-iclass-atividade=\'b:1\'></div><p data-iclass-secao="com espaço"></p>' },
@@ -291,8 +300,9 @@ test('[UC-MATERIAL-103] a página e os arquivos saem com a CSP isolada, o tipo r
     // Página feita no Windows: a grafia sem diferença de maiúsculas acha o arquivo.
     assert.equal((await request(app).get(`${base}Imagens/A.PNG`)).status, 200);
     assert.equal((await request(app).get(`${base}sub/pagina2.html`)).status, 200);
-    // Texto que não é UTF-8 sai sem charset (o navegador decide).
-    assert.equal((await request(app).get(`${base}latin.html`)).headers['content-type'], 'text/html');
+    // HTML sempre com charset no cabeçalho (rodada 3): sem declaração e sem ser UTF-8, o
+    // windows-1252; o navegador não adivinha.
+    assert.equal((await request(app).get(`${base}latin.html`)).headers['content-type'], 'text/html; charset=windows-1252');
     // HEAD só com os cabeçalhos.
     const head = await request(app).head(`${base}estilo.css`);
     assert.equal(head.status, 200);
@@ -300,28 +310,40 @@ test('[UC-MATERIAL-103] a página e os arquivos saem com a CSP isolada, o tipo r
     assert.match(head.headers['content-security-policy'], /^sandbox; default-src 'none'; script-src 'none';/);
 });
 
-// Rodada 2 do AG9c: o WebRTC (RTCPeerConnection) manda UDP para qualquer endereço e a CSP não
-// o fecha no Chromium. Todo HTML sai com a guarda na frente de qualquer programa da página;
-// SVG, XML e o resto saem sem programa nenhum. A prova no navegador está no e2e
-// pagina-web.spec.js (um ouvinte UDP local não recebe nada).
-test('[UC-MATERIAL-103] guarda do WebRTC: todo HTML leva o <script> que tira o RTCPeerConnection antes de qualquer programa; SVG e XML saem sem programa', async () => {
+// Rodadas 2 e 3 do AG9c: o WebRTC (RTCPeerConnection), o <link rel="prerender"> e o quadro
+// srcdoc passam por fora da CSP no Chromium. Todo .html e .htm sai com a guarda
+// (paginaWebGuarda.js) como primeiro programa: o começo do arquivo é reescrito (só o
+// <!doctype> fica antes dela) e o charset vai sempre no cabeçalho. XHTML, SVG, XML e o resto
+// saem sem programa nenhum. A prova no navegador está no e2e pagina-web.spec.js.
+const GUARD_TAG = `<script>${paginaWeb.GUARD_SCRIPT}</script>`;
+
+test('[UC-MATERIAL-103] guarda: todo HTML leva o <script> da guarda antes de qualquer programa; XHTML, SVG e XML saem sem programa', async () => {
     const url = await pageUrlFor();
     const base = url.replace(/apostila\.html$/, '');
-    const guardTag = `<script>${paginaWeb.GUARD_SCRIPT}</script>`;
     assert.match(paginaWeb.GUARD_SCRIPT, /RTCPeerConnection/);
-    assert.ok(!/[<&]/.test(paginaWeb.GUARD_SCRIPT), 'sem < nem & (vale no XHTML)');
+    assert.match(paginaWeb.GUARD_SCRIPT, /prerender|relPermitidos/);
+    // Rodada 4: o texto que vai para o leitor de XML (prefixo 'h:link', entidade da DTD) tem
+    // regra própria, e as listas de argumentos não passam por Array.prototype.
+    assert.match(paginaWeb.GUARD_SCRIPT, /xmlContext/);
+    assert.match(paginaWeb.GUARD_SCRIPT, /<!ENTITY/);
+    assert.ok(!/\bout\[j\]\s*=/.test(paginaWeb.GUARD_SCRIPT), 'sem out[j] = ...');
+    // Só ASCII (vale em qualquer codificação) e nada que feche o <script> da guarda antes.
+    assert.ok(!/[^\n\x20-\x7e]/.test(paginaWeb.GUARD_SCRIPT), 'guarda só em ASCII');
+    assert.ok(!/<!--|<script|<\/script/i.test(paginaWeb.GUARD_SCRIPT), 'sem <!--, <script nem </script');
 
     const page = await request(app).get(url);
     // Depois do <!doctype> (modo padrão), antes do <html>, do <meta> e de todo <script> da página.
-    assert.ok(page.text.startsWith(`<!doctype html>${guardTag}<html lang="pt-BR">`), page.text.slice(0, 120));
+    assert.ok(page.text.startsWith(`<!doctype html>${GUARD_TAG}<html lang="pt-BR">`), page.text.slice(0, 120));
     assert.equal(page.headers['content-length'], String(Buffer.byteLength(page.text)));
     assert.equal(page.headers['x-dns-prefetch-control'], 'off');
     assert.match(page.headers['content-security-policy'], /^sandbox allow-scripts;/);
 
+    // O comentário antes do <!doctype> sai (o navegador nunca o vê); o charset do <meta> vai
+    // para o cabeçalho pelo nome canônico (ISO-8859-1 é o windows-1252 para o navegador).
     const comentario = await request(app).get(`${base}comentario.html`);
-    assert.ok(comentario.text.startsWith(`<!-- feito pelo gerador -->\n<!DOCTYPE html>\n${guardTag}<html>`), comentario.text.slice(0, 120));
-    assert.ok(comentario.text.indexOf(guardTag) < comentario.text.indexOf('window.x'));
-    assert.equal(comentario.headers['content-type'], 'text/html; charset=iso-8859-1');
+    assert.ok(comentario.text.startsWith(`<!DOCTYPE html>${GUARD_TAG}<html>`), comentario.text.slice(0, 120));
+    assert.ok(comentario.text.indexOf(GUARD_TAG) < comentario.text.indexOf('window.x'));
+    assert.equal(comentario.headers['content-type'], 'text/html; charset=windows-1252');
 
     // UTF-16 com BOM: a guarda entra nos mesmos bytes (UTF-16LE).
     const utf16 = await request(app).get(`${base}utf16.html`).buffer(true).parse((res, done) => {
@@ -331,17 +353,11 @@ test('[UC-MATERIAL-103] guarda do WebRTC: todo HTML leva o <script> que tira o R
     });
     assert.equal(utf16.status, 200);
     assert.deepEqual(utf16.body.subarray(0, 2), Buffer.from([0xff, 0xfe]));
-    assert.equal(utf16.body.subarray(2).toString('utf16le'), `<!doctype html>${guardTag}<p>Olá</p>`);
+    assert.equal(utf16.body.subarray(2).toString('utf16le'), `<!doctype html>${GUARD_TAG}<p>Olá</p>`);
+    assert.equal(utf16.headers['content-type'], 'text/html; charset=utf-16le');
 
-    // XHTML: depois da raiz <html>; sem raiz <html>, sai sem programa.
-    const xhtml = await request(app).get(`${base}pagina.xhtml`);
-    assert.match(xhtml.text, new RegExp(`<html xmlns="http://www.w3.org/1999/xhtml">${guardTag.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}<head>`));
-    assert.match(xhtml.headers['content-security-policy'], /^sandbox allow-scripts;/);
-    const semRaiz = await request(app).get(`${base}sem-raiz.xhtml`);
-    assert.ok(!semRaiz.text.includes(guardTag));
-    assert.match(semRaiz.headers['content-security-policy'], /^sandbox; default-src 'none'; script-src 'none';/);
-
-    for (const name of ['figura.svg', 'dados.xml', 'app.js', 'estilo.css', 'imagens/a.png']) {
+    // XHTML (outro leitor, o de XML) sai sem programa nenhum (rodada 3).
+    for (const name of ['pagina.xhtml', 'sem-raiz.xhtml', 'figura.svg', 'dados.xml', 'app.js', 'estilo.css', 'imagens/a.png']) {
         const response = await request(app).get(`${base}${name}`).buffer(true);
         assert.equal(response.status, 200, name);
         const csp = response.headers['content-security-policy'];
@@ -351,19 +367,79 @@ test('[UC-MATERIAL-103] guarda do WebRTC: todo HTML leva o <script> que tira o R
     }
     // O arquivo que não é HTML não muda.
     assert.equal((await request(app).get(`${base}figura.svg`).buffer(true)).body.toString(), '<svg xmlns="http://www.w3.org/2000/svg"><script>new RTCPeerConnection()</script></svg>');
+    assert.ok(!(await request(app).get(`${base}pagina.xhtml`)).text.includes(GUARD_TAG));
 });
 
-test('[UC-MATERIAL-103] withGuard: sem começo reconhecido a guarda vai no início; UTF-8 com BOM fica depois do BOM', () => {
-    const tag = `<script>${paginaWeb.GUARD_SCRIPT}</script>`;
-    assert.equal(paginaWeb.withGuard(Buffer.from('<p>oi</p>'), '.html').toString(), `${tag}<p>oi</p>`);
+test("[UC-MATERIAL-103] guarda: comentário que o navegador fecha cedo ('<!-->', '--!>') e prólogo em ISO-2022-JP não põem programa da página antes dela", async () => {
+    const url = await pageUrlFor();
+    const base = url.replace(/apostila\.html$/, '');
+    // '<!-->' fecha o comentário no navegador; aqui o começo inteiro sai e só o <!doctype> fica.
+    const cedo = await request(app).get(`${base}fecha-cedo.html`);
+    assert.equal(cedo.text, `<!doctype html>${GUARD_TAG}<p>cedo</p>`);
+    const bang = await request(app).get(`${base}fecha-bang.html`);
+    assert.equal(bang.text, `<!doctype html>${GUARD_TAG}<p>bang</p>`);
+    // ISO-2022-JP (com estado) vira UTF-8 no servidor: o ESC$B não transforma a guarda em texto.
+    const jis = await request(app).get(`${base}jis.html`).buffer(true);
+    assert.equal(jis.headers['content-type'], 'text/html; charset=utf-8');
+    assert.ok(jis.text.startsWith(GUARD_TAG), jis.text.slice(0, 80));
+    assert.ok(!jis.text.includes('\x1b'), 'sem ESC na saída');
+    assert.ok(jis.text.indexOf(GUARD_TAG) < jis.text.indexOf('window.R'));
+});
+
+test('[UC-MATERIAL-103] marcação estática: <iframe> e <link> com rel fora da lista (prerender, next...) não chegam ao navegador; a folha de estilo fica', async () => {
+    const url = await pageUrlFor();
+    const base = url.replace(/apostila\.html$/, '');
+    const page = await request(app).get(`${base}estatico.html`);
+    assert.equal(page.text, `<!doctype html>${GUARD_TAG}<link rel="stylesheet" href="estilo.css"><x-link rel="next prerender" href="http://exemplo.invalid/x"><x-iframe srcdoc="<p>oi</p>"></x-iframe><p>estático</p>`);
+});
+
+test('[UC-MATERIAL-103] prepareHtml: começo reescrito, codificação do cabeçalho e marcação estática', () => {
+    const html = (text, encoding = 'latin1') => paginaWebHtml.prepareHtml(Buffer.from(text, encoding));
+    const text = (out) => out.buffer.toString('latin1').replace(GUARD_TAG, '[G]');
+    // Começo: só o <!doctype> fica; espaço, comentário, <?...?> e <!...> saem.
+    assert.equal(text(html('<p>oi</p>')), '[G]<p>oi</p>');
+    assert.equal(text(html(' \n<!-- a --><?xml version="1.0"?><!DOCTYPE html>\n<!-- b --><html>')), '<!DOCTYPE html>[G]<html>');
+    assert.equal(text(html('<!doctype html><!--->x<script>A()</script>')), '<!doctype html>[G]');
+    assert.equal(text(html('<!--><script>A()</script>--><p>')), '[G]<p>');
+    // <!doctype> fora do ASCII vira o padrão.
+    assert.equal(text(html('<!DOCTYPE html \xe9><p>')), '<!DOCTYPE html>[G]<p>');
+    // UTF-8 com BOM: o BOM fica na frente.
     const bom = Buffer.from([0xef, 0xbb, 0xbf]);
-    const out = paginaWeb.withGuard(Buffer.concat([bom, Buffer.from('  <!DOCTYPE html><p>é</p>')]), '.htm');
-    assert.deepEqual(out.subarray(0, 3), bom);
-    assert.equal(out.subarray(3).toString('utf8'), `  <!DOCTYPE html>${tag}<p>é</p>`);
+    const withBom = paginaWebHtml.prepareHtml(Buffer.concat([bom, Buffer.from('  <!DOCTYPE html><p>é</p>')]));
+    assert.deepEqual(withBom.buffer.subarray(0, 3), bom);
+    assert.equal(withBom.buffer.subarray(3).toString('utf8'), `<!DOCTYPE html>${GUARD_TAG}<p>é</p>`);
+    assert.equal(withBom.charset, 'utf-8');
+    // UTF-16BE com BOM.
     const be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('<!doctype html><p>', 'utf16le').swap16()]);
-    const outBe = paginaWeb.withGuard(be, '.html');
-    assert.equal(Buffer.from(outBe.subarray(2)).swap16().toString('utf16le'), `<!doctype html>${tag}<p>`);
-    assert.equal(paginaWeb.withGuard(Buffer.from('<svg/>'), '.xhtml'), null);
+    const outBe = paginaWebHtml.prepareHtml(be);
+    assert.equal(Buffer.from(outBe.buffer.subarray(2)).swap16().toString('utf16le'), `<!doctype html>${GUARD_TAG}<p>`);
+    assert.equal(outBe.charset, 'utf-16be');
+    // Charset: só os sem estado passam para o cabeçalho; desconhecido vale como não declarado.
+    assert.equal(html('<meta charset="Shift_JIS"><p>').charset, 'shift_jis');
+    assert.equal(html('<meta charset=latin1><p>').charset, 'windows-1252');
+    assert.equal(html('<meta charset=utf-16><p>').charset, 'utf-8');
+    assert.equal(html('<meta charset=x-desconhecido><p>ol\xe1').charset, 'windows-1252');
+    assert.equal(html('<meta charset=x-desconhecido><p>olá', 'utf8').charset, 'utf-8');
+    // A lista usa os nomes canônicos (os que o Node conhece; o que ele não conhece, como o
+    // iso-8859-16, vale como não declarado e o cabeçalho leva UTF-8 ou windows-1252).
+    for (const name of paginaWebHtml.CODIFICACOES_SEM_ESTADO) {
+        let canonical = null;
+        try { canonical = new TextDecoder(name).encoding; } catch (error) { canonical = name; }
+        assert.equal(canonical, name);
+    }
+    const jis = html('<meta charset="ISO-2022-JP"><p>\x1b$B$"\x1b(B</p>');
+    assert.equal(jis.charset, 'utf-8');
+    assert.equal(jis.buffer.toString('utf8'), `${GUARD_TAG}<meta charset="ISO-2022-JP"><p>あ</p>`);
+    // Marcação estática.
+    const n = paginaWebHtml.neutralizeStaticMarkup;
+    assert.equal(n('<link rel=stylesheet href=a.css><LINK REL="icon" href="i.png" /><link href="b.css" rel=\'stylesheet\'>'), '<link rel=stylesheet href=a.css><LINK REL="icon" href="i.png" /><link href="b.css" rel=\'stylesheet\'>');
+    assert.equal(n('<link rel=prerender href=x><link rel="pre&#114;ender" href=x><link/rel=prerender><link rel=stylesheet rel=next><link rel=preconnect href=//x><link rel=dns-prefetch href=//x>'),
+        '<x-link rel=prerender href=x><x-link rel="pre&#114;ender" href=x><x-link/rel=prerender><x-link rel=stylesheet rel=next><x-link rel=preconnect href=//x><x-link rel=dns-prefetch href=//x>');
+    // A forma fora da estrita também sai (valor com '>' ou '<').
+    assert.equal(n('<link title="a>b" rel=prerender href=x>'), '<x-link title="a>b" rel=prerender href=x>');
+    assert.equal(n('<IFRAME src=x></iframe><frameset><frame src=y><fencedframe></fencedframe>'), '<x-IFRAME src=x></x-iframe><x-frameset><x-frame src=y><x-fencedframe></x-fencedframe>');
+    // Outra tag que só começa com 'link' não muda.
+    assert.equal(n('<linkado>'), '<linkado>');
 });
 
 test("[UC-MATERIAL-103] caminho preso à raiz da página: '..', barra invertida, NUL, letra de unidade, link simbólico e programa", async () => {

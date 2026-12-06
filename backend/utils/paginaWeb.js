@@ -30,13 +30,17 @@
 //   casca (PaginaWebFrame.jsx) põe o iframe da página dentro de um quadro do próprio IClass
 //   cuja política só deixa abrir /pagina-web/<token>/ (o frame-src geral do leitor deixa o
 //   YouTube e o Vimeo da Biblioteca, que a página usaria para mandar dados para fora);
-// - a guarda do WebRTC: todo HTML servido leva na frente um <script> que tira o
-//   RTCPeerConnection da janela (a CSP não fecha o WebRTC no Chromium), e o que não é HTML
-//   sai com a política sem programa (withGuard, mais abaixo).
+// - a guarda: todo .html e .htm servido leva na frente um <script> (paginaWebGuarda.js) que
+//   fecha o que a CSP não fecha no Chromium (WebRTC, <link rel="prerender">, quadro srcdoc),
+//   com o começo do arquivo, a codificação e a marcação estática tratados no servidor
+//   (paginaWebHtml.js); o resto (XHTML, SVG, XML, CSS, JS...) sai com a política sem
+//   programa.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const zipInspect = require('./zipInspect.js');
+const paginaWebHtml = require('./paginaWebHtml.js');
+const { GUARD_SCRIPT } = require('./paginaWebGuarda.js');
 
 const TOKEN_TTL_MS = 20 * 60 * 1000;
 const MAX_GRANTS = 5000;
@@ -71,7 +75,9 @@ const CONTENT_TYPES = Object.freeze({
     '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
     '.pdf': 'application/pdf', '.wasm': 'application/wasm',
 });
-const HTML_EXTENSIONS = new Set(['.html', '.htm', '.xhtml']);
+// Só o .html e o .htm rodam programa (com a guarda); o XHTML (lido como XML, outro leitor)
+// sai sem programa.
+const HTML_EXTENSIONS = new Set(['.html', '.htm']);
 const TEXT_TYPES = new Set(['.html', '.htm', '.xhtml', '.css', '.js', '.mjs', '.json', '.map', '.txt', '.csv', '.xml', '.vtt', '.svg']);
 
 // ------------------------------------------------------------------ unidade
@@ -326,19 +332,11 @@ function contentTypeOf(name) {
     return CONTENT_TYPES[path.extname(String(name || '')).toLowerCase()] || null;
 }
 
-// Charset do texto: o que o próprio arquivo declara (BOM, <meta charset> do HTML ou
-// @charset do CSS) vale; sem declaração, UTF-8 quando os bytes são UTF-8 válidos. O
-// charset do <meta> vai para o cabeçalho: a guarda (abaixo) entra antes dele e poderia
-// empurrá-lo para fora do pedaço que o navegador olha para achar a codificação.
+// Charset do texto que não é .html nem .htm (o HTML tem o dele em paginaWebHtml.js): o BOM
+// ou o @charset do CSS valem; sem declaração, UTF-8 quando os bytes são UTF-8 válidos.
 function textContentType(type, ext, buffer) {
     if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) return `${type}; charset=utf-8`;
     const head = buffer.subarray(0, 2048).toString('latin1');
-    if (ext === '.html' || ext === '.htm') {
-        const declared = /<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9._:-]{1,40})/i.exec(head);
-        // 'utf-16' num <meta> vale como UTF-8 para o navegador (os bytes já são lidos como ASCII).
-        if (declared) return `${type}; charset=${/^utf-?16/i.test(declared[1]) ? 'utf-8' : declared[1].toLowerCase()}`;
-        if (/<meta[^>]+charset\s*=/i.test(head)) return type;
-    }
     if (ext === '.css' && /^@charset\s/i.test(head)) return type;
     try {
         new TextDecoder('utf-8', { fatal: true }).decode(buffer);
@@ -348,65 +346,9 @@ function textContentType(type, ext, buffer) {
     }
 }
 
-// ------------------------------------------------------------------ guarda da página
-//
-// O WebRTC (RTCPeerConnection) manda pacotes UDP (STUN/TURN) para qualquer endereço, e nem a
-// CSP nem o sandbox o fecham no Chromium (a diretiva 'webrtc' da CSP não é reconhecida). Por
-// isso todo HTML servido leva, antes de qualquer programa dele, um <script> curto que tira
-// da janela tudo o que começa por RTC (RTCPeerConnection, webkitRTCPeerConnection,
-// RTCDataChannel...), com propriedade que não se apaga nem se troca. A página também não
-// consegue uma janela "limpa" para buscá-los de novo: o quadro que ela criar (about:blank,
-// srcdoc) nasce com outra origem opaca por causa do sandbox sem allow-same-origin (acessar
-// dá SecurityError), quadro com endereço cai no frame-src 'none', Worker no worker-src
-// 'none' e janela nova no sandbox sem allow-popups. O que não é HTML (SVG e XML, que podem
-// trazer <script> se a página navegar o próprio quadro até eles) sai com a política sem
-// programa nenhum (contentSecurityPolicy com scripts: false).
-// Sem '<' nem '&' no programa: vale também dentro do XHTML.
-const GUARD_SCRIPT = "(function(){var w=window,d=Object.defineProperty;Object.getOwnPropertyNames(w).concat(['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection','RTCDataChannel','RTCIceTransport','RTCSctpTransport','RTCDtlsTransport']).forEach(function(k){if(/^(webkit|moz)?RTC/.test(k)){try{d(w,k,{value:undefined,writable:false,configurable:false,enumerable:false})}catch(e){}}})})();";
-const GUARD_TAG = `<script>${GUARD_SCRIPT}</script>`;
-// Começo do HTML que fica antes da guarda: espaço, comentário, <!doctype> e <?xml ?> (a guarda
-// antes do <!doctype> deixaria a página em modo de compatibilidade).
-const HTML_PROLOG = /^(?:\s+|<!--[\s\S]*?-->|<![Dd][Oo][Cc][Tt][Yy][Pp][Ee][^>]*>|<\?[^>]*>)*/;
-const XHTML_ROOT = /^(?:\s+|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|<\?[^>]*>)*<html\b[^>]*>/;
-const GUARD_SCAN_CHARS = 64 * 1024;
-
-// O HTML com a guarda na frente de todo o resto, nos mesmos bytes (UTF-8, Latin-1... ou
-// UTF-16 com BOM). null quando não dá para pôr com segurança (XHTML sem <html> no começo).
-function withGuard(buffer, ext) {
-    let bom = 0;
-    let encoding = 'latin1';
-    if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) { bom = 2; encoding = 'utf16le'; }
-    else if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) { bom = 2; encoding = 'utf16be'; }
-    else if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) bom = 3;
-    const unit = encoding === 'latin1' ? 1 : 2;
-    let body = buffer.subarray(bom, bom + GUARD_SCAN_CHARS * unit);
-    if (encoding === 'utf16be') body = swapPairs(body);
-    const text = body.toString(encoding === 'latin1' ? 'latin1' : 'utf16le');
-    let chars;
-    if (ext === '.xhtml') {
-        const match = XHTML_ROOT.exec(text);
-        if (!match) return null;
-        chars = match[0].length;
-    } else {
-        chars = HTML_PROLOG.exec(text)[0].length;
-    }
-    const at = bom + chars * unit;
-    let tag = Buffer.from(GUARD_TAG, encoding === 'latin1' ? 'latin1' : 'utf16le');
-    if (encoding === 'utf16be') tag = swapPairs(tag);
-    return Buffer.concat([buffer.subarray(0, at), tag, buffer.subarray(at)]);
-}
-
-// Cópia com os bytes trocados dois a dois (UTF-16BE <-> UTF-16LE); um byte sobrando fica.
-function swapPairs(buffer) {
-    const even = buffer.length - (buffer.length % 2);
-    const out = Buffer.from(buffer);
-    out.subarray(0, even).swap16();
-    return out;
-}
-
 // Lê a entrada inteira (texto) ou abre o fluxo (o resto). Devolve { type, buffer, scripts }
 // ou { type, stream, close, scripts }, ou null (não deu para ler). scripts: true só no HTML
-// que recebeu a guarda; o resto sai com a política sem programa.
+// que recebeu a guarda (paginaWebHtml.prepareHtml); o resto sai com a política sem programa.
 async function openPageFile(filePath, index, entry) {
     const ext = path.extname(entry.name).toLowerCase();
     const type = contentTypeOf(entry.name);
@@ -420,12 +362,11 @@ async function openPageFile(filePath, index, entry) {
             const buffer = await zipInspect.readZipEntryBuffer(source, index.directory, entry, entry.size);
             await close();
             if (!buffer) return null;
-            const contentType = textContentType(type, ext, buffer);
             if (HTML_EXTENSIONS.has(ext)) {
-                const guarded = withGuard(buffer, ext);
-                if (guarded) return { type: contentType, buffer: guarded, scripts: true };
+                const prepared = paginaWebHtml.prepareHtml(buffer);
+                if (prepared) return { type: `${type}; charset=${prepared.charset}`, buffer: prepared.buffer, scripts: true };
             }
-            return { type: contentType, buffer, scripts: false };
+            return { type: textContentType(type, ext, buffer), buffer, scripts: false };
         }
         const stream = await zipInspect.openEntryStream(source, index.directory, entry);
         if (!stream) { await close(); return null; }
@@ -521,6 +462,5 @@ module.exports = {
     requestedPath,
     safeRelativePath,
     setPageHeaders,
-    withGuard,
     zipIndex,
 };

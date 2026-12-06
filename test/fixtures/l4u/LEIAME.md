@@ -107,7 +107,11 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    liberada nunca serve a página de outra, que pode estar bloqueada para o aluno. Esses
    links viram um aviso informativo (`pagina_web_links`), e o PDF da apostila continua na
    Biblioteca do módulo (o navegador não abre PDF na área protegida). Um `<iframe>` com
-   outra página dentro da apostila não abre na área protegida (aviso `pagina_web_quadro`).
+   outra página dentro da apostila não abre na área protegida (aviso `pagina_web_quadro`;
+   ao servir, o IClass troca a tag por `<x-iframe>` e também desliga `<link>` com `rel`
+   fora da lista do guia, como `prerender`). Ao servir, o IClass também reescreve o começo
+   de cada HTML (só o `<!DOCTYPE>` fica antes do programa de proteção) e manda o charset no
+   cabeçalho; o que ainda escapa da área protegida está na seção 6 do guia.
    Página que, com tudo o que usa, passa do limite de um arquivo do pacote fica só com o
    texto (aviso `pagina_web_grande`); arquivo citado que falta vira aviso
    (`pagina_web_faltando`). A importação só em texto (sem página web) continua

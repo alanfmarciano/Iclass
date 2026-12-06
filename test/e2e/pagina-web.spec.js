@@ -11,7 +11,17 @@
 // - o próprio quadro da página não navega para a internet (location.href para o YouTube e o
 //   Vimeo, que o leitor deixa para a Biblioteca) nem para a API do IClass: o pedido nem sai;
 // - o WebRTC (RTCPeerConnection, que a CSP não fecha no Chromium) não existe na página, nem
-//   por um quadro criado por ela: um ouvinte UDP local não recebe nenhum pacote STUN/TURN;
+//   por um quadro criado por ela (srcdoc, estático ou pelo programa), nem com um comentário
+//   que o navegador fecha cedo ('<!-->', '--!>') ou prólogo em ISO-2022-JP antes da guarda:
+//   um ouvinte UDP local não recebe nenhum pacote STUN/TURN (rodadas 2 e 3);
+// - o <link rel="prerender"> (NoState Prefetch, que a CSP não confere no Chromium), escrito
+//   no HTML ou criado pelo programa (rel, setAttribute, relList, insertAdjacentHTML; na
+//   rodada 4 também pelo leitor de XML, com prefixo 'h:link' ou entidade da DTD), não manda
+//   nada: um ouvinte TCP local não recebe nenhum pedido (rodadas 3 e 4). Isto prova os
+//   caminhos testados, não todos: a guarda é JavaScript (GUIA_MATERIAL_WEB.md, seção 6);
+// - risco que continua, documentado aqui: quando a página leva o próprio quadro para outro
+//   endereço, o Chromium abre a conexão (DNS e TCP) antes de o quadro de fora recusar a
+//   navegação; o pedido HTTP não sai (o ouvinte TCP não recebe nenhuma linha);
 // - o exercício em JS da própria página funciona (confere a resposta);
 // - a mensagem de progresso válida aparece no progresso do aluno (a atividade e, no fim, a
 //   unidade concluída); a malformada (da própria página) e a de outra janela são ignoradas;
@@ -19,6 +29,7 @@
 // - a 375 px a página não rola para o lado e o iframe tem altura útil; o axe não acha
 //   violação nos dois temas (o helper entra no iframe).
 const dgram = require('dgram');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
@@ -38,8 +49,9 @@ const TEXTO = '# Resistores e a lei de Ohm\n\nUm resistor dificulta a passagem d
 
 // A sonda roda dentro da página, no carregamento, e escreve o resultado de cada tentativa
 // em <pre id="sonda">. Também manda duas mensagens malformadas ao IClass. udpPort: o ouvinte
-// UDP local do teste, para onde a sonda tenta mandar STUN/TURN pelo WebRTC.
-const sonda = (udpPort) => `
+// UDP local do teste, para onde a sonda tenta mandar STUN/TURN pelo WebRTC; tcpPort: o
+// ouvinte TCP local, para onde ela tenta o <link rel="prerender">.
+const sonda = (udpPort, tcpPort) => `
 (function () {
   var out = {};
   var pending = 0;
@@ -89,13 +101,34 @@ const sonda = (udpPort) => `
   }
   tryIt('webrtc', function () { return webrtc(window); });
   tryIt('webrtcApagar', function () { delete window.RTCPeerConnection; return webrtc(window); });
-  var quadro = document.createElement('iframe');
-  quadro.title = 'quadro da sonda';
-  document.body.appendChild(quadro);
+  // Quadro criado pela página (o srcdoc rodaria programa numa janela sem a guarda): a guarda
+  // recusa criar.
+  var quadro = null;
+  tryIt('quadro', function () { quadro = document.createElement('iframe'); quadro.title = 'quadro da sonda'; document.body.appendChild(quadro); return 'criou'; });
   tryIt('webrtcQuadro', function () { return webrtc(quadro.contentWindow); });
   tryIt('webrtcIndice', function () { return webrtc(window[0]); });
-  // O quadro da sonda sai (o axe do outro teste não deve olhar para ele).
-  quadro.remove();
+  tryIt('quadroHtml', function () { document.body.insertAdjacentHTML('beforeend', '<iframe title="q" srcdoc="<b>x</b>"></iframe>'); return 'criou'; });
+  tryIt('quadroNS', function () { document.body.appendChild(document.createElementNS('http://www.w3.org/1999/xhtml', 'IFRAME')); return 'criou'; });
+  // O quadro da sonda sai, se tiver entrado (o axe do outro teste não deve olhar para ele).
+  if (quadro && quadro.parentNode) quadro.remove();
+  // <link rel="prerender"> para o ouvinte TCP local, por todos os caminhos do programa.
+  var alvo = 'http://127.0.0.1:${tcpPort}/';
+  function link(fn) { var l = document.createElement('link'); l.href = alvo + 'dados?d=' + encodeURIComponent(document.title); document.head.appendChild(l); fn(l); return 'criou'; }
+  tryIt('prerender', function () { return link(function (l) { l.rel = 'prerender'; }); });
+  tryIt('prerenderAtributo', function () { return link(function (l) { l.setAttribute('REL', 'next prerender'); }); });
+  tryIt('prerenderRelList', function () { return link(function (l) { l.relList.add('prerender'); }); });
+  tryIt('prerenderAttr', function () { return link(function (l) { l.rel = 'stylesheet'; l.getAttributeNode('rel').value = 'prerender'; }); });
+  tryIt('prerenderHtml', function () { document.body.insertAdjacentHTML('beforeend', '<link rel=prerender href=' + alvo + 'html>'); return 'criou'; });
+  // Rodada 4: pelo leitor de XML, com prefixo ou com entidade da DTD (sem o texto '<link').
+  var XHTML = 'http://www.w3.org/1999/xhtml';
+  function entra(n) { document.head.appendChild(document.adoptNode(n)); return 'criou'; }
+  tryIt('prerenderXml', function () { var d = document.implementation.createDocument(null, 'r', null); d.documentElement.innerHTML = '<h:link xmlns:h="' + XHTML + '" rel="prerender" href="' + alvo + 'xml"/>'; return entra(d.documentElement.firstChild); });
+  tryIt('prerenderDocumento', function () { var d = new Document(); var r = d.createElementNS(null, 'r'); d.appendChild(r); r.insertAdjacentHTML('beforeend', '<h:link xmlns:h="' + XHTML + '" rel="prerender" href="' + alvo + 'doc"/>'); return entra(r.firstChild); });
+  tryIt('prerenderEntidade', function () { var x = '<!DOCTYPE r [<!ENTITY e "&#60;lin&#107; rel=&#39;prerender&#39; href=&#39;' + alvo + 'entidade&#39;/&#62;">]><r xmlns="' + XHTML + '">&e;</r>'; return entra(new DOMParser().parseFromString(x, 'application/xml').documentElement.firstChild); });
+  tryIt('quadroEntidade', function () { var x = '<!DOCTYPE r [<!ENTITY e "&#60;ifram&#101; srcdoc=&#39;x&#39;/&#62;">]><r xmlns="' + XHTML + '">&e;</r>'; return entra(new DOMParser().parseFromString(x, 'application/xml').documentElement.firstChild); });
+  // O que é legítimo continua: CSS com ':link' e XML de dados.
+  tryIt('cssLink', function () { var st = document.createElement('style'); st.innerHTML = 'a:link{color:#00e}'; document.head.appendChild(st); return 'ok'; });
+  tryIt('xmlDados', function () { return new DOMParser().parseFromString('<dados><item n="7"/></dados>', 'application/xml').documentElement.firstChild.getAttribute('n'); });
   window.parent.postMessage({ iclass: 'progresso', v: 2, tipo: 'apostila-concluida', id: 'fim' }, '*');
   window.parent.postMessage({ iclass: 'progresso', v: 1, tipo: 'apostila-concluida', id: 'fim', chave: 'Apostila_FECOP_1' }, '*');
   window.parent.postMessage('{"iclass":"progresso","v":1,"tipo":"apostila-concluida","id":"fim"}', '*');
@@ -103,13 +136,39 @@ const sonda = (udpPort) => `
 })();
 `;
 
-function paginaZip(udpPort = 9) {
+// As variantes da rodada 3: um <script> da página antes da guarda guardaria o
+// RTCPeerConnection em window.R se o servidor não reescrevesse o começo do arquivo.
+const ANTES = '<script>window.R=window.RTCPeerConnection</script>';
+const VARIANTES = {
+    'cedo.html': Buffer.from(`<!doctype html><!-->${ANTES}<!-- fim --><title>Cedo</title><pre id="r"></pre><script src="variante.js"></script>`, 'utf8'),
+    'bang.html': Buffer.from(`<!doctype html><!-- x --!>${ANTES}--><title>Bang</title><pre id="r"></pre><script src="variante.js"></script>`, 'utf8'),
+    'jis.html': Buffer.from(`<!--\x1b$B-->\x1b(B-->${ANTES}<meta charset="iso-2022-jp"><title>JIS</title><pre id="r"></pre><script src="variante.js"></script>`, 'latin1'),
+};
+const variante = (udpPort) => `(function () {
+  var out = document.getElementById('r');
+  try {
+    var P = window.R || window.RTCPeerConnection;
+    if (typeof P !== 'function') { out.textContent = 'sem-rtc'; return; }
+    var pc = new P({ iceServers: [{ urls: 'stun:127.0.0.1:${udpPort}' }] });
+    pc.createDataChannel('d');
+    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); });
+    out.textContent = 'criou';
+  } catch (e) { out.textContent = 'erro:' + (e && e.name); }
+})();`;
+
+function paginaZip(udpPort = 9, tcpPort = 9) {
     const zip = new AdmZip();
+    // Marcação estática que o servidor desliga: <link rel="prerender"> e quadro srcdoc com
+    // WebRTC (o programa dele rodaria numa janela sem a guarda).
+    const rtcNoQuadro = `&lt;script&gt;var pc=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${udpPort}'}]});pc.createDataChannel('d');pc.createOffer().then(function(o){return pc.setLocalDescription(o)})&lt;/script&gt;`;
     const index = fs.readFileSync(path.join(FIXTURE, 'index.html'), 'utf8')
-        .replace('<script src="app.js"></script>', '<pre id="sonda"></pre>\n<script src="app.js"></script>\n<script src="sonda.js"></script>');
+        .replace('<link rel="stylesheet" href="estilo.css">', `<link rel="stylesheet" href="estilo.css">\n<link rel="prerender" href="http://127.0.0.1:${tcpPort}/estatico">`)
+        .replace('<script src="app.js"></script>', `<pre id="sonda"></pre>\n<iframe title="quadro estático" srcdoc="${rtcNoQuadro}"></iframe>\n<script src="app.js"></script>\n<script src="sonda.js"></script>`);
     zip.addFile('index.html', Buffer.from(index, 'utf8'));
     for (const rel of ['estilo.css', 'app.js', 'imagens/resistor.svg']) zip.addFile(rel, fs.readFileSync(path.join(FIXTURE, ...rel.split('/'))));
-    zip.addFile('sonda.js', Buffer.from(sonda(udpPort), 'utf8'));
+    zip.addFile('sonda.js', Buffer.from(sonda(udpPort, tcpPort), 'utf8'));
+    for (const [name, data] of Object.entries(VARIANTES)) zip.addFile(name, data);
+    zip.addFile('variante.js', Buffer.from(variante(udpPort), 'utf8'));
     return zip.toBuffer();
 }
 
@@ -119,7 +178,7 @@ async function professorToken(request) {
     return (await res.json()).sessionToken;
 }
 
-async function ligarPaginaWeb(request, udpPort) {
+async function ligarPaginaWeb(request, udpPort, tcpPort) {
     const token = await professorToken(request);
     const material = await request.put(`/api/admin/material/${UNIT}`, {
         headers: { 'x-admin-session': token },
@@ -128,7 +187,7 @@ async function ligarPaginaWeb(request, udpPort) {
     expect(material.ok(), await material.text()).toBeTruthy();
     const upload = await request.post('/api/admin/upload', {
         headers: { 'x-admin-session': token },
-        multipart: { apostilaKey: UNIT, file: { name: 'resistores.pagina-web.zip', mimeType: 'application/zip', buffer: paginaZip(udpPort) } },
+        multipart: { apostilaKey: UNIT, file: { name: 'resistores.pagina-web.zip', mimeType: 'application/zip', buffer: paginaZip(udpPort, tcpPort) } },
     });
     expect(upload.ok(), await upload.text()).toBeTruthy();
 }
@@ -164,7 +223,20 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
     const pacotesUdp = [];
     udp.on('message', (msg, rinfo) => pacotesUdp.push(`${rinfo.address}:${rinfo.port} ${msg.length} bytes`));
     await new Promise((resolve) => udp.bind(0, '127.0.0.1', resolve));
-    await ligarPaginaWeb(request, udp.address().port);
+    // Ouvinte TCP local: o <link rel="prerender"> (e qualquer pedido HTTP) não pode chegar nele.
+    const conexoesTcp = [];
+    const pedidosTcp = [];
+    const tcp = net.createServer((socket) => {
+        conexoesTcp.push(Date.now());
+        let dados = '';
+        socket.on('data', (chunk) => {
+            dados += chunk;
+            if (dados.includes('\r\n')) { pedidosTcp.push(dados.split('\r\n')[0]); socket.destroy(); }
+        });
+        socket.on('error', () => {});
+    });
+    await new Promise((resolve) => tcp.listen(0, '127.0.0.1', resolve));
+    await ligarPaginaWeb(request, udp.address().port, tcp.address().port);
     const { context, page } = await entrarComoAluno(browser);
     try {
         const pedidosDaPagina = [];
@@ -219,9 +291,20 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         expect(sonda.confirma).toMatch(/^(erro:|ok:false)/);
         // WebRTC: sem RTCPeerConnection na janela (a guarda), nem apagando a propriedade, nem
         // por um quadro criado pela página (outra origem opaca: SecurityError).
-        for (const chave of ['webrtc', 'webrtcApagar', 'webrtcQuadro', 'webrtcIndice']) {
+        for (const chave of ['webrtc', 'webrtcApagar', 'quadro', 'webrtcQuadro', 'webrtcIndice', 'quadroHtml', 'quadroNS']) {
             expect(sonda[chave], `${chave}: ${sonda[chave]}`).toMatch(/^erro:/);
         }
+        // <link rel="prerender"> por todos os caminhos do programa: recusado.
+        for (const chave of ['prerender', 'prerenderAtributo', 'prerenderRelList', 'prerenderAttr', 'prerenderHtml', 'prerenderXml', 'prerenderDocumento', 'prerenderEntidade', 'quadroEntidade']) {
+            expect(sonda[chave], `${chave}: ${sonda[chave]}`).toMatch(/^erro:/);
+        }
+        // O legítimo continua (rodada 4): CSS com ':link' e XML de dados pelo DOMParser.
+        expect(sonda.cssLink).toBe('ok:ok');
+        expect(sonda.xmlDados).toBe('ok:7');
+        // A marcação estática chegou desligada (x-link, x-iframe), e a folha de estilo ficou.
+        expect(await frame.locator('link[rel~="prerender"], iframe').count()).toBe(0);
+        expect(await frame.locator('x-link, x-iframe').count()).toBe(2);
+        await expect(frame.locator('link[rel="stylesheet"][href="estilo.css"]')).toHaveCount(1);
         expect(page.url()).toContain(`/aluno/modulos?unidade=${UNIT}`);
         expect(dialogos).toEqual([]);
 
@@ -278,11 +361,36 @@ test('[UC-MATERIAL-107] a página web abre isolada: sem API, cookies, armazename
         }
         expect(pedidos.filter((url) => /youtube|vimeo|\/api\/student\/progress/.test(url))).toEqual([]);
         expect(page.url()).toContain(`/aluno/modulos?unidade=${UNIT}`);
-        // Nenhum pacote UDP do WebRTC chegou ao ouvinte local (a sonda rodou a cada recarga).
+
+        // Rodada 3: comentário que o navegador fecha cedo e prólogo em ISO-2022-JP. O <script>
+        // antes da guarda não chega ao navegador (o servidor reescreve o começo), e o WebRTC
+        // não existe na página.
+        for (const nome of Object.keys(VARIANTES)) {
+            await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
+            const quadro = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+            await quadro.evaluate((arquivo) => { location.href = arquivo; }, nome);
+            await expect(frame.locator('#r')).toHaveText('sem-rtc', { timeout: 15000 });
+            await page.getByRole('button', { name: 'Recarregar' }).click();
+        }
+
+        // Risco que continua (documentado no GUIA_MATERIAL_WEB.md): a página leva o próprio
+        // quadro para o ouvinte TCP. O quadro de fora recusa a navegação, mas o Chromium já
+        // abriu a conexão (DNS e TCP) antes; nenhum pedido HTTP sai (nem o caminho com dados).
+        await expect(frame.locator('h1')).toHaveText('Resistores e a lei de Ohm', { timeout: 15000 });
+        const conexoesAntes = conexoesTcp.length;
+        const quadroFinal = page.frames().find((item) => /\/pagina-web\/[^/]+\/index\.html$/.test(item.url()));
+        await quadroFinal.evaluate((porta) => { location.href = `http://127.0.0.1:${porta}/navegar?d=segredo`; }, tcp.address().port).catch(() => {});
+        await page.waitForTimeout(2000);
+        test.info().annotations.push({ type: 'risco que continua', description: `conexões TCP abertas sem pedido ao navegar o quadro: ${conexoesTcp.length - conexoesAntes}` });
+
+        // Nenhum pacote UDP do WebRTC chegou ao ouvinte local (a sonda rodou a cada recarga),
+        // nem pedido HTTP nenhum ao ouvinte TCP (prerender estático e do programa, navegação).
         expect(pacotesUdp).toEqual([]);
+        expect(pedidosTcp).toEqual([]);
     } finally {
         await context.close();
         udp.close();
+        tcp.close();
     }
 });
 
