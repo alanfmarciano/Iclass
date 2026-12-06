@@ -7,20 +7,28 @@
 #  1. confere o pacote (nome e .sha256) e recusa versão igual ou mais antiga que a atual;
 #  2. com prova em andamento, recusa (a atualização desliga o IClass por alguns minutos);
 #     --mesmo-com-prova passa por cima;
-#  3. instala a versão nova em /opt/iclass/programa/<versão> (a atual continua lá);
+#  3. instala a versão nova em /opt/iclass/programa/<versão> (a atual continua lá) e, se o
+#     pacote trouxer scripts/servidor, confere os scripts novos (a lista de arquivos é a do
+#     comum.sh NOVO) e prepara a pasta deles ao lado da de agora. Até aqui o IClass continua
+#     ligado: pacote ou scripts com problema são recusados sem desligar nada;
 #  4. desliga o IClass e faz o backup antes (backup-cli criar --dados da versão atual, em
 #     /var/lib/iclass/dados/backups), anotado em /opt/iclass/programa/ultima-atualizacao.txt;
-#  5. troca a versão no versao-atual.txt (a de antes vai para o versao-anterior.txt) e,
-#     se o pacote trouxer scripts/servidor, atualiza os scripts e as unidades do systemd;
+#  5. troca a versão no versao-atual.txt (a de antes vai para o versao-anterior.txt), a pasta
+#     dos scripts (/opt/iclass/scripts) e as unidades do systemd;
 #  6. liga o IClass e espera o /api/health responder "ok" com a versão nova (até 3 min, ou
 #     até 15 min enquanto ele atualiza os dados);
-#  7. se não responder, VOLTA SOZINHO: desliga, põe a versão de antes no versao-atual.txt,
-#     restaura o backup do passo 4 com a backup-cli da versão de antes (o que a versão nova
-#     gravou vai para /var/lib/iclass/dados/quarentena, nada é apagado) e liga de novo.
+#  7. se não responder, VOLTA SOZINHO: desliga, põe de volta a versão, os scripts e as
+#     unidades de antes, restaura o backup do passo 4 com a backup-cli da versão de antes (o
+#     que a versão nova gravou vai para /var/lib/iclass/dados/quarentena, nada é apagado) e
+#     liga de novo.
+#  Uma falha entre desligar e ligar a versão nova (disco cheio, por exemplo) também põe tudo
+#  de volta na versão de antes e liga o IClass de novo; os dados nem foram mexidos, porque a
+#  versão nova ainda não tinha ligado.
 #  Deu certo: guarda só a versão atual e a anterior em /opt/iclass/programa.
-# Códigos de saída: 0 atualizado (ou já estava nesta versão); 1 recusado ou falhou antes de
-# mudar qualquer coisa; 2 uso errado; 3 a versão nova não respondeu e o IClass voltou para a
-# de antes; 4 a volta também falhou (a mensagem diz o que fazer).
+# Códigos de saída: 0 atualizado (ou já estava nesta versão); 1 recusado ou falhou, e o
+# IClass continua (ou voltou a ficar) na versão de antes, com os dados de antes; 2 uso
+# errado; 3 a versão nova não respondeu e o IClass voltou para a de antes; 4 a volta também
+# falhou (a mensagem diz o que fazer).
 set -euo pipefail
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -55,21 +63,27 @@ iclass_preparar "${ARGUMENTOS[@]}"
 iclass_exigir_falsos systemctl chown runuser curl
 iclass_ler_env
 
-# Quantas provas estão em andamento (pela rota de controle do IClass, só no próprio
-# servidor, com o token que ele grava ao ligar). Vazio quando não deu para saber.
-provas_em_andamento() {
-    local token_arquivo=$DADOS/runtime/control.token cabecalho corpo porta
-    [[ -r $token_arquivo ]] || return 0
-    porta=$(iclass_valor PORT 3000)
-    cabecalho=$(mktemp)
-    chmod 0600 "$cabecalho"
-    printf 'x-iclass-control: %s\n' "$(tr -d '[:space:]' < "$token_arquivo")" > "$cabecalho"
-    corpo=$(curl -sS --max-time 5 -H "@$cabecalho" "http://127.0.0.1:${porta}/api/system/control/status" 2> /dev/null) || corpo=''
-    rm -f -- "$cabecalho"
-    if [[ $corpo =~ \"provasEmAndamento\"[[:space:]]*:[[:space:]]*([0-9]+) ]]; then
-        printf '%s' "${BASH_REMATCH[1]}"
-    fi
-}
+# Pastas da troca dos scripts (ao lado de /opt/iclass/scripts, no mesmo disco: a troca é um
+# "mv" de pasta inteira) e a cópia das unidades de antes.
+SCRIPTS_NOVOS=$OPT_ICLASS/scripts.novos
+SCRIPTS_ANTERIORES=$OPT_ICLASS/scripts.anterior
+UNIDADES_ANTERIORES=$OPT_ICLASS/unidades.anterior
+
+# Onde a atualização está, para o que fazer se algo falhar no meio (ao_sair):
+#   antes     o IClass não foi desligado;
+#   parado    desligado, versão de antes, nada trocado;
+#   trocando  versão, scripts ou unidades no meio da troca (a versão nova ainda não ligou);
+#   ligando   a versão nova foi ligada (pode ter mexido nos dados);
+#   voltando  voltando para a versão de antes;
+#   pronto    terminou (deu certo ou a mensagem final já foi dada).
+FASE=antes
+TEM_SCRIPTS_NOVOS=0
+SCRIPTS_TROCADOS=0
+UNIDADES_TROCADAS=0
+declare -a UNIDADES_SEM_ANTERIOR=()
+BACKUP=''
+ATUAL=''
+NOVA=''
 
 # Guarda só a versão atual e a anterior (e apaga sobras de instalação interrompida).
 limpar_versoes() {
@@ -88,30 +102,166 @@ limpar_versoes() {
     done
 }
 
-# Volta para a versão <anterior> com os dados do <backup> feito antes da atualização.
+# Confere e prepara os scripts que vêm no pacote novo, em /opt/iclass/scripts.novos, com o
+# IClass ainda ligado. A lista de arquivos é a do comum.sh do pacote novo.
+preparar_scripts_novos() {
+    local origem=$PROGRAMA/$NOVA/scripts/servidor arquivo
+    [[ -d $origem ]] || return 0
+    if ! iclass_ler_lista_da_pasta "$origem"; then
+        rm -rf -- "${PROGRAMA:?}/$NOVA"
+        iclass_falhar "O pacote $NOVA veio com os scripts do servidor incompletos ($LISTA_PROBLEMA). Nada mudou: o IClass continua na versão $ATUAL, ligado. Peça um pacote novo a quem montou este."
+    fi
+    rm -rf -- "$SCRIPTS_NOVOS"
+    mkdir -p -- "$SCRIPTS_NOVOS"
+    for arquivo in "${LISTA_SCRIPTS[@]}"; do
+        cp -- "$origem/$arquivo" "$SCRIPTS_NOVOS/$arquivo"
+        chmod 0755 "$SCRIPTS_NOVOS/$arquivo"
+    done
+    for arquivo in "${LISTA_MODELOS[@]}"; do
+        cp -- "$origem/$arquivo" "$SCRIPTS_NOVOS/$arquivo"
+        chmod 0644 "$SCRIPTS_NOVOS/$arquivo"
+    done
+    chown -R root:root "$SCRIPTS_NOVOS"
+    chmod 0755 "$SCRIPTS_NOVOS"
+    TEM_SCRIPTS_NOVOS=1
+}
+
+# Troca a pasta dos scripts pela preparada e as unidades do systemd pelas novas, guardando as
+# de antes para a volta (desfazer_troca).
+trocar_scripts_e_unidades() {
+    [[ $TEM_SCRIPTS_NOVOS == 1 ]] || return 0
+    local unidade mudou_scripts=0 mudou_unidades=0
+    if ! diff -rq -- "$SCRIPTS_INSTALADOS" "$SCRIPTS_NOVOS" > /dev/null 2>&1; then mudou_scripts=1; fi
+    rm -rf -- "$SCRIPTS_ANTERIORES" "$UNIDADES_ANTERIORES"
+    mkdir -p -- "$UNIDADES_ANTERIORES"
+    SCRIPTS_TROCADOS=1
+    if [[ -d $SCRIPTS_INSTALADOS ]]; then
+        mv -T -- "$SCRIPTS_INSTALADOS" "$SCRIPTS_ANTERIORES"
+    fi
+    mv -T -- "$SCRIPTS_NOVOS" "$SCRIPTS_INSTALADOS"
+    UNIDADES_TROCADAS=1
+    for unidade in "${LISTA_UNIDADES[@]}"; do
+        if [[ -f $SYSTEMD_DIR/$unidade ]]; then
+            cmp -s -- "$SCRIPTS_INSTALADOS/$unidade" "$SYSTEMD_DIR/$unidade" && continue
+            cp -p -- "$SYSTEMD_DIR/$unidade" "$UNIDADES_ANTERIORES/$unidade"
+        else
+            UNIDADES_SEM_ANTERIOR+=("$unidade")
+        fi
+        iclass_gravar_atomico "$SYSTEMD_DIR/$unidade" 0644 < "$SCRIPTS_INSTALADOS/$unidade"
+        mudou_unidades=1
+    done
+    if [[ $mudou_scripts == 1 ]]; then iclass_dizer 'Scripts do servidor atualizados.'; fi
+    if [[ $mudou_unidades == 1 ]]; then
+        iclass_dizer 'Unidades do systemd atualizadas.'
+        systemctl daemon-reload
+    fi
+}
+
+# Põe de volta a versão, os scripts e as unidades de antes. Nunca sai do script: devolve 1
+# quando alguma parte não voltou (a mensagem do comando que falhou fica na tela).
+desfazer_troca() {
+    local falhou=0 guardada nome
+    if ! printf '%s\n' "$ATUAL" > "$PONTEIRO.voltando" || ! mv -f -- "$PONTEIRO.voltando" "$PONTEIRO"; then
+        falhou=1
+    fi
+    rm -f -- "$PONTEIRO_ANTERIOR" || true
+    if [[ $SCRIPTS_TROCADOS == 1 && -d $SCRIPTS_ANTERIORES ]]; then
+        rm -rf -- "$OPT_ICLASS/scripts.falhou" || true
+        if [[ -e $SCRIPTS_INSTALADOS ]]; then
+            mv -T -- "$SCRIPTS_INSTALADOS" "$OPT_ICLASS/scripts.falhou" || falhou=1
+        fi
+        mv -T -- "$SCRIPTS_ANTERIORES" "$SCRIPTS_INSTALADOS" || falhou=1
+        rm -rf -- "$OPT_ICLASS/scripts.falhou" || true
+    fi
+    SCRIPTS_TROCADOS=0
+    if [[ $UNIDADES_TROCADAS == 1 ]]; then
+        for guardada in "$UNIDADES_ANTERIORES"/*; do
+            [[ -f $guardada ]] || continue
+            nome=${guardada##*/}
+            if ! cp -p -- "$guardada" "$SYSTEMD_DIR/$nome.voltando" || ! mv -f -- "$SYSTEMD_DIR/$nome.voltando" "$SYSTEMD_DIR/$nome"; then
+                falhou=1
+            fi
+        done
+        for nome in "${UNIDADES_SEM_ANTERIOR[@]}"; do
+            rm -f -- "${SYSTEMD_DIR:?}/$nome" || falhou=1
+        done
+        systemctl daemon-reload || falhou=1
+        rm -rf -- "$UNIDADES_ANTERIORES" || true
+    fi
+    UNIDADES_TROCADAS=0
+    return "$falhou"
+}
+
+# A versão nova foi ligada e não respondeu (ou algo falhou depois de ligá-la): volta para a
+# versão de antes com os dados do backup feito antes da atualização. Sai com 3 ou 4.
 voltar_para() {
-    local anterior=$1 backup=$2 nova=$3
-    iclass_titulo "Voltando para a versão $anterior"
+    FASE=voltando
+    iclass_titulo "Voltando para a versão $ATUAL"
     systemctl stop "$ICLASS_SERVICO" || true
-    iclass_gravar_atomico "$PONTEIRO" 0644 < <(printf '%s\n' "$anterior")
-    rm -f -- "$PONTEIRO_ANTERIOR"
-    local restaurou=1
-    if ! iclass_node "$anterior" backend/scripts/backup-cli.js restaurar "$backup" --sim; then
+    local desfez=1 restaurou=1
+    desfazer_troca || desfez=0
+    if ! iclass_node "$ATUAL" backend/scripts/backup-cli.js restaurar "$BACKUP" --sim; then
         restaurou=0
-        iclass_aviso "não deu para restaurar o backup $backup com a versão $anterior; os dados ficaram como a versão $nova deixou."
+        iclass_aviso "não deu para restaurar o backup $BACKUP com a versão $ATUAL; os dados ficaram como a versão $NOVA deixou."
     fi
     iclass_ligar start || true
-    if iclass_esperar_saude "$anterior"; then
+    if iclass_esperar_saude "$ATUAL"; then
+        FASE=pronto
         if [[ $restaurou == 1 ]]; then
-            iclass_dizer "O IClass voltou para a versão $anterior, com os dados de antes da atualização."
-            iclass_dizer "O que a versão $nova gravou ficou guardado em $DADOS/quarentena (nada foi apagado)."
+            iclass_dizer "O IClass voltou para a versão $ATUAL, com os dados de antes da atualização."
+            iclass_dizer "O que a versão $NOVA gravou ficou guardado em $DADOS/quarentena (nada foi apagado)."
         else
-            iclass_dizer "O IClass voltou para a versão $anterior, mas com os dados como a versão $nova deixou."
+            iclass_dizer "O IClass voltou para a versão $ATUAL, mas com os dados como a versão $NOVA deixou."
         fi
-        iclass_dizer "Para saber por que a versão $nova não ligou: sudo journalctl -u iclass -n 100"
+        if [[ $desfez == 0 ]]; then
+            iclass_aviso "os scripts do servidor ou as unidades do systemd da versão $ATUAL não voltaram inteiros (mensagem acima). Rode o instalar.sh da versão $ATUAL de novo para acertar."
+        fi
+        iclass_dizer "Para saber por que a versão $NOVA não ligou: sudo journalctl -u iclass -n 100"
         exit 3
     fi
-    iclass_falhar 4 "A versão nova ($nova) não respondeu e a de antes ($anterior) também não. O backup de antes da atualização está em $backup. Veja o motivo com: sudo journalctl -u iclass -n 100, e siga o docs/SERVIDOR.md, \"Se o servidor cair\"."
+    FASE=pronto
+    iclass_falhar 4 "A versão nova ($NOVA) não respondeu e a de antes ($ATUAL) também não. O backup de antes da atualização está em $BACKUP. Veja o motivo com: sudo journalctl -u iclass -n 100, e siga o docs/SERVIDOR.md, \"Se o servidor cair\"."
+}
+
+# Se algo falhar no meio (uma mensagem do iclass_falhar ou um comando que o set -e parou),
+# o IClass não fica desligado nem pela metade: liga de novo na versão de antes.
+ao_sair() {
+    local codigo=$?
+    trap - EXIT
+    if (( codigo == 0 )); then exit 0; fi
+    case $FASE in
+        antes)
+            rm -rf -- "$SCRIPTS_NOVOS" || true
+            if [[ ${ICLASS_MENSAGEM_DADA:-0} != 1 ]]; then
+                printf 'ERRO: a atualização parou (mensagem acima). Nada mudou: o IClass continua na versão %s.\n' "$ATUAL" >&2
+            fi
+            ;;
+        parado)
+            rm -rf -- "$SCRIPTS_NOVOS" || true
+            iclass_ligar start > /dev/null 2>&1 || true
+            printf 'ERRO: a atualização parou antes de trocar a versão (mensagem acima). Nada foi atualizado: o IClass continua na versão %s e foi ligado de novo.\n' "$ATUAL" >&2
+            codigo=1
+            ;;
+        trocando)
+            if desfazer_troca; then
+                iclass_ligar start > /dev/null 2>&1 || true
+                printf 'ERRO: a troca para a versão %s falhou no meio (mensagem acima). A versão, os scripts e as unidades de antes voltaram, e o IClass foi ligado de novo na versão %s, com os mesmos dados (a versão nova nem chegou a ligar).\n' "$NOVA" "$ATUAL" >&2
+                codigo=1
+            else
+                iclass_ligar start > /dev/null 2>&1 || true
+                printf 'ERRO: a troca para a versão %s falhou no meio e não deu para voltar tudo sozinho (mensagens acima). Os dados não foram mexidos. Rode o instalar.sh da versão %s de novo e, se o IClass não ligar, siga o docs/SERVIDOR.md, "Se o servidor cair".\n' "$NOVA" "$ATUAL" >&2
+                codigo=4
+            fi
+            ;;
+        ligando)
+            voltar_para
+            ;;
+        voltando)
+            printf 'ERRO: a volta para a versão %s parou no meio (mensagem acima). O backup de antes da atualização está em %s. Siga o docs/SERVIDOR.md, "Se o servidor cair".\n' "$ATUAL" "$BACKUP" >&2
+            codigo=4
+            ;;
+    esac
+    exit "$codigo"
 }
 
 # --- principal ---------------------------------------------------------------------------
@@ -125,13 +275,15 @@ case $(iclass_comparar_versoes "$NOVA" "$ATUAL") in
     -1) iclass_falhar "O pacote é da versão $NOVA, mais antiga que a instalada ($ATUAL). O atualizar.sh só passa para versões mais novas." ;;
 esac
 
-# Uma atualização por vez.
-exec 9> "$PROGRAMA/.atualizando"
+# Uma atualização por vez (a trava fica em /run/lock e some quando o servidor reinicia).
+mkdir -p -- "$(dirname -- "$TRAVA_ATUALIZACAO")"
+exec 9> "$TRAVA_ATUALIZACAO"
 flock -n 9 || iclass_falhar 'Já há uma atualização rodando neste servidor. Espere ela terminar.'
+trap ao_sair EXIT
 
 iclass_dizer "Atualizando o IClass de $ATUAL para $NOVA."
 if [[ $MESMO_COM_PROVA == 0 ]]; then
-    PROVAS=$(provas_em_andamento)
+    PROVAS=$(iclass_provas_em_andamento)
     if [[ -n $PROVAS && $PROVAS -gt 0 ]]; then
         iclass_falhar "Há $PROVAS prova(s) em andamento agora. Atualize quando elas terminarem (a atualização desliga o IClass por alguns minutos). Se precisar mesmo agora, rode de novo com --mesmo-com-prova. Nada mudou."
     fi
@@ -142,49 +294,53 @@ fi
 
 iclass_titulo "Instalando a versão $NOVA"
 iclass_extrair_pacote
+preparar_scripts_novos
 iclass_dizer "Versão $NOVA em $PROGRAMA/$NOVA."
 
 iclass_titulo 'Backup antes de atualizar'
+FASE=parado
 systemctl stop "$ICLASS_SERVICO"
 if [[ ! -d $DADOS/backups ]]; then
-    iclass_pasta "$DADOS/backups" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
+    # A pasta de dados é do IClass: criada como ele.
+    runuser -u "$ICLASS_USUARIO" -- mkdir -p -- "$DADOS/backups"
 fi
 if ! SAIDA_BACKUP=$(iclass_node "$ATUAL" backend/scripts/backup-cli.js criar --dados --destino "$DADOS/backups" 2>&1); then
     printf '%s\n' "$SAIDA_BACKUP"
+    FASE=antes
+    rm -rf -- "$SCRIPTS_NOVOS"
     iclass_ligar start || true
     iclass_falhar "O backup antes de atualizar falhou, então nada foi atualizado: o IClass continua na versão $ATUAL (ligado de novo)."
 fi
 printf '%s\n' "$SAIDA_BACKUP"
-BACKUP=''
 while IFS= read -r LINHA; do
     if [[ $LINHA =~ ^Backup\ criado:\ (.+)\ \([^\)]*\)\.$ ]]; then
         BACKUP=${BASH_REMATCH[1]}
     fi
 done <<< "$SAIDA_BACKUP"
 if [[ -z $BACKUP || ! -f $BACKUP ]]; then
+    FASE=antes
+    rm -rf -- "$SCRIPTS_NOVOS"
     iclass_ligar start || true
     iclass_falhar "Não achei o arquivo do backup antes de atualizar, então nada foi atualizado: o IClass continua na versão $ATUAL (ligado de novo)."
 fi
 iclass_gravar_atomico "$REGISTRO_ATUALIZACAO" 0644 < <(printf 'de=%s\npara=%s\nbackup=%s\nem=%s\n' "$ATUAL" "$NOVA" "$BACKUP" "$(iclass_agora_utc)")
 
 iclass_titulo "Trocando para a versão $NOVA"
+FASE=trocando
 iclass_gravar_atomico "$PONTEIRO_ANTERIOR" 0644 < <(printf '%s\n' "$ATUAL")
 iclass_gravar_atomico "$PONTEIRO" 0644 < <(printf '%s\n' "$NOVA")
-if [[ -d $PROGRAMA/$NOVA/scripts/servidor ]]; then
-    iclass_instalar_scripts "$PROGRAMA/$NOVA/scripts/servidor"
-    if [[ $SCRIPTS_MUDARAM == 1 ]]; then iclass_dizer 'Scripts do servidor atualizados.'; fi
-    if [[ $UNIDADES_MUDARAM == 1 ]]; then
-        iclass_dizer 'Unidades do systemd atualizadas.'
-        systemctl daemon-reload
-    fi
-fi
+trocar_scripts_e_unidades
+
+FASE=ligando
 iclass_ligar start
 iclass_dizer "Esperando o IClass $NOVA responder..."
 if ! iclass_esperar_saude "$NOVA"; then
     iclass_aviso "a versão $NOVA não respondeu."
-    voltar_para "$ATUAL" "$BACKUP" "$NOVA"
+    voltar_para
 fi
 
+FASE=pronto
+rm -rf -- "$SCRIPTS_ANTERIORES" "$UNIDADES_ANTERIORES"
 limpar_versoes "$NOVA" "$ATUAL"
 iclass_titulo 'Pronto'
 iclass_dizer "O IClass está na versão $NOVA."

@@ -1,6 +1,9 @@
 // restaurar-do-drive.sh do servidor alugado (fase 4, trilha N, N8a). Primeiro na simulação
 // (node falso do pacote): a ordem parar -> restaurar -> ligar, --so-conferir sem mexer em
-// nada, RESTAURAR digitado, soma que não confere, backup escolhido pelo nome e --so-arquivos.
+// nada, RESTAURAR digitado, soma que não confere, backup escolhido pelo nome, --so-arquivos,
+// prova em andamento (recusa antes de perguntar; --mesmo-com-prova passa), arquivos que não
+// copiam e falha ao ligar (o IClass é ligado de novo). A cópia dos arquivos roda como o
+// usuário iclass: um link plantado na pasta de dados não leva a escrita para outro lugar.
 // Depois o caso do desastre de ponta a ponta, com a backup-cli e o rclone de verdade: o
 // servidor antigo faz o backup (backup-cli criar) e manda cifrado para o "Drive" (uma pasta);
 // um servidor novo, só com a senha anotada, baixa, decifra, confere (backup-cli verificar) e
@@ -15,9 +18,9 @@ const sim = require('./fixtures/servidorSimulacao.js');
 const proc = require('./fixtures/server-process.js');
 
 const NO_WINDOWS = process.platform === 'win32' ? 'scripts bash do servidor Linux: não rodam no Windows' : false;
-const PULAR = NO_WINDOWS
-    || (!sim.unzipDisponivel() && 'unzip não instalado neste computador')
-    || (!sim.rcloneDisponivel() && 'rclone não instalado neste computador');
+// O rclone de verdade faz a cifra (sem ele, só estes testes pulam); o unzip é exigido.
+const PULAR = NO_WINDOWS || (!sim.rcloneDisponivel() && 'rclone não instalado neste computador');
+const TOKEN = 'cd34'.repeat(16);
 
 const CLIENTE = ['123456789-teste', 'apps', 'googleusercontent', 'com'].join('.') + '\nGOC' + 'SPX-SegredoDoClienteDoTeste123\n';
 const SENHA_NA_SAIDA = /^\s+([A-Z2-9]{5}(?:-[A-Z2-9]{5}){5})$/m;
@@ -25,6 +28,7 @@ const BANCO_FIXO = path.join(__dirname, 'fixtures', 'banco-281029f.db');
 const ler = arquivo => fs.readFileSync(arquivo, 'utf8');
 
 async function servidor({ drive } = {}) {
+    assert.ok(sim.unzipDisponivel(), 'falta o unzip neste computador (apt install unzip)');
     const s = sim.criarSimulacao();
     const zip = await sim.criarPacote(path.join(s.topo, 'pacotes'), '3.2.0');
     const r = s.rodar('instalar.sh', ['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan@escola.com.br']);
@@ -122,7 +126,10 @@ test('[UC-SERVIDOR-053] restaurar-do-drive.sh (simulação): lista, confere sem 
         assert.match(r.saida, /entregas: 1 arquivo\(s\) trazido\(s\) do Drive\./);
         assert.equal(ler(path.join(srv.dados, 'uploads/imagens/logo.png')), 'LOGO-NOVO-DAQUI');
         assert.equal(ler(path.join(srv.dados, 'entregas/t1/trabalho.pdf')), 'TRABALHO-DO-DRIVE');
-        assert.ok(log.includes(`chown -R iclass:iclass ${path.join(srv.dados, 'entregas')}`));
+        // A cópia para a pasta de dados roda como o usuário iclass (nunca chown -R do root).
+        const copia = new RegExp(`^runuser -u iclass -- bash -c .*iclass_copiar_o_que_falta "\\$@" iclass-copia \\S+/comum\\.sh ${path.join(srv.drivePasta, 'restaurar/arquivos/entregas')} ${path.join(srv.dados, 'entregas')}$`);
+        assert.ok(log.some(linha => copia.test(linha)), log.join('\n'));
+        assert.equal(log.some(linha => /^chown -R /.test(linha)), false, log.join('\n'));
         // O ZIP baixado pelo iclass-backup fica legível para a backup-cli (usuário iclass).
         assert.ok(log.includes(`chown iclass-backup:iclass ${path.join(srv.drivePasta, 'restaurar', antigo)}`));
         assert.equal(fs.existsSync(path.join(srv.drivePasta, 'pausado')), false, 'a cópia para o Drive volta');
@@ -179,6 +186,149 @@ test('[UC-SERVIDOR-053] restaurar-do-drive.sh recusa backup que não confere, no
         const log = s.log();
         assert.ok(log.indexOf('systemctl stop iclass.service') < log.indexOf('systemctl start iclass.service'));
         assert.ok(fs.existsSync(path.join(s.estado, 'systemd', 'iclass.service.ativo')));
+    } finally {
+        s.apagar();
+    }
+});
+
+// Roda a função de cópia do comum.sh como um usuário sem privilégio (o "iclass" deste teste):
+// o nobody quando o teste roda como root, ou o próprio usuário, com a pasta "do sistema" sem
+// permissão de escrita.
+function copiarComoUsuario(origem, destino) {
+    const comum = path.join(sim.PASTA_SCRIPTS, 'comum.sh');
+    const codigo = 'source "$1"; shift; iclass_copiar_o_que_falta "$@"';
+    const comando = process.getuid() === 0
+        ? ['setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', 'bash', '-c', codigo, 'copia', comum, origem, destino]]
+        : ['bash', ['-c', codigo, 'copia', comum, origem, destino]];
+    return spawnSync(comando[0], comando[1], { encoding: 'utf8', env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
+}
+
+test('[UC-SERVIDOR-053] iclass_copiar_o_que_falta (como usuário sem privilégio): só o que falta, pula links, e um link plantado para uma pasta do sistema não leva a escrita para lá', { skip: NO_WINDOWS }, () => {
+    const topo = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'iclass-copia-'));
+    try {
+        fs.chmodSync(topo, 0o755);
+        const origem = path.join(topo, 'origem');
+        const destino = path.join(topo, 'destino');
+        const sistema = path.join(topo, 'sistema');
+        const escrever = (arquivo, conteudo) => {
+            fs.mkdirSync(path.dirname(arquivo), { recursive: true });
+            fs.writeFileSync(arquivo, conteudo);
+        };
+        escrever(path.join(origem, 't1/novo.pdf'), 'NOVO');
+        escrever(path.join(origem, 't1/existe.pdf'), 'DO-DRIVE');
+        escrever(path.join(origem, 't2/outro.pdf'), 'OUTRO');
+        escrever(path.join(origem, 'quebrado.pdf'), 'NAO-VEM');
+        escrever(path.join(origem, 'plantado/cron.d/iclass'), 'ESCRITA-NO-SISTEMA');
+        escrever(path.join(destino, 't1/existe.pdf'), 'DAQUI');
+        fs.symlinkSync(path.join(topo, 'alvo-que-nao-existe'), path.join(destino, 'quebrado.pdf'));
+        // A "pasta do sistema": do root (ou sem escrita), e o link plantado na pasta de dados.
+        fs.mkdirSync(path.join(sistema, 'cron.d'), { recursive: true });
+        fs.symlinkSync(sistema, path.join(destino, 'plantado'));
+        if (process.getuid() === 0) {
+            spawnSync('chown', ['-R', '65534:65534', origem, destino]);
+            spawnSync('chown', ['-h', '65534:65534', path.join(destino, 'quebrado.pdf'), path.join(destino, 'plantado')]);
+        } else {
+            fs.chmodSync(path.join(sistema, 'cron.d'), 0o555);
+        }
+        const r = copiarComoUsuario(origem, destino);
+        assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+        // 2 copiados (t1/novo.pdf, t2/outro.pdf), 1 falha (a escrita pelo link plantado).
+        assert.equal(r.stdout.trim(), '2 1', `${r.stdout}${r.stderr}`);
+        assert.equal(ler(path.join(destino, 't1/novo.pdf')), 'NOVO');
+        assert.equal(ler(path.join(destino, 't2/outro.pdf')), 'OUTRO');
+        assert.equal(ler(path.join(destino, 't1/existe.pdf')), 'DAQUI', 'o que existe não é trocado');
+        assert.ok(fs.lstatSync(path.join(destino, 'quebrado.pdf')).isSymbolicLink());
+        assert.equal(fs.existsSync(path.join(topo, 'alvo-que-nao-existe')), false, 'um link (mesmo quebrado) não é seguido');
+        assert.deepEqual(fs.readdirSync(path.join(sistema, 'cron.d')), [], 'nada foi escrito na pasta do sistema');
+    } finally {
+        fs.chmodSync(topo, 0o700);
+        if (fs.existsSync(path.join(topo, 'sistema/cron.d'))) fs.chmodSync(path.join(topo, 'sistema/cron.d'), 0o755);
+        fs.rmSync(topo, { recursive: true, force: true });
+    }
+});
+
+test('[UC-SERVIDOR-053] restaurar-do-drive.sh: prova em andamento recusa antes de perguntar e de desligar; --mesmo-com-prova passa', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        const nome = 'automatico_dados_2026-12-05T03-00-00-000Z.zip';
+        backupFalso(srv, nome, 'ZIP-BOM');
+        await ligarDrive(srv);
+        const runtime = path.join(srv.dados, 'runtime');
+        fs.mkdirSync(runtime, { recursive: true });
+        fs.writeFileSync(path.join(runtime, 'control.token'), `${TOKEN}\n`);
+        s.limparLog();
+        const r = s.rodar('restaurar-do-drive.sh', ['--ultimo'], { input: 'RESTAURAR\n', env: { SIM_PROVAS: '1', SIM_TOKEN: TOKEN } });
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /Há 1 prova\(s\) em andamento agora\. Restaurar desliga o IClass.*--mesmo-com-prova\. Nada mudou\./);
+        assert.doesNotMatch(r.saida, /digite RESTAURAR/);
+        assert.equal(s.log().some(linha => /^systemctl stop|backup-cli\.js restaurar/.test(linha)), false, s.log().join('\n'));
+        assert.ok(s.log().includes(`runuser -u iclass -- cat -- ${path.join(runtime, 'control.token')}`));
+        assert.equal(fs.existsSync(path.join(srv.drivePasta, 'restaurar')), false, 'a pasta de trabalho sai também na recusa');
+        s.limparLog();
+        const mesmoAssim = s.rodar('restaurar-do-drive.sh', ['--ultimo', '--sim', '--mesmo-com-prova'], { env: { SIM_PROVAS: '1', SIM_TOKEN: TOKEN } });
+        assert.equal(mesmoAssim.codigo, 0, mesmoAssim.tudo);
+        assert.ok(s.log().some(linha => /backup-cli\.js restaurar /.test(linha)));
+        assert.equal(s.log().some(linha => linha.includes('control.token')), false, 'com --mesmo-com-prova nem pergunta');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-053] restaurar-do-drive.sh: arquivo que não copia não para os outros, o IClass liga e a saída diz para rodar --so-arquivos', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        const nome = 'automatico_dados_2026-12-05T03-00-00-000Z.zip';
+        backupFalso(srv, nome, 'ZIP-BOM');
+        arquivo(srv, 'uploads/imagens/logo.png', 'LOGO-DO-DRIVE');
+        arquivo(srv, 'entregas/t1/trabalho.pdf', 'TRABALHO-DO-DRIVE');
+        await ligarDrive(srv);
+        // Aqui: sem os uploads, e "entregas" virou um link quebrado.
+        fs.rmSync(path.join(srv.dados, 'uploads'), { recursive: true });
+        fs.rmSync(path.join(srv.dados, 'entregas'), { recursive: true });
+        fs.symlinkSync(path.join(s.topo, 'sumiu'), path.join(srv.dados, 'entregas'));
+        s.limparLog();
+        const r = s.rodar('restaurar-do-drive.sh', ['--ultimo', '--sim']);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.saida, /uploads: 1 arquivo\(s\) trazido\(s\) do Drive\./);
+        assert.match(r.saida, /entregas: 0 arquivo\(s\) trazido\(s\) do Drive\./);
+        assert.match(r.erro, /mkdir: .*entregas/);
+        assert.match(r.saida, /Aviso: 1 arquivo\(s\) de entregas não foram copiados.*--so-arquivos/);
+        assert.match(r.saida, /Aviso: parte dos arquivos enviados ou dos trabalhos não veio do Drive.*--so-arquivos/);
+        assert.equal(ler(path.join(srv.dados, 'uploads/imagens/logo.png')), 'LOGO-DO-DRIVE');
+        assert.equal(fs.existsSync(path.join(s.topo, 'sumiu')), false, 'o link quebrado não é seguido');
+        assert.ok(fs.existsSync(path.join(s.estado, 'systemd', 'iclass.service.ativo')));
+        assert.equal(fs.existsSync(path.join(srv.drivePasta, 'restaurar')), false);
+        assert.equal(JSON.parse(ler(path.join(srv.drivePasta, 'conferencia.json'))).restaurado, true);
+        // Resolvido o link, --so-arquivos completa.
+        fs.rmSync(path.join(srv.dados, 'entregas'));
+        const completar = s.rodar('restaurar-do-drive.sh', ['--so-arquivos']);
+        assert.equal(completar.codigo, 0, completar.tudo);
+        assert.equal(ler(path.join(srv.dados, 'entregas/t1/trabalho.pdf')), 'TRABALHO-DO-DRIVE');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-053] restaurar-do-drive.sh: falha no meio depois de desligar (o "ligar" falhou) liga o IClass de novo e diz o que ficou feito', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        const nome = 'automatico_dados_2026-12-05T03-00-00-000Z.zip';
+        backupFalso(srv, nome, 'ZIP-BOM');
+        await ligarDrive(srv);
+        fs.writeFileSync(path.join(s.estado, 'falhar-start'), '');
+        s.limparLog();
+        const r = s.rodar('restaurar-do-drive.sh', ['--ultimo', '--sim', '--sem-arquivos']);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /Job for iclass\.service failed/);
+        assert.match(r.erro, /o banco do backup foi restaurado, mas a restauração parou depois disso \(mensagem acima\)\. O IClass foi ligado de novo\..*--so-arquivos/);
+        assert.ok(fs.existsSync(path.join(s.estado, 'systemd', 'iclass.service.ativo')));
+        assert.equal(fs.existsSync(path.join(srv.drivePasta, 'restaurar')), false);
+        const log = s.log();
+        const restaurou = log.findIndex(linha => /backup-cli\.js restaurar /.test(linha));
+        assert.ok(restaurou >= 0 && log.filter((linha, i) => i > restaurou && linha === 'systemctl start iclass.service').length === 2, log.join('\n'));
     } finally {
         s.apagar();
     }

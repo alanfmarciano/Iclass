@@ -14,9 +14,8 @@ const { spawnSync } = require('node:child_process');
 const sim = require('./fixtures/servidorSimulacao.js');
 
 const NO_WINDOWS = process.platform === 'win32' ? 'scripts bash do servidor Linux: não rodam no Windows' : false;
-const PULAR = NO_WINDOWS
-    || (!sim.unzipDisponivel() && 'unzip não instalado neste computador')
-    || (!sim.rcloneDisponivel() && 'rclone não instalado neste computador');
+// O rclone de verdade faz a cifra (sem ele, só estes testes pulam); o unzip é exigido.
+const PULAR = NO_WINDOWS || (!sim.rcloneDisponivel() && 'rclone não instalado neste computador');
 
 const CLIENTE_ID = ['123456789-teste', 'apps', 'googleusercontent', 'com'].join('.');
 const CLIENTE_SEGREDO = 'GOC' + 'SPX-SegredoDoClienteDoTeste123';
@@ -37,6 +36,7 @@ function todosOsArquivos(pasta) {
 
 // Servidor simulado com o IClass instalado, um "Drive" (pasta) e dados para copiar.
 async function servidor({ drive, envDrive = true } = {}) {
+    assert.ok(sim.unzipDisponivel(), 'falta o unzip neste computador (apt install unzip)');
     const s = sim.criarSimulacao();
     const zip = await sim.criarPacote(path.join(s.topo, 'pacotes'), '3.2.0');
     const r = s.rodar('instalar.sh', ['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan@escola.com.br']);

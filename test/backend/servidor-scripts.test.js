@@ -1,8 +1,9 @@
 // Scripts do servidor alugado (fase 4, trilha N, N8a): qualidade dos arquivos de
 // scripts/servidor (shellcheck, bash -n, set -euo pipefail, LF, bit de execução), o contrato
 // das unidades do systemd, do Caddyfile e do iclass.env com o modo servidor, o
-// iclass-iniciar.sh (o ExecStart do systemd) e a trava da simulação, que nunca deixa um
-// teste mexer no sistema de verdade. Os scripts são bash para Ubuntu: não rodam no Windows.
+// iclass-iniciar.sh (o ExecStart do systemd), o filtro que esconde os segredos da saída do
+// rclone e a trava da simulação, que nunca deixa um teste mexer no sistema de verdade. Os
+// scripts são bash para Ubuntu: não rodam no Windows (e só lá estes testes pulam).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -26,7 +27,9 @@ function diretivas(texto) {
     return mapa;
 }
 
-test('[UC-SERVIDOR-054] shellcheck sem nenhum aviso em todos os scripts do servidor', { skip: NO_WINDOWS || (!sim.shellcheckDisponivel() && 'shellcheck não instalado neste computador') }, () => {
+test('[UC-SERVIDOR-054] shellcheck sem nenhum aviso em todos os scripts do servidor', { skip: NO_WINDOWS }, () => {
+    // Sem o shellcheck o teste falha (não pula): é a conferência dos scripts.
+    assert.ok(sim.shellcheckDisponivel(), 'falta o shellcheck neste computador (apt install shellcheck)');
     const resultado = spawnSync('shellcheck', ['-x', '-s', 'bash', '-P', 'SCRIPTDIR', ...scriptsSh().map(nome => path.join(PASTA, nome))], { encoding: 'utf8' });
     assert.equal(resultado.status, 0, `${resultado.stdout}${resultado.stderr}`);
 });
@@ -91,6 +94,10 @@ test('[UC-SERVIDOR-054] iclass.service: usuário próprio, endurecido, só escre
     Object.entries(esperado).forEach(([chave, valor]) => assert.equal(unidade.get(chave), valor, chave));
     assert.match(unidade.get('RestrictAddressFamilies'), /AF_INET\b.*AF_INET6.*AF_UNIX/);
     assert.match(unidade.get('SystemCallFilter'), /@system-service/);
+    // Rede só com o próprio servidor (o Caddy e os scripts): nada de conexão para fora nem
+    // de fora, mesmo que um dia o IClass escute em outro endereço.
+    assert.equal(unidade.get('IPAddressDeny'), 'any');
+    assert.equal(unidade.get('IPAddressAllow'), 'localhost');
     assert.doesNotMatch(ler('iclass.service'), /TEST_MODE|\bUser=root\b/);
     // As pastas de escrita são as mesmas do iclass.env (e nada de /opt nem /etc).
     const env = ler('iclass.env.modelo');
@@ -132,6 +139,12 @@ test('[UC-SERVIDOR-054] iclass.env.modelo segue o contrato do modo servidor (e n
     assert.match(caddy, /keepalive 2m/);
     // HTTPS automático: nada de site http:// nem certificado próprio.
     assert.doesNotMatch(caddy, /http:\/\/|tls internal|auto_https off/);
+    // Sem a API de administração do Caddy (localhost:2019, sem senha).
+    assert.match(caddy, /^\{\n(?:.*\n)*?\s*admin off\n\}$/m);
+    // A rota de controle do IClass não sai para a internet: 404 antes do reverse_proxy.
+    assert.match(caddy, /^\s*@controle path \/api\/system\/control \/api\/system\/control\/\*$/m);
+    assert.match(caddy, /^\s*respond @controle 404$/m);
+    assert.ok(caddy.indexOf('respond @controle 404') < caddy.indexOf('reverse_proxy'));
 });
 
 test('[UC-SERVIDOR-054] iclass-iniciar.sh liga o supervisor da versão do versao-atual.txt e recusa ponteiro ruim com o código 2', { skip: NO_WINDOWS }, () => {
@@ -191,4 +204,44 @@ test('[UC-SERVIDOR-054] a simulação recusa rodar sem os comandos falsos ou com
     } finally {
         s.apagar();
     }
+});
+
+test('[UC-SERVIDOR-054] iclass_sem_segredos esconde token, chave do cliente e senha em todos os formatos do rclone, e deixa o resto', { skip: NO_WINDOWS }, () => {
+    const filtrar = texto => {
+        const r = spawnSync('bash', ['-c', 'source "$1"; iclass_sem_segredos', 'filtro', path.join(PASTA, 'comum.sh')], { encoding: 'utf8', input: texto, env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout;
+    };
+    const casos = [
+        // Configuração: "chave = valor" (rclone 1.60), YAML "- chave: valor" e "chave: valor".
+        ['client_secret = GOC' + 'SPX-Segredo123', 'client_secret = (guardado, não mostrado)'],
+        ['- client_secret: SEGREDO-SEM-FORMATO', '- client_secret: (guardado, não mostrado)'],
+        ['  token: {"access_token":"x"}', '  token: (guardado, não mostrado)'],
+        ['password = SENHA-OBSCURECIDA', 'password = (guardado, não mostrado)'],
+        ['- password2: OUTRA-SENHA', '- password2: (guardado, não mostrado)'],
+        ['"token": "abc"', '"token": (guardado, não mostrado)'],
+        // Mensagens de erro com o token no meio.
+        ['erro {"access_token":"ya29.a0AfH6","refresh_token":"1//0gQwErTy-12345"}', 'erro {"access_token":"(omitido)","refresh_token":"(omitido)"}'],
+        ['bad refresh_token=1//0gVAZOU-AQUI&x=1', 'bad refresh_token=(omitido)&x=1'],
+        ['erro: {"client_secret" : "SEGREDO"}', 'erro: {"client_secret" : "(omitido)"}'],
+        // O pedido do modo sem navegador leva o ID e a chave do cliente em base64.
+        ['\trclone authorize "drive" "eyJjbGllbnRfaWQiOiIxMjMiLCJjbGllbnRfc2VjcmV0IjoiR09DU1BYLXgifQ"', '\trclone authorize "drive" (omitido: a autorização vai pelo túnel do SSH, docs/SERVIDOR.md, passo 8)'],
+        // Os formatos do Google, onde quer que apareçam.
+        ['a chave GOC' + 'SPX-AbC_123-xyz vazou', 'a chave (omitido) vazou'],
+        ['Bearer ya29.a0AfH6SMB-xyz_123.abc', 'Bearer (omitido)'],
+        ['renovar com 1//0gQwErTyUiOp-asd', 'renovar com (omitido)'],
+        ['jwt eyJhbGciOiJSUzI1NiIsImtpZCI6IjEifQ.eyJzdWIiOiIxIn0.c2lnbmF0dXJh fim', 'jwt (omitido) fim'],
+    ];
+    casos.forEach(([entrada, saida]) => assert.equal(filtrar(`${entrada}\n`), `${saida}\n`, entrada));
+    // O que não é segredo passa igual (inclusive o endereço da autorização pelo túnel).
+    const comuns = [
+        'Transferred:   1 / 1, 100%',
+        'Backup criado: /var/lib/iclass/dados/backups/manual_dados_2026-12-06T03-00-00-000Z.zip (2 MB).',
+        'http://127.0.0.1:53682/auth?state=abc',
+        '[iclass-drive]',
+        'type = drive',
+        'scope = drive.file',
+        'O token de acesso do Google venceu: rode configurar-drive.sh --religar',
+    ];
+    assert.equal(filtrar(`${comuns.join('\n')}\n`), `${comuns.join('\n')}\n`);
 });

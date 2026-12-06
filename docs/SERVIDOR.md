@@ -10,7 +10,7 @@ Os detalhes técnicos de cada script estão em `scripts/servidor/LEIAME.md`.
 
 - **O servidor** é um computador alugado num provedor de nuvem, com Ubuntu (Linux). É nele que o IClass roda o tempo todo.
 - **O Caddy** é o programa que atende a internet. Ele cuida do cadeado do `https://` sozinho: pede o certificado e renova antes de vencer. Ele repassa cada pedido para o IClass, que fica escondido no próprio servidor.
-- **O firewall** só deixa entrar o SSH (para você administrar) e o site (portas 80 e 443).
+- **O firewall** só deixa entrar o SSH (para você administrar) e o site (portas 80 e 443). No SSH, quem tenta entrar muitas vezes seguidas fica de fora por um tempo.
 - **O backup** é feito em duas partes. O IClass faz um backup por dia no próprio servidor. Duas vezes por dia, o servidor manda uma cópia **cifrada** para o seu Google Drive. A senha da cifra fica com você, fora do Drive. Sem ela, nem o Google, nem quem invadir a sua conta Google consegue abrir os backups.
 - **As atualizações de segurança do Ubuntu** entram sozinhas, todo dia. Quando uma delas pede para reiniciar o servidor, ele reinicia às 03:30, e o IClass volta sozinho.
 
@@ -20,7 +20,7 @@ Os detalhes técnicos de cada script estão em `scripts/servidor/LEIAME.md`.
 - Um domínio da escola (por exemplo, `escola.com.br`) e acesso ao painel onde se cria registro de DNS (no registro.br ou onde o domínio está).
 - Uma conta Google para guardar os backups.
 - O pacote do IClass para Linux: os dois arquivos `IClass-<versão>-linux-x64.zip` e `IClass-<versão>-linux-x64.zip.sha256`. O pacote do Windows não serve.
-- Papel e caneta, e um gerenciador de senhas (Bitwarden, 1Password, o do navegador...).
+- Papel e caneta, e um gerenciador de senhas que **não** seja o da conta Google dos backups (por exemplo, Bitwarden, 1Password ou KeePassXC). O gerenciador do Chrome e o do Android guardam as senhas na própria conta Google: a senha da cifra ali ficaria na mesma conta dos backups, e quem invadisse a conta abriria os backups.
 - De uma a duas horas, sem pressa, fora do horário de aula.
 
 ## Passo 1: escolher onde o servidor fica (decisão sua)
@@ -30,7 +30,7 @@ Os detalhes técnicos de cada script estão em `scripts/servidor/LEIAME.md`.
 O que pesar na escolha:
 
 - **País.** O IClass guarda dados pessoais de alunos, muitos menores de idade (LGPD). Um servidor **no Brasil** (normalmente "região São Paulo" no painel do provedor) deixa os dados no país e responde mais rápido para os alunos. Servidor fora do Brasil costuma ser mais barato, mas os dados saem do país. Se escolher fora, registre o motivo.
-- **Sistema:** Ubuntu **24.04 LTS** (recomendado). O 22.04 instala, mas o backup no Google Drive precisa do 24.04 (o 22.04 tem um rclone antigo demais). Arquitetura x86_64 (Intel ou AMD), **não** ARM.
+- **Sistema:** Ubuntu **24.04 LTS** (recomendado). O 22.04 também funciona: o rclone dele (o programa da cópia para o Google Drive) é antigo demais, e o instalador traz o do Ubuntu 24.04 só para ele, do próprio repositório do Ubuntu. Arquitetura x86_64 (Intel ou AMD), **não** ARM.
 - **Tamanho:** 1 processador (vCPU) e 2 GB de memória dão conta de uma escola (1 GB funciona, com folga menor). Disco de 25 GB ou mais. Um IP fixo (IPv4 público).
 - **Conta no provedor** com verificação em duas etapas ligada. Quem entra nessa conta pode apagar o servidor.
 - Um "snapshot" (cópia do disco inteiro) feito pelo provedor é uma proteção a mais e opcional. Ele não substitui o backup cifrado no Drive.
@@ -125,7 +125,9 @@ sudo bash ~/iclass-pacote/scripts/servidor/instalar.sh \
   --email voce@escola.com.br
 ```
 
-O e-mail é para os avisos do certificado `https://`. O fuso da escola vem como `America/Sao_Paulo`; para outro, acrescente `--fuso America/Manaus` (por exemplo). Se o SSH do seu servidor usa outra porta que não a 22, acrescente `--porta-ssh <número>`. A porta da sessão de agora entra sozinha, então o firewall nunca tranca você do lado de fora.
+O e-mail é para os avisos do certificado `https://`. O fuso da escola vem como `America/Sao_Paulo`; para outro, acrescente `--fuso America/Manaus` (por exemplo).
+
+O firewall deixa aberta a 22 e a porta em que o SSH deste servidor escuta, que o instalador pergunta ao próprio SSH (`sshd -T`). Se ele não conseguir descobrir, não liga o firewall (para não trancar você do lado de fora) e pede para rodar de novo com `--porta-ssh <número>`: a porta que você usa no `ssh -p`, ou 22 se você entra sem dizer a porta.
 
 O instalador mostra cada etapa. Ele instala os programas do Ubuntu, cria os usuários de sistema, cria as pastas, instala o IClass, grava a configuração, configura o Caddy e o firewall, e liga tudo. Leva de 3 a 10 minutos. No fim aparece:
 
@@ -134,6 +136,31 @@ O IClass 3.2.0 está no ar.
 ```
 
 Se aparecer `ERRO:`, a própria mensagem diz o que fazer. Depois de resolver, rode o mesmo comando de novo. O instalador pode rodar quantas vezes for preciso: o que já está certo fica como está, inclusive o que você mudou na configuração (`/etc/iclass/iclass.env`).
+
+Se o instalador avisar que o SSH aceita entrar com senha, faça a parte abaixo.
+
+## Proteger o SSH
+
+O SSH fica aberto para a internet, e robôs tentam adivinhar senhas o dia inteiro. Quem entra com a chave SSH (passo 1) não precisa de senha: desligue a entrada com senha. O instalador não faz isso sozinho, porque quem ainda entra com senha ficaria trancado do lado de fora.
+
+1. **Confira que a chave funciona.** Deixe a janela do `ssh` de agora aberta. Abra **outra** janela do PowerShell e entre de novo:
+
+   ```powershell
+   ssh root@203.0.113.10
+   ```
+
+   Ela pode pedir a frase-senha da **chave** (a do passo 1). Se pedir a senha do **servidor**, pare aqui: a chave não está no servidor. Coloque a chave no campo de chave SSH do provedor (ou peça ajuda ao suporte dele) antes de continuar.
+2. **Desligue a senha.** No servidor:
+
+   ```bash
+   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' | sudo tee /etc/ssh/sshd_config.d/10-iclass.conf
+   sudo sshd -t && sudo systemctl reload ssh
+   ```
+
+   O arquivo começa com `10-` para valer antes de outros que o provedor tenha posto na mesma pasta (no SSH, a primeira linha que aparece vale). O `root` continua entrando, só com a chave.
+3. **Confira.** `sudo sshd -T | grep -Ei '^(passwordauthentication|permitrootlogin)'` mostra `passwordauthentication no` e `permitrootlogin without-password`. Em outra janela do PowerShell, entre de novo com a chave **antes** de fechar a janela de agora.
+
+Se um dia ficar trancado do lado de fora, o painel do provedor tem um "console" que entra no servidor sem SSH. Por ele, apague o arquivo (`sudo rm /etc/ssh/sshd_config.d/10-iclass.conf`) e rode `sudo systemctl reload ssh`.
 
 ## Passo 6: primeiro acesso
 
@@ -181,7 +208,7 @@ O backup no Drive usa um "cliente OAuth" seu: uma autorização que o seu Google
            K7MQ2-XW9PA-3HTRE-...
    ```
 
-   **Anote agora**, em papel e no gerenciador de senhas. Para conferir, o script pede o último grupo. Sem essa senha, ninguém abre os backups, nem você. Ela não aparece de novo.
+   **Anote agora**, em papel e no gerenciador de senhas (não no da conta Google: veja "Antes de começar"). Para conferir, o script pede o último grupo. Sem essa senha, ninguém abre os backups, nem você. Ela não aparece de novo.
 6. O script faz a primeira cópia. No seu Google Drive aparece a pasta **IClass-backup**, com nomes embaralhados dentro. É a cifra funcionando.
 
 A partir daí, a cópia roda sozinha às 04:30 e às 16:30 (hora da escola).
@@ -190,13 +217,13 @@ A partir daí, a cópia roda sozinha às 04:30 e às 16:30 (hora da escola).
 
 | O quê | Onde guardar | Para quê |
 |---|---|---|
-| Senha da cifra (6 grupos de 5) | papel em lugar trancado **e** gerenciador de senhas | abrir os backups (sem ela, eles não servem) |
+| Senha da cifra (6 grupos de 5) | papel em lugar trancado **e** gerenciador de senhas fora da conta Google | abrir os backups (sem ela, eles não servem) |
 | ID e chave secreta do cliente OAuth (passo 7) | gerenciador de senhas | ligar um servidor novo à mesma pasta do Drive |
 | Senha da conta Google dos backups, com verificação em duas etapas | gerenciador de senhas | entrar no Drive |
 | Acesso ao provedor do servidor, com verificação em duas etapas | gerenciador de senhas | criar, ver e apagar servidores |
 | Chave SSH (`id_ed25519`) e a frase-senha dela | pendrive guardado e gerenciador de senhas | entrar no servidor |
 
-Nunca guarde a senha da cifra no próprio Google Drive, nem num e-mail da mesma conta Google.
+Nunca guarde a senha da cifra no próprio Google Drive, num e-mail da mesma conta Google, nem no gerenciador de senhas do Google (o do Chrome ou do Android, que guarda as senhas na conta Google). Tudo isso fica na mesma conta dos backups: quem invadisse a conta teria os backups e a senha que os abre.
 
 ## Como o backup funciona
 
@@ -249,7 +276,7 @@ O teste de verdade é restaurar num servidor **separado**, como se o servidor da
    sudo /opt/iclass/scripts/restaurar-do-drive.sh --ultimo
    ```
 
-   Ele mostra o que tem no backup e pede para digitar `RESTAURAR`.
+   Ele mostra o que tem no backup e pede para digitar `RESTAURAR`. Com prova em andamento, ele recusa antes de perguntar (restaurar desliga o IClass e volta os dados para os do backup); `--mesmo-com-prova` passa por cima.
 7. Abra `https://teste-iclass.escola.com.br`, entre e confira: os alunos, as turmas, uma entrega recente, um arquivo enviado.
 8. Apague o servidor de teste no painel do provedor e o registro `teste-iclass` do DNS.
 
@@ -265,8 +292,10 @@ Se algum passo falhar, o backup tem um problema: resolva antes de precisar dele.
    ```
 
 - Com prova em andamento, ele recusa (os alunos perderiam alguns minutos). Espere a prova acabar. Em último caso, use `--mesmo-com-prova`.
-- Ele faz um backup antes, troca a versão e espera o IClass novo responder.
+- Ele confere o pacote (e os scripts do servidor que vêm nele) com o IClass ainda ligado. Pacote com problema é recusado sem desligar nada.
+- Depois faz um backup, troca a versão e espera o IClass novo responder.
 - Se a versão nova não responder, ele **volta sozinho** para a versão de antes, com os dados de antes da atualização, e avisa. Nada é apagado: o que a versão nova gravou fica em `/var/lib/iclass/dados/quarentena`.
+- Se algo falhar no meio (disco cheio, por exemplo), ele também põe a versão de antes de volta e liga o IClass de novo.
 - O servidor guarda a versão atual e a anterior. Os scripts do servidor também se atualizam com o pacote.
 
 ## Se o servidor cair
@@ -299,7 +328,7 @@ Comece pelo mais simples:
    2. Alugue um servidor novo (passo 1) e aponte o mesmo domínio para o IP novo (passo 3, trocando o valor do registro A).
    3. Instale a mesma versão, ou uma mais nova (passos 4 e 5).
    4. Faça como no ensaio: `configurar-drive.sh --senha-anotada` (com o mesmo cliente OAuth e a mesma conta Google) e depois `restaurar-do-drive.sh --ultimo`. **Aqui não desligue a cópia automática**: este é o servidor da escola. Ela volta sozinha depois da restauração.
-   5. Os trabalhos dos alunos e os arquivos enviados também voltam do Drive. Se a conexão cair só nessa parte, rode `sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos`.
+   5. Os trabalhos dos alunos e os arquivos enviados também voltam do Drive. Se a conexão cair só nessa parte, ou o script avisar que algum arquivo não veio, rode `sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos`. Se algo falhar no meio da restauração, o script liga o IClass de novo e diz o que ficou feito.
    6. Todos vão precisar entrar de novo no IClass.
 
 ### Esqueci a senha do administrador
@@ -321,12 +350,15 @@ Uma lista para conferir uma vez, depois da instalação, de preferência com alg
 
 - [ ] `https://iclass.escola.com.br` abre com o cadeado. `http://iclass.escola.com.br` vai sozinho para o `https://`.
 - [ ] `http://203.0.113.10:3000` (o IP com a porta do IClass) **não** abre de fora.
-- [ ] `sudo ufw status` mostra só 22 (e a sua porta de SSH), 80 e 443.
+- [ ] `sudo ufw status` mostra só 22 (e a sua porta de SSH) como `LIMIT`, e 80 e 443 como `ALLOW`.
+- [ ] Depois de "Proteger o SSH", entrar com senha é recusado: `ssh -o PubkeyAuthentication=no root@203.0.113.10` responde `Permission denied (publickey)`.
+- [ ] A rota de controle do IClass não abre de fora: `curl -s -o /dev/null -w '%{http_code}\n' https://iclass.escola.com.br/api/system/control/status` mostra `404`.
+- [ ] A administração do Caddy está desligada: no servidor, `curl -s http://127.0.0.1:2019/config/` não responde. (Por isso, depois de mudar o `/etc/caddy/Caddyfile` à mão, use `sudo systemctl restart caddy`; o `reload` não funciona.)
 - [ ] `sudo systemctl status iclass caddy` mostra os dois `active (running)`.
 - [ ] `systemctl list-timers iclass-backup-drive.timer` mostra o próximo horário da cópia.
 - [ ] `sudo systemd-analyze security iclass` mostra nota boa (`OK` ou `MEDIUM`), e o IClass funciona com essas proteções. Confira: entrar, enviar um arquivo, fazer um backup pela tela Sistema.
 - [ ] `sudo ls -l /etc/iclass` mostra `iclass.env` como `-rw-r----- root iclass`.
-- [ ] `sudo unattended-upgrade --dry-run` termina sem erro. No Ubuntu 22.04, o Caddy aparece nas origens permitidas.
+- [ ] `sudo unattended-upgrade --dry-run` termina sem erro. No Ubuntu 22.04, o Caddy e as correções de segurança do 24.04 (`noble-security`, só para o rclone) aparecem nas origens permitidas, e `apt-cache policy rclone` mostra o candidato vindo do `noble`.
 - [ ] Depois do passo 8, `sudo cat /var/lib/iclass/backup-drive/estado.json` mostra `"situacao": "ok"`, e a pasta `IClass-backup` do Drive tem nomes embaralhados.
 - [ ] Uma semana depois, o `estado.json` continua `"ok"`. Assim fica conferido que a autorização do Google não venceu com 7 dias (passo 7, item 4).
 - [ ] `sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-conferir` passa.

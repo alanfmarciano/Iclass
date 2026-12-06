@@ -19,8 +19,9 @@
 #                  rclone só enxerga o que ele mesmo criou no Drive: a pasta IClass-backup);
 #   iclass-cripto  a cifra (crypt) sobre iclass-drive:IClass-backup. Todo arquivo sai do
 #                  servidor já cifrado, com o nome cifrado também.
-# A senha da cifra é sorteada aqui e aparece UMA vez, para você anotar fora do Drive (papel
-# e gerenciador de senhas). Sem ela ninguém abre os backups, nem você. Ela nunca é trocada
+# A senha da cifra é sorteada aqui e aparece UMA vez, para você anotar fora da conta Google
+# dos backups (papel, e um gerenciador de senhas que não seja o do Google nem o do Chrome
+# dessa conta). Sem ela ninguém abre os backups, nem você. Ela nunca é trocada
 # por este script: refazer a configuração do zero é apagar o rclone.conf à mão.
 # Códigos de saída: 0 deu certo; 1 falhou (nada ficou pela metade); 2 uso errado.
 set -euo pipefail
@@ -31,7 +32,6 @@ source "$AQUI/comum.sh"
 
 readonly ALFABETO_SENHA=ABCDEFGHJKLMNPQRSTUVWXYZ23456789
 readonly TAMANHO_SENHA=30
-readonly RCLONE_MINIMO=1.56
 
 uso() {
     cat << 'FIM'
@@ -69,21 +69,11 @@ fi
 
 conferir_rclone() {
     command -v rclone > /dev/null || iclass_falhar 'O rclone não está instalado. Rode o instalador de novo: sudo /opt/iclass/scripts/instalar.sh --pacote <pacote>'
-    local linha versao
-    # Saída inteira numa variável (um "| head" no meio cortaria o rclone com SIGPIPE).
-    linha=$(rclone version 2> /dev/null) || linha=''
-    linha=${linha%%$'\n'*}
-    versao=''
-    if [[ $linha =~ v([0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then versao=${BASH_REMATCH[1]}; fi
-    if [[ -z $versao || $(iclass_comparar_versoes "$(normalizar_versao "$versao")" "$(normalizar_versao "$RCLONE_MINIMO")") == -1 ]]; then
-        iclass_falhar "O rclone deste servidor (${versao:-desconhecido}) é antigo demais para o Google Drive (precisa do $RCLONE_MINIMO ou mais novo). Use o Ubuntu 24.04, que já traz um rclone novo (docs/SERVIDOR.md)."
+    if ! iclass_rclone_serve; then
+        local versao
+        versao=$(iclass_versao_rclone)
+        iclass_falhar "O rclone deste servidor (${versao:-desconhecido}) é antigo demais para o Google Drive (precisa do ${ICLASS_RCLONE_MINIMO%.0} ou mais novo). Rode o instalador de novo, que instala um rclone novo também no Ubuntu 22.04: sudo /opt/iclass/scripts/instalar.sh --pacote <pacote>"
     fi
-}
-
-normalizar_versao() {
-    local v=$1
-    [[ $v =~ ^[0-9]+\.[0-9]+$ ]] && v=$v.0
-    printf '%s' "$v"
 }
 
 tem_secao() {
@@ -234,7 +224,8 @@ mostrar_senha_uma_vez() {
     iclass_dizer "        $grupos"
     iclass_dizer ''
     iclass_dizer 'Anote AGORA esta senha em papel e no seu gerenciador de senhas.'
-    iclass_dizer 'NÃO guarde no Google Drive nem no e-mail da mesma conta.'
+    iclass_dizer 'NÃO guarde na conta Google dos backups: nem no Drive, nem no e-mail, nem no'
+    iclass_dizer 'gerenciador de senhas do Google ou do Chrome ligado a essa conta.'
     iclass_dizer 'Ela não aparece de novo, e sem ela ninguém abre os backups (nem você).'
     iclass_dizer '================================================================='
     for tentativa in 1 2 3; do

@@ -1,8 +1,10 @@
 // atualizar.sh do servidor alugado (fase 4, trilha N, N8a), na simulação: backup antes
 // (backup-cli criar --dados da versão atual, com o IClass parado), troca pelo
 // versao-atual.txt, volta sozinha quando o /api/health da versão nova não responde (o backup
-// restaurado pela versão de antes), recusa com prova em andamento, versão igual ou mais
-// antiga, backup que falhou e atualização em paralelo; guarda só a versão atual e a anterior.
+// restaurado pela versão de antes, com os scripts e as unidades de antes), recusa com prova
+// em andamento, versão igual ou mais antiga, backup que falhou, scripts incompletos no pacote
+// (antes de desligar) e atualização em paralelo; uma falha no meio da troca põe tudo de volta
+// e liga o IClass; guarda só a versão atual e a anterior.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,13 +13,16 @@ const { spawn } = require('node:child_process');
 const sim = require('./fixtures/servidorSimulacao.js');
 
 const NO_WINDOWS = process.platform === 'win32' ? 'scripts bash do servidor Linux: não rodam no Windows' : false;
-const PULAR = NO_WINDOWS || (!sim.unzipDisponivel() && 'unzip não instalado neste computador');
-const TOKEN = 'token-de-controle-do-teste';
+const PULAR = NO_WINDOWS;
+// A forma do token de verdade (serverLifecycle.js): 64 algarismos hexadecimais.
+const TOKEN = 'ab12'.repeat(16);
 
 const ler = arquivo => fs.readFileSync(arquivo, 'utf8');
 
 // Servidor simulado com o IClass 3.2.0 instalado e o token da rota de controle gravado.
 async function servidorInstalado() {
+    // O unzip é dependência do instalar.sh no servidor (apt): sem ele, o teste falha (não pula).
+    assert.ok(sim.unzipDisponivel(), 'falta o unzip neste computador (apt install unzip)');
     const s = sim.criarSimulacao();
     const pacotes = path.join(s.topo, 'pacotes');
     const zip = await sim.criarPacote(pacotes, '3.2.0');
@@ -31,6 +36,9 @@ async function servidorInstalado() {
     return {
         s,
         programa,
+        runtime,
+        scripts: path.join(s.raiz, 'opt/iclass/scripts'),
+        unidade: nome => path.join(s.raiz, 'etc/systemd/system', nome),
         pacote: (versao, opcoes) => sim.criarPacote(pacotes, versao, opcoes),
         versao: () => ler(path.join(programa, 'versao-atual.txt')).trim(),
         versoes: () => fs.readdirSync(programa).filter(nome => /^\d/.test(nome) && nome !== 'versao-atual.txt').sort(),
@@ -59,6 +67,12 @@ test('[UC-SERVIDOR-051] atualizar.sh: backup antes pela versão atual, troca a v
         assert.equal(ler(path.join(srv.programa, 'versao-anterior.txt')), '3.2.0\n');
         assert.equal(ler(path.join(s.raiz, 'opt/iclass/scripts/LEIAME.md')), ler(path.join(sim.PASTA_SCRIPTS, 'LEIAME.md')));
         assert.equal(ler(path.join(s.raiz, 'etc/systemd/system/iclass-backup-drive.timer')), ler(path.join(sim.PASTA_SCRIPTS, 'iclass-backup-drive.timer')));
+        // A troca dos scripts é de pasta inteira e não deixa sobras; a trava fica em /run/lock.
+        ['scripts.novos', 'scripts.anterior', 'unidades.anterior', 'scripts.falhou'].forEach(nome => {
+            assert.equal(fs.existsSync(path.join(s.raiz, 'opt/iclass', nome)), false, nome);
+        });
+        assert.ok(fs.existsSync(path.join(s.raiz, 'run/lock/iclass-atualizar.lock')));
+        assert.equal(fs.existsSync(path.join(srv.programa, '.atualizando')), false);
 
         // O registro: a rota de controle (token num arquivo, nunca no comando), IClass
         // parado, backup pela backup-cli da 3.2.0 sem TEST_MODE, e só depois a troca.
@@ -69,7 +83,12 @@ test('[UC-SERVIDOR-051] atualizar.sh: backup antes pela versão atual, troca a v
         const backup = log.indexOf(`node[3.2.0] ${path.join(srv.programa, '3.2.0/backend/scripts/backup-cli.js')} criar --dados --destino ${backups} | dados=${path.join(s.raiz, 'var/lib/iclass/dados')} test_mode=ausente`);
         const ligou = log.indexOf('systemctl start iclass.service');
         assert.ok(controle >= 0 && controle < parou && parou < backup && backup < ligou, log.join('\n'));
+        // O token é lido como o usuário iclass (a pasta de dados é dele), não pelo root.
+        assert.ok(log.includes(`runuser -u iclass -- cat -- ${path.join(srv.runtime, 'control.token')}`), log.join('\n'));
+        assert.deepEqual(ler(path.join(s.estado, 'cabecalhos-controle')).trim().split('\n'), [`x-iclass-control: ${TOKEN}`]);
         assert.ok(log.includes('systemctl daemon-reload'));
+        // A pasta dos backups fica na pasta de dados (do IClass): criada como ele.
+        assert.ok(log.includes(`runuser -u iclass -- mkdir -p -- ${backups}`), log.join('\n'));
         assert.equal(log.some(linha => linha.includes(TOKEN)), false, 'o token não aparece em linha de comando');
         assert.equal(r.tudo.includes(TOKEN), false);
         const registro = Object.fromEntries(ler(path.join(srv.programa, 'ultima-atualizacao.txt')).trim().split('\n').map(linha => linha.split('=')));
@@ -95,11 +114,16 @@ test('[UC-SERVIDOR-051] atualizar.sh: backup antes pela versão atual, troca a v
     }
 });
 
-test('[UC-SERVIDOR-051] atualizar.sh volta sozinho quando a versão nova não responde: versão e dados de antes', { skip: PULAR }, async () => {
+test('[UC-SERVIDOR-051] atualizar.sh volta sozinho quando a versão nova não responde: versão, scripts, unidades e dados de antes', { skip: PULAR }, async () => {
     const srv = await servidorInstalado();
     const { s } = srv;
     try {
-        const zip = await srv.pacote('3.3.0');
+        // Os scripts e as unidades de agora diferentes dos do pacote novo: voltam como estavam.
+        fs.appendFileSync(path.join(srv.scripts, 'LEIAME.md'), '\nantigo\n');
+        fs.appendFileSync(srv.unidade('iclass-backup-drive.timer'), '\n# antigo\n');
+        const leiameAntes = ler(path.join(srv.scripts, 'LEIAME.md'));
+        const timerAntes = ler(srv.unidade('iclass-backup-drive.timer'));
+        const zip = await srv.pacote('3.3.0', { scriptsServidor: true });
         const r = s.rodar('atualizar.sh', ['--pacote', zip], { env: { SIM_VERSOES_QUEBRADAS: '3.3.0' } });
         assert.equal(r.codigo, 3, r.tudo);
         assert.match(r.saida, /a versão 3\.3\.0 não respondeu/);
@@ -108,6 +132,11 @@ test('[UC-SERVIDOR-051] atualizar.sh volta sozinho quando a versão nova não re
         assert.equal(srv.versao(), '3.2.0');
         assert.equal(fs.existsSync(path.join(srv.programa, 'versao-anterior.txt')), false);
         assert.ok(srv.ativo());
+        assert.equal(ler(path.join(srv.scripts, 'LEIAME.md')), leiameAntes);
+        assert.equal(ler(srv.unidade('iclass-backup-drive.timer')), timerAntes);
+        ['scripts.novos', 'scripts.anterior', 'unidades.anterior', 'scripts.falhou'].forEach(nome => {
+            assert.equal(fs.existsSync(path.join(s.raiz, 'opt/iclass', nome)), false, nome);
+        });
         const log = s.log();
         const { backup } = Object.fromEntries(ler(path.join(srv.programa, 'ultima-atualizacao.txt')).trim().split('\n').map(linha => linha.split('=')));
         // A volta: parar, restaurar o backup com a backup-cli da versão de antes, ligar.
@@ -217,7 +246,9 @@ test('[UC-SERVIDOR-051] atualizar.sh: backup que falhou não troca nada e liga o
 test('[UC-SERVIDOR-051] atualizar.sh: uma atualização por vez', { skip: PULAR }, async () => {
     const srv = await servidorInstalado();
     const { s } = srv;
-    const trava = spawn('bash', ['-c', 'exec 9> "$1"; flock 9; echo pronto; sleep 60', 'trava', path.join(srv.programa, '.atualizando')]);
+    // A trava fica em /run/lock (some quando o servidor reinicia).
+    fs.mkdirSync(path.join(s.raiz, 'run/lock'), { recursive: true });
+    const trava = spawn('bash', ['-c', 'exec 9> "$1"; flock 9; echo pronto; sleep 60', 'trava', path.join(s.raiz, 'run/lock/iclass-atualizar.lock')]);
     try {
         await new Promise((resolve, reject) => {
             trava.stdout.on('data', dados => { if (String(dados).includes('pronto')) resolve(); });
@@ -230,6 +261,134 @@ test('[UC-SERVIDOR-051] atualizar.sh: uma atualização por vez', { skip: PULAR 
         assert.equal(s.log().some(linha => /^systemctl stop/.test(linha)), false);
     } finally {
         trava.kill();
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-051] atualizar.sh: pacote com os scripts do servidor incompletos é recusado antes de desligar o IClass', { skip: PULAR }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    try {
+        const leiameAntes = ler(path.join(srv.scripts, 'LEIAME.md'));
+        const zip = await srv.pacote('3.3.0', { scriptsServidor: true, semArquivos: ['scripts/servidor/backup-drive.sh'] });
+        const r = s.rodar('atualizar.sh', ['--pacote', zip]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /O pacote 3\.3\.0 veio com os scripts do servidor incompletos \(falta backup-drive\.sh\)\. Nada mudou: o IClass continua na versão 3\.2\.0, ligado\./);
+        assert.equal(srv.versao(), '3.2.0');
+        assert.deepEqual(srv.versoes(), ['3.2.0']);
+        assert.ok(srv.ativo());
+        assert.equal(s.log().some(linha => /^systemctl (stop|daemon-reload)/.test(linha)), false, s.log().join('\n'));
+        assert.equal(ler(path.join(srv.scripts, 'LEIAME.md')), leiameAntes);
+        assert.equal(fs.existsSync(path.join(s.raiz, 'opt/iclass/scripts.novos')), false);
+        // Sem o comum.sh, também.
+        const semComum = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.1', { scriptsServidor: true, semArquivos: ['scripts/servidor/comum.sh'] })]);
+        assert.equal(semComum.codigo, 1, semComum.tudo);
+        assert.match(semComum.erro, /incompletos \(falta o comum\.sh\)/);
+        assert.equal(srv.versao(), '3.2.0');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-051] atualizar.sh usa a lista de arquivos do comum.sh NOVO: um arquivo renomeado na versão nova passa', { skip: PULAR }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    try {
+        const comum = ler(path.join(sim.PASTA_SCRIPTS, 'comum.sh'));
+        const comumNovo = comum.replace(/(ICLASS_ARQUIVOS_MODELOS=\([^)]*)\bLEIAME\.md\b/, '$1LEIA-ME.md');
+        assert.notEqual(comumNovo, comum);
+        const zip = await srv.pacote('3.3.0', {
+            scriptsServidor: true,
+            extra: { 'scripts/servidor/comum.sh': comumNovo, 'scripts/servidor/LEIA-ME.md': '# Leia-me novo\n' },
+            semArquivos: ['scripts/servidor/LEIAME.md'],
+        });
+        const r = s.rodar('atualizar.sh', ['--pacote', zip]);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.equal(srv.versao(), '3.3.0');
+        assert.equal(ler(path.join(srv.scripts, 'LEIA-ME.md')), '# Leia-me novo\n');
+        // A pasta é trocada inteira: o arquivo que saiu da lista não fica para trás.
+        assert.equal(fs.existsSync(path.join(srv.scripts, 'LEIAME.md')), false);
+        assert.equal(ler(path.join(srv.scripts, 'comum.sh')), comumNovo);
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-051] atualizar.sh: falha no meio da troca (daemon-reload) põe versão, scripts e unidades de antes de volta e liga o IClass', { skip: PULAR }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    try {
+        fs.appendFileSync(path.join(srv.scripts, 'LEIAME.md'), '\nantigo\n');
+        fs.appendFileSync(srv.unidade('iclass-backup-drive.timer'), '\n# antigo\n');
+        const leiameAntes = ler(path.join(srv.scripts, 'LEIAME.md'));
+        const timerAntes = ler(srv.unidade('iclass-backup-drive.timer'));
+        fs.writeFileSync(path.join(s.estado, 'falhar-daemon-reload'), '');
+        const r = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.0', { scriptsServidor: true })]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /Failed to reload daemon/);
+        assert.match(r.erro, /A versão, os scripts e as unidades de antes voltaram, e o IClass foi ligado de novo na versão 3\.2\.0, com os mesmos dados/);
+        assert.equal(srv.versao(), '3.2.0');
+        assert.equal(fs.existsSync(path.join(srv.programa, 'versao-anterior.txt')), false);
+        assert.equal(ler(path.join(srv.scripts, 'LEIAME.md')), leiameAntes);
+        assert.equal(ler(srv.unidade('iclass-backup-drive.timer')), timerAntes);
+        ['scripts.novos', 'scripts.anterior', 'unidades.anterior', 'scripts.falhou'].forEach(nome => {
+            assert.equal(fs.existsSync(path.join(s.raiz, 'opt/iclass', nome)), false, nome);
+        });
+        assert.ok(srv.ativo());
+        const log = s.log();
+        // A versão nova nem ligou: os dados não são restaurados (não foram mexidos).
+        assert.equal(log.some(linha => / restaurar /.test(linha)), false, log.join('\n'));
+        assert.equal(log.filter(linha => linha === 'systemctl daemon-reload').length, 2);
+        assert.ok(log.lastIndexOf('systemctl daemon-reload') < log.lastIndexOf('systemctl start iclass.service'));
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-051] atualizar.sh: token de controle que é um link ou fora da forma não é lido nem mandado', { skip: PULAR }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    try {
+        const tokenArquivo = path.join(srv.runtime, 'control.token');
+        // Um link plantado na pasta de dados (do IClass) apontando para um arquivo do root.
+        const segredo = path.join(s.topo, 'segredo-do-root');
+        fs.writeFileSync(segredo, `${TOKEN}\n`);
+        fs.rmSync(tokenArquivo);
+        fs.symlinkSync(segredo, tokenArquivo);
+        const r = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.0')], { env: { SIM_PROVAS: '2', SIM_TOKEN: TOKEN } });
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(r.saida, /não deu para saber se há prova em andamento/);
+        assert.equal(s.log().some(linha => linha.includes('control.token') || linha.includes('segredo-do-root')), false, s.log().join('\n'));
+        assert.equal(fs.existsSync(path.join(s.estado, 'cabecalhos-controle')), false, 'nada foi mandado para a rota de controle');
+        // Conteúdo fora da forma do token (64 hexadecimais): não vai para o cabeçalho.
+        fs.rmSync(tokenArquivo);
+        fs.writeFileSync(tokenArquivo, 'token-de-controle-do-teste\n');
+        const r2 = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.4.0')], { env: { SIM_PROVAS: '2', SIM_TOKEN: 'token-de-controle-do-teste' } });
+        assert.equal(r2.codigo, 0, r2.tudo);
+        assert.match(r2.saida, /não deu para saber se há prova em andamento/);
+        assert.equal(fs.existsSync(path.join(s.estado, 'cabecalhos-controle')), false);
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-051] atualizar.sh: falha depois de desligar e antes de trocar (pasta dos backups é um link quebrado) liga o IClass de novo', { skip: PULAR }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    try {
+        const backups = path.join(s.raiz, 'var/lib/iclass/dados/backups');
+        fs.symlinkSync(path.join(s.topo, 'nao-existe'), backups);
+        const r = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.0', { scriptsServidor: true })]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /a atualização parou antes de trocar a versão \(mensagem acima\)\. Nada foi atualizado: o IClass continua na versão 3\.2\.0 e foi ligado de novo\./);
+        assert.equal(srv.versao(), '3.2.0');
+        assert.ok(srv.ativo());
+        assert.equal(fs.existsSync(path.join(s.raiz, 'opt/iclass/scripts.novos')), false);
+        assert.equal(fs.existsSync(path.join(s.topo, 'nao-existe')), false, 'o root não segue o link');
+        const log = s.log();
+        assert.ok(log.indexOf('systemctl stop iclass.service') >= 0 && log.indexOf('systemctl stop iclass.service') < log.indexOf('systemctl start iclass.service'), log.join('\n'));
+        assert.equal(log.some(linha => /backup-cli/.test(linha)), false);
+    } finally {
         s.apagar();
     }
 });

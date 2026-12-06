@@ -57,6 +57,11 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 # AF_NETLINK: o Node lê os endereços de rede do servidor (os.networkInterfaces).
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# Rede só dentro do próprio servidor: o Caddy chega pelo 127.0.0.1, e o IClass não faz
+# pedidos para fora. Se ele for invadido, não manda dados para a internet nem alcança outro
+# serviço da rede do provedor.
+IPAddressDeny=any
+IPAddressAllow=localhost
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM

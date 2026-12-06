@@ -4,6 +4,7 @@
 #   sudo /opt/iclass/scripts/restaurar-do-drive.sh --listar
 #   sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-conferir [--ultimo | --arquivo <nome.zip>]
 #   sudo /opt/iclass/scripts/restaurar-do-drive.sh [--ultimo | --arquivo <nome.zip>] [--sem-arquivos] [--sim]
+#        [--mesmo-com-prova]
 #   sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos
 #
 # Passos:
@@ -13,17 +14,20 @@
 #     manifesto, integridade e contagens do banco, estrutura);
 #  --so-conferir para aqui: é o teste de restauração do mês, sem mexer em nada do IClass
 #     (o resultado fica em /var/lib/iclass/backup-drive/conferencia.json);
-#  3. pede RESTAURAR digitado (--sim pula a pergunta), desliga o IClass e chama a
-#     restauração do próprio IClass: backend/scripts/backup-cli.js restaurar, a mesma do
-#     "Restaurar um backup" do launcher (launcher.js restaurar), com o serviço parado. O
-#     banco e as pastas de agora vão para /var/lib/iclass/dados/quarentena (nada é apagado);
+#  3. com prova em andamento, recusa, como o "Restaurar um backup" do launcher do Windows
+#     (--mesmo-com-prova passa por cima); pede RESTAURAR digitado (--sim pula a pergunta),
+#     desliga o IClass e chama a restauração do próprio IClass: backend/scripts/backup-cli.js
+#     restaurar, a mesma do launcher (launcher.js restaurar), com o serviço parado. O banco e
+#     as pastas de agora vão para /var/lib/iclass/dados/quarentena (nada é apagado);
 #  4. traz do Drive os arquivos enviados (uploads) e os trabalhos dos alunos (entregas) que
-#     faltam aqui, sem trocar nenhum que já existe (--sem-arquivos pula);
+#     faltam aqui, sem trocar nenhum que já existe (--sem-arquivos pula). A cópia roda como o
+#     usuário iclass (a pasta de dados é dele); um arquivo que não copiou não para os outros;
 #  5. liga o IClass, espera ele responder e tira a pausa da cópia para o Drive.
+# Qualquer falha depois de desligar o IClass liga ele de novo e diz o que ficou feito.
 # --so-arquivos faz só o passo 4, com o IClass ligado (para completar uma restauração em que
 # a conexão caiu no meio dos arquivos): não mexe no banco.
-# Códigos de saída: 0 deu certo; 1 falhou ou foi cancelado (a mensagem diz o que ficou como
-# estava); 2 uso errado.
+# Códigos de saída: 0 deu certo; 1 falhou, foi cancelado ou parte dos arquivos não veio (a
+# mensagem diz o que ficou feito e o que fazer); 2 uso errado.
 set -euo pipefail
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -40,6 +44,8 @@ Uso: sudo /opt/iclass/scripts/restaurar-do-drive.sh [opções]
   --sem-arquivos        não traz do Drive os uploads e os trabalhos dos alunos
   --so-arquivos         só traz do Drive os uploads e trabalhos que faltam (não mexe no banco)
   --sim                 não pergunta (para scripts)
+  --mesmo-com-prova     restaura mesmo com prova em andamento (os alunos perdem o que
+                        fizeram depois do backup)
   --ajuda               mostra esta ajuda
 FIM
 }
@@ -50,6 +56,7 @@ SO_CONFERIR=0
 SEM_ARQUIVOS=0
 SO_ARQUIVOS=0
 SEM_PERGUNTA=0
+MESMO_COM_PROVA=0
 ARGUMENTOS=("$@")
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -61,6 +68,7 @@ while [[ $# -gt 0 ]]; do
         --sem-arquivos) SEM_ARQUIVOS=1; shift ;;
         --so-arquivos) SO_ARQUIVOS=1; shift ;;
         --sim) SEM_PERGUNTA=1; shift ;;
+        --mesmo-com-prova) MESMO_COM_PROVA=1; shift ;;
         --simular) SIMULAR=1; shift ;;
         --ajuda|-h|--help) uso; exit 0 ;;
         *) printf 'Opção desconhecida: %s\n\n' "$1" >&2; uso >&2; exit 2 ;;
@@ -82,8 +90,27 @@ VERSAO=$(iclass_ler_versao "$PONTEIRO")
 [[ -n $VERSAO ]] || iclass_falhar 'O IClass não está instalado neste servidor. Rode antes o instalar.sh (docs/SERVIDOR.md).'
 
 TRABALHO=$DRIVE_DIR/restaurar
-limpar_trabalho() {
-    rm -rf -- "$TRABALHO"
+# Onde a restauração está, para o que fazer se algo falhar no meio (ao_sair): o IClass foi
+# desligado (PARADO) e o banco já foi restaurado (RESTAUROU).
+PARADO=0
+RESTAUROU=0
+
+# Na saída: apaga a pasta de trabalho e, se o IClass ficou desligado por uma falha no meio,
+# liga ele de novo e diz o que ficou feito.
+ao_sair() {
+    local codigo=$?
+    trap - EXIT
+    rm -rf -- "$TRABALHO" || true
+    if [[ $PARADO == 1 ]]; then
+        iclass_ligar start > /dev/null 2>&1 || true
+        if [[ $RESTAUROU == 1 ]]; then
+            printf 'ERRO: o banco do backup foi restaurado, mas a restauração parou depois disso (mensagem acima). O IClass foi ligado de novo. Se faltarem arquivos enviados ou trabalhos dos alunos, complete com: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos\n' >&2
+        else
+            printf 'ERRO: a restauração parou antes de mexer no banco (mensagem acima). Nada mudou, e o IClass foi ligado de novo.\n' >&2
+        fi
+        (( codigo != 0 )) || codigo=1
+    fi
+    exit "$codigo"
 }
 
 # Backups do Drive: "carimbo nome tamanho", do mais antigo para o mais novo.
@@ -114,24 +141,23 @@ gravar_conferencia() {
     chown "$ICLASS_USUARIO_BACKUP:$ICLASS_USUARIO" "$DRIVE_DIR/conferencia.json"
 }
 
-# Copia de <origem> para <destino> só os arquivos que faltam (nunca troca um que existe).
+# Copia de <origem> (a pasta de trabalho, do iclass-backup) para <destino> (na pasta de dados
+# do IClass) só os arquivos que faltam, nunca trocando um que existe. A cópia roda como o
+# usuário iclass (iclass_copiar_o_que_falta no comum.sh): o root nunca escreve na pasta de
+# dados, onde o processo do IClass (que fica na internet) também escreve e poderia ter
+# plantado um link para uma pasta do sistema.
 copiar_o_que_falta() {
-    local origem=$1 destino=$2 arquivo relativo novos=0
+    local origem=$1 destino=$2 resultado novos falhas
     [[ -d $origem ]] || return 0
-    if [[ ! -d $destino ]]; then
-        iclass_pasta "$destino" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
-    fi
-    while IFS= read -r -d '' arquivo; do
-        relativo=${arquivo#"$origem"/}
-        [[ -e $destino/$relativo ]] && continue
-        mkdir -p -- "$(dirname -- "$destino/$relativo")"
-        cp -p -- "$arquivo" "$destino/$relativo"
-        novos=$((novos + 1))
-    done < <(find "$origem" -type f -print0)
-    if (( novos > 0 )); then
-        chown -R "$ICLASS_USUARIO:$ICLASS_USUARIO" "$destino"
-    fi
+    # shellcheck disable=SC2016 # o $1 e o "$@" são do bash de dentro
+    resultado=$(runuser -u "$ICLASS_USUARIO" -- bash -c 'source "$1"; shift; iclass_copiar_o_que_falta "$@"' iclass-copia "$AQUI/comum.sh" "$origem" "$destino") || resultado='0 1'
+    read -r novos falhas <<< "$resultado"
+    [[ $novos =~ ^[0-9]+$ && $falhas =~ ^[0-9]+$ ]] || { novos=0; falhas=1; }
     iclass_dizer "  $(basename -- "$destino"): $novos arquivo(s) trazido(s) do Drive."
+    if (( falhas > 0 )); then
+        ARQUIVOS_FALHARAM=1
+        iclass_aviso "$falhas arquivo(s) de $(basename -- "$destino") não foram copiados (mensagem acima: disco cheio, ou uma pasta que é um link quebrado). Os outros vieram. Depois de resolver, rode: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos"
+    fi
 }
 
 # Traz do Drive (arquivos/uploads e arquivos/entregas) o que falta aqui.
@@ -155,9 +181,9 @@ trazer_arquivos() {
 ARQUIVOS_FALHARAM=0
 
 if [[ $SO_ARQUIVOS == 1 ]]; then
-    limpar_trabalho
+    rm -rf -- "$TRABALHO"
     iclass_pasta "$TRABALHO" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO" 0750
-    trap limpar_trabalho EXIT
+    trap ao_sair EXIT
     trazer_arquivos
     [[ $ARQUIVOS_FALHARAM == 0 ]] || exit 1
     iclass_titulo 'Pronto'
@@ -193,9 +219,9 @@ else
 fi
 iclass_dizer "Backup escolhido: $NOME ($(iclass_data_do_carimbo "$(iclass_carimbo_backup "$NOME")"), $(tamanho_legivel "$TAMANHO"))."
 
-limpar_trabalho
+rm -rf -- "$TRABALHO"
 iclass_pasta "$TRABALHO" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO" 0750
-trap limpar_trabalho EXIT
+trap ao_sair EXIT
 
 iclass_titulo 'Baixando e decifrando'
 iclass_rclone copyto "$ICLASS_REMOTO_CRIPTO:backups/$NOME" "$TRABALHO/$NOME" \
@@ -238,6 +264,16 @@ fi
 # --- restaurar ---------------------------------------------------------------------------
 
 iclass_titulo 'Restaurar'
+# Restaurar desliga o IClass: com prova em andamento, recusa (como o launcher do Windows).
+if [[ $MESMO_COM_PROVA == 0 ]]; then
+    PROVAS=$(iclass_provas_em_andamento)
+    if [[ -n $PROVAS && $PROVAS -gt 0 ]]; then
+        iclass_falhar "Há $PROVAS prova(s) em andamento agora. Restaurar desliga o IClass e volta os dados para os do backup: espere a prova terminar. Se precisar mesmo agora, rode de novo com --mesmo-com-prova. Nada mudou."
+    fi
+    if [[ -z $PROVAS ]] && systemctl is-active --quiet "$ICLASS_SERVICO"; then
+        iclass_aviso 'não deu para saber se há prova em andamento (a rota de controle do IClass não respondeu). Se houver, espere ela terminar.'
+    fi
+fi
 iclass_dizer "O IClass vai ficar com os dados do backup $NOME."
 iclass_dizer 'Os dados de agora vão para /var/lib/iclass/dados/quarentena (nada é apagado). Todos vão precisar entrar de novo.'
 if [[ $SEM_PERGUNTA != 1 ]]; then
@@ -249,12 +285,15 @@ if [[ $SEM_PERGUNTA != 1 ]]; then
     fi
 fi
 
+PARADO=1
 systemctl stop "$ICLASS_SERVICO"
 if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js restaurar "$TRABALHO/$NOME" --sim; then
+    PARADO=0
     iclass_ligar start || true
     gravar_conferencia falhou false
     iclass_falhar 'A restauração falhou e o IClass voltou como estava (a mensagem do IClass está acima). Ele foi ligado de novo.'
 fi
+RESTAUROU=1
 
 if [[ $SEM_ARQUIVOS != 1 ]]; then
     trazer_arquivos
@@ -262,6 +301,7 @@ fi
 
 iclass_titulo 'Ligando'
 iclass_ligar start
+PARADO=0
 rm -f -- "$PAUSA_DRIVE"
 gravar_conferencia ok true
 if ! iclass_esperar_saude "$VERSAO"; then
@@ -272,4 +312,5 @@ iclass_dizer "O IClass está com os dados do backup $NOME. Todos precisam entrar
 iclass_dizer 'A cópia automática para o Google Drive volta a rodar no próximo horário.'
 if [[ $ARQUIVOS_FALHARAM == 1 ]]; then
     iclass_aviso 'parte dos arquivos enviados ou dos trabalhos não veio do Drive (mensagem acima). O IClass funciona; para completar, rode: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos'
+    exit 1
 fi

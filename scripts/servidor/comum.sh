@@ -25,6 +25,9 @@ readonly ICLASS_REMOTO_CRIPTO=iclass-cripto
 readonly ICLASS_PASTA_NO_DRIVE=IClass-backup
 readonly ICLASS_PADRAO_VERSAO='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 readonly ICLASS_PATH_PADRAO=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# O rclone mais antigo que ainda funciona com o Google Drive de hoje (o do Ubuntu 22.04, 1.53,
+# não serve; o do 24.04, 1.60, serve).
+readonly ICLASS_RCLONE_MINIMO=1.56.0
 # O que vai desta pasta para /opt/iclass/scripts (as unidades do systemd chamam de lá) e as
 # unidades que vão para /etc/systemd/system.
 readonly -a ICLASS_ARQUIVOS_SCRIPTS=(comum.sh instalar.sh atualizar.sh configurar-drive.sh backup-drive.sh restaurar-do-drive.sh iclass-iniciar.sh)
@@ -47,7 +50,8 @@ iclass_titulo() {
     printf '\n== %s\n' "$*"
 }
 
-# Mensagem de erro em português simples, dizendo o que fazer, e sai.
+# Mensagem de erro em português simples, dizendo o que fazer, e sai. ICLASS_MENSAGEM_DADA
+# avisa o "trap" de saída do script que a mensagem já foi dada.
 iclass_falhar() {
     local codigo=1
     if [[ $# -gt 1 && $1 =~ ^[0-9]+$ ]]; then
@@ -55,6 +59,7 @@ iclass_falhar() {
         shift
     fi
     printf 'ERRO: %s\n' "$*" >&2
+    ICLASS_MENSAGEM_DADA=1
     exit "$codigo"
 }
 
@@ -101,6 +106,8 @@ iclass_preparar() {
     REGISTRO_ATUALIZACAO=$PROGRAMA/ultima-atualizacao.txt
     ESTADO_DRIVE=$DRIVE_DIR/estado.json
     PAUSA_DRIVE=$DRIVE_DIR/pausado
+    # Trava do atualizar.sh em /run/lock (some quando o servidor reinicia).
+    TRAVA_ATUALIZACAO=$RAIZ/run/lock/iclass-atualizar.lock
 }
 
 # Na simulação, cada comando listado precisa ser o falso de ICLASS_SIM_BIN.
@@ -326,9 +333,55 @@ iclass_extrair_pacote() {
     mv -T -- "$provisorio" "$final"
 }
 
+# Lê a lista de arquivos que uma pasta de scripts do servidor diz ter, pelo comum.sh DELA
+# (num bash à parte: uma versão nova pode acrescentar ou renomear um script sem quebrar o
+# atualizar.sh de uma versão antiga). Define LISTA_SCRIPTS, LISTA_MODELOS e LISTA_UNIDADES.
+# Devolve 1, com o motivo em LISTA_PROBLEMA, quando falta o comum.sh, quando ele não diz a
+# lista ou quando falta algum arquivo dela.
+iclass_ler_lista_da_pasta() {
+    local pasta=$1 saida linha tipo nome
+    LISTA_SCRIPTS=()
+    LISTA_MODELOS=()
+    LISTA_UNIDADES=()
+    LISTA_PROBLEMA=''
+    if [[ ! -f $pasta/comum.sh || -L $pasta/comum.sh ]]; then
+        LISTA_PROBLEMA='falta o comum.sh'
+        return 1
+    fi
+    # shellcheck disable=SC2016 # o $1 e as listas são do bash de dentro
+    if ! saida=$(env -i "PATH=$ICLASS_PATH_PADRAO" bash -c 'set -euo pipefail; source "$1"; printf "script %s\n" "${ICLASS_ARQUIVOS_SCRIPTS[@]}"; printf "modelo %s\n" "${ICLASS_ARQUIVOS_MODELOS[@]}"; printf "unidade %s\n" "${ICLASS_UNIDADES[@]}"' iclass-lista "$pasta/comum.sh" 2> /dev/null); then
+        LISTA_PROBLEMA='o comum.sh não diz a lista de arquivos'
+        return 1
+    fi
+    while IFS= read -r linha; do
+        tipo=${linha%% *}
+        nome=${linha#* }
+        if [[ ! $nome =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            LISTA_PROBLEMA="nome de arquivo inválido na lista ($nome)"
+            return 1
+        fi
+        if [[ ! -f $pasta/$nome || -L $pasta/$nome ]]; then
+            LISTA_PROBLEMA="falta $nome"
+            return 1
+        fi
+        case $tipo in
+            script) LISTA_SCRIPTS+=("$nome") ;;
+            modelo) LISTA_MODELOS+=("$nome") ;;
+            unidade)
+                [[ $nome == *.service || $nome == *.timer ]] || { LISTA_PROBLEMA="unidade inválida na lista ($nome)"; return 1; }
+                LISTA_UNIDADES+=("$nome") ;;
+        esac
+    done <<< "$saida"
+    if [[ ${#LISTA_SCRIPTS[@]} -eq 0 ]]; then
+        LISTA_PROBLEMA='o comum.sh não diz a lista de arquivos'
+        return 1
+    fi
+}
+
 # Copia os scripts e modelos de <origem> (a pasta scripts/servidor) para /opt/iclass/scripts
 # e as unidades para /etc/systemd/system. Define SCRIPTS_MUDARAM e UNIDADES_MUDARAM (1 quando
-# algo mudou).
+# algo mudou). É o caminho do instalar.sh (a lista é a do comum.sh que está rodando, que veio
+# na mesma pasta); o atualizar.sh prepara a pasta nova antes de desligar o IClass.
 iclass_instalar_scripts() {
     local origem=$1 arquivo
     SCRIPTS_MUDARAM=0
@@ -437,7 +490,78 @@ iclass_esperar_saude() {
     done
 }
 
+# Quantas provas estão em andamento agora, pela rota de controle do IClass (só no próprio
+# servidor, com o token que ele grava ao ligar em dados/runtime/control.token). Vazio quando
+# não deu para saber. A pasta de dados é do IClass (que fica na internet): o token é lido como
+# o usuário iclass, e um link no lugar dele é recusado, para nunca levar o root a ler outro
+# arquivo e mandar o conteúdo para o processo do IClass; e só vai no cabeçalho com a forma do
+# token (64 algarismos hexadecimais). O cabeçalho vai por um arquivo (curl -H @arquivo),
+# nunca na linha de comando.
+iclass_provas_em_andamento() {
+    local token_arquivo=$DADOS/runtime/control.token token='' cabecalho corpo porta
+    [[ -f $token_arquivo && ! -L $token_arquivo ]] || return 0
+    token=$(runuser -u "$ICLASS_USUARIO" -- cat -- "$token_arquivo" 2> /dev/null) || return 0
+    token=${token//[[:space:]]/}
+    [[ $token =~ ^[0-9a-f]{64}$ ]] || return 0
+    porta=$(iclass_valor PORT 3000)
+    cabecalho=$(mktemp)
+    chmod 0600 "$cabecalho"
+    printf 'x-iclass-control: %s\n' "$token" > "$cabecalho"
+    corpo=$(curl -sS --max-time 5 -H "@$cabecalho" "http://127.0.0.1:${porta}/api/system/control/status" 2> /dev/null) || corpo=''
+    rm -f -- "$cabecalho"
+    if [[ $corpo =~ \"provasEmAndamento\"[[:space:]]*:[[:space:]]*([0-9]+) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
+# Copia de <origem> para <destino> só os arquivos que faltam: nunca troca um que existe (nem
+# um link, mesmo quebrado). Roda como o usuário iclass (restaurar-do-drive.sh chama por
+# runuser), porque <destino> fica na pasta de dados do IClass: um link que alguém plantou ali
+# só leva aonde o próprio iclass já escreve. Uma cópia que falha (disco cheio, pasta que é um
+# link quebrado) não para as outras. Imprime "<copiados> <falhas>".
+iclass_copiar_o_que_falta() {
+    local origem=$1 destino=$2 arquivo relativo alvo novos=0 falhas=0
+    if ! mkdir -p -- "$destino"; then
+        printf '0 1\n'
+        return 0
+    fi
+    while IFS= read -r -d '' arquivo; do
+        relativo=${arquivo#"$origem"/}
+        alvo=$destino/$relativo
+        if [[ -e $alvo || -L $alvo ]]; then
+            continue
+        fi
+        if mkdir -p -- "${alvo%/*}" && cp --preserve=timestamps -- "$arquivo" "$alvo"; then
+            novos=$((novos + 1))
+        else
+            falhas=$((falhas + 1))
+        fi
+    done < <(find "$origem" -type f -print0)
+    printf '%s %s\n' "$novos" "$falhas"
+}
+
 # --- rclone (backup no Google Drive) ---------------------------------------------------
+
+# Versão do rclone deste servidor (1.60.1), ou vazio quando não há rclone.
+iclass_versao_rclone() {
+    local linha='' versao=''
+    command -v rclone > /dev/null || return 0
+    # Saída inteira numa variável (um "| head" no meio cortaria o rclone com SIGPIPE).
+    linha=$(rclone version 2> /dev/null) || linha=''
+    linha=${linha%%$'\n'*}
+    if [[ $linha =~ v([0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
+        versao=${BASH_REMATCH[1]}
+        [[ $versao =~ ^[0-9]+\.[0-9]+$ ]] && versao=$versao.0
+    fi
+    printf '%s' "$versao"
+}
+
+# O rclone deste servidor serve para o Google Drive (ICLASS_RCLONE_MINIMO ou mais novo)?
+iclass_rclone_serve() {
+    local versao
+    versao=$(iclass_versao_rclone)
+    [[ -n $versao && $(iclass_comparar_versoes "$versao" "$ICLASS_RCLONE_MINIMO") != -1 ]]
+}
 
 # rclone com a configuração do IClass, sempre como o usuário iclass-backup (dono da
 # configuração: o token do Google, renovado pelo próprio rclone, continua legível por ele).
@@ -451,13 +575,25 @@ iclass_rclone() {
 }
 
 # Filtro para a saída do rclone que vai para a tela ou para o journal: esconde o valor de
-# token, segredo do cliente e senha (as linhas "chave = valor" da configuração, e os pares
-# "access_token": "..." e refresh_token=... de uma mensagem de erro).
+# token, segredo do cliente e senha em todos os jeitos que o rclone mostra:
+#   - as linhas da configuração, "chave = valor" (rclone 1.60) ou "- chave: valor" e
+#     "chave: valor" (outras versões);
+#   - os pares "access_token": "..." e refresh_token=... de uma mensagem de erro;
+#   - o pedido 'rclone authorize "drive" "<base64>"' do modo sem navegador, cujo base64 leva
+#     o ID e a chave do cliente (aqui a autorização vai pelo túnel do SSH);
+#   - e, onde quer que apareçam, os formatos conhecidos do Google: base64 de JSON ou JWT
+#     (eyJ..., com todas as partes do JWT), chave de cliente (GOCSPX-...), token de acesso
+#     (ya29....) e de renovação (1//...).
 iclass_sem_segredos() {
     sed -u -E \
-        -e 's/^([[:space:]]*(client_secret|token|password|password2)[[:space:]]*=).*/\1 (guardado, não mostrado)/' \
+        -e 's/^([[:space:]]*(-[[:space:]]*)?"?(client_secret|token|password|password2)"?[[:space:]]*[:=]).*/\1 (guardado, não mostrado)/' \
         -e 's/("(access_token|refresh_token|client_secret|id_token)"[[:space:]]*:[[:space:]]*")[^"]*/\1(omitido)/g' \
-        -e 's/\b((access_token|refresh_token|client_secret|id_token)=)[^&"[:space:]]+/\1(omitido)/g'
+        -e 's/\b((access_token|refresh_token|client_secret|id_token)=)[^&"[:space:]]+/\1(omitido)/g' \
+        -e 's/(rclone[[:space:]]+authorize[[:space:]]+"?[A-Za-z0-9_-]+"?)[[:space:]].*/\1 (omitido: a autorização vai pelo túnel do SSH, docs\/SERVIDOR.md, passo 8)/' \
+        -e 's/eyJ[A-Za-z0-9+\/_=-]{16,}(\.[A-Za-z0-9+\/_=-]*)*/(omitido)/g' \
+        -e 's/GOCSPX-[A-Za-z0-9_-]+/(omitido)/g' \
+        -e 's/ya29\.[A-Za-z0-9._-]+/(omitido)/g' \
+        -e 's/\b1\/\/[A-Za-z0-9._-]{8,}/(omitido)/g'
 }
 
 # A configuração do rclone tem o remoto cifrado do IClass?

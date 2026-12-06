@@ -1,7 +1,7 @@
 // Simulação do servidor Linux para os testes dos scripts de scripts/servidor (fase 4,
 // trilha N, N8a). Cria uma raiz de teste (o papel do / do servidor), uma pasta de comandos
 // falsos (systemctl, apt-get, ufw, caddy, useradd, groupadd, usermod, getent, chown,
-// timedatectl, runuser, curl, gpg) que anotam o que fariam num registro e guardam um
+// timedatectl, runuser, curl, gpg, sshd) que anotam o que fariam num registro e guardam um
 // estado pequeno (usuários criados, serviços ligados, regras do firewall), e pacotes de
 // mentira do IClass (IClass-<versão>-linux-x64.zip com o .sha256 ao lado), com um node
 // falso que faz o papel da backup-cli.
@@ -22,7 +22,10 @@ const FALSOS = {
     systemctl: `
 u() { printf '%s' "$1"; }
 case "$1" in
-  daemon-reload) exit 0 ;;
+  daemon-reload)
+    # Falha uma vez quando o teste pede (falhar-daemon-reload), para a troca falhar no meio.
+    if [[ -f $E/falhar-daemon-reload ]]; then rm -f "$E/falhar-daemon-reload"; echo 'Failed to reload daemon: falha de teste' >&2; exit 1; fi
+    exit 0 ;;
   enable|disable)
     acao=$1; shift; agora=0
     for x in "$@"; do
@@ -30,7 +33,10 @@ case "$1" in
       if [[ $acao == enable ]]; then touch "$E/systemd/$x.habilitado"; [[ $agora == 1 ]] && touch "$E/systemd/$x.ativo"
       else rm -f "$E/systemd/$x.habilitado"; fi
     done; exit 0 ;;
-  start|restart|reload-or-restart) touch "$E/systemd/$2.ativo"; exit 0 ;;
+  start|restart|reload-or-restart)
+    # Falha uma vez quando o teste pede (falhar-start), para o "ligar" falhar no meio.
+    if [[ $1 == start && -f $E/falhar-start ]]; then rm -f "$E/falhar-start"; echo "Job for $2 failed: falha de teste" >&2; exit 1; fi
+    touch "$E/systemd/$2.ativo"; exit 0 ;;
   stop) rm -f "$E/systemd/$2.ativo"; exit 0 ;;
   is-active) shift; [[ $1 == --quiet ]] && shift; [[ -f $E/systemd/$1.ativo ]] && exit 0; exit 3 ;;
   is-failed) shift; [[ $1 == --quiet ]] && shift; [[ -f $E/systemd/$1.falhou ]] && exit 0; exit 1 ;;
@@ -38,13 +44,21 @@ esac
 exit 0`,
     'apt-get': `
 for x in "$@"; do
+  if [[ $x == update ]]; then
+    # Anota se a regra do rclone do Ubuntu 24.04 já estava lá na hora do update.
+    if [[ -f $ICLASS_RAIZ/etc/apt/sources.list.d/iclass-rclone-24-04.sources ]]; then echo 'update com-rclone-24.04' >> "$E/apt-updates"; else echo 'update' >> "$E/apt-updates"; fi
+  fi
   case $x in -*|install|update) ;; *) printf '%s\\n' "$x" >> "$E/apt-instalados" ;; esac
 done
 exit 0`,
     ufw: `
 touch "$E/ufw.regras"
 case "$1" in
-  allow) grep -qxF "ufw allow $2" "$E/ufw.regras" || printf 'ufw allow %s\\n' "$2" >> "$E/ufw.regras" ;;
+  allow|limit)
+    # Como o ufw: a mesma porta com outra ação troca a regra ("Rule updated").
+    grep -vxF -e "ufw allow $2" -e "ufw limit $2" "$E/ufw.regras" > "$E/ufw.regras.novo" || true
+    printf 'ufw %s %s\\n' "$1" "$2" >> "$E/ufw.regras.novo"
+    if ! grep -qxF "ufw $1 $2" "$E/ufw.regras"; then mv "$E/ufw.regras.novo" "$E/ufw.regras"; else rm -f "$E/ufw.regras.novo"; fi ;;
   status) if [[ -f $E/ufw.ativo ]]; then echo 'Status: active'; else echo 'Status: inactive'; fi ;;
   --force) [[ $2 == enable ]] && touch "$E/ufw.ativo" ;;
   enable) touch "$E/ufw.ativo" ;;
@@ -52,9 +66,15 @@ case "$1" in
 esac
 exit 0`,
     caddy: `
+# validate: o arquivo existe, tem o repasse, chaves { } fechadas e nenhum @MODELO@ sobrando.
 if [[ $1 == validate ]]; then
-  [[ -f $3 ]] && grep -q reverse_proxy "$3" && exit 0
-  exit 1
+  [[ -n \${SIM_CADDY_INVALIDO:-} ]] && { echo 'Error: adapting config using caddyfile: falha de teste' >&2; exit 1; }
+  [[ -f $3 ]] || exit 1
+  grep -q reverse_proxy "$3" || { echo 'sem reverse_proxy' >&2; exit 1; }
+  grep -Eq '@[A-Z]+@' "$3" && { echo 'marcador do modelo sobrando' >&2; exit 1; }
+  abre=$(grep -v '^[[:space:]]*#' "$3" | tr -cd '{' | wc -c); fecha=$(grep -v '^[[:space:]]*#' "$3" | tr -cd '}' | wc -c)
+  [[ $abre == "$fecha" ]] || { echo 'chaves desbalanceadas' >&2; exit 1; }
+  exit 0
 fi
 exit 0`,
     useradd: `
@@ -75,6 +95,14 @@ esac
 exit 2`,
     chown: 'exit 0',
     timedatectl: 'exit 0',
+    // sshd -T: a configuração do SSH que vale (portas, senha e root), do ambiente do teste.
+    sshd: `
+[[ $1 == -T ]] || exit 1
+[[ -n \${SIM_SSHD_FALHA:-} ]] && { echo 'sshd: no hostkeys available -- exiting.' >&2; exit 255; }
+for p in \${SIM_SSHD_PORTAS:-22}; do printf 'port %s\\n' "$p"; done
+printf 'permitrootlogin %s\\n' "\${SIM_SSHD_ROOT:-without-password}"
+printf 'passwordauthentication %s\\n' "\${SIM_SSHD_SENHA:-no}"
+exit 0`,
     gpg: `
 saida=''
 while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && saida=$2; shift; done
@@ -99,6 +127,7 @@ case $url in
     # O token vem num arquivo (-H @arquivo), nunca na linha de comando.
     cabecalho=''
     while [[ $# -gt 0 ]]; do [[ $1 == -H && $2 == @* ]] && cabecalho=$(cat "\${2#@}"); shift; done
+    printf '%s\\n' "$cabecalho" >> "$E/cabecalhos-controle"
     if [[ -n \${SIM_TOKEN:-} && $cabecalho != "x-iclass-control: $SIM_TOKEN" ]]; then printf '{"success":false}'; exit 0; fi
     printf '{"success":true,"versao":"x","provasEmAndamento":%s}' "\${SIM_PROVAS:-0}"; exit 0 ;;
   *gpg.key) echo 'CHAVE FALSA DO CADDY'; exit 0 ;;
@@ -140,7 +169,8 @@ function sha256(buffer) {
 
 // Monta IClass-<versão>-linux-x64.zip (e o .sha256) em <pasta>. opcoes.semModoServidor:
 // pacote de uma versão sem o modo servidor; opcoes.scriptsServidor: leva scripts/servidor/
-// (o que o N8b vai fazer); opcoes.extra: { caminho: conteúdo }.
+// (o que o N8b vai fazer); opcoes.extra: { caminho: conteúdo } (acrescenta ou troca);
+// opcoes.semArquivos: [caminho] (tira do pacote).
 async function criarPacote(pasta, versao, opcoes = {}) {
     const archiver = require('archiver');
     fs.mkdirSync(pasta, { recursive: true });
@@ -160,6 +190,7 @@ async function criarPacote(pasta, versao, opcoes = {}) {
         });
     }
     Object.entries(opcoes.extra || {}).forEach(([nome, dados]) => { arquivos[nome] = { dados }; });
+    (opcoes.semArquivos || []).forEach(nome => { delete arquivos[nome]; });
     const zip = path.join(pasta, `IClass-${versao}-linux-x64.zip`);
     await new Promise((resolve, reject) => {
         const saida = fs.createWriteStream(zip);
@@ -276,6 +307,14 @@ ${corpo.trim()}
         fs.writeFileSync(path.join(pasta, 'rclone'), corpo.join('\n'), { mode: 0o755 });
         return `${pasta}:${bin}:${process.env.PATH}`;
     }
+    // Uma pasta com um rclone falso que só diz a versão (para o instalar.sh conferir o rclone
+    // instalado sem depender do rclone deste computador). Devolve o PATH para o "env".
+    function rcloneDeVersao(versao) {
+        const pasta = path.join(topo, `bin-rclone-${versao}`);
+        fs.mkdirSync(pasta, { recursive: true });
+        fs.writeFileSync(path.join(pasta, 'rclone'), `#!/usr/bin/env bash\n[[ \${1:-} == version ]] && { echo 'rclone v${versao}'; echo '- os/version: ubuntu'; exit 0; }\nexit 1\n`, { mode: 0o755 });
+        return `${pasta}:${bin}:${process.env.PATH}`;
+    }
     function log() {
         return fs.readFileSync(registro, 'utf8').split('\n').filter(Boolean);
     }
@@ -285,7 +324,7 @@ ${corpo.trim()}
     function apagar() {
         fs.rmSync(topo, { recursive: true, force: true });
     }
-    return { topo, raiz, bin, estado, registro, ambiente, rodar, conversar, rcloneGoogleFalso, log, limparLog, apagar };
+    return { topo, raiz, bin, estado, registro, ambiente, rodar, conversar, rcloneGoogleFalso, rcloneDeVersao, log, limparLog, apagar };
 }
 
 function caminhoDoRclone() {
