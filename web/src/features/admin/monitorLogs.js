@@ -25,18 +25,21 @@ export function focusReturnLabel(details) {
 }
 
 // Saída da aba, da janela ou da tela cheia de aluno com a acomodação de acessibilidade
-// (programa de apoio fora do navegador): só registrada, sem pausar a prova. O servidor
-// marca o registro (accommodation) e o texto; registro sem a marca vale pelo texto.
+// (programa de apoio fora do navegador): só registrada, sem pausar a prova. Vale só a
+// marca que o servidor grava no registro (accommodation) quando decide não travar: o texto
+// (details) vem do navegador do aluno, e uma saída que travou com esse texto continua
+// sendo saída que travou.
 export function isAccommodationLog(log) {
   if (!log || (log.eventType !== 'tab_blur' && log.eventType !== 'fullscreen_exit')) return false
-  return log.accommodation === true || /acomodação de acessibilidade/i.test(String(log.details || ''))
+  return log.accommodation === true
 }
 
 // Saída da tela cheia pela tecla Esc: só registrada, sem pausar (a tela da prova esconde as
-// questões até o aluno voltar à tela cheia).
+// questões até o aluno voltar à tela cheia). Vale só a marca do servidor (viaEscape), nunca
+// o texto que o navegador mandou.
 export function isEscapeExitLog(log) {
   if (!log || log.eventType !== 'fullscreen_exit') return false
-  return log.viaEscape === true || /pela tecla esc\b/i.test(String(log.details || ''))
+  return log.viaEscape === true
 }
 
 // Rótulo de um registro da prova no painel do Monitor.

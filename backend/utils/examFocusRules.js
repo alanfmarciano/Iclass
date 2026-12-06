@@ -69,7 +69,10 @@ function sessionFingerprint(sessionToken) {
 // conferir. Uma prova que já estava travada antes (troca de aba, tela cheia, saída
 // pelo botão) continua travada: a saída da página não muda isso e o retorno não destrava.
 // Saída nova (a prova não estava travada) conta em state.focusExits e respeita o limite
-// de voltas automáticas (rule.maxAutoReturns, padrão MAX_AUTO_RETURNS).
+// de voltas automáticas (rule.maxAutoReturns, padrão MAX_AUTO_RETURNS). Ela tem a volta
+// própria (pageExit): o marcador de volta de uma saída anterior (state.focusExit, que
+// sobra depois da liberação do professor ou da volta pela recarga) é apagado, para não
+// destravar esta saída por 'exam_return'.
 function markPageExit(state, { sessionToken, now = Date.now(), rule = null } = {}) {
     if (!state || typeof state !== 'object') return false;
     // Travada pelo outro aparelho: a saída da página (mesmo colada à trava) não vira volta
@@ -81,9 +84,12 @@ function markPageExit(state, { sessionToken, now = Date.now(), rule = null } = {
     if (lockedBefore) return false;
     const session = sessionFingerprint(sessionToken);
     if (!session) return false;
-    if (state.focusLocked !== true && countFocusExit(state) > maxAutoReturnsOf(rule)) {
-        delete state.pageExit;
-        return false;
+    if (state.focusLocked !== true) {
+        delete state.focusExit;
+        if (countFocusExit(state) > maxAutoReturnsOf(rule)) {
+            delete state.pageExit;
+            return false;
+        }
     }
     state.pageExit = { at: now, session };
     return true;
@@ -177,7 +183,9 @@ function focusRuleFor(application, student) {
 // Saída da tela que vai travar a tentativa (chamar ANTES de gravar a trava). Saída nova
 // (a tentativa não estava travada) conta em state.focusExits; se ela pode voltar sozinha
 // (aba, janela ou tela cheia, prazo maior que 0, dentro do limite e com sessão), grava
-// state.focusExit = { at, session, kind, windowMs }. Com a tentativa já travada é a mesma
+// state.focusExit = { at, session, kind, windowMs, exit }, em que exit é o número desta
+// saída (state.focusExits): o marcador só vale para a saída que travou por último (veja
+// currentFocusExit). Com a tentativa já travada é a mesma
 // saída (a aba oculta e a tela cheia chegam juntas da troca de janela): nada muda.
 // A saída pelo botão ou pela navegação (outro kind) conta e apaga a volta automática.
 // Devolve o focusExit que vale (ou null).
@@ -187,7 +195,7 @@ function markFocusExit(state, { sessionToken, kind, now = Date.now(), rule = nul
     const returnable = RETURNABLE_EXIT_KINDS.has(kind);
     if (state.focusLocked === true) {
         if (!returnable) delete state.focusExit;
-        return state.focusExit || null;
+        return currentFocusExit(state);
     }
     const exits = countFocusExit(state);
     const returnSeconds = rule && Number.isFinite(Number(rule.returnSeconds))
@@ -198,18 +206,31 @@ function markFocusExit(state, { sessionToken, kind, now = Date.now(), rule = nul
         delete state.focusExit;
         return null;
     }
-    state.focusExit = { at: now, session, kind, windowMs: returnSeconds * 1000 };
+    state.focusExit = { at: now, session, kind, windowMs: returnSeconds * 1000, exit: exits };
     return state.focusExit;
+}
+
+// O marcador de volta que vale para a trava atual, ou null. Ele é da saída que travou por
+// último quando o número gravado nele é o da contagem de saídas da tentativa: um marcador
+// de uma saída anterior (que o professor liberou ou que voltou pela recarga, seguida de
+// outra saída por outro caminho) não destrava a saída nova nem anuncia prazo para ela.
+function currentFocusExit(state) {
+    const exit = state && typeof state === 'object' ? state.focusExit : null;
+    if (!exit || typeof exit !== 'object' || state.focusLocked !== true) return null;
+    if (lockedByOtherDevice(state)) return null;
+    const exits = Number(state.focusExits);
+    if (!Number.isInteger(exits) || exits < 1 || Number(exit.exit) !== exits) return null;
+    return exit;
 }
 
 // A sessão voltou à tela da prova ('exam_return'): destrava sozinho se a tentativa está
 // travada por uma saída que pode voltar, é a mesma sessão e está dentro do prazo (sem o
 // tempo em que o servidor esteve fora do ar). A saída que o professor já liberou não vale
-// mais (focusUnlockedAt depois dela). Devolve { unlock, seconds, expired }.
+// mais (focusUnlockedAt depois dela), nem a de uma saída anterior (currentFocusExit).
+// Devolve { unlock, seconds, expired }.
 function focusReturnDecision(state, { sessionToken, now = Date.now(), outages = null } = {}) {
-    const exit = state && typeof state === 'object' ? state.focusExit : null;
-    if (!exit || typeof exit !== 'object' || state.focusLocked !== true) return { unlock: false, seconds: null, expired: false };
-    if (lockedByOtherDevice(state)) return { unlock: false, seconds: null, expired: false };
+    const exit = currentFocusExit(state);
+    if (!exit) return { unlock: false, seconds: null, expired: false };
     const exitAt = Number(exit.at);
     const windowMs = Number(exit.windowMs);
     if (!Number.isFinite(exitAt) || !(windowMs > 0)) return { unlock: false, seconds: null, expired: true };
@@ -223,8 +244,8 @@ function focusReturnDecision(state, { sessionToken, now = Date.now(), outages = 
 
 // Segundos que ainda restam para voltar sozinho (null se a tentativa não pode voltar sozinha).
 function focusReturnSecondsLeft(state, { now = Date.now(), outages = null } = {}) {
-    const exit = state && typeof state === 'object' ? state.focusExit : null;
-    if (!exit || state.focusLocked !== true || lockedByOtherDevice(state)) return null;
+    const exit = currentFocusExit(state);
+    if (!exit) return null;
     const exitAt = Number(exit.at);
     const windowMs = Number(exit.windowMs);
     if (!Number.isFinite(exitAt) || !(windowMs > 0) || Number(state.focusUnlockedAt) > exitAt) return null;
@@ -248,6 +269,7 @@ module.exports = {
     PAGE_EXIT_RETURN_WINDOW_MS,
     PAGE_RETURN_EVENT,
     SESSION_REPLACED_LOCK_REASON,
+    currentFocusExit,
     focusReturnDecision,
     focusReturnDetails,
     focusReturnSecondsLeft,

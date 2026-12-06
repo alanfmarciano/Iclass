@@ -178,7 +178,11 @@ test('[UC-FOCO-002] saiu da aba e voltou em 10 s (aplicação sem o campo vale 6
     assert.equal(locked.focusExit.windowMs, 60 * 1000);
     assert.equal(locked.focusExit.kind, 'tab_blur');
     assert.equal(locked.focusExit.session, focusRules.sessionFingerprint(tokens[ALICE]), 'a sessão guardada é a impressão, nunca o token');
-    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusLocked, true);
+    assert.equal(locked.focusExit.exit, 1, 'o marcador é da 1ª saída');
+    const lockedSync = await sync(ALICE, application.id).expect(200);
+    assert.equal(lockedSync.body.state.focusLocked, true);
+    assert.equal(lockedSync.body.state.focusExit, undefined, 'o marcador (com a impressão da sessão) não vai para o navegador, como o pageExit');
+    assert.equal(lockedSync.body.state.focusExits, 1);
 
     // A janela perde o foco e a aba fica oculta juntas: a mesma saída, contada uma vez.
     const same = await activity(ALICE, application, 'fullscreen_exit', 'Saiu do modo tela cheia da prova').expect(200);
@@ -241,13 +245,20 @@ test('[UC-FOCO-003] fora do prazo, de outra sessão ou depois da liberação do 
     // Regra pura: outra sessão não destrava; a saída que o professor já liberou não vale.
     const now = 1_000_000;
     const state = {
-        focusLocked: true, focusLockedAt: now - 5000,
-        focusExit: { at: now - 5000, session: focusRules.sessionFingerprint('sessao-a'), kind: 'tab_blur', windowMs: 60000 },
+        focusLocked: true, focusLockedAt: now - 5000, focusExits: 1,
+        focusExit: { at: now - 5000, session: focusRules.sessionFingerprint('sessao-a'), kind: 'tab_blur', windowMs: 60000, exit: 1 },
     };
     assert.deepEqual(focusRules.focusReturnDecision(state, { sessionToken: 'sessao-b', now }), { unlock: false, seconds: null, expired: false });
     assert.deepEqual(focusRules.focusReturnDecision(state, { sessionToken: 'sessao-a', now }), { unlock: true, seconds: 5, expired: false });
     assert.equal(focusRules.focusReturnDecision({ ...state, focusUnlockedAt: now - 1000 }, { sessionToken: 'sessao-a', now }).unlock, false);
     assert.equal(focusRules.focusReturnDecision({ ...state, focusLocked: false }, { sessionToken: 'sessao-a', now }).unlock, false);
+    // Marcador de uma saída anterior (outra saída travou depois, por outro caminho) ou sem
+    // o número da saída: não destrava nem anuncia prazo.
+    for (const stale of [{ ...state, focusExits: 2 }, { ...state, focusExit: { ...state.focusExit, exit: undefined } }]) {
+        assert.deepEqual(focusRules.focusReturnDecision(stale, { sessionToken: 'sessao-a', now }), { unlock: false, seconds: null, expired: false });
+        assert.equal(focusRules.focusReturnSecondsLeft(stale, { now }), null);
+    }
+    assert.equal(focusRules.focusReturnSecondsLeft(state, { now }), 55);
     // 90 s depois, com 40 s do servidor fora do ar no meio: contam 50 s.
     const outage = { ...state, focusExit: { ...state.focusExit, at: now - 90000 } };
     assert.equal(focusRules.focusReturnDecision(outage, { sessionToken: 'sessao-a', now }).expired, true);
@@ -329,8 +340,8 @@ test('[UC-FOCO-005] prazo 0 trava até o professor; prazo da aplicação lido co
 
     // Trava pelo outro aparelho: a volta nunca destrava.
     const otherDevice = {
-        focusLocked: true, focusLockReason: focusRules.SESSION_REPLACED_LOCK_REASON, focusLockedAt: 1000,
-        focusExit: { at: 1000, session: focusRules.sessionFingerprint('t'), kind: 'tab_blur', windowMs: 60000 },
+        focusLocked: true, focusLockReason: focusRules.SESSION_REPLACED_LOCK_REASON, focusLockedAt: 1000, focusExits: 1,
+        focusExit: { at: 1000, session: focusRules.sessionFingerprint('t'), kind: 'tab_blur', windowMs: 60000, exit: 1 },
     };
     assert.equal(focusRules.focusReturnDecision(otherDevice, { sessionToken: 't', now: 2000 }).unlock, false);
     assert.equal(focusRules.markFocusExit({ ...otherDevice, focusExit: undefined }, { sessionToken: 't', kind: 'tab_blur', now: 2000 }), null);
@@ -408,4 +419,93 @@ test('[UC-FOCO-007] saída da tela cheia pela tecla Esc só fica registrada; a t
     assert.equal(back.body.returnSeconds, null);
     assert.equal(openState(ALICE, application.id).focusLockReason, 'session_replaced');
     assert.equal(logsOf('focus_return').length, 0);
+});
+
+test('[UC-FOCO-009] o marcador de volta de uma saída anterior não destrava a saída seguinte (liberação do professor ou volta pela recarga, depois recarga e exam_return)', async () => {
+    const application = await running();
+    await begin(ALICE, application.id);
+    // Duas saídas com volta sozinha.
+    for (let exit = 1; exit <= 2; exit++) {
+        await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+        age(ALICE, application, 2000);
+        assert.equal((await activity(ALICE, application, 'exam_return', 'Voltou à prova').expect(200)).body.locked, false);
+        age(ALICE, application, 2000);
+    }
+    // 3ª saída: ainda volta sozinha, mas o professor libera antes (dentro dos 60 s).
+    const third = await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    assert.equal(third.body.returnSeconds, 60);
+    age(ALICE, application, 2000);
+    await unlockByTeacher(ALICE, application);
+    age(ALICE, application, 2000);
+    // 4ª saída pela recarga da página: passou do limite, só o professor libera.
+    const fourth = await activity(ALICE, application, 'exam_left', 'Página da prova foi fechada ou recarregada', { pageExit: true }).expect(200);
+    assert.deepEqual(fourth.body, { success: true, locked: true, returnSeconds: null, accommodation: false }, 'sem prazo de volta para a 4ª saída');
+    const state = openState(ALICE, application.id);
+    assert.equal(state.focusExits, 4);
+    assert.equal(state.focusExit, undefined, 'o marcador da 3ª saída foi apagado');
+    assert.equal(state.pageExit, undefined);
+    age(ALICE, application, 2000);
+    const back = await activity(ALICE, application, 'exam_return', 'Voltou à prova').expect(200);
+    assert.equal(back.body.locked, true, 'a 4ª saída não destrava sozinha');
+    assert.equal(back.body.returnSeconds, null);
+    assert.equal(logsOf('focus_return').length, 2);
+    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusLocked, true);
+    assert.equal(logsOf('page_return').length, 0);
+
+    // Mesmo sem o apagamento (estado gravado com o marcador velho): o número da saída no
+    // marcador não é o da trava atual, então a volta não destrava.
+    openState(ALICE, application.id).focusExit = { at: Date.now() - 2000, session: focusRules.sessionFingerprint(tokens[ALICE]), kind: 'tab_blur', windowMs: 60000, exit: 3 };
+    const stale = await activity(ALICE, application, 'exam_return', 'Voltou à prova').expect(200);
+    assert.equal(stale.body.locked, true);
+    assert.equal(stale.body.returnSeconds, null);
+    assert.equal(logsOf('focus_return').length, 2);
+});
+
+test('[UC-FOCO-010] depois da volta pela recarga, a saída seguinte pela página não herda o marcador da troca de aba', async () => {
+    const application = await running();
+    await begin(ALICE, application.id);
+    // Troca de aba e a página descarrega junto (mesma saída): a volta pela recarga destrava.
+    await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    await activity(ALICE, application, 'exam_left', 'Página da prova foi fechada ou recarregada', { pageExit: true }).expect(200);
+    assert.equal(openState(ALICE, application.id).focusExits, 1);
+    age(ALICE, application, 3000);
+    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusLocked, false);
+    assert.equal(logsOf('page_return').length, 1);
+    age(ALICE, application, 2000);
+    // Nova saída pela página: tem a volta própria (pageExit), não a da troca de aba.
+    await activity(ALICE, application, 'exam_left', 'Página da prova foi fechada ou recarregada', { pageExit: true }).expect(200);
+    const state = openState(ALICE, application.id);
+    assert.equal(state.focusExits, 2);
+    assert.equal(state.focusExit, undefined);
+    assert.ok(state.pageExit, 'a volta pela recarga continua valendo para a saída da página');
+});
+
+test('[UC-FOCO-011] dois avisos de volta seguidos (foco e aba visível): uma volta só no registro', async () => {
+    const application = await running();
+    await begin(ALICE, application.id);
+    await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    age(ALICE, application, 5000);
+    assert.equal((await activity(ALICE, application, 'exam_return', 'Janela recuperou o foco').expect(200)).body.locked, false);
+    const second = await activity(ALICE, application, 'exam_return', 'Aba visível de novo').expect(200);
+    assert.deepEqual(second.body, { success: true, deduplicated: true, locked: false, returnSeconds: null, accommodation: false });
+    assert.deepEqual(db.memory.proctoringLogs.filter(log => log.studentEmail === ALICE).map(log => log.eventType), ['tab_blur', 'focus_return']);
+
+    // Saída e volta coladas à volta anterior: a volta nova destrava (não é repetição da de
+    // antes da trava).
+    const again = await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    assert.equal(again.body.locked, true);
+    const back = await activity(ALICE, application, 'exam_return', 'Janela recuperou o foco').expect(200);
+    assert.equal(back.body.locked, false);
+    assert.equal(back.body.deduplicated, undefined);
+    assert.equal(logsOf('focus_return').length, 2);
+    // Volta que não destrava (outra sessão) seguida da volta da sessão certa no mesmo
+    // segundo: a segunda destrava.
+    await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    const realSession = openState(ALICE, application.id).focusExit.session;
+    openState(ALICE, application.id).focusExit.session = focusRules.sessionFingerprint('outra-sessao');
+    assert.equal((await activity(ALICE, application, 'exam_return', 'Voltou à prova').expect(200)).body.locked, true);
+    openState(ALICE, application.id).focusExit.session = realSession;
+    const right = await activity(ALICE, application, 'exam_return', 'Voltou à prova').expect(200);
+    assert.equal(right.body.locked, false);
+    assert.equal(logsOf('focus_return').length, 3);
 });

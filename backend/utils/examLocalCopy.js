@@ -45,7 +45,9 @@ function stateWithoutSecrets(state) {
     // sessionEndedBy: o aparelho que saiu da conta com a prova em andamento (P3-S13), só
     // para o registro do login seguinte. drawSeed e drawGroups: a semente e a contagem por
     // grupo do sorteio por aluno (P3-S11); o aluno recebe só as questões que tirou.
-    const { localCopyKey, tokenValidated, reopenedBy, reopenedFrom, reopenedDelivery, pageExit, sessionEndedBy, drawSeed, drawGroups, ...safeState } = state;
+    // pageExit e focusExit: os marcadores de volta da regra de foco (utils/examFocusRules.js),
+    // com a impressão da sessão; a tela da prova recebe o prazo pela resposta do log-activity.
+    const { localCopyKey, tokenValidated, reopenedBy, reopenedFrom, reopenedDelivery, pageExit, focusExit, sessionEndedBy, drawSeed, drawGroups, ...safeState } = state;
     return safeState;
 }
 

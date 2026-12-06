@@ -235,34 +235,45 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         // volta, limite de voltas e acomodação do cadastro.
         const rule = focusRuleFor(application, req.studentAccount);
 
+        const now = Date.now();
+        // Volta à tela da prova: destrava sozinha dentro do prazo e vira 'focus_return'.
+        const returnDecision = normalizedEventType === 'exam_return' && context.key && context.state
+            ? focusReturnDecision(context.state, { sessionToken: req.studentSessionToken, now, outages: application?.outages })
+            : null;
+
+        // A volta que destrava é gravada como 'focus_return': para a deduplicação, ela e um
+        // 'exam_return' são o mesmo evento (o foco da janela e a aba visível voltam juntos e
+        // o navegador avisa as duas vezes; antes o segundo aviso virava outro registro).
+        const sameTypes = normalizedEventType === 'exam_return'
+            ? new Set(['exam_return', FOCUS_RETURN_EVENT])
+            : new Set([normalizedEventType]);
         const sameScope = log => log.studentEmail === normalizedEmail
-            && log.eventType === normalizedEventType
+            && sameTypes.has(log.eventType)
             && (application ? log.applicationId === application.id : log.examKey === normalizedExamKey);
         // Evento que trava, repetido em menos de 1 s, é a mesma saída (a janela perde o foco
         // e a aba fica oculta juntas). Depois de a tentativa destravar (volta sozinha ou
-        // professor), a saída seguinte é outra, mesmo colada à anterior.
-        const unlockedAt = FOCUS_LOCK_EVENTS.has(normalizedEventType) ? Number(context.state?.focusUnlockedAt) || 0 : 0;
-        const duplicated = (db.memory.proctoringLogs || []).some(log => sameScope(log)
-            && Date.now() - Number(log.timestamp || 0) < 1000
-            && Number(log.timestamp || 0) > unlockedAt);
+        // professor), a saída seguinte é outra, mesmo colada à anterior. Do mesmo jeito, a
+        // volta só repete uma volta da trava atual (uma volta de antes dela é de outra
+        // saída), e a volta que destrava nunca é descartada.
+        let notBefore = 0;
+        if (FOCUS_LOCK_EVENTS.has(normalizedEventType)) notBefore = Number(context.state?.focusUnlockedAt) || 0;
+        else if (normalizedEventType === 'exam_return' && context.state?.focusLocked === true) notBefore = Number(context.state.focusLockedAt) || 0;
+        const duplicated = !returnDecision?.unlock && (db.memory.proctoringLogs || []).some(log => sameScope(log)
+            && now - Number(log.timestamp || 0) < 1000
+            && Number(log.timestamp || 0) > notBefore);
         // "Dispositivo sem tela cheia" vale uma vez por tentativa (o navegador perde a
         // marca ao recarregar a página e mandava de novo a cada volta à prova).
         const alreadyLoggedForAttempt = ONCE_PER_ATTEMPT_EVENTS.has(normalizedEventType)
             && (db.memory.proctoringLogs || []).some(log => sameScope(log)
                 && (eventAttemptId ? log.attemptId === eventAttemptId : !log.attemptId));
         if (duplicated || alreadyLoggedForAttempt) {
-            return res.json({ success: true, deduplicated: true, ...focusStatus(context.state, rule, application) });
+            return res.json({ success: true, deduplicated: true, ...focusStatus(context.state, rule, application, now) });
         }
 
-        const now = Date.now();
         // Saídas que só ficam registradas, sem travar: a da tela cheia pela tecla Esc e,
         // para o aluno com a acomodação, a da aba, da janela e da tela cheia.
         const escapeExit = normalizedEventType === 'fullscreen_exit' && req.body.viaEscape === true;
         const accommodated = !escapeExit && rule.accommodation && ACCOMMODATED_EXIT_EVENTS.has(normalizedEventType);
-        // Volta à tela da prova: destrava sozinha dentro do prazo e vira 'focus_return'.
-        const returnDecision = normalizedEventType === 'exam_return' && context.key && context.state
-            ? focusReturnDecision(context.state, { sessionToken: req.studentSessionToken, now, outages: application?.outages })
-            : null;
 
         let logDetails = details ? details.trim().slice(0, ACTIVITY_DETAILS_MAX) : '';
         if (escapeExit) logDetails = ESCAPE_EXIT_DETAILS;

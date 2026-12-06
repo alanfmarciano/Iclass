@@ -170,15 +170,14 @@ describe('[UC-FOCO-001] Monitor: volta sozinha à tela da prova, acomodação e 
 
   it('saída com a acomodação de acessibilidade: aviso que não pausou, nem suspeito nem saída de foco, e não se junta às saídas que travaram', () => {
     const marked = { eventType: 'tab_blur', details: 'Janela perdeu o foco (acomodação de acessibilidade: não pausa)', accommodation: true }
-    // Registro sem a marca (exportado ou de outra tela): vale pelo texto.
-    const byText = { eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova (acomodação de acessibilidade: não pausa)' }
+    const markedFullscreen = { eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova (acomodação de acessibilidade: não pausa)', accommodation: true }
     expect(isAccommodationLog(marked)).toBe(true)
-    expect(isAccommodationLog(byText)).toBe(true)
+    expect(isAccommodationLog(markedFullscreen)).toBe(true)
     expect(isAccommodationLog({ eventType: 'exam_left', details: 'x (acomodação de acessibilidade: não pausa)' })).toBe(false)
     expect(isAccommodationLog({ eventType: 'tab_blur', details: 'Aba oculta' })).toBe(false)
     expect(logLabel(marked)).toBe('Saiu da aba ou da janela (acomodação)')
     expect(focusLogLabel(marked)).toBe('Saiu da aba ou da janela (acomodação)')
-    expect(logLabel(byText)).toBe('Saiu da tela cheia (acomodação)')
+    expect(logLabel(markedFullscreen)).toBe('Saiu da tela cheia (acomodação)')
     expect(logInfoFor(marked)).toMatchObject({ pauses: false, informative: true, badge: 'acomodação: não pausou' })
     const items = [panelItem(marked, 1), panelItem({ eventType: 'tab_blur', details: 'Aba oculta' }, 2)]
     expect(items.map(countsAsFocusExit)).toEqual([false, true])
@@ -191,7 +190,6 @@ describe('[UC-FOCO-001] Monitor: volta sozinha à tela da prova, acomodação e 
   it('saída da tela cheia pela tecla Esc: "não travou a prova"; a saída comum continua como antes', () => {
     const esc = { eventType: 'fullscreen_exit', details: 'Saiu da tela cheia pela tecla Esc', viaEscape: true }
     expect(isEscapeExitLog(esc)).toBe(true)
-    expect(isEscapeExitLog({ eventType: 'fullscreen_exit', details: 'Saiu da tela cheia pela tecla Esc' })).toBe(true)
     expect(isEscapeExitLog({ eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova' })).toBe(false)
     expect(logLabel(esc)).toBe('Saiu da tela cheia pela tecla Esc')
     expect(focusLogLabel(esc)).toBe('Saiu da tela cheia pela tecla Esc')
@@ -202,6 +200,25 @@ describe('[UC-FOCO-001] Monitor: volta sozinha à tela da prova, acomodação e 
     expect(logInfoFor(common)).toBe(LOG_INFO.fullscreen_exit)
     expect(logLabel(common)).toBe('Saiu da tela cheia')
     expect(focusLogLabel({ eventType: 'exam_return' })).toBe('Retornou à prova')
+  })
+
+  it('o texto que o navegador do aluno manda não vira saída que não travou: só a marca do servidor vale', () => {
+    // O servidor travou estas saídas (sem viaEscape, sem a acomodação no cadastro), mesmo
+    // com o texto parecido com o das variantes que não pausam.
+    const forgedEsc = { eventType: 'fullscreen_exit', details: 'Saiu da tela cheia pela tecla Esc' }
+    const forgedAccommodation = { eventType: 'tab_blur', details: 'Aba oculta (acomodação de acessibilidade: não pausa)' }
+    expect(isEscapeExitLog(forgedEsc)).toBe(false)
+    expect(isAccommodationLog(forgedAccommodation)).toBe(false)
+    expect(logInfoFor(forgedEsc)).toBe(LOG_INFO.fullscreen_exit)
+    expect(logInfoFor(forgedAccommodation)).toBe(LOG_INFO.tab_blur)
+    expect(logLabel(forgedEsc)).toBe('Saiu da tela cheia')
+    expect(focusLogLabel(forgedAccommodation)).toBe('Foco perdido')
+    const items = [panelItem(forgedEsc, 1), panelItem(forgedAccommodation, 2)]
+    expect(items.map(countsAsFocusExit)).toEqual([true, true])
+    expect(items.every(isSuspiciousItem)).toBe(true)
+    // A marca que não é booleana também não vale.
+    expect(isEscapeExitLog({ ...forgedEsc, viaEscape: 'true' })).toBe(false)
+    expect(isAccommodationLog({ ...forgedAccommodation, accommodation: 1 })).toBe(false)
   })
 
   it('motivo da trava pelo código do evento vira texto; o texto do registro continua como veio', () => {
