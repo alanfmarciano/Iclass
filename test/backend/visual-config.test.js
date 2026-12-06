@@ -7,7 +7,9 @@
 //    comparação de imagem não roda (ignoreSnapshots);
 //  - nenhuma imagem de referência de outra plataforma em test/e2e;
 //  - test/run-module.js: no Windows os casos do navegador (módulo layout e o completo) rodam
-//    com --ignore-snapshots e avisam no terminal e no relatório;
+//    com --ignore-snapshots e avisam no terminal e no relatório, também quando reprovam; os
+//    módulos cujos specs não comparam imagem não mostram o aviso. Conferido rodando o
+//    executeSuite com um executor de mentira (nenhum processo é aberto);
 //  - .github/workflows/visual.yml: versão do contêiner lida do package-lock.json; comparar é
 //    informativo; atualizar só no disparo manual, numa branch que não é o main, com
 //    contents: write só no job que faz o commit, que não roda código do repositório; os specs
@@ -282,10 +284,86 @@ test('[UC-CI-002] run-module.js roda os casos do navegador sem comparar imagem n
     assert.match(imageComparisonNotice('win32'), /ignorada no Windows/);
     assert.match(imageComparisonNotice('win32'), /Linux/);
     assert.equal(imageComparisonNotice('linux'), '');
-    // O aviso vai para o terminal e para o relatório do passo.
-    const fonte = lerTexto(path.join(ROOT, 'test', 'run-module.js'));
-    assert.match(fonte, /const aviso = imageComparisonNotice\(\);[\s\S]{0,120}console\.log\(`\$\{aviso\}/);
-    assert.match(fonte, /status: 'aprovado', durationSeconds, detail \}/);
+});
+
+// Roda o módulo com um executor de mentira: nenhum processo é aberto; guarda o que cada passo
+// mandaria rodar, o que foi escrito no terminal e o resumo que vai para o relatório.
+function rodarModulo(modulo, plataforma, { falhaNoNavegador = false } = {}) {
+    const { executeSuite } = require('../run-module.js');
+    const chamadas = [];
+    const terminal = [];
+    const resumo = executeSuite(modulo, {
+        platform: plataforma,
+        browserOk: () => true,
+        cli: () => 'cli-do-playwright',
+        log: texto => terminal.push(String(texto)),
+        logError: texto => terminal.push(String(texto)),
+        run: (comando, args) => {
+            chamadas.push({ comando, args });
+            const doNavegador = args[0] === 'cli-do-playwright';
+            return { status: doNavegador && falhaNoNavegador ? 1 : 0 };
+        },
+    });
+    const doNavegador = chamadas.filter(c => c.args[0] === 'cli-do-playwright');
+    const passoDoNavegador = resumo.steps.find(p => p.name === 'Casos de uso no navegador');
+    return { resumo, doNavegador, terminal: terminal.join('\n'), passoDoNavegador };
+}
+
+test('[UC-CI-002] o módulo layout no Windows roda o Playwright sem comparar imagem e avisa no terminal e no relatório', () => {
+    const { e2eArgs, SUITES } = require('../run-module.js');
+    const aviso = /Comparacao de imagens ignorada no Windows/;
+
+    const windows = rodarModulo('layout', 'win32');
+    assert.equal(windows.resumo.status, 'aprovado');
+    assert.equal(windows.doNavegador.length, 1);
+    assert.deepEqual(windows.doNavegador[0].args, ['cli-do-playwright', ...e2eArgs(SUITES.layout.find(p => p.e2e), 'layout', 'win32')]);
+    assert.ok(windows.doNavegador[0].args.includes('--ignore-snapshots'), 'o executeSuite passa os argumentos do e2eArgs');
+    assert.match(windows.terminal, aviso);
+    assert.match(windows.passoDoNavegador.detail, aviso);
+
+    // O passo do navegador reprova: o relatório guarda o código de saída e o aviso.
+    const falhou = rodarModulo('layout', 'win32', { falhaNoNavegador: true });
+    assert.equal(falhou.resumo.status, 'reprovado');
+    assert.equal(falhou.passoDoNavegador.status, 'reprovado');
+    assert.match(falhou.passoDoNavegador.detail, /^Codigo de saida 1\. /);
+    assert.match(falhou.passoDoNavegador.detail, aviso);
+
+    // No Linux a imagem é comparada e não há aviso.
+    const linux = rodarModulo('layout', 'linux');
+    assert.ok(!linux.doNavegador[0].args.includes('--ignore-snapshots'));
+    assert.doesNotMatch(linux.terminal, aviso);
+    assert.equal(linux.passoDoNavegador.detail, '');
+
+    // O completo roda todos os specs, inclusive o visual-layout: também avisa no Windows.
+    const completo = rodarModulo('full', 'win32');
+    assert.ok(completo.doNavegador[0].args.includes('--ignore-snapshots'));
+    assert.match(completo.passoDoNavegador.detail, aviso);
+});
+
+test('[UC-CI-002] módulos cujos specs não comparam imagem não mostram o aviso no Windows', () => {
+    const { SUITES, stepComparesImages } = require('../run-module.js');
+    const aviso = /Comparacao de imagens ignorada no Windows/;
+    const comImagem = specsComImagem();
+    for (const [modulo, passos] of Object.entries(SUITES)) {
+        const passo = passos.find(p => p.e2e);
+        if (!passo) continue;
+        const compara = passo.files.length === 0 || passo.files.some(f => comImagem.includes(f));
+        assert.equal(stepComparesImages(passo), compara, `módulo ${modulo}`);
+        const { passoDoNavegador, terminal } = rodarModulo(modulo, 'win32');
+        if (compara) {
+            assert.match(passoDoNavegador.detail, aviso, `módulo ${modulo}`);
+        } else {
+            assert.equal(passoDoNavegador.detail, '', `módulo ${modulo} não compara imagem`);
+            assert.doesNotMatch(terminal, aviso, `módulo ${modulo} não compara imagem`);
+            const falhou = rodarModulo(modulo, 'win32', { falhaNoNavegador: true });
+            assert.equal(falhou.passoDoNavegador.detail, 'Codigo de saida 1');
+        }
+    }
+    for (const modulo of ['provas', 'admins', 'alunos', 'cursos', 'presenca']) {
+        assert.equal(stepComparesImages(SUITES[modulo].find(p => p.e2e)), false, modulo);
+    }
+    assert.equal(stepComparesImages({ files: ['test/e2e/visual-layout.spec.js'] }), true);
+    assert.equal(stepComparesImages({ files: [] }), true, 'o completo roda o visual-layout');
 });
 
 test('[UC-CI-002] visual.yml compara no contêiner do Playwright e só o disparo manual grava', () => {
