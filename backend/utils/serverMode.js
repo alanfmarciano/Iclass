@@ -1,0 +1,279 @@
+// ---------------------------------------------------------------------------
+// Modo servidor (trilha N, N1a): o IClass num servidor alugado (Linux), atrás de um
+// proxy com HTTPS (Caddy nas portas 80 e 443, repassando para 127.0.0.1:3000), para a
+// sala de aula e para as aulas online. A instalação no computador da escola (modo local)
+// continua como sempre: sem ICLASS_MODO (ou com ICLASS_MODO=local) nada aqui muda nada.
+//
+// Tudo do modo servidor mora neste arquivo; os outros só chamam (networkPolicy.js agora;
+// server.js, setupMode.js, systemHealth.js e o resto depois da J0). As funções que leem
+// o ambiente recebem `env` (padrão process.env), para os testes.
+//
+// Variáveis (o servidor lê de /etc/iclass/iclass.env, escrito pelo instalador):
+// - ICLASS_MODO: ausente, vazio ou 'local' = modo local; 'servidor' = modo servidor
+//   (maiúsculas e espaços em volta não contam). Qualquer outro valor: o boot recusa, e
+//   até lá o processo se comporta como servidor (o mais fechado).
+// - ICLASS_URL_PUBLICA (obrigatória no servidor): o endereço que os alunos abrem, só a
+//   origem https ('https://iclass.escola.com.br'; porta explícita vale), sem caminho,
+//   consulta, '#' nem usuário. Vira publicUrl (sem barra no fim) e publicHost.
+// - ICLASS_HOST: onde o IClass escuta. No servidor, só 127.0.0.1 (padrão) ou ::1: sem
+//   TLS próprio, escutar em outro endereço deixaria o IClass aberto para a internet sem a
+//   conexão segura. No modo local, o de sempre ('0.0.0.0'), ou o valor dado.
+// - TEST_MODE=1 (contas de teste com senha conhecida) junto com o modo servidor: o boot
+//   recusa.
+//
+// Atrás do proxy:
+// - todo pedido chega do loopback (o Caddy). Por isso o modo servidor não tem "este
+//   computador" (networkPolicy.js) e confia nos cabeçalhos X-Forwarded-* só quando quem
+//   conecta é o loopback: app.set('trust proxy', 'loopback') (applyToApp). Assim
+//   req.secure vem do X-Forwarded-Proto do Caddy, e req.ip é o IP do visitante (o
+//   getClientIp de utils/security.js usa req.ip, então os limites por IP veem o visitante,
+//   não o proxy). X-Forwarded-For forjado pelo visitante fica à esquerda e não conta.
+// - o Caddy mantém as conexões abertas; o Node não pode fechá-las antes dele
+//   (keepAliveTimeout acima do tempo de conexão parada do Caddy, headersTimeout acima do
+//   keepAlive) e um envio grande de material por conexão lenta pode levar até 1 hora
+//   (requestTimeout). configureHttpServer aplica esses tempos.
+// - sem CA local (o certificado é do Let's Encrypt, pelo Caddy) e sem o nome na rede
+//   (mDNS, iclass.local): os alunos entram pelo endereço público.
+// ---------------------------------------------------------------------------
+
+const MODO_LOCAL = 'local';
+const MODO_SERVIDOR = 'servidor';
+const DEFAULT_LOCAL_HOST = '0.0.0.0';
+const DEFAULT_SERVER_HOST = '127.0.0.1';
+const LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', '::1']);
+const TRUST_PROXY = 'loopback';
+
+// Tempos do servidor HTTP no modo servidor (ms). O Caddy segura a conexão parada por até
+// 2 min: o keepAlive do Node fica acima disso, e o headersTimeout acima do keepAlive.
+const SERVER_TIMEOUTS = Object.freeze({
+    keepAliveTimeout: 130000,
+    headersTimeout: 135000,
+    requestTimeout: 3600000,
+});
+
+// Motivo do nome na rede desligado, no mesmo formato do 'modo-teste' do mdnsResponder.js
+// (o startServer passa como disabledBy depois da J0), e o texto para a tela e o console.
+const MDNS_DISABLED_REASON = 'modo-servidor';
+const MDNS_DISABLED_TEXT = 'Desligado no modo servidor: os alunos entram pelo endereço público do IClass.';
+
+const REFUSAL_TITLE = 'O IClass não foi ligado: a configuração tem um problema.';
+const REFUSAL_FOOTER = 'Corrija e ligue o IClass de novo. No servidor alugado, a configuração fica no arquivo /etc/iclass/iclass.env; depois de corrigir, rode: sudo systemctl restart iclass';
+
+function envText(env, name) {
+    const value = env && typeof env === 'object' ? env[name] : undefined;
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+// Valor da variável para a mensagem: sem caracteres de controle e cortado (o texto vai
+// para o console e para o registro do sistema).
+function shown(value) {
+    const clean = String(value).replace(/[\u0000-\u001f\u007f]/g, '');
+    return clean.length > 80 ? `${clean.slice(0, 77)}...` : clean;
+}
+
+const PUBLIC_URL_EXAMPLE = 'https://iclass.escola.com.br';
+
+function unknownModeProblem(raw) {
+    return `ICLASS_MODO="${shown(raw)}" não é um modo do IClass. No servidor alugado use ICLASS_MODO=servidor; no computador da escola apague a linha (ou use ICLASS_MODO=local).`;
+}
+
+// { publicUrl, publicHost, problema }: a origem https, sem barra no fim (a porta 443 sai,
+// outra porta fica), e o host com a porta quando ela não é a 443.
+function parsePublicUrl(raw) {
+    if (!raw) {
+        return { publicUrl: null, publicHost: null, problema: `Falta o endereço público do IClass. Ponha ICLASS_URL_PUBLICA com o endereço que os alunos vão abrir, por exemplo ICLASS_URL_PUBLICA=${PUBLIC_URL_EXAMPLE}` };
+    }
+    // Usuário e senha nunca são repetidos na mensagem (ela vai para o registro do sistema).
+    const echo = raw.includes('@') ? '' : `="${shown(raw)}"`;
+    let url;
+    try {
+        url = new URL(raw);
+    } catch (error) {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} não é um endereço válido. Use só o começo do endereço, como ${PUBLIC_URL_EXAMPLE}` };
+    }
+    if (url.protocol !== 'https:') {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} precisa começar com https:// (no modo servidor o IClass só funciona pela conexão segura). Exemplo: ${PUBLIC_URL_EXAMPLE}` };
+    }
+    if (url.username || url.password) {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA não pode ter usuário nem senha. Use só o endereço, como ${PUBLIC_URL_EXAMPLE}` };
+    }
+    // O URL do Node apaga '?' e '#' vazios; o texto cru também é conferido.
+    const extra = url.pathname !== '/' || url.search || url.hash || /[?#]/.test(raw);
+    if (extra || !url.hostname) {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} tem mais que o endereço do site (caminho, "?" ou "#"). Use só o começo, como ${PUBLIC_URL_EXAMPLE}` };
+    }
+    return { publicUrl: url.origin, publicHost: url.host, problema: null };
+}
+
+// { listenHost, problema } no modo servidor: só loopback.
+function parseServerHost(raw) {
+    if (!raw) return { listenHost: DEFAULT_SERVER_HOST, problema: null };
+    let host = raw.toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    if (LOOPBACK_HOSTS.includes(host)) return { listenHost: host, problema: null };
+    return {
+        listenHost: DEFAULT_SERVER_HOST,
+        problema: `ICLASS_HOST="${shown(raw)}" deixaria o IClass aberto para a internet sem a conexão segura. No modo servidor use ICLASS_HOST=127.0.0.1 (ou apague a linha): quem atende a internet, com https, é o Caddy.`,
+    };
+}
+
+function deepFreeze(config) {
+    Object.freeze(config.problemas);
+    if (config.timeouts) Object.freeze(config.timeouts);
+    return Object.freeze(config);
+}
+
+// Configuração do modo a partir do ambiente. Objeto congelado:
+// { modo: 'local'|'servidor', servidor, publicUrl, publicHost, listenHost, trustProxy,
+//   timeouts, mdns, caLocal, problemas } — problemas em português, vazio quando está tudo
+// certo (é o que o boot recusa, em bootRefusal).
+function serverConfig(env = process.env) {
+    const rawMode = envText(env, 'ICLASS_MODO');
+    const mode = rawMode.toLowerCase();
+    if (mode === '' || mode === MODO_LOCAL) {
+        return deepFreeze({
+            modo: MODO_LOCAL,
+            servidor: false,
+            publicUrl: null,
+            publicHost: null,
+            listenHost: envText(env, 'ICLASS_HOST') || DEFAULT_LOCAL_HOST,
+            trustProxy: false,
+            timeouts: null,
+            mdns: true,
+            caLocal: true,
+            problemas: [],
+        });
+    }
+    const address = parsePublicUrl(envText(env, 'ICLASS_URL_PUBLICA'));
+    const listen = parseServerHost(envText(env, 'ICLASS_HOST'));
+    let problemas = [address.problema, listen.problema].filter(Boolean);
+    if (env && env.TEST_MODE === '1') {
+        problemas.push('TEST_MODE=1 (demonstração e testes, com contas de senha conhecida) não pode ser usado no modo servidor. Apague a linha TEST_MODE da configuração.');
+    }
+    // Modo desconhecido: só esse problema na mensagem (no computador da escola, um erro de
+    // digitação não deve pedir endereço público), e o resto fica no mais fechado.
+    if (mode !== MODO_SERVIDOR) problemas = [unknownModeProblem(rawMode)];
+    return deepFreeze({
+        modo: MODO_SERVIDOR,
+        servidor: true,
+        publicUrl: address.publicUrl,
+        publicHost: address.publicHost,
+        listenHost: listen.listenHost,
+        trustProxy: TRUST_PROXY,
+        timeouts: { ...SERVER_TIMEOUTS },
+        mdns: false,
+        caLocal: false,
+        problemas,
+    });
+}
+
+// A configuração do processo, calculada uma vez (o ambiente não muda com o IClass ligado).
+let cached = null;
+
+function current() {
+    if (!cached) cached = serverConfig(process.env);
+    return cached;
+}
+
+// Só nos testes: relê o ambiente na próxima chamada.
+function resetForTests() {
+    cached = null;
+}
+
+function isServerMode() {
+    return current().servidor === true;
+}
+
+// null, ou a mensagem que o boot mostra antes de sair (quem chama imprime e sai com código
+// diferente de zero): modo desconhecido, endereço público faltando ou inválido, host que
+// não é loopback, TEST_MODE=1 no modo servidor.
+function bootRefusal(env = process.env) {
+    const { problemas } = serverConfig(env);
+    if (!problemas.length) return null;
+    return [REFUSAL_TITLE, ...problemas.map(problema => `- ${problema}`), REFUSAL_FOOTER].join('\n');
+}
+
+// No modo servidor, confia nos cabeçalhos X-Forwarded-* só do loopback (o Caddy). No modo
+// local, nada (sem proxy, ninguém pode mandar esses cabeçalhos por outro aparelho).
+function applyToApp(app) {
+    const config = current();
+    if (!config.servidor || !app || typeof app.set !== 'function') return false;
+    app.set('trust proxy', config.trustProxy);
+    return true;
+}
+
+// Tempos do servidor HTTP no modo servidor; no local, nada. Aceita o http.Server ou o
+// servidor de porta dupla de utils/dualListener.js (os tempos valem nos servidores de
+// dentro, que atendem os pedidos).
+function configureHttpServer(server) {
+    const config = current();
+    if (!config.servidor || !config.timeouts || !server) return false;
+    const targets = [];
+    if (server.httpServer) targets.push(server.httpServer);
+    if (typeof server.httpsServer === 'function') {
+        const secure = server.httpsServer();
+        if (secure) targets.push(secure);
+    }
+    if (!targets.length) targets.push(server);
+    targets.forEach(target => {
+        target.keepAliveTimeout = config.timeouts.keepAliveTimeout;
+        target.headersTimeout = config.timeouts.headersTimeout;
+        target.requestTimeout = config.timeouts.requestTimeout;
+    });
+    return true;
+}
+
+// O pedido chegou cifrado? No modo servidor, req.secure do Express (com o trust proxy do
+// applyToApp, vem do X-Forwarded-Proto do proxy de loopback; sem ele, ou de fora do
+// loopback, é false). No modo local, a conexão TLS do próprio IClass, como sempre.
+function isSecureRequest(req) {
+    if (!req) return false;
+    if (isServerMode()) {
+        try { return req.secure === true; } catch (error) { return false; }
+    }
+    return !!(req.socket && req.socket.encrypted);
+}
+
+// Endereço público ('https://iclass.escola.com.br', sem barra no fim) no modo servidor;
+// null no local (quem chama mantém o endereço de rede de hoje).
+function publicUrl() {
+    return current().publicUrl || null;
+}
+
+// 'https://host/caminho' no modo servidor; null no local. O caminho sempre fica depois da
+// origem ('evil.com' vira '/evil.com'): o resultado nunca leva a outro site.
+function publicUrlFor(caminho = '/') {
+    const base = publicUrl();
+    if (!base) return null;
+    const pathText = caminho === undefined || caminho === null ? '/' : String(caminho);
+    return `${base}${pathText.startsWith('/') ? pathText : `/${pathText}`}`;
+}
+
+// 'modo-servidor' (o nome na rede fica desligado) ou null.
+function mdnsDisabledReason() {
+    return current().mdns ? null : MDNS_DISABLED_REASON;
+}
+
+// true no modo servidor: sem a CA própria do IClass nem o https na porta dele.
+function localCaDisabled() {
+    return current().caLocal === false;
+}
+
+module.exports = {
+    LOOPBACK_HOSTS,
+    MDNS_DISABLED_REASON,
+    MDNS_DISABLED_TEXT,
+    SERVER_TIMEOUTS,
+    applyToApp,
+    bootRefusal,
+    configureHttpServer,
+    current,
+    isSecureRequest,
+    isServerMode,
+    localCaDisabled,
+    mdnsDisabledReason,
+    publicUrl,
+    publicUrlFor,
+    resetForTests,
+    serverConfig,
+};
