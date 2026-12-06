@@ -1,7 +1,38 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+
+// Pastas de dados temporárias para o arquivo inteiro, antes de qualquer require do
+// servidor: os roteadores da F1b carregam o backend/database.js, que abre (e cria) o banco
+// na pasta de dados ao ser carregado. Sem isso, o teste abriria o data/database.db do
+// repositório, que no computador do professor é a instalação de verdade (decisão do
+// coordenador de 01/12: todo teste usa pasta temporária).
+const TEMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-rbac-catalog-'));
+const ENV_BEFORE = ['ICLASS_DATA_DIR', 'ICLASS_CONTENT_DIR', 'ICLASS_ARCHIVE_DIR'].map(name => [name, process.env[name]]);
+process.env.ICLASS_DATA_DIR = TEMP_ROOT;
+process.env.ICLASS_CONTENT_DIR = path.join(TEMP_ROOT, 'content');
+process.env.ICLASS_ARCHIVE_DIR = path.join(TEMP_ROOT, 'archives');
+const DATABASE_MODULE = require.resolve('../../backend/database.js');
+
+test.after(async () => {
+    ENV_BEFORE.forEach(([name, value]) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+    // Fecha o banco que algum require abriu na pasta temporária antes de apagá-la (Windows).
+    const database = require.cache[DATABASE_MODULE];
+    if (database) await database.exports.close();
+    fs.rmSync(TEMP_ROOT, { recursive: true, force: true });
+});
+
+// O banco que este arquivo carregou está na pasta temporária, nunca na data/ do repositório.
+function assertDatabaseInTempRoot() {
+    const database = require.cache[DATABASE_MODULE];
+    assert.ok(database, 'o require dos roteadores carrega o backend/database.js');
+    const dbPath = path.resolve(database.exports.dbPath);
+    assert.ok(dbPath.startsWith(`${path.resolve(TEMP_ROOT)}${path.sep}`), `banco aberto fora da pasta temporária: ${dbPath}`);
+    assert.notEqual(path.dirname(dbPath), path.resolve(__dirname, '..', '..', 'data'), 'banco aberto na pasta data/ do repositório');
+}
+
 const { resolveAdminApiPermission } = require('../../backend/utils/adminPermissions.js');
 
 test('toda rota /api/admin possui uma decisão RBAC explícita', () => {
@@ -486,6 +517,7 @@ test('[UC-DIVISAO-004] rotas extraídas do admin.js (F1b): cada rota no roteador
         const mod = require(path.join(routesDir, file));
         assert.equal(typeof mod[factory], 'function', `${file} exporta ${factory}`);
     }
+    assertDatabaseInTempRoot();
     // Nenhuma rota repetida em dois domínios.
     assert.equal(seen.size, F1B_ROUTERS.reduce((sum, [, , routes]) => sum + routes.length, 0));
 
@@ -497,33 +529,21 @@ test('[UC-DIVISAO-004] rotas extraídas do admin.js (F1b): cada rota no roteador
     assert.equal(new Set(mounts).size, mounts.length, 'roteador montado duas vezes');
 });
 
-test('[UC-DIVISAO-004] cada rota dos 12 roteadores está na pilha do admin.js uma vez só', async () => {
-    const tempRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'iclass-rbac-f1b-'));
-    const env = ['ICLASS_DATA_DIR', 'ICLASS_CONTENT_DIR', 'ICLASS_ARCHIVE_DIR'].map(name => [name, process.env[name]]);
-    process.env.ICLASS_DATA_DIR = tempRoot;
-    process.env.ICLASS_CONTENT_DIR = path.join(tempRoot, 'content');
-    process.env.ICLASS_ARCHIVE_DIR = path.join(tempRoot, 'archives');
-    try {
-        const adminRouter = require('../../backend/routes/admin.js');
-        const keys = [];
-        const walk = stack => stack.forEach(layer => {
-            if (layer.route) Object.keys(layer.route.methods).filter(method => layer.route.methods[method]).forEach(method => keys.push(`${method.toUpperCase()} ${layer.route.path}`));
-            else if (layer.handle && Array.isArray(layer.handle.stack)) walk(layer.handle.stack);
-        });
-        walk(adminRouter.stack);
-        const paths = keys.map(key => key.split(' ')[1]);
-        for (const [file, , routes] of F1B_ROUTERS) {
-            routes.forEach(route => assert.ok(paths.includes(route), `${route} (${file}) não está montada`));
-        }
-        const repeated = keys.filter((key, index) => keys.indexOf(key) !== index);
-        assert.deepEqual(repeated, [], 'rota montada duas vezes');
-    } finally {
-        env.forEach(([name, value]) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; });
-        // Fecha o banco que o require abriu na pasta temporária antes de apagá-la (Windows).
-        const database = require.cache[require.resolve('../../backend/database.js')];
-        if (database) await database.exports.close();
-        fs.rmSync(tempRoot, { recursive: true, force: true });
+test('[UC-DIVISAO-004] cada rota dos 12 roteadores está na pilha do admin.js uma vez só', () => {
+    const adminRouter = require('../../backend/routes/admin.js');
+    assertDatabaseInTempRoot();
+    const keys = [];
+    const walk = stack => stack.forEach(layer => {
+        if (layer.route) Object.keys(layer.route.methods).filter(method => layer.route.methods[method]).forEach(method => keys.push(`${method.toUpperCase()} ${layer.route.path}`));
+        else if (layer.handle && Array.isArray(layer.handle.stack)) walk(layer.handle.stack);
+    });
+    walk(adminRouter.stack);
+    const paths = keys.map(key => key.split(' ')[1]);
+    for (const [file, , routes] of F1B_ROUTERS) {
+        routes.forEach(route => assert.ok(paths.includes(route), `${route} (${file}) não está montada`));
     }
+    const repeated = keys.filter((key, index) => keys.indexOf(key) !== index);
+    assert.deepEqual(repeated, [], 'rota montada duas vezes');
 });
 
 // require que o arquivo não usa: o nome aparece só na própria declaração.
@@ -566,4 +586,41 @@ test('[UC-DIVISAO-005] admin.js e os roteadores do domínio: sem readJSON/writeJ
     assert.deepEqual(unusedRequires("const { a, b: c } = require('x');\nconst d = require('y');\nc(); a();\n"), ['d']);
     assert.deepEqual(unusedRequires("const {\n    a,\n    b,\n} = require('x');\nb.c;\n"), ['a']);
     assert.deepEqual(unusedRequires("const { a, b } = require('x');\nconst o = { ...a, x: y.b };\n"), ['b']);
+});
+
+test('[UC-DIVISAO-005] helper que mais de um roteador do painel usa mora em utils, não num roteador do domínio (D10)', () => {
+    const routesDir = path.join(__dirname, '..', '..', 'backend', 'routes');
+    const f1bFiles = new Set(F1B_ROUTERS.map(([file]) => file));
+    for (const file of f1bFiles) {
+        const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+        // Um roteador da divisão não importa de outro roteador da divisão.
+        const fromSibling = [...source.matchAll(/require\(\s*['"]\.\/(admin\w*\.js)['"]\s*\)/g)].map(match => match[1]).filter(name => f1bFiles.has(name));
+        assert.deepEqual(fromSibling, [], `${file} importa helper de outro roteador do painel`);
+        // Os campos opcionais das rotas vêm de utils/inputSchema.js, sem cópia em cada arquivo.
+        assert.doesNotMatch(source, /\bconst\s+admin(Email|Id|Text)Field\s*=/, `${file} copia um campo de utils/inputSchema.js`);
+        // O curso excluído é o isCourseDeleted de utils/contentAccess.js.
+        assert.doesNotMatch(source, /function\s+isDeletedCourse\s*\(/, `${file} define de novo isCourseDeleted (utils/contentAccess.js)`);
+    }
+    // Onde cada helper mora agora, uma definição só.
+    const utilsDir = path.join(__dirname, '..', '..', 'backend', 'utils');
+    const homes = {
+        'enrollmentRequests.js': ['enrollmentChange', 'withEnrollmentChange', 'enrollmentStatusChange', 'enrollmentRows', 'canApproveEnrollments'],
+        'academicAudit.js': ['recordAcademicAudit'],
+        'examReviewAnswers.js': ['reviewAnswerFields', 'alternativeIsCorrect'],
+    };
+    for (const [file, names] of Object.entries(homes)) {
+        const mod = require(path.join(utilsDir, file));
+        names.forEach(name => assert.equal(typeof mod[name], 'function', `utils/${file} exporta ${name}`));
+    }
+    const schema = require('../../backend/utils/inputSchema.js');
+    ['adminEmailField', 'adminIdField', 'adminTextField'].forEach(name => assert.equal(typeof schema[name], 'function', `inputSchema exporta ${name}`));
+    // (O adminStudentImport.js da fase 3 tem um enrollmentChange próprio desde antes da
+    // divisão; não é helper que a F1b tirou do admin.js.)
+    for (const file of ['admin.js', ...f1bFiles]) {
+        const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+        Object.values(homes).flat().forEach(name => {
+            assert.doesNotMatch(source, new RegExp(`function\\s+${name}\\s*\\(`), `${file} define ${name}, que mora em utils`);
+        });
+    }
+    assertDatabaseInTempRoot();
 });

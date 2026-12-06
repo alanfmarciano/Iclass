@@ -12,57 +12,11 @@
 const express = require('express');
 const db = require('../database.js');
 const { validateAdmin, findClassByNameAndCourse, adminCanAccessCourse } = require('../middlewares.js');
-const { hasAdminCapability } = require('../utils/adminPermissions.js');
 const { outOfScopeMessage } = require('../utils/adminRoles.js');
 const { recordStudentAudit, isMergedStudent } = require('../utils/students.js');
-const settingsUtil = require('../utils/settings.js');
-const { assertClassOpen, isClassClosed } = require('../utils/academicCalendar.js');
-const enrollmentHistory = require('../utils/enrollmentHistory.js');
+const { assertClassOpen } = require('../utils/academicCalendar.js');
+const { enrollmentChange, enrollmentRows, canApproveEnrollments } = require('../utils/enrollmentRequests.js');
 const CLOSED_CLASS_ENROLL_REFUSAL = require('../utils/academicCalendar.js').CLASS_CLOSED_ENROLL_MESSAGE;
-
-// Datas da matrícula (B10 / P2-S9): o que muda as turmas do aluno passa por aqui, para a
-// matrícula nova ganhar 'desde' e a que saiu ir para o histórico (utils/enrollmentHistory.js).
-// A ficha do aluno (adminStudents.js) usa as três.
-function enrollmentChange(student, nextEntries) {
-    return enrollmentHistory.applyClassMembershipChange(db.memory, student, nextEntries, { today: settingsUtil.today(), isClosed: isClassClosed });
-}
-
-function withEnrollmentChange(record, change) {
-    const out = { ...record, classes: change.classes };
-    if (change.historicoMatriculas !== undefined) out.historicoMatriculas = change.historicoMatriculas;
-    return out;
-}
-
-function enrollmentStatusChange(before, after) {
-    return enrollmentHistory.applyEnrollmentStatusChange(db.memory, before, after, { today: settingsUtil.today() });
-}
-
-// `account`: só os pedidos de curso do escopo de quem vê (a Secretaria vê as escolas
-// dela; o administrador, todos).
-function enrollmentRows(courseId = '', studentClass = '', account = null) {
-    const courses = db.memory.courses || [];
-    const classes = db.memory.classes || [];
-    return (db.memory.students || []).flatMap(student => (student.enrollmentRequests || []).map(request => {
-        const course = courses.find(item => item.id === request.courseId);
-        const requestedClass = classes.find(item => item.courseId === request.courseId && item.name === request.requestedClassName);
-        return {
-            ...request,
-            studentName: student.nomeSocial || student.name || student.email,
-            studentEmail: student.email,
-            studentPhone: student.phone || '',
-            guardian: student.guardian || null,
-            courseName: course?.name || request.courseId,
-            requestedPeriod: request.requestedPeriod || requestedClass?.period || '',
-        };
-    })).filter(request => (!account || adminCanAccessCourse(account, request.courseId))
-        && (!courseId || request.courseId === courseId)
-        && (!studentClass || request.requestedClassName === studentClass || request.assignedClassName === studentClass))
-        .sort((a, b) => {
-            if (a.status === 'pending' && b.status !== 'pending') return -1;
-            if (a.status !== 'pending' && b.status === 'pending') return 1;
-            return Number(b.createdAt || 0) - Number(a.createdAt || 0);
-        });
-}
 
 function findEnrollmentRequest(requestId) {
     for (const student of (db.memory.students || [])) {
@@ -70,13 +24,6 @@ function findEnrollmentRequest(requestId) {
         if (request) return { student, request };
     }
     return null;
-}
-
-// Aprovar matrícula (D16 do P4): o administrador e quem tiver enrollments.approve
-// (Secretaria); o professor continua sem. Quem não é o administrador só vê, aprova e
-// recusa pedido de curso do próprio escopo (as escolas da Secretaria).
-function canApproveEnrollments(account) {
-    return hasAdminCapability(account, 'enrollments.approve');
 }
 
 const ENROLLMENT_APPROVAL_DENIED = 'Sua conta não pode analisar pedidos de matrícula.';
@@ -193,4 +140,4 @@ function createAdminEnrollmentRouter() {
     return router;
 }
 
-module.exports = { createAdminEnrollmentRouter, enrollmentChange, enrollmentStatusChange, withEnrollmentChange, canApproveEnrollments, enrollmentRows };
+module.exports = { createAdminEnrollmentRouter };

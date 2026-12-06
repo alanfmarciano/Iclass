@@ -30,8 +30,8 @@ const { computeNow, computeQueue, computeTrends } = require('../utils/dashboardA
 const attendanceUtil = require('../utils/attendance.js');
 const { effectiveStructure } = require('../utils/classContent.js');
 const { studentBelongsToClass } = require('../utils/classMembership.js');
-const { isDeletedCourse } = require('./adminClasses.js');
-const { canApproveEnrollments, enrollmentRows } = require('./adminEnrollment.js');
+const { isCourseDeleted } = require('../utils/contentAccess.js');
+const { canApproveEnrollments, enrollmentRows } = require('../utils/enrollmentRequests.js');
 
 // ---------------------------------------------------------------------------
 // Dashboard v3 — três endpoints especializados, não um agregado: /now muda em
@@ -154,7 +154,7 @@ function _notificationScopes(req, matchedAdmin) {
         .filter(cls => adminCanAccessClass(matchedAdmin, cls.name, cls.courseId))
         .map(cls => {
             const course = courses.find(item => String(item.id) === String(cls.courseId)) || null;
-            if (!course || isDeletedCourse(course)) return null;
+            if (!course || isCourseDeleted(course)) return null;
             return {
                 courseId: String(cls.courseId || ''), studentClass: cls.name, cls, course,
                 students: allowedStudents.filter(student => studentBelongsToClass(student, cls.name, cls.courseId)),

@@ -42,14 +42,14 @@ const settingsUtil = require('../utils/settings.js');
 const { assertClassOpen, dayStatus, weeklyLessons } = require('../utils/academicCalendar.js');
 const studentIdentity = require('../utils/studentIdentity.js');
 const attendanceUtil = require('../utils/attendance.js');
-const { body, query, str } = require('../utils/inputSchema.js');
+const { adminIdField, body, query, str } = require('../utils/inputSchema.js');
 const { studentBelongsToClass, studentClassNames } = require('../utils/classMembership.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
 // que as telas mandam. A sessão e a permissão já foram conferidas antes (adminRbacGuard);
-// a presença de cada campo continua com a rota, com as mensagens de antes.
-const adminIdField = (label) => str({ max: 100, nullable: true, label });
+// a presença de cada campo continua com a rota, com as mensagens de antes. Os campos
+// opcionais (adminIdField, adminTextField, adminEmailField) vêm de utils/inputSchema.js.
 
 // Data real no formato AAAA-MM-DD (recusa 2026-02-31, 31/02/2026 etc.).
 function isValidIsoDate(value) {

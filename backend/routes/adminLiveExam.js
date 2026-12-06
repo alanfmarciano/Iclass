@@ -57,17 +57,14 @@ const { withoutSealedToken } = require('../utils/examToken.js');
 const { activeStudent } = require('../utils/examParticipants.js');
 const { assertClassOpen, CLASS_CLOSED_EXAM_MESSAGE } = require('../utils/academicCalendar.js');
 const studentIdentity = require('../utils/studentIdentity.js');
-const { body, str } = require('../utils/inputSchema.js');
-const { alternativeIsCorrect, reviewAnswerFields } = require('./adminSubmissions.js');
+const { adminEmailField, adminIdField, adminTextField, body, str } = require('../utils/inputSchema.js');
+const { alternativeIsCorrect, reviewAnswerFields } = require('../utils/examReviewAnswers.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
 // que as telas mandam. A sessão e a permissão já foram conferidas antes (adminRbacGuard);
-// a presença de cada campo continua com a rota, com as mensagens de antes.
-const adminEmailField = (label = 'e-mail') => str({ max: 254, nullable: true, label });
-const adminIdField = (label) => str({ max: 100, nullable: true, label });
-const adminTextField = (max, label) => str({ max, nullable: true, label });
-
+// a presença de cada campo continua com a rota, com as mensagens de antes. Os campos
+// opcionais (adminIdField, adminTextField, adminEmailField) vêm de utils/inputSchema.js.
 const ADMIN_SCHEMAS = {
     // Ajuste de tempo do Monitor: o motivo é opcional (diálogo do tempo, D20 do P3).
     adjustStudentTime: body({ reason: str({ max: 300, nullable: true, label: 'motivo' }) }),

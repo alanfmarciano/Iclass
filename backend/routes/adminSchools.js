@@ -16,14 +16,13 @@ const { validateAdmin, filterSchoolsForAdmin } = require('../middlewares.js');
 const { recordAudit } = require('../utils/audit.js');
 const { extractBranding, extractInstitutional, validateBrandingPatch } = require('../utils/branding.js');
 const setupChecklist = require('../utils/setupChecklist.js');
-const { body, shape, str } = require('../utils/inputSchema.js');
+const { adminIdField, adminTextField, body, shape } = require('../utils/inputSchema.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
 // que as telas mandam. A sessão e a permissão já foram conferidas antes (adminRbacGuard);
-// a presença de cada campo continua com a rota, com as mensagens de antes.
-const adminIdField = (label) => str({ max: 100, nullable: true, label });
-const adminTextField = (max, label) => str({ max, nullable: true, label });
+// a presença de cada campo continua com a rota, com as mensagens de antes. Os campos
+// opcionais (adminIdField, adminTextField, adminEmailField) vêm de utils/inputSchema.js.
 
 // Dados institucionais e identidade visual da escola: objetos simples (cada campo é
 // conferido por extractInstitutional e rejectInvalidBranding).

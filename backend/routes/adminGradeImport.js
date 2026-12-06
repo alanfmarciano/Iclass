@@ -2,7 +2,7 @@
 // Importar notas de uma avaliação por planilha pelo painel (fase 3, C21 / P4-S15: FUN-08;
 // D27 do desenho P4). As regras de cada linha ficam em utils/gradeImport.js; aqui ficam o
 // envio do arquivo, o escopo, a avaliação, a gravação e a auditoria. A avaliação e o
-// registro da nota são os do lançamento manual (submissions/create, routes/admin.js), que
+// registro da nota são os do lançamento manual (submissions/create, routes/adminSubmissions.js), que
 // a fábrica recebe pronta (gradeLaunch), para os dois caminhos nunca divergirem.
 //
 // GET  /api/admin/submissions/import/template?format=csv|xlsx&courseId=&studentClass=
@@ -127,7 +127,7 @@ function conferenceToken(fileSha256, target, mapping, options, analysis) {
     return crypto.createHash('sha256').update(payload, 'utf8').digest('hex');
 }
 
-// gradeLaunch (de routes/admin.js, os mesmos do lançamento manual):
+// gradeLaunch (de routes/adminSubmissions.js, passados pelo admin.js; os mesmos do lançamento manual):
 //   loadExamQuestions(examKey), launchExamForClass(cls, examKey, questions, { place }),
 //   previousLaunchAttempts(submissions, email, examKey, courseId),
 //   newLaunchedSubmission({ previousAttempts, student, examKey, score, ... }).

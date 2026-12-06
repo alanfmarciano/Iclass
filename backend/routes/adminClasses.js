@@ -35,7 +35,8 @@ const {
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const { canReadExamVersions, classWithoutAnswerKeys } = require('../utils/examAnswerKeyView.js');
 const { accountScopeKind, outOfScopeMessage } = require('../utils/adminRoles.js');
-const { recordAudit } = require('../utils/audit.js');
+const { recordAcademicAudit } = require('../utils/academicAudit.js');
+const { isCourseDeleted } = require('../utils/contentAccess.js');
 const { newManualItemId, structureModuleIds } = require('../utils/gradebook.js');
 const { assertClassOpen, termForClass, termSummary, normalizeTerm, isClassClosed, classClosureView } = require('../utils/academicCalendar.js');
 const attendanceUtil = require('../utils/attendance.js');
@@ -53,25 +54,6 @@ const {
 } = require('../utils/classContent.js');
 const { studentBelongsToClass } = require('../utils/classMembership.js');
 
-// Turmas, cursos e conteúdo: atalho para recordAudit (utils/audit.js). A categoria sai
-// do nome da ação (class_* e course_* em 'academic', content_* em 'content', como na
-// leitura das entradas antigas). Continua gravando type/actorEmail/target/at, que as
-// entradas antigas já tinham, e before/after viram uma cópia (antes a turma ia por
-// referência e a entrada mudava junto com a turma).
-function recordAcademicAudit(req, actor, type, target, before, after) {
-    const timestamp = Date.now();
-    const scope = target && typeof target === 'object' ? target : {};
-    recordAudit(db.memory, {
-        req,
-        actor,
-        action: type,
-        courseId: scope.courseId || undefined,
-        studentClass: scope.className || undefined,
-        before: before || null,
-        after: after || null,
-    }, { timestamp, legacy: { type, actorEmail: actor && actor.email, target, at: timestamp } });
-}
-
 const CLOSED_CLASS_SETTINGS_REFUSAL = 'Esta turma foi encerrada: a grade da semana, a tolerância, o limiar de risco e o período letivo ficam como estavam. Para mudar, reabra a turma em Turmas.';
 
 const CLOSED_CLASS_DELETE_REFUSAL = 'Esta turma foi encerrada e não pode ser excluída. Para excluir, reabra a turma em Turmas (com o motivo).';
@@ -81,10 +63,6 @@ const CLASS_PERIODS = ['Manhã', 'Tarde', 'Noite'];
 function normalizeClassPeriod(value) {
     const normalized = String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     return CLASS_PERIODS.find(period => period.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === normalized) || null;
-}
-
-function isDeletedCourse(course) {
-    return course && (course.deleted === true || course.status === 'deleted' || course.status === 'inactive' || !!course.deletedAt);
 }
 
 function courseUnitKeys(course) {
@@ -148,7 +126,7 @@ function createAdminClassesRouter() {
             const includeDeleted = req.query.includeDeleted === '1' || req.query.includeDeleted === 'true';
             const allowedCourseIds = adminAllowedCourseIds(matchedAdmin);
             const courses = (db.memory.courses || []).filter(course =>
-                (includeDeleted || !isDeletedCourse(course)) &&
+                (includeDeleted || !isCourseDeleted(course)) &&
                 (accountScopeKind(matchedAdmin) === 'tudo' || allowedCourseIds.has(course.id))
             );
             const classes = filterClassesForAdmin(db.memory.classes, matchedAdmin)
@@ -572,4 +550,4 @@ function createAdminClassesRouter() {
     return router;
 }
 
-module.exports = { createAdminClassesRouter, recordAcademicAudit, isDeletedCourse };
+module.exports = { createAdminClassesRouter };

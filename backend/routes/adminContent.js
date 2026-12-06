@@ -35,7 +35,7 @@ const { importWarningsFor, parseEvaluationMarkdownWithWarnings } = require('../u
 const { stripFileAccessTokens } = require('../utils/contentMedia.js');
 const fileStore = require('../utils/storage.js');
 const runtimePaths = require('../runtimePaths.js');
-const { body, either, list, num, str } = require('../utils/inputSchema.js');
+const { adminIdField, adminTextField, body, either, list, num, str } = require('../utils/inputSchema.js');
 const { normalizeEvaluationQuestions, questionInputSchema } = require('../utils/questionModel.js');
 // Tema da prova: vira a categoria da questão salva no banco, com o mesmo teto (500, com
 // contador; decisões §12, sobra do H9b; routes/adminQuestionBank.js).
@@ -52,14 +52,13 @@ const {
     resolveBaseKey,
     uniqueVariantKey,
 } = require('../utils/classContent.js');
-const { recordAcademicAudit } = require('./adminClasses.js');
+const { recordAcademicAudit } = require('../utils/academicAudit.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
 // que as telas mandam. A sessão e a permissão já foram conferidas antes (adminRbacGuard);
-// a presença de cada campo continua com a rota, com as mensagens de antes.
-const adminIdField = (label) => str({ max: 100, nullable: true, label });
-const adminTextField = (max, label) => str({ max, nullable: true, label });
+// a presença de cada campo continua com a rota, com as mensagens de antes. Os campos
+// opcionais (adminIdField, adminTextField, adminEmailField) vêm de utils/inputSchema.js.
 
 // Avaliação (POST e PUT /api/admin/evaluation, fase 3, P3-S1): tipo e tamanho de cada
 // campo da questão pelo schema do modelo (questionInputSchema, utils/questionModel.js, o

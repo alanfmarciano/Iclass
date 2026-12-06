@@ -29,7 +29,7 @@ const fileStore = require('../utils/storage.js');
 const settingsUtil = require('../utils/settings.js');
 const runtimePaths = require('../runtimePaths.js');
 const { courseClasses: contentCourseClasses } = require('../utils/classContent.js');
-const { recordAcademicAudit } = require('./adminClasses.js');
+const { recordAcademicAudit } = require('../utils/academicAudit.js');
 
 // ===================== BIBLIOTECA DE MATERIAIS =====================
 function _libFileType(ext) {

@@ -77,19 +77,16 @@ const { renameStudentData } = require('../utils/studentDataHandlers.js');
 const studentIdentity = require('../utils/studentIdentity.js');
 const attendanceUtil = require('../utils/attendance.js');
 const { certificateRecordWithoutInternalText } = require('../utils/certificates.js');
-const { body, str } = require('../utils/inputSchema.js');
+const { adminEmailField, adminIdField, adminTextField, body, str } = require('../utils/inputSchema.js');
 const { effectiveStructure } = require('../utils/classContent.js');
 const { studentBelongsToClass } = require('../utils/classMembership.js');
-const { enrollmentChange, enrollmentStatusChange, withEnrollmentChange } = require('./adminEnrollment.js');
+const { enrollmentChange, enrollmentStatusChange, withEnrollmentChange } = require('../utils/enrollmentRequests.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
 // que as telas mandam. A sessão e a permissão já foram conferidas antes (adminRbacGuard);
-// a presença de cada campo continua com a rota, com as mensagens de antes.
-const adminEmailField = (label = 'e-mail') => str({ max: 254, nullable: true, label });
-const adminIdField = (label) => str({ max: 100, nullable: true, label });
-const adminTextField = (max, label) => str({ max, nullable: true, label });
-
+// a presença de cada campo continua com a rota, com as mensagens de antes. Os campos
+// opcionais (adminIdField, adminTextField, adminEmailField) vêm de utils/inputSchema.js.
 const ADMIN_SCHEMAS = {
     resetPassword: body({ email: adminEmailField(), newPassword: str({ max: 200, trim: false, nullable: true, label: 'nova senha' }) }),
     observationCreate: body({

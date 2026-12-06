@@ -28,15 +28,14 @@ const { recordAudit } = require('../utils/audit.js');
 // (contrato "classGroups": grupos só por utils/classGroups.js).
 const groupRules = require('../utils/classGroups.js');
 const { nonSchoolDayCalendarItems } = require('../utils/calendarFeed.js');
-const { body, str } = require('../utils/inputSchema.js');
+const { adminIdField, adminTextField, body } = require('../utils/inputSchema.js');
 const { studentBelongsToClass } = require('../utils/classMembership.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
 // que as telas mandam. A sessão e a permissão já foram conferidas antes (adminRbacGuard);
-// a presença de cada campo continua com a rota, com as mensagens de antes.
-const adminIdField = (label) => str({ max: 100, nullable: true, label });
-const adminTextField = (max, label) => str({ max, nullable: true, label });
+// a presença de cada campo continua com a rota, com as mensagens de antes. Os campos
+// opcionais (adminIdField, adminTextField, adminEmailField) vêm de utils/inputSchema.js.
 
 // ===================== AVISOS / COMUNICADOS =====================
 // 'grupo' (P5-S5, D18): targetValue é o id de um grupo ativo da turma (courseId e
