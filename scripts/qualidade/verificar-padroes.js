@@ -45,9 +45,13 @@
 //       web/src/lib/printDocument.js: use printDocument.
 //   R7  cor hexadecimal em .jsx de web/src (use os tokens). Âncora (href="#add", to="#x",
 //       url(#id), querySelector('#id')) e número no texto da tela ('Pedido #1234') não são cor.
-//   R8  arquivo de backend/routes ou web/src/features com mais de 800 linhas não cresce além do
-//       teto gravado. Só informativa até a J0 (r8.ativa = false): lista os arquivos e não
-//       reprova. Ligada, arquivo acima de 800 linhas sem teto reprova se passar de 800.
+//   R8  arquivo de código (.js, .jsx, .mjs, .cjs) de backend/, web/ ou scripts/ com mais de 800
+//       linhas não cresce além do teto gravado (contrato K5: arquivo acima de 800 linhas não
+//       cresce). Testes (*.test.*, *.spec.*, test/) e fixtures ficam de fora: teste cresce com
+//       o código. Até a J0 olhava só backend/routes e web/src/features; na rodada de ajuste da
+//       J0 passou a olhar todo o código (web/src/lib/markdownSerializer.js, backend/database.js,
+//       backend/utils/*...). Só informativa até a J0 (r8.ativa = false): lista os arquivos e
+//       não reprova. Ligada, arquivo acima de 800 linhas sem teto reprova se passar de 800.
 //   R9  .jsx de web/src com mais de 300 linhas precisa de .test.jsx (ou .test.js) ao lado.
 //   R10 espaço ou tabulação no fim da linha em .js/.jsx/.mjs/.cjs, e arquivo gravado no git com
 //       CRLF (só o que está no índice do git: a cópia de trabalho no Windows tem CRLF pelo
@@ -99,7 +103,7 @@ const COMO_CORRIGIR = {
     R5: 'use o ConfirmDialog (web/src/components/ui/ConfirmDialog.jsx).',
     R6: 'use printDocument (web/src/lib/printDocument.js).',
     R7: 'use os tokens de cor (classes do Tailwind ligadas a web/src/styles/tokens.css).',
-    R8: 'extraia antes um painel ou hook com teste próprio (contrato K5).',
+    R8: 'extraia antes um painel ou hook (tela) ou um módulo (servidor) com teste próprio (contrato K5).',
     R9: 'escreva o teste da tela ao lado dela (Tela.test.jsx).',
     R10: 'tire o espaço do fim da linha e grave o arquivo com LF.',
     R11: 'use rem (text-xs, text-sm... ou text-[0.8125rem]).',
@@ -728,10 +732,13 @@ function verificarR11(rel, texto) {
 }
 
 // --- R8 e R9 ---------------------------------------------------------------------------------
+// Pastas do código que a R8 olha (o produto e as ferramentas). content/ é material do
+// professor, test/ e as fixtures são testes.
+const PASTAS_R8 = ['backend/', 'web/', 'scripts/'];
+
 function ehDaR8(rel) {
-    if (ehTeste(rel)) return false;
-    return (rel.startsWith('backend/routes/') && extensao(rel) === '.js')
-        || (rel.startsWith('web/src/features/') && ['.js', '.jsx'].includes(extensao(rel)));
+    if (ehTeste(rel) || !ehCodigo(rel)) return false;
+    return PASTAS_R8.some(pasta => rel.startsWith(pasta));
 }
 
 function verificarR9(rel, texto, existe) {
@@ -884,7 +891,7 @@ const LEIAME = 'Dívida do verificador de padrões (scripts/qualidade/verificar-
     + 'Para cada regra, quantos itens cada arquivo tem hoje. Só reprova quando sobe: arquivo novo numa regra ou contagem acima da gravada. '
     + 'Quem corrige um item não edita este arquivo; só o G5 e a integração o regravam, nas junções, com --atualizar. '
     + 'R1 e R2 não têm dívida (tolerância zero).';
-const LEIAME_R8 = `R8: arquivo de backend/routes ou web/src/features acima de ${LIMITE_R8} linhas não cresce além do teto. `
+const LEIAME_R8 = `R8: arquivo de código de backend/, web/ ou scripts/ (fora dos testes) acima de ${LIMITE_R8} linhas não cresce além do teto. `
     + 'Com "ativa": false a regra só lista (até a J0); na J0 a integradora grava os tetos e liga a regra com '
     + '"node scripts/qualidade/verificar-padroes.js --atualizar --gravar-tetos-r8" (o --atualizar sozinho não liga a R8).';
 const COMO_LIGAR_R8 = 'node scripts/qualidade/verificar-padroes.js --atualizar --gravar-tetos-r8';
@@ -1132,6 +1139,8 @@ module.exports = {
     LIMITE_R8,
     LIMITE_R9,
     COMO_LIGAR_R8,
+    PASTAS_R8,
+    ehDaR8,
     listarArquivos,
     listarArquivosDoGit,
     contarLinhas,

@@ -7,10 +7,12 @@
 //   mentira numa pasta temporária.
 // [UC-PADROES-002] a dívida só reprova quando sobe; o --atualizar recusa o que subiria; a R8
 //   só lista até a integradora gravar os tetos (--atualizar --gravar-tetos-r8, na J0) e depois
-//   reprova; o --atualizar sozinho avisa que a R8 continua desligada; com git, a lista de
-//   arquivos é a dos versionados (content/ entra) mais os novos das pastas do código.
-// [UC-PADROES-003] o repositório: R1 e R2 com tolerância zero, a dívida bem formada e
-//   nenhum item acima da dívida.
+//   reprova; o --atualizar sozinho avisa que a R8 continua desligada; a R8 olha todo o código
+//   de backend/, web/ e scripts/ (desde o ajuste da J0), fora dos testes e das fixtures; com
+//   git, a lista de arquivos é a dos versionados (content/ entra) mais os novos das pastas do
+//   código.
+// [UC-PADROES-003] o repositório: R1 e R2 com tolerância zero, a dívida bem formada, todo
+//   arquivo de código acima de 800 linhas com teto na R8 e nenhum item acima da dívida.
 // Os textos proibidos (APIs fora do Node 20.19, marcadores de conflito) são montados por
 // partes, para este arquivo não ser ele mesmo um item do verificador.
 
@@ -500,7 +502,8 @@ test('[UC-PADROES-002] R8: só lista até a J0; com os tetos gravados, arquivo g
     const raiz = repoDeMentira(t, {
         'backend/routes/grande.js': linhas(limite + 50),
         'backend/routes/medio.js': linhas(limite - 10),
-        'backend/utils/fora.js': linhas(limite + 200),
+        // Código de teste fica fora da R8 (o teste cresce com o código).
+        'test/support/fora.js': linhas(limite + 200),
         'web/src/features/admin/Tela.jsx': linhas(limite + 5),
         'web/src/features/admin/Tela.test.jsx': linhas(limite + 400),
     });
@@ -554,6 +557,70 @@ test('[UC-PADROES-002] R8: só lista até a J0; com os tetos gravados, arquivo g
     divida = JSON.parse(fs.readFileSync(arquivoDivida, 'utf8'));
     assert.equal(divida.r8.ativa, true);
     assert.deepEqual(divida.r8.tetos, { 'backend/routes/grande.js': limite + 20 });
+});
+
+// Ajuste da J0: a R8 olhava só backend/routes e web/src/features e deixava sem teto
+// web/src/lib/markdownSerializer.js (1004 linhas), backend/database.js, backend/utils/* etc.
+// Agora vale o contrato K5 inteiro: todo arquivo de código acima de 800 linhas não cresce.
+test('[UC-PADROES-002] R8: olha todo o código de backend/, web/ e scripts/; testes, fixtures e material ficam de fora', t => {
+    const limite = padroes.LIMITE_R8;
+    const dentro = {
+        'backend/routes/rota.js': limite + 1,
+        'backend/database.js': limite + 2,
+        'backend/utils/regra.js': limite + 3,
+        'backend/scripts/cli.js': limite + 4,
+        'web/src/lib/serializador.js': limite + 5,
+        'web/src/components/ui/Grande.jsx': limite + 6,
+        'web/src/features/admin/Tela.jsx': limite + 7,
+        'web/scripts/medir.mjs': limite + 8,
+        'scripts/qualidade/ferramenta.cjs': limite + 9,
+    };
+    const fora = {
+        'web/src/lib/serializador.test.js': limite + 100,
+        'web/src/features/admin/Tela.test.jsx': limite + 100,
+        'web/src/components/ui/Grande.test.jsx': limite + 100,
+        'test/e2e/support/ajuda.js': limite + 100,
+        'test/fixtures/pacote/simulador.js': limite + 100,
+        'docs/exemplo.js': limite + 100,
+    };
+    const arquivos = { 'web/src/lib/pequeno.js': linhas(limite) };
+    for (const [rel, n] of Object.entries({ ...dentro, ...fora })) arquivos[rel] = linhas(n);
+    const raiz = repoDeMentira(t, arquivos);
+    for (const rel of Object.keys(dentro)) assert.equal(padroes.ehDaR8(rel), true, rel);
+    for (const rel of [...Object.keys(fora), 'content/curso/simulador.js', 'web/src/styles/tema.css']) assert.equal(padroes.ehDaR8(rel), false, rel);
+    assert.deepEqual(padroes.PASTAS_R8, ['backend/', 'web/', 'scripts/']);
+
+    // A integradora grava os tetos (tamanho de hoje, nunca maior) e liga a R8.
+    assert.equal(rodar(raiz, '--atualizar', '--gravar-tetos-r8', '--permitir-novas').status, 0);
+    const arquivoDivida = path.join(raiz, padroes.DIVIDA_RELATIVA);
+    const divida = JSON.parse(fs.readFileSync(arquivoDivida, 'utf8'));
+    assert.equal(divida.r8.ativa, true);
+    assert.deepEqual(divida.r8.tetos, Object.fromEntries(Object.entries(dentro).sort(([a], [b]) => (a < b ? -1 : 1))));
+    assert.match(divida.r8._leiame, /backend\/, web\/ ou scripts\/ \(fora dos testes\)/);
+    assert.equal(rodarJson(raiz).status, 0);
+
+    // Uma linha a mais na biblioteca da tela, no registro de tabelas ou na ferramenta reprova;
+    // no teste, na fixture ou no material, não.
+    const cresce = { 'web/src/lib/serializador.js': limite + 6, 'backend/database.js': limite + 3, 'scripts/qualidade/ferramenta.cjs': limite + 10 };
+    const testeCresce = { 'web/src/lib/serializador.test.js': limite + 300, 'test/e2e/support/ajuda.js': limite + 300, 'test/fixtures/pacote/simulador.js': limite + 300, 'docs/exemplo.js': limite + 300 };
+    escrever(raiz, Object.fromEntries(Object.entries({ ...cresce, ...testeCresce }).map(([rel, n]) => [rel, linhas(n)])));
+    let saida = rodarJson(raiz);
+    assert.equal(saida.status, 1);
+    assert.deepEqual(saida.resumo.falhas.map(falha => `${falha.regra} ${falha.arquivo} ${falha.achados}/${falha.permitidos}`), [
+        `R8 backend/database.js ${limite + 3}/${limite + 2}`,
+        `R8 scripts/qualidade/ferramenta.cjs ${limite + 10}/${limite + 9}`,
+        `R8 web/src/lib/serializador.js ${limite + 6}/${limite + 5}`,
+    ]);
+    assert.match(saida.resumo.falhas[0].texto, /extraia antes um painel ou hook \(tela\) ou um módulo \(servidor\)/);
+
+    // Arquivo de código novo (ou que estava abaixo de 800) sem teto reprova quando passa de 800.
+    escrever(raiz, { ...Object.fromEntries(Object.entries(cresce).map(([rel]) => [rel, linhas(dentro[rel])])), 'web/src/lib/pequeno.js': linhas(limite + 1), 'backend/utils/novo.js': linhas(limite + 40) });
+    saida = rodarJson(raiz);
+    assert.equal(saida.status, 1);
+    assert.deepEqual(saida.resumo.falhas.map(falha => `${falha.regra} ${falha.arquivo} ${falha.achados}/${falha.permitidos}`), [
+        `R8 backend/utils/novo.js ${limite + 40}/${limite}`,
+        `R8 web/src/lib/pequeno.js ${limite + 1}/${limite}`,
+    ]);
 });
 
 test('[UC-PADROES-002] R10: arquivo gravado no git com CRLF conta; a cópia de trabalho com CRLF não', t => {
@@ -644,6 +711,19 @@ test('[UC-PADROES-003] o repositório: R1 e R2 zerados, dívida bem formada e na
     assert.equal(fs.readFileSync(arquivoDivida, 'utf8').replace(/\r\n/g, '\n'), padroes.textoDaDivida(divida), 'a dívida fica no formato do --atualizar (em ordem, sem chave a mais)');
     // Desde a J0 a R8 reprova: os tetos foram gravados sobre a fundação juntada.
     assert.equal(divida.r8.ativa, true, 'a R8 foi ligada na J0 e não volta a ser só informativa');
+    // E vale para todo o código (contrato K5), não só para backend/routes e web/src/features:
+    // contado aqui por conta própria, todo arquivo de código de backend/, web/ e scripts/ fora
+    // dos testes com mais de 800 linhas tem teto (web/src/lib/markdownSerializer.js,
+    // backend/database.js, backend/utils/gradebook.js...).
+    const codigo = /\.(?:[cm]?js|jsx)$/;
+    const deTeste = rel => /\.(?:test|spec)\.[cm]?jsx?$/.test(rel) || rel.startsWith('test/');
+    const grandesSemTeto = (padroes.listarArquivosDoGit(RAIZ) || padroes.listarArquivos(RAIZ))
+        .filter(rel => codigo.test(rel) && !deTeste(rel) && ['backend/', 'web/', 'scripts/'].some(pasta => rel.startsWith(pasta)))
+        .filter(rel => fs.existsSync(path.join(RAIZ, rel)))
+        .map(rel => ({ rel, n: padroes.contarLinhas(fs.readFileSync(path.join(RAIZ, rel), 'utf8')) }))
+        .filter(({ rel, n }) => n > padroes.LIMITE_R8 && !(divida.r8.tetos[rel] >= padroes.LIMITE_R8))
+        .map(({ rel, n }) => `${rel} ${n}`);
+    assert.deepEqual(grandesSemTeto, [], 'arquivo de código acima de 800 linhas sem teto na R8');
 
     const { falhas, avisos, r8 } = padroes.compararComDivida(resultado, divida);
     for (const aviso of avisos) {
