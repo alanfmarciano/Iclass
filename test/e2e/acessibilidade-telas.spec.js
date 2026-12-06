@@ -38,7 +38,8 @@
 // do G5: contagem por tela e tema), sem juntar nós parecidos: uma coluna nova com contraste ruim
 // ou um segundo botão sem nome numa lista sobem a contagem e reprovam. Com o servidor próprio e
 // o relógio fixo os dados são sempre os da semente; o Dashboard e a Chamada abrem ainda num
-// estado fixado (ver PARAMETROS) e a Auditoria com uma lista fixa.
+// estado fixado (ver PARAMETROS), a Auditoria com uma lista fixa e o Monitor sempre com a
+// mesma aplicação da semente.
 // Quando a contagem cai, o teste só avisa no console (contrato D5 do G5): quem corrige não
 // edita a dívida. Só a trilha D e a integradora mexem nela, nas junções, por variável de
 // ambiente (o -u / --update-snapshots do Playwright NÃO mexe na dívida):
@@ -85,6 +86,8 @@ const INSTANTE_FIXO = Date.parse('2026-11-25T13:00:00.000Z');
 const CURSO = 'curso_legacy_01';
 const TURMA = '1DES';
 const PROVA = 'Avaliacao_FUTEC_5';
+// Histórico da aplicação preparada da PROVA que a semente cria (backend/routes/testmode.js).
+const HISTORICO_DA_SEMENTE = 'seed_history_futec_5';
 const ADMIN = { email: 'admin@teste.local', password: 'teste' };
 const ALUNO = { email: 'aluno@teste.local', password: 'teste' };
 const PROFESSOR = 'professor@teste.local';
@@ -163,15 +166,52 @@ const PARAMETROS = {
     // grava a presença dos 16 dias letivos antes de hoje).
     '/': { preparar: (page) => fixarAulaEmCurso(page) },
     '/chamada': { preparar: (page) => fixarDiaLetivoPassado(page) },
-    // O Monitor sem applicationId abre a aplicação preparada da semente e monta a tabela da
-    // turma em mais de uma passada: medido no AG23 (ajuste 1), às vezes o axe rodava com 4
-    // linhas em vez das 13 (10 nós de contraste a menos). Espera a turma inteira na tabela.
-    '/monitor': { pronta: (page, d) => expect(page.locator('main tbody tr'), 'o Monitor mostra a turma inteira').toHaveCount(d.alunosDaTurma, { timeout: 15000 }) },
+    // O Monitor sem applicationId abre a primeira aplicação da lista da turma, e a lista vem do
+    // servidor por createdAt decrescente. A semente cria três aplicações preparadas para a 1DES
+    // no mesmo milissegundo ou em milissegundos vizinhos (a da FUTEC_5, 13 alunos; a agendada da
+    // FECOP_4, 13; e a 2ª chamada da IRCOM_2, 4): qual delas abre mudava de uma semente para
+    // outra (medido no AG23, ajuste 2: a da IRCOM_2 em 2 de 3 sementes, com 4 linhas em vez de
+    // 13 e outro contraste). A lista que a tela recebe é reordenada com a preparada da FUTEC_5
+    // na frente (o resto na ordem do servidor, desempatada pelo id), e a tela só é medida
+    // com ela aberta e com todas as linhas que o servidor dá a ela.
+    '/monitor': {
+        preparar: (page, d) => fixarAplicacaoDoMonitor(page, d.aplicacaoDaSemente),
+        pronta: (page, d) => monitorComAplicacao(page, { examKey: PROVA, applicationId: d.aplicacaoDaSemente, linhas: d.linhasDoMonitor, preparada: true }),
+    },
     // --- fase 4 — trilha A ---
     // --- fase 4 — trilha B ---
     // --- fase 4 — trilha C ---
     // --- fase 4 — trilha D ---
 };
+
+// Ordem estável da lista de aplicações da turma que o Monitor lê (a carga inicial e a consulta
+// de 5 s, as duas com view=summary): `primeira` na frente, o resto por createdAt decrescente
+// (como o servidor) e, no empate, pelo id.
+function ordenarAplicacoesDoMonitor(aplicacoes, primeira) {
+    const posicao = (item) => (item && item.id === primeira ? 0 : 1);
+    return [...aplicacoes].sort((a, b) => posicao(a) - posicao(b)
+        || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+        || String(a.id || '').localeCompare(String(b.id || '')));
+}
+
+async function fixarAplicacaoDoMonitor(page, aplicacao) {
+    await page.route(/\/api\/admin\/exam-applications\?(?:.*&)?view=summary(?:&|$)/, async (route) => {
+        const resposta = await route.fetch();
+        const corpo = await resposta.json();
+        const lista = Array.isArray(corpo.applications) ? corpo.applications : [];
+        await route.fulfill({ response: resposta, json: { ...corpo, applications: ordenarAplicacoesDoMonitor(lista, aplicacao) } });
+    });
+}
+
+// O Monitor abriu a aplicação pedida (a prova e o começo do id no cabeçalho, o estado) e a
+// tabela tem todas as linhas que o monitor-status do servidor dá a ela.
+async function monitorComAplicacao(page, { examKey, applicationId, linhas, preparada = false }) {
+    const cabecalho = page.locator('main');
+    await expect(cabecalho.getByText(examKey, { exact: true }).first(), `o Monitor abriu a prova ${examKey}`).toBeVisible({ timeout: 15000 });
+    await expect(cabecalho.getByText(applicationId.slice(0, 12), { exact: true }).first(), `o Monitor abriu a aplicação ${applicationId}`).toBeVisible({ timeout: 15000 });
+    if (preparada) await expect(page.getByRole('heading', { name: 'Aplicação preparada — ainda não iniciada' })).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('main tbody tr'), `o Monitor mostra as ${linhas} linhas da aplicação`).toHaveCount(linhas, { timeout: 15000 });
+}
 
 async function fixarAulaEmCurso(page) {
     await page.route(/\/api\/admin\/dashboard\/now\?/, async (route) => {
@@ -470,13 +510,23 @@ const ARQUIVO_ALVOS = process.env.ICLASS_ACESSIBILIDADE_ALVOS || null;
 // número do processo que coordena a rodada (o mesmo para todos os workers dela).
 const PASTA_MEDIDAS = path.join(RAIZ, 'test-results', `acessibilidade-divida-${process.ppid}`);
 
-function guardarMedida(tela, medidas) {
+function guardarMedida(tela, medidas, versaoAxe) {
     fs.mkdirSync(PASTA_MEDIDAS, { recursive: true });
     const nome = `${Buffer.from(tela).toString('base64url')}.json`;
-    fs.writeFileSync(path.join(PASTA_MEDIDAS, nome), JSON.stringify({ tela, medidas }));
+    fs.writeFileSync(path.join(PASTA_MEDIDAS, nome), JSON.stringify({ tela, medidas, versaoAxe }));
 }
 
-function gravarDivida(telasValidas, versaoAxe) {
+/**
+ * Versão do axe que a dívida registra: a que mediu as telas desta rodada (se o axe mudou de
+ * versão, a dívida regravada diz a nova); sem medida com versão, a que já estava no arquivo.
+ * Medidas de versões diferentes na mesma rodada ficam todas, separadas por vírgula.
+ */
+function versaoAxeDaDivida(versoesMedidas, anterior) {
+    const versoes = [...new Set(versoesMedidas.filter((versao) => typeof versao === 'string' && versao))].sort();
+    return versoes.length ? versoes.join(', ') : (anterior || null);
+}
+
+function gravarDivida(telasValidas) {
     if (!fs.existsSync(PASTA_MEDIDAS)) return;
     const atual = lerDivida();
     if (atual.plataforma && atual.plataforma !== process.platform) {
@@ -485,8 +535,10 @@ function gravarDivida(telasValidas, versaoAxe) {
     }
     const telas = { ...(atual.telas || {}) };
     const subiram = [];
+    const versoesMedidas = [];
     for (const nome of fs.readdirSync(PASTA_MEDIDAS)) {
-        const { tela, medidas } = JSON.parse(fs.readFileSync(path.join(PASTA_MEDIDAS, nome), 'utf8'));
+        const { tela, medidas, versaoAxe } = JSON.parse(fs.readFileSync(path.join(PASTA_MEDIDAS, nome), 'utf8'));
+        versoesMedidas.push(versaoAxe);
         const anterior = telas[tela] || {};
         telas[tela] = Object.fromEntries(VARIANTES.map((variante) => {
             const nova = apertarDivida(anterior[variante], medidas[variante], MODO);
@@ -503,7 +555,7 @@ function gravarDivida(telasValidas, versaoAxe) {
     for (const linha of subiram) console.log(`[acessibilidade] dívida SUBIU (ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS=1): ${linha}`);
     const divida = {
         _leia: 'Dívida de acessibilidade por tela (fase 4, AG23; contrato K2 do G5), lida por test/e2e/acessibilidade-telas.spec.js. Para cada tela (a rota do App.jsx ou o cenário), em cada tema e largura, quantos nós têm cada regra do axe, medidos no servidor próprio da varredura (dados da semente) no Chromium da plataforma abaixo. O spec só reprova quando sobe. Só a trilha D e a integradora mexem, com ICLASS_ACESSIBILIDADE_ATUALIZAR=1 (aperta) e, para aceitar subida, ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS=1; quem corrige não edita este arquivo.',
-        axe: versaoAxe || atual.axe || null,
+        axe: versaoAxeDaDivida(versoesMedidas, atual.axe),
         plataforma: process.platform,
         telas: ordenar(telas),
     };
@@ -540,6 +592,24 @@ async function encerrarAplicacoesAbertas(request, headers) {
     }
 }
 
+// A semente marca presença sem sessão para os quatro primeiros alunos, com o último sinal
+// 0, 1, 2 e 3 minutos antes, e o servidor conta como online quem deu sinal nos últimos 90 s
+// (backend/utils/studentSessions.js): o Bruno ficava online só nos primeiros 30 s depois da
+// semente, e a Alice nos primeiros 90 s (depois, pela aba do portal). As telas medidas nesse
+// começo (o Dashboard, ou o cenário do Monitor rodando sozinho) mudavam com o tempo que a
+// rodada levou até elas (medido no AG23, ajuste 2: o Monitor da prova ativa com um selo
+// "Online" a mais rodando sozinho). Antes de medir, espera essa presença vencer: online, só
+// quem tem a aba aberta (a Alice).
+async function esperarPresencaDaSementeVencer(request, headers) {
+    await expect.poll(async () => (await lerJson(request, '/api/admin/students', headers))
+        .filter((aluno) => aluno.isOnline && aluno.email !== ALUNO.email)
+        .map((aluno) => aluno.email), {
+        message: 'a presença que a semente grava sem sessão vence em até 90 s',
+        timeout: 100000,
+        intervals: [1000],
+    }).toEqual([]);
+}
+
 async function buscarDados(request, headers) {
     const consulta = `courseId=${encodeURIComponent(CURSO)}&studentClass=${encodeURIComponent(TURMA)}`;
     const alunos = await lerJson(request, `/api/admin/students?${consulta}`, headers);
@@ -553,6 +623,13 @@ async function buscarDados(request, headers) {
     const certificado = (certificados.alunos || [])
         .flatMap((item) => [item.certificado, ...(item.certificados || [])])
         .find((item) => item && item.codigo);
+    // A aplicação preparada da PROVA que a semente cria (a que o /monitor abre) e quantas
+    // linhas o Monitor mostra para ela.
+    const { applications = [] } = await lerJson(request, `/api/admin/exam-applications?${consulta}&view=summary`, headers);
+    const daSemente = applications.find((item) => item.examKey === PROVA && item.status === 'prepared' && item.historyId === HISTORICO_DA_SEMENTE);
+    const linhasDoMonitor = daSemente
+        ? await lerJson(request, `/api/admin/monitor-status/${encodeURIComponent(TURMA)}/${encodeURIComponent(PROVA)}?courseId=${encodeURIComponent(CURSO)}&applicationId=${encodeURIComponent(daSemente.id)}`, headers)
+        : null;
     const dados = {
         curso: CURSO,
         turma: TURMA,
@@ -563,6 +640,8 @@ async function buscarDados(request, headers) {
         tarefa: tarefa && tarefa.id,
         escola: Array.isArray(escolas) && escolas[0] ? escolas[0].id : null,
         certificado: certificado && certificado.codigo,
+        aplicacaoDaSemente: daSemente && daSemente.id,
+        linhasDoMonitor: Array.isArray(linhasDoMonitor) ? linhasDoMonitor.length : null,
     };
     for (const [nome, valor] of Object.entries(dados)) expect(valor, `dado da demonstração "${nome}" para os parâmetros`).toBeTruthy();
     return dados;
@@ -749,9 +828,23 @@ async function medirTela(page, nome, { reabrir = null, divida = {}, contrasteInf
     return { problemas, avisos, medidas, versaoAxe };
 }
 
-function relatar(tela, { problemas, avisos, medidas }) {
+// Na falha, a captura automática do Playwright (test-failed-N.png) e o error-context pegam as
+// páginas de todos os contextos, e a primeira é a aba do portal da aluna que fica aberta
+// durante a varredura: a tela que falhou vai anexada com o nome dela (imagem e árvore de
+// acessibilidade), para o diagnóstico não depender de achar a captura certa.
+async function anexarTelaQueFalhou(testInfo, nome, page) {
+    if (!page || page.isClosed()) return;
+    try {
+        await testInfo.attach(`tela que falhou: ${nome}.png`, { body: await page.screenshot(), contentType: 'image/png' });
+        await testInfo.attach(`tela que falhou: ${nome} (acessibilidade).txt`, { body: `${page.url()}\n\n${await page.locator('body').ariaSnapshot({ timeout: 5000 })}`, contentType: 'text/plain' });
+    } catch {
+        // Página fechada ou travada: fica a captura automática.
+    }
+}
+
+function relatar(tela, { problemas, avisos, medidas, versaoAxe }) {
     for (const aviso of avisos) console.log(`[acessibilidade] ${tela}: ${aviso}`);
-    if (MODO.atualizar) guardarMedida(tela, medidas);
+    if (MODO.atualizar) guardarMedida(tela, medidas, versaoAxe);
     if (MODO.permitirNovas) {
         // A subida é aceita e gravada no fim (gravarDivida lista cada uma); falso verde e
         // tela que não abre continuam reprovando.
@@ -812,6 +905,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
         aluno: await entrarComoAluno(browser, { ficarNoPortal: true }),
         publica: await novoContexto(browser),
     };
+    await esperarPresencaDaSementeVencer(api, headers);
 });
 
 test.afterAll(async () => {
@@ -824,7 +918,7 @@ test.afterAll(async () => {
         expect(servidor.output(), 'log do servidor da varredura').not.toContain('[VERIFICAÇÃO DE GRAVAÇÃO]');
     }
     if (pastaServidor) fs.rmSync(pastaServidor, { recursive: true, force: true });
-    if (MODO.atualizar) gravarDivida(TELAS_VALIDAS, lerDivida().axe || require('axe-core').version);
+    if (MODO.atualizar) gravarDivida(TELAS_VALIDAS);
 });
 
 test('[UC-ACESSIBILIDADE-002] toda rota do App.jsx está na varredura: parâmetro em PARAMETROS ou exclusão com motivo', () => {
@@ -866,7 +960,7 @@ test('[UC-ACESSIBILIDADE-002] toda rota do App.jsx está na varredura: parâmetr
     expect(problemas.some((p) => p.startsWith('/sumiu/:id: está em PARAMETROS, mas não existe mais'))).toBe(true);
 });
 
-test('[UC-ACESSIBILIDADE-002] dívida: conta cada nó; regra nova ou contagem acima reprova, abaixo só avisa; só as variáveis de ambiente mexem no arquivo', ({}, testInfo) => {
+test('[UC-ACESSIBILIDADE-002] dívida: conta cada nó; regra nova ou contagem acima reprova, abaixo só avisa; só as variáveis de ambiente mexem no arquivo', () => {
     expect(compararComDivida({ 'color-contrast': 3 }, { 'color-contrast': 3 })).toEqual({ problemas: [], avisos: [] });
     expect(compararComDivida({ 'color-contrast': 4 }, { 'color-contrast': 3 }).problemas).toEqual(['color-contrast: 4 nós, acima da dívida (3)']);
     expect(compararComDivida({ 'button-name': 1 }, { 'color-contrast': 3 })).toEqual({
@@ -920,8 +1014,32 @@ test('[UC-ACESSIBILIDADE-002] dívida: conta cada nó; regra nova ou contagem ac
     expect(modoDaDivida({ ICLASS_ACESSIBILIDADE_ATUALIZAR: '1', ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS: '1' })).toEqual({ atualizar: true, permitirNovas: true });
     expect(() => modoDaDivida({ ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS: '1' })).toThrow(/só vale junto/);
     // O -u (--update-snapshots) da suíte inteira, que regrava as imagens, não mexe na dívida:
-    // o modo vem só das variáveis de ambiente.
-    if (testInfo.config.updateSnapshots === 'all') expect(MODO).toEqual(modoDaDivida(process.env));
+    // o modo vem só das variáveis de ambiente, e nenhuma função que decide ou grava a dívida
+    // lê a opção do Playwright (se alguém ligar o -u nelas, este teste reprova).
+    expect(MODO).toEqual(modoDaDivida(process.env));
+    for (const funcao of [modoDaDivida, apertarDivida, guardarMedida, gravarDivida, relatar]) {
+        expect(String(funcao), `${funcao.name} não lê o --update-snapshots`).not.toMatch(/updateSnapshots|update-snapshots/);
+    }
+    // A versão do axe na dívida é a que mediu (o axe mudou de versão: a dívida regravada diz a
+    // nova), e sem medida fica a anterior.
+    expect(versaoAxeDaDivida(['4.12.1', '4.12.1'], '4.10.0')).toBe('4.12.1');
+    expect(versaoAxeDaDivida([undefined], '4.10.0')).toBe('4.10.0');
+    expect(versaoAxeDaDivida([], null)).toBe(null);
+    expect(versaoAxeDaDivida(['4.12.1', '4.11.0'], '4.10.0')).toBe('4.11.0, 4.12.1');
+
+    // O /monitor abre sempre a aplicação preparada da semente (a FUTEC_5): as aplicações que
+    // a semente cria no mesmo milissegundo vêm, do servidor, numa ordem que muda de uma semente
+    // para outra.
+    const criadas = [
+        { id: 'app_seed_ircom2_segunda', createdAt: '2026-11-25T13:00:00.001Z' },
+        { id: 'app_seed_fecop4_agendada', createdAt: '2026-11-25T13:00:00.001Z' },
+        { id: 'app_futec', createdAt: '2026-11-25T13:00:00.000Z' },
+        { id: 'app_antiga', createdAt: '2026-10-01T13:00:00.000Z' },
+    ];
+    for (const ordem of [criadas, [...criadas].reverse(), [criadas[1], criadas[3], criadas[0], criadas[2]]]) {
+        expect(ordenarAplicacoesDoMonitor(ordem, 'app_futec').map((item) => item.id))
+            .toEqual(['app_futec', 'app_seed_fecop4_agendada', 'app_seed_ircom2_segunda', 'app_antiga']);
+    }
 
     const arquivo = lerDivida();
     if (!MODO.permitirNovas) {
@@ -931,7 +1049,7 @@ test('[UC-ACESSIBILIDADE-002] dívida: conta cada nó; regra nova ou contagem ac
 });
 
 for (const rota of NO_LACO) {
-    test(`[UC-ACESSIBILIDADE-002] ${rota.caminho} (${rota.papel === 'publica' ? 'sem login' : rota.papel}): axe nos temas claro e escuro a 1280 px e claro a 375 px`, async () => {
+    test(`[UC-ACESSIBILIDADE-002] ${rota.caminho} (${rota.papel === 'publica' ? 'sem login' : rota.papel}): axe nos temas claro e escuro a 1280 px e claro a 375 px`, async ({}, testInfo) => {
         test.setTimeout(150000);
         const entrada = PARAMETROS[rota.caminho] || {};
         const url = preencherCaminho(rota.caminho, entrada.params ? entrada.params(dados) : {});
@@ -944,6 +1062,9 @@ for (const rota of NO_LACO) {
                 contrasteInformativo,
             });
             relatar(rota.caminho, medida);
+        } catch (erro) {
+            await anexarTelaQueFalhou(testInfo, rota.caminho, page);
+            throw erro;
         } finally {
             await page.close();
         }
@@ -1006,7 +1127,7 @@ test('[UC-ACESSIBILIDADE-002] /diretorio: uma coluna nova com contraste ruim sob
 // tentativa da prova da demonstração, aberta só aqui e encerrada no fim.
 async function abrirAplicacao(request, headers) {
     const { applications = [] } = await lerJson(request, '/api/admin/exam-applications', headers);
-    const semente = applications.find((item) => item.historyId === 'seed_history_futec_5');
+    const semente = applications.find((item) => item.historyId === HISTORICO_DA_SEMENTE);
     expect(semente, 'aplicação de demonstração da semente').toBeTruthy();
     const versao = semente.versionSnapshots[0];
     const historico = await request.post('/api/admin/exam-history/add', {
@@ -1032,7 +1153,7 @@ async function abrirAplicacao(request, headers) {
     return id;
 }
 
-test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação aberta: axe nos temas claro e escuro a 1280 px e claro a 375 px', async ({ browser }) => {
+test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação aberta: axe nos temas claro e escuro a 1280 px e claro a 375 px', async ({ browser }, testInfo) => {
     test.setTimeout(240000);
     const headers = await sessaoAdmin(api);
     const aplicacao = await abrirAplicacao(api, headers);
@@ -1045,8 +1166,9 @@ test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação a
     }
     const contextoProva = await entrarComoAluno(browser);
     const monitor = await contextos.admin.newPage();
+    let prova = null;
     try {
-        const prova = await contextoProva.newPage();
+        prova = await contextoProva.newPage();
         await prova.goto(`/aluno/prova/${PROVA}?applicationId=${encodeURIComponent(aplicacao)}`);
         await prova.getByLabel('Li as instruções e estou pronto para iniciar esta tentativa.').check();
         await prova.getByRole('button', { name: 'Iniciar prova' }).click();
@@ -1056,10 +1178,11 @@ test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação a
         const medidaProva = await medirTela(prova, CENARIO_PROVA, { divida: divida[CENARIO_PROVA], contrasteInformativo });
         await expect(prova.getByRole('button', { name: 'Enviar', exact: true }), 'a prova continua em andamento depois da auditoria').toBeVisible();
 
+        const linhasDaAplicacao = await lerJson(api, `/api/admin/monitor-status/${encodeURIComponent(TURMA)}/${encodeURIComponent(PROVA)}?courseId=${encodeURIComponent(CURSO)}&applicationId=${encodeURIComponent(aplicacao)}`, headers);
         const abrirMonitor = async (p) => {
             await abrir(p, `/monitor?applicationId=${encodeURIComponent(aplicacao)}`);
             await expect(p.getByText(/Alice Aluna/).first(), 'o Monitor mostra a aluna fazendo a prova').toBeVisible({ timeout: 15000 });
-            await PARAMETROS['/monitor'].pronta(p, dados);
+            await monitorComAplicacao(p, { examKey: PROVA, applicationId: aplicacao, linhas: linhasDaAplicacao.length });
         };
         const medidaMonitor = await medirTela(monitor, CENARIO_MONITOR, { reabrir: abrirMonitor, divida: divida[CENARIO_MONITOR], contrasteInformativo });
 
@@ -1068,6 +1191,10 @@ test('[UC-ACESSIBILIDADE-002] prova ativa do aluno e Monitor com a aplicação a
             try { relatar(tela, medida); } catch (erro) { falha = falha || erro; }
         }
         if (falha) throw falha;
+    } catch (erro) {
+        await anexarTelaQueFalhou(testInfo, CENARIO_PROVA, prova);
+        await anexarTelaQueFalhou(testInfo, CENARIO_MONITOR, monitor);
+        throw erro;
     } finally {
         await monitor.close().catch(() => {});
         await contextoProva.close().catch(() => {});

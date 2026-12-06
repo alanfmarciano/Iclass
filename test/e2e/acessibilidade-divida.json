@@ -455,13 +455,13 @@
     },
     "/monitor": {
       "claro 1280": {
-        "color-contrast": 31
+        "color-contrast": 30
       },
       "escuro 1280": {
         "color-contrast": 3
       },
       "claro 375": {
-        "color-contrast": 22
+        "color-contrast": 21
       }
     },
     "/primeiro-acesso": {
