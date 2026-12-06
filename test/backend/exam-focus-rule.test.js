@@ -509,3 +509,33 @@ test('[UC-FOCO-011] dois avisos de volta seguidos (foco e aba visível): uma vol
     assert.equal(right.body.locked, false);
     assert.equal(logsOf('focus_return').length, 3);
 });
+
+test('[UC-FOCO-012] 4ª saída pela troca de aba com a recarga colada (mesma rajada): continua travada até o professor', async () => {
+    const application = await running();
+    await begin(ALICE, application.id);
+    for (let exit = 1; exit <= 3; exit++) {
+        await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+        age(ALICE, application, 2000);
+        assert.equal((await activity(ALICE, application, 'exam_return', 'Voltou à prova').expect(200)).body.locked, false);
+        age(ALICE, application, 2000);
+    }
+    // A aba fica oculta e a página descarrega junto (menos de 1 s): uma saída só, a 4ª.
+    const fourth = await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    assert.equal(fourth.body.returnSeconds, null);
+    const left = await activity(ALICE, application, 'exam_left', 'Página da prova foi fechada ou recarregada', { pageExit: true }).expect(200);
+    assert.deepEqual(left.body, { success: true, locked: true, returnSeconds: null, accommodation: false });
+    const state = openState(ALICE, application.id);
+    assert.equal(state.focusExits, 4, 'a recarga colada não conta outra saída');
+    assert.equal(state.pageExit, undefined, 'passou do limite: sem volta pela recarga');
+    age(ALICE, application, 3000);
+    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusLocked, true, 'a recarga não destrava a 4ª saída');
+    assert.equal(logsOf('page_return').length, 0);
+
+    // A mesma rajada dentro do limite (3ª saída) continua voltando pela recarga.
+    const within = { focusLocked: true, focusLockedAt: 10_000, focusExits: 3 };
+    assert.equal(focusRules.markPageExit(within, { sessionToken: 't', now: 10_500, rule: focusRules.focusRuleFor(null, null) }), true);
+    assert.ok(within.pageExit);
+    const beyond = { focusLocked: true, focusLockedAt: 10_000, focusExits: 4 };
+    assert.equal(focusRules.markPageExit(beyond, { sessionToken: 't', now: 10_500, rule: focusRules.focusRuleFor(null, null) }), false);
+    assert.equal(beyond.pageExit, undefined);
+});

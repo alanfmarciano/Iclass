@@ -68,8 +68,9 @@ function sessionFingerprint(sessionToken) {
 // Saída da página (pagehide com a prova em andamento): grava o que o retorno precisa
 // conferir. Uma prova que já estava travada antes (troca de aba, tela cheia, saída
 // pelo botão) continua travada: a saída da página não muda isso e o retorno não destrava.
-// Saída nova (a prova não estava travada) conta em state.focusExits e respeita o limite
-// de voltas automáticas (rule.maxAutoReturns, padrão MAX_AUTO_RETURNS). Ela tem a volta
+// Saída nova (a prova não estava travada) conta em state.focusExits; ela e a que chega
+// colada a uma trava da aba ou da tela cheia respeitam o limite de voltas automáticas
+// (rule.maxAutoReturns, padrão MAX_AUTO_RETURNS). Ela tem a volta
 // própria (pageExit): o marcador de volta de uma saída anterior (state.focusExit, que
 // sobra depois da liberação do professor ou da volta pela recarga) é apagado, para não
 // destravar esta saída por 'exam_return'.
@@ -84,12 +85,20 @@ function markPageExit(state, { sessionToken, now = Date.now(), rule = null } = {
     if (lockedBefore) return false;
     const session = sessionFingerprint(sessionToken);
     if (!session) return false;
+    // Saída nova conta; colada a uma trava da aba ou da tela cheia (até PAGE_EXIT_BURST_MS)
+    // é a mesma saída e não conta de novo. Nos dois casos, passou do limite de voltas
+    // automáticas, a recarga também não destrava: antes, a 4ª saída por troca de aba
+    // seguida logo da recarga gravava o pageExit e o sync seguinte destravava sozinho.
+    let exits;
     if (state.focusLocked !== true) {
         delete state.focusExit;
-        if (countFocusExit(state) > maxAutoReturnsOf(rule)) {
-            delete state.pageExit;
-            return false;
-        }
+        exits = countFocusExit(state);
+    } else {
+        exits = Number(state.focusExits);
+    }
+    if (exits > maxAutoReturnsOf(rule)) {
+        delete state.pageExit;
+        return false;
     }
     state.pageExit = { at: now, session };
     return true;
