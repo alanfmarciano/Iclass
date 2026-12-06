@@ -17,6 +17,8 @@ const carregar = async () => ({
     ...(await import(pathToFileURL(path.join(MOTOR, 'calculos.mjs')).href)),
     T: await import(pathToFileURL(path.join(MOTOR, 'texto.mjs')).href),
 });
+const { comoJson, lerComoPython } = require('./fixtures/plano-ensino-ler-python');
+
 const textoDe = arquivo => fs.readFileSync(path.join(FIXTURES, arquivo), 'utf8').replace(/^\ufeff/, '');
 const lerJson = arquivo => JSON.parse(textoDe(arquivo));
 const EXEMPLOS = ['entrada/minimo.json', 'entrada/lpv.json'];
@@ -63,6 +65,29 @@ function divergenciasEsperadas(nome) {
         ],
         'z4_bloco_ilegivel.json': [div('sas[0].aulas[0].sequencia[1].tempo', null, '0h50 às 1h50')],
         'z5_bloco_inicio_10_sobreposicao.json': [div('sas[0].aulas[0].sequencia[0].tempo', '0h00–0h30', '0h10–0h40')],
+        'mu_ordem_v03_v11.json': [
+            div('arquitetura[0].encontros', [1, 2], [2, 1]),
+            div('sas[0].aulas[0].n', 1, 4), div('sas[0].aulas[1].n', 2, 3), div('sas[1].aulas[0].n', 3, 4), div('sas[1].aulas[1].n', 4, 3),
+        ],
+        'mu_referencias_fora_da_sa.json': [
+            div('arquitetura[0].conhecimentos', ['K1', 'K9'], ['K1']),
+            div('arquitetura[1]', {
+                sa: 'SA02', titulo: 'Registrando as soluções', estrategia: 'Estudo de caso', capacidades: ['CB02', 'CS01'],
+                conhecimentos: ['K2', 'K1.2'], encontros: [3, 4], carga: 8, produto: 'Modelo de registro preenchido',
+            }, null),
+        ],
+        'mu_v08_zero_sem_carga.json': [div('sas[0].aulas[0].sequencia[0].tempo', null, '0h00–0h00'), div('sas[1].aulas[0].carga', 4, null)],
+        'pa_carga_1e400.json': [div('sas[0].aulas[0].carga', 4, Infinity)],
+        'pa_encontros_1e20.json': [div('identificacao.encontros', 4, 1e20)],
+        'pa_int_x1c_carga_aula.json': [div('sas[0].aulas[0].carga', 4, '4\u001c')],
+        'pa_int_x1f_carga_arquitetura.json': [div('arquitetura[0].carga', 8, '8\u001f')],
+        'pa_legenda_n_bool_float.json': [div('sas[0].aulas[0].n', 1, false)],
+        'pa_unicode16_digito_carga.json': [div('sas[0].aulas[0].carga', 4, '\u{10D44}')],
+        'pa_unicode16_repr.json': [div('sas[0].encontros', [1, 2], ['E\u{1CC00}'])],
+        'pa_unicode16_tempo_titulo.json': [
+            div('arquitetura[0].titulo', 'Organizando os pedidos', '\uA7CD x'),
+            div('sas[0].aulas[0].sequencia[0].tempo', null, '\u{10D40}h00–\u{10D40}h30'),
+        ],
     };
     if (nome !== 'z3_hpe3.json') return tabela[nome] || [];
     // Horas por encontro 3 com carga 80: sem divisão exata (V18) e carga 3 em cada aula.
@@ -89,9 +114,9 @@ test('[UC-PLANO-001] plano de ensino, contas: os dois exemplos da espec saem igu
     }
 });
 
-test('[UC-PLANO-001] plano de ensino, contas: conferirCalculados acusa o que mudou em cada um dos 49 casos', async () => {
+test('[UC-PLANO-001] plano de ensino, contas: conferirCalculados acusa o que mudou em cada um dos 62 casos', async () => {
     const { conferirCalculados } = await carregar();
-    assert.equal(CASOS.length, 49);
+    assert.equal(CASOS.length, 62);
     for (const nome of CASOS) {
         const plano = congelar(lerJson(path.join('casos', nome)));
         assert.deepStrictEqual(conferirCalculados(plano), divergenciasEsperadas(nome), nome);
@@ -259,23 +284,21 @@ test('[UC-PLANO-001] plano de ensino, contas: blocos do gerador batem com o espe
     for (const nome of fs.readdirSync(path.join(FIXTURES, 'esperado')).sort()) {
         const esperado = lerJson(path.join('esperado', nome));
         if (typeof esperado.arquivo !== 'string') continue;
-        const plano = congelar((() => {
-            const d = lerJson(esperado.arquivo);
-            // O gerador escreve "80.0 horas"; o JSON.parse não guarda o ".0" (LEIAME).
-            if (/"carga_horaria": 80\.0/.test(textoDe(esperado.arquivo))) d.identificacao.carga_horaria = new C.T.NumeroDecimal(80);
-            return d;
-        })());
+        // Lido como o json.load: o gerador escreve "80.0 horas" e "E4.0" (LEIAME).
+        const plano = congelar(lerComoPython(textoDe(esperado.arquivo), C.T.NumeroDecimal));
         if (!('erro' in esperado.calculos)) {
-            assert.deepStrictEqual(C.previaConhecimentos(plano), esperado.calculos, `${nome}: compactação`);
+            assert.deepStrictEqual(comoJson(C.previaConhecimentos(plano)), esperado.calculos, `${nome}: compactação`);
             comparados += 1;
         }
         const word = esperado.word;
         if ('erro' in word) continue;
         assert.deepStrictEqual(C.tabelaArquitetura(plano), word.arquitetura, `${nome}: arquitetura`);
         assert.deepStrictEqual(C.linhaTotalArquitetura(plano), word.arquitetura.total, `${nome}: TOTAL`);
-        assert.deepStrictEqual(C.matrizesRastreabilidade(plano, esperado.validar.cobertura), word.matriz, `${nome}: matrizes`);
-        assert.equal(C.notaValidacao(esperado.validar), word.nota_validacao, `${nome}: nota`);
-        assert.deepStrictEqual(C.registroConsolidacao(plano, esperado.validar), word.registro, `${nome}: registro`);
+        // A cobertura do gerador traz os n como vieram (4.0 na legenda "E4.0"): lida como o json.load.
+        const validar = lerComoPython(textoDe(path.join('esperado', nome)), C.T.NumeroDecimal).validar;
+        assert.deepStrictEqual(C.matrizesRastreabilidade(plano, validar.cobertura), word.matriz, `${nome}: matrizes`);
+        assert.equal(C.notaValidacao(validar), word.nota_validacao, `${nome}: nota`);
+        assert.deepStrictEqual(C.registroConsolidacao(plano, validar), word.registro, `${nome}: registro`);
         comparados += 5;
     }
     assert.ok(comparados >= 290, `comparados: ${comparados}`);
@@ -297,6 +320,11 @@ test('[UC-PLANO-001] plano de ensino, contas: blocos do gerador lançam a exceç
     comErro(d => { d.arquitetura[0].carga = null; }, C.linhaTotalArquitetura, 'TypeError');
     comErro(d => { d.arquitetura[0].encontros = ['1', 2]; }, C.tabelaArquitetura, 'TypeError');
     comErro(d => { d.capacidades_socioemocionais = null; }, C.linhaTotalArquitetura, 'TypeError');
+    // int() do Python recusa \x1c a \x1f em volta do número (str.strip os tiraria): o caso
+    // pa_int_x1f_carga_arquitetura, em que o gerar() do gerador para (código 2).
+    const x1f = lerJson('casos/pa_int_x1f_carga_arquitetura.json');
+    assert.equal(lerJson('esperado/pa_int_x1f_carga_arquitetura.json').word.erro, 'ValueError');
+    assert.throws(() => C.linhaTotalArquitetura(x1f), e => e.name === 'ValueError' && /'8\\x1f'/.test(e.message));
     // int() do Python aceita espaços em volta e "_" entre dígitos.
     const d = lpv();
     d.arquitetura[0].carga = ' 1_6 ';
@@ -333,4 +361,48 @@ test('[UC-PLANO-001] plano de ensino, contas: plano incompleto ou malformado nã
     assert.deepStrictEqual(plano.sas[0].criterios[0], { resultado: 'R1', id: 'SA01-C1' });
     assert.deepStrictEqual(plano.sas[0].aulas.map(a => [a.n, a.carga]), [[1, 4], [2, 4]]);
     assert.deepStrictEqual(plano.arquitetura, [{ sa: 'SA01', titulo: 'T', encontros: [1, 2], carga: 8 }]);
+});
+
+test('[UC-PLANO-001] plano de ensino, contas: período do plano da turma pelas datas do 1º e do último encontro (5.2, 7.4)', async () => {
+    const { calcularPlano, calcularPlanoComMapa, conferirCalculados, periodoDasDatas } = await carregar();
+    const p = lerJson('entrada/minimo.json');
+    const datas = ['02/03/2026', '04/03/2026', '09/03/2026', '11/03/2026'];
+    p.sas.flatMap(s => s.aulas).forEach((a, i) => { a.data = datas[i]; });
+    assert.equal(periodoDasDatas(p), '02/03/2026 a 11/03/2026');
+    assert.equal(calcularPlano(p, { tipo: 'turma' }).identificacao.periodo, '02/03/2026 a 11/03/2026');
+    assert.equal(calcularPlanoComMapa(p, { tipoPlano: 'turma' }).plano.identificacao.periodo, '02/03/2026 a 11/03/2026');
+    // No modelo (ou sem tipo) o período não é calculado; a importação não o confere (7.5).
+    assert.equal(calcularPlano(p).identificacao.periodo, 'A preencher');
+    assert.equal(calcularPlano(p, { tipo: 'modelo' }).identificacao.periodo, 'A preencher');
+    assert.deepStrictEqual(conferirCalculados(p), []);
+    // Sem data que existe no 1º ou no último encontro, não há período calculável.
+    for (const ruim of ['A preencher', '31/02/2026', 'Definida no plano da turma']) {
+        const q = JSON.parse(JSON.stringify(p));
+        q.sas[1].aulas[1].data = ruim;
+        assert.equal(periodoDasDatas(q), null, ruim);
+        assert.equal(calcularPlano(q, { tipo: 'turma' }).identificacao.periodo, 'A preencher', ruim);
+    }
+    for (const plano of [null, 5, {}, { sas: [null, { aulas: null }] }]) assert.equal(periodoDasDatas(plano), null);
+});
+
+test('[UC-PLANO-001] plano de ensino, contas: id antigo repetido leva as referências ao primeiro item; plano fundo demais', async () => {
+    const { calcularPlano, calcularPlanoComMapa } = await carregar();
+    const p = lerJson('entrada/minimo.json');
+    const primeiro = p.sas[0].criterios[0].criterio;
+    p.sas[0].criterios[1].id = 'SA01-C1'; // os dois critérios com o mesmo id
+    p.sas[0].aulas[0].criterios = ['SA01-C1'];
+    const { plano, mapaIds } = calcularPlanoComMapa(p);
+    assert.deepStrictEqual(plano.sas[0].criterios.map(c => c.id), ['SA01-C1', 'SA01-C2']);
+    assert.deepStrictEqual(plano.sas[0].aulas[0].criterios, ['SA01-C1'], 'a referência fica com o primeiro');
+    assert.equal(plano.sas[0].criterios[0].criterio, primeiro);
+    assert.deepStrictEqual(mapaIds, {});
+    // Acima de 100 níveis (ou com um objeto que contém a si mesmo), RangeError em vez de estourar a pilha.
+    let fundo = { id: 'K9', texto: 'x' };
+    for (let i = 0; i < 150; i += 1) fundo = { id: 'K9', texto: 'x', filhos: [fundo] };
+    const q = lerJson('entrada/minimo.json');
+    q.conhecimentos.push(fundo);
+    assert.throws(() => calcularPlano(q), e => e instanceof RangeError && /mais de 100 níveis/.test(e.message));
+    const ciclo = lerJson('entrada/minimo.json');
+    ciclo.conhecimentos[0].filhos.push(ciclo.conhecimentos[0]);
+    assert.throws(() => calcularPlanoComMapa(ciclo), e => e instanceof RangeError && /contém a si mesmo/.test(e.message));
 });

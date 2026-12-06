@@ -1,0 +1,97 @@
+{
+ "arquivo": "casos/pa_encontros_1e20.json",
+ "bom": false,
+ "logo": {
+  "logo_path": null,
+  "existe": false
+ },
+ "esquema": {
+  "valido": true,
+  "erros": []
+ },
+ "validar": {
+  "erro": "OverflowError",
+  "mensagem": "Python int too large to convert to C ssize_t"
+ },
+ "asteriscos_soltos": [],
+ "contar_pendentes": [
+  "identificacao.instituicao_unidade",
+  "identificacao.periodo",
+  "identificacao.turma",
+  "identificacao.turno",
+  "identificacao.num_alunos",
+  "identificacao.docente",
+  "diagnostico_turma.ajustes_previstos",
+  "sas[0].aulas[0].data",
+  "sas[0].aulas[1].data",
+  "sas[1].aulas[0].data",
+  "sas[1].aulas[1].data",
+  "avaliacao.regra_institucional",
+  "aprovacao[0].nome",
+  "aprovacao[0].data",
+  "aprovacao[0].decisao",
+  "aprovacao[0].ressalvas",
+  "aprovacao[1].nome",
+  "aprovacao[1].data",
+  "aprovacao[1].decisao",
+  "aprovacao[1].ressalvas"
+ ],
+ "calculos": {
+  "sas": [
+   {
+    "id": "SA01",
+    "compactar": "K1",
+    "resumo_por_raiz": [
+     "K1 - Organização de informações (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 1,
+      "compactar": "K1.1"
+     },
+     {
+      "n": 2,
+      "compactar": "K1.2"
+     }
+    ]
+   },
+   {
+    "id": "SA02",
+    "compactar": "K1.2, K2",
+    "resumo_por_raiz": [
+     "K1 - Organização de informações: K1.2 Representação",
+     "K2 - Registro padronizado (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 3,
+      "compactar": "K2"
+     },
+     {
+      "n": 4,
+      "compactar": "K1.2.2; K2"
+     }
+    ]
+   }
+  ],
+  "arquitetura": [
+   {
+    "sa": "SA01",
+    "compactar": "K1"
+   },
+   {
+    "sa": "SA02",
+    "compactar": "K1.2, K2"
+   }
+  ]
+ },
+ "word": {
+  "erro": "validar",
+  "mensagem": "validar() lançou exceção; gerar() não roda"
+ },
+ "saida_cli": {
+  "codigo": 1,
+  "docx_gerado": false,
+  "relatorio": "Traceback (most recent call last):\n  <quadros omitidos>\nOverflowError: Python int too large to convert to C ssize_t\n"
+ }
+}

@@ -130,9 +130,23 @@ export class ArvoreK {
         return juntarPython(' / ', n.caminho);
     }
 
-    // l.253: conjunto das folhas sob k (o próprio k se for folha; vazio se não existir).
+    // l.253: conjunto das folhas sob k (o próprio k se for folha; vazio se não existir). Como no
+    // gerador, cada folha sai como foi citada (o k pedido, ou o id em filhos: True, 2.0), e não
+    // pela chave normalizada (1, 2) que as contas de dentro usam (_folhasDe).
     folhasDe(k) {
-        return new Set(this._folhasDe(k));
+        const n = this.no(k);
+        if (!n) return new Set();
+        if (!n.filhos.length) return new Set([k]);
+        const folhas = new Map();
+        const juntar = (no) => {
+            for (const f of no.filhos) {
+                const m = this.no(f);
+                if (m && m.filhos.length) juntar(m);
+                else if (m && !folhas.has(chavePython(f))) folhas.set(chavePython(f), f);
+            }
+        };
+        juntar(n);
+        return new Set(folhas.values());
     }
 
     _folhasDe(k) {

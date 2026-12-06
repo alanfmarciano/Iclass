@@ -1,0 +1,584 @@
+{
+ "arquivo": "casos/mu_referencias_fora_da_sa.json",
+ "bom": false,
+ "logo": {
+  "logo_path": null,
+  "existe": false
+ },
+ "esquema": {
+  "valido": true,
+  "erros": []
+ },
+ "validar": {
+  "erros": [
+   "SA01 cita conhecimento inexistente: K9.",
+   "SA01: critério SA01-C1 cita capacidade fora da SA (CB02).",
+   "Encontro 1: capacidades fora da SA01: CB02.",
+   "Encontro 1: critério SA01-C9 não existe na SA01.",
+   "Arquitetura sem a SA02."
+  ],
+  "avisos": [
+   "Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.",
+   "20 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word)."
+  ],
+  "tabela": [
+   [
+    "Carga horária",
+    "16 horas",
+    "Conforme"
+   ],
+   [
+    "Encontros",
+    "4 encontros de 4 horas",
+    "Conforme"
+   ],
+   [
+    "Situações de Aprendizagem",
+    "2 SAs - soma 16 h",
+    "Conforme"
+   ],
+   [
+    "Sequência dos encontros",
+    "1 a 4, contínuos entre as SAs",
+    "Conforme"
+   ],
+   [
+    "Capacidades básicas",
+    "CB01–CB02 cobertas",
+    "Conforme"
+   ],
+   [
+    "Capacidades socioemocionais",
+    "CS01 cobertas",
+    "Conforme"
+   ],
+   [
+    "Conhecimentos",
+    "K1–K2 - 4 de 4 itens-folha cobertos",
+    "Conforme"
+   ],
+   [
+    "Aderência encontro x SA",
+    "Há itens fora da SA",
+    "Não conforme"
+   ],
+   [
+    "Blocos de tempo",
+    "Cada encontro soma 4h00",
+    "Conforme"
+   ],
+   [
+    "Critérios e instrumentos",
+    "Há IDs inexistentes",
+    "Não conforme"
+   ],
+   [
+    "Arquitetura x fichas das SAs",
+    "Há divergências",
+    "Não conforme"
+   ],
+   [
+    "Marca do cliente",
+    "Nome e referência estrutural informados",
+    "Conforme"
+   ],
+   [
+    "Logotipo do cliente",
+    "Não informado: marcador no cabeçalho",
+    "Pendente"
+   ],
+   [
+    "Campos a preencher",
+    "20 campo(s) destacado(s) no documento",
+    "Pendente"
+   ],
+   [
+    "Aprovação",
+    "Aguardando: Docente; Coordenação",
+    "Pendente"
+   ]
+  ],
+  "cobertura": {
+   "uso_cap": {
+    "CB01": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ]
+    ],
+    "CS01": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA02",
+      3
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ],
+    "CB02": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA02",
+      3
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ]
+   },
+   "uso_k": {
+    "K1.1": [
+     [
+      "SA01",
+      1
+     ]
+    ],
+    "K1.2.1": [
+     [
+      "SA01",
+      2
+     ]
+    ],
+    "K1.2.2": [
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ],
+    "K2": [
+     [
+      "SA02",
+      3
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ]
+   },
+   "cobertura_k": {
+    "K1.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ]
+     ],
+     "K1.1"
+    ],
+    "K1.2.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ]
+     ],
+     "K1.2.1"
+    ],
+    "K1.2.2": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA02",
+       4
+      ]
+     ],
+     "K1.2.2"
+    ],
+    "K2": [
+     "direta",
+     [
+      [
+       "SA02",
+       3
+      ],
+      [
+       "SA02",
+       4
+      ]
+     ],
+     "K2"
+    ]
+   },
+   "pendentes": [
+    "identificacao.instituicao_unidade",
+    "identificacao.periodo",
+    "identificacao.turma",
+    "identificacao.turno",
+    "identificacao.num_alunos",
+    "identificacao.docente",
+    "diagnostico_turma.ajustes_previstos",
+    "sas[0].aulas[0].data",
+    "sas[0].aulas[1].data",
+    "sas[1].aulas[0].data",
+    "sas[1].aulas[1].data",
+    "avaliacao.regra_institucional",
+    "aprovacao[0].nome",
+    "aprovacao[0].data",
+    "aprovacao[0].decisao",
+    "aprovacao[0].ressalvas",
+    "aprovacao[1].nome",
+    "aprovacao[1].data",
+    "aprovacao[1].decisao",
+    "aprovacao[1].ressalvas"
+   ]
+  }
+ },
+ "asteriscos_soltos": [],
+ "contar_pendentes": [
+  "identificacao.instituicao_unidade",
+  "identificacao.periodo",
+  "identificacao.turma",
+  "identificacao.turno",
+  "identificacao.num_alunos",
+  "identificacao.docente",
+  "diagnostico_turma.ajustes_previstos",
+  "sas[0].aulas[0].data",
+  "sas[0].aulas[1].data",
+  "sas[1].aulas[0].data",
+  "sas[1].aulas[1].data",
+  "avaliacao.regra_institucional",
+  "aprovacao[0].nome",
+  "aprovacao[0].data",
+  "aprovacao[0].decisao",
+  "aprovacao[0].ressalvas",
+  "aprovacao[1].nome",
+  "aprovacao[1].data",
+  "aprovacao[1].decisao",
+  "aprovacao[1].ressalvas"
+ ],
+ "calculos": {
+  "sas": [
+   {
+    "id": "SA01",
+    "compactar": "K1",
+    "resumo_por_raiz": [
+     "K1 - Organização de informações (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 1,
+      "compactar": "K1.1"
+     },
+     {
+      "n": 2,
+      "compactar": "K1.2"
+     }
+    ]
+   },
+   {
+    "id": "SA02",
+    "compactar": "K1.2, K2",
+    "resumo_por_raiz": [
+     "K1 - Organização de informações: K1.2 Representação",
+     "K2 - Registro padronizado (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 3,
+      "compactar": "K2"
+     },
+     {
+      "n": 4,
+      "compactar": "K1.2.2; K2"
+     }
+    ]
+   }
+  ],
+  "arquitetura": [
+   {
+    "sa": "SA01",
+    "compactar": "K1"
+   }
+  ]
+ },
+ "word": {
+  "arquitetura": {
+   "cabecalho": [
+    "SA",
+    "Título",
+    "Estratégia desafiadora",
+    "Capacidades principais",
+    "Conhecimentos",
+    "Encontros",
+    "Carga"
+   ],
+   "linhas": [
+    [
+     "SA 01",
+     "Organizando Os Pedidos",
+     "Situação-problema",
+     "CB01, CS01",
+     "K1",
+     "2 (1 a 2)",
+     "8 h"
+    ]
+   ],
+   "total": [
+    "TOTAL",
+    "",
+    "",
+    "CB01–CB02; CS01",
+    "K1–K2",
+    "2",
+    "8 h"
+   ]
+  },
+  "sas": [
+   {
+    "faixa": "SITUAÇÃO DE APRENDIZAGEM 01",
+    "ficha": [
+     [
+      "Carga horária",
+      "8 horas - 2 encontros"
+     ],
+     [
+      "Encontros",
+      "1 a 2"
+     ],
+     [
+      "Estratégia desafiadora",
+      "Situação-problema"
+     ],
+     [
+      "Produto principal",
+      "Lista organizada de pedidos"
+     ]
+    ],
+    "capacidades_selecionadas": [
+     "CB01",
+     "CS01"
+    ],
+    "conhecimentos_relacionados": [
+     "K1 - Organização de informações (todos os itens)"
+    ],
+    "consolidacao": [
+     {
+      "aula": "1\nA preencher\n4 h",
+      "capacidades": "CB01; CS01; CB02",
+      "conhecimentos": "K1.1",
+      "recursos": "Sala de aula; Projetor",
+      "criterios": "Desejáveis: SA01-C9",
+      "instrumentos": "I1 Lista de verificação\nEvidências: Plano de etapas da dupla.\nRecuperação: Retomada do conceito com exemplo simples."
+     },
+     {
+      "aula": "2\nA preencher\n4 h",
+      "capacidades": "CB01",
+      "conhecimentos": "K1.2",
+      "recursos": "Laboratório de informática; Editor de texto",
+      "criterios": "Críticos: SA01-C1",
+      "instrumentos": "I1 Lista de verificação\nEvidências: Lista organizada entregue.\nRecuperação: Reorganização de um conjunto menor."
+     }
+    ]
+   },
+   {
+    "faixa": "SITUAÇÃO DE APRENDIZAGEM 02",
+    "ficha": [
+     [
+      "Carga horária",
+      "8 horas - 2 encontros"
+     ],
+     [
+      "Encontros",
+      "3 a 4"
+     ],
+     [
+      "Estratégia desafiadora",
+      "Estudo de caso"
+     ],
+     [
+      "Produto principal",
+      "Modelo de registro preenchido"
+     ]
+    ],
+    "capacidades_selecionadas": [
+     "CB02",
+     "CS01"
+    ],
+    "conhecimentos_relacionados": [
+     "K1 - Organização de informações: K1.2 Representação",
+     "K2 - Registro padronizado (todos os itens)"
+    ],
+    "consolidacao": [
+     {
+      "aula": "3\nA preencher\n4 h",
+      "capacidades": "CB02; CS01",
+      "conhecimentos": "K2",
+      "recursos": "Laboratório de informática",
+      "criterios": "Críticos: SA02-C1",
+      "instrumentos": "I1 Rubrica\nEvidências: Modelo de registro.\nRecuperação: Ajuste do modelo com checklist."
+     },
+     {
+      "aula": "4\nA preencher\n4 h",
+      "capacidades": "CB02; CS01",
+      "conhecimentos": "K1.2.2; K2",
+      "recursos": "Laboratório de informática; Editor de texto",
+      "criterios": "Desejáveis: SA02-C2",
+      "instrumentos": "I2 Observação\nEvidências: Três registros preenchidos.\nRecuperação: Novo registro com apoio."
+     }
+    ]
+   }
+  ],
+  "matriz": {
+   "capacidades_basicas": {
+    "cabecalho": [
+     "Código",
+     "Capacidade",
+     "SA",
+     "Encontros",
+     "Critérios de avaliação"
+    ],
+    "linhas": [
+     [
+      "CB01",
+      "Organizar informações para resolução de problemas.",
+      "SA01",
+      "1, 2",
+      "-"
+     ],
+     [
+      "CB02",
+      "Registrar soluções de forma padronizada.",
+      "SA01, SA02",
+      "1, 3, 4",
+      "SA01: C1; SA02: C1"
+     ]
+    ]
+   },
+   "capacidades_socioemocionais": {
+    "cabecalho": [
+     "Capacidade",
+     "Encontros (situações de observação)",
+     "Critérios de avaliação",
+     "SAs com maior ênfase"
+    ],
+    "linhas": [
+     [
+      "CS01 - Planejar ações.",
+      "1, 3, 4",
+      "SA01: C2; SA02: C2",
+      "SA02, SA01"
+     ]
+    ]
+   },
+   "conhecimentos": {
+    "cabecalho": [
+     "Código",
+     "Conhecimento",
+     "SA",
+     "Encontros"
+    ],
+    "linhas": [
+     [
+      "K1.1",
+      "Organização de informações / Definição",
+      "SA01",
+      "1"
+     ],
+     [
+      "K1.2.1",
+      "Organização de informações / Representação / Listas",
+      "SA01",
+      "2"
+     ],
+     [
+      "K1.2.2",
+      "Organização de informações / Representação / Tabelas",
+      "SA01, SA02",
+      "2, 4"
+     ],
+     [
+      "K2",
+      "Registro padronizado",
+      "SA02",
+      "3, 4"
+     ]
+    ]
+   },
+   "evidencias": {
+    "cabecalho": [
+     "Encontro",
+     "SA",
+     "Evidência principal"
+    ],
+    "linhas": [
+     [
+      "E1",
+      "SA01",
+      "Plano de etapas da dupla"
+     ],
+     [
+      "E2",
+      "SA01",
+      "Lista organizada entregue"
+     ],
+     [
+      "E3",
+      "SA02",
+      "Modelo de registro"
+     ],
+     [
+      "E4",
+      "SA02",
+      "Três registros preenchidos"
+     ]
+    ]
+   }
+  },
+  "nota_validacao": "Resultado da validação técnica: 5 erro(s) grave(s) encontrado(s) na conferência técnica do plano; o plano não deve seguir para aprovação antes da correção.",
+  "registro": [
+   [
+    "Unidade Curricular",
+    "Unidade Curricular de Exemplo - EXM"
+   ],
+   [
+    "Carga consolidada",
+    "16 horas - 4 encontros de 4 horas"
+   ],
+   [
+    "Situações de Aprendizagem",
+    "2 SAs"
+   ],
+   [
+    "Cobertura curricular",
+    "CB01–CB02; CS01; K1–K2 (4 de 4 itens-folha)"
+   ],
+   [
+    "Versão",
+    "v0.1 - Rascunho"
+   ],
+   [
+    "Campos a preencher",
+    "20"
+   ]
+  ]
+ },
+ "saida_cli": {
+  "codigo": 1,
+  "docx_gerado": true,
+  "relatorio": "========================================================================\nRELATÓRIO DE VALIDAÇÃO - Plano de Ensino EXM\n========================================================================\n  [Conforme    ] Carga horária                  16 horas\n  [Conforme    ] Encontros                      4 encontros de 4 horas\n  [Conforme    ] Situações de Aprendizagem      2 SAs - soma 16 h\n  [Conforme    ] Sequência dos encontros        1 a 4, contínuos entre as SAs\n  [Conforme    ] Capacidades básicas            CB01–CB02 cobertas\n  [Conforme    ] Capacidades socioemocionais    CS01 cobertas\n  [Conforme    ] Conhecimentos                  K1–K2 - 4 de 4 itens-folha cobertos\n  [Não conforme] Aderência encontro x SA        Há itens fora da SA\n  [Conforme    ] Blocos de tempo                Cada encontro soma 4h00\n  [Não conforme] Critérios e instrumentos       Há IDs inexistentes\n  [Não conforme] Arquitetura x fichas das SAs   Há divergências\n  [Conforme    ] Marca do cliente               Nome e referência estrutural informados\n  [Pendente    ] Logotipo do cliente            Não informado: marcador no cabeçalho\n  [Pendente    ] Campos a preencher             20 campo(s) destacado(s) no documento\n  [Pendente    ] Aprovação                      Aguardando: Docente; Coordenação\n------------------------------------------------------------------------\n  AVISO: Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.\n  AVISO: 20 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word).\n------------------------------------------------------------------------\n  Campos a preencher (20):\n    - identificacao.instituicao_unidade\n    - identificacao.periodo\n    - identificacao.turma\n    - identificacao.turno\n    - identificacao.num_alunos\n    - identificacao.docente\n    - diagnostico_turma.ajustes_previstos\n    - sas[0].aulas[0].data\n    - sas[0].aulas[1].data\n    - sas[1].aulas[0].data\n    - sas[1].aulas[1].data\n    - avaliacao.regra_institucional\n    - aprovacao[0].nome\n    - aprovacao[0].data\n    - aprovacao[0].decisao\n    - aprovacao[0].ressalvas\n    - aprovacao[1].nome\n    - aprovacao[1].data\n    - aprovacao[1].decisao\n    - aprovacao[1].ressalvas\n------------------------------------------------------------------------\n  ERRO GRAVE: SA01 cita conhecimento inexistente: K9.\n  ERRO GRAVE: SA01: critério SA01-C1 cita capacidade fora da SA (CB02).\n  ERRO GRAVE: Encontro 1: capacidades fora da SA01: CB02.\n  ERRO GRAVE: Encontro 1: critério SA01-C9 não existe na SA01.\n  ERRO GRAVE: Arquitetura sem a SA02.\n========================================================================\nDOCX gerado: <TMP>/plano.docx  (COM ERROS GRAVES - não enviar para aprovação)\n"
+ }
+}

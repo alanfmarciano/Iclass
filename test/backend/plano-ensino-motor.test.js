@@ -1,6 +1,6 @@
 // Motor do Plano de Ensino, fachada (backend/utils/planoEnsino/index.mjs): conferirPlano junta as
 // conferências V01 a V15 do gerador do Word e as regras V16 a V28 do iClass. Nos dois exemplos e
-// nos 49 casos de test/fixtures/plano-ensino, o relatório do gerador sai literal, nenhuma mensagem
+// nos 62 casos de test/fixtures/plano-ensino, o relatório do gerador sai literal, nenhuma mensagem
 // se repete e gerar o Word, enviar e aprovar batem com o código de saída do gerador real
 // (esperado/*.json, saida_cli) e com a V25 (especificação, seção 6 e critério de aceite 6). Mais as
 // propriedades cruzadas (operações da 5.14, importar e exportar) e as guardas do motor: sem nome do
@@ -48,11 +48,11 @@ const grave = x => x.nivel !== 'aviso' && x.nivel !== 'pendencia';
 const chave = x => `${x.regra}|${x.caminho}|${x.mensagem}`;
 
 // O que a seção 6 exige, conferido pelo resultado de cada caso (o explícito fica no teste seguinte).
-test('[UC-PLANO-008] fachada: conferirPlano nos 53 planos dá o relatório do gerador sem repetir mensagem', async () => {
+test('[UC-PLANO-008] fachada: conferirPlano nos 66 planos dá o relatório do gerador sem repetir mensagem', async () => {
     const M = await carregar();
     const { verificarInteiros } = M;
     const lista = planos();
-    assert.equal(lista.length, 53);
+    assert.equal(lista.length, 66);
     for (const { nome, esperado, texto, plano } of lista) {
         const r = M.conferirPlano(plano, { textoJson: esperado.variante ? undefined : texto, logoExiste });
         assert.deepStrictEqual(Object.keys(r.porRegra), M.REGRAS_DA_ESPEC, `${nome}: porRegra com as 28 regras`);
@@ -68,8 +68,8 @@ test('[UC-PLANO-008] fachada: conferirPlano nos 53 planos dá o relatório do ge
         assert.equal(r.porRegra.V26.filter(x => x.conferencia === 'gerador').length, 0, nome);
 
         if (esperado.validar.erro) {
-            // f3_encontros_string (TypeError) e l_sem_id_criterio (KeyError): o gerador para com
-            // Traceback, código 1, sem Word.
+            // f3_encontros_string (TypeError), l_sem_id_criterio (KeyError) e os pa_ com
+            // OverflowError e ValueError: o gerador para com Traceback, código 1, sem Word.
             assert.equal(r.gerador.excecao, esperado.validar.erro, nome);
             assert.deepStrictEqual([r.tabela, r.notaFinal, r.gerador.codigoSaida], [[], null, 1], nome);
             assert.ok(r.errosGraves.some(x => x.regra === 'V16' && x.conferencia === 'gerador' && x.caminho === ''), nome);
@@ -95,28 +95,36 @@ test('[UC-PLANO-008] fachada: conferirPlano nos 53 planos dá o relatório do ge
         const asterisco = v.avisos.filter(a => a.startsWith('Asterisco que não vira ênfase'));
         assert.deepStrictEqual(doGerador.map(x => x.mensagem).sort(), v.avisos.filter(a => !asterisco.includes(a)).sort(), nome);
         assert.deepStrictEqual(r.porRegra.V26.map(x => x.caminho), esperado.asteriscos_soltos, `${nome}: V26`);
-        // Pendências (V13, V14, V15): a contagem da tela bate com a do gerador (critério 3).
-        const v14 = r.porRegra.V14;
+        // Pendências (V13, V14, V15): a contagem da tela bate com a do gerador (critério 3). As
+        // linhas pendentes dentro de um campo "linhas" vêm à parte (conferencia 'iclass', 5.10).
+        const v14 = r.porRegra.V14.filter(x => x.conferencia === 'gerador');
         assert.deepStrictEqual(v14.length ? v14[0].caminhos : [], esperado.contar_pendentes, `${nome}: V14`);
         assert.deepStrictEqual(v14.map(x => x.nivel), v14.length ? ['pendencia'] : [], nome);
+        assert.ok(r.porRegra.V14.every(x => x.nivel === 'pendencia' && r.pendencias.includes(x)), nome);
         const linhaAprov = v.tabela.find(l => l[0] === 'Aprovação');
         assert.deepStrictEqual(r.porRegra.V15.map(x => x.mensagem), linhaAprov[2] === 'Pendente' ? [linhaAprov[1]] : [], nome);
         const linhaLogo = v.tabela.find(l => l[0] === 'Logotipo do cliente');
         assert.equal(r.porRegra.V13.length, linhaLogo[2] === 'Pendente' ? 1 : 0, `${nome}: V13`);
+        // A V13 (logotipo) é "Pendência" na seção 6: vai para pendencias, não para avisos.
+        assert.ok(r.porRegra.V13.every(x => x.nivel === 'pendencia' && r.pendencias.includes(x) && !r.avisos.includes(x)), `${nome}: V13`);
     }
 });
 
 // Os planos que podem gerar o Word e os que podem ser enviados, pela seção 6. O Word sai também com
 // erro grave em V01 a V12 ("para conferência", marcado "não enviar"); V16 e V25 o impedem.
+// p3_data_inexistente: a data da decisão 31/02 é aviso da V23 (a V16 é só esquema e inteiros).
 const PODEM_ENVIAR = [
     'bom', 'c2_lacuna', 'c2b_lacuna_soma_ok', 'h_modelo_definido', 'i_asterisco', 'j_heranca_min', 'lpv', 'lpv__com-logo',
     'minimo', 'minimo__com-logo', 'o2_logo_invalido', 'o3_logo_valido', 'o4_logo_relativo', 'o_logo_inexistente',
-    'u_arq_titulo_caps_divergem', 'z2_num_alunos_int', 'z7_controle_min',
+    'p3_data_inexistente', 'u_arq_titulo_caps_divergem', 'z2_num_alunos_int', 'z7_controle_min',
 ];
 const SO_WORD = [
     'a1_encontro_a_menos_cru', 'a2_encontro_a_menos_coerente', 'a3_encontros19_carga80', 'b_CS03_sem_encontro', 'c_bloco_3h40',
-    'd_criterio_R8', 'k_ordem_trocada', 'r_K_inexistente_aula', 's_CB07', 't_num_sas_4', 'v_I9', 'z3_hpe3', 'z5_bloco_inicio_10_sobreposicao',
+    'd_criterio_R8', 'k_ordem_trocada', 'mu_ordem_v03_v11', 'mu_referencias_fora_da_sa', 'r_K_inexistente_aula', 's_CB07',
+    't_num_sas_4', 'v_I9', 'z3_hpe3', 'z5_bloco_inicio_10_sobreposicao',
 ];
+// 7.2: o docente envia só destes estados; a coordenação decide só "Em validação".
+const ENVIA_DE = ['Rascunho', 'Devolvido para ajustes'];
 // O gerador não faz o Word, mas a conferência não tem como saber: o BOM é do arquivo (a importação
 // tira, com aviso) e a imagem inválida é do arquivo do logo (o cadastro confere, 5.1).
 const WORD_FALHA_FORA_DA_CONFERENCIA = ['bom', 'o2_logo_invalido'];
@@ -130,11 +138,14 @@ test('[UC-PLANO-008] fachada: gerar o Word, enviar e aprovar batem com o código
         const { codigo, docx_gerado: docx } = esperado.saida_cli;
         if (r.podeGerarWord) podeWord.push(nome);
         if (r.podeEnviar) podeEnviar.push(nome);
-        assert.ok(!r.podeAprovar || r.podeEnviar, `${nome}: aprovar exige enviar`);
         assert.ok(!r.podeEnviar || r.podeGerarWord, `${nome}: enviar exige gerar o Word`);
+        // Nenhum plano das fixtures está "Em validação": a coordenação não decide nenhum (7.2).
+        assert.equal(r.podeAprovar, false, nome);
+        assert.deepStrictEqual(r.bloqueios.aprovar.filter(x => x.regra === 'estado').map(x => x.caminho), ['meta.status'], nome);
         // Critério 6: com erro grave do gerador (código 1) não se envia; sem ele, só V16, V17, V18 e V25.
         const iclassBloqueia = BLOQUEIAM_ENVIO_NO_ICLASS.some(regra => r.porRegra[regra].some(grave));
-        assert.equal(r.podeEnviar, codigo !== 1 && !iclassBloqueia, `${nome}: enviar (código ${codigo})`);
+        const estadoEnvia = ENVIA_DE.includes(plano.meta.status);
+        assert.equal(r.podeEnviar, codigo !== 1 && !iclassBloqueia && estadoEnvia, `${nome}: enviar (código ${codigo})`);
         assert.equal(r.podeGerarWord, !['V16', 'V25'].some(regra => r.porRegra[regra].some(grave)), `${nome}: Word`);
         if (codigo === 1 && !docx) assert.equal(r.podeGerarWord, false, `${nome}: o gerador parou`);
         if (r.podeGerarWord && !docx) assert.ok(WORD_FALHA_FORA_DA_CONFERENCIA.includes(nome), `${nome}: Word que o gerador não faz`);
@@ -157,13 +168,44 @@ test('[UC-PLANO-008] fachada: gerar o Word, enviar e aprovar batem com o código
     assert.ok(g.porRegra.V17.length && g.porRegra.V16.length && !g.podeEnviar);
     for (const exemplo of ['minimo', 'lpv']) {
         const p = lerJson(`entrada/${exemplo}.json`);
-        const modelo = M.conferirPlano(p, { tipo: 'modelo' });
-        const turma = M.conferirPlano(p, { tipo: 'turma' });
-        assert.deepStrictEqual([modelo.podeGerarWord, modelo.podeEnviar, modelo.podeAprovar], [true, true, true], exemplo);
-        assert.deepStrictEqual([turma.podeGerarWord, turma.podeEnviar, turma.podeAprovar], [true, true, false], exemplo);
+        const emValidacao = { ...p, meta: { ...p.meta, status: 'Em validação' } };
+        const modelo = M.conferirPlano(emValidacao, { tipo: 'modelo' });
+        const turma = M.conferirPlano(emValidacao, { tipo: 'turma' });
+        assert.deepStrictEqual([modelo.podeGerarWord, modelo.podeEnviar, modelo.podeAprovar], [true, false, true], exemplo);
+        assert.deepStrictEqual([turma.podeGerarWord, turma.podeEnviar, turma.podeAprovar], [true, false, false], exemplo);
         assert.ok(turma.bloqueios.aprovar.length && turma.bloqueios.aprovar.every(x => x.regra === 'V24' && x.nivel === 'erro_aprovar'), exemplo);
-        assert.deepStrictEqual(M.conferirPlano(p, { tipoPlano: 'turma' }).bloqueios.aprovar, turma.bloqueios.aprovar, `${exemplo}: tipoPlano = tipo`);
+        assert.deepStrictEqual(M.conferirPlano(emValidacao, { tipoPlano: 'turma' }).bloqueios.aprovar, turma.bloqueios.aprovar, `${exemplo}: tipoPlano = tipo`);
+        // Em "Rascunho" (o exemplo), o docente envia e a coordenação ainda não decide.
+        const rascunho = M.conferirPlano(p, { tipo: 'modelo' });
+        assert.deepStrictEqual([rascunho.podeGerarWord, rascunho.podeEnviar, rascunho.podeAprovar], [true, true, false], exemplo);
     }
+});
+
+test('[UC-PLANO-008] fachada: o estado do plano decide quem envia e quem aprova (7.2); aprovado é só consulta', async () => {
+    const M = await carregar();
+    const p = lerJson('entrada/minimo.json');
+    const com = status => M.conferirPlano({ ...p, meta: { ...p.meta, status } }, { tipo: 'modelo' });
+    const acoes = r => [r.podeGerarWord, r.podeEnviar, r.podeAprovar];
+    assert.deepStrictEqual(acoes(com('Rascunho')), [true, true, false]);
+    assert.deepStrictEqual(acoes(com('Devolvido para ajustes')), [true, true, false]);
+    assert.deepStrictEqual(acoes(com('Em validação')), [true, false, true]);
+    // Aprovado de verdade: v1.0 e as duas decisões registradas (o esquema exige, V16).
+    const aprovado = M.conferirPlano({
+        ...p, meta: { ...p.meta, status: 'Aprovado', versao: 'v1.0' },
+        aprovacao: p.aprovacao.map(a => ({ ...a, nome: 'Fulano', data: '10/03/2026', decisao: 'Aprovado', ressalvas: 'Nenhuma.' })),
+    }, { tipo: 'modelo' });
+    assert.deepStrictEqual(acoes(aprovado), [true, false, false]);
+    assert.deepStrictEqual(aprovado.errosGraves, []);
+    assert.deepStrictEqual(aprovado.bloqueios.enviar, [{ regra: 'estado', nivel: 'erro', caminho: 'meta.status', conferencia: 'iclass',
+        mensagem: 'O plano está "Aprovado": só se envia para validação um plano "Rascunho" ou "Devolvido para ajustes" (7.2). '
+            + 'Plano aprovado é só consulta: para mudar, abra uma nova versão.' }]);
+    assert.match(aprovado.bloqueios.aprovar[0].mensagem, /^O plano está "Aprovado": a coordenação só decide sobre um plano "Em validação"/);
+    // O item do estado não é regra da seção 6: fica fora de porRegra, dos erros graves e das listas.
+    assert.ok(!Object.values(aprovado.porRegra).flat().some(x => x.regra === 'estado'));
+    assert.ok(!aprovado.errosGraves.some(x => x.regra === 'estado'));
+    // Sem status (ou plano que não é objeto), ninguém envia nem aprova.
+    const { status: _s, ...semStatus } = p.meta;
+    assert.match(M.conferirPlano({ ...p, meta: semStatus }).bloqueios.enviar.at(-1).mensagem, /^O plano não tem status:/);
 });
 
 test('[UC-PLANO-008] fachada: logo do cadastro na cópia do gerador, contexto da importação e plano estragado', async () => {
@@ -173,7 +215,10 @@ test('[UC-PLANO-008] fachada: logo do cadastro na cópia do gerador, contexto da
     // 5.1: o JSON guardado tem logo_path null; contexto.logoPath vai só na cópia que o gerador confere.
     const r = M.conferirPlano(lpv, { logoPath: 'logo-teste.png', logoExiste });
     assert.deepStrictEqual(r.tabela.map(l => [l.item, l.resultado, l.situacao]), comLogo.validar.tabela);
-    assert.deepStrictEqual(r.pendencias.map(x => x.regra), ['V14', 'V15']);
+    // V14 do gerador, a linha "A preencher" do registro (5.10, à parte) e a V15.
+    assert.deepStrictEqual(r.pendencias.map(x => [x.regra, x.conferencia, x.caminho]), [['V14', 'gerador', 'identificacao.instituicao_unidade'],
+        ['V14', 'iclass', 'avaliacao.registro'], ['V15', 'gerador', 'aprovacao[0].decisao']]);
+    assert.equal(r.pendencias[1].linha, 3);
     assert.equal(lpv.meta.marca.logo_path, null, 'o plano recebido não muda');
     assert.equal(M.conferirPlano(lpv, { logoPath: 'nao-existe.png', logoExiste }).porRegra.V13[0].mensagem,
         'logo_path não encontrado (nao-existe.png); o cabeçalho sai com o marcador.');
@@ -205,6 +250,41 @@ test('[UC-PLANO-008] fachada: logo do cadastro na cópia do gerador, contexto da
     const congelado = JSON.parse(JSON.stringify(lpv), (_k, v) => (v && typeof v === 'object' ? Object.freeze(v) : v));
     const ctx = Object.freeze({ tipo: 'turma', logoPath: 'logo-teste.png', logoExiste });
     assert.deepStrictEqual(M.conferirPlano(congelado, ctx), M.conferirPlano(congelado, ctx));
+});
+
+test('[UC-PLANO-008] fachada: plano fundo demais, circular ou com encontros demais não derruba a conferência', async () => {
+    const M = await carregar();
+    const { MAXIMO_ENCONTROS, conferirComoGerador } = await carregar('conferenciaGerador.mjs');
+    // Árvore de conhecimentos com 5 mil níveis (JSON válido) e um objeto que contém a si mesmo: as
+    // conferências descem o plano por recursão; sai um item V16 só, sem estourar a pilha.
+    const fundo = lerJson('entrada/minimo.json');
+    let no = { id: 'K3', texto: 'x' };
+    for (let i = 0; i < 5000; i += 1) no = { id: 'K3', texto: 'x', filhos: [no] };
+    fundo.conhecimentos.push(no);
+    const circular = lerJson('entrada/minimo.json');
+    circular.sas[0].aulas[0].eu = circular;
+    for (const [nome, plano] of [['fundo', fundo], ['circular', circular]]) {
+        const r = M.conferirPlano(plano, { tipo: 'turma' });
+        assert.deepStrictEqual(r.errosGraves.map(x => [x.regra, x.caminho]), [['V16', '']], nome);
+        assert.match(r.errosGraves[0].mensagem, /mais de 100 níveis/, nome);
+        assert.deepStrictEqual([r.podeGerarWord, r.podeEnviar, r.podeAprovar, r.gerador.codigoSaida], [false, false, false, 1], nome);
+        const regras = M.conferirRegrasIclass(plano, { tipo: 'turma' });
+        assert.deepStrictEqual(regras.map(x => [x.regra, x.nivel, x.caminho]), [['V16', 'erro', '']], nome);
+        assert.equal(regras[0].mensagem, r.errosGraves[0].mensagem, nome);
+    }
+    // encontros acima de MAXIMO_ENCONTROS: o gerador montaria a lista 1..N inteira; o motor para
+    // com MemoryError, que vira V16, sem travar. No limite, ainda confere (V01 e V03).
+    assert.equal(MAXIMO_ENCONTROS, 100000);
+    const muitos = lerJson('entrada/minimo.json');
+    muitos.identificacao.encontros = MAXIMO_ENCONTROS + 1;
+    assert.throws(() => conferirComoGerador(muitos), e => e.name === 'MemoryError');
+    const r = M.conferirPlano(muitos, {});
+    assert.equal(r.gerador.excecao, 'MemoryError');
+    assert.ok(r.porRegra.V16.some(x => x.excecao === 'MemoryError'), 'item V16 da exceção');
+    assert.equal(r.podeGerarWord, false);
+    muitos.identificacao.encontros = MAXIMO_ENCONTROS;
+    const limite = conferirComoGerador(muitos);
+    assert.deepStrictEqual(limite.detalhes.filter(d => d.tipo === 'erro').map(d => d.regra), ['V01', 'V03']);
 });
 
 // Erros que cada operação da 5.14 deixa até o docente completar: a soma e a sequência mudam até
@@ -320,7 +400,24 @@ test('[UC-PLANO-006] importar e exportar: exportarJson(importarJson(x).plano) é
             `${relativo}: a conferência não muda na volta`);
         if (relativo.startsWith('entrada/')) assert.equal(texto, lerTexto(relativo), `${relativo}: byte a byte (aceite 11.1)`);
     }
-    assert.equal(aceitos, 24, 'os 2 exemplos e os 22 casos que a importação aceita');
+    // 22 casos de antes, mais c2b e z5 (tempo regravado pelas durações, 5.8), pa_logo_path_2_31
+    // (logo_path descartado, 5.1) e pa_substituto_solto (a limpeza da 5.0 tira a metade solta).
+    assert.equal(aceitos, 28, 'os 2 exemplos e os 26 casos que a importação aceita');
+});
+
+test('[UC-PLANO-008] fachada: conferirPlano em tempo real com texto colado enorme (200 mil espaços, asteriscos)', async () => {
+    const M = await carregar();
+    const p = lerJson('entrada/lpv.json');
+    p.sas[0].desafio = `Desafio${' '.repeat(200000)}fim`;
+    p.sas[1].desafio = `Desafio com *ênfase* e um * solto. `.repeat(5000);
+    M.conferirPlano(p);
+    const inicio = performance.now();
+    const r = M.conferirPlano(p);
+    const ms = performance.now() - inicio;
+    // Antes, 40 mil espaços levavam a conferência a 3 s (strip quadrático); hoje são milissegundos.
+    assert.ok(ms < 2000, `${Math.round(ms)} ms`);
+    assert.ok(r.porRegra.V26.some(x => x.caminho === 'sas[1].desafio'), 'o asterisco solto é avisado');
+    assert.ok(r.porRegra.V22.some(x => x.caminho === 'sas[0].desafio'), 'o tamanho visível é medido');
 });
 
 test('[UC-PLANO-008] fachada: reexporta as mesmas funções dos módulos', async () => {

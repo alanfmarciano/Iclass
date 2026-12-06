@@ -11,21 +11,33 @@
 //     que o JSON.stringify(v, null, 1) repete;
 //   - o que fica fora do JSON (tipo modelo ou turma, modelo de origem, seção 3.3; datas fixadas à
 //     mão, 7.4) nunca sai: toda chave fora do esquema é descartada e listada em `removidos`;
-//   - limpeza de texto e regras de vazio e pendente da seção 5.0, prefixo do perfil (5.4), status
-//     na grafia da lista fechada, inteiros sem parte decimal e logo_path null fora da cópia do
-//     gerador (5.1).
+//   - limpeza de texto e regras de vazio e pendente da seção 5.0 (uma linha nos campos "texto" e
+//     "seleção" do catálogo; os campos que saem "A preencher" também vêm do catálogo), prefixo
+//     do perfil (5.4), acréscimos ao conteúdo da ementa (5.5), status na grafia da lista
+//     fechada, inteiros sem parte decimal e logo_path null fora da cópia do gerador (5.1);
+//   - com opcoes.tipo 'modelo' (3.3, proposta da especificação, ainda em aberto na seção 10,
+//     item 7), os campos de OFERTA vazios ou "A preencher" (fora a modalidade) saem "Definido no
+//     plano da turma", e as datas de encontro, "Definida no plano da turma". Sem tipo, ficam como
+//     estão.
 // importarJson(texto, contexto) segue a 7.5: lê o texto (BOM fora, erro de sintaxe com linha e
-// coluna), normaliza texto (5.0), tempo (5.8), status e logo_path, confere inteiros e esquema
-// (V16), recusa Capacidades Técnicas (V25), confere a UC e os campos calculados e, aceito o
-// arquivo, compara com o cadastro sem aplicar nada (3.2).
+// coluna; textoJson.mjs), normaliza texto (5.0), perfil (5.4), tempo (5.8: regravado pelas
+// durações, do 0h00 em diante), status e logo_path, confere inteiros e esquema (V16), recusa
+// Capacidades Técnicas (V25), confere a UC e os campos calculados (fora o tempo, já regravado) e,
+// aceito o arquivo, compara com o cadastro sem aplicar nada (3.2).
 //
 // O gerador lê o arquivo com open(..., encoding="utf-8") e json.load (l.1631-1632): recusa o BOM e
 // aceita chave repetida (fica a última). Aqui o BOM sai com aviso e a chave repetida recusa o
 // arquivo, porque um dos valores se perderia calado e a ida e volta não daria o mesmo JSON.
 import esquemaPlano from './esquemaPlano.mjs';
 import { validarEsquema, verificarInteiros } from './esquema.mjs';
-import { calcularEncontros, conferirCalculados, normalizarTempo } from './calculos.mjs';
+import { calcularEncontros, conferirCalculados, normalizarTempo, temposEsperados } from './calculos.mjs';
+import { CAMPOS, porCaminho, porOrigem } from './catalogo.mjs';
+import {
+    LIMITE_PROFUNDIDADE, copiarParaJson as copiar, ehObjeto, exigirProfundidade, lerData, lista, mensagemProfundidade,
+    profundidade, temChave as tem,
+} from './comum.mjs';
 import { NumeroDecimal, TEXTO_PENDENTE, escreverEnfase, limparTexto, pendente, stripPython } from './texto.mjs';
+import { erroDeSintaxe, examinarTextoJson, lerEntrada } from './textoJson.mjs';
 
 const DEFS = esquemaPlano.$defs;
 
@@ -38,25 +50,20 @@ export const PREFIXO_PERFIL = 'Perfil esperado: ';
 // 5.1 e 7.2: lista fechada de meta.status, tirada do esquema.
 export const STATUS = Object.freeze([...esquemaPlano.properties.meta.properties.status.enum]);
 
+// 5.5: os acréscimos ao conteúdo da ementa (campo da tela) vão num item de estrategias_desafiadoras.
+export const PREFIXO_ACRESCIMOS = 'Acréscimos ao conteúdo da ementa (decisão do docente): ';
+
+// 3.3: valor dos campos de OFERTA e das datas de encontro no plano-modelo.
+export const DEFINIDO_NA_TURMA = 'Definido no plano da turma';
+export const DEFINIDA_NA_TURMA = 'Definida no plano da turma';
+
+// 5.10: o valor pendente da regra institucional sem norma do cliente configurada.
+export const REGRA_INSTITUCIONAL_PENDENTE = 'A preencher conforme norma do cliente (média, pesos, frequência mínima)';
+
 // ---------------------------------------------------------------- utilitários
 
-function ehObjeto(v) {
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
-    const proto = Object.getPrototypeOf(v);
-    return proto === Object.prototype || proto === null;
-}
-
-const tem = (obj, chave) => Object.prototype.hasOwnProperty.call(obj, chave);
-
-// Cópia de valor do JSON: NumeroDecimal vira número, undefined some. Object.fromEntries grava
-// "__proto__" como chave comum, sem trocar o protótipo.
-function copiar(v) {
-    if (v instanceof NumeroDecimal) return v.valor;
-    if (Array.isArray(v)) return v.map(copiar);
-    if (ehObjeto(v)) return Object.fromEntries(Object.keys(v).filter(k => v[k] !== undefined).map(k => [k, copiar(v[k])]));
-    return v;
-}
-
+// Igualdade da importação (cadastro x arquivo): 4.0 e 4 são o mesmo número, chave com undefined
+// não conta. Diferente da dos campos calculados (calculos.mjs) e da do esquema.
 function iguais(a, b) {
     const x = a instanceof NumeroDecimal ? a.valor : a;
     const y = b instanceof NumeroDecimal ? b.valor : b;
@@ -123,41 +130,38 @@ function ordemDasChaves(no, molde) {
 // ---------------------------------------------------------------- campos (seção 5)
 // "Molde" é o caminho com [] no lugar do índice: "sas[].aulas[].foco".
 
-// Tipo "texto" ou "seleção" nas tabelas da seção 5 e textoPreenchido no esquema: uma linha só, e
-// na limpeza (5.0) a quebra de linha vira espaço. Os campos de padrão fixo (IDs, datas, status,
-// cores, sigla) também são de uma linha, e isso sai do próprio esquema (modoTexto).
-const UMA_LINHA = new Set([
-    'meta.cliente', 'meta.documento', 'meta.marca.nome_empresa', 'meta.marca.referencia_estrutural',
-    'meta.marca.descricao_logo', 'identificacao.instituicao_unidade', 'identificacao.curso', 'identificacao.eixo',
-    'identificacao.modulo', 'identificacao.uc', 'identificacao.periodicidade', 'identificacao.modalidade',
-    'identificacao.periodo', 'identificacao.turma', 'identificacao.turno', 'identificacao.docente',
-    'identificacao.plano_de_curso_ref', 'metodologia.cenario.empresa', 'metodologia.progressao',
-    'sas[].titulo', 'sas[].estrategia', 'arquitetura[].titulo', 'arquitetura[].estrategia',
-    'sas[].aulas[].foco', 'sas[].aulas[].evidencias', 'sas[].aulas[].recuperacao',
-    'aprovacao[].etapa', 'aprovacao[].papel', 'aprovacao[].nome',
-]);
+// Tipo "texto" ou "seleção" no catálogo (as tabelas da seção 5): uma linha só, e na limpeza (5.0)
+// a quebra de linha vira espaço. Os campos de padrão fixo (IDs, datas, status, cores, sigla)
+// também são de uma linha, e isso sai do próprio esquema (modoTexto).
+const TIPOS_DE_UMA_LINHA = new Set(['texto', 'seleção']);
+const umaLinha = molde => TIPOS_DE_UMA_LINHA.has(porCaminho(molde)?.tipo);
 
-// Texto (texto, texto longo, linhas) e data com Obrig. "Sim" ou "Pend." na seção 5: sem conteúdo,
-// sai "A preencher" (5.0). Ficam de fora as seleções sem valor pendente (modalidade, estratégia), as
-// células de tabela e de bloco de tempo, a marca (5.1: nunca "A preencher") e o que o sistema grava
-// (versão, status, datas da versão e do histórico). arquitetura[] repete o que a SA recebe (5.6).
-const COM_PENDENTE = new Set([
-    'meta.cliente', 'meta.documento', 'identificacao.instituicao_unidade', 'identificacao.curso',
-    'identificacao.eixo', 'identificacao.modulo', 'identificacao.uc', 'identificacao.periodicidade',
-    'identificacao.periodo', 'identificacao.turma', 'identificacao.turno', 'identificacao.num_alunos',
-    'identificacao.docente', 'identificacao.plano_de_curso_ref', 'objetivo_uc', 'diagnostico_turma.perfil_esperado',
-    'diagnostico_turma.atividade_diagnostica', 'diagnostico_turma.ajustes_previstos', 'metodologia.cenario.empresa',
-    'metodologia.cenario.descricao', 'metodologia.progressao', 'sas[].titulo', 'sas[].desafio',
-    'sas[].produto_principal', 'sas[].recuperacao', 'sas[].contextualizacao.cenario',
-    'sas[].contextualizacao.problema', 'sas[].contextualizacao.consequencias',
-    'sas[].contextualizacao.papel_estudante', 'sas[].contextualizacao.relacao_curricular',
-    'sas[].contextualizacao.finalidade', 'arquitetura[].titulo', 'arquitetura[].produto', 'sas[].aulas[].data',
-    'sas[].aulas[].foco', 'sas[].aulas[].evidencias', 'sas[].aulas[].recuperacao', 'avaliacao.concepcao',
-    'avaliacao.regra_institucional', 'avaliacao.recuperacao_continua', 'avaliacao.registro',
-]);
+// Campos com valor pendente: sem conteúdo, saem "A preencher" (5.0). Vêm do catálogo (tabelas da
+// seção 5): texto, texto longo, linhas, data, seleção e o inteiro que aceita texto (num_alunos), com
+// Obrig. "Sim" ou "Pend." e sem semPendente. Ficam de fora o que o sistema grava (versão, status,
+// datas, aprovação e histórico), a marca (5.1: nunca "A preencher"), as células das listas de
+// objetos (capacidades, resultados, critérios, blocos de tempo, momentos...: só as fichas da SA,
+// do encontro e da arquitetura entram) e SEM_PENDENTE_NA_EXPORTACAO.
+const TIPOS_COM_PENDENTE = new Set(['texto', 'texto longo', 'linhas', 'data', 'seleção', 'inteiro']);
+const FICHAS = new Set(['', 'sas[]', 'sas[].aulas[]', 'arquitetura[]']);
+// "Sim" no catálogo, mas sem valor pendente: a sigla (padrão do esquema, chave da UC) e as seleções
+// de lista fechada sem a opção "A preencher" (modalidade e estratégia, 5.0). Vazias, o esquema acusa (V16).
+const SEM_PENDENTE_NA_EXPORTACAO = new Set(['identificacao.sigla', 'identificacao.modalidade', 'sas[].estrategia', 'arquitetura[].estrategia']);
+const listaDoCampo = caminho => (caminho.includes('[]') ? caminho.slice(0, caminho.lastIndexOf('[]') + 2) : '');
+const COM_PENDENTE = new Set(CAMPOS.filter(c => TIPOS_COM_PENDENTE.has(c.tipo) && /^(Sim|Pend\.)/.test(c.obrigatorio)
+    && !c.semPendente && c.origem !== 'SISTEMA' && !c.caminho.startsWith('meta.marca.') && FICHAS.has(listaDoCampo(c.caminho))
+    && !SEM_PENDENTE_NA_EXPORTACAO.has(c.caminho)).map(c => c.caminho));
+
+// O valor pendente de cada campo de COM_PENDENTE: "A preencher", ou com o complemento da espec.
+const PENDENTE_DO_CAMPO = { 'avaliacao.regra_institucional': REGRA_INSTITUCIONAL_PENDENTE };
 
 // 5.12: nas linhas de aprovação, antes da decisão, o valor pendente é "".
 const PENDENTE_VAZIO = new Set(['aprovacao[].nome', 'aprovacao[].data', 'aprovacao[].decisao', 'aprovacao[].ressalvas']);
+
+// 3.3: no plano-modelo, os campos de OFERTA (fora a modalidade, que o docente escolhe) e as datas.
+const OFERTA_NO_MODELO = new Set(porOrigem('OFERTA').map(c => c.caminho).filter(c => c !== 'identificacao.modalidade'));
+const CAMPO_DATA_ENCONTRO = 'sas[].aulas[].data';
+const CAMPO_ESTRATEGIAS = 'metodologia.estrategias_desafiadoras';
 
 const CAMPO_PERFIL = 'diagnostico_turma.perfil_esperado';
 const CAMPO_TEMPO = 'sas[].aulas[].sequencia[].tempo';
@@ -166,7 +170,7 @@ const DATAS = new Set(['data', 'dataOuPendente', 'dataEncontro']);
 // Modo do limparTexto (texto.mjs): item de lista, texto de uma linha ou texto de várias linhas.
 function modoTexto(molde, ref, no) {
     if (ref === 'textoLinha') return 'item';
-    if (UMA_LINHA.has(molde)) return 'texto';
+    if (umaLinha(molde)) return 'texto';
     if (ref === 'texto' || ref === 'textoPreenchido' || ref === 'linhas') return 'textoLongo';
     return no.pattern || no.enum || no.oneOf ? 'texto' : 'textoLongo';
 }
@@ -190,6 +194,29 @@ export function prefixarPerfil(texto) {
     return resto.toLowerCase().startsWith('perfil esperado') ? texto : PREFIXO_PERFIL + resto;
 }
 
+// 5.5: estrategias_desafiadoras com o item dos acréscimos (um item só, com o prefixo fixo e os
+// acréscimos separados por "; "). Lista vazia tira o item. Devolve uma lista nova.
+export function juntarAcrescimos(estrategias, acrescimos) {
+    const resto = separarAcrescimos(estrategias).estrategias;
+    const itens = lista(acrescimos).filter(a => typeof a === 'string' && stripPython(a) !== '').map(a => stripPython(a));
+    return itens.length ? [...resto, PREFIXO_ACRESCIMOS + itens.join('; ')] : resto;
+}
+
+// O contrário de juntarAcrescimos: { estrategias sem o item dos acréscimos, acrescimos }, para a
+// tela mostrar o campo dela depois de importar.
+export function separarAcrescimos(estrategias) {
+    const fora = [];
+    const acrescimos = [];
+    for (const e of lista(estrategias)) {
+        if (typeof e === 'string' && e.startsWith(PREFIXO_ACRESCIMOS)) {
+            acrescimos.push(...e.slice(PREFIXO_ACRESCIMOS.length).split('; ').map(a => stripPython(a)).filter(Boolean));
+        } else {
+            fora.push(e);
+        }
+    }
+    return { estrategias: fora, acrescimos };
+}
+
 // ---------------------------------------------------------------- exportação (seção 8)
 const AUSENTE = Symbol('ausente');
 
@@ -201,7 +228,7 @@ function montar(valor, bruto, molde, caminho, ctx, obrigatorio) {
     const { no, ref } = abrir(bruto);
     if (no.properties) return montarObjeto(valor, no, molde, caminho, ctx);
     if (no.items && tiposDe(no).has('array')) return montarLista(valor, no, molde, caminho, ctx, obrigatorio);
-    return montarValor(valor, no, ref, molde);
+    return montarValor(valor, no, ref, molde, ctx);
 }
 
 // Objeto na ordem do esquema. Chave opcional sem conteúdo some (5.0, "Não"); chave fora do
@@ -231,8 +258,9 @@ function montarObjeto(valor, no, molde, caminho, ctx) {
 
 // Lista de textos: item vazio sai; obrigatória sem item sai ["A preencher"] (5.0). Lista de IDs
 // ou de objetos vazia fica [] (não tem valor pendente: o esquema acusa, V16).
-function montarLista(valor, no, molde, caminho, ctx, obrigatorio) {
+function montarLista(bruto, no, molde, caminho, ctx, obrigatorio) {
     const deTexto = abrir(no.items).ref === 'textoLinha';
+    const valor = molde === CAMPO_ESTRATEGIAS && ctx.acrescimos ? juntarAcrescimos(bruto, ctx.acrescimos) : bruto;
     if (valor === undefined || valor === null) {
         if (!deTexto || !obrigatorio) return AUSENTE;
     } else if (!Array.isArray(valor)) {
@@ -244,7 +272,7 @@ function montarLista(valor, no, molde, caminho, ctx, obrigatorio) {
     return !itens.length && deTexto && obrigatorio ? [TEXTO_PENDENTE] : itens;
 }
 
-function montarValor(valor, no, ref, molde) {
+function montarValor(valor, no, ref, molde, ctx) {
     const tipos = tiposDe(no);
     let v = valor instanceof NumeroDecimal ? valor.valor : valor;
     // 5.0, tipo "inteiro": 80, nunca 80.0 nem "80".
@@ -259,25 +287,40 @@ function montarValor(valor, no, ref, molde) {
             if (molde === CAMPO_PERFIL) v = prefixarPerfil(v);
         }
         if (vazio(v) && PENDENTE_VAZIO.has(molde)) return '';
-        if (vazio(v) && COM_PENDENTE.has(molde)) return TEXTO_PENDENTE;
+        if (ctx.tipo === 'modelo' && (vazio(v) || (typeof v === 'string' && pendente(v)))) {
+            if (OFERTA_NO_MODELO.has(molde)) return DEFINIDO_NA_TURMA;
+            if (molde === CAMPO_DATA_ENCONTRO) return DEFINIDA_NA_TURMA;
+        }
+        if (vazio(v) && COM_PENDENTE.has(molde)) return PENDENTE_DO_CAMPO[molde] ?? TEXTO_PENDENTE;
     }
     return v === undefined ? AUSENTE : copiar(v);
 }
 
 function montarExportacao(plano, opcoes) {
     if (!ehObjeto(plano)) throw new TypeError('A exportação recebe o plano como objeto.');
-    const logoPath = (opcoes ?? {}).logoPath ?? null;
+    exigirProfundidade(plano);
+    const { logoPath = null, tipo, acrescimos } = ehObjeto(opcoes) ? opcoes : {};
     if (logoPath !== null && typeof logoPath !== 'string') {
         throw new TypeError('opcoes.logoPath precisa ser o caminho absoluto do logotipo (texto) ou null.');
     }
-    const ctx = { removidos: [], logoPath };
+    if (tipo !== undefined && tipo !== 'modelo' && tipo !== 'turma') {
+        throw new TypeError(`Tipo de plano desconhecido: ${String(tipo)} (use 'modelo' ou 'turma').`);
+    }
+    if (acrescimos !== undefined && !Array.isArray(acrescimos)) throw new TypeError('opcoes.acrescimos precisa ser uma lista de textos.');
+    const ctx = { removidos: [], logoPath, tipo, acrescimos };
     const dados = montar(plano, esquemaPlano, '', [], ctx, true);
     return { dados, texto: JSON.stringify(dados, null, INDENTACAO), removidos: ctx.removidos };
 }
 
 /**
- * Texto JSON do plano no formato da especificação (seções 5.0, 8 e 9). opcoes.logoPath: caminho
- * absoluto do logotipo, só na cópia entregue ao gerador (5.1); sem ele, logo_path sai null.
+ * Texto JSON do plano no formato da especificação (seções 5.0, 8 e 9). opcoes (tudo opcional):
+ *   logoPath    caminho absoluto do logotipo, só na cópia entregue ao gerador (5.1); sem ele,
+ *               logo_path sai null;
+ *   tipo        'modelo' | 'turma' (3.3): no modelo, OFERTA e datas vazias ou pendentes saem
+ *               "Definido/Definida no plano da turma";
+ *   acrescimos  a lista do campo da tela "Acréscimos ao conteúdo da ementa" (5.5), que entra
+ *               como um item de estrategias_desafiadoras (juntarAcrescimos).
+ * Plano com mais de LIMITE_PROFUNDIDADE níveis (ou circular) lança RangeError.
  */
 export function exportarJson(plano, opcoes = {}) {
     return montarExportacao(plano, opcoes).texto;
@@ -295,158 +338,6 @@ export function prepararExportacao(plano, opcoes = {}) {
         ...validarEsquema(dados).erros.map(erroEsquema),
     ];
     return { texto, dados, removidos, valido: erros.length === 0, erros };
-}
-
-// ---------------------------------------------------------------- texto JSON
-const ESPACOS_JSON = ' \t\n\r';
-const RE_NUMERO = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
-
-const comecaValor = c => c === '"' || c === '{' || c === '[' || c === '-' || (c >= '0' && c <= '9') || 'tfn'.includes(c);
-
-function caractere(c) {
-    if (c === '"') return 'aspas';
-    const codigo = c.codePointAt(0);
-    return codigo < 0x20 || codigo === 0xfeff || codigo === 0xa0
-        ? `U+${codigo.toString(16).toUpperCase().padStart(4, '0')}` : `"${c}"`;
-}
-
-// Percorre o texto pela gramática do JSON (a mesma do JSON.parse) sem recursão. Devolve o primeiro
-// erro de sintaxe { posicao, motivo } e os caminhos das chaves repetidas no mesmo objeto. Serve
-// para dar linha e coluna iguais no Node e no navegador, cujas mensagens do JSON.parse mudam.
-function examinarTextoJson(texto) {
-    const n = texto.length;
-    const pilha = [];
-    const repetidas = [];
-    let i = 0;
-    let estado = 'valor';
-    const falha = (posicao, motivo) => ({ erro: { posicao, motivo }, repetidas });
-    // Fim do texto entre aspas que começa em i, ou falha.
-    const lerTexto = () => {
-        for (let j = i + 1; ; j += 1) {
-            if (j >= n) return falha(i, 'texto entre aspas sem as aspas de fechamento');
-            const c = texto.charCodeAt(j);
-            if (c === 0x22) return j + 1;
-            if (c < 0x20) return falha(j, `caractere de controle ${caractere(texto[j])} dentro das aspas (a quebra de linha se escreve \\n)`);
-            if (c !== 0x5c) continue;
-            const e = texto[j + 1];
-            if (e === 'u' && /^[0-9a-fA-F]{4}$/.test(texto.slice(j + 2, j + 6))) j += 5;
-            else if (e !== undefined && '"\\/bfnrt'.includes(e)) j += 1;
-            else return falha(Math.min(j + 1, n), 'barra invertida com escape inválido');
-        }
-    };
-    for (;;) {
-        while (i < n && ESPACOS_JSON.includes(texto[i])) i += 1;
-        const topo = pilha[pilha.length - 1];
-        const c = texto[i];
-        if (estado === 'fim') {
-            if (!topo) return i < n ? falha(i, 'há conteúdo depois do fim do JSON') : { erro: null, repetidas };
-            const fecha = topo.objeto ? '}' : ']';
-            if (c === fecha) {
-                pilha.pop();
-                i += 1;
-            } else if (c === ',') {
-                i += 1;
-                estado = topo.objeto ? 'chave' : 'valor';
-                if (!topo.objeto) topo.indice += 1;
-                topo.aberto = false;
-            } else if (i >= n) {
-                return falha(i, `o arquivo terminou antes de fechar ${topo.objeto ? 'o objeto' : 'a lista'}`);
-            } else {
-                return falha(i, comecaValor(c) ? `falta uma vírgula antes deste ${topo.objeto ? 'campo' : 'item'}`
-                    : `esperava "," ou "${fecha}" e encontrou ${caractere(c)}`);
-            }
-            continue;
-        }
-        if (i >= n) return falha(i, pilha.length ? 'o arquivo terminou no meio do JSON' : 'o arquivo está vazio');
-        const virgula = topo && !topo.aberto;
-        if (estado === 'chave') {
-            if (c === '}' && !virgula) {
-                pilha.pop();
-                i += 1;
-                estado = 'fim';
-                continue;
-            }
-            if (c !== '"') return falha(i, c === '}' ? 'vírgula sobrando antes de "}"' : `esperava o nome de um campo entre aspas e encontrou ${caractere(c)}`);
-            const fim = lerTexto();
-            if (typeof fim !== 'number') return fim;
-            const chave = JSON.parse(texto.slice(i, fim));
-            if (topo.chaves.has(chave)) repetidas.push([...pilha.slice(0, -1).map(q => (q.objeto ? q.chave : q.indice)), chave]);
-            topo.chaves.add(chave);
-            topo.chave = chave;
-            i = fim;
-            while (i < n && ESPACOS_JSON.includes(texto[i])) i += 1;
-            if (texto[i] !== ':') return falha(i, 'esperava ":" depois do nome do campo');
-            i += 1;
-            estado = 'valor';
-            continue;
-        }
-        if (c === '{' || c === '[') {
-            pilha.push(c === '{' ? { objeto: true, chaves: new Set(), chave: null, aberto: true } : { objeto: false, indice: 0, aberto: true });
-            i += 1;
-            estado = c === '{' ? 'chave' : 'valor';
-            continue;
-        }
-        if (c === ']' && topo && !topo.objeto && !virgula) {
-            pilha.pop();
-            i += 1;
-            estado = 'fim';
-            continue;
-        }
-        if (c === '"') {
-            const fim = lerTexto();
-            if (typeof fim !== 'number') return fim;
-            i = fim;
-        } else if (c === '-' || (c >= '0' && c <= '9')) {
-            RE_NUMERO.lastIndex = i;
-            const m = RE_NUMERO.exec(texto);
-            const fim = i + (m ? m[0].length : 1);
-            if (!m || (fim < n && '0123456789.eE+-'.includes(texto[fim]))) return falha(Math.min(fim, n), 'número inválido');
-            i = fim;
-        } else {
-            const literal = ['true', 'false', 'null'].find(w => texto.startsWith(w, i));
-            if (!literal) {
-                if (c === ']' || c === '}') {
-                    return falha(i, c === ']' && topo && !topo.objeto ? 'vírgula sobrando antes de "]"' : `esperava um valor antes de "${c}"`);
-                }
-                if (c === ',') return falha(i, 'vírgula a mais: falta um valor antes dela');
-                if (c === "'") return falha(i, 'o JSON usa aspas duplas ("), não aspas simples');
-                if (c === '/') return falha(i, 'o JSON não aceita comentários');
-                return falha(i, `valor inválido começando por ${caractere(c)}`);
-            }
-            i += literal.length;
-        }
-        if (topo) topo.aberto = false;
-        estado = 'fim';
-    }
-}
-
-function linhaColuna(texto, posicao) {
-    const linhas = texto.slice(0, posicao).split(/\r\n|\r|\n/);
-    return { linha: linhas.length, coluna: Array.from(linhas[linhas.length - 1]).length + 1 };
-}
-
-function erroDeSintaxe(texto, excecao) {
-    const { erro } = examinarTextoJson(texto);
-    if (!erro) return { codigo: 'json', caminho: '', mensagem: `O arquivo não é um JSON válido (${excecao.message}).` };
-    const { linha, coluna } = linhaColuna(texto, erro.posicao);
-    return {
-        codigo: 'json', caminho: '', linha, coluna, posicao: erro.posicao,
-        mensagem: `O arquivo não é um JSON válido: ${erro.motivo} (linha ${linha}, coluna ${coluna}).`,
-    };
-}
-
-// Texto do arquivo: string ou bytes em UTF-8 (Buffer, Uint8Array, ArrayBuffer).
-function lerEntrada(entrada) {
-    if (typeof entrada === 'string') return { texto: entrada };
-    let bytes = null;
-    if (entrada instanceof ArrayBuffer) bytes = new Uint8Array(entrada);
-    else if (ArrayBuffer.isView(entrada)) bytes = new Uint8Array(entrada.buffer, entrada.byteOffset, entrada.byteLength);
-    if (!bytes) throw new TypeError('importarJson recebe o texto do arquivo (string) ou os bytes (Uint8Array ou ArrayBuffer).');
-    try {
-        return { texto: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
-    } catch {
-        return { erro: { codigo: 'utf8', caminho: '', mensagem: 'O arquivo não está em UTF-8: salve-o como UTF-8 e importe de novo.' } };
-    }
 }
 
 // ---------------------------------------------------------------- importação (seção 7.5)
@@ -482,17 +373,15 @@ function erroCalculado({ caminho, esperado, encontrado }, dado) {
 
 const aviso = (codigo, caminho, mensagem) => ({ codigo, caminho, mensagem });
 
+// Texto que não tem a forma "dd/mm/aaaa" fica com o esquema.
 function dataExiste(texto) {
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
-    if (!m) return true;
-    const [dia, mes, ano] = [Number(m[1]), Number(m[2]), Number(m[3])];
-    const bissexto = ano % 4 === 0 && (ano % 100 !== 0 || ano % 400 === 0);
-    const dias = mes === 2 ? (bissexto ? 29 : 28) : [4, 6, 9, 11].includes(mes) ? 30 : 31;
-    return ano >= 1 && mes >= 1 && mes <= 12 && dia >= 1 && dia <= dias;
+    const data = lerData(texto);
+    return !data || data.existe;
 }
 
-// 7.5, "Normalização antes de validar": texto limpo como na 5.0 e tempo no formato canônico da
-// 5.8. Mexe no próprio objeto lido (a ordem das chaves e as chaves fora do esquema ficam).
+// 7.5, "Normalização antes de validar": texto limpo como na 5.0, prefixo do perfil (5.4, como na
+// exportação: a ida e volta dá o mesmo JSON) e tempo no formato canônico da 5.8. Mexe no próprio
+// objeto lido (a ordem das chaves e as chaves fora do esquema ficam).
 function normalizar(valor, bruto, molde, caminho, avisos) {
     const { no, ref } = abrir(bruto);
     if (no.properties) {
@@ -511,6 +400,10 @@ function normalizar(valor, bruto, molde, caminho, avisos) {
     const onde = caminhoTexto(caminho);
     let novo = limparTexto(valor, modoTexto(molde, ref, no));
     if (novo !== valor) avisos.push(aviso('texto', onde, `${onde}: quebras de linha e caracteres de controle ajustados como na seção 5.0.`));
+    if (molde === CAMPO_PERFIL && prefixarPerfil(novo) !== novo) {
+        novo = prefixarPerfil(novo);
+        avisos.push(aviso('perfil', onde, `${onde}: o perfil recebeu o prefixo "${PREFIXO_PERFIL}" (seção 5.4), como na exportação.`));
+    }
     if (molde === CAMPO_TEMPO && normalizarTempo(novo) !== novo) {
         avisos.push(aviso('tempo', onde, `${onde}: tempo ${JSON.stringify(novo)} regravado como ${JSON.stringify(normalizarTempo(novo))} (seção 5.8).`));
         novo = normalizarTempo(novo);
@@ -539,12 +432,29 @@ function normalizarMeta(dado, avisos) {
     }
 }
 
+// 5.8 e 7.5: a duração de cada bloco é fim − início, e o tempo é regravado do 0h00 em diante, cada
+// bloco começando onde o anterior terminou. Lacuna, sobreposição e começo fora de 0h00 (o gerador
+// só avisa: V08) somem, com aviso. Do primeiro bloco ilegível em diante, nada muda (V08 e esquema).
+function regravarTempos(dado, avisos) {
+    if (!ehObjeto(dado)) return;
+    lista(dado.sas).forEach((s, i) => ehObjeto(s) && lista(s.aulas).forEach((a, j) => {
+        if (!ehObjeto(a) || !Array.isArray(a.sequencia)) return;
+        temposEsperados(a.sequencia).forEach((tempo, k) => {
+            const bloco = a.sequencia[k];
+            if (typeof tempo !== 'string' || bloco.tempo === tempo) return;
+            const onde = `sas[${i}].aulas[${j}].sequencia[${k}].tempo`;
+            avisos.push(aviso('tempo', onde, `${onde}: tempo ${JSON.stringify(bloco.tempo)} regravado como ${JSON.stringify(tempo)} `
+                + 'pelas durações, do 0h00 em diante (seção 5.8).'));
+            bloco.tempo = tempo;
+        });
+    }));
+}
+
 // V25 (seções 6, 9 e 10.1): UC com Capacidades Técnicas ainda não é suportada. Detecta os IDs CT
 // nos lugares onde o esquema põe ID de capacidade, e a chave capacidades_tecnicas.
 function capacidadesTecnicas(dado) {
     const achados = [];
     if (!ehObjeto(dado)) return achados;
-    const lista = v => (Array.isArray(v) ? v : []);
     const ver = (v, caminho) => {
         if (typeof v === 'string' && /^CT\d+$/.test(v)) achados.push({ id: v, caminho: caminhoTexto(caminho) });
     };
@@ -620,10 +530,15 @@ function divergenciasComCadastro(dado, contexto) {
  * pedaço de plano com os dados do cadastro (turma pode trazer datas: [data do encontro 1, ...]);
  * ementa: null quer dizer "UC não cadastrada"; estrategias: lista do cliente.
  *
- * Devolve { plano, erros, avisos, divergencias, atualizacao, bloqueado }. Com erro, a importação
- * é recusada: plano null. Cada erro e aviso é { codigo, caminho, mensagem } (mais linha, coluna e
+ * Sem a ementa no contexto (ou sem a sigla nela), a UC não é conferida: o arquivo pode ser aceito,
+ * com o aviso 'uc'. A rota do servidor passa a ementa do cadastro (ou null, UC não cadastrada).
+ *
+ * Devolve { plano, erros, avisos, divergencias, atualizacao, bloqueado, acrescimos }. Com erro, a
+ * importação é recusada: plano null. acrescimos é o campo da tela "Acréscimos ao conteúdo da
+ * ementa" (5.5), separado do item de estrategias_desafiadoras (que fica no plano). Cada erro e aviso é { codigo, caminho, mensagem } (mais linha, coluna e
  * posicao no erro de sintaxe; palavra no de esquema; esperado e encontrado no de cálculo). Códigos
- * de erro: utf8, json, chave_repetida, inteiro, V25, esquema, uc, calculado. divergencias: [{
+ * de erro: utf8, json (também o arquivo fundo demais), chave_repetida, inteiro, V25, esquema, uc,
+ * calculado. divergencias: [{
  * grupo, origem, caminho, arquivo, cadastro }], nada aplicado; atualizacao diz o que a tela oferece
  * (3.2): 'aplicar' ("Aplicar atualização"), 'novaVersao' (plano aprovado) ou null.
  */
@@ -634,7 +549,7 @@ export function importarJson(entrada, opcoesContexto = {}) {
     }
     const erros = [];
     const avisos = [];
-    const resultado = plano => ({ plano, erros, avisos, divergencias: [], atualizacao: null, bloqueado: false });
+    const resultado = plano => ({ plano, erros, avisos, divergencias: [], atualizacao: null, bloqueado: false, acrescimos: [] });
     const lido = lerEntrada(entrada);
     if (lido.erro) {
         erros.push(lido.erro);
@@ -652,6 +567,10 @@ export function importarJson(entrada, opcoesContexto = {}) {
         erros.push(erroDeSintaxe(texto, e));
         return resultado(null);
     }
+    if (profundidade(dado) > LIMITE_PROFUNDIDADE) {
+        erros.push({ codigo: 'json', caminho: '', mensagem: mensagemProfundidade() });
+        return resultado(null);
+    }
     for (const partes of examinarTextoJson(texto).repetidas) {
         const caminho = caminhoTexto(partes);
         erros.push({ codigo: 'chave_repetida', caminho, mensagem: `${caminho}: campo repetido no mesmo objeto; só um dos valores seria guardado.` });
@@ -659,6 +578,7 @@ export function importarJson(entrada, opcoesContexto = {}) {
     for (const partes of verificarInteiros(texto)) erros.push(erroInteiro(partes, dado));
     dado = normalizar(dado, esquemaPlano, '', [], avisos);
     normalizarMeta(dado, avisos);
+    regravarTempos(dado, avisos);
 
     const tecnicas = capacidadesTecnicas(dado);
     if (tecnicas.length) {
@@ -674,17 +594,25 @@ export function importarJson(entrada, opcoesContexto = {}) {
         if (!(e.palavra === 'pattern' && lugaresCt.has(e.caminho))) erros.push(e);
     }
     const sigla = ehObjeto(dado) && ehObjeto(dado.identificacao) ? dado.identificacao.sigla : undefined;
+    const siglaDoCadastro = ehObjeto(contexto.ementa) && ehObjeto(contexto.ementa.identificacao) ? contexto.ementa.identificacao.sigla : undefined;
     if (tem(contexto, 'ementa') && !ehObjeto(contexto.ementa)) {
         erros.push({ codigo: 'uc', caminho: 'identificacao.sigla', mensagem: `A UC ${mostrar(sigla)} não está no cadastro: cadastre a UC com a mesma sigla antes de importar (seção 7.5).` });
-    } else if (ehObjeto(contexto.ementa) && ehObjeto(contexto.ementa.identificacao)
-        && contexto.ementa.identificacao.sigla !== undefined && contexto.ementa.identificacao.sigla !== sigla) {
-        erros.push({ codigo: 'uc', caminho: 'identificacao.sigla', mensagem: `O arquivo é da UC ${mostrar(sigla)}, e a ementa do cadastro é da UC ${mostrar(contexto.ementa.identificacao.sigla)}.` });
+    } else if (siglaDoCadastro !== undefined && siglaDoCadastro !== sigla) {
+        erros.push({ codigo: 'uc', caminho: 'identificacao.sigla', mensagem: `O arquivo é da UC ${mostrar(sigla)}, e a ementa do cadastro é da UC ${mostrar(siglaDoCadastro)}.` });
+    } else if (siglaDoCadastro === undefined) {
+        avisos.push(aviso('uc', 'identificacao.sigla', `A UC ${mostrar(sigla)} não foi conferida com o cadastro: falta a ementa com a sigla `
+            + 'no contexto da importação (seção 7.5).'));
     }
-    if (ehObjeto(dado)) for (const d of conferirCalculados(dado)) erros.push(erroCalculado(d, dado));
+    // O tempo dos blocos já foi regravado pelas durações (regravarTempos): o que sobra é bloco
+    // ilegível, que é da V08 e do esquema, não da conferência dos calculados (7.5).
+    if (ehObjeto(dado)) {
+        for (const d of conferirCalculados(dado)) if (!/\.tempo$/.test(d.caminho)) erros.push(erroCalculado(d, dado));
+    }
     if (erros.length) return resultado(null);
 
     // Aceito: avisos do estado, da lista de estratégias e das diferenças com o cadastro.
     const saida = resultado(dado);
+    saida.acrescimos = separarAcrescimos(dado.metodologia?.estrategias_desafiadoras).acrescimos;
     if (Array.isArray(contexto.estrategias)) {
         dado.sas.forEach((s, i) => {
             if (!contexto.estrategias.includes(s.estrategia)) {

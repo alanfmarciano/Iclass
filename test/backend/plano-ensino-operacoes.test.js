@@ -1,8 +1,9 @@
 // Motor do Plano de Ensino, operações estruturais da espec 5.14
 // (backend/utils/planoEnsino/operacoes.mjs). Para cada operação, nos dois exemplos da
 // espec: IDs e números dos encontros continuam contíguos, nenhuma referência aponta para
-// ID inexistente, conferirCalculados devolve [] e a entrada não muda. Mais o mapa de IDs
-// (para a V27), as datas pela posição e as recusas.
+// ID inexistente, cargas e nº de encontros batem com a conta feita aqui (sem o motor) e a
+// entrada não muda; no mínimo, os valores esperados vão escritos. Mais o mapa de IDs (para a
+// V27), os afetados (confirmação da tela), as datas pela posição e as recusas.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -32,11 +33,18 @@ function congelar(v) {
 const sequencia = (n, inicio = 1) => Array.from({ length: n }, (_, i) => inicio + i);
 const RE_CHAVE_MAPA = /^(SA\d{2}|E\d+|SA\d{2}-C\d+|SA\d{2}\/[RI]\d+)$/;
 
-// IDs contíguos, cópia da arquitetura, referências existentes e conferência limpa.
-// semResultado e semCapacidade: critérios que a operação deixou sem a referência (5.14).
+// IDs contíguos, cópia da arquitetura, referências existentes e cargas pela conta simples
+// (o conferirCalculados do motor seria verdadeiro por construção: toda operação termina no
+// calcularPlano). semResultado e semCapacidade: critérios que a operação deixou sem a
+// referência (5.14).
 function conferirPlano({ C, A }, plano, rotulo, { semResultado = 0, semCapacidade = 0 } = {}) {
-    assert.deepStrictEqual(C.conferirCalculados(plano), [], `${rotulo}: calculados`);
-    assert.deepStrictEqual(plano.sas.map(s => s.id), sequencia(plano.sas.length).map(C.idSa), `${rotulo}: SAs`);
+    const { carga_horaria: carga, horas_por_encontro: hpe } = plano.identificacao;
+    assert.equal(plano.identificacao.encontros, carga / hpe, `${rotulo}: encontros da UC`);
+    for (const s of plano.sas) {
+        assert.ok(s.aulas.every(a => a.carga === hpe), `${rotulo}: ${s.id} carga dos encontros`);
+        assert.equal(s.carga, s.aulas.length * hpe, `${rotulo}: ${s.id} carga`);
+    }
+    assert.deepStrictEqual(plano.sas.map(s => s.id), sequencia(plano.sas.length).map(k => `SA${String(k).padStart(2, '0')}`), `${rotulo}: SAs`);
     assert.equal(plano.identificacao.num_sas, plano.sas.length, `${rotulo}: num_sas`);
     const ns = plano.sas.flatMap(s => s.aulas.map(a => a.n));
     assert.deepStrictEqual(ns, sequencia(ns.length), `${rotulo}: encontros 1 a N`);
@@ -48,9 +56,9 @@ function conferirPlano({ C, A }, plano, rotulo, { semResultado = 0, semCapacidad
     for (const s of plano.sas) {
         const onde = `${rotulo}: ${s.id}`;
         assert.deepStrictEqual(s.encontros, s.aulas.map(a => a.n), `${onde} encontros`);
-        assert.deepStrictEqual(s.resultados_esperados.map(r => r.id), sequencia(s.resultados_esperados.length).map(C.idResultado), onde);
-        assert.deepStrictEqual(s.criterios.map(c => c.id), sequencia(s.criterios.length).map(k => C.idCriterio(s.id, k)), onde);
-        assert.deepStrictEqual(s.instrumentos.map(i => i.id), sequencia(s.instrumentos.length).map(C.idInstrumento), onde);
+        assert.deepStrictEqual(s.resultados_esperados.map(r => r.id), sequencia(s.resultados_esperados.length).map(k => `R${k}`), onde);
+        assert.deepStrictEqual(s.criterios.map(c => c.id), sequencia(s.criterios.length).map(k => `${s.id}-C${k}`), onde);
+        assert.deepStrictEqual(s.instrumentos.map(i => i.id), sequencia(s.instrumentos.length).map(k => `I${k}`), onde);
         const caps = new Set(s.capacidades);
         const ks = new Set(s.conhecimentos);
         s.capacidades.forEach(c => assert.ok(ementa.has(c), `${onde} cita ${c}`));
@@ -290,7 +298,7 @@ test('[UC-PLANO-002] plano de ensino, operações: datas fora das fixadas seguem
 });
 
 test('[UC-PLANO-002] plano de ensino, operações: mudar horas por encontro e as recusas', async () => {
-    const { O, C } = await carregar();
+    const { O } = await carregar();
     const lpv = congelar(lerJson(EXEMPLOS.lpv));
     const { plano, mapaIds } = O.mudarHorasPorEncontro(lpv, { horas: 2 });
     assert.equal(plano.identificacao.encontros, 40);
@@ -299,19 +307,153 @@ test('[UC-PLANO-002] plano de ensino, operações: mudar horas por encontro e as
     assert.deepStrictEqual(plano.sas.map(s => s.aulas.map(a => a.sequencia)), lpv.sas.map(s => s.aulas.map(a => a.sequencia)),
         'os blocos ficam (V08 até o ajuste)');
     assert.deepStrictEqual(mapaIds, {});
-    assert.deepStrictEqual(C.conferirCalculados(plano), []);
 
     const recusa = (fn, padrao) => assert.throws(fn, e => e instanceof RangeError && padrao.test(e.message), String(padrao));
     recusa(() => O.mudarHorasPorEncontro(lpv, { horas: 3 }), /não é divisível por 3 h por encontro: sobram 2 h/);
-    recusa(() => O.mudarHorasPorEncontro(lpv, { horas: 13 }), /Horas por encontro inválido/);
+    recusa(() => O.mudarHorasPorEncontro(lpv, { horas: 13 }), /^Horas por encontro inválidas: 13 \(de 1 a 12\)\.$/);
     recusa(() => O.reordenarSas(lpv, { ordem: ['SA01', 'SA02'] }), /cada SA uma vez/);
     recusa(() => O.reordenarSas(lpv, { ordem: ['SA01', 'SA01', 'SA02', 'SA03', 'SA04'] }), /cada SA uma vez/);
     recusa(() => O.moverSa(lpv, { sa: 'SA09', posicao: 0 }), /SA não encontrada/);
-    recusa(() => O.moverSa(lpv, { sa: 'SA01', posicao: 5 }), /Posição inválido/);
+    recusa(() => O.moverSa(lpv, { sa: 'SA01', posicao: 5 }), /^Posição inválida: 5 \(de 0 a 4\)\.$/);
     recusa(() => O.excluirEncontro(lpv, { n: 21 }), /Encontro não encontrado/);
-    recusa(() => O.moverEncontro(lpv, { n: 1, posicao: 9 }), /Posição inválido/);
+    recusa(() => O.moverEncontro(lpv, { n: 1, posicao: 9 }), /Posição inválida/);
     recusa(() => O.excluirItem(lpv, { sa: 'SA01', lista: 'aulas', id: 'R1' }), /Lista desconhecida/);
     recusa(() => O.excluirCriterio(lpv, { sa: 'SA01', id: 'SA01-C99' }), /não existe na SA01/);
     recusa(() => O.tirarCapacidadeDaSa(lpv, { sa: 'SA01', id: 'CB05' }), /não está na SA01/);
-    recusa(() => O.definirEncontrosDaSa(lpv, { sa: 'SA01', quantidade: 0 }), /inválido/);
+    recusa(() => O.definirEncontrosDaSa(lpv, { sa: 'SA01', quantidade: 0 }), /^Nº de encontros inválido: 0/);
+    recusa(() => O.moverSa(lpv, 'SA01'), /vão num objeto/);
+    recusa(() => O.excluirSa({ meta: {} }, { sa: 'SA01' }), /Plano sem a lista de SAs/);
+    // Sem argumentos (null ou nada) vale {}: a recusa é a do argumento que falta.
+    recusa(() => O.excluirSa(lpv), /SA não encontrada: undefined/);
+    recusa(() => O.mudarHorasPorEncontro(lpv, null), /Horas por encontro inválidas: undefined/);
+});
+
+test('[UC-PLANO-002] plano de ensino, operações: árvore malformada e plano fundo demais viram RangeError com a mensagem da tela', async () => {
+    const { O } = await carregar();
+    // ID repetido que fecha um ciclo de itens-pai (K1 dentro do K1.1): a ArvoreK lança a exceção do
+    // Python (RecursionError); a operação, RangeError com a exceção original em cause.
+    const repetida = lerJson(EXEMPLOS.minimo);
+    repetida.conhecimentos[0].filhos[0].filhos = [{ id: 'K1', texto: 'Ciclo', filhos: [] }];
+    for (const [rotulo, fn, acao] of [
+        ['moverEncontro', () => O.moverEncontro(repetida, { n: 1, sa: 'SA02', posicao: 0 }), 'mover o encontro para outra SA'],
+        ['tirarConhecimentoDaSa', () => O.tirarConhecimentoDaSa(repetida, { sa: 'SA02', id: 'K2' }), 'tirar o conhecimento da SA'],
+    ]) {
+        assert.throws(fn, (e) => {
+            assert.ok(e instanceof RangeError, rotulo);
+            assert.equal(e.message, `A árvore de conhecimentos tem itens malformados ou IDs repetidos; corrija-a antes de ${acao}.`);
+            assert.equal(e.cause?.name, 'RecursionError', `${rotulo}: a exceção original fica em cause`);
+            return true;
+        }, rotulo);
+    }
+    // Item da árvore que não é objeto.
+    const malformada = lerJson(EXEMPLOS.minimo);
+    malformada.conhecimentos[1].filhos = ['K2.1'];
+    assert.throws(() => O.tirarConhecimentoDaSa(malformada, { sa: 'SA02', id: 'K2' }), e => e instanceof RangeError && e.cause?.name === 'AttributeError');
+    // Mesmo plano, operação que não usa a árvore: segue.
+    assert.equal(O.excluirEncontro(repetida, { n: 1 }).plano.sas[0].aulas.length, 1);
+
+    // Plano fundo demais ou circular: RangeError antes de copiar (sem estourar a pilha).
+    const fundo = lerJson(EXEMPLOS.minimo);
+    let no = fundo.sas[0].aulas[0];
+    for (let i = 0; i < 5000; i += 1) no = (no.x = {});
+    const circular = lerJson(EXEMPLOS.minimo);
+    circular.sas[0].eu = circular;
+    for (const plano of [fundo, circular]) {
+        assert.throws(() => O.excluirEncontro(plano, { n: 1 }), e => e instanceof RangeError && /mais de 100 níveis/.test(e.message));
+    }
+});
+
+test('[UC-PLANO-002] plano de ensino, operações: valores esperados de cada operação no mínimo (escritos, sem o motor)', async () => {
+    const { O } = await carregar();
+    const minimo = congelar(lerJson(EXEMPLOS.minimo));
+    // SA:encontros:carga:nº de resultados, critérios e instrumentos; e encontros x horas / nº de SAs da UC.
+    const resumo = p => [
+        p.sas.map(s => `${s.id}:${s.encontros.join(',')}:${s.carga}h:R${s.resultados_esperados.length}:C${s.criterios.length}:I${s.instrumentos.length}`).join(' '),
+        `${p.identificacao.encontros}x${p.identificacao.horas_por_encontro}h/${p.identificacao.num_sas}`,
+    ];
+    assert.deepStrictEqual(resumo(minimo), ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I2', '4x4h/2']);
+    const esperado = {
+        reordenarSas: ['SA01:1,2:8h:R2:C2:I2 SA02:3,4:8h:R1:C2:I1', '4x4h/2'],
+        moverSa: ['SA01:1,2:8h:R2:C2:I2 SA02:3,4:8h:R1:C2:I1', '4x4h/2'],
+        inserirSa: ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R0:C0:I0 SA03:5,6:8h:R2:C2:I2', '4x4h/3'],
+        duplicarSa: ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R1:C2:I1 SA03:5,6:8h:R2:C2:I2', '4x4h/3'],
+        excluirSa: ['SA01:1,2:8h:R2:C2:I2', '4x4h/1'],
+        mudarHorasPorEncontro: ['SA01:1,2:4h:R1:C2:I1 SA02:3,4:4h:R2:C2:I2', '8x2h/2'],
+        'definirEncontrosDaSa (aumentar)': ['SA01:1,2,3,4:16h:R1:C2:I1 SA02:5,6:8h:R2:C2:I2', '4x4h/2'],
+        'definirEncontrosDaSa (reduzir)': ['SA01:1,2:8h:R1:C2:I1 SA02:3:4h:R2:C2:I2', '4x4h/2'],
+        inserirEncontro: ['SA01:1,2,3:12h:R1:C2:I1 SA02:4,5:8h:R2:C2:I2', '4x4h/2'],
+        duplicarEncontro: ['SA01:1,2,3:12h:R1:C2:I1 SA02:4,5:8h:R2:C2:I2', '4x4h/2'],
+        'moverEncontro (mesma SA)': ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I2', '4x4h/2'],
+        'moverEncontro (outra SA)': ['SA01:1:4h:R1:C2:I1 SA02:2,3,4:12h:R2:C2:I2', '4x4h/2'],
+        excluirEncontro: ['SA01:1:4h:R1:C2:I1 SA02:2,3:8h:R2:C2:I2', '4x4h/2'],
+        'inserirItem (resultado)': ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R3:C2:I2', '4x4h/2'],
+        'inserirItem (critério)': ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C3:I2', '4x4h/2'],
+        'inserirItem (instrumento)': ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I3', '4x4h/2'],
+        'moverItem (resultado)': ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I2', '4x4h/2'],
+        'moverItem (critério)': ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I2', '4x4h/2'],
+        'moverItem (instrumento)': ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I2', '4x4h/2'],
+        excluirResultado: ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R1:C2:I2', '4x4h/2'],
+        excluirCriterio: ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C1:I2', '4x4h/2'],
+        excluirInstrumento: ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I1', '4x4h/2'],
+        tirarCapacidadeDaSa: ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I2', '4x4h/2'],
+        tirarConhecimentoDaSa: ['SA01:1,2:8h:R1:C2:I1 SA02:3,4:8h:R2:C2:I2', '4x4h/2'],
+    };
+    const feitas = operacoes(O, minimo);
+    assert.deepStrictEqual(feitas.map(([rotulo]) => rotulo), Object.keys(esperado));
+    for (const [rotulo, rodar] of feitas) assert.deepStrictEqual(resumo(rodar().plano), esperado[rotulo], rotulo);
+});
+
+test('[UC-PLANO-002] plano de ensino, operações: afetados listam o que a tela pede para confirmar (5.14)', async () => {
+    const { O } = await carregar();
+    const minimo = congelar(lerJson(EXEMPLOS.minimo));
+    const a = (caminho, efeito, valor) => ({ caminho, efeito, valor });
+    const casos = [
+        [O.excluirSa(minimo, { sa: 'SA01' }), [a('sas[0]', 'removido', 'SA01'), a('sas[0].aulas[0]', 'removido', 1), a('sas[0].aulas[1]', 'removido', 2)]],
+        [O.definirEncontrosDaSa(minimo, { sa: 'SA02', quantidade: 1 }), [a('sas[1].aulas[1]', 'removido', 4)]],
+        [O.excluirEncontro(minimo, { n: 1 }), [a('sas[0].aulas[0]', 'removido', 1)]],
+        // Para outra SA: CB01 e K1.1 não cabem na SA02; critério e instrumento são da SA01.
+        [O.moverEncontro(minimo, { n: 1, sa: 'SA02', posicao: 0 }), [
+            a('sas[0].aulas[0].capacidades[0]', 'referencia_removida', 'CB01'), a('sas[0].aulas[0].conhecimentos[0]', 'referencia_removida', 'K1.1'),
+            a('sas[0].aulas[0].criterios[0]', 'referencia_removida', 'SA01-C2'), a('sas[0].aulas[0].instrumentos[0]', 'referencia_removida', 'I1'),
+        ]],
+        [O.excluirResultado(minimo, { sa: 'SA02', id: 'R1' }), [a('sas[1].resultados_esperados[0]', 'removido', 'R1'), a('sas[1].criterios[0].resultado', 'sem_resultado', 'SA02-C1')]],
+        [O.excluirCriterio(minimo, { sa: 'SA02', id: 'SA02-C1' }), [a('sas[1].criterios[0]', 'removido', 'SA02-C1'), a('sas[1].aulas[0].criterios[0]', 'referencia_removida', 'SA02-C1')]],
+        [O.excluirInstrumento(minimo, { sa: 'SA02', id: 'I1' }), [a('sas[1].instrumentos[0]', 'removido', 'I1'), a('sas[1].aulas[0].instrumentos[0]', 'referencia_removida', 'I1')]],
+        [O.tirarCapacidadeDaSa(minimo, { sa: 'SA02', id: 'CB02' }), [
+            a('sas[1].capacidades[0]', 'removido', 'CB02'), a('sas[1].aulas[0].capacidades[0]', 'referencia_removida', 'CB02'),
+            a('sas[1].aulas[1].capacidades[0]', 'referencia_removida', 'CB02'), a('sas[1].criterios[0].capacidade', 'sem_capacidade', 'SA02-C1'),
+        ]],
+        [O.tirarConhecimentoDaSa(minimo, { sa: 'SA02', id: 'K2' }), [
+            a('sas[1].conhecimentos[0]', 'removido', 'K2'), a('sas[1].aulas[0].conhecimentos[0]', 'referencia_removida', 'K2'),
+            a('sas[1].aulas[1].conhecimentos[1]', 'referencia_removida', 'K2'),
+        ]],
+    ];
+    for (const [{ afetados }, esperado] of casos) assert.deepStrictEqual(afetados, esperado);
+    // O caminho é o do plano de ANTES: aponta para o que some.
+    for (const [r] of casos) for (const x of r.afetados) assert.notEqual(x.valor, undefined);
+    // Operações que não perdem nada devolvem afetados vazio.
+    for (const r of [O.reordenarSas(minimo, { ordem: ['SA02', 'SA01'] }), O.inserirSa(minimo, {}), O.duplicarEncontro(minimo, { n: 1 }),
+        O.mudarHorasPorEncontro(minimo, { horas: 2 }), O.inserirItem(minimo, { sa: 'SA01', lista: 'criterios' })]) {
+        assert.deepStrictEqual(r.afetados, []);
+    }
+});
+
+test('[UC-PLANO-002] plano de ensino, operações: encontro novo pelo tipo do plano (3.3): modelo, turma ou dataNova', async () => {
+    const { O } = await carregar();
+    const minimo = congelar(lerJson(EXEMPLOS.minimo));
+    const datasNovas = r => r.plano.sas[2].aulas.map(x => x.data);
+    assert.deepStrictEqual(datasNovas(O.inserirSa(minimo, { numEncontros: 2, tipo: 'modelo' })),
+        ['Definida no plano da turma', 'Definida no plano da turma'], 'as 4 datas de antes ficam nos 4 primeiros; os 2 do fim recebem a do tipo');
+    assert.deepStrictEqual(datasNovas(O.inserirSa(minimo, { numEncontros: 2 })), ['A preencher', 'A preencher'], 'sem tipo, o mínimo não é modelo');
+    // Plano-modelo ainda sem encontros: a data nova é a do modelo, não "A preencher".
+    const vazio = congelar({ ...lerJson(EXEMPLOS.minimo), sas: [], arquitetura: [] });
+    assert.deepStrictEqual(O.inserirSa(vazio, { numEncontros: 2, tipo: 'modelo' }).plano.sas[0].aulas.map(x => x.data),
+        ['Definida no plano da turma', 'Definida no plano da turma']);
+    assert.deepStrictEqual(O.inserirSa(vazio, { numEncontros: 2, tipo: 'turma' }).plano.sas[0].aulas.map(x => x.data), ['A preencher', 'A preencher']);
+    assert.deepStrictEqual(O.inserirSa(vazio, { numEncontros: 1 }).plano.sas[0].aulas.map(x => x.data), ['A preencher']);
+    assert.deepStrictEqual(O.inserirSa(vazio, { numEncontros: 1, tipo: 'modelo', dataNova: '01/03/2027' }).plano.sas[0].aulas.map(x => x.data),
+        ['01/03/2027'], 'dataNova vale mais que o tipo');
+    // No minimo (turma), mais encontros que datas livres: os de fora recebem a do tipo.
+    const turma = O.definirEncontrosDaSa(minimo, { sa: 'SA02', quantidade: 3, tipo: 'modelo' });
+    assert.deepStrictEqual(turma.plano.sas[1].aulas.map(x => x.data), ['A preencher', 'A preencher', 'Definida no plano da turma']);
 });

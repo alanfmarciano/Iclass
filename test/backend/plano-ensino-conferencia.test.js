@@ -1,7 +1,7 @@
 // Motor do Plano de Ensino, conferência V01 a V15 (backend/utils/planoEnsino/conferenciaGerador.mjs):
 // o porte do validar() do gerador do Word dá os mesmos erros, avisos, tabela de validação e
 // cobertura que o gerador real em todos os planos de test/fixtures/plano-ensino/esperado/ (os dois
-// exemplos, com e sem logo, e os 49 casos), a mesma nota final do Word e o mesmo código de saída
+// exemplos, com e sem logo, e os 62 casos), a mesma nota final do Word e o mesmo código de saída
 // quando é a conferência que o decide. Os casos montados aqui no fim foram rodados no validar() do
 // gerador (Python 3.13) e as respostas ficam escritas no teste. O motor é ESM e entra por import().
 const test = require('node:test');
@@ -19,19 +19,8 @@ const carregar = async () => ({
     T: await import(pathToFileURL(path.join(MOTOR, 'texto.mjs')).href),
 });
 
-// O JSON.parse não separa 80.0 de 80, e o gerador sim ("80.0 horas", erro V01). Para ler o
-// arquivo como o json.load do Python, cada número escrito com ponto ou expoente vira, antes do
-// parse, um texto marcado, e o reviver o troca por NumeroDecimal (se o valor for inteiro).
-const MARCA_DECIMAL = '\u0000decimal:';
-const RE_TOKEN = /"(?:[^"\\]|\\[\s\S])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-function lerComoPython(texto, NumeroDecimal) {
-    const marcado = texto.replace(RE_TOKEN, t => (t[0] !== '"' && /[.eE]/.test(t) ? `"\\u0000decimal:${t}"` : t));
-    return JSON.parse(marcado, (_k, v) => {
-        if (typeof v !== 'string' || !v.startsWith(MARCA_DECIMAL)) return v;
-        const x = Number(v.slice(MARCA_DECIMAL.length));
-        return Number.isInteger(x) ? new NumeroDecimal(x) : x;
-    });
-}
+// O JSON.parse não separa 80.0 de 80, e o gerador sim: lerComoPython lê como o json.load.
+const { comoJson, lerComoPython } = require('./fixtures/plano-ensino-ler-python');
 
 const lerJson = arquivo => JSON.parse(fs.readFileSync(arquivo, 'utf8'));
 
@@ -68,12 +57,12 @@ function comoEsperado(r) {
         erros: r.erros,
         avisos: r.avisos,
         tabela: r.tabela.map(l => [l.item, l.resultado, l.situacao]),
-        cobertura: {
+        cobertura: comoJson({
             uso_cap: r.cobertura.usoCap,
             uso_k: r.cobertura.usoK,
             cobertura_k: r.cobertura.coberturaK,
             pendentes: r.cobertura.pendentes,
-        },
+        }),
     };
 }
 
@@ -88,12 +77,15 @@ function congelar(obj) {
 test('[UC-PLANO-003] plano de ensino, conferência: erros, avisos, tabela e cobertura iguais aos do gerador em todos os planos', async () => {
     const { conferirComoGerador, LINHAS_TABELA, T } = await carregar();
     const casos = casosDePlano(T);
-    assert.equal(casos.length, 53, '2 exemplos, 2 variantes com logo e 49 casos');
+    assert.equal(casos.length, 66, '2 exemplos, 2 variantes com logo e 62 casos');
     let excecoes = 0;
     for (const [nome, esperado, plano] of casos) {
         assert.equal(logoExiste(esperado.logo.logo_path), esperado.logo.existe, `${nome}: logo`);
         if ('erro' in esperado.validar) {
-            // f3_encontros_string (TypeError) e l_sem_id_criterio (KeyError): o gerador quebra.
+            // O gerador quebra: f3_encontros_string (TypeError), l_sem_id_criterio (KeyError),
+            // pa_int_x1c_carga_aula e pa_unicode16_digito_carga (int() recusa \x1c e o dígito do
+            // Unicode 16: ValueError), pa_carga_1e400, pa_encontros_1e20 e pa_logo_path_2_31
+            // (OverflowError: int(inf), range() acima de 2**63 e os.stat com fd fora de 32 bits).
             assert.throws(() => conferirComoGerador(plano, { logoExiste }), e => e.name === esperado.validar.erro, nome);
             excecoes += 1;
             continue;
@@ -102,7 +94,7 @@ test('[UC-PLANO-003] plano de ensino, conferência: erros, avisos, tabela e cobe
         assert.deepStrictEqual(comoEsperado(r), esperado.validar, nome);
         assert.deepStrictEqual(r.tabela.map(l => l.item), LINHAS_TABELA.map(l => l.item), `${nome}: linhas na ordem`);
     }
-    assert.equal(excecoes, 2);
+    assert.equal(excecoes, 7);
 });
 
 test('[UC-PLANO-003] plano de ensino, conferência: 80.0 só se reproduz lendo o texto do arquivo', async () => {
@@ -138,17 +130,20 @@ test('[UC-PLANO-003] plano de ensino, conferência: codigoSaida igual ao da linh
             continue;
         }
         // Código 2 não vem da conferência: JSON com BOM (o json.load recusa) ou falha ao montar o
-        // Word depois de uma conferência sem erro grave (caractere de controle, fonte "A&B", logo
-        // que não é imagem).
+        // Word depois da conferência (caractere de controle, fonte "A&B", logo que não é imagem,
+        // metade solta de par substituto, int() da linha TOTAL com \x1f, "E" + n com n texto).
+        // A conferência em si dá o código que o relatório mostra: 1 com ERRO GRAVE, 0 sem.
         if (esperado.bom) {
             assert.match(relatorio, /ERRO: não foi possível ler o JSON/, nome);
+            assert.equal(nosso, 0, nome);
         } else {
             assert.match(relatorio, /ERRO: falha ao gerar o DOCX/, nome);
-            assert.match(relatorio, /Nenhum erro grave\./, nome);
+            const grave = /ERRO GRAVE:/.test(relatorio);
+            assert.equal(grave, !/Nenhum erro grave\./.test(relatorio), nome);
+            assert.equal(nosso, grave ? 1 : 0, `${nome}: a conferência em si`);
         }
-        assert.equal(nosso, 0, `${nome}: a conferência em si não tem erro grave`);
     }
-    assert.deepStrictEqual(vistos, { 0: 30, 1: 19, 2: 4 });
+    assert.deepStrictEqual(vistos, { 0: 30, 1: 29, 2: 7 });
 });
 
 test('[UC-PLANO-003] plano de ensino, conferência: nota final igual à que o gerador escreve no Word', async () => {
@@ -161,7 +156,7 @@ test('[UC-PLANO-003] plano de ensino, conferência: nota final igual à que o ge
         notas.add(esperado.word.nota_validacao.includes('erro(s) grave(s)') ? 'erro' : 'ok');
         comparadas += 1;
     }
-    assert.equal(comparadas, 49, 'todos menos as 2 exceções do validar() e as 2 do gerar()');
+    assert.equal(comparadas, 54, 'todos menos as 7 exceções do validar() e as 5 do gerar()');
     assert.deepStrictEqual([...notas].sort(), ['erro', 'ok']);
     // Sem pendência o gerador tira só o trecho "; há campos a preencher..." (gerar(), l.1490).
     const minimo = lerJson(path.join(FIXTURES, 'entrada', 'minimo.json'));
@@ -209,6 +204,21 @@ const DETALHES = {
         ['V08', 'aviso', 'sas[0].aulas[0].sequencia[0].tempo'], ['V08', 'aviso', 'sas[0].aulas[0].sequencia[1].tempo'],
         ['V08', 'erro', 'sas[0].aulas[0].sequencia'],
     ],
+    // Encontros da arquitetura [2, 1] (o gerador compara sorted(): sem V11) e n [4, 3, 4, 3]
+    // (repetidos [3, 4] ordenados, faltando [1, 2]).
+    mu_ordem_v03_v11: [['V03', 'erro', 'sas[0].encontros'], ['V03', 'erro', 'sas']],
+    // As mensagens da V04 (K inexistente), V09 (capacidade fora da SA), V07 (capacidade do
+    // encontro), V10 (critério que não existe) e V11 ("Arquitetura sem a SA02").
+    mu_referencias_fora_da_sa: [['V04', 'erro', 'sas[0].conhecimentos[1]'], ['V09', 'erro', 'sas[0].criterios[0].capacidade'],
+        ['V07', 'erro', 'sas[0].aulas[0].capacidades'], ['V10', 'erro', 'sas[0].aulas[0].criterios[0]'], ['V11', 'erro', 'arquitetura']],
+    // Bloco 0h00–0h00 é ilegível (V08); sem carga na aula, a V03 acusa None e a V08 mede pelas
+    // horas por encontro (os blocos do encontro 3 somam 4h00: sem V08).
+    mu_v08_zero_sem_carga: [['V03', 'erro', 'sas[1].carga'], ['V03', 'erro', 'sas[1].aulas[0].carga'],
+        ['V08', 'erro', 'sas[0].aulas[0].sequencia[0].tempo']],
+    pa_int_x1f_carga_arquitetura: [['V11', 'erro', 'arquitetura[0]']],
+    pa_legenda_n_bool_float: [['V03', 'erro', 'sas[0].encontros'], ['V03', 'erro', 'sas']],
+    pa_unicode16_repr: [['V03', 'erro', 'sas[0].encontros'], ['V11', 'erro', 'arquitetura[0]']],
+    pa_unicode16_tempo_titulo: [['V08', 'erro', 'sas[0].aulas[0].sequencia[0].tempo']],
 };
 
 // Segue "a.b[0].c" no plano; o último trecho pode faltar (campo ausente da marca).
@@ -233,7 +243,10 @@ test('[UC-PLANO-003] plano de ensino, conferência: detalhes ligam cada erro e a
         for (const d of r.detalhes) {
             assert.match(d.regra, REGRAS, nome);
             assert.ok(existeCaminho(plano, d.caminho), `${nome}: ${d.caminho}`);
-            if (d.regra === 'V14') assert.deepStrictEqual(d.caminhos, r.cobertura.pendentes, nome);
+            if (d.regra === 'V14') {
+                assert.deepStrictEqual(d.caminhos, r.cobertura.pendentes, nome);
+                assert.equal(d.caminho, d.caminhos[0], `${nome}: a V14 leva ao primeiro campo pendente`);
+            }
         }
         const outros = r.detalhes.filter(d => d.regra !== 'V14' && !(d.regra === 'V13' && /não informado/.test(d.mensagem)));
         assert.deepStrictEqual(outros.map(d => [d.regra, d.tipo, d.caminho]), DETALHES[nome] || [], nome);
@@ -363,5 +376,28 @@ test('[UC-PLANO-003] plano de ensino, conferência: casos montados batem com o v
         assert.deepStrictEqual(r.tabela.map(l => l.situacao), [...caso.situacoes].map(c => SITUACAO[c]), caso.nome);
         if (caso.caminho) assert.equal(r.detalhes[0].caminho, caso.caminho, caso.nome);
         if (caso.aprovacao) assert.equal(r.tabela[14].resultado, caso.aprovacao, caso.nome);
+    }
+});
+
+// V03: o set() dos repetidos só recebe o n que se repete. Com uma lista solta e um dict repetido, o
+// gerador lança "unhashable type: 'dict'", e não o da lista que vem antes. Cada SA tem uma aula só
+// (o sorted() da SA não compara nada); respostas do validar() do gerador (Python 3.13).
+test('[UC-PLANO-003] plano de ensino, conferência: n repetido em lista ou dict lança o TypeError do set() do gerador', async () => {
+    const { conferirComoGerador } = await carregar();
+    const montar = (ns) => {
+        const plano = lerJson(path.join(FIXTURES, 'entrada', 'minimo.json'));
+        const [modelo] = plano.sas;
+        plano.sas = ns.map((n, i) => ({
+            ...structuredClone(modelo), id: `SA0${i + 1}`, encontros: [n], aulas: [{ ...structuredClone(modelo.aulas[0]), n }],
+        }));
+        return plano;
+    };
+    for (const [ns, mensagem] of [
+        [[[1], { a: 1 }, { a: 1 }], "unhashable type: 'dict'"],
+        [[{ a: 1 }, [1], [1]], "unhashable type: 'list'"],
+        [[[1], 2], "unhashable type: 'list'"],
+    ]) {
+        assert.throws(() => conferirComoGerador(montar(ns), { logoExiste }),
+            e => e.name === 'TypeError' && e.message === mensagem, JSON.stringify(ns));
     }
 });

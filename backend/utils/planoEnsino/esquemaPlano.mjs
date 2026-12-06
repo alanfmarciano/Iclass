@@ -1,8 +1,10 @@
 // Arquivo de dados: cópia do esquema JSON do Plano de Ensino (plano_ensino.schema.json, draft 2020-12),
 // para a tela e o servidor conferirem o plano com o mesmo esquema sem ler arquivo do disco. Não edite
 // à mão: troque junto com test/fixtures/plano-ensino/plano_ensino.schema.json; um teste confere que
-// este objeto é igual ao do .json.
-export default {
+// este objeto é igual ao do .json. Sai congelado até o fundo: a validação guarda a versão preparada
+// pelo objeto (esquema.mjs), e uma mudança por engano (um sort() num enum) a deixaria diferente da
+// que a importação e a exportação usam.
+const esquema = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://learn4us.test/schemas/plano_ensino/v1.0",
   "title": "Plano de Ensino - padrão Learn4Us v1.0",
@@ -392,3 +394,13 @@ export default {
     }
   }
 };
+
+function congelar(v) {
+    if (v !== null && typeof v === 'object') {
+        Object.values(v).forEach(congelar);
+        Object.freeze(v);
+    }
+    return v;
+}
+
+export default congelar(esquema);

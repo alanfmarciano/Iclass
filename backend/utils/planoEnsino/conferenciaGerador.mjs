@@ -10,8 +10,8 @@
 //
 // O gerador lê cada valor com dict.get() e o usa como veio, sem conferir o tipo; um tipo
 // inesperado faz o Python lançar exceção (Traceback, código 1). Aqui lança o mesmo erro, com o
-// nome da classe do Python (e.name: TypeError, KeyError, AttributeError, ValueError). Quem chama
-// trata: a V16 (esquema) pega esses planos antes.
+// nome da classe do Python (e.name: TypeError, KeyError, AttributeError, ValueError,
+// OverflowError, MemoryError). Quem chama trata: a V16 (esquema) pega esses planos antes.
 //
 // Nome no gerador -> nome aqui
 //   validar(d) (l.385)                  -> conferirComoGerador(plano, { logoExiste })
@@ -20,9 +20,11 @@
 //   return 1 if erros else 0 (l.1669)   -> codigoSaida(resultado)
 import { ArvoreK } from './arvoreK.mjs';
 import {
-    MARCA_OBRIGATORIAS, asteriscosSoltos, chavePython, contarPendentes, ehIntPython, erroPython,
-    faixaIds, falsoPython, formatarPython, igualPython, iteravelPython, juntarPython, marcaEfetiva,
-    ordenarPython, parseTempo, pendente, reprPython, stripPython, tipoPython,
+    chavePython, ehIntPython, erroPython, falsoPython, formatarPython, igualPython, indexar, inteiroPython,
+    iteravelPython, juntarPython, obter, ordenarPython, reprPython, tipoPython,
+} from './python.mjs';
+import {
+    MARCA_OBRIGATORIAS, asteriscosSoltos, contarPendentes, faixaIds, marcaEfetiva, parseTempo, pendente,
 } from './texto.mjs';
 
 // As 15 linhas da tabela de validação, na ordem do gerador (espec, Apêndice A, "Validação"),
@@ -54,68 +56,30 @@ const AVISO_ASTERISCO = 'Asterisco que não vira ênfase (sairia visível no Wor
 
 // ---------------------------------------------------------------- o Python do validar()
 
-function temChave(obj, chave) {
-    return Object.prototype.hasOwnProperty.call(obj, chave) && obj[chave] !== undefined;
-}
-
-// d.get(chave, padrao): só dict tem get. Chave ausente dá o padrão; null gravado fica null
-// (por isso "sas": null lança no laço, como no gerador, e "sas" ausente vira lista vazia).
-function obter(obj, chave, padrao = null) {
-    const tipo = tipoPython(obj);
-    if (tipo !== 'dict') throw erroPython('AttributeError', `'${tipo}' object has no attribute 'get'`);
-    return temChave(obj, chave) ? obj[chave] : padrao;
-}
-
-// obj["chave"] (s["id"], c["id"]): chave ausente lança KeyError (caso l_sem_id_criterio).
-function indexar(obj, chave) {
-    const tipo = tipoPython(obj);
-    if (tipo === 'dict') {
-        if (!temChave(obj, chave)) throw erroPython('KeyError', reprPython(chave));
-        return obj[chave];
-    }
-    if (tipo === 'list') throw erroPython('TypeError', 'list indices must be integers or slices, not str');
-    if (tipo === 'str') throw erroPython('TypeError', "string indices must be integers, not 'str'");
-    throw erroPython('TypeError', `'${tipo}' object is not subscriptable`);
-}
-
-// Valor de um dígito de qualquer escrita (\p{Nd}): os dígitos vêm em blocos de 0 a 9 seguidos.
-const RE_DIGITO = /^\p{Nd}$/u;
-function valorDigito(c) {
-    const cp = c.codePointAt(0);
-    if (cp >= 48 && cp <= 57) return cp - 48;
-    let inicio = cp;
-    while (RE_DIGITO.test(String.fromCodePoint(inicio - 1))) inicio -= 1;
-    return (cp - inicio) % 10;
-}
-
-// int(v) do Python, que o gerador usa nas cargas (l.409, l.426, l.533): aceita texto com
-// espaços em volta, sinal, "_" entre dígitos e dígitos de outras escritas ("16 " vira 16);
-// trunca o float; None, lista e dict lançam TypeError; texto que não é número, ValueError.
-const RE_INT = /^[+-]?\p{Nd}+(?:_\p{Nd}+)*$/u;
-function inteiroPython(v) {
-    const tipo = tipoPython(v);
-    if (tipo === 'bool' || tipo === 'int') return Number(v);
-    if (tipo === 'float') return Math.trunc(Number(v)) || 0;
-    if (tipo === 'str') {
-        const s = stripPython(v);
-        if (!RE_INT.test(s)) throw erroPython('ValueError', `invalid literal for int() with base 10: ${reprPython(v)}`);
-        let n = 0;
-        for (const c of s.replace(/^[+-]/, '').replace(/_/g, '')) n = n * 10 + valorDigito(c);
-        return s[0] === '-' ? -n : n;
-    }
-    throw erroPython('TypeError', `int() argument must be a string, a bytes-like object or a real number, not '${tipo}'`);
-}
-
 function somar(numeros) {
     return numeros.reduce((total, n) => total + n, 0);
 }
 
-// (enc or 0) + 1, o fim do range() da l.432: só int serve. Texto lança TypeError (caso
+// list(range(1, (enc or 0) + 1)) da l.431 monta a lista toda: com 2**63 ou mais o Python lança
+// OverflowError na hora. Abaixo disso ele vai até acabar a memória, o que depende da máquina (com
+// 10 milhões ainda termina, em segundos, e a mensagem da V03 cita cada número que falta). O
+// motor para antes, em MAXIMO_ENCONTROS, com MemoryError: uma UC com mais encontros que isso não
+// existe, e a tela não pode travar.
+export const MAXIMO_ENCONTROS = 100000;
+
+// (enc or 0) + 1, o fim do range(): só int serve. Texto lança TypeError (caso
 // f3_encontros_string) e 20.0 também, porque range() não aceita float.
 function fimDoRange(enc) {
     const v = falsoPython(enc) ? 0 : enc;
     const tipo = tipoPython(v);
-    if (tipo === 'int' || tipo === 'bool') return Number(v) + 1;
+    if (tipo === 'int' || tipo === 'bool') {
+        const n = Number(v);
+        if (n >= 2 ** 63) throw erroPython('OverflowError', 'Python int too large to convert to C ssize_t');
+        if (n > MAXIMO_ENCONTROS) {
+            throw erroPython('MemoryError', `encontros = ${reprPython(v)}: lista grande demais (o motor confere até ${MAXIMO_ENCONTROS})`);
+        }
+        return n + 1;
+    }
     if (tipo === 'float') throw erroPython('TypeError', "'float' object cannot be interpreted as an integer");
     if (tipo === 'str' || tipo === 'list') throw erroPython('TypeError', `can only concatenate ${tipo} (not "int") to ${tipo}`);
     throw erroPython('TypeError', `unsupported operand type(s) for +: '${tipo}' and 'int'`);
@@ -305,13 +269,20 @@ export function conferirComoGerador(plano, { logoExiste = () => false } = {}) {
         });
     });
     const fim = fimDoRange(enc);
-    const esperado = [];
-    for (let n = 1; n < fim; n += 1) esperado.push(n);
-    const ok3 = igualPython(ns, esperado);
+    // ns == list(range(1, fim)), sem montar a lista quando o tamanho já difere.
+    const ok3 = ns.length === Math.max(0, fim - 1) && ns.every((n, i) => igualPython(n, i + 1));
     if (!ok3) {
-        const dup = ordenarPython(conjuntoDe(ns.filter(n => ns.filter(x => igualPython(x, n)).length > 1)).valores());
+        // ns.count(n) > 1, contado de uma vez (o mesmo valor do Python: 1, 1.0 e True juntos). Lista e
+        // dict não podem ser chave: são contados um a um, como no Python, e só o repetido chega ao
+        // set(), que lança TypeError com a classe do primeiro deles (unhashable type: 'dict').
+        const contagem = new Map();
+        const ehChave = n => tipoPython(n) !== 'list' && tipoPython(n) !== 'dict';
+        for (const n of ns) if (ehChave(n)) contagem.set(chavePython(n), (contagem.get(chavePython(n)) ?? 0) + 1);
+        const repetido = n => (ehChave(n) ? contagem.get(chavePython(n)) > 1 : ns.filter(x => igualPython(x, n)).length > 1);
+        const dup = ordenarPython(conjuntoDe(ns.filter(repetido)).valores());
         const vistos = conjuntoDe(ns);
-        const falt = ordenarPython(esperado.filter(n => !vistos.has(n)));
+        const falt = [];
+        for (let n = 1; n < fim; n += 1) if (!vistos.has(n)) falt.push(n);
         erro('V03', 'sas', fmt('Encontros não contínuos de 1 a %s (repetidos: %s; faltando: %s; ordem lida: %s).',
             enc, dup.length ? dup : '-', falt.length ? falt : '-', ns));
     }
@@ -514,6 +485,9 @@ export function conferirComoGerador(plano, { logoExiste = () => false } = {}) {
         // descritor de arquivo aberto (resposta que depende do processo): fica com logoExiste.
         throw erroPython('TypeError', `stat: path should be string, bytes, os.PathLike or integer, not ${tipoLogo}`);
     }
+    // O descritor é um int do C: fora de [-2**31, 2**31) o os.stat lança antes de olhar o disco.
+    if (tipoLogo === 'int' && logo >= 2 ** 31) throw erroPython('OverflowError', 'fd is greater than maximum');
+    if (tipoLogo === 'int' && logo < -(2 ** 31)) throw erroPython('OverflowError', 'fd is less than minimum');
     if (falsoPython(logo)) {
         aviso('V13', 'meta.marca.logo_path', AVISO_SEM_LOGO);
         linha('Logotipo do cliente', 'Não informado: marcador no cabeçalho', false, true);

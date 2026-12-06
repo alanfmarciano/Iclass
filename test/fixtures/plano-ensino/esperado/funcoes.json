@@ -197,6 +197,10 @@
     6000,
     6090
    ]
+  },
+  {
+   "entrada": "𐵀h00–𐵀h30",
+   "saida": null
   }
  ],
  "pendente": [
@@ -1663,6 +1667,10 @@
   {
    "entrada": "SA０",
    "saida": "0０"
+  },
+  {
+   "entrada": "SA𐵁",
+   "saida": "SA𐵁"
   }
  ],
  "iniciais_maiusculas": [
@@ -1733,6 +1741,18 @@
   {
    "entrada": "Lógica De programação",
    "saida": "Lógica De Programação"
+  },
+  {
+   "entrada": "ꟍ x",
+   "saida": "ꟍ X"
+  },
+  {
+   "entrada": "ƛ x",
+   "saida": "ƛ X"
+  },
+  {
+   "entrada": "ɤ x",
+   "saida": "ɤ X"
   }
  ],
  "marca_efetiva": [
@@ -2073,6 +2093,59 @@
     "fonte_progressao": "Arial Unicode MS",
     "descricao_logo": "Logotipo do cliente"
    }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "__proto__": "X",
+     "nome_empresa": "N"
+    }
+   },
+   "saida": {
+    "nome_empresa": "N",
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente",
+    "__proto__": "X"
+   }
+  },
+  {
+   "entrada": {
+    "marca": {
+     "__proto__": {
+      "nome_empresa": "P"
+     }
+    }
+   },
+   "saida": {
+    "nome_empresa": null,
+    "referencia_estrutural": null,
+    "logo_path": null,
+    "cor_primaria": "#000000",
+    "cor_secundaria": "#F2F2F2",
+    "fonte": "Arial",
+    "cor_texto_sobre_primaria": "#FFFFFF",
+    "cor_texto": "#000000",
+    "cor_borda": "#777777",
+    "cor_zebra": "#FAFAFA",
+    "cor_linha_cabecalho": "#000000",
+    "cor_linha_rodape": "#A0A0A0",
+    "fonte_progressao": "Arial Unicode MS",
+    "descricao_logo": "Logotipo do cliente",
+    "__proto__": {
+     "nome_empresa": "P"
+    }
+   }
   }
  ],
  "MARCA_PADRAO": {
@@ -2333,6 +2406,22 @@
         "texto": "Vetores"
        }
       ]
+     }
+    ]
+   }
+  ],
+  "ids_nao_texto": [
+   {
+    "id": "K1",
+    "texto": "A",
+    "filhos": [
+     {
+      "id": true,
+      "texto": "b"
+     },
+     {
+      "id": 2.0,
+      "texto": "c"
      }
     ]
    }
@@ -3831,6 +3920,14 @@
    ]
   },
   {
+   "arvore": "ids_nao_texto",
+   "args": [],
+   "saida": [
+    true,
+    2.0
+   ]
+  },
+  {
    "arvore": "lpv",
    "args": [],
    "saida": [
@@ -4425,6 +4522,16 @@
    ],
    "saida": [
     "K1"
+   ]
+  },
+  {
+   "arvore": "ids_nao_texto",
+   "args": [
+    "K1"
+   ],
+   "saida": [
+    true,
+    2.0
    ]
   }
  ],

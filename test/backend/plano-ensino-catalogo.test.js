@@ -341,9 +341,12 @@ test('[UC-PLANO-004] localDoCampo nomeia o lugar do campo para as mensagens', as
 
 test('[UC-PLANO-004] catalogo.mjs fica puro e genérico', () => {
     const fonte = fs.readFileSync(path.join(MOTOR, 'catalogo.mjs'), 'utf8');
-    for (const proibido of [/\brequire\(/, /\bprocess\./, /\bimport\b/, /Date\.now|new Date\(\)/, /Math\.random/,
+    for (const proibido of [/\brequire\(/, /\bprocess\./, /\bimport\s*\(/, /Date\.now|new Date\(\)/, /Math\.random/,
         /SENAI|MSEP|Learn4Us/i, /Object\.groupBy|\.union\(|\.intersection\(|Iterator\./]) {
         assert.doesNotMatch(fonte, proibido);
     }
+    // Só importa os utilitários do próprio motor (comum.mjs), nada de fora.
+    const importacoes = [...fonte.matchAll(/^import\b.*?from\s+'([^']+)'/gms)].map(m => m[1]);
+    assert.deepEqual(importacoes, ['./comum.mjs']);
     assert.ok(fonte.split('\n').length < 800); // limite de arquivo novo do repositório
 });

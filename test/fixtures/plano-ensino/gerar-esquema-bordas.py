@@ -140,6 +140,12 @@ DIVERGENCIAS = [
      "O \\s do ECMA-262 inclui U+FEFF; o do Python, não.", [trocar(["identificacao", "curso"], "\ufeff")]),
     ("div_texto_nel", "Curso só com U+0085",
      "O \\s do Python inclui U+0085; o do ECMA-262, não.", [trocar(["identificacao", "curso"], "\u0085")]),
+    ("div_ponto_cr", "Quantidade de alunos 'A preencher\\r'",
+     "O . do Python casa \\r, U+2028 e U+2029; o do ECMA-262, não.", [trocar(["identificacao", "num_alunos"], "A preencher\r")]),
+    ("div_ponto_2029", "Data do encontro 'A preencher' com U+2029 no fim",
+     "O . do Python casa \\r, U+2028 e U+2029; o do ECMA-262, não.", [trocar(["sas", 0, "aulas", 0, "data"], "A preencher\u2029")]),
+    ("div_espaco_x1c", "Nome da empresa com U+001C antes de 'A preencher'",
+     "O \\s do Python inclui U+001C a U+001F; o do ECMA-262, não.", [trocar(["meta", "marca", "nome_empresa"], "\x1cA preencher")]),
 ]
 
 # ----------------------------------------------------------------------------- esquemas avulsos

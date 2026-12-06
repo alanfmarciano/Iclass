@@ -359,7 +359,9 @@ TEMPOS = ["0h00–0h30", "0h00—0h30", "0h00-0h30", "00h00-0h50", "0h00 – 0h5
           "3h30–4h00", "10h00–12h30", "12h00–11h00", "0h00–0h00", "0h5–0h10", "0h60–1h00", "0h000–1h00",
           "0:00–0:30", "0h00 às 1h00", "0h00–", "", None, 0, 5, [], ["0h00–0h30"], "0H00–0H30", "0h00\u20120h30",
           "0h00\u22120h30", "0h00–0h30\n", "0h00\u00a0–\u00a00h30", "0h00\u2003–\u20030h30", "\ufeff0h00–0h30",
-          "\x1c0h00–0h30", "\u0663h00–\u0664h00", "\uff11h00–\uff12h00", "100h00–101h30"]
+          "\x1c0h00–0h30", "\u0663h00–\u0664h00", "\uff11h00–\uff12h00", "100h00–101h30",
+          # dígito Garay (Unicode 16): o \d do Python 3.13 (Unicode 15.1) não o conhece
+          "\U00010d40h00–\U00010d40h30"]
 PENDENTES = [None, "", "  ", "\t\n", "A preencher", "a preencher", "A PREENCHER conforme norma", "  A preencher",
              "Apreencher", "A  preencher", "x A preencher", "Texto", "linha\nA preencher", "A preencher\nlinha",
              [], [""], ["a", ""], ["", None], [[]], [None], ["A preencher", "  "], 0, 1, False, True, {}, {"a": ""},
@@ -383,15 +385,20 @@ LISTAS = [[], [1], [1, 2, 3], [3, 1], ["a", "b"], [None], [True], ["1", 2], [[1]
 INTERVALOS = [[], [1], [1, 2], [1, 2, 3, 4], [3, 1, 2], [1, 3], [1, 2, 4], [10, 9, 11], [2, 2, 3],
               list(range(5, 21)), ["1", "2"], [None], [1, "a"], [0], [-2, -1, 0], [True, 2], [1, 1], [20, 1]]
 NNS = ["SA01", "SA1", "SA10", "SA100", "", None, "SA", "X7", "SA01b", "7", "SA-3", "SA 05", 5, "SA\u0663", "SA001",
-       "sa2", "SA\uff10"]
+       "sa2", "SA\uff10",
+       "SA\U00010d41"]
 INICIAIS = ["", None, "organizando os pedidos", "  dois  espaços", "já é", "élan", "a", "ABC def", "x-y z",
             "tab\taqui", "1a 2b", "ß rua", "\U00010428bc def", "\ufb01m de ano", "o (projeto) e o *Array*", " ",
-            "Lógica De programação"]
+            "Lógica De programação",
+            # letras sem maiúscula no Unicode 15.1 (o Python 3.13 não muda), com maiúscula depois
+            "\ua7cd x", "\u019b x", "\u0264 x"]
 METAS = [{}, None, {"marca": None}, {"marca": {}}, {"marca": {"nome_empresa": "X"}}, {"marca": {"fonte": None}},
          {"marca": {"logo_path": None}}, {"marca": {"logo_path": "a.png"}}, {"marca": {"cor_primaria": ""}},
          {"marca": {"extra": 1}}, {"marca": {"nome_empresa": "   "}}, {"marca": {"nome_empresa": "A preencher"}},
          {"marca": {"fonte": 0}}, {"marca": {"descricao_logo": None, "referencia_estrutural": "R"}},
-         {"cliente": "C", "marca": {"nome_empresa": "N", "referencia_estrutural": "R", "logo_path": "l.png"}}]
+         {"cliente": "C", "marca": {"nome_empresa": "N", "referencia_estrutural": "R", "logo_path": "l.png"}},
+         # "__proto__" é chave comum no dict do Python
+         {"marca": {"__proto__": "X", "nome_empresa": "N"}}, {"marca": {"__proto__": {"nome_empresa": "P"}}}]
 CONTAR = [{"a": ""}, {"logo_path": ""}, ["", "x"], {"a": {"b": ["A preencher", "ok"]}}, "", "x", None, [],
           {"a": None}, {"a": []}, {"a": 0}, {"a": "a preencher\nlinha"}, {"a": "linha\nA preencher"},
           {"meta": {"marca": {"logo_path": "", "fonte": " "}}}, [[" "]]]
@@ -421,7 +428,11 @@ ARVORES = {
     "id_numerico": [{"id": 1, "texto": "Um", "filhos": [{"id": 2, "texto": "Dois"}, {"id": 3, "texto": "Três"}]}],
     "texto_enfase": [{"id": "K3", "texto": "Estruturas", "filhos": [
         {"id": "K3.3", "texto": "*Array*", "filhos": [{"id": "K3.3.1", "texto": "Vetores"}]}]}],
+    # ids True e 2.0: folhas_de devolve o id como veio (a chave do dict nos seria 1 e 2.0, que o
+    # JSON não separa de "true" e 2; por isso esta árvore fica fora de "construcao")
+    "ids_nao_texto": [{"id": "K1", "texto": "A", "filhos": [{"id": True, "texto": "b"}, {"id": 2.0, "texto": "c"}]}],
 }
+SO_FOLHAS = {"ids_nao_texto"}
 
 
 def tabelas_arvore(g):
@@ -433,7 +444,7 @@ def tabelas_arvore(g):
     arv = {n: g.ArvoreK(r) for n, r in todas.items()}
     sel_lpv = [s["conhecimentos"] for s in lpv["sas"]] + [a["conhecimentos"] for s in lpv["sas"] for a in s["aulas"]]
     casos = {
-        "construcao": [(n, []) for n in todas],
+        "construcao": [(n, []) for n in todas if n not in SO_FOLHAS],
         "folhas": [(n, []) for n in todas],
         "ancestrais": [("lpv", [k]) for k in ("K1.2.1", "K1", "K3.3.2", "K6.5", "K9", "", None)]
         + [("minimo", ["K1.2.2"]), ("minimo", ["K2"]), ("profunda", ["K1.1.1.1"]), ("profunda", ["K1.2"]),
@@ -448,7 +459,7 @@ def tabelas_arvore(g):
         "folhas_de": [("lpv", [k]) for k in ("K1", "K1.2", "K1.1", "K6", "K9", None)]
         + [("minimo", ["K1"]), ("minimo", ["K2"]), ("profunda", ["K1"]), ("profunda", ["K1.1"]),
            ("id_repetido", ["K1"]), ("sem_id", [None]), ("vazia", ["K1"]), ("irmaos_mistos", ["K1"]),
-           ("filhos_null", ["K1"])],
+           ("filhos_null", ["K1"]), ("ids_nao_texto", ["K1"])],
         "compactar": [("lpv", [s]) for s in sel_lpv]
         + [("lpv", [s]) for s in (["K6.1", "K6.2", "K6.3", "K6.4"], ["K6.1", "K6.2"], ["K6.1", "K6.3", "K6.4", "K6.5"],
                                   ["K1", "K2", "K3"], ["K1", "K2", "K3", "K4", "K5", "K6"], ["K1.2"], [], None, ["K9"],

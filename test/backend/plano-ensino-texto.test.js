@@ -60,7 +60,22 @@ test('[UC-PLANO-007] plano de ensino, texto: todas as entradas do funcoes.json b
             total += 1;
         }
     }
-    assert.equal(total, 269);
+    // 269 + Unicode 16 que o Python 3.13 (Unicode 15.1) não conhece: dígito Garay no tempo e no nn,
+    // e três letras sem maiúscula no 15.1; e duas marcas com a chave "__proto__".
+    assert.equal(total, 276);
+});
+
+test('[UC-PLANO-007] plano de ensino, texto: marcaEfetiva guarda "__proto__" como chave comum', async () => {
+    const T = await carregar();
+    for (const { entrada, saida } of funcoes.marca_efetiva.filter(e => JSON.stringify(e.entrada).includes('__proto__'))) {
+        const m = T.marcaEfetiva(entrada);
+        assert.equal(Object.getPrototypeOf(m), Object.prototype, 'o protótipo do resultado não muda');
+        assert.ok(Object.prototype.hasOwnProperty.call(m, '__proto__'));
+        assert.deepStrictEqual(m, saida);
+    }
+    // Objeto em "__proto__": no Python é só mais uma chave; nada passa a ser herdado dele.
+    const m = T.marcaEfetiva(JSON.parse('{"marca": {"__proto__": {"cor_primaria": "X"}}}'));
+    assert.equal(m.cor_primaria, T.MARCA_PADRAO.cor_primaria);
 });
 
 test('[UC-PLANO-007] plano de ensino, texto: constantes iguais às do gerador', async () => {
@@ -256,6 +271,46 @@ test('[UC-PLANO-007] plano de ensino, texto: escreverEnfase e lerEnfase de volta
         }
     }
     assert.equal(total, 33824);
+});
+
+test('[UC-PLANO-007] plano de ensino, texto: strip, pendente, bordas e nn em tempo linear (texto com 200 mil espaços)', async () => {
+    const T = await carregar();
+    const espacos = ' \t'.repeat(100000);
+    const meio = `a${espacos}b`;
+    const inicio = performance.now();
+    assert.equal(T.stripPython(meio), meio);
+    assert.equal(T.stripPython(`${espacos}x${espacos}`), 'x');
+    assert.equal(T.pendente(meio), false);
+    assert.equal(T.pendente(`${espacos}A PREENCHER${espacos}`), true);
+    assert.deepEqual(T.normalizarSegmentos([{ texto: meio, negrito: true, italico: false }]).map(t => t.texto.length), [meio.length]);
+    const semNumeroNoFim = `SA${'1'.repeat(200000)}x`;
+    assert.equal(T.nn(semNumeroNoFim), semNumeroNoFim, 'sem número no fim, volta o valor');
+    assert.equal(T.nn(`SA${' '.repeat(200000)}7`), '07');
+    // Antes, 40 mil espaços já levavam cerca de 1 s (regex com retrocesso quadrático).
+    assert.ok(performance.now() - inicio < 500, `${Math.round(performance.now() - inicio)} ms`);
+});
+
+test('[UC-PLANO-007] plano de ensino, texto: pendente olha só o começo; comCacheDeEnfase guarda as partes durante a chamada', async () => {
+    const T = await carregar();
+    // Mesmo resultado que s.lower().startswith("a preencher") do gerador, também com letras que
+    // mudam de tamanho na minúscula (İ) e com o sinal de Kelvin.
+    for (const [texto, esperado] of [['A Preencher', true], ['a preencherx', true], ['İ preencher', false], ['A PREENCHE', false],
+        ['K preencher', false], ['  a preencher conforme', true], ['ª preencher', false]]) {
+        assert.equal(T.pendente(texto), esperado, JSON.stringify(texto));
+    }
+    const texto = 'Um *itálico* e **negrito**.';
+    const fora = T.partesEnfase(texto);
+    assert.notEqual(T.partesEnfase(texto), fora, 'fora do cache, cada chamada monta a lista');
+    const dentro = T.comCacheDeEnfase(() => {
+        const a = T.partesEnfase(texto);
+        assert.equal(T.partesEnfase(texto), a, 'dentro, o mesmo texto devolve a mesma lista');
+        assert.equal(T.comCacheDeEnfase(() => T.partesEnfase(texto)), a, 'aninhado usa o mesmo cache');
+        return a;
+    });
+    assert.deepStrictEqual(dentro, fora);
+    assert.notEqual(T.partesEnfase(texto), dentro, 'o cache acaba com a chamada');
+    assert.throws(() => T.comCacheDeEnfase(() => { throw new Error('x'); }), /x/);
+    assert.notEqual(T.partesEnfase(texto), T.partesEnfase(texto), 'e acaba também quando a função lança');
 });
 
 test('[UC-PLANO-007] plano de ensino, texto: o motor não depende de fora nem cita o cliente', () => {

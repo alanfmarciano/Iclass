@@ -1,6 +1,6 @@
 // Motor do Plano de Ensino, regras do iClass V16 a V28 (backend/utils/planoEnsino/regrasIclass.mjs;
 // espec seção 6, tabela "Regras do iClass"). Três frentes: os dois exemplos (nenhum erro grave; os
-// avisos ficam listados com o motivo), os 49 casos de test/fixtures/plano-ensino/casos/ (o que cada
+// avisos ficam listados com o motivo), os 62 casos de test/fixtures/plano-ensino/casos/ (o que cada
 // um muda nas regras, e a V16 igual ao esquema do esperado/) e casos montados aqui, a partir do
 // exemplo mínimo, para cada regra. O motor é ESM e entra por import().
 const test = require('node:test');
@@ -27,11 +27,12 @@ const chaves = (itens) => itens.map((x) => `${x.regra} ${x.caminho}`);
 const so = (regra, itens) => itens.filter((x) => x.regra === regra);
 const GRAVES = ['erro', 'erro_enviar', 'erro_aprovar'];
 
-// Plano da turma montado do mínimo: oferta preenchida e uma data por encontro, em março de 2027.
+// Plano da turma montado do mínimo: oferta preenchida e uma data por encontro, em março de 2027
+// (o período do plano vai do 1º ao último encontro; o da turma, no contexto, é o mês todo).
 function turma() {
     const p = minimo();
     Object.assign(p.identificacao, {
-        instituicao_unidade: 'Unidade Centro', periodo: '01/03/2027 a 31/03/2027', turma: 'T1', turno: 'Manhã',
+        instituicao_unidade: 'Unidade Centro', periodo: '01/03/2027 a 22/03/2027', turma: 'T1', turno: 'Manhã',
         num_alunos: 32, docente: 'Docente Exemplo',
     });
     ['01/03/2027', '08/03/2027', '15/03/2027', '22/03/2027'].forEach((d, k) => { p.sas[k >> 1].aulas[k % 2].data = d; });
@@ -99,11 +100,12 @@ test('[UC-PLANO-004] exemplos como plano da turma: só a V24 bloqueia (oferta e 
     }
 });
 
-// ---------------------------------------------------------------- os 49 casos
+// ---------------------------------------------------------------- os 62 casos
 
 // O que cada caso muda nas regras V17 a V28 em relação ao exemplo de onde saiu (o mínimo para os
 // de BASE_MINIMO; o LPV para os outros). Caso fora da tabela: nada muda. Conferido nos JSONs.
-const BASE_MINIMO = new Set(['bom', 'j_heranca_min', 'z5_bloco_inicio_10_sobreposicao', 'z7_controle_min']);
+const BASE_MINIMO = new Set(['bom', 'j_heranca_min', 'z5_bloco_inicio_10_sobreposicao', 'z7_controle_min',
+    ...fs.readdirSync(path.join(FIXTURES, 'casos')).filter((n) => /^(pa|mu)_/.test(n)).map((n) => n.slice(0, -5))]);
 // A SA05 perde o encontro 20, o único que usava SA05-C11, SA05-C18, I3, I6 e I8.
 const SA05_SEM_ENCONTRO_20 = ['V21 sas[4].criterios[10]', 'V21 sas[4].criterios[17]', 'V21 sas[4].instrumentos[2]',
     'V21 sas[4].instrumentos[5]', 'V21 sas[4].instrumentos[7]'];
@@ -128,27 +130,45 @@ const MUDANCAS = {
     s_CB07: { novos: ['V19 sas[0].capacidades[4]'] }, // CB07 está no encontro 1, mas sem critério
     w_tipo_acento: { novos: ['V20 sas[0].resultados_esperados[0]'] }, // "crítico" com acento não é "critico"
     z3_hpe3: { novos: ['V18 identificacao.horas_por_encontro'] }, // 80 / 3
+    // A data da decisão 31/02/2026 não existe: aviso da V23, em qualquer tipo de plano.
+    p3_data_inexistente: { novos: ['V23 aprovacao[1].data'] },
+    // O critério 1 passa a CB02 (CB01 fica sem critério) e o encontro 1 cita SA01-C9 (SA01-C2 sobra).
+    mu_referencias_fora_da_sa: { novos: ['V19 sas[0].capacidades[0]', 'V21 sas[0].criterios[1]'] },
 };
-// V16 além dos erros do esquema: inteiros escritos com ponto (só o texto mostra) e data que não existe.
+// V16 além dos erros do esquema: inteiros escritos com ponto ou expoente (só o texto mostra) e
+// texto com metade solta de par substituto (o Word não grava).
 const V16_ALEM_DO_ESQUEMA = {
     f_carga_float: ['identificacao.carga_horaria'],
     f4_aula_carga_float: ['sas[0].aulas[0].carga'],
-    p3_data_inexistente: ['aprovacao[1].data'],
+    pa_carga_1e400: ['sas[0].aulas[0].carga'],
+    pa_legenda_n_bool_float: ['sas[1].aulas[1].n'],
+    pa_substituto_solto: ['identificacao.uc'],
 };
+// Os erros do esquema no nome da empresa e na referência estrutural viram um item só,
+// "Configure a marca do cliente", em meta.marca (5.1).
+function v16DoEsquema(erros) {
+    const out = [];
+    for (const c of erros.map((e) => caminhoTexto(e.caminho))) {
+        const marca = /^meta\.marca\.(nome_empresa|referencia_estrutural)$/.test(c);
+        if (!marca) out.push(c);
+        else if (!out.includes('meta.marca')) out.push('meta.marca');
+    }
+    return out;
+}
 const caminhoTexto = (trechos) => trechos.reduce((acc, t) => (typeof t === 'number' ? `${acc}[${t}]` : (acc ? `${acc}.${t}` : t)), '');
 
-test('[UC-PLANO-004] os 49 casos: cada regra acusa o que o caso muda, e a V16 bate com o esquema do esperado/', async () => {
+test('[UC-PLANO-004] os 62 casos: cada regra acusa o que o caso muda, e a V16 bate com o esquema do esperado/', async () => {
     const { conferirRegrasIclass } = await carregar();
     const base = (arquivo) => chaves(conferirRegrasIclass(lerPlano(arquivo), { tipoPlano: 'modelo' }));
     const bases = { minimo: base('entrada/minimo.json'), lpv: base('entrada/lpv.json') };
     const nomes = fs.readdirSync(path.join(FIXTURES, 'casos')).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).sort();
-    assert.equal(nomes.length, 49);
+    assert.equal(nomes.length, 62);
     for (const nome of Object.keys({ ...MUDANCAS, ...V16_ALEM_DO_ESQUEMA })) assert.ok(nomes.includes(nome), nome);
     for (const nome of nomes) {
         const texto = lerTexto(`casos/${nome}.json`);
         const itens = conferirRegrasIclass(JSON.parse(texto), { tipoPlano: 'modelo', textoJson: texto });
         const esperado = lerPlano(`esperado/${nome}.json`);
-        assert.deepStrictEqual(chaves(so('V16', itens)), [...esperado.esquema.erros.map((e) => caminhoTexto(e.caminho)),
+        assert.deepStrictEqual(chaves(so('V16', itens)), [...v16DoEsquema(esperado.esquema.erros),
             ...(V16_ALEM_DO_ESQUEMA[nome] ?? [])].map((c) => `V16 ${c}`), `${nome}: V16`);
         const antes = bases[BASE_MINIMO.has(nome) ? 'minimo' : 'lpv'];
         const depois = chaves(itens.filter((x) => x.regra !== 'V16'));
@@ -159,7 +179,7 @@ test('[UC-PLANO-004] os 49 casos: cada regra acusa o que o caso muda, e a V16 ba
 });
 
 test('[UC-PLANO-004] os casos que a regra pega trazem a mensagem para o docente', async () => {
-    const { regraV16, regraV17, regraV18, regraV24, regraV25, regraV26 } = await carregar();
+    const { regraV16, regraV17, regraV18, regraV23, regraV24, regraV25, regraV26 } = await carregar();
     const caso = (nome) => lerPlano(`casos/${nome}.json`);
     assert.deepStrictEqual(regraV25(caso('e_CT01')), [{
         regra: 'V25', nivel: 'erro', caminho: 'capacidades_basicas[0].id', mensagem: 'Esta UC tem Capacidades Técnicas (CT01), que o '
@@ -176,8 +196,17 @@ test('[UC-PLANO-004] os casos que a regra pega trazem a mensagem para o docente'
     const texto = lerTexto('casos/f_carga_float.json');
     assert.equal(regraV16(JSON.parse(texto), { textoJson: texto })[0].mensagem,
         '"Carga horária" foi escrito com parte decimal (como 80.0); escreva o número inteiro (80).');
-    assert.equal(regraV16(caso('p3_data_inexistente'))[0].mensagem,
-        'Aprovação (Coordenação): "Data da decisão": a data 31/02/2026 não existe.');
+    assert.deepStrictEqual(regraV23(caso('p3_data_inexistente')), [{ regra: 'V23', nivel: 'aviso', caminho: 'aprovacao[1].data',
+        mensagem: 'Aprovação (Coordenação): "Data da decisão": a data 31/02/2026 não existe.' }]);
+    assert.deepStrictEqual(regraV16(caso('p3_data_inexistente')), []);
+    // 5.1: sem marca configurada, a mensagem da espec, num item só.
+    for (const nome of ['g_marca_apreencher', 'g2_marca_espacos']) {
+        assert.deepStrictEqual(regraV16(caso(nome)).map((x) => [x.caminho, x.mensagem.split(':')[0]]), [['meta.marca', 'Configure a marca do cliente']]);
+    }
+    // Metade solta de par substituto: o gerar() do gerador para (código 2); a V16 impede o Word.
+    assert.deepStrictEqual(regraV16(caso('pa_substituto_solto')), [{ regra: 'V16', nivel: 'erro', caminho: 'identificacao.uc',
+        mensagem: '"Unidade Curricular" tem um caractere quebrado (metade de um par substituto, como \\ud800) que o Word não grava. '
+            + 'Apague esse caractere e digite de novo.' }]);
     const definido = regraV24(caso('h_modelo_definido'), { tipoPlano: 'turma' });
     assert.equal(definido.length, 8);
     assert.equal(definido[0].mensagem, 'Plano da turma: "Instituição / unidade" está "Definido no plano da turma". Complete pelo '
@@ -199,14 +228,28 @@ test('[UC-PLANO-004] V16: esquema, inteiros escritos com ponto, JSON inválido e
     assert.deepStrictEqual(chaves(regraV16(JSON.parse(texto), { textoJson: texto })), ['V16 identificacao.carga_horaria']);
     assert.deepStrictEqual(regraV16(minimo(), { textoJson: '{"meta": ' }), [
         { regra: 'V16', nivel: 'erro', mensagem: 'O arquivo não é um JSON válido.', caminho: '' }]);
+    // A data que não existe é aviso da V23 (seção 6: a V16 é esquema e inteiros).
     const d = minimo();
     d.meta.data_versao = '29/02/2027'; // 2027 não é bissexto
-    d.historico_versoes[0].data = '29/02/2028';
-    assert.deepStrictEqual(chaves(regraV16(d)), ['V16 meta.data_versao']);
-    // A data do encontro é da V23 (plano da turma), não da V16.
-    const e = minimo();
-    e.sas[0].aulas[0].data = '31/02/2027';
-    assert.deepStrictEqual(regraV16(e), []);
+    d.sas[0].aulas[0].data = '31/02/2027';
+    assert.deepStrictEqual(regraV16(d), []);
+    // Marca: sem os dois campos, um item só; a marca inteira faltando também.
+    const m = minimo();
+    delete m.meta.marca.nome_empresa;
+    m.meta.marca.referencia_estrutural = 5;
+    assert.deepStrictEqual(chaves(regraV16(m)), ['V16 meta.marca']);
+    assert.match(regraV16(m)[0].mensagem, /^Configure a marca do cliente/);
+    delete m.meta.marca;
+    assert.deepStrictEqual(chaves(regraV16(m)), ['V16 meta.marca']);
+    m.meta.marca = { ...minimo().meta.marca, cor_primaria: 'azul' }; // outro campo da marca: erro comum
+    assert.deepStrictEqual(chaves(regraV16(m)), ['V16 meta.marca.cor_primaria']);
+    // Metade solta de par substituto em qualquer texto, inclusive em lista; o par inteiro (emoji) vale.
+    const s = minimo();
+    s.sas[1].estrategia = 'Estudo \udc00de caso';
+    s.referencias_basicas.push('Obra \ud83d\ude00.');
+    s.metodologia.cenario.personagens = [{ nome: 'A\ud800', papel: 'x' }];
+    assert.deepStrictEqual(chaves(regraV16(s)), ['V16 metodologia.cenario.personagens[0].nome', 'V16 sas[1].estrategia']);
+    assert.match(regraV16(s)[0].mensagem, /^Personagem 1: "Nome do personagem" tem um caractere quebrado/);
     assert.ok(regraV16({}).length > 0 && regraV16({}).every((x) => x.nivel === 'erro'));
 });
 
@@ -248,7 +291,7 @@ test('[UC-PLANO-004] V17: campos "Sim" com conteúdo real; a dica diz quem compl
     assert.deepStrictEqual(regraV17(s), []);
 });
 
-test('[UC-PLANO-004] V18: carga divisível pelas horas por encontro, só na etapa 1 ou no envio', async () => {
+test('[UC-PLANO-004] V18: carga divisível pelas horas por encontro, em toda etapa (a 9, Revisão, inclusive)', async () => {
     const { regraV18 } = await carregar();
     assert.deepStrictEqual(regraV18(minimo()), []); // 16 / 4
     const p = minimo();
@@ -256,8 +299,7 @@ test('[UC-PLANO-004] V18: carga divisível pelas horas por encontro, só na etap
     assert.deepStrictEqual(regraV18(p), [{ regra: 'V18', nivel: 'erro', caminho: 'identificacao.horas_por_encontro',
         mensagem: 'A carga horária (18 h) não é divisível por 4 h por encontro: sobram 2 h. Horas por encontro que dividem a carga: '
             + '1, 2, 3, 6, 9.' }]);
-    assert.equal(regraV18(p, { etapa: 1 }).length, 1);
-    assert.deepStrictEqual(regraV18(p, { etapa: 5 }), []);
+    for (const etapa of [1, 5, 9]) assert.deepStrictEqual(regraV18(p, { etapa }), regraV18(p), `etapa ${etapa}`);
     p.identificacao.carga_horaria = '18'; // não é inteiro: é da V16
     assert.deepStrictEqual(regraV18(p), []);
 });
@@ -338,23 +380,35 @@ test('[UC-PLANO-004] V22: tamanhos de referência, contados como o Word mostra',
     assert.ok(regraV22(lpv()).every((i) => i.nivel === 'aviso'));
 });
 
-test('[UC-PLANO-004] V23: datas do plano da turma existem, crescem, ficam no período e cabem no dia', async () => {
+test('[UC-PLANO-004] V23: datas que existem em todo plano; no da turma, crescem, ficam no período e cabem no dia', async () => {
     const { regraV23 } = await carregar();
     assert.deepStrictEqual(regraV23(turma(), CTX_TURMA), []);
     assert.deepStrictEqual(regraV23(minimo(), CTX_TURMA), []); // "A preencher" é da V24
+    // Data que não existe: aviso em qualquer tipo de plano e em todos os campos de data.
     const p = turma();
     aula(p, 2).data = '31/02/2027';
-    assert.deepStrictEqual(regraV23(p, { ...CTX_TURMA, tipoPlano: 'modelo' }), []);
-    assert.deepStrictEqual(regraV23(p, CTX_TURMA).map((x) => [x.caminho, x.mensagem]),
-        [['sas[0].aulas[1].data', 'Encontro 2: a data 31/02/2027 não existe.']]);
+    p.meta.data_versao = '29/02/2027'; // 2027 não é bissexto
+    p.historico_versoes[0].data = '29/02/2028'; // 2028 é
+    const inexistentes = [['meta.data_versao', '"Data da versão": a data 29/02/2027 não existe.'],
+        ['sas[0].aulas[1].data', 'SA01, encontro 2: "Data": a data 31/02/2027 não existe.']];
+    for (const tipoPlano of ['modelo', undefined, 'turma']) {
+        assert.deepStrictEqual(regraV23(p, { ...CTX_TURMA, tipoPlano }).map((x) => [x.caminho, x.mensagem]), inexistentes, String(tipoPlano));
+    }
     const o = turma();
     aula(o, 3).data = '05/03/2027';
     aula(o, 4).data = '01/04/2027';
+    o.identificacao.periodo = '01/03/2027 a 01/04/2027'; // o do plano acompanha as datas
     assert.deepStrictEqual(regraV23(o, { ...CTX_TURMA, periodo: { inicio: '01/03/2027', fim: '31/03/2027' } }).map((x) => x.mensagem), [
         'Encontro 3: a data 05/03/2027 vem antes da data do encontro anterior (08/03/2027); as datas seguem a ordem dos encontros.',
         'Encontro 4: a data 01/04/2027 está fora do período da turma (01/03/2027 a 31/03/2027).',
     ]);
     assert.deepStrictEqual(regraV23(o, { tipoPlano: 'turma' }).length, 1); // sem período, só a ordem
+    // O período inclui o primeiro e o último dia.
+    const u = turma();
+    aula(u, 1).data = '01/03/2027';
+    aula(u, 4).data = '31/03/2027';
+    u.identificacao.periodo = '01/03/2027 a 31/03/2027';
+    assert.deepStrictEqual(regraV23(u, CTX_TURMA), []);
     // Dois encontros de 4 h no mesmo dia: só cabem num dia de 8 h.
     const d = turma();
     aula(d, 2).data = '01/03/2027';
@@ -364,6 +418,21 @@ test('[UC-PLANO-004] V23: datas do plano da turma existem, crescem, ficam no per
     assert.deepStrictEqual(regraV23(d, { ...CTX_TURMA, limiteHorasPorDia: { '2027-03-01': 4 } }).map((x) => x.mensagem), [msg]);
     assert.deepStrictEqual(regraV23(d, { ...CTX_TURMA, limiteHorasPorDia: (data) => (data === '01/03/2027' ? 4 : 8) }).length, 1);
     assert.ok(regraV23(d, CTX_TURMA).every((x) => x.nivel === 'aviso'));
+    // Três encontros no mesmo dia: um aviso só, no encontro que passa do limite.
+    aula(d, 3).data = '01/03/2027';
+    assert.deepStrictEqual(regraV23(d, CTX_TURMA).map((x) => x.mensagem), [msg]);
+    assert.deepStrictEqual(regraV23(d, { ...CTX_TURMA, limiteHorasPorDia: 8 }).map((x) => x.mensagem),
+        ['Encontro 3: no dia 01/03/2027 os encontros somam 12 h; o dia tem 8 h de aula.']);
+    // Período do plano (calculado: 1º e último encontro, 5.2) que não bate com as datas.
+    const per = turma();
+    aula(per, 4).data = '29/03/2027';
+    assert.deepStrictEqual(regraV23(per, CTX_TURMA).map((x) => [x.caminho, x.mensagem]), [['identificacao.periodo',
+        '"Período" diz 01/03/2027 a 22/03/2027, mas os encontros vão de 01/03/2027 a 29/03/2027 (do 1º ao último encontro); '
+            + 'recalcule o período.']]);
+    per.identificacao.periodo = '01/03/2027 a 29/03/2027';
+    assert.deepStrictEqual(regraV23(per, CTX_TURMA), []);
+    per.identificacao.periodo = 'A preencher'; // pendente é da V24
+    assert.deepStrictEqual(regraV23(per, CTX_TURMA), []);
 });
 
 test('[UC-PLANO-004] V24: oferta e datas preenchidas para aprovar o plano da turma', async () => {
@@ -397,6 +466,18 @@ test('[UC-PLANO-004] V25: UC com Capacidades Técnicas bloqueia o Word', async (
     assert.deepStrictEqual(chaves(regraV25(p)), ['V25 sas[1].aulas[1].capacidades[2]']);
     assert.equal(regraV25(p)[0].nivel, 'erro');
     assert.equal(regraV25({ ...minimo(), tipo_capacidades: 'tecnicas' }).length, 1);
+    // "Técnica" no singular também (sem acento e sem maiúscula); CT na lista da SA.
+    assert.equal(regraV25(minimo(), { ementa: { tipoCapacidades: 'Técnica' } }).length, 1);
+    const sa = minimo();
+    sa.sas[0].capacidades.push('CT01');
+    assert.deepStrictEqual(chaves(regraV25(sa)), [`V25 sas[0].capacidades[${sa.sas[0].capacidades.length - 1}]`]);
+    // Sem ementa no contexto, o módulo da UC (as Capacidades Técnicas são as do Módulo Específico).
+    const modulo = minimo();
+    modulo.identificacao.modulo = 'Módulo ESPECIFICO - Função 3';
+    assert.deepStrictEqual(regraV25(modulo).map((x) => [x.caminho, x.mensagem.split(',')[0]]),
+        [['identificacao.modulo', 'Esta UC tem Capacidades Técnicas (Módulo Específico)']]);
+    modulo.identificacao.modulo = 'Módulo Introdutório - Específicos de base'; // a palavra tem de ser "específico"
+    assert.deepStrictEqual(regraV25(modulo), []);
 });
 
 test('[UC-PLANO-004] V26: asterisco solto sairia visível no Word', async () => {
@@ -458,6 +539,19 @@ test('[UC-PLANO-004] V28: SA com capacidade e nenhum dos conhecimentos relaciona
     assert.deepStrictEqual(regraV28(p, ementa({ CB02: ['K2'] })), []); // o cadastro manda
 });
 
+test('[UC-PLANO-004] linhasPendentes: linha "A preencher" dentro de um campo "linhas" (5.10), fora da contagem do gerador', async () => {
+    const { linhasPendentes } = await carregar();
+    // No LPV, a 3ª linha do registro ("A preencher conforme norma do cliente: forma de lançamento...").
+    assert.deepStrictEqual(linhasPendentes(lpv()), [{ regra: 'V14', nivel: 'pendencia', caminho: 'avaliacao.registro', linha: 3,
+        mensagem: '"Registro do desempenho", linha 3: começa com "A preencher" e sai em amarelo no Word, mas fica fora da '
+            + 'contagem do gerador. Complete antes de aprovar.' }]);
+    const p = minimo();
+    p.avaliacao.concepcao = 'Avaliação contínua.\n\n  a preencher: pesos\nFeedback.';
+    p.avaliacao.recuperacao_continua = 'A preencher\nsegunda linha'; // o campo inteiro é pendente: V14 do gerador
+    assert.deepStrictEqual(linhasPendentes(p).map((x) => [x.caminho, x.linha]), [['avaliacao.concepcao', 2]]);
+    for (const ruim of [null, {}, { avaliacao: { registro: ['A preencher'] } }]) assert.deepStrictEqual(linhasPendentes(ruim), []);
+});
+
 // ---------------------------------------------------------------- conjunto
 
 test('[UC-PLANO-004] conferirRegrasIclass: ordem V16 a V28, formato dos itens e plano estragado sem exceção', async () => {
@@ -467,10 +561,11 @@ test('[UC-PLANO-004] conferirRegrasIclass: ordem V16 a V28, formato dos itens e 
     p.identificacao.carga_horaria = 18;
     p.objetivo_uc = 'A preencher';
     p.meta.data_versao = '31/02/2027';
+    p.identificacao.uc = 'UC \ud800';
     const itens = conferirRegrasIclass(p, { tipoPlano: 'turma', ementa: { tipoCapacidades: 'tecnicas' } });
     const ordem = itens.map((x) => Number(x.regra.slice(1)));
     assert.deepStrictEqual(ordem, [...ordem].sort((a, b) => a - b));
-    assert.deepStrictEqual([...new Set(itens.map((x) => x.regra))], ['V16', 'V17', 'V18', 'V20', 'V22', 'V24', 'V25']);
+    assert.deepStrictEqual([...new Set(itens.map((x) => x.regra))], ['V16', 'V17', 'V18', 'V20', 'V22', 'V23', 'V24', 'V25']);
     for (const x of itens) {
         assert.deepStrictEqual(Object.keys(x), ['regra', 'nivel', 'mensagem', 'caminho']);
         assert.ok(NIVEIS.includes(x.nivel) && typeof x.mensagem === 'string' && typeof x.caminho === 'string');
@@ -505,13 +600,17 @@ test('[UC-PLANO-004] bloqueiosDe: o que cada ação exige (seção 6), com itens
     assert.throws(() => bloqueiosDe('publicar', itens), RangeError);
 });
 
-test('[UC-PLANO-004] regrasIclass.mjs fica puro e genérico', () => {
-    const fonte = fs.readFileSync(path.join(MOTOR, 'regrasIclass.mjs'), 'utf8');
-    for (const proibido of [/\brequire\(/, /\bprocess\./, /\bfrom 'node:|\bfrom '(fs|path)'/, /Date\.now|new Date\(\)/, /Math\.random/,
-        /SENAI|MSEP|Learn4Us/i, /Object\.groupBy|\.union\(|\.intersection\(|\.difference\(|\.isSubsetOf\(|Iterator\./]) {
-        assert.doesNotMatch(fonte, proibido);
+test('[UC-PLANO-004] regrasIclass.mjs fica puro e genérico (também num checkout com CRLF)', () => {
+    const lido = fs.readFileSync(path.join(MOTOR, 'regrasIclass.mjs'), 'utf8');
+    // Git for Windows (core.autocrlf=true) entrega o arquivo com CRLF: a guarda vale nos dois.
+    for (const fonte of [lido, lido.replace(/\r?\n/g, '\r\n')]) {
+        for (const proibido of [/\brequire\(/, /\bprocess\./, /\bfrom 'node:|\bfrom '(fs|path)'/, /Date\.now|new Date\(\)/, /Math\.random/,
+            /SENAI|MSEP|Learn4Us/i, /Object\.groupBy|\.union\(|\.intersection\(|\.difference\(|\.isSubsetOf\(|Iterator\./]) {
+            assert.doesNotMatch(fonte, proibido);
+        }
+        const linhas = fonte.split(/\r?\n/);
+        const imports = linhas.filter((l) => /^import\b/.test(l));
+        assert.ok(imports.length > 0 && imports.every((l) => / from '\.\/[A-Za-z]+\.mjs';$/.test(l)), imports.join('\n'));
+        assert.ok(linhas.length < 800); // limite de arquivo novo do repositório
     }
-    const imports = fonte.split('\n').filter((l) => /^import\b/.test(l));
-    assert.ok(imports.length > 0 && imports.every((l) => / from '\.\/[A-Za-z]+\.mjs';$/.test(l)), imports.join('\n'));
-    assert.ok(fonte.split('\n').length < 800); // limite de arquivo novo do repositório
 });

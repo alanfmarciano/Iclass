@@ -65,7 +65,9 @@ test('[UC-PLANO-007] plano de ensino, árvore: todas as entradas ArvoreK.* do fu
             total += 1;
         }
     }
-    assert.equal(total, 180);
+    // 180 + folhas e folhas_de da árvore ids_nao_texto (a folha de id True sai True, não 1). O id
+    // 2.0 chega aqui como 2, porque o JSON.parse não separa os dois.
+    assert.equal(total, 182);
 });
 
 test('[UC-PLANO-007] plano de ensino, árvore: compactar e resumoPorRaiz de cada caso iguais aos do gerador', async () => {

@@ -13,6 +13,8 @@
 //   resultados R1..., critérios SA01-C1..., instrumentos I1... (reiniciam em cada SA) (5.7)
 //   sequencia[].tempo       = "0h00–0h50" a partir das durações, do 0h00 em diante (5.8)
 //   arquitetura[]           = cópia do cabeçalho de cada SA, na ordem de sas[] (5.6)
+//   identificacao.periodo   = "dd/mm/aaaa a dd/mm/aaaa", do 1º ao último encontro, só no plano
+//                             da turma (calcularPlano(plano, { tipo: 'turma' }); 5.2 e 7.4)
 // Renumerar um ID corrige as referências da mesma SA (critério -> resultado, encontro ->
 // critérios e instrumentos). A conferência da importação (7.5) é conferirCalculados.
 //
@@ -24,51 +26,40 @@
 // que entra por parâmetro no formato de test/fixtures/plano-ensino/esperado/*.json.
 //
 // Fora daqui: documentos_fonte (CALCULADO+DOCENTE) sai do cadastro, não do plano; as
-// datas e o período saem do calendário da turma (7.4).
+// datas saem do calendário da turma (7.4), que a tela distribui (fase 5).
+//
+// Plano com mais de LIMITE_PROFUNDIDADE níveis (ou circular) lança RangeError (comum.mjs).
 
 import { ArvoreK } from './arvoreK.mjs';
+import { copiar, ehObjeto, exigirProfundidade, lerData, lista } from './comum.mjs';
 import {
-    NumeroDecimal, TEXTO_PENDENTE, chavePython, erroPython, faixaIds, falsoPython, formatarPython,
-    iniciaisMaiusculas, intervalo, iteravelPython, juntarPython, listaNum, nn, ordenarPython,
-    parseTempo, pendente, reprPython, stripPython, tempoCanonico, tipoPython,
+    NumeroDecimal, chavePython, erroPython, falsoPython, formatarPython, indexar, inteiroPython, iteravelPython,
+    juntarPython, obter, ordenarPython, stripPython, tamanhoPython, tipoPython,
+} from './python.mjs';
+import {
+    TEXTO_PENDENTE, faixaIds, iniciaisMaiusculas, intervalo, listaNum, nn, parseTempo, pendente, tempoCanonico,
 } from './texto.mjs';
 
 // ---------------------------------------------------------------- utilitários
-
-// Objeto simples do JSON (não lista, não null, não NumeroDecimal).
-function ehObjeto(v) {
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
-    const proto = Object.getPrototypeOf(v);
-    return proto === Object.prototype || proto === null;
-}
-
-// Cópia profunda de listas e objetos; o resto (inclusive NumeroDecimal) vai como está.
-// Object.fromEntries grava "__proto__" como chave comum, sem trocar o protótipo.
-function copiar(v) {
-    if (Array.isArray(v)) return v.map(copiar);
-    if (ehObjeto(v)) return Object.fromEntries(Object.keys(v).map(k => [k, copiar(v[k])]));
-    return v;
-}
 
 // O esquema pede inteiro sem parte decimal (5.0): "80", 80.0 (NumeroDecimal) e true não valem.
 function ehInteiroPositivo(v) {
     return typeof v === 'number' && Number.isInteger(v) && v >= 1;
 }
 
-// Igualdade de valores do JSON: tipo e ordem das listas contam; NumeroDecimal pelo valor.
-function iguais(a, b) {
+// O mesmo valor calculado: tipo e ordem das listas contam, e 4.0 do arquivo (NumeroDecimal) não
+// é o inteiro 4 que o cálculo dá (5.0). Diferente da igualdade do esquema e da importação.
+function mesmoValor(a, b) {
     if (a === b) return true;
     if (a instanceof NumeroDecimal && b instanceof NumeroDecimal) return a.valor === b.valor;
     if (Array.isArray(a) || Array.isArray(b)) {
-        return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => iguais(x, b[i]));
+        return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => mesmoValor(x, b[i]));
     }
     if (!ehObjeto(a) || !ehObjeto(b)) return false;
     const ka = Object.keys(a);
     return ka.length === Object.keys(b).length
-        && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && iguais(a[k], b[k]));
+        && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && mesmoValor(a[k], b[k]));
 }
-
-const lista = v => (Array.isArray(v) ? v : []);
 
 // ---------------------------------------------------------------- contas da espec
 
@@ -130,9 +121,9 @@ export function normalizarTempo(tempo) {
     return t ? tempoCanonico(t[0], t[1]) : tempo;
 }
 
-// Tempo esperado de cada bloco: texto canônico até o primeiro bloco ilegível, null nesse
+// Tempo esperado de cada bloco (5.8): texto canônico até o primeiro bloco ilegível, null nesse
 // bloco (não dá para calcular) e undefined nos seguintes (o começo deles é desconhecido).
-function temposEsperados(sequencia) {
+export function temposEsperados(sequencia) {
     const duracoes = duracoesDosBlocos(sequencia);
     const ruim = duracoes.indexOf(null);
     const calculaveis = ruim < 0 ? duracoes : duracoes.slice(0, ruim);
@@ -233,11 +224,33 @@ function preencherCalculados(p) {
     return mapaIds;
 }
 
+// 5.2 e 7.4: período do plano da turma, "dd/mm/aaaa a dd/mm/aaaa", da data do 1º encontro à do
+// último (na ordem do JSON). null se um dos dois não tem data que existe ("A preencher", 31/02).
+export function periodoDasDatas(plano) {
+    const aulas = [];
+    for (const s of lista(ehObjeto(plano) ? plano.sas : null)) if (ehObjeto(s)) aulas.push(...lista(s.aulas));
+    const data = a => (ehObjeto(a) ? lerData(a.data) : null);
+    const ini = data(aulas[0]);
+    const fim = data(aulas[aulas.length - 1]);
+    return ini?.existe && fim?.existe ? `${ini.texto} a ${fim.texto}` : null;
+}
+
+// O período só é calculado no plano da turma: no modelo ele é "Definido no plano da turma" (3.3).
+function preencherPeriodo(p, opcoes) {
+    const tipo = ehObjeto(opcoes) ? opcoes.tipo ?? opcoes.tipoPlano : undefined;
+    if (tipo !== 'turma' || !ehObjeto(p) || !ehObjeto(p.identificacao)) return;
+    const periodo = periodoDasDatas(p);
+    if (periodo) p.identificacao.periodo = periodo;
+}
+
 // Novo plano com todos os campos CALCULADO preenchidos; a entrada não muda. Nos dois
 // exemplos da espec devolve o mesmo JSON (7.5: "Os dois exemplos não têm divergências").
-export function calcularPlano(plano) {
+// opcoes.tipo (ou tipoPlano) 'turma' também calcula o período.
+export function calcularPlano(plano, opcoes = {}) {
+    exigirProfundidade(plano);
     const p = copiar(plano);
     preencherCalculados(p);
+    preencherPeriodo(p, opcoes);
     return p;
 }
 
@@ -245,9 +258,11 @@ export function calcularPlano(plano) {
 // ("SA02"), encontro ("E5", como no padrão da V27), critério ("SA02-C1") e resultado ou
 // instrumento qualificado pela SA ("SA02/R3", "SA02/I1"). As operações da 5.14 somam
 // { antigo: null } para o que excluíram.
-export function calcularPlanoComMapa(plano) {
+export function calcularPlanoComMapa(plano, opcoes = {}) {
+    exigirProfundidade(plano);
     const p = copiar(plano);
     const mapaIds = preencherCalculados(p);
+    preencherPeriodo(p, opcoes);
     return { plano: p, mapaIds };
 }
 
@@ -265,10 +280,10 @@ export function conferirCalculados(plano) {
         encontrado: encontrado === undefined ? null : copiar(encontrado),
     });
     const comparar = (caminho, esperado, encontrado) => {
-        if (!iguais(esperado, encontrado)) anotar(caminho, esperado, encontrado);
+        if (!mesmoValor(esperado, encontrado)) anotar(caminho, esperado, encontrado);
     };
     if (!ehObjeto(plano)) return out;
-    const calc = calcularPlano(plano);
+    const calc = calcularPlano(plano); // o período não entra: a importação não o confere (7.5)
     const ide = plano.identificacao;
     if (ehObjeto(ide)) {
         const { encontros } = calcularEncontros(ide.carga_horaria, ide.horas_por_encontro);
@@ -322,56 +337,6 @@ export function conferirCalculados(plano) {
 // ---------------------------------------------------------------- blocos do gerador (5.13)
 // Mesma semântica do Python do gerador (dict.get, d["k"], len, int, sorted, "%s" % ...),
 // para a prévia dizer o mesmo que o Word: os valores vêm antes da formatação da célula.
-
-// d.get(chave, padrao): chave ausente dá o padrão; None fica None.
-function obter(d, chave, padrao = null) {
-    if (tipoPython(d) !== 'dict') throw erroPython('AttributeError', `'${tipoPython(d)}' object has no attribute 'get'`);
-    return d[chave] === undefined ? padrao : d[chave];
-}
-
-// d["chave"].
-function indexar(d, chave) {
-    const tipo = tipoPython(d);
-    if (tipo === 'dict') {
-        if (d[chave] === undefined) throw erroPython('KeyError', reprPython(chave));
-        return d[chave];
-    }
-    if (tipo === 'list' || tipo === 'str') {
-        throw erroPython('TypeError', `${tipo === 'str' ? 'string' : 'list'} indices must be integers or slices, not str`);
-    }
-    throw erroPython('TypeError', `'${tipo}' object is not subscriptable`);
-}
-
-// len(v): texto conta pontos de código.
-function tamanhoPython(v) {
-    const tipo = tipoPython(v);
-    if (tipo === 'str') return Array.from(v).length;
-    if (tipo === 'list') return v.length;
-    if (tipo === 'dict') return Object.keys(v).length;
-    throw erroPython('TypeError', `object of type '${tipo}' has no len()`);
-}
-
-// \d do Python (qualquer dígito decimal do Unicode) para o valor de 0 a 9.
-const RE_DIGITO = /^\p{Nd}$/u;
-function valorDigito(c) {
-    let inicio = c.codePointAt(0);
-    while (RE_DIGITO.test(String.fromCodePoint(inicio - 1))) inicio -= 1;
-    return (c.codePointAt(0) - inicio) % 10;
-}
-
-// int(v): inteiro, bool, float (trunca) e texto com dígitos (espaços em volta, sinal e _).
-function inteiroPython(v) {
-    const tipo = tipoPython(v);
-    if (tipo === 'int' || tipo === 'bool') return Number(v);
-    if (tipo === 'float') return Math.trunc(Number(v)) || 0;
-    if (tipo !== 'str') {
-        throw erroPython('TypeError', `int() argument must be a string, a bytes-like object or a real number, not '${tipo}'`);
-    }
-    const m = /^([+-]?)(\p{Nd}+(?:_\p{Nd}+)*)$/u.exec(stripPython(v));
-    if (!m) throw erroPython('ValueError', `invalid literal for int() with base 10: ${reprPython(v)}`);
-    const n = Array.from(m[2].replace(/_/g, '')).reduce((t, c) => t * 10 + valorDigito(c), 0);
-    return m[1] === '-' ? -n : n;
-}
 
 // sorted({...}) de uma lista: tira os repetidos (igualdade do dict do Python) e ordena.
 function ordenarUnicos(valores) {
@@ -458,10 +423,16 @@ export function matrizesRastreabilidade(plano, cobertura) {
     const arv = arvoreDo(plano);
     const cbs = obter(plano, 'capacidades_basicas', []);
     const css = obter(plano, 'capacidades_socioemocionais', []);
+    // aulas_idx[a.get("n")] = (s["id"], a): o dict guarda a primeira chave escrita (False, 4.0)
+    // e o último valor; a legenda escreve essa chave ("EFalse", "E4.0").
     const aulasIdx = new Map();
     const critPorCap = new Map();
     for (const s of iteravelPython(obter(plano, 'sas', []))) {
-        for (const a of iteravelPython(obter(s, 'aulas', []))) aulasIdx.set(chavePython(obter(a, 'n')), [indexar(s, 'id'), a]);
+        for (const a of iteravelPython(obter(s, 'aulas', []))) {
+            const n = obter(a, 'n');
+            const k = chavePython(n);
+            aulasIdx.set(k, [aulasIdx.has(k) ? aulasIdx.get(k)[0] : n, indexar(s, 'id'), a]);
+        }
         for (const c of iteravelPython(obter(s, 'criterios', []))) {
             const cap = chavePython(obter(c, 'capacidade'));
             if (!critPorCap.has(cap)) critPorCap.set(cap, []);
@@ -511,8 +482,7 @@ export function matrizesRastreabilidade(plano, cobertura) {
         if (modo === 'heranca') encs += formatarPython(' (via %s)', via);
         return [f, arv.rotulo(f), ou(sasDe(usos), '-'), encs];
     });
-    const leg = ordenarPython([...aulasIdx.keys()]).map(n => {
-        const [saId, a] = aulasIdx.get(n);
+    const leg = ordenarPython([...aulasIdx.values()], ([n]) => n).map(([n, saId, a]) => {
         const bruto = obter(a, 'evidencias');
         const texto = falsoPython(bruto) ? '' : bruto;
         if (typeof texto !== 'string') throw erroPython('AttributeError', `'${tipoPython(texto)}' object has no attribute 'strip'`);

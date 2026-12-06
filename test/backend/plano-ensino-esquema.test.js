@@ -38,6 +38,11 @@ const DIVERGENCIAS = {
     div_digito_arabe: { valido: false, pares: [[['capacidades_basicas', 0, 'id'], 'pattern']] },
     div_texto_bom: { valido: false, pares: [[['identificacao', 'curso'], 'pattern']] },
     div_texto_nel: { valido: true, pares: [] },
+    // O "." do ECMA-262 não casa \r, U+2028 nem U+2029 (limparTexto troca os três antes).
+    div_ponto_cr: { valido: false, pares: [[['identificacao', 'num_alunos'], 'oneOf']] },
+    div_ponto_2029: { valido: false, pares: [[['sas', 0, 'aulas', 0, 'data'], 'pattern']] },
+    // O \s do ECMA-262 não inclui U+001C: o "not" (começa com "A preencher") não acusa; os dois recusam.
+    div_espaco_x1c: { valido: false, pares: [[['meta', 'marca', 'nome_empresa'], 'pattern']] },
 };
 // Esquema false numa propriedade: o descend() do jsonschema 4.26 devolve o erro antes de pôr o
 // último trecho no caminho. Aqui o caminho é o da propriedade, como o draft 2020-12 diz.
@@ -203,11 +208,13 @@ test('[UC-PLANO-005] esquemas avulsos: palavras-chave e formatos que o esquema d
     }
 });
 
-test('[UC-PLANO-005] verificarInteiros: os dois casos com 80.0 e 4.0 e nenhum outro arquivo', async () => {
+test('[UC-PLANO-005] verificarInteiros: os casos com 80.0, 4.0 e 1e400 e nenhum outro arquivo', async () => {
     const { verificarInteiros } = await carregar('esquema.mjs');
     const esperados = {
         f_carga_float: [['identificacao', 'carga_horaria']],
         f4_aula_carga_float: [['sas', 0, 'aulas', 0, 'carga']],
+        pa_carga_1e400: [['sas', 0, 'aulas', 0, 'carga']], // expoente num campo inteiro
+        pa_legenda_n_bool_float: [['sas', 1, 'aulas', 1, 'n']], // n 4.0
     };
     for (const { relativo, nome } of ARQUIVOS) {
         assert.deepEqual(verificarInteiros(lerTexto(relativo)), esperados[nome] || [], relativo);
@@ -307,4 +314,44 @@ test('[UC-PLANO-005] esquema.mjs fica puro e genérico', () => {
         assert.doesNotMatch(fonte, proibido);
     }
     assert.ok(fonte.split('\n').length < 800); // limite de arquivo novo do repositório
+});
+
+test('[UC-PLANO-005] robustez: esquema congelado, número infinito, lista longa e plano fundo demais', async () => {
+    const { default: esquemaPlano } = await carregar('esquemaPlano.mjs');
+    const { validarEsquema } = await carregar('esquema.mjs');
+    // Congelado até o fundo: a versão preparada (guardada pelo objeto) não muda por engano.
+    assert.ok(Object.isFrozen(esquemaPlano) && Object.isFrozen(esquemaPlano.$defs));
+    assert.ok(Object.isFrozen(esquemaPlano.properties.meta.properties.status.enum));
+    assert.throws(() => esquemaPlano.properties.meta.properties.status.enum.sort(), TypeError);
+    // 1e400 e inteiro de mais de 308 algarismos viram Infinity no JSON.parse: não é "parte decimal".
+    const infinito = lerJson('entrada/minimo.json');
+    infinito.identificacao.carga_horaria = JSON.parse(`1${'0'.repeat(400)}`);
+    const [erro] = validarEsquema(infinito).erros;
+    assert.deepEqual([erro.caminho, erro.palavra], [['identificacao', 'carga_horaria'], 'type']);
+    assert.match(erro.mensagem, /número grande demais \(passa de 308 algarismos\)/);
+    infinito.identificacao.carga_horaria = NaN;
+    assert.match(validarEsquema(infinito).erros[0].mensagem, /NaN \(não é número\)/);
+    // uniqueItems sem comparar todos com todos: 100 mil IDs diferentes em bem menos de 1 s.
+    const longa = lerJson('entrada/minimo.json');
+    longa.sas[0].conhecimentos = Array.from({ length: 100000 }, (_x, i) => `K${i + 1}`);
+    const inicio = performance.now();
+    const r = validarEsquema(longa);
+    assert.ok(performance.now() - inicio < 1000, `${Math.round(performance.now() - inicio)} ms`);
+    assert.ok(!r.erros.some(e => e.palavra === 'uniqueItems'));
+    longa.sas[0].conhecimentos.push('K7', { a: [1] }, { a: [1.0] });
+    assert.deepEqual(validarEsquema(longa).erros.filter(e => e.palavra === 'uniqueItems').map(e => e.mensagem),
+        ['A lista tem itens repetidos: "K7".']);
+    longa.sas[0].conhecimentos = [true, 1, 'K1', { a: [1] }, { a: [1.0] }];
+    assert.equal(validarEsquema(longa).erros.find(e => e.palavra === 'uniqueItems').mensagem, 'A lista tem itens repetidos: O objeto.');
+    longa.sas[0].conhecimentos = [true, 1, 'K1', 0, false, null, 'K2', NaN, NaN];
+    assert.ok(!validarEsquema(longa).erros.some(e => e.palavra === 'uniqueItems'), 'true não é 1; NaN nunca é igual');
+    // Mais de 100 níveis (ou um objeto que contém a si mesmo): um erro só, sem estourar a pilha.
+    let fundo = { id: 'K9', texto: 'x' };
+    for (let i = 0; i < 5000; i += 1) fundo = { id: 'K9', texto: 'x', filhos: [fundo] };
+    const p = lerJson('entrada/minimo.json');
+    p.conhecimentos.push(fundo);
+    assert.deepEqual(validarEsquema(p).erros.map(e => [e.caminho, e.palavra]), [[[], 'profundidade']]);
+    const ciclo = lerJson('entrada/minimo.json');
+    ciclo.conhecimentos[0].filhos.push(ciclo.conhecimentos[0]);
+    assert.match(validarEsquema(ciclo).erros[0].mensagem, /contém a si mesmo/);
 });

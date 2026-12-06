@@ -1,0 +1,344 @@
+{
+ "arquivo": "casos/pa_unicode16_repr.json",
+ "bom": false,
+ "logo": {
+  "logo_path": null,
+  "existe": false
+ },
+ "esquema": {
+  "valido": false,
+  "erros": [
+   {
+    "caminho": [
+     "sas",
+     0,
+     "encontros",
+     0
+    ],
+    "palavra": "type",
+    "mensagem": "'E\\U0001cc00' is not of type 'integer'",
+    "caminho_esquema": [
+     "properties",
+     "sas",
+     "items",
+     "properties",
+     "encontros",
+     "items",
+     "type"
+    ]
+   }
+  ]
+ },
+ "validar": {
+  "erros": [
+   "SA01: lista 'encontros' ['E\\U0001cc00'] difere dos números das aulas [1, 2].",
+   "Arquitetura e ficha da SA01 divergem em carga ou encontros."
+  ],
+  "avisos": [
+   "Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.",
+   "20 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word)."
+  ],
+  "tabela": [
+   [
+    "Carga horária",
+    "16 horas",
+    "Conforme"
+   ],
+   [
+    "Encontros",
+    "4 encontros de 4 horas",
+    "Conforme"
+   ],
+   [
+    "Situações de Aprendizagem",
+    "2 SAs - soma 16 h",
+    "Conforme"
+   ],
+   [
+    "Sequência dos encontros",
+    "1 a 4, contínuos entre as SAs",
+    "Conforme"
+   ],
+   [
+    "Capacidades básicas",
+    "CB01–CB02 cobertas",
+    "Conforme"
+   ],
+   [
+    "Capacidades socioemocionais",
+    "CS01 cobertas",
+    "Conforme"
+   ],
+   [
+    "Conhecimentos",
+    "K1–K2 - 4 de 4 itens-folha cobertos",
+    "Conforme"
+   ],
+   [
+    "Aderência encontro x SA",
+    "Capacidades e conhecimentos de cada encontro contidos na SA",
+    "Conforme"
+   ],
+   [
+    "Blocos de tempo",
+    "Cada encontro soma 4h00",
+    "Conforme"
+   ],
+   [
+    "Critérios e instrumentos",
+    "IDs citados nos encontros existem",
+    "Conforme"
+   ],
+   [
+    "Arquitetura x fichas das SAs",
+    "Há divergências",
+    "Não conforme"
+   ],
+   [
+    "Marca do cliente",
+    "Nome e referência estrutural informados",
+    "Conforme"
+   ],
+   [
+    "Logotipo do cliente",
+    "Não informado: marcador no cabeçalho",
+    "Pendente"
+   ],
+   [
+    "Campos a preencher",
+    "20 campo(s) destacado(s) no documento",
+    "Pendente"
+   ],
+   [
+    "Aprovação",
+    "Aguardando: Docente; Coordenação",
+    "Pendente"
+   ]
+  ],
+  "cobertura": {
+   "uso_cap": {
+    "CB01": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA01",
+      2
+     ]
+    ],
+    "CS01": [
+     [
+      "SA01",
+      1
+     ],
+     [
+      "SA02",
+      3
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ],
+    "CB02": [
+     [
+      "SA02",
+      3
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ]
+   },
+   "uso_k": {
+    "K1.1": [
+     [
+      "SA01",
+      1
+     ]
+    ],
+    "K1.2.1": [
+     [
+      "SA01",
+      2
+     ]
+    ],
+    "K1.2.2": [
+     [
+      "SA01",
+      2
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ],
+    "K2": [
+     [
+      "SA02",
+      3
+     ],
+     [
+      "SA02",
+      4
+     ]
+    ]
+   },
+   "cobertura_k": {
+    "K1.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       1
+      ]
+     ],
+     "K1.1"
+    ],
+    "K1.2.1": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ]
+     ],
+     "K1.2.1"
+    ],
+    "K1.2.2": [
+     "direta",
+     [
+      [
+       "SA01",
+       2
+      ],
+      [
+       "SA02",
+       4
+      ]
+     ],
+     "K1.2.2"
+    ],
+    "K2": [
+     "direta",
+     [
+      [
+       "SA02",
+       3
+      ],
+      [
+       "SA02",
+       4
+      ]
+     ],
+     "K2"
+    ]
+   },
+   "pendentes": [
+    "identificacao.instituicao_unidade",
+    "identificacao.periodo",
+    "identificacao.turma",
+    "identificacao.turno",
+    "identificacao.num_alunos",
+    "identificacao.docente",
+    "diagnostico_turma.ajustes_previstos",
+    "sas[0].aulas[0].data",
+    "sas[0].aulas[1].data",
+    "sas[1].aulas[0].data",
+    "sas[1].aulas[1].data",
+    "avaliacao.regra_institucional",
+    "aprovacao[0].nome",
+    "aprovacao[0].data",
+    "aprovacao[0].decisao",
+    "aprovacao[0].ressalvas",
+    "aprovacao[1].nome",
+    "aprovacao[1].data",
+    "aprovacao[1].decisao",
+    "aprovacao[1].ressalvas"
+   ]
+  }
+ },
+ "asteriscos_soltos": [],
+ "contar_pendentes": [
+  "identificacao.instituicao_unidade",
+  "identificacao.periodo",
+  "identificacao.turma",
+  "identificacao.turno",
+  "identificacao.num_alunos",
+  "identificacao.docente",
+  "diagnostico_turma.ajustes_previstos",
+  "sas[0].aulas[0].data",
+  "sas[0].aulas[1].data",
+  "sas[1].aulas[0].data",
+  "sas[1].aulas[1].data",
+  "avaliacao.regra_institucional",
+  "aprovacao[0].nome",
+  "aprovacao[0].data",
+  "aprovacao[0].decisao",
+  "aprovacao[0].ressalvas",
+  "aprovacao[1].nome",
+  "aprovacao[1].data",
+  "aprovacao[1].decisao",
+  "aprovacao[1].ressalvas"
+ ],
+ "calculos": {
+  "sas": [
+   {
+    "id": "SA01",
+    "compactar": "K1",
+    "resumo_por_raiz": [
+     "K1 - Organização de informações (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 1,
+      "compactar": "K1.1"
+     },
+     {
+      "n": 2,
+      "compactar": "K1.2"
+     }
+    ]
+   },
+   {
+    "id": "SA02",
+    "compactar": "K1.2, K2",
+    "resumo_por_raiz": [
+     "K1 - Organização de informações: K1.2 Representação",
+     "K2 - Registro padronizado (todos os itens)"
+    ],
+    "aulas": [
+     {
+      "n": 3,
+      "compactar": "K2"
+     },
+     {
+      "n": 4,
+      "compactar": "K1.2.2; K2"
+     }
+    ]
+   }
+  ],
+  "arquitetura": [
+   {
+    "sa": "SA01",
+    "compactar": "K1"
+   },
+   {
+    "sa": "SA02",
+    "compactar": "K1.2, K2"
+   }
+  ]
+ },
+ "word": {
+  "erro": "TypeError",
+  "mensagem": "can only concatenate str (not \"int\") to str"
+ },
+ "saida_cli": {
+  "codigo": 2,
+  "docx_gerado": false,
+  "relatorio": "========================================================================\nRELATÓRIO DE VALIDAÇÃO - Plano de Ensino EXM\n========================================================================\n  [Conforme    ] Carga horária                  16 horas\n  [Conforme    ] Encontros                      4 encontros de 4 horas\n  [Conforme    ] Situações de Aprendizagem      2 SAs - soma 16 h\n  [Conforme    ] Sequência dos encontros        1 a 4, contínuos entre as SAs\n  [Conforme    ] Capacidades básicas            CB01–CB02 cobertas\n  [Conforme    ] Capacidades socioemocionais    CS01 cobertas\n  [Conforme    ] Conhecimentos                  K1–K2 - 4 de 4 itens-folha cobertos\n  [Conforme    ] Aderência encontro x SA        Capacidades e conhecimentos de cada encontro contidos na SA\n  [Conforme    ] Blocos de tempo                Cada encontro soma 4h00\n  [Conforme    ] Critérios e instrumentos       IDs citados nos encontros existem\n  [Não conforme] Arquitetura x fichas das SAs   Há divergências\n  [Conforme    ] Marca do cliente               Nome e referência estrutural informados\n  [Pendente    ] Logotipo do cliente            Não informado: marcador no cabeçalho\n  [Pendente    ] Campos a preencher             20 campo(s) destacado(s) no documento\n  [Pendente    ] Aprovação                      Aguardando: Docente; Coordenação\n------------------------------------------------------------------------\n  AVISO: Logotipo do cliente não informado (meta.marca.logo_path = null): o cabeçalho sai com o marcador [LOGO DO CLIENTE]. Não enviar ao cliente nesse estado.\n  AVISO: 20 campo(s) 'A preencher' ou vazios (destacados em amarelo no Word).\n------------------------------------------------------------------------\n  Campos a preencher (20):\n    - identificacao.instituicao_unidade\n    - identificacao.periodo\n    - identificacao.turma\n    - identificacao.turno\n    - identificacao.num_alunos\n    - identificacao.docente\n    - diagnostico_turma.ajustes_previstos\n    - sas[0].aulas[0].data\n    - sas[0].aulas[1].data\n    - sas[1].aulas[0].data\n    - sas[1].aulas[1].data\n    - avaliacao.regra_institucional\n    - aprovacao[0].nome\n    - aprovacao[0].data\n    - aprovacao[0].decisao\n    - aprovacao[0].ressalvas\n    - aprovacao[1].nome\n    - aprovacao[1].data\n    - aprovacao[1].decisao\n    - aprovacao[1].ressalvas\n------------------------------------------------------------------------\n  ERRO GRAVE: SA01: lista 'encontros' ['E\\U0001cc00'] difere dos números das aulas [1, 2].\n  ERRO GRAVE: Arquitetura e ficha da SA01 divergem em carga ou encontros.\nERRO: falha ao gerar o DOCX (can only concatenate str (not \"int\") to str).\nTraceback (most recent call last):\n  <quadros omitidos>\nTypeError: can only concatenate str (not \"int\") to str\n"
+ }
+}

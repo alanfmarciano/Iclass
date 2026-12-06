@@ -12,7 +12,7 @@ esperado.
 | :- | :- |
 | `entrada/minimo.json`, `entrada/lpv.json` | Cópias byte a byte de `exemplo_minimo_plano_ensino.json` e `plano_ensino_LPV_v0.1.json`, entregues com a especificação |
 | `plano_ensino.schema.json` | Cópia byte a byte do esquema (JSON Schema draft 2020-12). `backend/utils/planoEnsino/esquemaPlano.mjs` traz o mesmo objeto |
-| `casos/*.json` | 49 casos montados a partir dos dois exemplos (lista abaixo) |
+| `casos/*.json` | 62 casos montados a partir dos dois exemplos (lista abaixo): 49 da primeira rodada e 13 da revisão (`mu_` e `pa_`) |
 | `logo-teste.png` | PNG 1x1 de 72 bytes fixos, aceito pelo python-docx. Base64: `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AMgeHgK2AQUOEk8pAAAAAElFTkSuQmCC` |
 | `logo-invalido.png` | O texto `nao sou png` com extensão `.png` (caso o2) |
 | `gerar-esperado.py` | Script que gera `esperado/` rodando o gerador |
@@ -57,9 +57,19 @@ usa `logo-teste.png` (antes `logo_teste.png`). `o_logo_inexistente` mantém
 | l_sem_id_criterio | Critério sem `id` (o `validar()` lança KeyError) |
 | lpv_status_piloto | `meta.status` "Rascunho para validação" |
 | m_ctrl_char, m2_CR | Objetivo com `\u000b` (o Word falha, código 2) / com `\r\n` |
+| mu_ordem_v03_v11 | Mínimo com os `n` dos encontros 4, 3, 4, 3 e a arquitetura com 2, 1: as listas da V03 saem ordenadas pelo `sorted()`, e a V11 não acusa (compara ordenado) |
+| mu_referencias_fora_da_sa | Mínimo com K9 na SA01, CB02 no encontro 1 e no critério SA01-C1, o critério SA01-C9 no encontro 1 e a arquitetura só com a SA01: as mensagens da V04, V07, V09, V10 e V11 |
+| mu_v08_zero_sem_carga | Mínimo com um bloco `0h00–0h00` (ilegível, V08) e o encontro 3 sem `carga` (V03 com `None`; a V08 mede pelas horas por encontro) |
 | n_fonte_e_comercial | Fonte `A&B` (o Word falha, código 2) |
 | o_logo_inexistente, o2_logo_invalido, o3_logo_valido, o4_logo_relativo | Logotipo inexistente, inválido (código 2), válido com `./` e válido sem `./` |
 | p_aprov_ressalva_vazia | Aprovação preenchida, ressalvas vazias na 2ª linha |
+| pa_carga_1e400 | Carga do encontro 1 escrita `1e400` (infinito: OverflowError no gerador) |
+| pa_encontros_1e20 | `encontros` 100000000000000000000 (OverflowError no `range()` do gerador) |
+| pa_int_x1c_carga_aula, pa_int_x1f_carga_arquitetura | Carga `"4\x1c"` no encontro 1 / `"8\x1f"` na arquitetura: o `str.strip()` do Python trata os separadores U+001C a U+001F como espaço, mas o `int()` os recusa (ValueError) |
+| pa_legenda_n_bool_float | `n` `false` no encontro 1 e `4.0` no encontro 4 (legenda e contas com bool e float) |
+| pa_logo_path_2_31 | `logo_path` 2147483648, número no lugar do caminho |
+| pa_substituto_solto | `identificacao.uc` com metade de um par substituto (`\ud800`): o Word não grava |
+| pa_unicode16_digito_carga, pa_unicode16_repr, pa_unicode16_tempo_titulo | Caracteres do Unicode 16, que o Python 3.13 (Unicode 15.1) não conhece: dígito Garay na carga, `E` + U+1CC00 em `encontros` (o `repr()` escapa), dígito no tempo e letra sem maiúscula no título da arquitetura |
 | p2_aprovado_v01 | `meta.status` "Aprovado" em v0.1 |
 | p3_data_inexistente | p com ressalvas e data 31/02/2026 |
 | q_linhas_como_lista | `avaliacao.registro` como lista em vez de linhas |
@@ -128,6 +138,9 @@ marca de negrito.
   `evidencias`, cada uma `{cabecalho, linhas}`.
 - `nota_validacao` (texto) e `registro` (`[[rótulo, valor]]`). A tabela de validação do
   Word é a própria `validar.tabela`.
+- Os testes do motor (parte 0) leem `arquitetura`, `matriz`, `nota_validacao` e `registro`.
+  `sas` fica reservado para a parte 1 (o Word montado pelo iClass): é a ficha e a
+  consolidação de cada SA que o gerador escreve.
 - Se o `gerar()` lança exceção (m_ctrl_char, n_fonte_e_comercial), `word` é
   `{erro, mensagem}`; se o `validar()` lança, `word` é `{"erro": "validar", ...}`.
 
@@ -154,7 +167,9 @@ str(e)}`. Compare só `erro`: a mensagem é a do Python.
   (`saida` = `{ordem, nos}` do construtor), `folhas`, `ancestrais`, `descendentes`,
   `rotulo`, `folhas_de`, `compactar` e `resumo_por_raiz`. `arvore` é `lpv` ou `minimo`
   (os `conhecimentos` de `entrada/`) ou o nome de uma árvore em `"arvores"`. `args` são
-  os argumentos do método.
+  os argumentos do método. A árvore `ids_nao_texto` (ids `true` e `2.0`) só entra em
+  `folhas` e `folhas_de`: no `JSON.parse` esses ids viram `true` e `2`, e o `construcao` não
+  daria para comparar.
 - `MARCA_PADRAO`, `MARCA_OBRIGATORIAS` e `TEXTO_PENDENTE`: as constantes do gerador.
 
 ## Conversões de tipos (Python → JSON)

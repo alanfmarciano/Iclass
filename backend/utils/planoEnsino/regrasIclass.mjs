@@ -13,17 +13,21 @@
 //                       ementa no formato de pedaço de plano que importarJson recebe
 //                       (capacidades_basicas, capacidades_tecnicas, tipo_capacidades)
 //   mapaIds             { antigo: novo | null } da última renumeração (operacoes.mjs; V27)
-//   etapa               etapa da tela (7.1). A V18 é da etapa 1; sem etapa, roda tudo (envio)
+//
+// A etapa da tela (7.1) não muda nenhuma regra: a V18 aparece na etapa 1, ao lado do campo, e
+// também na Revisão (etapa 9), que traz o relatório completo e de onde se envia.
 //
 // Cada regra devolve [{ regra, nivel, mensagem, caminho }]. nivel: 'erro' (erro grave),
-// 'erro_enviar' (V17), 'erro_aprovar' (V24) ou 'aviso'. caminho no formato do gerador
+// 'erro_enviar' (V17), 'erro_aprovar' (V24) ou 'aviso'; 'pendencia' só em linhasPendentes (V14). caminho no formato do gerador
 // ("sas[0].aulas[2].data", o mesmo de contarPendentes), para a tela levar ao campo.
 import { ArvoreK } from './arvoreK.mjs';
+import { periodoDasDatas } from './calculos.mjs';
 import { CAMPOS, exigeConteudo, localDoCampo, porCaminho, porOrigem, valoresDoCampo } from './catalogo.mjs';
+import { LIMITE_PROFUNDIDADE, ehObjeto, lerData, lista, mensagemProfundidade, profundidade, temChave } from './comum.mjs';
 import { validarEsquema, verificarInteiros } from './esquema.mjs';
-import { asteriscosSoltos, partesEnfase, pendente, stripPython } from './texto.mjs';
+import { asteriscosSoltos, contarPontos, itens, partesEnfase, pendente, stripPython } from './texto.mjs';
 
-export const NIVEIS = Object.freeze(['erro', 'erro_enviar', 'erro_aprovar', 'aviso']);
+export const NIVEIS = Object.freeze(['erro', 'erro_enviar', 'erro_aprovar', 'aviso', 'pendencia']);
 
 // Seção 6, "O que cada ação exige". A V13 no aprovar é só recomendação (a confirmar, seção 10).
 const ENVIAR = ['V01', 'V02', 'V03', 'V04', 'V05', 'V06', 'V07', 'V08', 'V09', 'V10', 'V11', 'V12',
@@ -43,8 +47,6 @@ export function bloqueiosDe(acao, itens) {
 
 // ---------------------------------------------------------------- utilitários
 
-const ehObjeto = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const lista = (v) => (Array.isArray(v) ? v : []);
 const ehInteiro = (v) => Number.isInteger(v) && v >= 1;
 const item = (regra, nivel, mensagem, caminho) => ({ regra, nivel, mensagem, caminho });
 
@@ -95,25 +97,6 @@ function frase(plano, caminho, resto) {
     return texto.charAt(0).toUpperCase() + texto.slice(1);
 }
 
-// Data "dd/mm/aaaa" (com aceitaIso, também "aaaa-mm-dd", do calendário da turma) -> { existe,
-// chave, texto } se o texto tem a forma. existe diz se o dia existe no calendário (31/02 não;
-// 29/02 só em ano bissexto). chave compara datas; texto é "dd/mm/aaaa".
-function lerData(texto, aceitaIso = false) {
-    if (typeof texto !== 'string') return null;
-    let m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
-    let d;
-    let mes;
-    let a;
-    if (m) [, d, mes, a] = m.map(Number);
-    else if (aceitaIso && (m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto))) [, a, mes, d] = m.map(Number);
-    else return null;
-    const bissexto = (a % 4 === 0 && a % 100 !== 0) || a % 400 === 0;
-    const dias = [31, bissexto ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mes - 1];
-    const existe = mes >= 1 && mes <= 12 && d >= 1 && d <= dias;
-    const doisDigitos = (n) => String(n).padStart(2, '0');
-    return { existe, chave: a * 10000 + mes * 100 + d, texto: `${doisDigitos(d)}/${doisDigitos(mes)}/${String(a).padStart(4, '0')}` };
-}
-
 // [1, 2, 3, 5] -> "1 a 3, 5".
 function faixas(ns) {
     const out = [];
@@ -140,19 +123,50 @@ function encontros(plano) {
 
 // ---------------------------------------------------------------- V16 esquema e inteiros
 
-// $defs.data do esquema ("o iClass confere se a data existe"). A data do encontro fica com a V23.
-const CAMPOS_DATA_V16 = CAMPOS.filter((c) => c.tipo === 'data' && c.caminho !== 'sas[].aulas[].data');
+// 5.1: a marca vem da configuração do cliente; o docente não tem como corrigir os erros do
+// esquema nesses campos. Viram um item só, com a mensagem da espec ("Configure a marca do cliente").
+const CAMPOS_DA_MARCA = ['nome_empresa', 'referencia_estrutural'];
+function erroDaMarca(e, caminho) {
+    if (caminho === 'meta' && e.palavra === 'required') return /"marca"/.test(e.mensagem);
+    if (caminho === 'meta.marca') return e.palavra !== 'required' || CAMPOS_DA_MARCA.some((k) => e.mensagem.includes(`"${k}"`));
+    return CAMPOS_DA_MARCA.some((k) => caminho === `meta.marca.${k}`);
+}
+
+// Metade solta de par substituto ("\ud800" sem o par): o JSON.parse e o esquema aceitam, mas o
+// Word não grava (o gerar() do gerador para com UnicodeEncodeError, código 2). limparTexto já tira
+// ao importar e ao editar; aqui fica o plano que chega com ela (JSON salvo antes, chamada direta).
+const SUBSTITUTO_SOLTO = /\p{Cs}/u;
+function textosComSubstitutoSolto(v, caminho = '', acc = []) {
+    if (typeof v === 'string') {
+        if (SUBSTITUTO_SOLTO.test(v)) acc.push(caminho);
+    } else if (Array.isArray(v)) {
+        v.forEach((x, i) => textosComSubstitutoSolto(x, `${caminho}[${i}]`, acc));
+    } else if (ehObjeto(v)) {
+        for (const k of Object.keys(v)) textosComSubstitutoSolto(v[k], caminho ? `${caminho}.${k}` : k, acc);
+    }
+    return acc;
+}
 
 /**
  * V16: o JSON passa no esquema (draft 2020-12, esquema.mjs) e os inteiros não têm parte decimal
- * (5.0: 80, nunca 80.0; só o texto do arquivo mostra, por isso contexto.textoJson). Também
- * acusa as datas que não existem (31/02) nos campos de data do sistema, que o esquema descreve
- * como conferidas pelo iClass (seção 9). Erro grave: bloqueia gerar o Word.
+ * (5.0: 80, nunca 80.0; só o texto do arquivo mostra, por isso contexto.textoJson). Os erros do
+ * esquema na marca do cliente saem num item só, "Configure a marca do cliente" (5.1). Também
+ * acusa o texto com metade solta de par substituto, que o Word não grava. Erro grave: bloqueia
+ * gerar o Word. A data que não existe (31/02) é aviso da V23, em qualquer tipo de plano.
  */
 export function regraV16(plano, contexto = {}) {
     const out = [];
+    let marca = false;
     for (const e of validarEsquema(plano).erros) {
         const caminho = caminhoTexto(e.caminho);
+        if (erroDaMarca(e, caminho)) {
+            if (!marca) {
+                out.push(item('V16', 'erro', 'Configure a marca do cliente: o nome da empresa e a referência estrutural vêm da '
+                    + 'configuração do cliente (peça ao administrador). Sem a marca, o iClass não gera o Word.', 'meta.marca'));
+            }
+            marca = true;
+            continue;
+        }
         const nome = nomeCampo(caminho);
         out.push(item('V16', 'erro', frase(plano, caminho, `${nome ? `${nome}: ` : ''}${e.mensagem}`), caminho));
     }
@@ -170,13 +184,9 @@ export function regraV16(plano, contexto = {}) {
                 + '(como 80.0); escreva o número inteiro (80).'), caminho));
         }
     }
-    for (const campo of CAMPOS_DATA_V16) {
-        for (const { caminho, valor } of valoresDoCampo(plano, campo.caminho)) {
-            const data = lerData(valor);
-            if (data && !data.existe) {
-                out.push(item('V16', 'erro', frase(plano, caminho, `"${campo.rotulo}": a data ${valor} não existe.`), caminho));
-            }
-        }
+    for (const caminho of textosComSubstitutoSolto(plano)) {
+        out.push(item('V16', 'erro', frase(plano, caminho, `${nomeCampo(caminho)} tem um caractere quebrado (metade de um par `
+            + 'substituto, como \\ud800) que o Word não grava. Apague esse caractere e digite de novo.'), caminho));
     }
     return out;
 }
@@ -242,12 +252,11 @@ export function regraV17(plano, contexto = {}) {
 // ---------------------------------------------------------------- V18 divisão da carga
 
 /**
- * V18: carga_horaria divisível por horas_por_encontro. Erro grave da etapa 1, onde o docente
- * escolhe as horas por encontro (7.1): com contexto.etapa de outra etapa, não roda; sem etapa
- * (conferência para enviar), roda. Carga ou horas que não são inteiros positivos ficam com a V16.
+ * V18: carga_horaria divisível por horas_por_encontro. Erro grave: o docente escolhe as horas por
+ * encontro na etapa 1 (7.1), e o envio fica bloqueado (seção 6), por isso roda em toda etapa,
+ * inclusive na Revisão. Carga ou horas que não são inteiros positivos ficam com a V16.
  */
-export function regraV18(plano, contexto = {}) {
-    if (contexto.etapa !== undefined && contexto.etapa !== null && contexto.etapa !== 1) return [];
+export function regraV18(plano) {
     const ide = ehObjeto(plano?.identificacao) ? plano.identificacao : {};
     const { carga_horaria: carga, horas_por_encontro: hpe } = ide;
     if (!ehInteiro(carga) || !ehInteiro(hpe) || carga % hpe === 0) return [];
@@ -325,8 +334,9 @@ export function regraV21(plano) {
 export const CARACTERES_POR_LINHA_PROGRESSAO = 120;
 const PREFIXO_PROGRESSAO = 'Progressão: ';
 
-// O que o Word mostra: sem os asteriscos da ênfase. len() conta pontos de código.
-const visiveis = (s) => Array.from(partesEnfase(s).map(([t]) => t).join('')).length;
+// O que o Word mostra: sem os asteriscos da ênfase. len() conta pontos de código (somados
+// trecho a trecho, sem juntar o texto de novo).
+const visiveis = (s) => (s.includes('*') ? partesEnfase(s).reduce((n, [t]) => n + contarPontos(t), 0) : contarPontos(s));
 const palavras = (s) => s.split(/\s+/u).filter(Boolean).length;
 const faixa = ({ minimo, maximo }) => (minimo !== undefined ? `de ${minimo} a ${maximo}` : `de até ${maximo}`);
 
@@ -401,16 +411,29 @@ function limiteDoDia(limite, data) {
     return undefined;
 }
 
+// Campos de data do plano (catálogo: tipo 'data'): versão, encontros, aprovação e histórico.
+const CAMPOS_DATA = CAMPOS.filter((c) => c.tipo === 'data');
+
 /**
- * V23 (só no plano da turma, 7.4): datas que existem (31/02 não), em ordem crescente (cada uma
- * a partir da anterior; a mesma data pode repetir), dentro do período da turma, e a mesma data
- * só até o limite de horas do dia (um dia de H horas comporta floor(H / horas_por_encontro)
- * encontros). Data "A preencher" ou "Definida no plano da turma" fica com a V24. Sem período ou
- * sem limite no contexto, essa parte não é conferida. Aviso.
+ * V23, em qualquer plano: data que não existe (31/02, 29/02 fora de ano bissexto), em todos os
+ * campos de data. O esquema só confere a forma "dd/mm/aaaa"; o iClass confere o dia (seção 9).
+ *
+ * V23, só no plano da turma (7.4): datas dos encontros em ordem crescente (cada uma a partir da
+ * anterior; a mesma data pode repetir), dentro do período da turma, a mesma data só até o limite
+ * de horas do dia (um dia de H horas comporta floor(H / horas_por_encontro) encontros) e o
+ * "Período" do plano igual ao do 1º ao último encontro (periodoDasDatas, calculado: 5.2). Data
+ * "A preencher" ou "Definida no plano da turma" fica com a V24. Sem período ou sem limite no
+ * contexto, essa parte não é conferida. Aviso.
  */
 export function regraV23(plano, contexto = {}) {
-    if (tipoDoPlano(contexto) !== 'turma') return [];
     const out = [];
+    for (const campo of CAMPOS_DATA) {
+        for (const { caminho, valor } of valoresDoCampo(plano, campo.caminho)) {
+            const data = lerData(valor);
+            if (data && !data.existe) out.push(item('V23', 'aviso', frase(plano, caminho, `"${campo.rotulo}": a data ${valor} não existe.`), caminho));
+        }
+    }
+    if (tipoDoPlano(contexto) !== 'turma') return out;
     const hpe = plano?.identificacao?.horas_por_encontro;
     const ini = lerData(contexto.periodo?.inicio, true);
     const fim = lerData(contexto.periodo?.fim, true);
@@ -419,13 +442,9 @@ export function regraV23(plano, contexto = {}) {
     let anterior = null;
     for (const { aula, caminho: base, n } of encontros(plano)) {
         const data = lerData(aula.data);
-        if (!data) continue;
+        if (!data || !data.existe) continue;
         const caminho = `${base}.data`;
         const quem = n === null ? 'Encontro' : `Encontro ${n}`;
-        if (!data.existe) {
-            out.push(item('V23', 'aviso', `${quem}: a data ${aula.data} não existe.`, caminho));
-            continue;
-        }
         if (anterior && data.chave < anterior.data.chave) {
             out.push(item('V23', 'aviso', `${quem}: a data ${data.texto} vem antes da data do encontro anterior `
                 + `(${anterior.data.texto}); as datas seguem a ordem dos encontros.`, caminho));
@@ -444,6 +463,12 @@ export function regraV23(plano, contexto = {}) {
             out.push(item('V23', 'aviso', `${quem}: no dia ${data.texto} os encontros somam ${antes + carga} h; `
                 + `o dia tem ${limite} h de aula.`, caminho));
         }
+    }
+    const calculado = periodoDasDatas(plano);
+    const atual = plano?.identificacao?.periodo;
+    if (calculado && typeof atual === 'string' && !pendente(atual) && !ehDefinido(atual) && stripPython(atual) !== calculado) {
+        out.push(item('V23', 'aviso', `"Período" diz ${stripPython(atual)}, mas os encontros vão de ${calculado} (do 1º ao último `
+            + 'encontro); recalcule o período.', 'identificacao.periodo'));
     }
     return out;
 }
@@ -484,12 +509,15 @@ const LUGARES_CAPACIDADE = [
 ];
 const ID_TECNICA = /^CT\d/;
 const semAcento = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// As Capacidades Técnicas são as do Módulo Específico (1.9 e 10.1).
+const MODULO_ESPECIFICO = /\bespecifico\b/;
 
 /**
  * V25: UC com Capacidades Técnicas (seção 10, item 1). O gerador escreve "Capacidades básicas"
  * e separa as capacidades da SA pelo prefixo CB: com CT, o Word sairia com rótulos errados e
  * sem erro. Detecta pelo tipo gravado no cadastro da ementa (5.3: contexto.ementa.tipoCapacidades
- * ou o futuro tipo_capacidades do plano) e por qualquer ID CT no plano ou na ementa. Um item só.
+ * ou o futuro tipo_capacidades do plano), por qualquer ID CT no plano ou na ementa e pelo módulo
+ * da UC ("Módulo Específico", sem olhar acento nem maiúscula), que vale sem a ementa. Um item só.
  * Erro grave: bloqueia gerar o Word e enviar, até o gerador suportar.
  */
 export function regraV25(plano, contexto = {}) {
@@ -507,12 +535,14 @@ export function regraV25(plano, contexto = {}) {
     }
     const tipos = [tipoCapacidadesDaEmenta(contexto.ementa), plano?.tipo_capacidades].filter((v) => typeof v === 'string');
     const tecnicas = tipos.some((v) => semAcento(v).startsWith('tecnica'));
-    if (!achados.length && !tecnicas) return [];
+    const modulo = plano?.identificacao?.modulo;
+    const especifico = typeof modulo === 'string' && MODULO_ESPECIFICO.test(semAcento(modulo));
+    if (!achados.length && !tecnicas && !especifico) return [];
     const ids = [...new Set(achados.map((a) => a.id))];
-    const quais = ids.length ? ` (${ids.join(', ')})` : '';
+    const quais = ids.length ? ` (${ids.join(', ')})` : (especifico && !tecnicas ? ' (Módulo Específico)' : '');
     return [item('V25', 'erro', `Esta UC tem Capacidades Técnicas${quais}, que o gerador do Word ainda não suporta: o documento `
         + 'sairia com rótulos errados. Não dá para gerar o Word nem enviar o plano até o gerador ser atualizado.',
-    achados[0]?.caminho ?? 'capacidades_basicas')];
+    achados[0]?.caminho ?? (especifico && !tecnicas ? 'identificacao.modulo' : 'capacidades_basicas'))];
 }
 
 // ---------------------------------------------------------------- V26 asteriscos
@@ -546,7 +576,7 @@ export function regraV27(plano, contexto = {}) {
     const mapa = ehObjeto(contexto.mapaIds) ? contexto.mapaIds : {};
     const chaves = Object.keys(mapa);
     if (!chaves.length) return [];
-    const tem = (k) => Object.prototype.hasOwnProperty.call(mapa, k);
+    const tem = (k) => temChave(mapa, k);
     // Nome antigo da SA que hoje tem este id (a SA02 de agora pode ter sido a SA01).
     const nomeAntigo = new Map(chaves.filter((k) => /^SA\d{2}$/.test(k) && typeof mapa[k] === 'string').map((k) => [mapa[k], k]));
     // "SA02/R3" -> "R3"; o resultado ou instrumento só mudou se o número dentro da SA mudou.
@@ -631,6 +661,33 @@ export function regraV28(plano, contexto = {}) {
     return out;
 }
 
+// ---------------------------------------------------------------- linhas pendentes (V14)
+
+// Campos "linhas" do catálogo (concepção, recuperação contínua, registro).
+const CAMPOS_LINHAS = CAMPOS.filter((c) => c.tipo === 'linhas');
+
+/**
+ * 5.10 e seção 6: num campo "linhas", a linha que começa por "A preencher" sai em amarelo no
+ * Word, mas a contagem do gerador (V14) só pega o campo inteiro pendente. A tela lista essas
+ * linhas à parte: um item V14 'pendencia' por linha, com `linha` (1 = a primeira linha não
+ * vazia, como os itens no Word). O campo inteiro pendente fica com a V14 do gerador.
+ */
+export function linhasPendentes(plano) {
+    const out = [];
+    for (const campo of CAMPOS_LINHAS) {
+        for (const { caminho, valor } of valoresDoCampo(plano, campo.caminho)) {
+            if (typeof valor !== 'string' || pendente(valor)) continue;
+            itens(valor).forEach((linha, k) => {
+                if (!pendente(linha)) return;
+                out.push({ ...item('V14', 'pendencia', frase(plano, caminho, `"${campo.rotulo}", linha ${k + 1}: começa com `
+                    + '"A preencher" e sai em amarelo no Word, mas fica fora da contagem do gerador. Complete antes de aprovar.'), caminho),
+                linha: k + 1 });
+            });
+        }
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- todas
 
 export const REGRAS = Object.freeze({
@@ -638,8 +695,13 @@ export const REGRAS = Object.freeze({
     V23: regraV23, V24: regraV24, V25: regraV25, V26: regraV26, V27: regraV27, V28: regraV28,
 });
 
-/** As regras V16 a V28, nessa ordem, num só resultado [{ regra, nivel, mensagem, caminho }]. */
+/**
+ * As regras V16 a V28, nessa ordem, num só resultado [{ regra, nivel, mensagem, caminho }]. Plano
+ * com mais de LIMITE_PROFUNDIDADE níveis (ou circular) sai com um item V16 só: as regras descem o
+ * plano por recursão e estourariam a pilha (a mesma resposta de conferirPlano).
+ */
 export function conferirRegrasIclass(plano, contexto = {}) {
+    if (profundidade(plano) > LIMITE_PROFUNDIDADE) return [item('V16', 'erro', mensagemProfundidade(), '')];
     const ctx = ehObjeto(contexto) ? contexto : {};
     return Object.values(REGRAS).flatMap((regra) => regra(plano, ctx));
 }

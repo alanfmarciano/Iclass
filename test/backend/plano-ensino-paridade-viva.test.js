@@ -95,7 +95,9 @@ test('[UC-PLANO-003] paridade viva: conferirPlano igual ao gerador rodando de ve
             assert.deepStrictEqual(r.gerador.erros, py.erros, `${rotulo}: erros`);
             assert.deepStrictEqual(r.gerador.avisos, py.avisos, `${rotulo}: avisos`);
             assert.deepStrictEqual(r.tabela.map(l => [l.item, l.resultado, l.situacao]), py.tabela, `${rotulo}: tabela`);
-            assert.deepStrictEqual(r.porRegra.V14.flatMap(x => x.caminhos), py.pendentes, `${rotulo}: campos a preencher`);
+            // A V14 do gerador; as linhas "A preencher" dentro de um campo "linhas" vêm à parte (iclass).
+            const v14 = r.porRegra.V14.filter(x => x.conferencia === 'gerador');
+            assert.deepStrictEqual(v14.flatMap(x => x.caminhos), py.pendentes, `${rotulo}: campos a preencher`);
             assert.equal(r.gerador.codigoSaida, cli.status, `${rotulo}: código de saída\n${cli.stdout}${cli.stderr}`);
             if (r.podeGerarWord) assert.ok(wordGerado, `${rotulo}: o gerador fez o Word`);
             if (relativo.startsWith('entrada/')) {

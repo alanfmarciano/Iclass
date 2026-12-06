@@ -29,6 +29,7 @@
 // Busca: porCaminho (aceita o caminho concreto, "sas[0].aulas[1].foco"), porOrigem,
 // valoresDoCampo (os valores de um campo num plano, com o caminho de cada um) e localDoCampo
 // ("SA02, encontro 6"). Fora do catálogo, por não terem chave própria no JSON: CAMPOS_DA_TELA.
+import { ehObjeto } from './comum.mjs';
 
 const congelar = Object.freeze;
 
@@ -303,10 +304,6 @@ export function porOrigem(origem, { combinadas = false } = {}) {
 /** Coluna Obrig. "Sim" (com ou sem condição): precisa de conteúdo real para enviar (V17). */
 export function exigeConteudo(campo) {
     return Boolean(campo) && /^Sim\b/.test(campo.obrigatorio);
-}
-
-function ehObjeto(v) {
-    return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
 /**

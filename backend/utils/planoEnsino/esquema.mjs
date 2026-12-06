@@ -10,9 +10,15 @@
 // dele, e o conjunto de (caminho, palavra) dos erros tem de bater. As mensagens são nossas.
 //
 // Diferença de propósito: o "pattern" segue o ECMA-262 (RegExp com a flag u), como o draft 2020-12
-// manda, e não o "re" do Python. Aqui o "$" não aceita um \n no fim, o \d é só 0-9 e o \s inclui
-// U+FEFF e não inclui U+0085. A limpeza de texto (seção 5.0) tira esses caracteres antes de validar.
+// manda, e não o "re" do Python. Aqui o "$" não aceita um \n no fim, o \d é só 0-9, o \s inclui
+// U+FEFF e não inclui U+0085 nem U+001C a U+001F, e o "." não casa \r, U+2028 nem U+2029 (o do
+// Python só não casa \n). A limpeza de texto (seção 5.0) tira esses caracteres antes de validar.
+// Os casos ficam fixados em DIVERGENCIAS (test/backend/plano-ensino-esquema.test.js).
+//
+// Plano com mais de LIMITE_PROFUNDIDADE níveis (ou circular) sai com um erro só, sem descer nele.
+import { LIMITE_PROFUNDIDADE, mensagemProfundidade, profundidade } from './comum.mjs';
 import esquemaPlano from './esquemaPlano.mjs';
+import { CLASSE_DIGITO_PYTHON } from './unicodePython.mjs';
 
 const DIALETO = 'https://json-schema.org/draft/2020-12/schema';
 const TIPOS = ['null', 'boolean', 'object', 'array', 'number', 'string', 'integer'];
@@ -48,9 +54,11 @@ const FORMATOS = new Map([
 // (ipaddress, re, idna, uuid.UUID): usar um deles no esquema faz a preparação falhar.
 const FORMATOS_RECUSADOS = ['ipv6', 'regex', 'idn-hostname', 'uuid'];
 
-// %H do Python 3.13 é 2[0-3]|[0-1]\d|\d| \d e o \d dele é qualquer dígito Unicode (Nd). Segundo
-// 60 ou 61 passa no strptime, mas o datetime recusa, então só 0-59 vale.
-const HORA_STRPTIME = /^(?:2[0-3]|[01]\p{Nd}|\p{Nd}| \p{Nd}):(?:[0-5]\p{Nd}|\p{Nd}):(?:[0-5]\p{Nd}|\p{Nd})$/u;
+// %H do Python 3.13 é 2[0-3]|[0-1]\d|\d| \d e o \d dele é qualquer dígito Unicode (Nd) do
+// Unicode 15.1 (a tabela do Python, unicodePython.mjs; o \p{Nd} do Node 22 já tem dígitos mais
+// novos). Segundo 60 ou 61 passa no strptime, mas o datetime recusa, então só 0-59 vale.
+const D = `[${CLASSE_DIGITO_PYTHON}]`;
+const HORA_STRPTIME = new RegExp(`^(?:2[0-3]|[01]${D}|${D}| ${D}):(?:[0-5]${D}|${D}):(?:[0-5]${D}|${D})$`, 'u');
 
 function eData(s) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -278,6 +286,12 @@ const NOME_TIPO = {
     number: 'número', string: 'texto', integer: 'número inteiro',
 };
 const NOME_VALOR = { ...NOME_TIPO, number: 'número com parte decimal', outro: 'um valor que o JSON não representa' };
+// Infinity (1e400 ou inteiro de mais de 308 algarismos, que o JSON.parse arredonda) e NaN: são
+// "number" (o float do Python também), mas não "número com parte decimal".
+function nomeValor(v, tipo) {
+    if (typeof v !== 'number' || Number.isFinite(v)) return NOME_VALOR[tipo];
+    return Number.isNaN(v) ? 'NaN (não é número)' : 'número grande demais (passa de 308 algarismos)';
+}
 
 // Tipo JSON do valor, com "integer" para número sem parte decimal: 80.0 é inteiro no JSON Schema
 // (o JSON.parse nem distingue). O 80.0 escrito no arquivo é a verificarInteiros que pega.
@@ -360,7 +374,7 @@ function validarNo(n, valor, caminho, erros) {
     const tipo = tipoDe(valor);
     if (n.tipos && !n.tipos.some((t) => t === tipo || (t === 'number' && tipo === 'integer'))) {
         const esperado = n.tipos.map((t) => NOME_TIPO[t]).join(' ou ');
-        anotar(erros, caminho, 'type', `Tipo errado: deveria ser ${esperado}, mas é ${NOME_VALOR[tipo]}.`);
+        anotar(erros, caminho, 'type', `Tipo errado: deveria ser ${esperado}, mas é ${nomeValor(valor, tipo)}.`);
     }
     if (n.enum && !n.enum.some((e) => iguais(e, valor))) {
         anotar(erros, caminho, 'enum', `${mostrar(valor)} não é um dos valores aceitos: ${n.enum.map(mostrar).join(', ')}.`);
@@ -443,6 +457,24 @@ function validarObjeto(n, obj, caminho, erros) {
     for (const k of extras) descer(n.additionalProperties, obj[k], caminho, erros, k);
 }
 
+// Primeiro item igual a um anterior (iguais), ou -1. Texto, número, booleano e nulo vão num Set
+// (=== do iguais); só listas e objetos são comparados um a um. NaN nunca é igual a nada.
+function indiceRepetido(lista) {
+    const simples = new Set();
+    const compostos = [];
+    for (let i = 0; i < lista.length; i += 1) {
+        const x = lista[i];
+        if (x !== null && typeof x === 'object') {
+            if (compostos.some((y) => iguais(x, y))) return i;
+            compostos.push(x);
+        } else if (!Number.isNaN(x)) {
+            if (simples.has(x)) return i;
+            simples.add(x);
+        }
+    }
+    return -1;
+}
+
 function validarLista(n, lista, caminho, erros) {
     if (n.minItems !== undefined && lista.length < n.minItems) {
         anotar(erros, caminho, 'minItems', n.minItems === 1 ? 'A lista não pode ficar vazia.'
@@ -452,7 +484,7 @@ function validarLista(n, lista, caminho, erros) {
         anotar(erros, caminho, 'maxItems', `A lista aceita até ${plural(n.maxItems, 'item', 'itens')} (tem ${lista.length}).`);
     }
     if (n.uniqueItems) {
-        const i = lista.findIndex((x, j) => lista.findIndex((y) => iguais(x, y)) !== j);
+        const i = indiceRepetido(lista);
         if (i >= 0) anotar(erros, caminho, 'uniqueItems', `A lista tem itens repetidos: ${mostrar(lista[i])}.`);
     }
     const prefixo = n.prefixItems ? n.prefixItems.length : 0;
@@ -527,6 +559,9 @@ function compararErros(a, b) {
  */
 export function validarEsquema(dado, esquema = esquemaPlano) {
     const raiz = prepararEsquema(esquema);
+    if (profundidade(dado) > LIMITE_PROFUNDIDADE) {
+        return { valido: false, erros: [{ caminho: [], palavra: 'profundidade', mensagem: mensagemProfundidade() }] };
+    }
     const erros = [];
     validarNo(raiz, dado, [], erros);
     erros.sort(compararErros);
