@@ -642,6 +642,8 @@ test('[UC-PADROES-003] o repositório: R1 e R2 zerados, dívida bem formada e na
     const { divida, problemas } = padroes.lerDivida(arquivoDivida);
     assert.deepEqual(problemas, []);
     assert.equal(fs.readFileSync(arquivoDivida, 'utf8').replace(/\r\n/g, '\n'), padroes.textoDaDivida(divida), 'a dívida fica no formato do --atualizar (em ordem, sem chave a mais)');
+    // Desde a J0 a R8 reprova: os tetos foram gravados sobre a fundação juntada.
+    assert.equal(divida.r8.ativa, true, 'a R8 foi ligada na J0 e não volta a ser só informativa');
 
     const { falhas, avisos, r8 } = padroes.compararComDivida(resultado, divida);
     for (const aviso of avisos) {
