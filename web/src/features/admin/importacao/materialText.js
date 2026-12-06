@@ -499,10 +499,16 @@ export function rewriteMarkdownReferences(markdown, resolve) {
 
 // Destinos src/href de uma página HTML (para levar junto, no ZIP, o que ela usa).
 export function htmlLocalReferences(html) {
+  return htmlTaggedReferences(html).map((item) => item.value)
+}
+
+// O mesmo, com a tag de cada destino ([{ tag: 'a', value: '../x.html' }], tag em minúsculas):
+// a página web (unitPaginasWeb.js) separa link e quadro (a, area, iframe) de recurso.
+export function htmlTaggedReferences(html) {
   const found = []
   String(html || '').replace(HTML_TAG, (tag, name, attributes) => {
     attributes.replace(HTML_URL_ATTRIBUTE, (match, head, attribute, quoted, double, single, bare) => {
-      found.push(double ?? single ?? bare ?? '')
+      found.push({ tag: name.toLowerCase(), value: double ?? single ?? bare ?? '' })
       return match
     })
     return tag

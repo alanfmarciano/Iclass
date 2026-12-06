@@ -37,9 +37,12 @@ export function libraryType(ext) {
 // contentFiles: [{ caminho (conteudo/<chave>.md), data (texto), origem }]; images: Map
 // arquivo -> caminho dentro de midia/imagens/; library: os itens planejados ({ moduleId,
 // members, zip, zipBase?, hidden, name, originalName, description, filename, origem, dropped });
-// tryRead(arquivo): bytes ou null (o erro já foi para o relatório). Devolve { packageFiles
-// (o que buildCoursePackageZip recebe), biblioteca (manifest.biblioteca), total (bytes) }.
-export async function assemblePackageFiles({ contentFiles, images, library, limits, report, tryRead, sigla }) {
+// tryRead(arquivo): bytes ou null (o erro já foi para o relatório); extras: arquivos já
+// montados que vão para midia/uploads sem item na Biblioteca ({ caminho, data, origem }: o ZIP
+// de cada página web, AG9c, citado pela unidade). Devolve { packageFiles (o que
+// buildCoursePackageZip recebe), biblioteca (manifest.biblioteca), total (bytes), extrasFora
+// (caminhos dos extras que não couberam) }.
+export async function assemblePackageFiles({ contentFiles, images, library, limits, report, tryRead, sigla, extras = [] }) {
 const packageFiles = []
 let total = 0
 const budgetFor = (size, caminho) => {
@@ -60,6 +63,11 @@ const encoder = new TextEncoder()
 for (const item of contentFiles) {
   const data = encoder.encode(item.data)
   if (budgetFor(data.length, item.origem)) packageFiles.push({ caminho: item.caminho, data })
+}
+const extrasFora = new Set()
+for (const item of extras) {
+  if (budgetFor(item.data.length, item.origem)) packageFiles.push({ caminho: item.caminho, data: item.data })
+  else extrasFora.add(item.caminho)
 }
 for (const [file, rel] of images) {
   const data = file.virtual ? file.data : await tryRead(file)
@@ -120,5 +128,5 @@ for (const item of library) {
   biblioteca.push(entry)
   report.biblioteca.push({ nome: entry.name, arquivo: entry.filename, origem: shortPath(item.origem), modulo: item.moduleId, escondido: !!item.hidden, compactado: !!item.zip })
 }
-  return { packageFiles, biblioteca, total }
+  return { packageFiles, biblioteca, total, extrasFora }
 }

@@ -1,6 +1,6 @@
 {
   "descricao": "Pilha de rotas e middlewares do createApp() na ordem do Express (test/backend/rotas-ordem.test.js, F1a). Gerada só pela integradora, nas junções: node test/backend/rotas-ordem.test.js --gerar",
-  "origem": "commit 4b5b6c4 (fase4-int f2c0e8b com o AG24; rotas iguais às da J4 da fase 3, 1c53152), 2026-12-06",
+  "origem": "commit 7b09186 (F1a, antes da F1b) juntado ao fase4-int 5838d0a (F0c), que traz o roteador paginasWeb; rotas da J4 da fase 3, 1c53152, mais o paginasWeb, 2026-12-06",
   "pilha": [
     {"tipo":"middleware","caminho":"/","nome":"assignRequestId"},
     {"tipo":"middleware","caminho":"/","nome":"corsMiddleware"},
@@ -58,6 +58,8 @@
     {"tipo":"rota","metodo":"GET","caminho":"/api/student/privacy/status","middlewares":["validateStudentSession"]},
     {"tipo":"rota","metodo":"POST","caminho":"/api/student/privacy/accept","middlewares":["validateStudentSession"]},
     {"tipo":"rota","metodo":"GET","caminho":"/api/student/my-data","middlewares":["validateStudentSession"]},
+    {"tipo":"rota","metodo":"GET","caminho":"/api/pagina-web/acesso","middlewares":["validateAnySession"]},
+    {"tipo":"middleware","caminho":"/pagina-web","nome":"(anônima)"},
     {"tipo":"rota","metodo":"GET","caminho":"/api/student/assignments","middlewares":["validateStudentSession"]},
     {"tipo":"rota","metodo":"GET","caminho":"/api/student/assignments/:id","middlewares":["validateStudentSession"]},
     {"tipo":"rota","metodo":"POST","caminho":"/api/student/assignments/:id/submit","middlewares":["(anônima)","validateStudentSession"]},

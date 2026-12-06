@@ -10,7 +10,10 @@ Outra escola pode usar outros nomes: basta um perfil novo, só com dados.
 
 Este arquivo serve para quem monta o material à mão, para a ferramenta de IA que gera o
 material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inventada**
-(LOGP) que segue a convenção e é usada nos testes.
+(LOGP) que segue a convenção e é usada nos testes; `fichas/` tem fichas avulsas, também
+inventadas, para os testes da leitura da ficha. `pagina-web-exemplo/` é uma apostila
+HTML interativa, também inventada (exercício que confere a resposta e aviso de progresso
+ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB.md).
 
 ## A pasta
 
@@ -22,12 +25,13 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
   SA1_<Título>/              uma pasta por Situação de Aprendizagem (SA)
     apostila.md              a apostila (Markdown); vira a unidade de leitura
     apostila.pdf             a mesma apostila em PDF (vai para a Biblioteca)
-    apostila.html            versão HTML (ignorada quando há o .md; sem o .md, é convertida)
+    apostila.html            versão HTML (com programa ou estilo próprio, vira a página web da
+                             unidade; simples, é ignorada quando há o .md; sem o .md, é convertida)
     apostila_autocontido.html  outra versão da mesma apostila (ignorada)
     RUBRICA_SA1.md           material de apoio da equipe (escondido dos alunos)
     imagens/                 imagens citadas pela apostila
     anexos/                  PDFs, planilhas, documentos (vão para a Biblioteca do módulo)
-    simuladores/<nome>/      páginas com programa (vão num ZIP, escondidas dos alunos)
+    simuladores/<nome>/      páginas com programa (cada uma vira uma unidade com a página web)
     _professor/              versão do professor (escondida dos alunos)
   SA2_<Título>/ ...
   assets/                    estilo e programa comuns das páginas HTML (não vão sozinhos)
@@ -41,11 +45,39 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    depois do número é o título do módulo (`SA1 · Algoritmos`). Maiúsculas, acentos e
    `_ - .` ou espaço não fazem diferença.
 2. **Ficha**: `FICHA_UC_<SIGLA>.md` na raiz. Os campos podem estar numa tabela
-   `| Campo | Valor |`, em linhas `Campo: valor` ou no cabeçalho `---` do topo. Campos
-   lidos: Unidade curricular (nome), Sigla, Curso, Módulo, Carga horária, Nº de encontros,
-   Período, Turma, Docente, Ambientes. A seção `## Objetivo` vira a descrição do curso.
-   Capacidades e conhecimentos são linhas que começam pelo código (`CT1`, `CS2`, `K1.2`),
-   em lista ou tabela. Só uma ficha por pasta: com outro arquivo cujo nome também começa
+   `| Campo | Valor |` (também com o primeiro campo no cabeçalho da tabela, como
+   `| Curso | Técnico... |` seguido de `| :---- | :---- |`), em linhas `Campo: valor` ou no
+   cabeçalho `---` do topo. Campos lidos: Unidade curricular (nome), Sigla, Curso, Módulo,
+   Carga horária (`80 h` ou `80 horas`), Nº de encontros, Período, Turma, Turno, Docente,
+   Ambientes. O rótulo composto `Turma / Turno` com o valor `T1 / Tarde` dá a turma e o
+   turno (um perfil sem o campo turno guarda `T1 / Tarde` inteiro na turma).
+   **Sigla**, nesta ordem: o campo `Sigla`; o nome do arquivo (`FICHA_UC_RDX.md` dá RDX);
+   um título no topo no formato `**Nome - SIGLA**` (ou `# Nome - SIGLA`; a SIGLA tem ao
+   menos duas letras, e versão como `V2` ou `REV3` não conta). Nunca o cabeçalho de uma
+   tabela (`| Código | Conhecimento |` é a lista de conhecimentos), nem quando ele cai no
+   corpo da tabela (tabela sem `| :---- |` ou depois de uma linha de título): tabela com
+   código de capacidade ou conhecimento na primeira coluna não tem campo. Uma palavra
+   comum com minúsculas (`Conhecimento`, `Descrição`) no campo da sigla não vale como
+   sigla (aviso). Sem nenhum dos três, o relatório avisa e a importação usa o nome da pasta.
+   **Seções**: o título pode ser `## Título`, uma tabela de uma coluna só com o cabeçalho
+   (`| OBJETIVO OFICIAL DA UC |` seguido de `| :---- |`, ou sozinho numa linha), uma
+   célula de título mesclada (`| OBJETIVO | |` seguido de `| :--- | :--- |`) ou uma linha
+   só em negrito (`**Objetivo**`); `**Objetivo:** texto` abre o objetivo com o texto da
+   própria linha. A seção do objetivo (`Objetivo`, `Objetivos`, `Objetivo geral`,
+   `Objetivo oficial da UC`...) vira a descrição do curso e vai até o próximo título; as
+   outras seções (análise da turma, lacunas, estratégias, conferência) não entram.
+   **Capacidades e conhecimentos** são linhas que começam pelo código (`CB1`, `CT1`,
+   `CS2`, `K1.2`), em lista ou tabela: marcadores `-`, `*`, `+`, `•`, `◦`, `▪`, `·`, `–`
+   ou lista numerada (`1.`, `1)`), com `—`, `–`, `-`, `:` ou `.` entre o código e o
+   texto (sem marcador, o separador é obrigatório: `CT1 e CT2 são avaliadas juntas.` é
+   texto comum), com ou sem linha em branco entre os itens (`• CT1 — Identificar...`,
+   `- **CT2:** Usar...`, `| K1.1 | Definição |`). O texto precisa ter letra (a linha
+   `| K1 | 3 | 5 |` de uma tabela de contagem não conta) e vale a primeira vez que o
+   código aparece. `K1.1` fica ligado ao `K1` (hierarquia). Tipos do perfil padrão:
+   `CB` (básicas), `CT` (técnicas), `CS` (socioemocionais) e `K` (conhecimentos).
+   `fichas/FICHA_UC_UCEX.md` é uma ficha inventada com a estrutura de uma ficha de
+   verdade (tabelas de uma coluna, `•` e `—`, `Turma / Turno`, ⚠️ nas lacunas).
+   Só uma ficha por pasta: com outro arquivo cujo nome também começa
    por `FICHA` (`FICHA_AVALIACAO.md`), vale a `FICHA_UC_...`; um arquivo `FICHA...` sem
    nenhum desses campos não é usado como ficha.
 3. **Apostila**: um `.md` por unidade de leitura. O título é o primeiro `# Título`.
@@ -84,8 +116,41 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    código é do exercício). Página montada por programa (sem texto no HTML) ou quase toda
    interativa (campos de resposta ou lugares que o script preenche, e menos de 80 palavras
    sem eles; o destino vazio de um link da página e o script de fórmulas ou de tema não
-   contam) não se converte: vai como ZIP escondido, com o aviso, e o aviso do módulo diz
-   que ele ficou sem unidade. Prefira sempre o `.md`.
+   contam) não se converte em texto.
+   **Página web (fase 4, AG9c).** A apostila HTML com programa, estilo próprio, quadro
+   (`iframe`), campo, botão ou evento (`on...`), a que o conversor não leu e o simulador
+   (`simuladores/<nome>/index.html`) também são guardados **como a página é**: num ZIP
+   `<...>.pagina-web.zip` ligado à unidade (`files` da unidade, `type: 'pagina-web'`), com
+   a página de entrada e tudo o que ela cita (estilo, programa, imagens, fontes, inclusive
+   de uma pasta comum como `assets/`). É o que o aluno abre por padrão, numa área protegida
+   do leitor, sem internet e sem os dados do IClass; o texto convertido fica como "Versão
+   em texto". A página sem texto convertido (montada por programa, o simulador) entra com
+   uma versão em texto curta que diz o que ela é. A versão HTML rica de um `.md` também
+   vira a página web da unidade do `.md`. As marcas `data-iclass-secao="..."` e
+   `data-iclass-atividade="..."` declaram os ids que a página pode avisar no progresso
+   (veja o guia); valem só os das páginas da própria apostila. **Cada ZIP leva só o que é
+   da unidade**: a página, os arquivos da pasta dela (menos a subpasta de outra página web,
+   como `simuladores/<nome>/`) e o que ela cita como estilo, programa, imagem ou fonte
+   (de qualquer pasta, como `assets/`). Página de outra apostila, o índice e o PDF não
+   entram, mesmo com link ("Índice", "Anterior", "Próximo", "PDF"): o token de uma unidade
+   liberada nunca serve a página de outra, que pode estar bloqueada para o aluno. Esses
+   links viram um aviso informativo (`pagina_web_links`), e o PDF da apostila continua na
+   Biblioteca do módulo (o navegador não abre PDF na área protegida). Um `<iframe>` com
+   outra página dentro da apostila não abre na área protegida (aviso `pagina_web_quadro`;
+   ao servir, o IClass troca a tag por `<x-iframe>` e também desliga `<link>` com `rel`
+   fora da lista do guia, como `prerender`). Ao servir, o IClass também reescreve o começo
+   de cada HTML (só o `<!DOCTYPE>` fica antes do programa de proteção) e manda o charset no
+   cabeçalho. Essa troca vale para `.html`, `.htm` e `.xhtml` (o `.xhtml` sai como HTML
+   comum); `.svg` e `.xml` saem como anexo (`Content-Disposition: attachment`): como
+   imagem funcionam, mas abertos como página o navegador não os mostra (um
+   `<link rel="prerender">` escrito num documento XML pediria um endereço de fora sem
+   programa nenhum). O que ainda escapa da área protegida está na seção 6 do guia.
+   Página que, com tudo o que usa, passa do limite de um arquivo do pacote fica só com o
+   texto (aviso `pagina_web_grande`); arquivo citado que falta vira aviso
+   (`pagina_web_faltando`). A importação só em texto (sem página web) continua
+   existindo como opção do planejador (`paginaWeb: false`): nela, a página não convertida
+   vai como ZIP escondido, com o aviso, e o aviso do módulo diz que ele ficou sem
+   unidade. Prefira sempre o `.md` para o texto.
 4. **Links e imagens**: caminhos relativos à apostila (`imagens/fluxograma.svg`,
    `anexos/lista.pdf`, `../SA2_Variaveis/apostila.md`). Nome com espaço vai entre
    `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila
@@ -100,7 +165,8 @@ material e para quem escreve um perfil novo. `uc-exemplo/` é uma unidade **inve
    a equipe" e a pasta original continua valendo.
 6. **Fica de fora**: programas (`.exe`, `.bat`, `.jar`...), `README`, `LEIAME`,
    `CHANGELOG`, `checklist`, e o estilo, programa e fonte das páginas HTML (`.css`, `.js`,
-   numa pasta comum como `assets/`), que só vão dentro do ZIP de uma apostila HTML. Tipos
+   numa pasta comum como `assets/`), que só vão dentro do ZIP de uma página web (ou, só em
+   texto, do ZIP escondido de uma apostila HTML). Tipos
    que o IClass não mostra direto (`.py`, `.ino`...) entram dentro de um ZIP.
 7. **Manifesto** (opcional): `manifesto.json` com `{"arquivos": [{"caminho", "sha256"}]}`
    ou um `SHA256SUMS` no formato do `sha256sum`. Arquivo diferente ou faltando vira aviso.
@@ -134,9 +200,10 @@ simuladores nunca viram módulo.
 Nada disso recusa a pasta: nome fora do padrão, ficha faltando ou link quebrado viram
 avisos no relatório da importação. Só é recusada a pasta sem nada para os alunos (sem
 apostila, PDF, planilha ou documento): imagens que nenhuma apostila cita e o material do
-professor, sozinhos, não formam um curso. A apostila HTML que não virou unidade (montada
-por programa, quase toda interativa ou importada sem o conversor) também não conta: vai
-escondida, e a pasta que só tinha ela é recusada, com o motivo.
+professor, sozinhos, não formam um curso. Na importação só em texto (`paginaWeb: false`), a
+apostila HTML que não virou unidade (montada por programa, quase toda interativa ou
+importada sem o conversor) também não conta: vai escondida, e a pasta que só tinha ela é
+recusada, com o motivo. Com a página web (o padrão), ela vira unidade pela página.
 
 ## Refazer o manifesto
 
@@ -147,5 +214,7 @@ find . -type f ! -name SHA256SUMS ! -name manifesto.json -print0 | sort -z | xar
 ```
 
 O `uc-exemplo/manifesto.json` está em JSON; depois de mudar um arquivo do exemplo,
-refaça o sha256 dele (os testes conferem os 18 arquivos). Os arquivos de texto do exemplo
+refaça o sha256 dele (os testes conferem os 18 arquivos). O `pagina-web-exemplo/` não tem
+manifesto: os testes da página web (`unitPaginasWeb.test.js` e o e2e
+`test/e2e/pagina-web.spec.js`) leem os quatro arquivos dele direto. Os arquivos de texto do exemplo
 usam LF; os testes desfazem o CRLF de um checkout do Windows antes de conferir.

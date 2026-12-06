@@ -48,6 +48,15 @@ export function unitKey(unit) {
   return unit ? (unit.apostilaKey || unit.key) : undefined
 }
 
+// Unidade com página web (fase 4, AG9c): um arquivo da unidade marcado como 'pagina-web'
+// ou com o nome '<...>.pagina-web.zip' (a mesma regra de backend/utils/paginaWeb.js).
+const PAGINA_WEB_ZIP = /\.pagina-web\.zip$/i
+export function unitHasPaginaWeb(unit) {
+  const files = unit && Array.isArray(unit.files) ? unit.files : []
+  return files.some((file) => file && typeof file.path === 'string' && /^\/uploads\/[^/]+\.zip$/i.test(file.path)
+    && (file.type === 'pagina-web' || PAGINA_WEB_ZIP.test(String(file.name || '')) || PAGINA_WEB_ZIP.test(file.path)))
+}
+
 export function normalizeUnit(mod, unit, index) {
   return {
     key: unitKey(unit),
@@ -55,6 +64,7 @@ export function normalizeUnit(mod, unit, index) {
     title: unit.name || unit.title || `Unidade ${index + 1}`,
     moduleKey: mod.id || mod.key || mod.title || mod.name || 'module',
     moduleTitle: mod.title || mod.name || mod.id || 'Módulo',
+    ...(unitHasPaginaWeb(unit) ? { paginaWeb: true } : {}),
   }
 }
 
