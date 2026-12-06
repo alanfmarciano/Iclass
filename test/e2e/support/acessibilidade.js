@@ -23,8 +23,9 @@
 //      iframe da página, só com as regras de conteúdo (as de documento, como título e
 //      idioma, são da página de fora), e o conteúdo deles é auditado junto (quadros diz
 //      quantos; o visor de PDF e o quadro que não carregou ficam de fora, com o motivo);
-//   6. rola por partes as regiões com rolagem lateral (tabelas largas no celular) e mede de
-//      novo o contraste do que estava fora da parte visível (a largura da janela não muda);
+//   6. rola por partes as regiões com rolagem lateral (tabelas largas no celular) e as caixas
+//      de altura fixa que rolam por dentro (o texto de um documento numa caixa de 36rem) e
+//      mede de novo o contraste do que estava fora da parte visível (a janela não muda);
 //   7. tira a neutralização (as animações de CSS retomam do ponto em que estavam, sem a tela
 //      "entrar" de novo) e volta a altura da janela e a rolagem nos dois sentidos, para o
 //      spec continuar a usar a tela como estava.
@@ -514,6 +515,13 @@ async function desligarNeutralizacao(page) {
 // inteiro em alguma posição; texto mais largo que isso e região com rolagem lateral dentro
 // de outra continuam como incompletos (e contam para o limite de 25%). No fim a rolagem
 // lateral volta ao ponto em que estava.
+//
+// O mesmo vale para a caixa de altura fixa que rola por dentro na vertical (o texto do
+// documento na Privacidade, numa caixa de 36rem): a janela que cresce na altura não muda a
+// altura dela, e o que está abaixo da parte visível da caixa ficava "parcialmente encoberto"
+// (na varredura das telas do AG23, 37% dos nós de contraste do /lgpd a 375 px). A caixa é
+// rolada por partes na vertical, do mesmo jeito (passo de meia altura visível), com a conta
+// em contraste.rolagemVertical. Região que rola nos dois sentidos é rolada nos dois.
 const MAXIMO_POSICOES_ROLAGEM_LATERAL = 40;
 
 // Iframes (a Biblioteca do aluno, simuladores de material): o axe da página não entra neles
@@ -679,7 +687,7 @@ async function auditarQuadros(page, { tags, excluir, incluir, regras }) {
   return { quadros, resultados };
 }
 
-async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) {
+async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral, rolarVertical }) {
   await carregarAxe(page.mainFrame());
   const { quadros, resultados: dosQuadros } = await auditarQuadros(page, { tags, excluir, incluir, regras });
   const bruto = await page.evaluate(async ({
@@ -688,6 +696,7 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
     incluir: seletoresDentro,
     regras: regrasAxe,
     rolarLateral: medirRolagemLateral,
+    rolarVertical: medirRolagemVertical,
     maximoPosicoes,
     dosQuadros: resultadosDosQuadros,
   }) => {
@@ -731,42 +740,63 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
     };
     const regraContraste = lista => lista.find(item => item.id === 'color-contrast');
 
-    // Nós de contraste incompletos dentro de uma região que rola de lado, agrupados pela
-    // região mais próxima.
+    // Nós de contraste incompletos dentro de uma região que rola de lado (ou, na caixa de
+    // altura fixa, na vertical), agrupados pela região mais próxima.
     const rolagemLateral = { regioes: 0, posicoes: 0, aprovados: 0, violacoes: 0 };
+    const rolagemVertical = { regioes: 0, posicoes: 0, aprovados: 0, violacoes: 0 };
     const incompletoInicial = regraContraste(resultados.incomplete);
-    const regioes = new Map();
-    if (medirRolagemLateral && incompletoInicial) {
+    const regioes = new Map(); // região -> { elementos, lateral, vertical }
+    const sentidos = elemento => {
+      const estilo = getComputedStyle(elemento);
+      return {
+        lateral: medirRolagemLateral && /(auto|scroll)/.test(estilo.overflowX) && elemento.scrollWidth > elemento.clientWidth + 1,
+        vertical: medirRolagemVertical && /(auto|scroll)/.test(estilo.overflowY) && elemento.scrollHeight > elemento.clientHeight + 1,
+      };
+    };
+    if ((medirRolagemLateral || medirRolagemVertical) && incompletoInicial) {
       for (const no of incompletoInicial.nodes) {
         // Todo nó incompleto dentro da região entra: fora da parte visível o axe às vezes
         // dá outro motivo (shortTextContent) em vez de elmPartiallyObscured.
         if (!no.element) continue;
         for (let pai = no.element.parentElement; pai && pai !== document.body && pai !== document.documentElement; pai = pai.parentElement) {
-          if (!/(auto|scroll)/.test(getComputedStyle(pai).overflowX) || pai.scrollWidth <= pai.clientWidth + 1) continue;
-          if (!regioes.has(pai)) regioes.set(pai, []);
-          regioes.get(pai).push(no.element);
+          const { lateral, vertical } = sentidos(pai);
+          if (!lateral && !vertical) continue;
+          if (!regioes.has(pai)) regioes.set(pai, { elementos: [], lateral, vertical });
+          regioes.get(pai).elementos.push(no.element);
           break;
         }
       }
     }
     const quadros = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const desfecho = new Map(); // elemento -> { violacao, nó do axe, regra }
+    const desfecho = new Map(); // elemento -> { violacao, nó do axe, regra, conta }
     const outroMotivo = new Map(); // elemento -> nó do axe incompleto por outro motivo
-    for (const [regiao, elementos] of regioes) {
-      const inicio = regiao.scrollLeft;
-      const fim = regiao.scrollWidth - regiao.clientWidth;
-      const passo = Math.max(1, Math.floor(regiao.clientWidth / 2));
-      const posicoes = [];
-      for (let posicao = 0; posicao < fim && posicoes.length < maximoPosicoes - 1; posicao += passo) posicoes.push(posicao);
-      posicoes.push(fim);
-      rolagemLateral.regioes += 1;
+    // Posições de 0 ao fim com passo de meia parte visível (o fim sempre entra); no sentido
+    // que não rola, só a posição em que a região já está.
+    const posicoesDe = (rola, inicio, fim, visivel, maximo) => {
+      if (!rola) return [inicio];
+      const lista = [];
+      const passo = Math.max(1, Math.floor(visivel / 2));
+      for (let posicao = 0; posicao < fim && lista.length < maximo - 1; posicao += passo) lista.push(posicao);
+      lista.push(fim);
+      return lista;
+    };
+    for (const [regiao, { elementos, lateral, vertical }] of regioes) {
+      const inicio = { left: regiao.scrollLeft, top: regiao.scrollTop };
+      const verticais = posicoesDe(vertical, inicio.top, regiao.scrollHeight - regiao.clientHeight, regiao.clientHeight, maximoPosicoes);
+      const laterais = posicoesDe(lateral, inicio.left, regiao.scrollWidth - regiao.clientWidth, regiao.clientWidth,
+        Math.max(2, Math.floor(maximoPosicoes / verticais.length)));
+      const posicoes = verticais.flatMap(top => laterais.map(left => ({ left, top })));
+      // A região que rola de lado conta como lateral (como antes); a caixa que só rola na
+      // vertical, como vertical.
+      const conta = lateral ? rolagemLateral : rolagemVertical;
+      conta.regioes += 1;
       try {
         for (const posicao of posicoes) {
           const pendentes = elementos.filter(elemento => !desfecho.has(elemento));
           if (!pendentes.length) break;
-          regiao.scrollTo({ left: posicao, behavior: 'instant' });
+          regiao.scrollTo({ ...posicao, behavior: 'instant' });
           await quadros();
-          rolagemLateral.posicoes += 1;
+          conta.posicoes += 1;
           const parcial = await window.axe.run({ include: pendentes }, {
             runOnly: { type: 'rule', values: ['color-contrast'] },
             elementRef: true,
@@ -774,7 +804,7 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
           for (const [lista, violacao] of [[parcial.violations, true], [parcial.passes, false]]) {
             const item = regraContraste(lista);
             for (const no of item ? item.nodes : []) {
-              if (pendentes.includes(no.element)) desfecho.set(no.element, { violacao, no, item });
+              if (pendentes.includes(no.element)) desfecho.set(no.element, { violacao, no, item, conta });
             }
           }
           // Visível, mas ainda sem medida por outro motivo (texto curto demais, por exemplo):
@@ -785,7 +815,7 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
           }
         }
       } finally {
-        regiao.scrollTo({ left: inicio, behavior: 'instant' });
+        regiao.scrollTo({ ...inicio, behavior: 'instant' });
       }
     }
     if (incompletoInicial && outroMotivo.size) {
@@ -800,7 +830,7 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
       // Tira os nós resolvidos do "incompleto" e põe cada um no aprovado ou na violação.
       incompletoInicial.nodes = incompletoInicial.nodes.filter(no => !desfecho.has(no.element));
       if (!incompletoInicial.nodes.length) resultados.incomplete.splice(resultados.incomplete.indexOf(incompletoInicial), 1);
-      for (const [elemento, { violacao, no, item }] of desfecho) {
+      for (const [elemento, { violacao, no, item, conta }] of desfecho) {
         const lista = violacao ? resultados.violations : resultados.passes;
         let destino = regraContraste(lista);
         if (!destino) {
@@ -808,8 +838,8 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
           lista.push(destino);
         }
         destino.nodes.push({ ...no, element: elemento });
-        if (violacao) rolagemLateral.violacoes += 1;
-        else rolagemLateral.aprovados += 1;
+        if (violacao) conta.violacoes += 1;
+        else conta.aprovados += 1;
       }
     }
 
@@ -830,10 +860,11 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
         incompletos: contrasteIncompleto ? contrasteIncompleto.nodes.length : 0,
         motivosIncompletos,
         rolagemLateral,
+        rolagemVertical,
       },
       versaoAxe: window.axe.version,
     };
-  }, { tags, excluir, incluir, regras, rolarLateral, maximoPosicoes: MAXIMO_POSICOES_ROLAGEM_LATERAL, dosQuadros });
+  }, { tags, excluir, incluir, regras, rolarLateral, rolarVertical, maximoPosicoes: MAXIMO_POSICOES_ROLAGEM_LATERAL, dosQuadros });
   return { ...bruto, quadros };
 }
 
@@ -847,6 +878,8 @@ async function rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral }) 
  *   caber o conteúdo que rola, para o axe medir o contraste abaixo da dobra
  * @param {boolean} [opcoes.rolarLateral=true] rola por partes as regiões com rolagem lateral
  *   (tabelas largas no celular) para o axe medir o contraste do que fica fora da parte visível
+ * @param {boolean} [opcoes.rolarVertical=true] rola por partes, na vertical, as caixas de altura
+ *   fixa que rolam por dentro (a janela que cresce não muda a altura delas)
  * @param {'claro'|'escuro'} [opcoes.tema] tema a aplicar antes de auditar (fica aplicado depois;
  *   auditarTemas volta ao tema do começo); sem ele, audita no tema em que a tela está
  * @param {string[]} [opcoes.excluir] seletores CSS fora da auditoria
@@ -862,6 +895,7 @@ async function auditarTela(page, contexto, opcoes = {}) {
     neutralizar = true,
     expandir = true,
     rolarLateral = true,
+    rolarVertical = true,
     tema,
     excluir = [],
     incluir = [],
@@ -880,7 +914,7 @@ async function auditarTela(page, contexto, opcoes = {}) {
     if (tamanhoOriginal) await expandirAltura(page, tamanhoOriginal);
     if (neutralizar) await ligarNeutralizacao(page);
     else await esperarQuadros(page);
-    const bruto = await rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral });
+    const bruto = await rodarAxe(page, { tags, excluir, incluir, regras, rolarLateral, rolarVertical });
     const estado = await page.evaluate(() => ({
       url: window.location.pathname + window.location.search,
       tema: document.documentElement.getAttribute('data-theme'),
@@ -951,10 +985,10 @@ function descreverResultado(resultado) {
     ? resultado.violacoes.map(v => `${v.id} (${v.impacto || 'sem impacto'}, ${v.nos} ${v.nos === 1 ? 'nó' : 'nós'}): ${v.alvos.slice(0, 5).join(' | ')}`).join('\n  ')
     : 'nenhuma';
   const percentual = Math.round(contraste.fracaoIncompleta * 1000) / 10;
-  const rolagem = contraste.rolagemLateral;
-  const lateral = rolagem && rolagem.regioes
-    ? `; rolagem lateral: ${rolagem.regioes} ${rolagem.regioes === 1 ? 'região' : 'regiões'} em ${rolagem.posicoes} posições, ${rolagem.aprovados} aprovados e ${rolagem.violacoes} com violação a mais`
-    : '';
+  const porPartes = (nome, rolagem) => (rolagem && rolagem.regioes
+    ? `; rolagem ${nome}: ${rolagem.regioes} ${rolagem.regioes === 1 ? 'região' : 'regiões'} em ${rolagem.posicoes} posições, ${rolagem.aprovados} aprovados e ${rolagem.violacoes} com violação a mais`
+    : '');
+  const lateral = porPartes('lateral', contraste.rolagemLateral) + porPartes('vertical', contraste.rolagemVertical);
   const { quadros } = resultado;
   const linhas = [
     `${resultado.contexto} — ${resultado.url}, tema ${resultado.tema || 'desconhecido'}${resultado.temaForcado ? ' (forçado)' : ''}, ${resultado.largura} px (altura auditada ${resultado.alturaAuditada} px)${resultado.neutralizado ? '' : ', sem neutralizar o fundo'}`,
