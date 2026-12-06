@@ -29,8 +29,9 @@
 //       experimental do node, require de um módulo ESM) em código, package.json, workflow do
 //       GitHub e .bat/.cmd/.ps1. Única exceção: o script test:coverage:backend do
 //       package.json, que não está em suíte nenhuma (EXCECOES_R1). O glob do fs é procurado no
-//       arquivo inteiro: desestruturação em várias linhas, fs['glob'], import() e um nome que
-//       guarda o módulo (const arquivos = require('fs')) também contam. As APIs citadas numa
+//       arquivo inteiro: desestruturação em várias linhas, fs['glob'], import(), um nome que
+//       guarda o módulo (const arquivos = require('fs')) e o encadeamento opcional
+//       (fs?.globSync, fs.promises?.glob, fs?.['glob']) também contam. As APIs citadas numa
 //       mensagem entre aspas ou num comentário no fim da linha não contam (não há
 //       padroes-permitido na R1); o módulo e a opção experimental contam também entre aspas.
 //   R2  marcador de conflito do git (sete '<', '|' ou '>' no começo da linha; sete '=' sozinhos
@@ -56,10 +57,12 @@
 //       fontSize="14" / fontSize={12} do SVG (contrato C-MODOS: texto em rem, para a
 //       ampliação da fonte funcionar).
 // R4 a R7 e R11 olham só o código do produto (sem *.test.* e sem test/), e linhas que são
-// só comentário não contam. Na R4, R5 e R6 a chamada conta só no código: o nome numa
-// mensagem entre aspas, num comentário no fim da linha ou no texto de uma tag JSX
-// ('<p>Um alert (importante)</p>') não conta; o '(' na linha de baixo conta. Exceção justificada (R3 a R7, R10 e R11): comentário
-// 'padroes-permitido: <motivo>' na própria linha ou sozinho na linha de cima (K3).
+// só comentário não contam. Na R4, R5 e R6 a chamada conta também com encadeamento opcional
+// (fetch?.(, window?.confirm(, window.confirm?.(, win?.print(), janela?.['print']()), e só
+// no código: o nome numa mensagem entre aspas, num comentário no fim da linha ou no texto de
+// uma tag JSX ('<p>Um alert (importante)</p>') não conta; o '(' na linha de baixo conta.
+// Exceção justificada (R3 a R7, R10 e R11): comentário 'padroes-permitido: <motivo>' na
+// própria linha ou sozinho na linha de cima (K3).
 // A dívida só reprova quando sobe (D5): arquivo novo na regra ou contagem acima da gravada.
 // Quando a contagem cai, sai um aviso; quem corrigiu não edita a dívida.
 'use strict';
@@ -144,8 +147,12 @@ const NOME_GLOB_DO_FS = 'glob do fs';
 const MODULO_FS = String.raw`['"\`](?:node:)?fs(?:\/promises)?['"\`]`;
 const CARREGA_FS = String.raw`(?:require|import)\(\s*${MODULO_FS}\s*\)`;
 const OBJETO_FS = String.raw`(?:\b[\w$]*(?:fs|Fs|FS)[\w$]*(?![\w$])|\bpromises(?![\w$])|\(\s*await\s+${CARREGA_FS}\s*\)|\brequire\(\s*${MODULO_FS}\s*\))`;
-const ACESSO_PROMISES = String.raw`(?:\.\s*promises(?![\w$])|\[\s*['"\`]promises['"\`]\s*\])`;
-const ACESSO_GLOB = String.raw`(?:\.\s*glob(?:Sync)?(?![\w$])|\[\s*['"\`]glob(?:Sync)?['"\`]\s*\])`;
+// Acesso a membro com '.', com encadeamento opcional ('?.') e por colchete ('[...]', '?.[...]'):
+// fs?.globSync, fs.promises?.glob e fs?.['glob'] contam como fs.globSync (J0, médio do AG22).
+const PONTO = String.raw`(?:\?\.|\.)`;
+const COLCHETE = String.raw`(?:\?\.\s*)?\[`;
+const ACESSO_PROMISES = String.raw`(?:${PONTO}\s*promises(?![\w$])|${COLCHETE}\s*['"\`]promises['"\`]\s*\])`;
+const ACESSO_GLOB = String.raw`(?:${PONTO}\s*glob(?:Sync)?(?![\w$])|${COLCHETE}\s*['"\`]glob(?:Sync)?['"\`]\s*\])`;
 // { ... } com um nível de chaves dentro ({ promises: { glob } }), sem atravessar um ';'.
 const CHAVES = String.raw`\{((?:[^{};]|\{[^{};]*\})*)\}`;
 const TEM_GLOB = /\bglob(?:Sync)?\b/;
@@ -457,7 +464,7 @@ function globsDoFs(codigo) {
         if (achado >= 0) indices.push(m.index + m[0].indexOf(dentro) + achado);
     };
     // Desestruturação (numa linha ou em várias) do módulo ou de um objeto do fs.
-    for (const m of codigo.matchAll(new RegExp(String.raw`${CHAVES}\s*=\s*(?:await\s+)?(?:${CARREGA_FS}|${obj})(?:\s*${ACESSO_PROMISES})?(?![\w$(.[])`, 'g'))) noGrupo(m, 1);
+    for (const m of codigo.matchAll(new RegExp(String.raw`${CHAVES}\s*=\s*(?:await\s+)?(?:${CARREGA_FS}|${obj})(?:\s*${ACESSO_PROMISES})?(?![\w$(.[]|\s*\?\.)`, 'g'))) noGrupo(m, 1);
     // import { glob } from 'fs', export { globSync } from 'node:fs'.
     for (const m of codigo.matchAll(new RegExp(String.raw`\b(?:import|export)\s+(?:[\w$]+\s*,\s*)?\{([^{}]*)\}\s*from\s*${MODULO_FS}`, 'g'))) noGrupo(m, 1);
     // import('fs').then(({ glob }) => ...).
@@ -642,8 +649,9 @@ function abreParenteses(match, linhas, indice) {
     return match[match.length - 1] === '(' || /^\s*\(/.test(linhas[indice + 1] || '');
 }
 
-// fetch(, window.fetch(, globalThis['fetch'](, e fetch no fim da linha com o '(' na de baixo.
-const PADRAO_R4 = /(?<![\w$.])(?:(?:window|globalThis|self)\s*(?:\.\s*|\[\s*['"`]))?fetch(?:['"`]\s*\])?\s*(\(|$)/;
+// fetch(, window.fetch(, globalThis['fetch'](, e fetch no fim da linha com o '(' na de baixo;
+// também com encadeamento opcional: fetch?.(, window.fetch?.(, window?.fetch(, window?.['fetch'](.
+const PADRAO_R4 = /(?<![\w$.])(?:(?:window|globalThis|self)\s*(?:\??\.\s*|(?:\?\.\s*)?\[\s*['"`]))?fetch(?:['"`]\s*\])?\s*(?:\?\.\s*)?(\(|$)/;
 function verificarR4(rel, texto) {
     if (rel === 'web/src/lib/api.js' || extensao(rel) === '.css') return [];
     return porLinha(rel, texto, PADRAO_R4, {
@@ -660,8 +668,9 @@ function verificarR4(rel, texto) {
 function verificarR5(rel, texto) {
     if (extensao(rel) === '.css') return [];
     // window.confirm(, globalThis.alert(, self.prompt(, window['confirm'](, também com o '('
-    // na linha de baixo; sem objeto, veja abaixo.
-    const padrao = /(?<![\w.$])((?:window|globalThis|self)\s*(?:\.\s*|\[\s*['"`]))?(confirm|prompt|alert)(?:['"`]\s*\])?\s*(\(|$)/;
+    // na linha de baixo e com encadeamento opcional (window.confirm?.(, window?.confirm(,
+    // window?.['alert'](, confirm?.(); sem objeto, veja abaixo.
+    const padrao = /(?<![\w.$])((?:window|globalThis|self)\s*(?:\??\.\s*|(?:\?\.\s*)?\[\s*['"`]))?(confirm|prompt|alert)(?:['"`]\s*\])?\s*(?:\?\.\s*)?(\(|$)/;
     return porLinha(rel, texto, padrao, {
         filtro: (match, linha, indice, linhas, tipos) => {
             if (!chamadaNoCodigo(linha, tipos, match.index) || !abreParenteses(match, linhas, indice)) return false;
@@ -673,8 +682,9 @@ function verificarR5(rel, texto) {
     });
 }
 
-// janela.print(), window['print'](), também com o '(' na linha de baixo.
-const PADRAO_R6 = /(?<![\w$])[\w$]+\s*(?:\.\s*print|\[\s*['"`]print['"`]\s*\])\s*(\(|$)/;
+// janela.print(), window['print'](), também com o '(' na linha de baixo e com encadeamento
+// opcional (window.print?.(), win?.print(), iframe.contentWindow?.print(), janela?.['print']()).
+const PADRAO_R6 = /(?<![\w$])[\w$]+\s*(?:\??\.\s*print|(?:\?\.\s*)?\[\s*['"`]print['"`]\s*\])\s*(?:\?\.\s*)?(\(|$)/;
 function verificarR6(rel, texto) {
     if (rel === 'web/src/lib/printDocument.js' || extensao(rel) === '.css') return [];
     return porLinha(rel, texto, PADRAO_R6, {

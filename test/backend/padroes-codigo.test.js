@@ -327,6 +327,62 @@ test('[UC-PADROES-001] R4 a R7 e R11: texto de tela e mensagem não contam; colc
     assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/features/x/Grafico.jsx', r11b)), [1, 2]);
 });
 
+test('[UC-PADROES-001] R1, R4, R5 e R6: encadeamento opcional (?. e ?.[) conta como a chamada sem ele; uso legítimo não conta', t => {
+    const G = GLOB.slice(1);
+    // R1: o glob do fs com '?.' e '?.[' (médio da revisão do AG22, corrigido na J0).
+    const r1 = [
+        `fs?.${G}Sync('*.js')`,
+        `fs.promises?.${G}('*.js')`,
+        `fs?.['${G}']('x')`,
+        `fs?.promises?.${G}('x')`,
+        `fs.promises?.['${G}Sync']('x')`,
+        `require('node:fs')?.${G}Sync('x')`,
+        `(await import('fs'))?.${G}('x')`,
+        ["const arq = require('fs');", 'const p2 = arq?.promises;', `p2?.${G}('x')`].join('\n'),
+        `const { ${G} } = fs?.promises;`,
+    ];
+    for (const trecho of r1) {
+        const itens = padroes.verificarR1('backend/utils/listaOpcional.js', trecho);
+        assert.equal(itens.length, 1, `devia contar: ${trecho}`);
+        assert.equal(itens[0].detalhe, 'glob do fs');
+    }
+    for (const trecho of [`fs${GLOB}Sync('*.js')`, `fs.promises${GLOB}('*.js')`, `fs['${G}']('x')`]) {
+        assert.equal(padroes.verificarR1('backend/x.js', trecho).length, 1, `sem encadeamento continua contando: ${trecho}`);
+    }
+    for (const trecho of [`minimatch?.${G}('x')`, `const { ${G} } = fs?.readJson('x');`, `const { ${G} } = fs?.outra;`, `opcoes?.${G}`, "fs?.readFileSync('x')"]) {
+        assert.deepEqual(padroes.verificarR1('backend/x.js', trecho), [], `não devia contar: ${trecho}`);
+    }
+
+    // R4: fetch cru com '?.' (também com o '(' na linha de baixo).
+    const r4 = ["fetch?.('/api/x')", "window.fetch?.('/api/x')", "window?.fetch('/api/x')", "window?.['fetch']?.('/x')", "globalThis?.fetch?.('/x')", 'const r = await fetch?.', "  ('/api/y')", "await fetch('/z'); window.fetch('/w')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR4('web/src/lib/x.js', r4)), [1, 2, 3, 4, 5, 6, 8, 8]);
+    const r4ok = ["api?.get('/x')", 'obj.fetchData?.()', 'this.fetch?.()', 'refetch?.()', 'const f = cond ? fetch : null', "const s = 'fetch?.(x)'"].join('\n');
+    assert.deepEqual(padroes.verificarR4('web/src/lib/x.js', r4ok), []);
+
+    // R5: caixa do navegador com '?.'.
+    const r5 = ["window.confirm?.('x')", "window?.confirm('x')", "if (window.confirm?.('Imprimir?')) x()", "window?.['alert']('x')", "globalThis.prompt?.('?')", "confirm?.('x')", "window.confirm('y')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR5('web/src/features/x/Tela.jsx', r5)), [1, 2, 3, 4, 5, 6, 7]);
+    const r5ok = ['onConfirm?.()', 'dialog?.confirm()', 'props.alert?.()', 'useConfirm?.()', '<p>Use o alert?.(x) só no texto</p>'].join('\n');
+    assert.deepEqual(padroes.verificarR5('web/src/features/x/Tela.jsx', r5ok), []);
+    assert.deepEqual(padroes.verificarR5('web/src/features/x/Tela.jsx', 'function confirm() {}\nconfirm?.()'), [], 'função própria com o nome não é a caixa');
+
+    // R6: impressão direta com '?.'.
+    const r6 = ['window.print?.()', 'win?.print()', 'iframe.contentWindow?.print()', "janela?.['print']()", 'window?.print?.()', 'window.print()'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR6('web/src/features/x/Tela.jsx', r6)), [1, 2, 3, 4, 5, 6]);
+    const r6ok = ['printDocument?.({ titulo })', 'doc?.printable', 'console?.print?.()', 'opcoes?.printMode', 'printDocument({ titulo })'].join('\n');
+    assert.deepEqual(padroes.verificarR6('web/src/features/x/Tela.jsx', r6ok), []);
+    assert.deepEqual(padroes.verificarR6('web/src/lib/printDocument.js', r6), [], 'printDocument.js é o lugar da impressão');
+
+    // O caso da revisão, pelo comando: com a dívida vazia, reprova (antes saía com 0).
+    const raiz = repoDeMentira(t, {
+        'backend/utils/listaOpcional.js': `const fs = require('node:fs');\nmodule.exports = async () => fs.promises?.${G}('*.js');\n`,
+        'web/src/features/x/Imprimir.jsx': "export function imprimir(janela) {\n  if (window.confirm?.('Imprimir?')) janela?.print()\n  return window.fetch?.('/api/x')\n}\n",
+    });
+    const saida = rodarJson(raiz);
+    assert.equal(saida.status, 1);
+    assert.deepEqual(saida.resumo.falhas.map(falha => `${falha.regra} ${falha.arquivo}`).sort(), ['R1 backend/utils/listaOpcional.js', 'R4 web/src/features/x/Imprimir.jsx', 'R5 web/src/features/x/Imprimir.jsx', 'R6 web/src/features/x/Imprimir.jsx']);
+});
+
 test('[UC-PADROES-001] R9 e R10: tela grande sem teste, espaço no fim da linha e CRLF gravado no git', () => {
     const grande = linhas(padroes.LIMITE_R9 + 1);
     assert.equal(padroes.verificarR9('web/src/features/x/Grande.jsx', grande, () => false).length, 1);
