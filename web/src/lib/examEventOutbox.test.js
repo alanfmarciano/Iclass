@@ -181,6 +181,84 @@ describe('[UC-DESEMPENHO-008] fila dos eventos de antifraude da prova', () => {
     expect(stored()).toEqual([])
   })
 
+  it('saída da página com eventos na fila: só o mais antigo sai com keepalive; a volta não passa na frente da saída', async () => {
+    // Wi-Fi instável: a saída de aba e a volta ficam na fila.
+    apiPost.mockRejectedValue(networkError())
+    await enqueue(exit())
+    await enqueue({ ...base, eventType: 'exam_return', details: 'Voltou à prova' })
+    const [blur, back] = stored()
+    expect([blur.payload.eventType, back.payload.eventType]).toEqual(['tab_blur', 'exam_return'])
+    // A rede voltou e o aluno fecha ou recarrega a página antes da próxima tentativa; o
+    // servidor demora a responder o primeiro pedido.
+    apiPost.mockReset()
+    const answers = []
+    apiPost.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
+    const left = enqueue(exit({ eventType: 'exam_left', details: 'Página da prova foi fechada ou recarregada', pageExit: true }), { keepalive: true })
+    // Um pedido só, o da saída de aba, com keepalive; o resto fica no sessionStorage.
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    expect(apiPost.mock.calls[0][1]).toEqual({ ...blur.payload, eventId: blur.eventId })
+    expect(apiPost.mock.calls[0][2]).toEqual({ keepalive: true })
+    expect(stored().map((event) => event.payload.eventType)).toEqual(['tab_blur', 'exam_return', 'exam_left'])
+    const leftId = stored()[2].eventId
+
+    // A página foi embora (recarga): a nova página reenvia o que ficou, na ordem.
+    resetExamEventOutboxForTests()
+    apiPost.mockReset()
+    apiPost.mockImplementation((path, body) => Promise.resolve(body.eventId === blur.eventId ? { success: true, deduplicated: true } : { success: true }))
+    expect(await resume(ATTEMPT)).toEqual({ pending: 0 })
+    expect(sentBodies().map((body) => [body.eventType, body.eventId])).toEqual([
+      ['tab_blur', blur.eventId], ['exam_return', back.eventId], ['exam_left', leftId],
+    ])
+    expect(apiPost.mock.calls.every(([, , options]) => !options.keepalive)).toBe(true)
+    expect(stored()).toEqual([])
+    expect(await left).toBeNull()
+  })
+
+  it('saída da página que continua viva (desmontagem): depois do primeiro, os seguintes vão um por vez, na ordem', async () => {
+    apiPost.mockRejectedValue(networkError())
+    await enqueue(exit())
+    await enqueue({ ...base, eventType: 'exam_return', details: 'Voltou à prova' })
+    apiPost.mockReset()
+    const answers = []
+    apiPost.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
+    const left = enqueue(exit({ eventType: 'exam_left', pageExit: true }), { keepalive: true })
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    answers[0]({ success: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sentBodies().map((body) => body.eventType)).toEqual(['tab_blur', 'exam_return'])
+    expect(apiPost.mock.calls[1][2]).toEqual({ timeoutMs: SEND_TIMEOUT_MS })
+    answers[1]({ success: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sentBodies().map((body) => body.eventType)).toEqual(['tab_blur', 'exam_return', 'exam_left'])
+    answers[2]({ success: true, locked: true })
+    expect(await left).toEqual({ success: true, locked: true })
+    expect(stored()).toEqual([])
+  })
+
+  it('saída da página com o mais antigo já a caminho num pedido comum: vai uma cópia dele com keepalive e a saída espera', async () => {
+    const answers = []
+    apiPost.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
+    const blurDone = enqueue(exit())
+    const [blur] = stored()
+    expect(apiPost.mock.calls[0][2]).toEqual({ timeoutMs: SEND_TIMEOUT_MS })
+    const left = enqueue(exit({ eventType: 'exam_left', pageExit: true }), { keepalive: true })
+    // A cópia leva o mesmo eventId (o servidor descarta a que chegar depois); a saída da
+    // página não sai antes da saída de aba.
+    expect(apiPost).toHaveBeenCalledTimes(2)
+    expect(apiPost.mock.calls[1][1]).toEqual({ ...blur.payload, eventId: blur.eventId })
+    expect(apiPost.mock.calls[1][2]).toEqual({ keepalive: true })
+    // Uma segunda saída da página não manda outra cópia.
+    enqueue(exit({ eventType: 'exam_left', details: 'de novo', pageExit: true }), { keepalive: true })
+    expect(apiPost).toHaveBeenCalledTimes(2)
+    answers[1]({ success: true, deduplicated: true })
+    answers[0]({ success: true })
+    expect(await blurDone).toEqual({ success: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sentBodies().map((body) => body.eventType)).toEqual(['tab_blur', 'tab_blur', 'exam_left'])
+    answers[2]({ success: true })
+    expect(await left).toEqual({ success: true })
+  })
+
   it('flush manda o que ficou na hora (sem esperar a próxima tentativa) e respeita o prazo', async () => {
     apiPost.mockRejectedValueOnce(networkError()).mockResolvedValue({ success: true })
     await enqueue(exit())

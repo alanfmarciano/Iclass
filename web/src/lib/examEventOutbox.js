@@ -20,8 +20,11 @@
 // - o servidor ignora o eventId repetido na mesma tentativa (backend/utils/
 //   proctoringIndex.js): se o primeiro pedido chegou e só a resposta se perdeu, a nova
 //   tentativa não dobra a saída no Monitor;
-// - a saída da página (pagehide) continua com keepalive e também entra na fila: se o
-//   pedido não sair, a página recarregada reenvia (resume) com o mesmo eventId;
+// - a saída da página (pagehide) continua com keepalive e também entra na fila. Com
+//   keepalive sai só um pedido, o do evento mais antigo da fila (o navegador não espera
+//   a resposta de um para mandar o seguinte, e mandar a fila inteira de uma vez deixava a
+//   volta chegar antes da saída que ela desfaz); o resto fica no sessionStorage e a
+//   página recarregada reenvia (resume) na ordem, com o mesmo eventId;
 // - até 50 eventos por tentativa; acima disso sai o mais antigo depois do primeiro (a
 //   primeira saída, que trava, fica); evento com mais de 1 h 55 min não é reenviado (o
 //   servidor lembra o eventId por 2 h);
@@ -196,6 +199,7 @@ function scheduleRetry(queue) {
 async function send(queue, event, { keepalive = false } = {}) {
   const generation = queue.generation
   event.tries += 1
+  if (keepalive) event.keepaliveSent = true
   persist(queue)
   const body = { ...event.payload, eventId: event.eventId }
   const options = keepalive ? { keepalive: true } : { timeoutMs: SEND_TIMEOUT_MS }
@@ -231,8 +235,10 @@ async function send(queue, event, { keepalive = false } = {}) {
 // Manda a fila na ordem, um por vez, até esvaziar ou um envio pedir nova tentativa.
 // Pedido de passada com outra em andamento (evento novo, flush, conexão de volta) vira a
 // passada seguinte, logo depois dela, sem esperar a próxima tentativa marcada.
+// keepalive: o primeiro envio da passada vai com keepalive (saída da página); os
+// seguintes, se a página continuar, vão como pedido comum, um por vez.
 // Devolve a promessa da passada.
-function drain(queue) {
+function drain(queue, { keepalive = false } = {}) {
   if (queue.running) {
     if (!queue.next) {
       queue.next = queue.running.then(() => {
@@ -245,11 +251,12 @@ function drain(queue) {
   }
   cancelTimer(queue)
   queue.running = (async () => {
+    let keepaliveNext = keepalive
     try {
       while (queue.events.length) {
         const event = queue.events[0]
         if (event.inFlight) {
-          // A cópia com keepalive (saída da página) ainda está a caminho: espera ela.
+          // Defesa: um envio deste evento ainda está a caminho; espera ele.
           await event.inFlight
           continue
         }
@@ -258,7 +265,9 @@ function drain(queue) {
           settle(event, null)
           continue
         }
-        const outcome = await send(queue, event)
+        const sending = send(queue, event, { keepalive: keepaliveNext })
+        keepaliveNext = false
+        const outcome = await sending
         if (outcome === 'stop') return
         if (outcome === 'retry') {
           scheduleRetry(queue)
@@ -293,14 +302,29 @@ function installListeners() {
   unsubscribeConnection = subscribeConnection((state) => { if (state === 'online') onOnline() })
 }
 
-// Saída da página: a fila inteira desta tentativa sai já com keepalive (a página está
-// indo embora); o que não chegar fica no sessionStorage para a recarga.
+// Saída da página: só o evento mais antigo da fila sai já com keepalive. O navegador
+// manda pedidos com keepalive em paralelo, sem esperar a resposta do anterior; mandar a
+// fila inteira de uma vez deixava o servidor receber a volta antes da saída que ela
+// desfaz. O resto fica no sessionStorage: se a página continuar (desmontagem, volta pelo
+// histórico), a passada segue na ordem quando o primeiro responder; se a página for
+// embora, a recarga reenvia (resume) na ordem, com os mesmos eventId.
 function sendWithKeepalive(queue) {
-  queue.events.filter((event) => !event.inFlight && !expired(event)).forEach((event) => {
-    send(queue, event, { keepalive: true }).then((outcome) => {
-      if (outcome === 'retry' && !queue.timer && !queue.running) scheduleRetry(queue)
-    })
-  })
+  const head = queue.events[0]
+  if (!head) return
+  if (head.inFlight) {
+    // O mais antigo já está a caminho num pedido comum, que o navegador cancela quando a
+    // página sai: vai também uma cópia dele com keepalive (mesmo eventId; o servidor
+    // descarta a que chegar depois). Os seguintes esperam a passada em andamento.
+    if (!head.keepaliveSent) {
+      head.keepaliveSent = true
+      try {
+        Promise.resolve(api.post(EXAM_EVENT_PATH, { ...head.payload, eventId: head.eventId }, { keepalive: true })).catch(() => {})
+      } catch { /* o .catch de sempre: o aluno nunca trava por causa do registro */ }
+    }
+    return
+  }
+  queue.retryIndex = 0
+  drain(queue, { keepalive: true })
 }
 
 // Põe o evento na fila e manda. payload: o corpo do log-activity (email, studentClass,
