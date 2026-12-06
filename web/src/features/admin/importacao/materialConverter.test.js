@@ -247,9 +247,13 @@ describe('[UC-PACOTE-005] conversor de apostila HTML (materialConverter.js)', ()
   })
 })
 
+// Os casos com { paginaWeb: false } conferem a importação só em texto (AG9b). Desde a AG9c a
+// apostila HTML rica também é guardada como página web (o que o aluno abre por padrão), e a
+// que o conversor não lê vira unidade pela página web em vez de ZIP escondido: esses casos
+// estão em ucPackagePlan.test.js, no describe "[UC-MATERIAL-104]".
 describe('[UC-PACOTE-005] o plano do pacote usa o conversor por padrão', () => {
   it('a apostila só em HTML vira unidade, com a imagem embutida no pacote e o relatório da conversão', async () => {
-    const plan = await planUnitPackage(sourceFromMap(fixtureMap(), { name: 'uc-exemplo.zip' }), { now: 0 })
+    const plan = await planUnitPackage(sourceFromMap(fixtureMap(), { name: 'uc-exemplo.zip' }), { now: 0, paginaWeb: false })
     const sa2 = plan.manifest.curso.structure[1]
     expect(sa2.units).toEqual([{ id: '1', name: 'Variáveis e tipos de dados', apostilaKey: 'Apostila_LOGP_SA2_1_0', files: [] }])
     expect(plan.manifest.biblioteca.some((item) => item.originalName === 'apostila.html.zip')).toBe(false)
@@ -280,7 +284,7 @@ describe('[UC-PACOTE-005] o plano do pacote usa o conversor por padrão', () => 
       'U/FICHA_UC_Z.md': enc('Sigla: Z\n'),
       'U/SA1/apostila.md': enc('# A\n'),
       'U/SA2/app.html': enc('<title>Simulado</title><div id="app"></div><script src="app.js"></script>'),
-    }), { now: 0 })
+    }), { now: 0, paginaWeb: false })
     expect(plan.manifest.curso.structure[1].units).toEqual([])
     expect(plan.report.avisos.find((item) => item.codigo === 'conversao_falhou').mensagem).toContain('não tem texto')
     expect(plan.manifest.biblioteca.find((item) => item.originalName === 'app.html.zip')).toMatchObject({ moduleId: 'Z_SA2', hidden: true })
@@ -291,11 +295,11 @@ describe('[UC-PACOTE-005] o plano do pacote usa o conversor por padrão', () => 
 // linha, caixas de destaque falsas, link com arquivo embutido e código com acentos trocados.
 describe('[UC-PACOTE-005] conversor: página interativa, endereços e caixas (ajuste 1)', () => {
   const EXERCICIO = '<title>Exercícios interativos</title><h1>Exercícios interativos</h1><p>Clique para responder:</p><button onclick="responder()">Responder</button><div id="q"></div><script>render()</script>'
-  const plan = (map) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, enc(value)]))), { now: 0 })
+  const plan = (map, options = {}) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, enc(value)]))), { now: 0, ...options })
 
   it('página quase toda interativa (exercício montado por programa) não vira unidade quase vazia: o original fica no ZIP escondido', async () => {
     expect(() => convert(EXERCICIO)).toThrow(/quase toda interativa/)
-    const result = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': '# A\n\nVeja os [exercícios](exercicios.html).\n', 'U/SA1/exercicios.html': EXERCICIO })
+    const result = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': '# A\n\nVeja os [exercícios](exercicios.html).\n', 'U/SA1/exercicios.html': EXERCICIO }, { paginaWeb: false })
     expect(result.manifest.curso.structure[0].units.map((unit) => unit.name)).toEqual(['A'])
     expect(result.manifest.biblioteca).toEqual([expect.objectContaining({ moduleId: 'Z_SA1', originalName: 'exercicios.html.zip', hidden: true })])
     expect(result.report.avisos.find((item) => item.codigo === 'conversao_falhou').mensagem).toContain('quase toda interativa')
@@ -306,7 +310,7 @@ describe('[UC-PACOTE-005] conversor: página interativa, endereços e caixas (aj
     const converted = convert(html)
     expect(converted.guardarOriginal).toBe(true)
     expect(converted.avisos.find((item) => item.codigo === 'conversao_removido').nivel).toBe('aviso')
-    const result = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': '# A\n\nVeja os [exercícios](exercicios.html).\n', 'U/SA1/exercicios.html': html })
+    const result = await plan({ 'U/FICHA_UC_Z.md': 'Sigla: Z\n', 'U/SA1/a.md': '# A\n\nVeja os [exercícios](exercicios.html).\n', 'U/SA1/exercicios.html': html }, { paginaWeb: false })
     const units = result.manifest.curso.structure[0].units
     expect(units.map((unit) => unit.name)).toEqual(['A', 'Exercícios'])
     expect(result.manifest.biblioteca).toEqual([expect.objectContaining({ moduleId: 'Z_SA1', name: 'Exercícios (página original)', originalName: 'exercicios.html.zip', hidden: true })])
@@ -453,7 +457,7 @@ describe('[UC-PACOTE-005] conversor: interface da página, módulo vazio e acent
       'U/FICHA_UC_Z.md': 'Sigla: Z\n',
       'U/SA1/a.md': '# Primeira\n\nTexto.\n',
       'U/SA2/quiz.html': '<title>Quiz</title><h1>Quiz</h1><p>Responda:</p><div id="quiz"></div><script src="quiz.js"></script>',
-    })
+    }, { paginaWeb: false })
     expect(result.manifest.curso.structure[1]).toMatchObject({ id: 'Z_SA2', units: [] })
     const vazio = result.report.avisos.find((item) => item.codigo === 'modulo_sem_apostila')
     expect(vazio).toMatchObject({ caminho: 'SA2', nivel: 'aviso' })
@@ -468,7 +472,7 @@ describe('[UC-PACOTE-005] conversor: interface da página, módulo vazio e acent
       'U/FICHA_UC_Z.md': 'Sigla: Z\n',
       'U/SA1/apostila.html': '<html><head><title>App</title></head><body><div id="app"></div><script src="app.js"></script></body></html>',
       'U/SA1/app.js': 'x',
-    }).catch((caught) => caught)
+    }, { paginaWeb: false }).catch((caught) => caught)
     expect(error).toMatchObject({ code: 'no_units', message: expect.stringContaining('A apostila em HTML da pasta não pôde virar unidade') })
     expect(error.report.avisos.find((item) => item.codigo === 'conversao_falhou').mensagem).toContain('não tem texto')
     // Com um PDF para os alunos, a pasta entra (o módulo só com o arquivo para baixar).
@@ -476,7 +480,7 @@ describe('[UC-PACOTE-005] conversor: interface da página, módulo vazio e acent
       'U/FICHA_UC_Z.md': 'Sigla: Z\n',
       'U/SA1/apostila.html': '<html><head><title>App</title></head><body><div id="app"></div><script src="app.js"></script></body></html>',
       'U/SA1/anexos/lista.pdf': '%PDF-1.4\n',
-    })
+    }, { paginaWeb: false })
     expect(comPdf.report.avisos.find((item) => item.codigo === 'modulo_sem_apostila').mensagem).toContain('o módulo entrou só com os arquivos para baixar (1 na Biblioteca dele).')
   })
 

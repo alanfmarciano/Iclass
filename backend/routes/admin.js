@@ -2421,7 +2421,10 @@ router.get('/api/admin/student/academic', (req, res) => {
             })
             .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
         const progressMap = (db.memory.progress && db.memory.progress[email]) || {};
-        const completedUnits = Object.keys(progressMap).filter(k => progressMap[k]);
+        // '<chave>#itens' é a lista de seções e atividades de uma página web em estudo (fase 4,
+        // AG9c, paginaWebProgresso.js): não é unidade e não conta como concluída. As chaves
+        // de unidade nunca têm '#' (o mesmo filtro de studentAnalytics.js).
+        const completedUnits = Object.keys(progressMap).filter(k => !k.includes('#') && progressMap[k]);
         // Sem o registro arquivado na mesclagem de cadastros (C22), que não conta.
         const attendance = (db.memory.attendance || []).filter(a => a.studentEmail === email && !attendanceUtil.isArchivedAttendanceRecord(a)).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         // Certificados (B16): sem students.certificates (professor, Coordenação, Professor

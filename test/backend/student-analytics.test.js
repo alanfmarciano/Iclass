@@ -208,3 +208,16 @@ test('[UC-TENTATIVA-003] risco por nota usa a média mínima do critério na not
     const inteira = computeStudentDashboard(memory, email, { courseId: 'CURSO-A' });
     assert.ok(inteira.risco.reasons.includes('Média abaixo de 6,0 (5,0)'), inteira.risco.reasons.join(' | '));
 });
+
+// Fase 4, AG9c: a página web em estudo guarda as seções e atividades vistas numa chave
+// companheira '<chave>#itens' do mapa de progresso. Ela não é uma unidade: o progresso da
+// ficha (kpis.progresso, que o studentOverview também usa) não sobe por causa dela.
+test('[UC-MATERIAL-106] a chave companheira <chave>#itens da página web não conta como unidade concluída no progresso', () => {
+    const memory = memoryWithAttendance();
+    memory.courses[0].structure = [{ title: 'Módulo 1', units: [{ apostilaKey: 'Ap_1' }, { apostilaKey: 'Ap_2' }, { apostilaKey: 'Ap_web' }, { apostilaKey: 'Ap_4' }] }];
+    memory.progress = { 'aluno@teste.local': { Ap_1: true, 'Ap_web#itens': ['secao:intro', 'atividade:ohm-1'] } };
+    assert.equal(computeStudentDashboard(memory, 'aluno@teste.local').kpis.progresso, 25);
+    // Concluída a página web, a companheira sai e a unidade conta.
+    memory.progress['aluno@teste.local'] = { Ap_1: true, Ap_web: true };
+    assert.equal(computeStudentDashboard(memory, 'aluno@teste.local').kpis.progresso, 50);
+});

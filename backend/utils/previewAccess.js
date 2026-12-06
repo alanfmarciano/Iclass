@@ -91,6 +91,8 @@ const PREVIEW_READ_ROUTES = Object.freeze([
     { method: 'GET', pattern: /^\/api\/legal\/documents$/i, label: 'Termos e Política publicados' },
     { method: 'GET', pattern: /^\/api\/branding$/i, label: 'identidade visual' },
     { method: 'POST', pattern: /^\/api\/client-error$/i, label: 'aviso de erro de tela (só o registro de erros, nunca o banco)' },
+    // Fase 4, AG9c: o token curto da página web da unidade (só lê; a página sai por /pagina-web/).
+    { method: 'GET', pattern: /^\/api\/pagina-web\/acesso$/i, label: 'página web da unidade (token curto)' },
 ].map(entry => Object.freeze(entry)));
 
 // Caminho inteiro do pedido, sem a query e sem a barra do fim (como o Express casa).

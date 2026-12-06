@@ -75,8 +75,10 @@ async function buildFixturePackage(options = {}) {
     return { ...built, buffer: Buffer.from(await built.blob.arrayBuffer()) };
 }
 
+// Os três primeiros casos montam o pacote só em texto ({ paginaWeb: false }, como no AG9b).
+// Desde a AG9c o padrão também guarda a apostila HTML rica como página web: o último caso.
 test('[UC-PACOTE-005] o pacote da pasta de unidade passa pela conferência, pela prévia e pela importação do servidor', async () => {
-    const built = await buildFixturePackage();
+    const built = await buildFixturePackage({ paginaWeb: false });
     const pkg = await readCoursePackage(built.buffer, { verifyFiles: true });
     assert.equal(pkg.manifest.formato, 'iclass-curso');
     assert.equal(pkg.manifest.versao, 1);
@@ -137,6 +139,7 @@ test('[UC-PACOTE-005] com o conversor injetado, a apostila só em HTML vira unid
             markdown: '# Variáveis e tipos de dados\n\n![memória](imagens/memoria.png)\n\n![extraída](imagens/extraida-1.png)\n',
             arquivos: [{ caminho: 'imagens/extraida-1.png', data: new Uint8Array(png) }],
         }),
+        paginaWeb: false,
     });
     const memory = emptyMemory();
     const dirs = installDirs('instalacao-uc-conversor');
@@ -164,7 +167,7 @@ test('[UC-PACOTE-005] importar a mesma unidade duas vezes: sem chave renomeada e
     const dirs = installDirs('instalacao-uc-duas-vezes');
     const courses = [];
     for (const [newId, now] of [['LOGPA', NOW], ['LOGPB', NOW + 60 * 1000]]) {
-        const built = await buildFixturePackage({ convertHtml, now });
+        const built = await buildFixturePackage({ convertHtml, now, paginaWeb: false });
         assert.equal(built.ligacoes.length, 2, 'SA1 -> SA2 e SA2 -> SA1');
         const preview = await previewCoursePackage(built.buffer, { memory, ...dirs });
         assert.equal(preview.conflitos.chavesRenomeadas, 0, `${newId}: nenhuma chave renomeada`);
@@ -185,4 +188,32 @@ test('[UC-PACOTE-005] importar a mesma unidade duas vezes: sem chave renomeada e
         const ownKeys = course.structure.flatMap(module => module.units.map(unit => unit.apostilaKey));
         linked.forEach(key => assert.ok(ownKeys.includes(key), `${course.id}: ${key} é deste curso`));
     }
+});
+
+// Fase 4, AG9c: com a página web (o padrão), o ZIP '<...>.pagina-web.zip' de cada página vai
+// em midia/uploads, citado em unit.files; o servidor aceita, grava o arquivo e a rota
+// /pagina-web/ (backend/utils/paginaWeb.js) acha a entrada dentro dele.
+test('[UC-MATERIAL-104] o pacote com a página web passa pela importação e a página fica legível pelo servidor', async () => {
+    const paginaWeb = require('../../backend/utils/paginaWeb.js');
+    const built = await buildFixturePackage();
+    const memory = emptyMemory();
+    const dirs = installDirs('instalacao-uc-pagina-web');
+    const preview = await previewCoursePackage(built.buffer, { memory, ...dirs });
+    assert.equal(preview.conflitos.chavesRenomeadas, 0);
+    assert.equal(preview.conflitos.arquivosNaoCitados, 0, 'o ZIP da página é citado pela unidade');
+    await importCoursePackage(built.buffer, { memory, ...dirs, newId: 'LOGPW', newName: 'Lógica web', expectedSha256: preview.sha256, now: NOW });
+    const course = memory.courses.find(item => item.id === 'LOGPW');
+    const units = course.structure[1].units;
+    assert.deepEqual(units.map(unit => unit.name), ['Variáveis e tipos de dados', 'Conversor de tipos']);
+    for (const unit of units) {
+        const page = paginaWeb.paginaWebOfUnit(unit);
+        assert.ok(page, `${unit.name}: unidade com página web`);
+        const file = path.join(dirs.uploadsDir, page.filename);
+        assert.ok(fs.existsSync(file), page.filename);
+        const index = await paginaWeb.zipIndex(file);
+        assert.ok(paginaWeb.findEntry(index, page.entrada), `${unit.name}: a entrada ${page.entrada} está no ZIP`);
+        assert.ok(fs.existsSync(path.join(dirs.contentDir, `${unit.apostilaKey}.md`)), 'a versão em texto também');
+    }
+    // O ZIP da página não vai para a Biblioteca.
+    assert.ok(!memory.library.some(entry => /pagina-web/.test(entry.url)));
 });

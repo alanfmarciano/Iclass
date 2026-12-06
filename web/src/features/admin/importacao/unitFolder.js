@@ -5,7 +5,7 @@
 import { isSystemPath, normalizeZipPath, problemMessage } from './zipReader.js'
 import { bytesOf, sha256Hex } from './sha256.js'
 import { extensionOf } from './zipWriter.js'
-import { baseName, clip, cleanInline, codeOf, compareNames, escapeRegExp, firstHeading, foldName, foldWithMap, formatCount, isPlainObject, joinRelative, lookupKey, namePattern, shortPath, stemOf } from './materialText.js'
+import { baseName, clip, cleanInline, codeOf, compareNames, escapeRegExp, foldName, foldWithMap, formatCount, isPlainObject, joinRelative, lookupKey, namePattern, shortPath, stemOf } from './materialText.js'
 import { warn } from './unitReport.js'
 import { MARKDOWN_EXTENSIONS } from './unitApostilas.js'
 
@@ -310,22 +310,134 @@ function foldLabel(value) {
   return foldName(cleanInline(value).replace(/n[º°o]\.?\s/gi, 'n ').replace(/[ºª°:()]/g, ' '))
 }
 
-// Lê a ficha: campos da tabela '| Campo | Valor |', de linhas 'Campo: valor' e do
-// cabeçalho '---' do topo; o objetivo (seção com um dos títulos do perfil); as
-// capacidades e conhecimentos (código do perfil seguido de número, em lista ou tabela:
-// 'CT1', 'K1.3' e também o código com letras no meio, que começa e termina em número,
-// como 'EF09MA01' com o código 'EF').
-export function parseFicha(markdown, prepared) {
+// Linha de tabela: as células sem as barras das pontas (a barra escapada '\|' fica no
+// texto); null quando a linha não é de tabela.
+function tableCells(line) {
+  const match = /^\s*\|(.*)\|\s*$/.exec(line)
+  return match ? match[1].split(/(?<!\\)\|/).map((cell) => cell.trim()) : null
+}
+
+// Título '#' do Markdown ('## Objetivo ##'): { level, text }, ou null. Sem RegExp com
+// '(.+?)[ \t]*#*[ \t]*$', que leva tempo cúbico numa linha com milhares de espaços.
+function atxHeading(line) {
+  const match = /^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(line)
+  if (!match) return null
+  let text = match[2].trimEnd()
+  let end = text.length
+  while (end > 0 && text[end - 1] === '#') end -= 1
+  if (end < text.length && (end === 0 || text[end - 1] === ' ' || text[end - 1] === '\t')) text = text.slice(0, end).trimEnd()
+  return text ? { level: match[1].length, text } : null
+}
+
+// Linha separadora do cabeçalho de uma tabela ('| :---- | :---: |').
+function isSeparatorRow(cells) {
+  return !!cells && cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell.replace(/\s+/g, '')))
+}
+
+// Linha só em negrito ('**Capacidades técnicas: 13**', '__Objetivo__'): o texto de dentro,
+// ou null. '**a** e **b**' não é linha só em negrito.
+function boldOnlyText(line) {
+  const match = /^\s*(\*\*|__)(?![\s*_])(.+?)(?<![\s\\])\1\s*$/.exec(line)
+  if (!match || match[2].includes(match[1])) return null
+  return cleanInline(match[2]) || null
+}
+
+// Marcadores de item aceitos antes do código de uma capacidade: os do Markdown ('-', '*',
+// '+', '1.', '1)'), os que vêm de documento colado ('•', '◦', '▪', '·', '–', '—') e a
+// célula de tabela; entre o código e o texto, '—', '–', '-', ':', '.' ou a próxima célula.
+// Sem marcador, o separador é obrigatório: 'CT1 e CT2 são avaliadas juntas.' é prosa.
+// Nenhum '\s*' fica encostado em outro antes do código: uma linha com milhares de espaços
+// não pode custar tempo quadrático (o navegador travaria).
+const CAPACITY_BULLET = '((?:[-*+]|\\d+[.)])\\s+|[\\u2022\\u25e6\\u25aa\\u00b7\\u2013\\u2014]\\s*|\\|\\s*)?'
+const CAPACITY_SEPARATOR = '[|:.\\u2013\\u2014-]'
+const CAPACITY_MARK = '(?:\\*\\*|__|`)'
+
+// O código de uma capacidade do perfil ('CT1', 'K1.3', 'EF09MA01'), como padrão de RegExp.
+function capacityCodePattern(capacityTypes) {
+  return `(?:${capacityTypes.map((item) => escapeRegExp(item.codigo)).join('|')})\\s?\\d(?:[0-9A-Za-z]{0,8}\\d)?(?:\\.\\d{1,3})*`
+}
+
+// Sigla escrita no campo 'Sigla' da ficha: um código sem espaço ('RDX', 'INF-101'), ou o
+// primeiro pedaço quando o resto é uma explicação ('RDX (Redes)', 'RDX - Redes').
+// Uma palavra só de letras com minúsculas ('Conhecimento', 'Descrição') é rótulo de
+// coluna ou palavra comum, não sigla: fica de fora (com o aviso ficha_sigla_invalida).
+function siglaFromField(value) {
+  const clean = cleanInline(value)
+  const match = /^([\p{L}\p{N}][\p{L}\p{N}._/-]{0,23})(?:$|\s+[(\u2013\u2014-])/u.exec(clean)
+  if (!match || (/^\p{L}+$/u.test(match[1]) && /\p{Ll}/u.test(match[1]))) return null
+  return codeOf(match[1], 16) || null
+}
+
+// Sigla num título do topo da ficha no formato 'Nome - SIGLA' (ou '–', '—', ou 'Nome
+// (SIGLA)'): a SIGLA é uma palavra só, em maiúsculas, com letras e números, e pelo menos
+// duas letras; versão ('V2', 'REV3') não é sigla ('**FICHA DA UNIDADE - V2**').
+function siglaFromTitle(value) {
+  const clean = cleanInline(value)
+  const match = /^(.*\p{L}.*?)\s+[\u2013\u2014-]\s+(\p{Lu}[\p{Lu}\p{N}]{1,15})$/u.exec(clean)
+    || /^(.*\p{L}.*?)\s*\((\p{Lu}[\p{Lu}\p{N}]{1,15})\)$/u.exec(clean)
+  if (!match) return null
+  const sigla = match[2]
+  if ((sigla.match(/\p{L}/gu) || []).length < 2 || /^(?:V|VER|REV)\d/u.test(sigla)) return null
+  return codeOf(sigla, 16) || null
+}
+
+// Lê a ficha da unidade (Markdown):
+// - campos: tabela '| Campo | Valor |' (também quando o primeiro par está no cabeçalho
+//   da tabela, como '| Curso | Técnico... |' + '| :--- | :--- |'), linhas 'Campo: valor'
+//   e o cabeçalho '---' do topo. O cabeçalho de uma tabela só conta quando alguma linha
+//   dela também é campo da ficha (tabela de campos): '| Código | Conhecimento |' é o
+//   cabeçalho da lista de conhecimentos, não um campo. A sigla nunca vem de cabeçalho
+//   de tabela. Rótulo composto com '/' ('Turma / Turno' com 'X / Tarde'): cada parte vai
+//   para o seu campo quando o perfil tem todas e o valor tem o mesmo número de partes;
+//   senão, o valor inteiro fica no primeiro campo que o perfil tem.
+// - seções: título '#', tabela de uma coluna só com o cabeçalho ('| OBJETIVO |' +
+//   '| :---- |') e linha só em negrito ('**Objetivo**'). O objetivo é o texto da seção com
+//   um dos títulos do perfil (secoesObjetivo), até o título seguinte: '#' do mesmo nível
+//   ou acima (ou qualquer '#', quando a seção abriu sem '#'), tabela-título, ou linha só
+//   em negrito depois de algum texto do objetivo.
+// - capacidades e conhecimentos: linhas que começam pelo código de um tipo do perfil
+//   seguido de número ('CT1', 'K1.3', e o código com letras no meio, que começa e termina
+//   em número, como 'EF09MA01' com o código 'EF'), em lista (marcadores do Markdown ou
+//   '•', '◦', '▪', '·', '–', '—', lista numerada) ou tabela; o texto precisa ter alguma
+//   letra (a linha '| K1 | 3 | 5 |' de uma tabela de contagem não é conhecimento). Vale
+//   a primeira vez que o código aparece. 'K1.2' fica com pai 'K1' (nivel 2) quando o K1
+//   está na ficha.
+// - sigla, nesta ordem: o campo 'Sigla' (ou outro nome do perfil), o nome do arquivo
+//   (opções.nomeArquivo, pelos prefixos de ficha do perfil: 'FICHA_UC_RDX.md' dá RDX) e
+//   um título do topo no formato 'Nome - SIGLA'. Sem nenhum deles, sigla null e aviso:
+//   nada é inventado aqui.
+// Devolve { fields, objective, capacidades, titulo, sigla, siglaOrigem, avisos }.
+export function parseFicha(markdown, prepared, { nomeArquivo = '' } = {}) {
   const fields = {}
-  const take = (label, value) => {
+  const avisos = []
+  const fichaFields = prepared.fichaFields || {}
+  const objectiveSections = prepared.objectiveSections || new Set()
+  const capacityTypes = prepared.capacityTypes || []
+  const fieldsOf = (key) => Object.entries(fichaFields).filter(([, names]) => names.has(key)).map(([field]) => field)
+  const put = (list, value, { semSigla }) => {
+    list.forEach((field) => {
+      if (semSigla && field === 'sigla') return
+      if (fields[field] === undefined) fields[field] = value
+    })
+  }
+  const take = (label, value, { semSigla = false } = {}) => {
     const key = foldLabel(label)
     const clean = cleanInline(value)
     if (!key || !clean) return
-    for (const [field, names] of Object.entries(prepared.fichaFields)) {
-      if (names.has(key) && fields[field] === undefined) fields[field] = clean
+    const direct = fieldsOf(key)
+    if (direct.length) { put(direct, clean, { semSigla }); return }
+    const parts = cleanInline(label).split('/').map(foldLabel)
+    if (parts.length < 2 || parts.some((part) => !part)) return
+    const known = parts.map(fieldsOf)
+    if (!known.some((list) => list.length)) return
+    const values = clean.split('/').map((item) => item.trim())
+    if (values.length === parts.length && values.every(Boolean) && known.every((list) => list.length)) {
+      known.forEach((list, position) => put(list, values[position], { semSigla }))
+    } else {
+      put(known.find((list) => list.length), clean, { semSigla })
     }
   }
-  const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n')
+  const lines = String(markdown || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
   let start = 0
   if (lines[0] && lines[0].trim() === '---') {
     const end = lines.indexOf('---', 1)
@@ -337,58 +449,204 @@ export function parseFicha(markdown, prepared) {
       start = end + 1
     }
   }
+
+  // Linha de capacidade: [1] o marcador, [2] o código, [3] o separador, [4] o texto.
+  const capacityLine = capacityTypes.length
+    ? new RegExp(`^\\s*${CAPACITY_BULLET}(?:${CAPACITY_MARK}\\s*)?(${capacityCodePattern(capacityTypes)})\\b\\s*${CAPACITY_MARK}?\\s*(${CAPACITY_SEPARATOR}\\s*)?${CAPACITY_MARK}?\\s*(.*)$`, 'i')
+    : null
+  // Célula que é só o código de uma capacidade ('K1', '**CT2**'): a tabela dela é de
+  // capacidades ou de contagem, nunca de campos.
+  const codeCell = capacityTypes.length
+    ? new RegExp(`^${CAPACITY_MARK}?\\s*${capacityCodePattern(capacityTypes)}\\s*${CAPACITY_MARK}?$`, 'i')
+    : null
+
+  // Primeira passada: o que é cada linha (código, título, tabela) e quais tabelas são de
+  // campos ou de capacidades, para saber de quais linhas os campos podem sair.
+  const kinds = new Array(lines.length).fill('texto')
+  const cellsAt = new Array(lines.length).fill(null)
+  const tableOf = new Array(lines.length).fill(-1)
+  const tables = []
+  let fenceMark = null
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index]
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (fenceMatch) {
+      if (!fenceMark) fenceMark = fenceMatch[1][0]
+      else if (fenceMatch[1][0] === fenceMark) fenceMark = null
+      kinds[index] = 'codigo'
+      continue
+    }
+    if (fenceMark) { kinds[index] = 'codigo'; continue }
+    const cells = tableCells(line)
+    if (!cells) continue
+    cellsAt[index] = cells
+    if (index > start && tableOf[index - 1] >= 0) {
+      tableOf[index] = tableOf[index - 1]
+      kinds[index] = isSeparatorRow(cells) && tables[tableOf[index]].separador === index ? 'separador' : 'linha'
+      continue
+    }
+    const next = index + 1 < lines.length ? tableCells(lines[index + 1]) : null
+    const table = { inicio: index, cabecalho: null, separador: null, campos: false, capacidades: false }
+    tables.push(table)
+    tableOf[index] = tables.length - 1
+    // Título em tabela: uma célula com texto e as outras vazias (a célula de título mesclada
+    // que o editor de texto exporta como '| TÍTULO | |'), com a linha separadora embaixo ou
+    // sozinha numa linha ('| OBJETIVO OFICIAL DA UC |' sem tabela em volta).
+    const titleCells = Boolean(cells[0]) && cells.slice(1).every((cell) => !cell)
+    if (isSeparatorRow(next)) {
+      table.cabecalho = index
+      table.separador = index + 1
+      kinds[index] = titleCells ? 'titulo-tabela' : 'cabecalho'
+    } else {
+      kinds[index] = titleCells && cells.length === 1 && !next ? 'titulo-tabela' : 'linha'
+    }
+  }
+  for (let index = start; index < lines.length; index += 1) {
+    if (kinds[index] !== 'linha' && kinds[index] !== 'cabecalho') continue
+    const table = tables[tableOf[index]]
+    if (codeCell && codeCell.test(cellsAt[index][0])) table.capacidades = true
+    else if (kinds[index] === 'linha' && cellsAt[index].length >= 2 && fieldsOf(foldLabel(cellsAt[index][0])).length) table.campos = true
+  }
+
   let objective = null
   let inObjective = false
   let objectiveLevel = 0
-  let fence = false
+  let titulo = ''
+  let primeiroTitulo = ''
+  let tituloSigla = null
+  let topo = true
   const capacidades = []
   const seen = new Set()
-  const capacityLine = prepared.capacityTypes.length
-    ? new RegExp(`^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+|\\|\\s*)?(?:\\*\\*|__|\`)?\\s*((?:${prepared.capacityTypes.map((item) => escapeRegExp(item.codigo)).join('|')})\\s?\\d(?:[0-9A-Za-z]{0,8}\\d)?(?:\\.\\d{1,3})*)\\b\\s*(?:\\*\\*|__|\`)?\\s*(?:[|:\\u2013\\u2014-]\\s*)?(.*)$`, 'i')
-    : null
-  for (const line of lines.slice(start)) {
-    if (/^ {0,3}(`{3,}|~{3,})/.test(line)) { fence = !fence; continue }
-    if (fence) continue
-    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line)
-    if (heading) {
-      const level = heading[1].length
-      if (inObjective && level <= objectiveLevel) inObjective = false
-      if (objective === null && prepared.objectiveSections.has(foldLabel(heading[2]))) {
-        inObjective = true
-        objectiveLevel = level
-        objective = []
-      }
+  // Título de seção: level 1 a 6 para '#'; 0 para a tabela-título e a linha só em negrito.
+  const sectionTitle = (textValue, level, { negrito = false } = {}) => {
+    if (inObjective) {
+      const closes = level > 0 ? (objectiveLevel === 0 || level <= objectiveLevel) : (!negrito || objective.length > 0)
+      if (closes) inObjective = false
+    }
+    if (objective === null && objectiveSections.has(foldLabel(textValue))) {
+      inObjective = true
+      objectiveLevel = level
+      objective = []
+    }
+  }
+  const topTitle = (textValue) => {
+    if (!topo) return
+    if (!titulo) titulo = cleanInline(textValue)
+    if (!tituloSigla) tituloSigla = siglaFromTitle(textValue)
+  }
+  for (let index = start; index < lines.length; index += 1) {
+    const line = lines[index]
+    const kind = kinds[index]
+    if (kind === 'codigo' || kind === 'separador') continue
+    if (kind === 'titulo-tabela') {
+      topo = false
+      sectionTitle(cellsAt[index][0], 0)
       continue
     }
-    const row = /^\s*\|(.+)\|\s*$/.exec(line)
-    if (row) {
-      const cells = row[1].split('|').map((cell) => cell.trim())
-      if (cells.length >= 2 && !/^[\s:-]+$/.test(cells[0])) take(cells[0], cells.slice(1).join(' | '))
-    } else {
-      const pair = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?([^:*_|#]{2,60}?)(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(.+)$/.exec(line)
-      if (pair) take(pair[1], pair[2])
+    const heading = kind === 'texto' ? atxHeading(line) : null
+    if (heading) {
+      if (!primeiroTitulo && heading.level <= 2) primeiroTitulo = cleanInline(heading.text)
+      topTitle(heading.text)
+      sectionTitle(heading.text, heading.level)
+      continue
     }
     let capacity = false
     if (capacityLine) {
       const match = capacityLine.exec(line)
-      if (match) {
-        const codigo = match[1].replace(/\s/g, '').toUpperCase()
-        const type = prepared.capacityTypes.find((item) => codigo.startsWith(item.codigo.toUpperCase()) && /^\d/.test(codigo.slice(item.codigo.length)))
-        const descricao = clip(cleanInline(match[2].replace(/\|\s*$/, '').replace(/\s*\|\s*/g, ' · ')), 500)
-        capacity = Boolean(type && descricao)
+      // Sem marcador nem separador ('CT1 e CT2 são avaliadas juntas.'), é prosa.
+      if (match && (match[1] || match[3])) {
+        const codigo = match[2].replace(/\s/g, '').toUpperCase()
+        const type = capacityTypes.find((item) => codigo.startsWith(item.codigo.toUpperCase()) && /^\d/.test(codigo.slice(item.codigo.length)))
+        // '**CT1 — texto**': o negrito que abriu antes do código fecha no fim do texto.
+        let rest = match[4].replace(/\|\s*$/, '')
+        if ((rest.match(/\*\*/g) || []).length % 2 === 1) rest = rest.replace(/\*\*\s*$/, '')
+        const descricao = clip(cleanInline(rest.replace(/\s*(?<!\\)\|\s*/g, ' · ')), 500)
+        capacity = Boolean(type && descricao && /\p{L}/u.test(descricao))
         if (capacity && !seen.has(codigo)) {
           seen.add(codigo)
           capacidades.push({ codigo, tipo: type.tipo, descricao })
         }
       }
     }
-    // O objetivo é o texto da seção, sem as linhas de capacidade que vierem dentro dela.
-    if (inObjective && !capacity) {
-      const clean = cleanInline(line.replace(/^\s*(?:[-*+>]|\d+[.)])\s+/, ''))
-      if (clean && !/^\|?[\s:|-]+\|?$/.test(line)) objective.push(clean)
+    if (capacity) { topo = false; continue }
+    const bold = kind === 'texto' ? boldOnlyText(line) : null
+    if (bold) {
+      topTitle(bold)
+      sectionTitle(bold, 0, { negrito: true })
+      continue
+    }
+    if (kind === 'cabecalho' || kind === 'linha') {
+      topo = false
+      const cells = cellsAt[index]
+      const table = tables[tableOf[index]]
+      // Campos só de tabela de campos: a de capacidades ou de contagem pode ter o cabeçalho
+      // no corpo ('| Código | Conhecimento |' sem a linha separadora, ou depois de uma
+      // linha de título), e ele não é campo.
+      if (cells.length >= 2 && !table.capacidades && (kind === 'linha' || table.campos)) take(cells[0], cells.slice(1).join(' | '), { semSigla: kind === 'cabecalho' })
+    } else if (line.trim()) {
+      topo = false
+      // O rótulo começa sem espaço: com '\s*' na frente, uma linha de milhares de espaços
+      // custaria tempo quadrático.
+      const pair = /^\s*(?:[-*+]\s+|[\u2022\u25e6\u25aa\u00b7]\s*)?(?:\*\*|__)?([^\s:*_|#][^:*_|#]{1,59}?)(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(.+)$/.exec(line)
+      // '**Objetivo:** texto' na mesma linha abre o objetivo com o texto dela.
+      if (pair && objective === null && objectiveSections.has(foldLabel(pair[1]))) {
+        sectionTitle(pair[1], 0)
+        const first = cleanInline(pair[2])
+        if (first) objective.push(first)
+        continue
+      }
+      if (pair) take(pair[1], pair[2])
+    }
+    // O objetivo é o texto da seção, sem as linhas de capacidade que vierem dentro dela (a
+    // linha de uma tabela de uma coluna entra sem as barras).
+    if (inObjective) {
+      const cells = cellsAt[index]
+      const raw = cells ? cells.join(' ') : line
+      const clean = cleanInline(raw.replace(/^\s*(?:[-*+>]|[\u2022\u25e6\u25aa\u00b7]|\d+[.)])\s+/, ''))
+      if (clean) objective.push(clean)
     }
   }
-  return { fields, objective: objective && objective.length ? objective.join(' ') : '', capacidades, titulo: firstHeading(markdown) }
+
+  // Hierarquia: 'K1.2' é filho do 'K1' (o ancestral mais próximo que está na ficha).
+  const byCode = new Map(capacidades.map((item) => [item.codigo, item]))
+  capacidades.forEach((item) => {
+    const parts = item.codigo.split('.')
+    item.nivel = parts.length
+    for (let size = parts.length - 1; size >= 1; size -= 1) {
+      const parent = byCode.get(parts.slice(0, size).join('.'))
+      if (parent && parent.tipo === item.tipo) { item.pai = parent.codigo; break }
+    }
+  })
+
+  // Sigla: campo explícito, nome do arquivo, título do topo; nunca o cabeçalho de tabela.
+  let sigla = null
+  let siglaOrigem = null
+  if (fields.sigla !== undefined) {
+    sigla = siglaFromField(fields.sigla)
+    if (sigla) {
+      siglaOrigem = 'campo'
+      fields.sigla = sigla
+    } else {
+      avisos.push({ codigo: 'ficha_sigla_invalida', mensagem: `O campo da sigla na ficha ("${clip(fields.sigla, 40)}") não parece uma sigla (uma palavra só, como RDX ou INF-101) e não foi usado.` })
+      delete fields.sigla
+    }
+  }
+  if (!sigla && nomeArquivo && prepared.profile && prepared.fichaPattern) {
+    const found = fichaNameMatcher(prepared)(nomeArquivo)
+    if (found && found.sigla) { sigla = found.sigla; siglaOrigem = 'arquivo' }
+  }
+  if (!sigla && tituloSigla) { sigla = tituloSigla; siglaOrigem = 'titulo' }
+  if (!sigla) avisos.push({ codigo: 'ficha_sem_sigla', mensagem: 'A ficha não traz a sigla: nem no campo da sigla, nem no nome do arquivo, nem num título do topo no formato "Nome - SIGLA".' })
+
+  return {
+    fields,
+    objective: objective && objective.length ? objective.join(' ') : '',
+    capacidades,
+    titulo: primeiroTitulo || titulo,
+    sigla,
+    siglaOrigem,
+    avisos,
+  }
 }
 
 // Nome de ficha (Markdown ou texto com um dos prefixos do perfil): devolve a função que,
@@ -428,13 +686,21 @@ export async function chooseFicha({ rootFiles, fichaNameOf, readText, prepared, 
     const found = fichaNameOf(baseName(file.caminho))
     if (!found) continue
     const textValue = await readText(file)
-    const data = textValue !== null ? parseFicha(textValue, prepared) : null
+    const data = textValue !== null ? parseFicha(textValue, prepared, { nomeArquivo: baseName(file.caminho) }) : null
     const campos = data ? Object.keys(data.fields).length + (data.objective ? 1 : 0) + (data.capacidades.length ? 1 : 0) : 0
-    candidates.push({ file, ...found, data, campos })
+    // A sigla da ficha (parseFicha: campo, nome do arquivo, título do topo); sem ler o
+    // texto, só a do nome.
+    candidates.push({ file, ...found, sigla: data ? data.sigla || '' : found.sigla, data, campos })
   }
   candidates.sort((a, b) => (b.especificidade - a.especificidade) || (b.campos - a.campos) || (!!b.sigla - !!a.sigla) || compareNames(a.file.caminho, b.file.caminho))
   const ficha = candidates.find((item) => item.campos > 0 || !item.generico) || null
   const others = candidates.filter((item) => item !== ficha).map((item) => `"${shortPath(item.file.caminho)}"`).join(', ')
+  if (ficha && ficha.data) {
+    ficha.data.avisos.forEach((item) => {
+      const mensagem = item.codigo === 'ficha_sem_sigla' ? `${item.mensagem} A importação usou o nome da pasta no lugar; confira a sigla depois.` : item.mensagem
+      warn(report, item.codigo, mensagem, { caminho: ficha.file.caminho })
+    })
+  }
   if (ficha && ficha.campos === 0) {
     warn(report, 'ficha_sem_campos', `A ficha "${shortPath(ficha.file.caminho)}" não tem nenhum campo que o IClass reconheça (${prepared.rotulos.unidade}, carga horária, docente...); só a sigla veio do nome do arquivo. Confira o nome e a carga horária depois da importação.`, { caminho: ficha.file.caminho })
   }

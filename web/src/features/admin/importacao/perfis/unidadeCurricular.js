@@ -41,6 +41,10 @@ const unidadeCurricular = {
   // Ficha da unidade: o arquivo cujo nome começa por um destes prefixos ('FICHA_UC_RDX.md'
   // dá a sigla RDX). Os campos são lidos de uma tabela '| Campo | Valor |', de linhas
   // 'Campo: valor' ou do cabeçalho '---' no topo; cada lista tem os nomes aceitos do campo.
+  // A sigla vem do campo 'Sigla' (nunca do cabeçalho de uma tabela, como '| Código |
+  // Conhecimento |'), senão do nome do arquivo, senão de um título do topo 'Nome - SIGLA'.
+  // Rótulo composto ('Turma / Turno' com 'T1 / Tarde'): com 'turma' e 'turno' aqui, cada
+  // parte vai para o seu campo; um perfil só com 'turma' guarda o valor inteiro nela.
   ficha: {
     prefixos: ['FICHA_UC', 'FICHA DA UC', 'FICHA'],
     campos: {
@@ -51,11 +55,17 @@ const unidadeCurricular = {
       cargaHoraria: ['carga horária', 'carga horária total', 'ch'],
       encontros: ['n de encontros', 'no de encontros', 'número de encontros', 'encontros', 'quantidade de encontros'],
       periodo: ['período', 'período letivo'],
-      turma: ['turma'],
+      turma: ['turma', 'código da turma'],
+      turno: ['turno', 'período do dia'],
       docente: ['docente', 'professor', 'instrutor'],
       ambientes: ['ambientes', 'ambiente', 'ambientes pedagógicos'],
     },
-    secoesObjetivo: ['objetivo', 'objetivo geral', 'objetivo oficial', 'objetivo da unidade curricular', 'objetivo da uc'],
+    // Títulos da seção do objetivo, em '#', numa tabela de uma coluna ('| OBJETIVO
+    // OFICIAL DA UC |' + '| :---- |') ou numa linha só em negrito.
+    secoesObjetivo: [
+      'objetivo', 'objetivos', 'objetivo geral', 'objetivo oficial', 'objetivo da unidade curricular', 'objetivo da uc',
+      'objetivo oficial da uc', 'objetivo oficial da unidade curricular', 'objetivo geral da uc', 'objetivo geral da unidade curricular',
+    ],
   },
   // Página de entrada da pasta (só para o nome da unidade quando a ficha não diz; não vira
   // unidade, o IClass tem a própria navegação).
@@ -86,9 +96,10 @@ const unidadeCurricular = {
   apoio: ['rubrica', 'rubricas', 'gabarito', 'plano de aula', 'plano de ensino', 'critérios de avaliação'],
   // Arquivos de controle que ficam de fora (comparados sem a extensão).
   ignorar: ['readme', 'leiame', 'leia-me', 'changelog', 'checklist', 'licença', 'license'],
-  // Capacidades e conhecimentos da ficha: código (prefixo seguido de número, como CT1, CS2
-  // ou K1.3), tipo genérico e o rótulo para o relatório.
+  // Capacidades e conhecimentos da ficha: código (prefixo seguido de número, como CT1, CB2,
+  // CS2 ou K1.3), tipo genérico e o rótulo para o relatório.
   capacidades: [
+    { codigo: 'CB', tipo: 'basica', rotulo: 'Capacidades básicas' },
     { codigo: 'CT', tipo: 'tecnica', rotulo: 'Capacidades técnicas' },
     { codigo: 'CS', tipo: 'socioemocional', rotulo: 'Capacidades socioemocionais' },
     { codigo: 'K', tipo: 'conhecimento', rotulo: 'Conhecimentos' },

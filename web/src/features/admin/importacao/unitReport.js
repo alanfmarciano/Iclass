@@ -57,6 +57,11 @@ export function reportToText(report) {
     lines.push('  Na Biblioteca do curso, para os alunos (fora dos módulos):')
     doCurso.forEach((item) => lines.push(`    - ${item.nome} (${item.origem})`))
   }
+  // Páginas web (fase 4, AG9c): abrem como vieram, isoladas; o texto fica como alternativa.
+  if ((r.paginasWeb || []).length) {
+    lines.push('  Páginas web (o aluno abre a página como ela é, numa área protegida, sem internet):')
+    r.paginasWeb.forEach((item) => lines.push(`    - ${item.unidade || item.origem} (${item.origem}; arquivos: ${formatCount(item.arquivos)}${item.secoes || item.atividades ? `; seções: ${formatCount(item.secoes)}; atividades: ${formatCount(item.atividades)}` : ''}${item.semTexto ? '; sem versão em texto' : ''})`))
+  }
   const capacityTotal = (r.capacidades || []).length
   if (capacityTotal) lines.push(`  Capacidades e conhecimentos lidos da ficha: ${formatCount(capacityTotal)} (ainda não entram no curso).`)
   // Apostilas que só existiam em HTML: o que o conversor levou e o que tirou da página.
