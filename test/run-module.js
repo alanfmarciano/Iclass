@@ -133,6 +133,26 @@ function writeReport(summary) {
   fs.writeFileSync(path.join(RESULTS_DIR, 'ultimo-relatorio.html'), html, 'utf8');
 }
 
+// Referencias visuais so do Linux (fase 4, AG29 = G5-S9a; ENG-13, decisao D8 e contrato K7
+// do G5): as imagens de test/e2e/*-snapshots/ terminam em -linux.png e so o workflow
+// .github/workflows/visual.yml as grava, no conteiner do Playwright. No Windows a fonte e a
+// suavizacao sempre mudam alguns pixels, entao os casos do navegador rodam com
+// --ignore-snapshots (o playwright.config.js tambem liga ignoreSnapshots no Windows): o
+// visual-layout continua conferindo login, selecao de curso e painel, so nao compara a
+// imagem. Conferido por test/backend/visual-config.test.js.
+function e2eArgs(step, moduleName, platform = process.platform) {
+  const output = path.join('test-results', moduleName, 'playwright');
+  const args = ['test', ...step.files, `--output=${output}`, '--reporter=line'];
+  if (platform === 'win32') args.push('--ignore-snapshots');
+  return args;
+}
+
+function imageComparisonNotice(platform = process.platform) {
+  return platform === 'win32'
+    ? 'Comparacao de imagens ignorada no Windows: as referencias visuais sao do Linux (workflow "Referencias visuais" no GitHub). O resto de cada caso de uso e conferido normalmente.'
+    : '';
+}
+
 function playwrightCli() {
   return require.resolve('@playwright/test/cli', { paths: [ROOT] });
 }
@@ -190,16 +210,21 @@ function runSuite(moduleName) {
     }
 
     let result;
+    let detail = '';
     if (step.e2e) {
-      const output = path.join('test-results', moduleName, 'playwright');
-      result = runProcess(NODE, [playwrightCli(), 'test', ...step.files, `--output=${output}`, '--reporter=line']);
+      const aviso = imageComparisonNotice();
+      if (aviso) {
+        console.log(`${aviso}\n`);
+        detail = aviso;
+      }
+      result = runProcess(NODE, [playwrightCli(), ...e2eArgs(step, moduleName)]);
     } else {
       result = runProcess(step.command, step.args);
     }
 
     const durationSeconds = ((Date.now() - started) / 1000).toFixed(1);
     if (result.status === 0) {
-      summary.steps.push({ name: step.name, status: 'aprovado', durationSeconds, detail: '' });
+      summary.steps.push({ name: step.name, status: 'aprovado', durationSeconds, detail });
     } else {
       const processError = result.error ? `: ${result.error.message}` : '';
       summary.steps.push({ name: step.name, status: 'reprovado', durationSeconds, detail: `Codigo de saida ${result.status ?? 1}${processError}` });
@@ -232,4 +257,6 @@ function main() {
   runSuite(moduleName);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { SUITES, ALIASES, e2eArgs, imageComparisonNotice };
