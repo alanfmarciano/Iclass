@@ -24,7 +24,9 @@
 //   keepalive sai só um pedido, o do evento mais antigo da fila (o navegador não espera
 //   a resposta de um para mandar o seguinte, e mandar a fila inteira de uma vez deixava a
 //   volta chegar antes da saída que ela desfaz); o resto fica no sessionStorage e a
-//   página recarregada reenvia (resume) na ordem, com o mesmo eventId;
+//   página recarregada reenvia (resume) na ordem, com o mesmo eventId. Se a página
+//   continua viva e o pedido com keepalive não responde em SEND_TIMEOUT_MS, a fila não
+//   fica presa nele: conta como tempo-limite e tenta de novo (o pedido não é cancelado);
 // - até 50 eventos por tentativa; acima disso sai o mais antigo depois do primeiro (a
 //   primeira saída, que trava, fica); evento com mais de 1 h 55 min não é reenviado (o
 //   servidor lembra o eventId por 2 h);
@@ -46,7 +48,8 @@ export const EXAM_EVENT_PATH = '/api/student/log-activity'
 export const RETRY_DELAYS_MS = Object.freeze([2000, 5000, 15000, 30000])
 export const MAX_QUEUED_EVENTS = 50
 export const FLUSH_TIMEOUT_MS = 2000
-// Prazo de cada envio (o pedido do aluno não tem prazo por padrão, lib/api.js).
+// Prazo de cada envio (o pedido do aluno não tem prazo por padrão, lib/api.js). No envio
+// com keepalive, o prazo é só da espera da fila (withLocalDeadline): o pedido segue.
 export const SEND_TIMEOUT_MS = KEYSTROKE_TIMEOUT_MS
 export const EVENT_MAX_AGE_MS = 2 * 60 * 60 * 1000 - 5 * 60 * 1000
 export const EXAM_EVENT_STORAGE_PREFIX = 'iclass-exam-events:'
@@ -195,6 +198,22 @@ function scheduleRetry(queue) {
   }, delay)
 }
 
+// O pedido com keepalive não tem prazo no lib/api.js (o navegador o leva mesmo depois de a
+// página sair, e um prazo o cancelaria). Se a página continua viva (desmontagem, volta pelo
+// histórico) e a conexão fica pendurada (Wi-Fi associada sem tráfego), esperar por ele
+// seguraria a fila inteira da tentativa. Aqui o envio só para de esperar depois de
+// SEND_TIMEOUT_MS, como um tempo-limite comum (nova tentativa com o mesmo eventId); o
+// pedido com keepalive não é cancelado e, se chegar depois, o servidor descarta a cópia.
+function withLocalDeadline(request, timeoutMs) {
+  let timer = null
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(Object.assign(new Error('Tempo esgotado.'), { status: 0, timeout: true }))
+    }, timeoutMs)
+  })
+  return Promise.race([request, deadline]).finally(() => clearTimeout(timer))
+}
+
 // Um envio. Devolve 'ok', 'drop', 'retry' ou 'stop' (a fila foi apagada no meio).
 async function send(queue, event, { keepalive = false } = {}) {
   const generation = queue.generation
@@ -209,6 +228,7 @@ async function send(queue, event, { keepalive = false } = {}) {
   } catch (err) {
     request = Promise.reject(err)
   }
+  if (keepalive) request = withLocalDeadline(request, SEND_TIMEOUT_MS)
   event.inFlight = request.then((data) => ({ ok: true, data }), (err) => ({ ok: false, err }))
   const result = await event.inFlight
   event.inFlight = null

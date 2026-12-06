@@ -235,6 +235,69 @@ describe('[UC-DESEMPENHO-008] fila dos eventos de antifraude da prova', () => {
     expect(stored()).toEqual([])
   })
 
+  it('pedido com keepalive que não responde (página viva, conexão pendurada): a fila não fica presa nele', async () => {
+    // O lib/api.js não põe prazo no pedido com keepalive. Antes a passada esperava por ele
+    // sem fim e nenhum evento seguinte da tentativa saía nem era tentado de novo.
+    const answers = []
+    let keepaliveSignal = null
+    apiPost.mockImplementation((path, body, options) => {
+      if (options.keepalive) {
+        keepaliveSignal = options.signal || null
+        return new Promise(() => {})
+      }
+      return new Promise((resolve) => { answers.push(resolve) })
+    })
+    const left = enqueue(exit({ eventType: 'exam_left', pageExit: true }), { keepalive: true })
+    const blurDone = enqueue(exit())
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    const [leftStored] = stored()
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS - 1)
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    // No prazo, conta como tempo-limite: quem esperava a saída recebe null, o evento fica
+    // e a passada já pedida pelo evento seguinte manda de novo, com o mesmo eventId, como
+    // pedido comum, e na ordem.
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await left).toBe(null)
+    expect(apiPost).toHaveBeenCalledTimes(2)
+    expect(pendingEvents(ATTEMPT).map((event) => event.payload.eventType)).toEqual(['exam_left', 'tab_blur'])
+    expect(apiPost.mock.calls[1][1]).toEqual({ ...leftStored.payload, eventId: leftStored.eventId })
+    expect(apiPost.mock.calls[1][2]).toEqual({ timeoutMs: SEND_TIMEOUT_MS })
+    // O pedido com keepalive não foi cancelado (o servidor descarta a cópia atrasada).
+    expect(keepaliveSignal).toBe(null)
+    answers[0]({ success: true, locked: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sentBodies().map((body) => body.eventType)).toEqual(['exam_left', 'exam_left', 'tab_blur'])
+    answers[1]({ success: true })
+    expect(await blurDone).toEqual({ success: true })
+    expect(pendingEvents(ATTEMPT)).toEqual([])
+    expect(stored()).toEqual([])
+  })
+
+  it('pedido com keepalive sozinho que não responde: a nova tentativa fica marcada (2 s) e sai', async () => {
+    apiPost.mockImplementation((path, body, options) => (options.keepalive ? new Promise(() => {}) : Promise.resolve({ success: true })))
+    const left = enqueue(exit({ eventType: 'exam_left', pageExit: true }), { keepalive: true })
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS)
+    expect(await left).toBe(null)
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    expect(stored()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0])
+    expect(apiPost).toHaveBeenCalledTimes(2)
+    expect(apiPost.mock.calls[1][2]).toEqual({ timeoutMs: SEND_TIMEOUT_MS })
+    expect(apiPost.mock.calls[1][1].eventId).toBe(apiPost.mock.calls[0][1].eventId)
+    expect(stored()).toEqual([])
+  })
+
+  it('flush com o pedido com keepalive pendurado: manda o resto assim que o prazo do envio vence', async () => {
+    apiPost.mockImplementation((path, body, options) => (options.keepalive ? new Promise(() => {}) : Promise.resolve({ success: true })))
+    enqueue(exit({ eventType: 'exam_left', pageExit: true }), { keepalive: true })
+    enqueue(exit())
+    const result = flush({ attemptId: ATTEMPT, timeoutMs: SEND_TIMEOUT_MS + 1000 })
+    // Antes o flush vencia o próprio prazo com os dois eventos na fila.
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS)
+    expect(await result).toEqual({ pending: 0 })
+    expect(sentBodies().map((body) => body.eventType)).toEqual(['exam_left', 'exam_left', 'tab_blur'])
+  })
+
   it('saída da página com o mais antigo já a caminho num pedido comum: vai uma cópia dele com keepalive e a saída espera', async () => {
     const answers = []
     apiPost.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
