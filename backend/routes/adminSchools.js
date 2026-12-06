@@ -14,7 +14,7 @@ const express = require('express');
 const db = require('../database.js');
 const { validateAdmin, filterSchoolsForAdmin } = require('../middlewares.js');
 const { recordAudit } = require('../utils/audit.js');
-const { extractBranding, extractInstitutional, validateBrandingPatch } = require('../utils/branding.js');
+const { extractBranding, extractInstitutional, rejectInvalidBranding } = require('../utils/branding.js');
 const setupChecklist = require('../utils/setupChecklist.js');
 const { adminIdField, adminTextField, body, shape } = require('../utils/inputSchema.js');
 
@@ -33,13 +33,6 @@ const ADMIN_SCHEMAS = {
     schoolUpdate: body({ id: adminIdField('escola'), name: adminTextField(200, 'nome da escola'), info: schoolInfoField(), branding: schoolBrandingField() }),
     schoolDelete: body({ id: adminIdField('escola') }),
 };
-
-function rejectInvalidBranding(res, body) {
-    const validationError = validateBrandingPatch(body);
-    if (!validationError) return false;
-    res.status(400).json({ error: validationError.message, code: validationError.code, field: validationError.field });
-    return true;
-}
 
 // 8. Banco centralizado de questões reutilizáveis: routes/adminQuestionBank.js (fase 3,
 // P3-S9a), montado logo depois de createAdminCoursesRouter.

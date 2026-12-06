@@ -43,7 +43,7 @@ const { assertClassOpen, dayStatus, weeklyLessons } = require('../utils/academic
 const studentIdentity = require('../utils/studentIdentity.js');
 const attendanceUtil = require('../utils/attendance.js');
 const { adminIdField, body, query, str } = require('../utils/inputSchema.js');
-const { studentBelongsToClass, studentClassNames } = require('../utils/classMembership.js');
+const { studentInClassRoster, studentClassNames } = require('../utils/classMembership.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
@@ -217,7 +217,7 @@ function createAdminAttendanceRouter({ uploadForRequest, sendUploadError, reject
             const requestedCourse = String(body.courseId || '').trim();
             const studentClass = requestedClass || studentClassNames(student)[0] || '';
             if (!studentClass) return res.status(400).json({ error: 'O aluno não está matriculado em nenhuma turma.' });
-            if (!studentBelongsToClass(student, studentClass, requestedCourse)) return res.status(400).json({ error: 'O aluno não está matriculado nesta turma.' });
+            if (!studentInClassRoster(student, studentClass, requestedCourse)) return res.status(400).json({ error: 'O aluno não está matriculado nesta turma.' });
             const membershipCourse = (Array.isArray(student.classes) ? student.classes : [])
                 .find(entry => entry && typeof entry === 'object' && (entry.name || entry.className) === studentClass && (!requestedCourse || !entry.courseId || entry.courseId === requestedCourse));
             const courseId = requestedCourse || String(membershipCourse?.courseId || student.courseId || '');

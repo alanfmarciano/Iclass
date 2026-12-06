@@ -29,7 +29,7 @@ const { recordAudit } = require('../utils/audit.js');
 const groupRules = require('../utils/classGroups.js');
 const { nonSchoolDayCalendarItems } = require('../utils/calendarFeed.js');
 const { adminIdField, adminTextField, body } = require('../utils/inputSchema.js');
-const { studentBelongsToClass } = require('../utils/classMembership.js');
+const { studentInClassRoster } = require('../utils/classMembership.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
 // H9b: ENG-03, ENG-04): só tipo e tamanho (utils/inputSchema.js), escritos a partir do
@@ -158,7 +158,7 @@ function createAdminAnnouncementsRouter() {
                     if (a.target === 'aluno') {
                         if (a.courseId || a.studentClass) return String(a.courseId || '') === courseId && String(a.studentClass || '') === studentClass;
                         const student = (db.memory.students || []).find(item => String(item.email || '').toLowerCase() === String(a.targetValue || '').toLowerCase());
-                        return !!student && studentBelongsToClass(student, studentClass, courseId);
+                        return !!student && studentInClassRoster(student, studentClass, courseId);
                     }
                     return false;
                 });
@@ -185,7 +185,7 @@ function createAdminAnnouncementsRouter() {
             if (tgt === 'aluno') {
                 const student = (db.memory.students || []).find(st => st.email && st.email.toLowerCase() === String(targetValue || '').trim().toLowerCase());
                 if (!student) return res.status(400).json({ error: 'Nenhum aluno cadastrado com esse e-mail.' });
-                if (!studentClass || !studentBelongsToClass(student, studentClass, courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
+                if (!studentClass || !studentInClassRoster(student, studentClass, courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
             }
             if (tgt === 'grupo') {
                 const checked = _groupTarget(matchedAdmin, { groupId: targetValue, courseId, studentClass });
@@ -233,7 +233,7 @@ function createAdminAnnouncementsRouter() {
                 const email = String(targetValue !== undefined ? targetValue : ann.targetValue || '').trim().toLowerCase();
                 const student = (db.memory.students || []).find(st => st.email && st.email.toLowerCase() === email);
                 if (!student) return res.status(400).json({ error: 'Nenhum aluno cadastrado com esse e-mail.' });
-                if (!studentClass || !studentBelongsToClass(student, studentClass, courseId || ann.courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
+                if (!studentClass || !studentInClassRoster(student, studentClass, courseId || ann.courseId)) return res.status(403).json({ error: 'O aluno não pertence à turma ativa.' });
             }
             if (tgt === 'grupo') {
                 const checked = _groupTarget(matchedAdmin, {

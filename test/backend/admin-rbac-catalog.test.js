@@ -546,23 +546,8 @@ test('[UC-DIVISAO-004] cada rota dos 12 roteadores está na pilha do admin.js um
     assert.deepEqual(repeated, [], 'rota montada duas vezes');
 });
 
-// require que o arquivo não usa: o nome aparece só na própria declaração.
-function unusedRequires(source) {
-    const unused = [];
-    const code = source.replace(/^\s*\/\/.*$/gm, '');
-    for (const match of code.matchAll(/^const\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*require\([^)]*\)[^;\n]*;/gm)) {
-        const names = match[1].startsWith('{')
-            ? match[1].slice(1, -1).split(',').map(part => part.trim()).filter(Boolean).map(part => part.split(':').pop().trim())
-            : [match[1]];
-        const rest = code.slice(0, match.index) + code.slice(match.index + match[0].length);
-        names.forEach(name => {
-            // Uso: o nome sozinho, sem ser propriedade (a.nome), ou espalhado (...nome).
-            const escaped = name.replace(/\$/g, '\\$');
-            if (!new RegExp(`(?:(?<![\\w$.])|(?<=\\.\\.\\.))${escaped}(?![\\w$])`).test(rest)) unused.push(name);
-        });
-    }
-    return unused;
-}
+// require que o arquivo não usa (test/support/requiresSemUso.js, também do helpers-unicos).
+const { unusedRequires } = require('../support/requiresSemUso.js');
 
 test('[UC-DIVISAO-005] admin.js e os roteadores do domínio: sem readJSON/writeJSON e sem require que não usam (F1b)', () => {
     const routesDir = path.join(__dirname, '..', '..', 'backend', 'routes');
@@ -700,4 +685,122 @@ test('[UC-DIVISAO-007] documentação da divisão: nenhum comentário manda proc
         'backend/utils/x.js:1 makeBackup (mora em adminContent.js)',
         'docs/ARQUITETURA.md:1 uploadForRequest (mora em adminUploads.js)',
     ]);
+});
+
+// ---------------------------------------------------------------- fase 4 — F1c
+// Divisão do student.js por domínio (ENG-11, decisões D10 e D12 do G5; plano, F1c): cada
+// rota que morava no corpo do student.js está no roteador do domínio (sessão, prova,
+// conteúdo do aluno e fórum), o student.js só monta os quatro, nesta ordem, e nenhum deles
+// usa a fachada readJSON/writeJSON, traz require que não usa ou importa helper de outro.
+// O server.js continua montando só o student.js. A ordem de quem atende cada pedido é do
+// rotas-ordem.test.js; as definições únicas dos helpers, do helpers-unicos.test.js.
+const F1C_ROUTERS = [
+    ['studentSession.js', 'createStudentSessionRouter', [
+        '/api/ping', '/api/student/logout', '/api/student/leave', '/api/classes', '/api/status', '/api/student/register',
+        '/api/student/account', '/api/student/enrollments', '/api/student/enrollments/request', '/api/student/enrollments/cancel',
+        '/api/student/login', '/api/student/recover', '/api/student/change-password',
+    ]],
+    ['studentExam.js', 'createStudentExamRouter', [
+        '/api/student/exam-applications', '/api/student/sync', '/api/student/exam-applications/:applicationId/start-attempt',
+        '/api/student/report-question', '/api/student/submissions/:id/review-request', '/api/student/submit', '/api/student/my-submissions',
+    ]],
+    ['studentContent.js', 'createStudentContentRouter', [
+        '/api/student/library', '/api/student/announcements', '/api/student/announcements/read', '/api/student/calendar-events',
+        '/api/student/progress', '/api/student/notifications', '/api/student/notifications/seen', '/api/student/dashboard',
+        '/api/student/track-access', '/api/student/notes/save', '/api/student/notes/get', '/api/student/annotation', '/api/student/annotations',
+    ]],
+    ['forum.js', 'createForumRouter', [
+        '/api/forum', '/api/student/my-forum', '/api/forum/comment', '/api/forum/reply', '/api/forum/comment/edit', '/api/forum/comment/delete',
+        '/api/forum/reply/edit', '/api/forum/reply/delete', '/api/admin/forum/all', '/api/admin/forum/resolve', '/api/admin/forum/faq',
+        '/api/admin/forum/restore', '/api/admin/forum/purge',
+    ]],
+];
+// As 47 rotas do student.js de antes da divisão (13 + 7 + 14 + 13; GET e POST de
+// /api/student/progress contam duas vezes).
+const F1C_ROUTE_COUNT = 47;
+
+test('[UC-DIVISAO-008] rotas extraídas do student.js (F1c): cada rota no roteador do domínio e o student.js só monta roteadores', () => {
+    const routesDir = path.join(__dirname, '..', '..', 'backend', 'routes');
+    const studentSource = fs.readFileSync(path.join(routesDir, 'student.js'), 'utf8');
+    const studentCode = studentSource.replace(/^\s*\/\/.*$/gm, '');
+    assert.deepEqual(declaredRoutePaths(studentSource), [], 'o student.js voltou a declarar rota');
+    assert.doesNotMatch(studentSource, /\brouter\.(get|post|put|patch|delete|all)\(/, 'o student.js voltou a declarar rota');
+    let declaredCount = 0;
+    for (const [file, factory, routes] of F1C_ROUTERS) {
+        const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+        const declared = declaredRoutePaths(source);
+        declaredCount += declared.length;
+        routes.forEach(route => {
+            assert.equal(studentCode.includes(`'${route}'`), false, `${route} ainda está no student.js`);
+            assert.ok(declared.includes(route), `${route} não está em ${file}`);
+        });
+        // Nenhuma rota a mais escondida no arquivo do domínio fora da lista.
+        assert.deepEqual([...new Set(declared)].filter(route => !routes.includes(route)), [], `${file} declara rota fora da lista`);
+        const mod = require(path.join(routesDir, file));
+        assert.equal(typeof mod[factory], 'function', `${file} exporta ${factory}`);
+    }
+    assertDatabaseInTempRoot();
+    assert.equal(declaredCount, F1C_ROUTE_COUNT, 'as rotas do student.js de antes, nem mais nem menos');
+    // O middleware do fórum (sessão do aluno ou do painel) fica no forum.js, antes das rotas.
+    const forumSource = fs.readFileSync(path.join(routesDir, 'forum.js'), 'utf8');
+    const forumUse = forumSource.search(/router\.use\(\s*'\/api\/forum'/);
+    const firstForumRoute = forumSource.search(/router\.(get|post)\(\s*'\/api\/forum/);
+    assert.ok(forumUse > 0 && forumUse < firstForumRoute, 'o router.use do fórum vem antes das rotas do fórum');
+
+    // Montagem: os 4, nesta ordem, e nada mais.
+    const mounts = [...studentSource.matchAll(/^router\.use\((create\w+Router)\(\)\)/gm)].map(match => match[1]);
+    assert.deepEqual(mounts, F1C_ROUTERS.map(([, factory]) => factory), `ordem de montagem: ${mounts.join(', ')}`);
+    assert.doesNotMatch(studentCode, /\bfunction\b|=>/, 'o student.js define função própria');
+    for (const match of studentCode.matchAll(/^(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*([^\n;]*)/gm)) {
+        assert.match(match[2], /^(require\('(express|\.\/(student\w+|forum)\.js)'\)|express\.Router\(\))/, `student.js guarda estado próprio: ${match[0]}`);
+    }
+    // O server.js continua montando o student.js uma vez, no mesmo lugar (antes do admin.js).
+    const serverSource = fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'server.js'), 'utf8');
+    assert.match(serverSource, /require\('\.\/routes\/student\.js'\)/);
+    F1C_ROUTERS.forEach(([file]) => assert.equal(serverSource.includes(`routes/${file}`), false, `o server.js monta ${file} direto`));
+});
+
+test('[UC-DIVISAO-008] cada rota dos 4 roteadores está na pilha do student.js uma vez só', () => {
+    const studentRouter = require('../../backend/routes/student.js');
+    assertDatabaseInTempRoot();
+    const keys = [];
+    const walk = stack => stack.forEach(layer => {
+        if (layer.route) Object.keys(layer.route.methods).filter(method => layer.route.methods[method]).forEach(method => keys.push(`${method.toUpperCase()} ${layer.route.path}`));
+        else if (layer.handle && Array.isArray(layer.handle.stack)) walk(layer.handle.stack);
+    });
+    walk(studentRouter.stack);
+    assert.equal(keys.length, F1C_ROUTE_COUNT, `rotas na pilha: ${keys.length}`);
+    const paths = keys.map(key => key.split(' ')[1]);
+    for (const [file, , routes] of F1C_ROUTERS) {
+        routes.forEach(route => assert.ok(paths.includes(route), `${route} (${file}) não está montada`));
+    }
+    assert.deepEqual(keys.filter((key, index) => keys.indexOf(key) !== index), [], 'rota montada duas vezes');
+});
+
+test('[UC-DIVISAO-009] student.js e os roteadores do aluno: sem readJSON/writeJSON, sem require que não usam e sem helper de outro roteador (F1c)', () => {
+    const routesDir = path.join(__dirname, '..', '..', 'backend', 'routes');
+    const f1cFiles = new Set(F1C_ROUTERS.map(([file]) => file));
+    for (const file of ['student.js', ...f1cFiles]) {
+        const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+        const code = source.replace(/^\s*\/\/.*$/gm, '');
+        assert.doesNotMatch(code, /\b(readJSON|writeJSON)\b/, `${file} ainda usa a fachada readJSON/writeJSON`);
+        assert.doesNotMatch(code, /\bDB_[A-Z]+_FILE\b|\bCONFIG_FILE\b/, `${file} ainda usa os nomes de arquivo da fachada`);
+        assert.deepEqual(unusedRequires(source), [], `${file} tem require que não usa`);
+        if (file === 'student.js') continue;
+        // Um roteador do aluno não importa de outro roteador (nem dos do painel).
+        const fromRouter = [...source.matchAll(/require\(\s*['"]\.\/(\w+\.js)['"]\s*\)/g)].map(match => match[1]);
+        assert.deepEqual(fromRouter, [], `${file} importa helper de outro roteador`);
+        // Os campos comuns da entrada vêm de utils/studentFields.js, sem cópia.
+        assert.doesNotMatch(source, /\bconst\s+(emailField|passwordField|courseField|classField|idField|unitKeyField|examConfigVersionField)\s*=/, `${file} copia um campo de utils/studentFields.js`);
+        // Os helpers que mais de um roteador usa moram em utils, uma definição só.
+        ['studentApplicationLabel', 'hasOwnAttemptIn', 'applicationVisibleToStudent', 'inferLegacyForumContext', 'applicationForClass', 'studentBelongsToClass']
+            .forEach(name => assert.doesNotMatch(source, new RegExp(`function\\s+${name}\\s*\\(`), `${file} define ${name}, que mora em utils`));
+        // A turma do aluno vem de utils/classMembership.js, não da reexportação do middlewares.js.
+        const fromMiddlewares = /const\s*\{([^}]*)\}\s*=\s*require\('\.\.\/middlewares\.js'\)/.exec(source);
+        assert.ok(!fromMiddlewares || !/\bstudentBelongsToClass\b/.test(fromMiddlewares[1]), `${file} importa studentBelongsToClass do middlewares.js`);
+    }
+    const fields = require('../../backend/utils/studentFields.js');
+    ['emailField', 'passwordField', 'courseField', 'classField', 'idField', 'unitKeyField', 'examConfigVersionField']
+        .forEach(name => assert.equal(typeof fields[name], 'function', `utils/studentFields.js exporta ${name}`));
+    assertDatabaseInTempRoot();
 });

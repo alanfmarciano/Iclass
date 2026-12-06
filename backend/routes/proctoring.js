@@ -7,7 +7,6 @@ const {
     validateAdmin,
     findClassByNameAndCourse,
     initializeExamState,
-    studentBelongsToClass,
     studentCanSeeBroadcastMessage,
     sanitizeBroadcastMessageForStudent,
     sendInternalError,
@@ -15,10 +14,12 @@ const {
 const { countStudentExamAttempts, normalizeMaxAttempts } = require('../utils/examAttempts.js');
 const { normalizeExamToken, verifyExamToken } = require('../utils/examToken.js');
 const {
+    applicationForClass,
     examStateKey,
     findExamApplication,
     findOpenAttemptState,
 } = require('../utils/examApplications.js');
+const { studentBelongsToClass } = require('../utils/classMembership.js');
 const { attemptContextForStudent, newAttemptGate } = require('../utils/studentAttemptContext.js');
 const { notParticipantResponse, startDeadlineResponse } = require('../utils/examParticipants.js');
 const { SERVER_FINALIZE_DELAY_MS, attemptOverdueMs, settleExpiredAttempts } = require('../utils/examDeadline.js');
@@ -103,14 +104,6 @@ const PROCTORING_SCHEMAS = {
     }),
 };
 
-function applicationForClass(cls, examKey, applicationId) {
-    const id = applicationId || cls?.onlineExamConfigs?.[examKey]?.applicationId;
-    const application = findExamApplication(db.memory.examApplications, id);
-    if (!application || !cls || application.examKey !== examKey || application.studentClass !== cls.name) return null;
-    if (application.courseId && cls.courseId && application.courseId !== cls.courseId) return null;
-    return application;
-}
-
 // O aluno só registra eventos, rascunhos e token em turma onde tem matrícula aprovada
 // (sem isso, qualquer conta criava tentativas e travas em provas de outras turmas).
 function rejectForeignClass(req, res, cls) {
@@ -194,7 +187,7 @@ router.post('/api/student/log-activity', validateStudentSession, PROCTORING_SCHE
         const normalizedEventType = eventType.trim();
         const cls = requireEnrolledExamClass(req, res, studentClass, courseId);
         if (!cls) return;
-        const application = applicationForClass(cls, normalizedExamKey, applicationId);
+        const application = applicationForClass(db.memory.examApplications, cls, normalizedExamKey, applicationId);
         if (applicationId && !application) return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
 
         // Tentativa a que o evento se refere: a aberta do aluno (a mesma que o navegador
@@ -317,7 +310,7 @@ router.post('/api/student/log-keystrokes', validateStudentSession, PROCTORING_SC
         const normalizedExamKey = exam.value;
         const cls = requireEnrolledExamClass(req, res, studentClass, courseId);
         if (!cls) return;
-        const application = applicationForClass(cls, normalizedExamKey, requestedApplication.value);
+        const application = applicationForClass(db.memory.examApplications, cls, normalizedExamKey, requestedApplication.value);
         if (requestedApplication.value && !application) return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
 
         // Registro do teclado da aplicação (H8b, CRIT-04): 'eventos' (padrão, e também
@@ -423,7 +416,7 @@ router.post('/api/student/autosave-progress', validateStudentSession, PROCTORING
         const normalizedEmail = req.studentEmail;
         const cls = requireEnrolledExamClass(req, res, studentClass, courseId);
         if (!cls) return;
-        const application = applicationForClass(cls, examKey.trim(), applicationId);
+        const application = applicationForClass(db.memory.examApplications, cls, examKey.trim(), applicationId);
         if (applicationId && !application) return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
         const context = stateContext({ application, studentEmail: normalizedEmail, examKey: examKey.trim(), attemptId, cls });
         // Com aplicação, o rascunho vai só para a tentativa aberta que o navegador conhece
@@ -702,7 +695,7 @@ router.post('/api/student/validate-exam-token', validateStudentSession, PROCTORI
         const cls = requireEnrolledExamClass(req, res, studentClass, courseId);
         if (!cls) return;
         const cfg = cls.onlineExamConfigs ? cls.onlineExamConfigs[examKey.trim()] : null;
-        const application = applicationForClass(cls, examKey.trim(), applicationId);
+        const application = applicationForClass(db.memory.examApplications, cls, examKey.trim(), applicationId);
         if (applicationId && !application) return res.status(404).json({ error: 'Aplicação de prova não encontrada.' });
         // Aplicação encerrada ou cancelada não abre tentativa nova: validar o token ali
         // criava uma tentativa sem início que bagunçava o encerramento já decidido.

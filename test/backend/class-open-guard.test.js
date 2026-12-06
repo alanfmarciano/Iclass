@@ -76,13 +76,13 @@ const ROTAS_QUE_GRAVAM = [
     ['adminLiveExam.js', 'POST', '/api/admin/adjust-student-time'],
     // Começar a tentativa (B10): a prova da turma encerrada não aceita tentativa ("Esta
     // turma foi encerrada: a prova não aceita mais tentativas.").
-    ['student.js', 'POST', '/api/student/exam-applications/:applicationId/start-attempt'],
+    ['studentExam.js', 'POST', '/api/student/exam-applications/:applicationId/start-attempt'],
     // Correção manual no servidor (A9, P3-S4a): grava pontos, comentários e a conclusão
     // da correção e recalcula a nota da entrega.
     ['adminCorrections.js', 'POST', '/api/admin/submissions/:id/correction'],
     // Pedido de revisão da nota (A19, P3-S5): o aluno pede e o professor responde; os dois
     // gravam na entrega (pedidosRevisao), e a turma encerrada não recebe nenhum.
-    ['student.js', 'POST', '/api/student/submissions/:id/review-request'],
+    ['studentExam.js', 'POST', '/api/student/submissions/:id/review-request'],
     ['adminCorrections.js', 'POST', '/api/admin/submissions/:id/review-requests/:requestId/answer'],
     // Dias não letivos (B3 / P2-S5): o dia de uma turma marca a presença do login dela
     // (naoLetivoId); a turma do dia (de antes e de depois, no update) passa pelo portão.
@@ -129,14 +129,14 @@ const ROTAS_QUE_GRAVAM = [
 // B10, ver o começo do arquivo).
 // [arquivo, método, caminho, motivo]
 const FORA_DO_PORTAO = [
-    ['student.js', 'POST', '/api/student/login', 'presença automática do login: é o aluno entrando, não lançamento do professor; desde o B10 a turma encerrada fica de fora (ensureDailyLoginAttendance olha isClassClosed), sem recusar o login'],
-    ['student.js', 'GET', '/api/ping', 'mesma presença automática do login, para a sessão que já estava aberta; a turma encerrada fica de fora sem recusar o ping'],
-    ['student.js', 'POST', '/api/student/submit', 'entrega da prova pelo aluno: só existe com aplicação aberta, e o encerramento da turma não deixa aplicação aberta (class/close recusa e control recusa abrir); recusar perderia as respostas. O único caminho que muda nota depois do fim, o envio automático atrasado que troca a entrega do servidor (replaceServerFinalization, dentro de LATE_AUTO_SUBMIT_TOLERANCE_MS), não troca na turma encerrada: o aluno recebe a confirmação de sempre e a entrega do servidor fica (teste em exam-attempt-lifecycle.test.js)'],
+    ['studentSession.js', 'POST', '/api/student/login', 'presença automática do login: é o aluno entrando, não lançamento do professor; desde o B10 a turma encerrada fica de fora (ensureDailyLoginAttendance olha isClassClosed), sem recusar o login'],
+    ['studentSession.js', 'GET', '/api/ping', 'mesma presença automática do login, para a sessão que já estava aberta; a turma encerrada fica de fora sem recusar o ping'],
+    ['studentExam.js', 'POST', '/api/student/submit', 'entrega da prova pelo aluno: só existe com aplicação aberta, e o encerramento da turma não deixa aplicação aberta (class/close recusa e control recusa abrir); recusar perderia as respostas. O único caminho que muda nota depois do fim, o envio automático atrasado que troca a entrega do servidor (replaceServerFinalization, dentro de LATE_AUTO_SUBMIT_TOLERANCE_MS), não troca na turma encerrada: o aluno recebe a confirmação de sempre e a entrega do servidor fica (teste em exam-attempt-lifecycle.test.js)'],
     ['adminExamConfig.js', 'POST', '/api/admin/exam-applications/:applicationId/access-token', 'token novo da aplicação em andamento: a gravação parcial do Monitor leva as entregas na lista, mas a rota não mexe em nota; turma encerrada não tem aplicação em andamento'],
     ['adminLiveExam.js', 'GET', '/api/admin/monitor-status/:class/:examKey', 'entrega automática da tentativa vencida pelo fim do tempo (settleExpiredAttempts), como o envio do aluno; só existe com aplicação aberta, e recusar a leitura do Monitor deixaria a tentativa sem entregar'],
     ['adminSystem.js', 'POST', '/api/admin/reset', 'o reset da sala encerra a prova em andamento entregando o que os alunos fizeram (com backup antes); recusar deixaria a prova aberta'],
     ['proctoring.js', 'POST', '/api/student/validate-exam-token', 'entrega automática da tentativa vencida pelo fim do tempo antes de validar o token; só existe com aplicação aberta, e a tentativa nova é recusada depois pelo start-attempt'],
-    ['student.js', 'GET', '/api/student/sync', 'entrega automática da tentativa vencida pelo fim do tempo (settleStudentAttempt), como o envio do aluno; recusar perderia as respostas'],
+    ['studentExam.js', 'GET', '/api/student/sync', 'entrega automática da tentativa vencida pelo fim do tempo (settleStudentAttempt), como o envio do aluno; recusar perderia as respostas'],
     ['adminStudentRecords.js', 'POST', '/api/admin/students/anonymize', 'anonimizar o aluno encerrado troca o nome nas notas e na presença pelo pseudônimo; não muda nota nem presença'],
     ['adminStudentRecords.js', 'POST', '/api/admin/students/purge', 'apagar de vez o aluno encerrado (decisão do administrador, com motivo) tira o que é dele; não é mudança de nota da turma'],
     // Mesclar cadastros (fase 3, C22 / P4-S4): o portão é a prévia (planMerge), não a turma.
@@ -407,7 +407,7 @@ const PERCURSO = {
     'adminLiveExam.js POST /api/admin/server-exam-control': () => ({ url: '/api/admin/server-exam-control', body: { studentClass: '1DES', courseId: 'DES', examKey: 'Prova_1', applicationId: 'app_pause', action: 'resume' } }),
     'adminExamConfig.js POST /api/admin/exam-applications/:applicationId/time-adjustment': () => ({ url: '/api/admin/exam-applications/app_run/time-adjustment', body: { adjustmentMinutes: 5 } }),
     'adminLiveExam.js POST /api/admin/adjust-student-time': () => ({ url: '/api/admin/adjust-student-time', body: { studentClass: '1DES', courseId: 'DES', examKey: 'Prova_1', applicationId: 'app_run', adjustmentMinutes: 5 } }),
-    'student.js POST /api/student/exam-applications/:applicationId/start-attempt': () => ({ student: true, url: '/api/student/exam-applications/app_run/start-attempt', body: {}, message: 'Esta turma foi encerrada: a prova não aceita mais tentativas.' }),
+    'studentExam.js POST /api/student/exam-applications/:applicationId/start-attempt': () => ({ student: true, url: '/api/student/exam-applications/app_run/start-attempt', body: {}, message: 'Esta turma foi encerrada: a prova não aceita mais tentativas.' }),
     'adminCorrections.js POST /api/admin/submissions/:id/correction': () => ({ url: '/api/admin/submissions/sub_guarda/correction', body: { versao: 0, itens: { 1: { pontos: 1 } } } }),
     'adminAcademic.js POST /api/admin/calendar/non-school-days/create': () => ({ url: '/api/admin/calendar/non-school-days/create', body: { inicio: '2026-11-20', tipo: 'evento_escolar', nome: 'Feira', escopo: 'turma', courseId: 'DES', studentClass: '1DES' } }),
     'adminAcademic.js POST /api/admin/calendar/non-school-days/update': () => ({ url: '/api/admin/calendar/non-school-days/update', body: { id: 'nl_turma', inicio: '2026-11-19', tipo: 'evento_escolar', nome: 'Feira (outro dia)', escopo: 'turma', courseId: 'DES', studentClass: '1DES' } }),
@@ -426,7 +426,7 @@ const PERCURSO = {
     'adminDiary.js POST /api/admin/attendance/diary': () => ({ url: '/api/admin/attendance/diary', body: { courseId: 'DES', studentClass: '1DES', date: '2026-11-10', versao: null, aulas: [{ ordem: 1, conteudo: 'Revisão de laços' }] } }),
     // Pedido de revisão da nota (A19), juntado com o percurso do B10 na J3: o portão vem
     // antes de qualquer conferência do pedido, então a entrega da turma encerrada basta.
-    'student.js POST /api/student/submissions/:id/review-request': () => ({ student: true, url: '/api/student/submissions/sub_guarda/review-request', body: { questionNumber: 1, texto: 'A questão 1 estava certa.' } }),
+    'studentExam.js POST /api/student/submissions/:id/review-request': () => ({ student: true, url: '/api/student/submissions/sub_guarda/review-request', body: { questionNumber: 1, texto: 'A questão 1 estava certa.' } }),
     'adminCorrections.js POST /api/admin/submissions/:id/review-requests/:requestId/answer': () => ({ url: '/api/admin/submissions/sub_guarda/review-requests/rev_qualquer/answer', body: { resposta: 'Revisei e mantive.' } }),
     // Tarefa na média (C18) e importar notas (C21), juntados com o percurso do B10 na J3.
     'adminAssignments.js POST /api/admin/assignments/:id/update': ctx => ({ url: `/api/admin/assignments/${ctx.taskId}/update`, body: { countsInAverage: false, reason: 'não conta mais' } }),

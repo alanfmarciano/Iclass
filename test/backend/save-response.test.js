@@ -581,9 +581,14 @@ test('[UC-GRAVACAO-001] save com detached não segura a resposta', async () => {
     assert.ok(await readRow('notes', 'desligado@teste.local'));
 });
 
-test('[UC-GRAVACAO-001] writeJSON devolve a gravação', async () => {
-    const { writeJSON } = require('../../backend/middlewares.js');
-    const result = writeJSON(path.join(tempRoot, 'config.json'), db.memory.config);
-    assert.ok(result && typeof result.then === 'function', 'writeJSON tem de devolver a promessa do db.save()');
+// A fachada readJSON/writeJSON saiu na divisão do servidor (fase 4, F1b e F1c; ENG-11,
+// decisão D12 do G5): quem gravava por ela troca a coleção e chama db.save(), que devolve a
+// gravação (quem precisa do COMMIT espera; dentro de um pedido a resposta já espera).
+test('[UC-GRAVACAO-001] a gravação completa que substituiu o writeJSON devolve a gravação', async () => {
+    const middlewares = require('../../backend/middlewares.js');
+    assert.equal(middlewares.writeJSON, undefined, 'a fachada writeJSON voltou a ser exportada');
+    assert.equal(middlewares.readJSON, undefined, 'a fachada readJSON voltou a ser exportada');
+    const result = db.save();
+    assert.ok(result && typeof result.then === 'function', 'db.save() tem de devolver a promessa da gravação');
     await result;
 });

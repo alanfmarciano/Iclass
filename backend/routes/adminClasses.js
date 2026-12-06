@@ -52,7 +52,7 @@ const {
     ensureOverrides,
     findClass: findContentClass,
 } = require('../utils/classContent.js');
-const { studentBelongsToClass } = require('../utils/classMembership.js');
+const { studentInClassRoster } = require('../utils/classMembership.js');
 
 const CLOSED_CLASS_SETTINGS_REFUSAL = 'Esta turma foi encerrada: a grade da semana, a tolerância, o limiar de risco e o período letivo ficam como estavam. Para mudar, reabra a turma em Turmas.';
 
@@ -115,7 +115,7 @@ function createAdminClassesRouter() {
                 encerramento: classClosureView(cls),
                 encerrada: isClassClosed(cls),
                 attendanceConfig: attendanceUtil.effectiveAttendanceConfig(cls),
-                studentCount: students.filter(student => studentBelongsToClass(student, cls.name, cls.courseId)).length,
+                studentCount: students.filter(student => studentInClassRoster(student, cls.name, cls.courseId)).length,
                 professorCount: professors.filter(account => adminCanAccessClass(account, cls.name, cls.courseId)).length,
               })));
         });
@@ -136,7 +136,7 @@ function createAdminClassesRouter() {
             const summaries = courses.map(course => {
                 const courseClasses = classes.filter(cls => cls.courseId === course.id);
                 const studentCount = students.filter(student => courseClasses.some(cls =>
-                    studentBelongsToClass(student, cls.name, cls.courseId)
+                    studentInClassRoster(student, cls.name, cls.courseId)
                 )).length;
                 const periods = [...new Set(courseClasses.map(cls => cls.period).filter(Boolean))];
                 const unitCount = courseUnitKeys(course).length;
@@ -151,7 +151,7 @@ function createAdminClassesRouter() {
                         // período (null quando não tem, ou quando o período não vale mais).
                         periodoLetivoId: cls.periodoLetivoId || null,
                         periodoLetivo: termSummary(termForClass(db.memory, cls)),
-                        studentCount: students.filter(student => studentBelongsToClass(student, cls.name, cls.courseId)).length,
+                        studentCount: students.filter(student => studentInClassRoster(student, cls.name, cls.courseId)).length,
                         professorCount: (db.memory.admins || []).filter(account => isProfessorAccount(account) && adminCanAccessClass(account, cls.name, cls.courseId)).length,
                     })),
                     stats: {

@@ -9,8 +9,6 @@ const { DATA_DIR } = runtimePaths;
 const schemaMigrations = require('../utils/schemaMigrations.js');
 const { recordAudit } = require('../utils/audit.js');
 const {
-    DB_CLASSES_FILE,
-    readJSON,
     validateAdmin,
     adminCanAccessClass,
     findClassByNameAndCourse,
@@ -723,7 +721,7 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
             };
 
             if (studentClass) {
-                const classes = readJSON(DB_CLASSES_FILE);
+                const classes = db.memory.classes;
                 const cls = findClassByNameAndCourse(classes, studentClass, courseId);
                 if (!cls) return res.status(404).json({ error: 'Turma não encontrada.' });
                 responseData.activeExamKey = cls.activeExamKey;

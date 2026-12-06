@@ -24,13 +24,13 @@ const {
     validateAdmin,
     validateAdminPermission,
     validateAnySession,
-    studentBelongsToClass,
     findClassByNameAndCourse,
     getReleasedItemsForClass,
     adminAllowedCourseIds
 } = require('../middlewares.js');
 const { accountScopeKind } = require('../utils/adminRoles.js');
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
+const { studentBelongsToClass } = require('../utils/classMembership.js');
 
 // Conteúdo pelo painel (/data.js e /:key.md): só quem mexe em conteúdo (editor, materiais
 // ou provas). Professor auxiliar, secretaria e coordenação não leem apostila nem
@@ -326,7 +326,7 @@ router.get('/:key.md', async (req, res, next) => {
     });
 });
 
-const { extractBranding, effectiveBrandingFor, validateBrandingPatch } = require('../utils/branding.js');
+const { extractBranding, effectiveBrandingFor, rejectInvalidBranding } = require('../utils/branding.js');
 const setupChecklist = require('../utils/setupChecklist.js');
 const { recordAudit } = require('../utils/audit.js');
 
@@ -344,13 +344,6 @@ function recordLicensedToFill(req, matchedAdmin, origem) {
         details: { licenciadoPara, origem },
     });
     return licenciadoPara;
-}
-
-function rejectInvalidBranding(res, body) {
-    const validationError = validateBrandingPatch(body);
-    if (!validationError) return false;
-    res.status(400).json({ error: validationError.message, code: validationError.code, field: validationError.field });
-    return true;
 }
 
 router.get('/api/branding', (req, res) => {

@@ -4,6 +4,8 @@
 
 const crypto = require('crypto');
 
+// IP de quem fez o pedido, sem o prefixo IPv4-mapeado (::ffff:) e com ::1 como 127.0.0.1.
+// Única definição (F1c; ENG-11, decisão D12 do G5): utils/audit.js usa e reexporta esta.
 function getClientIp(req) {
     try {
         const raw = (req && (req.ip || (req.socket && req.socket.remoteAddress))) || '';

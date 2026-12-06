@@ -26,6 +26,10 @@
 
 const crypto = require('crypto');
 const { accountRoleId } = require('./adminRoles.js');
+// IP de quem fez o pedido (sem o prefixo IPv4-mapeado ::ffff: e com ::1 como 127.0.0.1): a
+// regra mora em utils/security.js (F1c; ENG-11, decisão D12 do G5). Continua exportado
+// daqui para quem já o importava da auditoria.
+const { getClientIp } = require('./security.js');
 
 // Categorias da trilha (filtro da tela Auditoria e do CSV).
 // Fase 3 (B0b): 'assignment' (tarefas e entregas, P1) e 'document' (relatórios e
@@ -403,14 +407,6 @@ function actionLabel(action) {
     const name = String(action || '');
     if (Object.prototype.hasOwnProperty.call(ACTION_LABELS, name)) return ACTION_LABELS[name];
     return name ? `Outro evento (${name})` : 'Outro evento';
-}
-
-// IP de quem fez o pedido, sem o prefixo IPv4-mapeado (::ffff:) e com ::1 como 127.0.0.1.
-function getClientIp(req) {
-    try {
-        const raw = (req && (req.ip || (req.socket && req.socket.remoteAddress))) || '';
-        return raw.startsWith('::ffff:') ? raw.substring(7) : (raw === '::1' ? '127.0.0.1' : raw);
-    } catch (e) { return ''; }
 }
 
 const DEVICE_MAX_LENGTH = 160;

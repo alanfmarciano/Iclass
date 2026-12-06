@@ -79,7 +79,7 @@ const attendanceUtil = require('../utils/attendance.js');
 const { certificateRecordWithoutInternalText } = require('../utils/certificates.js');
 const { adminEmailField, adminIdField, adminTextField, body, str } = require('../utils/inputSchema.js');
 const { effectiveStructure } = require('../utils/classContent.js');
-const { studentBelongsToClass } = require('../utils/classMembership.js');
+const { studentInClassRoster } = require('../utils/classMembership.js');
 const { enrollmentChange, enrollmentStatusChange, withEnrollmentChange } = require('../utils/enrollmentRequests.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
@@ -406,7 +406,7 @@ function createAdminStudentsRouter() {
             const courseId = String(req.query.courseId || '').trim();
             const studentClass = String(req.query.studentClass || '').trim();
             res.json(filterStudentsForAdmin(enrichedStudents, matchedAdmin).filter(student => (
-                (!courseId && !studentClass) || studentBelongsToClass(student, studentClass, courseId)
+                (!courseId && !studentClass) || studentInClassRoster(student, studentClass, courseId)
             )));
         });
     });

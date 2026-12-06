@@ -29,7 +29,7 @@ const { studentOverview, buildOverviewIndex } = require('../utils/studentAnalyti
 const { computeNow, computeQueue, computeTrends } = require('../utils/dashboardAggregates.js');
 const attendanceUtil = require('../utils/attendance.js');
 const { effectiveStructure } = require('../utils/classContent.js');
-const { studentBelongsToClass } = require('../utils/classMembership.js');
+const { studentInClassRoster } = require('../utils/classMembership.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
 const { canApproveEnrollments, enrollmentRows } = require('../utils/enrollmentRequests.js');
 
@@ -52,7 +52,7 @@ function _dashboardScope(req, matchedAdmin) {
         const clsNames = new Set((db.memory.classes || []).filter(c => c.courseId === courseId).map(c => c.name));
         students = students.filter(st => scn(st).some(nm => clsNames.has(nm)));
     }
-    if (studentClass) students = students.filter(st => studentBelongsToClass(st, studentClass, courseId));
+    if (studentClass) students = students.filter(st => studentInClassRoster(st, studentClass, courseId));
     return { courseId, studentClass, cls, course, students };
 }
 
@@ -157,7 +157,7 @@ function _notificationScopes(req, matchedAdmin) {
             if (!course || isCourseDeleted(course)) return null;
             return {
                 courseId: String(cls.courseId || ''), studentClass: cls.name, cls, course,
-                students: allowedStudents.filter(student => studentBelongsToClass(student, cls.name, cls.courseId)),
+                students: allowedStudents.filter(student => studentInClassRoster(student, cls.name, cls.courseId)),
             };
         })
         .filter(Boolean);
@@ -192,7 +192,7 @@ function createAdminDashboardRouter() {
                 const clsNames = new Set((db.memory.classes || []).filter(c => c.courseId === courseId).map(c => c.name));
                 list = list.filter(st => scn(st).some(nm => clsNames.has(nm)));
             }
-            if (studentClass) list = list.filter(st => studentBelongsToClass(st, studentClass, courseId));
+            if (studentClass) list = list.filter(st => studentInClassRoster(st, studentClass, courseId));
             // Índice montado uma vez por requisição: a tela de Alunos chama esta rota sem
             // filtro de curso, então sem ele o custo seria alunos × (presenças + submissões).
             const index = buildOverviewIndex(db.memory);
