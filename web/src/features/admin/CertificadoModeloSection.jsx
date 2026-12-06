@@ -65,24 +65,24 @@ export function CertificatePreview({ documento }) {
     <div data-testid="cert-preview" aria-label="Prévia do certificado com dados de exemplo"
       className={`mx-auto flex w-full flex-col items-center overflow-hidden rounded-lg border border-border bg-white p-[4%] text-center text-[#171a21] shadow-sm ${landscape ? 'aspect-[297/210]' : 'aspect-[210/297] max-w-[22rem]'}`}>
       {logo && <img src={logo} alt="" className="max-h-[12%] max-w-[35%] object-contain" />}
-      {cert.escola && <p className="mt-1 text-[9px] font-bold sm:text-[11px]">{cert.escola}</p>}
+      {cert.escola && <p className="mt-1 text-[0.5625rem] font-bold sm:text-[0.6875rem]">{cert.escola}</p>}
       <p className="mt-[2%] font-serif text-sm font-bold uppercase tracking-[0.12em] text-[#182033] sm:text-xl">{modelo.titulo}</p>
-      <p className="mt-[2%] max-w-[85%] whitespace-pre-line font-serif text-[9px] leading-relaxed sm:text-xs">{modelo.texto}</p>
-      {local && <p className="mt-[2%] text-[8px] sm:text-[10px]">{local}.</p>}
+      <p className="mt-[2%] max-w-[85%] whitespace-pre-line font-serif text-[0.5625rem] leading-relaxed sm:text-xs">{modelo.texto}</p>
+      {local && <p className="mt-[2%] text-[0.5rem] sm:text-[0.625rem]">{local}.</p>}
       <div className="mt-auto flex w-full items-end justify-between gap-2">
         <span className="w-[22%]" aria-hidden="true" />
         <div className="flex flex-col items-center">
           {assinatura && <img src={assinatura} alt="" className="max-h-6 max-w-[8rem] object-contain" />}
           <span className="block w-28 border-t border-[#182033] sm:w-40" />
-          <span className="mt-0.5 text-[8px] font-bold sm:text-[10px]">{modelo.responsavel || 'Responsável pela instituição'}</span>
-          {modelo.cargoResponsavel && <span className="text-[7px] text-[#596273] sm:text-[9px]">{modelo.cargoResponsavel}</span>}
+          <span className="mt-0.5 text-[0.5rem] font-bold sm:text-[0.625rem]">{modelo.responsavel || 'Responsável pela instituição'}</span>
+          {modelo.cargoResponsavel && <span className="text-[0.4375rem] text-[#596273] sm:text-[0.5625rem]">{modelo.cargoResponsavel}</span>}
         </div>
         <div className="flex w-[22%] items-center justify-end gap-1 text-left">
-          <span className="grid aspect-square w-8 shrink-0 place-items-center border border-dashed border-[#8790a0] text-[6px] text-[#8790a0] sm:w-10">QR</span>
-          <span className="hidden font-mono text-[7px] leading-tight sm:block">{cert.codigo}</span>
+          <span className="grid aspect-square w-8 shrink-0 place-items-center border border-dashed border-[#8790a0] text-[0.375rem] text-[#8790a0] sm:w-10">QR</span>
+          <span className="hidden font-mono text-[0.4375rem] leading-tight sm:block">{cert.codigo}</span>
         </div>
       </div>
-      {modelo.rodape && <p className="mt-1 text-[7px] text-[#596273] sm:text-[9px]">{modelo.rodape}</p>}
+      {modelo.rodape && <p className="mt-1 text-[0.4375rem] text-[#596273] sm:text-[0.5625rem]">{modelo.rodape}</p>}
     </div>
   )
 }
@@ -119,7 +119,7 @@ export function CertificadoModeloSection({ form, inherited, set, canManage, scop
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary"><Award size={17} aria-hidden="true" /></span>
         <div>
           <h2 id="identidade-certificado-title" className="text-sm font-semibold text-text">Certificado</h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted">Modelo dos próximos certificados emitidos. Certificado já emitido guarda o modelo da emissão: a 2ª via sai igual.</p>
+          <p className="mt-1 text-2xs leading-relaxed text-muted">Modelo dos próximos certificados emitidos. Certificado já emitido guarda o modelo da emissão: a 2ª via sai igual.</p>
         </div>
       </div>
       <Input label="Título" value={form.certTitle || ''} maxLength={CERT_TITLE_MAX} disabled={!canManage} onChange={(e) => set({ certTitle: e.target.value })} placeholder={inherited.certTitle || DEFAULT_CERT_TITLE} />
@@ -132,13 +132,13 @@ export function CertificadoModeloSection({ form, inherited, set, canManage, scop
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Inserir variável no texto">
           {CERT_VARIABLES.map((variable) => (
             <button key={variable.key} type="button" disabled={!canManage} onClick={() => insertVariable(variable.key)}
-              title={`Insere {${variable.key}}`} className="rounded-full border border-border bg-surface-2 px-2.5 py-1 text-[11px] text-text hover:border-[var(--border-strong)] disabled:opacity-50">
+              title={`Insere {${variable.key}}`} className="rounded-full border border-border bg-surface-2 px-2.5 py-1 text-2xs text-text hover:border-[var(--border-strong)] disabled:opacity-50">
               {variable.label}
             </button>
           ))}
-          {text && <button type="button" disabled={!canManage} onClick={() => set({ certText: '' })} className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-muted hover:text-text disabled:opacity-50"><RotateCcw size={12} aria-hidden="true" />{scope === 'system' ? 'Usar o texto padrão' : 'Herdar o texto'}</button>}
+          {text && <button type="button" disabled={!canManage} onClick={() => set({ certText: '' })} className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-2xs text-muted hover:text-text disabled:opacity-50"><RotateCcw size={12} aria-hidden="true" />{scope === 'system' ? 'Usar o texto padrão' : 'Herdar o texto'}</button>}
         </div>
-        <p className="text-[11px] text-subtle">Vazio, {scope === 'system' ? 'vale o texto padrão' : 'vale o texto do nível acima'}. Sem carga horária no curso, o texto padrão não fala dela.</p>
+        <p className="text-2xs text-subtle">Vazio, {scope === 'system' ? 'vale o texto padrão' : 'vale o texto do nível acima'}. Sem carga horária no curso, o texto padrão não fala dela.</p>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Select label="Orientação da folha" value={form.certOrientation || ''} disabled={!canManage} onChange={(e) => set({ certOrientation: e.target.value })}>
@@ -149,7 +149,7 @@ export function CertificadoModeloSection({ form, inherited, set, canManage, scop
         <Input label="Logo do certificado — URL" value={form.certLogoUrl || ''} disabled={!canManage} onChange={(e) => set({ certLogoUrl: e.target.value })} placeholder={inherited.certLogoUrl || 'usa o logo do tema claro'} />
       </div>
       <Input label="Rodapé do certificado" value={form.certFooter || ''} maxLength={CERT_FOOTER_MAX} disabled={!canManage} onChange={(e) => set({ certFooter: e.target.value })} placeholder={inherited.certFooter || 'opcional (ex.: autorização de funcionamento)'} />
-      <p className="text-[11px] text-subtle">Assinatura, responsável e cidade vêm do cadastro da escola (Escolas → editar){scope === 'system' ? '; no Sistema a prévia sai sem escola' : school.escola ? `: ${school.escola}` : ''}.</p>
+      <p className="text-2xs text-subtle">Assinatura, responsável e cidade vêm do cadastro da escola (Escolas → editar){scope === 'system' ? '; no Sistema a prévia sai sem escola' : school.escola ? `: ${school.escola}` : ''}.</p>
       {documento.avisos.length > 0 && (
         <ul className="space-y-1 rounded-lg border border-warning/40 bg-warning-soft p-3 text-xs text-text">
           {documento.avisos.map((aviso) => <li key={aviso} className="flex gap-2"><AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />{aviso}</li>)}

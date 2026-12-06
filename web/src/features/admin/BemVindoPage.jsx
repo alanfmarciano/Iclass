@@ -83,7 +83,7 @@ function clearSaved() {
 
 function StepShortcut({ to, icon: Icon, title, text, onOpen }) {
   return (
-    <Link to={to} onClick={onOpen} className="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-surface-2 p-4 text-left hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+    <Link to={to} onClick={onOpen} className="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-surface-2 p-4 text-left hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon aria-hidden="true" size={18} /></span>
       <span className="min-w-0">
         <span className="block text-sm font-semibold text-text">{title}</span>
@@ -326,12 +326,12 @@ export default function BemVindoPage() {
               <Input label="Sigla (opcional)" value={inst.sigla} maxLength={SHORT_MAX}
                 onChange={(e) => setInst((c) => ({ ...c, sigla: e.target.value }))} error={errors.sigla} placeholder="Ex.: ETEC" />
               <div className="space-y-2">
-                <p className="text-[13px] font-medium text-muted">Logo (opcional)</p>
+                <p className="text-[0.8125rem] font-medium text-muted">Logo (opcional)</p>
                 <div className="flex flex-wrap items-center gap-3">
                   {inst.logo
                     ? <img src={resolveContentUrl(inst.logo)} alt="Logo escolhida" className="h-14 max-w-[160px] rounded-md border border-border bg-white object-contain p-1" />
                     : <span className="grid h-14 w-14 place-items-center rounded-md border border-dashed border-border text-subtle"><Building2 aria-hidden="true" size={22} /></span>}
-                  <label className="inline-flex h-[38px] cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-raised px-4 text-sm font-semibold text-text hover:bg-surface-2 focus-within:ring-2 focus-within:ring-primary">
+                  <label className="inline-flex h-[38px] cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface-raised px-4 text-sm font-semibold text-text hover:bg-surface-2 focus-within:ring-2 focus-within:ring-focus">
                     <ImagePlus aria-hidden="true" size={16} /> {uploading ? 'Enviando...' : (inst.logo ? 'Trocar a logo' : 'Escolher imagem')}
                     <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only" disabled={uploading}
                       onChange={(e) => { uploadLogo(e.target.files?.[0]); e.target.value = '' }} />

@@ -327,7 +327,7 @@ export default function LoginPage() {
           </div>
 
           <div className="relative mt-5 max-w-xl overflow-hidden rounded-xl glass-panel p-5">
-            <span className="absolute right-5 top-5 rounded-full bg-success-soft px-2.5 py-1 text-[11px] font-medium text-success">Em andamento</span>
+            <span className="absolute right-5 top-5 rounded-full bg-success-soft px-2.5 py-1 text-2xs font-medium text-success">Em andamento</span>
             <div className="flex items-center gap-3">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-primary-soft text-primary"><BookOpen size={20} /></span>
               <div><p className="text-xs text-subtle">Sua próxima conquista</p><p className="mt-1 text-sm font-semibold text-text">Fundamentos de Tecnologia</p></div>
@@ -342,14 +342,14 @@ export default function LoginPage() {
             {bLogo ? <img src={bLogo} alt={bName} className="h-10 max-w-[190px] object-contain" /> : <><span className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-primary-fg"><GraduationCap size={21} /></span><span className="text-xl font-semibold tracking-[-0.03em]">{bName}</span></>}
           </div>
           <div className="mb-6">
-            <p className="text-[11px] font-semibold uppercase tracking-[.18em] text-primary">Bem-vindo de volta</p>
+            <p className="text-2xs font-semibold uppercase tracking-[.18em] text-primary">Bem-vindo de volta</p>
             <h2 className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-text">Acesse sua conta</h2>
             <p className="mt-2 text-sm text-muted">Escolha seu perfil e continue de onde parou.</p>
           </div>
 
           {(demoEnabled || localQuickToken) && (
             <div className="mb-4">
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-[.14em] text-subtle">{localQuickToken ? 'Acesso rápido local' : 'Acesso rápido de demonstração'}</p>
+              <p className="mb-2 text-2xs font-semibold uppercase tracking-[.14em] text-subtle">{localQuickToken ? 'Acesso rápido local' : 'Acesso rápido de demonstração'}</p>
               <div className="grid grid-cols-3 gap-2">
                 <Button type="button" variant="secondary" icon={ShieldCheck} loading={quickLoginBusy === 'admin'} disabled={quickLoginBusy !== null || !!adminRefusal} onClick={() => quickLogin('admin')} className="px-2 text-xs">Administrador</Button>
                 <Button type="button" variant="secondary" icon={GraduationCap} loading={quickLoginBusy === 'professor'} disabled={quickLoginBusy !== null || !!adminRefusal} onClick={() => quickLogin('professor')} className="px-2 text-xs">Professor</Button>

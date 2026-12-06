@@ -243,7 +243,7 @@ export function ApplicationDrawFields({ value, onChange, versionsField = null, p
   return (
     <div className="space-y-3" data-testid="application-draw">
       <fieldset className="space-y-2">
-        <legend className="text-[13px] font-medium text-muted">Como montar</legend>
+        <legend className="text-[0.8125rem] font-medium text-muted">Como montar</legend>
         <div role="radiogroup" aria-label="Como montar" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {DRAW_MODES.map((option, index) => (
             <button

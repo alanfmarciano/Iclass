@@ -11,6 +11,8 @@ import { ManualCopyModal } from '../../components/ui/ManualCopyModal'
 import { Textarea } from '../../components/ui/Textarea'
 import { api } from '../../lib/api'
 import { markdownToHtml } from '../../lib/contentMarkdown'
+import { announce } from '../../lib/announce'
+import { plural, pluralWord } from '../../lib/plural'
 import { useApi } from '../../hooks/useApi'
 import { useToast } from '../../context/ToastProvider'
 import { useStudent } from './useStudent'
@@ -81,11 +83,9 @@ const ANNOTATED_CLASSES = ['bg-warning/10', 'rounded-md', 'px-2']
 const FORUM_DELETE_CLASS = 'grid h-8 w-8 shrink-0 place-items-center rounded-md text-subtle hover:bg-surface-2 hover:text-danger'
 // Espera depois da última rolagem para guardar a posição de leitura.
 export const READING_SAVE_DELAY_MS = 400
-// O aviso "Código copiado" é limpo e escrito de novo depois desta espera, para o leitor de
-// tela ler a mesma frase outra vez quando o aluno copia de novo.
-export const COPY_STATUS_DELAY_MS = 50
-
-// Frase do leitor de tela depois do "Copiar" de um bloco de código (fase 4, AG6).
+// Frase do leitor de tela depois do "Copiar" de um bloco de código (fase 4, AG6), dita pelo
+// anunciador único (lib/announce.js, AG12), que limpa e escreve de novo para a mesma frase
+// ser lida outra vez quando o aluno copia de novo.
 export function copiedMessage(label) {
   return label && label !== 'Código' ? `Código ${label} copiado.` : 'Código copiado.'
 }
@@ -162,11 +162,9 @@ export default function ModulosPage() {
   // Espaço abrem a anotação (leitor/anotarTrechos.js). Vale para as próximas unidades até o
   // aluno desligar.
   const [annotateMode, setAnnotateMode] = useState(false)
-  // "Copiar" dos blocos de código (fase 4, AG6; CRIT-10): o aviso ao leitor de tela e o
-  // plano B (ManualCopyModal) quando o navegador não deixa copiar (http://IP da sala).
-  const [copyStatus, setCopyStatus] = useState('')
+  // "Copiar" dos blocos de código (fase 4, AG6; CRIT-10): o plano B (ManualCopyModal)
+  // quando o navegador não deixa copiar (http://IP da sala).
   const [manualCopy, setManualCopy] = useState(null)
-  const copyStatusTimerRef = useRef(null)
   // Página web da unidade (AG9c, leitor/PaginaWebFrame.jsx) ou a versão em texto dela.
   const [textMode, setTextMode] = useState(false)
 
@@ -264,17 +262,11 @@ export default function ModulosPage() {
     if (!root || !html) return undefined
     return enhanceContent(root, {
       onCopy: ({ result, text, label }) => {
-        clearTimeout(copyStatusTimerRef.current)
-        if (result === 'copied') {
-          setCopyStatus('')
-          copyStatusTimerRef.current = setTimeout(() => setCopyStatus(copiedMessage(label)), COPY_STATUS_DELAY_MS)
-        } else {
-          setManualCopy({ text, label: label === 'Código' ? 'Código' : `Código ${label}` })
-        }
+        if (result === 'copied') announce(copiedMessage(label))
+        else setManualCopy({ text, label: label === 'Código' ? 'Código' : `Código ${label}` })
       },
     })
   }, [html])
-  useEffect(() => () => clearTimeout(copyStatusTimerRef.current), [])
 
   // Termo da busca marcado no texto (nós de texto, sem innerHTML) e o primeiro trecho à
   // vista; sai junto com o ?busca= (Tirar destaque) ou com outra unidade.
@@ -623,7 +615,7 @@ export default function ModulosPage() {
         <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning bg-warning-soft px-3 py-2 text-sm text-text">
           <Search size={15} aria-hidden="true" className="shrink-0 text-warning" />
           <span className="min-w-0 flex-1 break-words">
-            {highlightCount === 0 ? `“${highlightTerm}” não aparece no texto desta unidade.` : `Destacando “${highlightTerm}” nesta unidade${highlightCount ? ` (${highlightCount === 1 ? '1 trecho' : `${highlightCount} trechos`})` : ''}.`}
+            {highlightCount === 0 ? `“${highlightTerm}” não aparece no texto desta unidade.` : `Destacando “${highlightTerm}” nesta unidade${highlightCount ? ` (${plural(highlightCount, 'trecho', 'trechos')})` : ''}.`}
           </span>
           <Button size="sm" variant="ghost" icon={X} onClick={clearHighlight}>Tirar destaque</Button>
         </div>
@@ -678,7 +670,7 @@ export default function ModulosPage() {
           {showText && <p className="mt-6 text-xs text-subtle flex items-center gap-1"><Highlighter size={14} aria-hidden="true" /> Clique em um parágrafo (ou ligue “Anotar trechos” e use Tab e Enter) para criar ou revisar uma anotação.</p>}
           {missingAnnotations > 0 && (
             <p className="mt-2 text-xs text-muted">
-              {missingAnnotations === 1 ? '1 anotação sua não aparece' : `${missingAnnotations} anotações suas não aparecem`} nesta versão da apostila (o texto mudou). {missingAnnotations === 1 ? 'Ela continua' : 'Elas continuam'} no <Link to="/aluno/caderno" className="underline underline-offset-2 hover:text-text">Caderno</Link>.
+              {plural(missingAnnotations, 'anotação sua não aparece', 'anotações suas não aparecem')} nesta versão da apostila (o texto mudou). {pluralWord(missingAnnotations, 'Ela continua', 'Elas continuam')} no <Link to="/aluno/caderno" className="underline underline-offset-2 hover:text-text">Caderno</Link>.
             </p>
           )}
         </Card>
@@ -733,7 +725,6 @@ export default function ModulosPage() {
       </Modal>
       <ConfirmDialog open={!!deleteTarget} onClose={() => setDeleteTarget(null)} onConfirm={removeForumItem} danger title="Excluir mensagem?" description="A mensagem será removida do fórum desta unidade." confirmLabel="Excluir" />
       <ManualCopyModal open={!!manualCopy} text={manualCopy?.text} label={manualCopy?.label} onClose={() => setManualCopy(null)} />
-      <p role="status" className="sr-only" data-testid="aviso-copiar">{copyStatus}</p>
     </div>
   )
 

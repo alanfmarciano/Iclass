@@ -346,7 +346,7 @@ export function ApplicationAudienceFields({ value, onChange, candidates, loading
   return (
     <div className="space-y-3" data-testid="application-audience">
       <fieldset className="space-y-2">
-        <legend className="text-[13px] font-medium text-muted">Para quem</legend>
+        <legend className="text-[0.8125rem] font-medium text-muted">Para quem</legend>
         <div role="radiogroup" aria-label="Para quem" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {audienceModes({ hasGroups: groups.length > 0, current: audience.mode }).map((mode) => (
             <button

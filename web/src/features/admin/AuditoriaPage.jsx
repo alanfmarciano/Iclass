@@ -124,9 +124,9 @@ function AuditRow({ item }) {
           </dl>
           {hasJson && (
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-              {item.before !== null && <div><p className="mb-1 font-medium text-muted">Antes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-[11px] text-text">{prettyJson(item.before)}</pre></div>}
-              {item.after !== null && <div><p className="mb-1 font-medium text-muted">Depois</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-[11px] text-text">{prettyJson(item.after)}</pre></div>}
-              {item.details !== null && item.details !== undefined && <div className="md:col-span-2"><p className="mb-1 font-medium text-muted">Detalhes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-[11px] text-text">{prettyJson(item.details)}</pre></div>}
+              {item.before !== null && <div><p className="mb-1 font-medium text-muted">Antes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-2xs text-text">{prettyJson(item.before)}</pre></div>}
+              {item.after !== null && <div><p className="mb-1 font-medium text-muted">Depois</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-2xs text-text">{prettyJson(item.after)}</pre></div>}
+              {item.details !== null && item.details !== undefined && <div className="md:col-span-2"><p className="mb-1 font-medium text-muted">Detalhes</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-2xs text-text">{prettyJson(item.details)}</pre></div>}
             </div>
           )}
         </div>

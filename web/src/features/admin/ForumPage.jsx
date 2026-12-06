@@ -277,7 +277,7 @@ export default function ForumPage() {
                 <div className="mt-3 pl-3 border-l-2 border-border flex flex-col gap-3">
                   {c.replies.filter((r) => !r.deleted).map((r, j) => (
                     <div key={r.id || j} className="flex items-start gap-2.5">
-                      <span className={`w-7 h-7 rounded-full grid place-items-center text-[10px] font-semibold shrink-0 ${r.authorRole === 'Instrutor' ? 'bg-primary text-primary-fg' : 'bg-surface-2 text-muted'}`}>{initials(r.authorName || r.authorRole)}</span>
+                      <span className={`w-7 h-7 rounded-full grid place-items-center text-xs font-semibold shrink-0 ${r.authorRole === 'Instrutor' ? 'bg-primary text-primary-fg' : 'bg-surface-2 text-muted'}`}>{initials(r.authorName || r.authorRole)}</span>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs text-text"><span className="font-medium">{r.authorName || r.authorRole}</span> <span className="text-subtle">- {relTime(r.timestamp)}</span></p>
                         <p className="text-sm text-muted mt-0.5">{r.text}</p>
@@ -351,7 +351,7 @@ export default function ForumPage() {
             <div className="pl-3 border-l-2 border-border flex flex-col gap-3">
               {[...(historyTarget?.events || [])].reverse().map((e, i) => (
                 <div key={i} className="flex items-start gap-2.5">
-                  <span className="w-6 h-6 rounded-full bg-surface-2 text-muted grid place-items-center text-[10px] font-semibold shrink-0">{initials(e.byName)}</span>
+                  <span className="w-6 h-6 rounded-full bg-surface-2 text-muted grid place-items-center text-xs font-semibold shrink-0">{initials(e.byName)}</span>
                   <div>
                     <p className="text-sm text-text"><span className="font-medium">{e.byName}</span> {EVENT_LABEL[e.type] || e.type}</p>
                     <p className="text-xs text-subtle">{relTime(e.at)}{e.detail ? ` - "${e.detail}"` : ''}</p>

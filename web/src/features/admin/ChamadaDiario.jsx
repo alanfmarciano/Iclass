@@ -600,7 +600,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
       <div className="flex flex-wrap items-start gap-2">
         <BookOpen size={18} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
         <div className="min-w-0 flex-1">
-          <h3 id="diario-titulo" className="text-[15px] font-semibold text-text">Conteúdo das aulas</h3>
+          <h3 id="diario-titulo" className="text-[0.9375rem] font-semibold text-text">Conteúdo das aulas</h3>
           <p className="text-xs text-muted">O que foi dado em cada aula vai para o diário de classe da turma. Não escreva dados de alunos aqui; use a observação do aluno na chamada.</p>
         </div>
         <div className="text-xs" aria-live="polite">
@@ -684,7 +684,7 @@ export function ChamadaDiario({ courseId, className, date, readOnly = false, acc
               <div key={aula.ordem} className="min-w-0 rounded-lg border border-border bg-surface-2 p-3 space-y-2">
                 <p className="text-sm font-semibold text-text flex flex-wrap items-center gap-2">
                   {titulo}
-                  {!aula.naGrade && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">fora da grade deste dia</span>}
+                  {!aula.naGrade && <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-warning-soft text-warning">fora da grade deste dia</span>}
                 </p>
                 <Textarea label="Conteúdo ministrado" value={t.conteudo} maxLength={limites.conteudoMax} counterFrom={Math.floor(limites.conteudoMax * 0.9)}
                   onChange={(e) => edit(aula.ordem, 'conteudo', e.target.value)} placeholder="Ex.: Endereçamento IPv4 e máscara de rede"

@@ -95,7 +95,7 @@ function EventChip({ event, onEventClick, compact = false }) {
     <button
       type="button"
       onClick={(click) => { click.stopPropagation(); onEventClick?.(event) }}
-      className={`block w-full rounded border-l-[3px] text-left hover:brightness-110 ${compact ? 'px-3 py-2 text-sm' : 'truncate px-1.5 py-1 text-[11px]'} ${TYPE_STYLE[event.eventType] || TYPE_STYLE.outro}`}
+      className={`block w-full rounded border-l-[3px] text-left hover:brightness-110 ${compact ? 'px-3 py-2 text-sm' : 'truncate px-1.5 py-1 text-2xs'} ${TYPE_STYLE[event.eventType] || TYPE_STYLE.outro}`}
       title={event.title}
     >
       {naoLetivo && <span className="sr-only">Sem aula: </span>}
@@ -176,7 +176,7 @@ export function MonthCalendar({ month, onMonthChange, events = [], onDayClick, o
         <div className="overflow-x-auto">
           <div className="min-w-[760px]">
             <div className="grid grid-cols-7 border-b border-border bg-surface-2/50">
-              {WEEKDAYS.map((day) => <div key={day} className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wide text-subtle">{day}</div>)}
+              {WEEKDAYS.map((day) => <div key={day} className="px-2 py-2 text-center text-2xs font-semibold uppercase tracking-wide text-subtle">{day}</div>)}
             </div>
             <div className="grid grid-cols-7">
               {cells.map((date, index) => {
@@ -194,11 +194,11 @@ export function MonthCalendar({ month, onMonthChange, events = [], onDayClick, o
                   >
                     <div className="mb-1 flex items-center justify-between gap-1">
                       <span className={`grid h-6 w-6 place-items-center rounded-full text-xs font-semibold ${key === today ? 'bg-primary text-primary-fg' : ''}`}>{date.getDate()}</span>
-                      {semAula && !outside && <span className="text-[10px] font-semibold uppercase tracking-wide text-warning">Sem aula</span>}
+                      {semAula && !outside && <span className="text-xs font-semibold uppercase tracking-wide text-warning">Sem aula</span>}
                     </div>
                     <div className="space-y-1">
                       {items.slice(0, 3).map((event) => <EventChip key={`${event.id}-${key}`} event={event} onEventClick={onEventClick} />)}
-                      {items.length > 3 && <p className="px-1 text-[11px] text-muted">+{items.length - 3} evento(s)</p>}
+                      {items.length > 3 && <p className="px-1 text-2xs text-muted">+{items.length - 3} evento(s)</p>}
                     </div>
                   </div>
                 )

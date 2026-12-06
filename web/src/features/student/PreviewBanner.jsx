@@ -27,7 +27,7 @@ export function PreviewBanner({ className = '' }) {
       <button
         type="button"
         onClick={leave}
-        className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-semibold text-text hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-semibold text-text hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <LogOut size={16} aria-hidden="true" /> Sair da pré-visualização
       </button>

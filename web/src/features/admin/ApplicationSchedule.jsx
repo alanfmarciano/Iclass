@@ -157,7 +157,7 @@ export function ApplicationScheduleFields({ value, onChange, studentClass, cours
   return (
     <div className="space-y-3" data-testid="application-schedule">
       <fieldset className="space-y-2">
-        <legend className="text-[13px] font-medium text-muted">Quando</legend>
+        <legend className="text-[0.8125rem] font-medium text-muted">Quando</legend>
         <div role="radiogroup" aria-label="Quando" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {[
             { mode: 'agora', label: 'Eu abro pelo Monitor' },

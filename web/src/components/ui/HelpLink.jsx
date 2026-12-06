@@ -26,7 +26,7 @@ export function HelpLink({ topic, doc = 'instrutor', className }) {
       aria-label={HELP_LINK_LABEL}
       title={HELP_LINK_LABEL}
       data-help-topic={topic}
-      className={cn('inline-grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary', className)}
+      className={cn('inline-grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus', className)}
     >
       <CircleHelp aria-hidden="true" size={19} />
     </Link>

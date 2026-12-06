@@ -1086,7 +1086,7 @@ export default function ResultadosPage() {
             <span className="text-xs font-medium text-muted">Média geral</span>
           </div>
           <p className="mt-3 text-3xl font-semibold tabular-nums text-text">{analytics.avg != null ? fmtGradeValue(avgCount, '-') : '-'}</p>
-          <p className="mt-1 text-[11px] text-subtle">de 10,0</p>
+          <p className="mt-1 text-2xs text-subtle">de 10,0</p>
         </div>
         <div className="premium-card rounded-xl border border-border bg-surface p-4">
           <div className="flex items-center gap-2">
@@ -1098,8 +1098,8 @@ export default function ResultadosPage() {
             <div className="meter-fill h-full rounded-full" style={{ width: `${analytics.aprov ?? 0}%`, background: 'var(--success)' }} />
           </div>
           {analytics.aprovPorSituacao
-            ? <p className="mt-1 text-[11px] text-subtle">{analytics.aprov == null ? 'Ninguém com a situação fechada ainda' : 'Pela situação no curso'}</p>
-            : analytics.aprov != null && <p className="mt-1 text-[11px] text-subtle">{filterExam || filterApplication ? 'Alunos com nota' : 'Alunos com média'} a partir de {fmtGradeValue(criterio.mediaMinima)}</p>}
+            ? <p className="mt-1 text-2xs text-subtle">{analytics.aprov == null ? 'Ninguém com a situação fechada ainda' : 'Pela situação no curso'}</p>
+            : analytics.aprov != null && <p className="mt-1 text-2xs text-subtle">{filterExam || filterApplication ? 'Alunos com nota' : 'Alunos com média'} a partir de {fmtGradeValue(criterio.mediaMinima)}</p>}
         </div>
         <div className="premium-card rounded-xl border border-border bg-surface p-4">
           <div className="flex items-center gap-2">
@@ -1107,7 +1107,7 @@ export default function ResultadosPage() {
             <span className="text-xs font-medium text-muted">Submissões</span>
           </div>
           <p className="mt-3 text-3xl font-semibold tabular-nums text-text">{Math.round(countCount)}</p>
-          <p className="mt-1 text-[11px] text-subtle">entregas no filtro</p>
+          <p className="mt-1 text-2xs text-subtle">entregas no filtro</p>
         </div>
         <div className="premium-card rounded-xl border border-border bg-surface p-4">
           <div className="flex items-center gap-2">
@@ -1117,11 +1117,11 @@ export default function ResultadosPage() {
           <div className="mt-3 flex h-20 items-stretch gap-2">
             {analytics.buckets.map((bucket, i) => (
               <div key={bucket.band} className="flex min-w-0 flex-1 flex-col items-center" title={`${bucket.n} nota(s) de ${bucket.label}`}>
-                <span className="text-[10px] font-semibold tabular-nums text-muted">{bucket.n}</span>
+                <span className="text-xs font-semibold tabular-nums text-muted">{bucket.n}</span>
                 <div className="flex w-full flex-1 items-end">
                   <div className="bar-grow w-full rounded transition-[filter] hover:brightness-125" style={{ height: `${(bucket.n / analytics.maxBucket) * 100}%`, background: bucket.color, minHeight: '3px', animationDelay: `${i * 0.09}s` }} />
                 </div>
-                <span className="mt-1 whitespace-nowrap text-[10px] text-subtle">{bucket.label}</span>
+                <span className="mt-1 whitespace-nowrap text-xs text-subtle">{bucket.label}</span>
               </div>
             ))}
           </div>
@@ -1167,19 +1167,19 @@ export default function ResultadosPage() {
           <div className="space-y-5">
             <dl className="stagger-grid grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl bg-surface-2 p-3">
-                <dt className="text-[11px] font-medium uppercase tracking-wider text-subtle">{withCriteria && selectedStudent.gradebookRow ? 'Média final' : 'Média geral'}</dt>
+                <dt className="text-2xs font-medium uppercase tracking-wider text-subtle">{withCriteria && selectedStudent.gradebookRow ? 'Média final' : 'Média geral'}</dt>
                 <dd className="mt-1 text-2xl font-semibold tabular-nums text-text">{fmtGrade(selectedStudent.average, '-')}</dd>
               </div>
               <div className="rounded-xl bg-surface-2 p-3">
-                <dt className="text-[11px] font-medium uppercase tracking-wider text-subtle">Tentativas</dt>
+                <dt className="text-2xs font-medium uppercase tracking-wider text-subtle">Tentativas</dt>
                 <dd className="mt-1 text-2xl font-semibold tabular-nums text-text">{selectedStudent.submissionCount}</dd>
               </div>
               <div className="rounded-xl bg-danger-soft p-3">
-                <dt className="text-[11px] font-medium uppercase tracking-wider text-primary">Módulos</dt>
+                <dt className="text-2xs font-medium uppercase tracking-wider text-primary">Módulos</dt>
                 <dd className="mt-1 text-2xl font-semibold tabular-nums text-primary">{selectedStudent.moduleCount}</dd>
               </div>
               <div className="rounded-xl bg-success-soft p-3">
-                <dt className="text-[11px] font-medium uppercase tracking-wider text-success">Publicadas</dt>
+                <dt className="text-2xs font-medium uppercase tracking-wider text-success">Publicadas</dt>
                 <dd className="mt-1 text-2xl font-semibold tabular-nums text-success">{selectedStudent.publishedCount}</dd>
               </div>
             </dl>
@@ -1195,7 +1195,7 @@ export default function ResultadosPage() {
                 <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                   {(selectedStudent.gradebookRow.etapas || []).map((etapa) => (
                     <li key={etapa.ordem} className="rounded-lg bg-surface-2 px-2.5 py-2">
-                      <span className="block truncate text-[11px] text-subtle">{etapa.nome}</span>
+                      <span className="block truncate text-2xs text-subtle">{etapa.nome}</span>
                       <span className="block text-sm font-semibold tabular-nums text-text">{etapa.semNota ? 'sem nota' : fmtGradeValue(etapa.final, '-')}{etapa.recuperacaoAplicada ? ' (rec.)' : ''}</span>
                     </li>
                   ))}
@@ -1230,10 +1230,10 @@ export default function ResultadosPage() {
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl" style={{ background: `color-mix(in srgb, ${accent} 18%, transparent)`, color: accent }}><BookOpen size={19} /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        {code && <span className="rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold" style={{ color: accent, borderColor: `color-mix(in srgb, ${accent} 34%, transparent)`, background: `color-mix(in srgb, ${accent} 14%, transparent)` }}>{code}</span>}
+                        {code && <span className="rounded-md border px-2 py-0.5 font-mono text-2xs font-semibold" style={{ color: accent, borderColor: `color-mix(in srgb, ${accent} 34%, transparent)`, background: `color-mix(in srgb, ${accent} 14%, transparent)` }}>{code}</span>}
                         <h3 className="truncate text-sm font-semibold text-text">{title}</h3>
                       </div>
-                      <p className="mt-1 text-[11px] text-subtle">{module.submissions.length} {module.submissions.length === 1 ? 'prova' : 'provas'} · {publishedCount} publicadas</p>
+                      <p className="mt-1 text-2xs text-subtle">{module.submissions.length} {module.submissions.length === 1 ? 'prova' : 'provas'} · {publishedCount} publicadas</p>
                     </div>
                     <Badge tone={avgTone} className="shrink-0">Média {fmtGrade(module.average, '-')}</Badge>
                     <ChevronDown size={18} className="shrink-0 text-muted transition-transform" style={{ transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)' }} aria-hidden />
@@ -1241,7 +1241,7 @@ export default function ResultadosPage() {
 
                   <div className="flex flex-col gap-3 border-t px-6 py-3 sm:flex-row sm:items-center sm:justify-between" style={{ borderColor: 'var(--border)' }}>
                     <div className="min-w-0 flex-1">
-                      <div className="mb-1 flex items-center justify-between text-[11px] text-subtle">
+                      <div className="mb-1 flex items-center justify-between text-2xs text-subtle">
                         <span>Aproveitamento do módulo</span>
                         <span className="tabular-nums">{fmtGrade(module.average, '-')} / 10</span>
                       </div>
@@ -1249,7 +1249,7 @@ export default function ResultadosPage() {
                         <div className="meter-fill h-full rounded-full" style={{ width: `${Math.max(0, Math.min(100, Number(module.average) || 0))}%`, background: meterColor }} />
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted sm:justify-end">
+                    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted sm:justify-end">
                       <span>melhor <b className="font-semibold tabular-nums text-text">{fmtGrade(best, '-')}</b></span><span className="text-subtle">·</span>
                       <span>pior <b className="font-semibold tabular-nums text-text">{fmtGrade(worst, '-')}</b></span>
                     </div>

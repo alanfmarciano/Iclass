@@ -16,13 +16,12 @@ const { auditarTemas, esperarSemViolacoes, descreverResultado } = require('./sup
 
 const COURSE = 'curso_legacy_01';
 const UNIT = 'Apostila_FECOP_5';
-// Dívida de contraste do leitor medida em 30/11/2026 (ver o teste abaixo). No tema escuro,
-// 1 desde 01/12/2026: o helper do axe passou a medir cada texto do cartão em gradiente
-// contra a pior ponta para ELE (pendência do AG23a) e achou o link vermelho (#ef4444) a
-// 4,46:1 na ponta mais clara do cartão (rgb(27, 29, 37)); antes ele era medido contra a
-// ponta escura, escolhida pelo texto escuro dos botões, e passava (falso verde). A cor do
-// link é dos tokens de contraste (F2a, contrato C-TOKENS: text-primary vira --primary-text).
-const DIVIDA_CONTRASTE_LEITOR = { claro: 2, escuro: 1 };
+// Dívida de contraste do leitor: era 2 no claro (o link da apostila em --primary e a dica
+// "Clique em um parágrafo" em text-subtle) e 1 no escuro (o link vermelho #ef4444 a 4,46:1
+// na ponta mais clara do cartão em gradiente, rgb(27, 29, 37)). Zerada pelos tokens de
+// contraste do F2a (contrato C-TOKENS: o link usa --primary-text e o subtle escureceu no
+// claro); a contagem só reprova se subir.
+const DIVIDA_CONTRASTE_LEITOR = { claro: 0, escuro: 0 };
 // A faixa "Prova disponível" (StudentExamAvailability, fixa no rodapé do portal) não é do
 // leitor e só aparece quando outro spec da suíte deixou uma prova aberta para a 1DES: o
 // exam-flow.spec.js deixa a "Prova E2E fluxo editada" em andamento, e a semente não fecha
@@ -30,13 +29,13 @@ const DIVIDA_CONTRASTE_LEITOR = { claro: 2, escuro: 1 };
 // no tema claro, o rótulo "Prova disponível" (text-primary em 10px) dava 1 nó de contraste
 // a mais, e a contagem dependia da ordem dos specs. As duas auditorias do leitor inteiro
 // abaixo continuam auditando a faixa em todas as regras; só o contraste dela é contado à
-// parte, com a dívida própria abaixo: no tema claro, o rótulo (dívida dos tokens, F2a,
-// C-TOKENS: text-primary vira --primary-text); no escuro, nada. Quando a faixa não está na
+// parte, com a dívida própria abaixo: era 1 no tema claro (o rótulo), zerada pelos tokens
+// do F2a (C-TOKENS: text-primary vira --primary-text); no escuro, nada. Quando a faixa não está na
 // tela (o spec sozinho), a conta dela é 0; medir a faixa com uma prova aberta de propósito
 // fica para a varredura das telas (AG23). Ajuste 1 da F0: antes a faixa ficava fora de
 // todas as regras do axe.
 const FAIXA_DA_PROVA = '[aria-label="Aviso de prova disponível"]';
-const DIVIDA_CONTRASTE_FAIXA_PROVA = { claro: 1, escuro: 0 };
+const DIVIDA_CONTRASTE_FAIXA_PROVA = { claro: 0, escuro: 0 };
 const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 
 const APOSTILA = [
@@ -191,9 +190,8 @@ test('[UC-LEITOR-002] apostila no celular: tabela rola na própria caixa, listas
         expect(marcadores).toEqual({ ul: 'disc', ulDentro: 'circle', ol: 'decimal' });
 
         // Acessibilidade do leitor nos dois temas (helper único do axe, AG23a).
-        // O contraste tem dívida anterior a esta subetapa (o link da apostila em --primary e a
-        // dica "Clique em um parágrafo" em text-subtle, no tema claro), que é do F2a (tokens de
-        // contraste do G2): aqui a contagem só reprova se subir. Todo o resto do WCAG A/AA vale.
+        // O contraste é contado à parte (dívida zerada pelo F2a, acima: só reprova se subir,
+        // e a faixa da prova separada do leitor). Todo o resto do WCAG A/AA vale.
         for (const resultado of await auditarTemas(page, 'Leitor 375 px')) {
             expect(resultado.porRegra['scrollable-region-focusable'], descreverResultado(resultado)).toBeUndefined();
             await conferirContraste(page, resultado);

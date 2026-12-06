@@ -53,14 +53,14 @@ export function MonthCalendar({ email }) {
         </div>
       </div>
       <div className="grid grid-cols-7 gap-1.5 mb-1.5">
-        {WD.map((w, i) => <div key={i} className="text-center text-[10px] text-subtle">{w}</div>)}
+        {WD.map((w, i) => <div key={i} className="text-center text-xs text-subtle">{w}</div>)}
       </div>
       <div className="grid grid-cols-7 gap-1.5">
         {cells.map((c, i) => c === null ? <div key={i} /> : (
           <div key={i} title={c.naoLetivo ? 'Acesso em dia não letivo: não conta na frequência' : undefined} className={`aspect-square grid place-items-center text-xs rounded-md ${c.today ? 'ring-2 ring-primary ' : ''}${c.present ? 'bg-success-soft text-success' : c.naoLetivo ? 'border border-dashed border-border text-subtle' : c.weekend || c.future ? 'text-subtle' : 'bg-surface-2 text-muted'}`}>{c.d}</div>
         ))}
       </div>
-      <div className="flex gap-4 mt-3 text-[11px] text-subtle">
+      <div className="flex gap-4 mt-3 text-2xs text-subtle">
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-success-soft inline-block" />Presente</span>
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-surface-2 inline-block" />Sem registro</span>
         {cells.some((c) => c && c.naoLetivo) && (

@@ -87,7 +87,7 @@ export function sectionsFromSummary(summary) {
 // Chave do grupo de tentativas: mesma aplicacao = mesmo grupo (espelha attemptGroupKey do backend).
 const groupKeyOf = (s) => String(s.applicationId || s.examKey || '')
 const POLICY_LABEL = { highest: 'Maior nota', latest: 'Última tentativa', average: 'Média das tentativas', selected: 'Selecionada pelo professor' }
-const MOD_ACCENTS = ['var(--info)', 'var(--success)', 'var(--warning)', 'var(--primary)', 'var(--danger)']
+const MOD_ACCENTS = ['var(--info)', 'var(--success)', 'var(--warning)', 'var(--primary-text)', 'var(--danger)']
 // Mesmo arredondamento do boletim e de Resultados (7,35 -> 7,4).
 const fmtGrade = (n) => fmtGradeValue(n)
 const BAND_CLASS = { excelente: 'g-success', bom: 'g-info', suficiente: 'g-warning', abaixo: 'g-danger', muito_abaixo: 'g-danger' }
@@ -488,9 +488,9 @@ function ReviewQuestion({ question: q, answer, awaiting }) {
                 ? 'border-danger bg-danger-soft'
                 : 'border-border bg-surface'
             const letterBox = isCorrectAlt
-              ? 'bg-success text-surface border-success'
+              ? 'bg-success text-success-fg border-success'
               : isWrongChosen
-                ? 'bg-danger text-surface border-danger'
+                ? 'bg-danger text-danger-fg border-danger'
                 : 'bg-surface-2 text-muted border-border'
             return (
               <div key={letter} className={`flex flex-wrap items-start gap-x-3 gap-y-1 rounded-lg border px-3 py-2.5 text-sm ${box}`}>

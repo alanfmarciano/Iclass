@@ -384,7 +384,7 @@ export default function AlunoDetailPage() {
                         return (
                           <div key={w.label} className="flex-1 flex flex-col items-center gap-1">
                             <div className="w-full flex-1 flex items-end bg-surface-2 rounded overflow-hidden"><div className="w-full bg-primary rounded" style={{ height: ((w.count / max) * 100) + '%' }} /></div>
-                            <span className="text-[10px] text-subtle">{w.label}</span>
+                            <span className="text-xs text-subtle">{w.label}</span>
                           </div>
                         )
                       })}

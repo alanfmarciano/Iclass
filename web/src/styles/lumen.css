@@ -26,12 +26,17 @@
   --text-subtle: #626862;
   --info: #3048e8;
   --info-soft: rgba(48, 72, 232, .10);
-  --success: #0c7752;
-  --success-soft: rgba(12, 119, 82, .10);
-  --warning: #986000;
-  --warning-soft: rgba(152, 96, 0, .10);
-  --danger: #c83f4a;
-  --danger-soft: rgba(200, 63, 74, .10);
+  /* Fase 4 (F2a, C-TOKENS): verde, laranja e vermelho mais fechados para passar de 4,6:1
+     também sobre o próprio -soft (antes #0c7752, #986000 e #c83f4a: 4,4, 4,1 e 3,9:1).
+     Os -fg (texto sobre o semântico cheio) vêm de tokens.css. */
+  --success: #0c7250;
+  --success-soft: rgba(12, 114, 80, .10);
+  --warning: #8e5900;
+  --warning-soft: rgba(142, 89, 0, .10);
+  --danger: #b5343f;
+  --danger-soft: rgba(181, 52, 63, .10);
+  /* Foco do Lumen: anel de 3px na cor do texto (contraste máximo nos dois temas). */
+  --focus-ring: var(--text);
   --shadow-card: 0 1px 2px rgba(23, 26, 36, .05), 0 8px 24px rgba(23, 26, 36, .045);
   --shadow-float: 0 24px 65px rgba(23, 26, 36, .16);
 }
@@ -63,6 +68,7 @@
   --warning-soft: rgba(255, 202, 103, .12);
   --danger: #ff858c;
   --danger-soft: rgba(255, 133, 140, .12);
+  --focus-ring: var(--text);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, .18), 0 10px 30px rgba(0, 0, 0, .15);
   --shadow-float: 0 26px 70px rgba(0, 0, 0, .36);
 }
@@ -76,7 +82,7 @@
 }
 
 [data-interface='lumen'] :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 3px solid var(--text);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -136,7 +142,7 @@
   background: var(--lumen-ink);
   color: var(--surface);
   padding: 10px 16px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 700;
   transition: top .2s ease;
 }
@@ -213,7 +219,7 @@
 [data-interface='lumen'] .lumen-brand-copy strong {
   overflow: hidden;
   color: var(--text);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 760;
   letter-spacing: -.035em;
   text-overflow: ellipsis;
@@ -224,7 +230,7 @@
   overflow: hidden;
   margin-top: 4px;
   color: var(--text-subtle);
-  font-size: 9px;
+  font-size: 0.75rem;
   font-weight: 750;
   letter-spacing: .14em;
   text-overflow: ellipsis;
@@ -249,7 +255,7 @@
   padding: 0 15px;
   border-radius: 12px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 680;
   text-decoration: none;
   transition: color .25s ease, background .25s ease, transform .25s var(--lumen-ease), box-shadow .25s ease;
@@ -257,9 +263,9 @@
 
 [data-interface='lumen'] .lumen-nav-link:hover { color: var(--text); transform: translateY(-1px); }
 [data-interface='lumen'] .lumen-nav-link.is-active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
-[data-interface='lumen'] .lumen-nav-link.is-active svg { color: var(--lumen-cobalt); }
+[data-interface='lumen'] .lumen-nav-link.is-active svg { color: var(--primary-text); }
 /* Número de um item da barra de cima (Mensagens do professor no modo instituição). */
-[data-interface='lumen'] .lumen-nav-link .lumen-nav-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 760; line-height: 18px; text-align: center; }
+[data-interface='lumen'] .lumen-nav-link .lumen-nav-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 0.75rem; font-weight: 760; line-height: 18px; text-align: center; }
 
 [data-interface='lumen'] .lumen-top-actions {
   display: flex;
@@ -311,7 +317,7 @@
   border-color: var(--border) !important;
   background: var(--surface-2) !important;
   color: var(--text) !important;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 700;
 }
 
@@ -350,7 +356,7 @@
   border-radius: 11px;
   background: var(--lumen-lime);
   color: var(--lumen-lime-ink);
-  font-size: 10px;
+  font-size: 0.75rem;
   font-weight: 850;
 }
 
@@ -368,8 +374,8 @@
   white-space: nowrap;
 }
 
-[data-interface='lumen'] .lumen-profile-copy strong { color: var(--text); font-size: 10px; font-weight: 760; }
-[data-interface='lumen'] .lumen-profile-copy span { margin-top: 3px; color: var(--text-subtle); font-size: 8px; }
+[data-interface='lumen'] .lumen-profile-copy strong { color: var(--text); font-size: 0.75rem; font-weight: 760; }
+[data-interface='lumen'] .lumen-profile-copy span { margin-top: 3px; color: var(--text-subtle); font-size: 0.75rem; }
 [data-interface='lumen'] .lumen-logout:hover { background: var(--danger-soft); color: var(--danger); }
 
 [data-interface='lumen'] .lumen-main {
@@ -386,16 +392,17 @@
 
 [data-interface='lumen'] .lumen-page-context {
   display: flex;
+  flex-wrap: wrap; /* com a letra no piso (F2b), a 375 px o caminho desce de linha inteiro */
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   margin: 0 2px 22px;
-  font-size: 10px;
+  font-size: 0.75rem;
   font-weight: 760;
   letter-spacing: .12em;
   text-transform: uppercase;
 }
 
-[data-interface='lumen'] .lumen-page-context span { color: var(--lumen-cobalt); }
+[data-interface='lumen'] .lumen-page-context span { color: var(--primary-text); }
 [data-interface='lumen'] .lumen-page-context span::after { margin-left: 8px; color: var(--text-subtle); content: '/'; }
 [data-interface='lumen'] .lumen-page-context strong { color: var(--text-subtle); font-weight: 700; }
 
@@ -433,11 +440,11 @@
 }
 
 [data-interface='lumen'] .lumen-menu-head > div { display: grid; }
-[data-interface='lumen'] .lumen-menu-head span { color: var(--lumen-cobalt); font-size: 9px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
-[data-interface='lumen'] .lumen-menu-head strong { margin-top: 5px; color: var(--text); font-size: 19px; letter-spacing: -.035em; }
+[data-interface='lumen'] .lumen-menu-head span { color: var(--primary-text); font-size: 0.75rem; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+[data-interface='lumen'] .lumen-menu-head strong { margin-top: 5px; color: var(--text); font-size: 1.1875rem; letter-spacing: -.035em; }
 [data-interface='lumen'] .lumen-menu-groups { display: grid; gap: 20px; overflow-y: auto; padding: 20px; }
 [data-interface='lumen'] .lumen-menu-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-[data-interface='lumen'] .lumen-menu-group h2 { grid-column: 1 / -1; margin: 0 0 3px; color: var(--text-subtle); font-size: 9px; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
+[data-interface='lumen'] .lumen-menu-group h2 { grid-column: 1 / -1; margin: 0 0 3px; color: var(--text-subtle); font-size: 0.75rem; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
 [data-interface='lumen'] .lumen-menu-link {
   display: flex;
   min-width: 0;
@@ -447,7 +454,7 @@
   border: 1px solid transparent;
   border-radius: 14px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 680;
   text-decoration: none;
   transition: .23s var(--lumen-ease);
@@ -456,10 +463,10 @@
 [data-interface='lumen'] .lumen-menu-link:hover { border-color: var(--border); background: var(--surface-2); color: var(--text); transform: translateY(-1px); }
 [data-interface='lumen'] .lumen-menu-link.is-active { background: var(--lumen-ink); color: var(--surface); }
 [data-interface='lumen'][data-theme='dark'] .lumen-menu-link.is-active { color: #171a24; }
-[data-interface='lumen'] .lumen-menu-icon { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 10px; background: var(--surface-2); color: var(--lumen-cobalt); }
+[data-interface='lumen'] .lumen-menu-icon { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 10px; background: var(--surface-2); color: var(--primary-text); }
 [data-interface='lumen'] .lumen-menu-link.is-active .lumen-menu-icon { background: var(--lumen-lime); color: var(--lumen-lime-ink); }
-[data-interface='lumen'] .lumen-menu-footer { display: flex; align-items: center; gap: 7px; padding: 14px 20px; border-top: 1px solid var(--border); color: var(--text-subtle); font-size: 10px; }
-[data-interface='lumen'] .lumen-menu-footer button { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 11px; }
+[data-interface='lumen'] .lumen-menu-footer { display: flex; align-items: center; gap: 7px; padding: 14px 20px; border-top: 1px solid var(--border); color: var(--text-subtle); font-size: 0.75rem; }
+[data-interface='lumen'] .lumen-menu-footer button { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 0.6875rem; }
 [data-interface='lumen'] .lumen-menu-footer button:hover { background: var(--danger-soft); color: var(--danger); }
 [data-interface='lumen'] .lumen-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 4px var(--success-soft); }
 
@@ -506,9 +513,14 @@
     left: 50%;
     display: grid;
     width: min(520px, calc(100% - 22px));
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 2px;
-    padding: 7px;
+    /* Uma coluna por item: 4 atalhos + "Mais", ou 3 + "Mais" na barra estreita (@container
+       lumen-barra abaixo). Sem vão entre as colunas e com pouca margem interna (F2b), para o
+       rótulo em 0,75rem caber inteiro a 375 px. */
+    container: lumen-barra / inline-size;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 0;
+    padding: 5px;
     transform: translateX(-50%);
     border: 1px solid var(--border);
     border-radius: 19px;
@@ -525,21 +537,31 @@
     place-items: center;
     align-content: center;
     gap: 3px;
-    padding: 5px 2px 4px;
+    padding: 5px 1px 4px;
     border: 0;
     border-radius: 13px;
     background: transparent;
     color: var(--text-muted);
-    font-size: 8px;
+    font-size: 0.75rem;
     font-weight: 760;
     text-decoration: none;
   }
   [data-interface='lumen'] .lumen-bottom-nav a span,
   [data-interface='lumen'] .lumen-bottom-nav button span { width: 100%; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+  /* Rótulo em até duas linhas (F2b): com a letra no piso de 0,75rem (antes 8 px), "Cursos e
+     turmas" e "Cadastros encerrados" não cabem numa linha só a 375 px; cortar com "..."
+     escondia o nome. A linha quebra entre as palavras: a largura da coluna, o espaçamento
+     um pouco mais justo e a barra de 3 atalhos quando ela é estreita deixam cada palavra dos
+     menus inteira na fonte padrão e com a fonte em 125% (test/e2e/fonte-rem.spec.js). Só a
+     palavra que nem assim cabe (texto a 200%, "Administradores") quebra no meio em vez de
+     sumir. */
+  [data-interface='lumen'] .lumen-bottom-nav a > span:not(.sr-only),
+  [data-interface='lumen'] .lumen-bottom-nav button > span:not(.sr-only) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.15; letter-spacing: -.02em; white-space: normal; overflow-wrap: break-word; }
   [data-interface='lumen'] .lumen-bottom-nav .is-active { background: var(--lumen-ink); color: var(--surface); }
+  [data-interface='lumen'] .lumen-bottom-nav .lumen-narrow-only { display: none; }
   /* Ponto no "Mais" quando um item do menu completo tem número (Mensagens, Matrículas). */
   /* Número de um item da barra de baixo, sobre o canto do ícone. */
-  [data-interface='lumen'] .lumen-bottom-nav .lumen-bottom-count { position: absolute; top: 3px; left: calc(50% + 4px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 9px; font-weight: 800; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
+  [data-interface='lumen'] .lumen-bottom-nav .lumen-bottom-count { position: absolute; top: 3px; left: calc(50% + 4px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 0.75rem; font-weight: 800; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
   [data-interface='lumen'] .lumen-bottom-nav .lumen-more-dot { position: absolute; top: 8px; right: calc(50% - 16px); width: 9px; height: 9px; border-radius: 999px; background: var(--primary); box-shadow: 0 0 0 2px var(--surface); }
   /* Campo de escrita das Mensagens: o .lumen-main já reserva a barra de baixo no padding
      (102 px) e o sticky conta a partir do padding; somar mais 84 px deixava o campo flutuando
@@ -549,8 +571,19 @@
   [data-interface='lumen'] .lumen-menu-panel { top: auto; right: 10px; bottom: 10px; width: calc(100vw - 20px); max-height: calc(100dvh - 20px); border-radius: 23px; }
 }
 
+/* Barra de baixo estreita (F2b): com menos de 21,5rem por dentro (a consulta mede sem a borda
+   e o padding: 349 px num celular de 375 px, 334 px num de 360 px), ou seja, celular abaixo de
+   375 px na fonte padrão e até uns 450 px com a fonte em 125%, o 4º atalho sai da barra e continua no menu
+   completo; o "Mais" mostra o ponto e diz "há novidades" pelo número dele (lumen-narrow-only).
+   Em rem: a consulta acompanha a fonte da raiz (zoom de texto e escala do aluno, C-MODOS). */
+@container lumen-barra (max-width: 21.5rem) {
+  [data-interface='lumen'] .lumen-bottom-nav .lumen-bottom-optional { display: none; }
+  [data-interface='lumen'] .lumen-bottom-nav .lumen-narrow-only { display: block; }
+}
+
 @media (max-width: 480px) {
   [data-interface='lumen'] .lumen-brand-copy strong { max-width: 90px; }
+  [data-interface='lumen'] .lumen-bottom-nav { width: calc(100% - 14px); }
   [data-interface='lumen'] .lumen-menu-group { grid-template-columns: 1fr; }
   [data-interface='lumen'] .lumen-menu-groups { padding: 17px; }
 }

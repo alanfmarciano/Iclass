@@ -128,7 +128,7 @@ export default function AjudaPage() {
                     <ul className="mt-1 mb-2 ml-6 space-y-0.5 border-l border-border pl-3">
                       {sections.map((section) => (
                         <li key={section.id}>
-                          <Link to={docHref(item.id, section.id)} className={cn('block rounded px-1 py-0.5 text-[13px]', section.id === anchor ? 'font-semibold text-text' : 'text-muted hover:text-text')}>{section.titulo}</Link>
+                          <Link to={docHref(item.id, section.id)} className={cn('block rounded px-1 py-0.5 text-[0.8125rem]', section.id === anchor ? 'font-semibold text-text' : 'text-muted hover:text-text')}>{section.titulo}</Link>
                         </li>
                       ))}
                     </ul>

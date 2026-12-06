@@ -177,13 +177,13 @@ export function StudentShell() {
         <div className="flex h-[72px] items-center gap-3 border-b border-border px-5">
           {logo ? <img src={logo} alt={brandName} className="h-9 max-w-[165px] object-contain" /> : <>
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-primary-fg shadow-[0_10px_28px_var(--primary-glow)]"><GraduationCap size={20} /></span>
-          <div><span className="block font-semibold tracking-[-0.025em]">{brandName}</span><span className="block text-[10px] font-medium uppercase tracking-[.16em] text-subtle">Área do aluno</span></div></>}
+          <div><span className="block font-semibold tracking-[-0.025em]">{brandName}</span><span className="block text-xs font-medium uppercase tracking-[.16em] text-subtle">Área do aluno</span></div></>}
         </div>
         <div className="glass-panel mx-3 my-5 flex items-center gap-3 rounded-xl p-3.5">
           <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-primary to-primary-hover text-sm font-semibold text-primary-fg shadow-[0_8px_22px_var(--primary-glow)]">{(((s.nomeSocial && s.nomeSocial.trim()) || s.name) || auth.email || 'A')[0]?.toUpperCase()}</span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{((s.nomeSocial && s.nomeSocial.trim()) || s.name) || auth.email}</p>
-            <p className="mt-0.5 truncate text-[11px] text-subtle">{course?.name || activeClass.courseId || cls || 'Selecione um curso'}</p>
+            <p className="mt-0.5 truncate text-2xs text-subtle">{course?.name || activeClass.courseId || cls || 'Selecione um curso'}</p>
           </div>
         </div>
         {classes.length > 1 && (
@@ -198,12 +198,12 @@ export function StudentShell() {
           </div>
         )}
         <nav className="flex-1 overflow-y-auto px-3">
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[.18em] text-subtle">Sua jornada</p>
+          <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-[.18em] text-subtle">Sua jornada</p>
           {navItems.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end}
-              className={({ isActive }) => cn('group mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] transition-all duration-300',
+              className={({ isActive }) => cn('group mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[0.8125rem] transition-all duration-300',
                 isActive ? 'bg-primary-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--primary-soft)]' : 'text-muted hover:bg-surface-2 hover:text-text')}>
-              {({ isActive }) => <><span className={cn('grid h-7 w-7 place-items-center rounded-lg transition-colors', isActive ? 'bg-primary text-primary-fg' : 'text-subtle group-hover:text-text')}><n.icon size={16} /></span>{n.text}{n.badge > 0 ? <><span aria-hidden="true" className="ml-auto rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-primary-fg">{n.badge > 99 ? '99+' : n.badge}</span><span className="sr-only">{`, ${navBadgeLabel(n)}`}</span></> : isActive && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}</>}
+              {({ isActive }) => <><span className={cn('grid h-7 w-7 place-items-center rounded-lg transition-colors', isActive ? 'bg-primary text-primary-fg' : 'text-subtle group-hover:text-text')}><n.icon size={16} /></span>{n.text}{n.badge > 0 ? <><span aria-hidden="true" className="ml-auto rounded-full bg-primary px-2 py-0.5 text-xs font-bold text-primary-fg">{n.badge > 99 ? '99+' : n.badge}</span><span className="sr-only">{`, ${navBadgeLabel(n)}`}</span></> : isActive && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}</>}
             </NavLink>
           ))}
         </nav>
@@ -218,7 +218,7 @@ export function StudentShell() {
         <header className="glass-panel z-20 flex h-[72px] items-center gap-2 border-x-0 border-t-0 px-4 md:px-7">
           <button onClick={() => setOpen((o) => !o)} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 md:hidden" aria-label="Menu"><Menu size={21} /></button>
           {/* No celular fica só o nome da tela (com a lupa no cabeçalho, "Portal do Aluno /" quebrava em duas linhas). */}
-          <div className="flex min-w-0 items-center gap-2 text-[13px]"><Sparkles size={14} className="shrink-0 text-primary" /><span className="hidden text-subtle sm:inline">Portal do Aluno</span><span className="hidden text-subtle sm:inline">/</span><strong className="truncate font-semibold text-text">{pageTitle}</strong></div>
+          <div className="flex min-w-0 items-center gap-2 text-[0.8125rem]"><Sparkles size={14} className="shrink-0 text-primary" /><span className="hidden text-subtle sm:inline">Portal do Aluno</span><span className="hidden text-subtle sm:inline">/</span><strong className="truncate font-semibold text-text">{pageTitle}</strong></div>
           <div className="flex-1" />
           <NavLink to={SEARCH_ACTION.to} aria-label={SEARCH_ACTION.label} title={SEARCH_ACTION.label} className={({ isActive }) => cn('grid h-10 w-10 place-items-center rounded-lg transition-colors hover:bg-surface-2 hover:text-text', isActive ? 'bg-primary-soft text-primary' : 'text-muted')}><Search size={19} aria-hidden="true" /></NavLink>
           {notifications}

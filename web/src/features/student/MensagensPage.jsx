@@ -71,7 +71,7 @@ function ConversationRow({ row, active, href }) {
         to={href}
         aria-current={active ? 'true' : undefined}
         className={cn(
-          'flex min-h-[64px] items-start gap-3 rounded-xl border p-3 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+          'flex min-h-[64px] items-start gap-3 rounded-xl border p-3 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus',
           active ? 'border-primary/60 bg-primary-soft' : 'border-border bg-surface hover:border-primary/40 hover:bg-surface-2/50',
         )}
       >

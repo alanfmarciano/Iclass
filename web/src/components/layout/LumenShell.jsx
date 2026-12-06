@@ -25,7 +25,7 @@ function NavCount({ item, className }) {
   if (count <= 0) return null
   return (
     <>
-      <b aria-hidden="true" className={cn(className, item.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-white')}>{count > 99 ? '99+' : count}</b>
+      <b aria-hidden="true" className={cn(className, item.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-warning-fg')}>{count > 99 ? '99+' : count}</b>
       <span className="sr-only">{`, ${navBadgeLabel(item)}`}</span>
     </>
   )
@@ -63,6 +63,11 @@ export function LumenShell({
   // "Mais" do celular e o do menu completo no computador ganham um ponto, para o aviso não
   // ficar escondido.
   const hiddenBadge = allItems.slice(4).reduce((sum, item) => sum + (Number(item.badge) > 0 ? Number(item.badge) : 0), 0)
+  // Barra de baixo estreita (F2b): quando a barra tem menos de 21,5rem por dentro (celular abaixo
+  // de 375 px na fonte padrão, ou fonte maior), o 4º atalho sai dela (continua no menu completo) e o
+  // "Mais" passa a avisar o número dele. Quem decide é o CSS (@container lumen-barra em
+  // lumen.css), em rem: acompanha a fonte da raiz, inclusive a escala do aluno (C-MODOS).
+  const fourthBadge = hiddenBadge === 0 && Number(primaryItems[3]?.badge) > 0
   const activeItem = [...allItems]
     .sort((a, b) => b.to.length - a.to.length)
     .find((item) => item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`))
@@ -206,7 +211,7 @@ export function LumenShell({
                     >
                       <span className="lumen-menu-icon"><item.icon size={17} aria-hidden="true" /></span>
                       <span>{item.text}</span>
-                      {item.badge > 0 && <><span aria-hidden="true" className={cn('ml-auto rounded-full px-2 py-0.5 text-[10px] font-bold', item.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-white')}>{item.badge > 99 ? '99+' : item.badge}</span><span className="sr-only">{`, ${navBadgeLabel(item)}`}</span></>}
+                      {item.badge > 0 && <><span aria-hidden="true" className={cn('ml-auto rounded-full px-2 py-0.5 text-xs font-bold', item.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-warning-fg')}>{item.badge > 99 ? '99+' : item.badge}</span><span className="sr-only">{`, ${navBadgeLabel(item)}`}</span></>}
                     </NavLink>
                   ))}
                 </section>
@@ -229,12 +234,12 @@ export function LumenShell({
       </main>
 
       <nav className="lumen-bottom-nav" aria-label="Navegação móvel" aria-hidden={menuOpen ? 'true' : undefined} inert={menuOpen ? '' : undefined}>
-        {primaryItems.map((item) => (
+        {primaryItems.map((item, index) => (
           <NavLink
             key={item.to}
             to={item.to}
             end={item.end}
-            className={({ isActive }) => cn('relative', isActive && 'is-active')}
+            className={({ isActive }) => cn('relative', index === 3 && 'lumen-bottom-optional', isActive && 'is-active')}
           >
             <item.icon size={19} aria-hidden="true" />
             <span>{item.text}</span>
@@ -245,13 +250,13 @@ export function LumenShell({
           type="button"
           onClick={openMenu}
           className={cn('relative', menuOpen && 'is-active')}
-          aria-label={hiddenBadge > 0 ? 'Mais (há novidades no menu)' : undefined}
           aria-expanded={menuOpen}
           aria-controls="lumen-navigation-panel"
         >
           <Menu size={20} aria-hidden="true" />
           <span>Mais</span>
-          {hiddenBadge > 0 && <i aria-hidden="true" className="lumen-more-dot" />}
+          {hiddenBadge > 0 && <><span className="sr-only"> (há novidades no menu)</span><i aria-hidden="true" className="lumen-more-dot" /></>}
+          {fourthBadge && <><span className="sr-only lumen-narrow-only"> (há novidades no menu)</span><i aria-hidden="true" className="lumen-more-dot lumen-narrow-only" /></>}
         </button>
       </nav>
     </div>

@@ -237,9 +237,9 @@ function exportKeystrokesCsv(events, name) {
 function Stat({ k, v, sub, warn }) {
   return (
     <div className="px-4 py-3 bg-surface">
-      <div className="text-[11px] uppercase tracking-wide text-subtle mb-1.5">{k}</div>
+      <div className="text-2xs uppercase tracking-wide text-subtle mb-1.5">{k}</div>
       <div className={`text-xl font-bold font-mono leading-none ${warn ? 'text-danger' : 'text-text'}`}>{v}</div>
-      {sub && <div className={`text-[11px] mt-1.5 ${warn ? 'text-danger' : 'text-subtle'}`}>{sub}</div>}
+      {sub && <div className={`text-2xs mt-1.5 ${warn ? 'text-danger' : 'text-subtle'}`}>{sub}</div>}
     </div>
   )
 }
@@ -284,7 +284,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
       <div className="flex items-center gap-3 flex-wrap">
         <div className="inline-flex bg-surface-2 border border-border rounded-lg p-1">
           <button onClick={() => setTab('resumo')} className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition ${tab === 'resumo' ? 'bg-primary text-primary-fg' : 'text-muted hover:text-text'}`}>
-            Resumo {suspCount > 0 && <span className="font-mono text-[10px] rounded px-1.5 bg-danger text-white">{suspCount}</span>}
+            Resumo {suspCount > 0 && <span className="font-mono text-xs rounded px-1.5 bg-danger text-danger-fg">{suspCount}</span>}
           </button>
           <button onClick={() => setTab('stream')} className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition ${tab === 'stream' ? 'bg-primary text-primary-fg' : 'text-muted hover:text-text'}`}>
             Fluxo completo
@@ -295,7 +295,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
           <input type="checkbox" checked={susOnly} onChange={(e) => setSusOnly(e.target.checked)} className="accent-danger" />
           Só suspeitos
         </label>
-        {loading && <span className="text-[11px] text-subtle">carregando…</span>}
+        {loading && <span className="text-2xs text-subtle">carregando…</span>}
       </div>
 
       {/* BODY */}
@@ -309,7 +309,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
                     <div className="w-9 h-9 shrink-0 grid place-items-center rounded-lg bg-surface-2 text-base">{c.ic}</div>
                     <div>
                       <div className={`text-xl font-bold font-mono leading-none ${c.tone === 'danger' ? 'text-danger' : 'text-warning'}`}>{c.n}</div>
-                      <div className="text-[11px] text-subtle mt-0.5">{c.l}</div>
+                      <div className="text-2xs text-subtle mt-0.5">{c.l}</div>
                     </div>
                   </div>
                 ))}
@@ -317,7 +317,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
             )}
 
             <div>
-              <div className="text-[11px] uppercase tracking-wide text-subtle mb-2.5 px-0.5">Comandos capturados — em ordem</div>
+              <div className="text-2xs uppercase tracking-wide text-subtle mb-2.5 px-0.5">Comandos capturados — em ordem</div>
               {alerts.length === 0 ? (
                 <div className="rounded-xl border border-success/25 bg-success-soft px-4 py-6 text-center">
                   <div className="text-2xl mb-1">✓</div>
@@ -336,14 +336,14 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
                         <div className="flex-1 min-w-0">
                           <div className={`text-sm font-semibold flex items-center gap-2 flex-wrap ${ttone}`}>
                             {a.label}
-                            {a.count > 1 && <span className="font-mono text-[10px] font-bold rounded-full px-1.5 py-0.5 bg-surface-2 text-danger border border-danger/30">×{a.count}</span>}
-                            {a.kind === 'focus' && a.pauses !== false && <span className="text-[10px] font-semibold uppercase rounded-full px-2 py-0.5 bg-surface-2 text-warning border border-warning/30">pausou a prova</span>}
-                            {a.kind === 'focus' && a.pauses === false && a.badge && <span className="text-[10px] font-semibold uppercase rounded-full px-2 py-0.5 bg-surface-2 text-subtle border border-border">{a.badge}</span>}
+                            {a.count > 1 && <span className="font-mono text-xs font-bold rounded-full px-1.5 py-0.5 bg-surface-2 text-danger border border-danger/30">×{a.count}</span>}
+                            {a.kind === 'focus' && a.pauses !== false && <span className="text-xs font-semibold uppercase rounded-full px-2 py-0.5 bg-surface-2 text-warning border border-warning/30">pausou a prova</span>}
+                            {a.kind === 'focus' && a.pauses === false && a.badge && <span className="text-xs font-semibold uppercase rounded-full px-2 py-0.5 bg-surface-2 text-subtle border border-border">{a.badge}</span>}
                           </div>
-                          {(a.mods || a.key) && a.kind !== 'focus' && <div className="text-[11px] text-subtle mt-0.5 font-mono">{[a.mods, a.key].filter(Boolean).join('+')}</div>}
-                          {a.detail && <div className="text-[11px] text-muted mt-0.5 break-words" data-testid="session-change-detail">{a.detail}</div>}
+                          {(a.mods || a.key) && a.kind !== 'focus' && <div className="text-2xs text-subtle mt-0.5 font-mono">{[a.mods, a.key].filter(Boolean).join('+')}</div>}
+                          {a.detail && <div className="text-2xs text-muted mt-0.5 break-words" data-testid="session-change-detail">{a.detail}</div>}
                         </div>
-                        <div className="font-mono text-[11px] text-subtle whitespace-nowrap">{hhmmss(a.lastT || a.t)}</div>
+                        <div className="font-mono text-2xs text-subtle whitespace-nowrap">{hhmmss(a.lastT || a.t)}</div>
                       </div>
                     )
                   })}
@@ -354,8 +354,8 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
             {/* TIMELINE */}
             <div className="rounded-xl border border-border bg-surface-2 p-4">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-[11px] uppercase tracking-wide text-subtle">Ritmo de atividade · últimos 5 min</span>
-                <span className="text-[10px] text-subtle flex gap-3">
+                <span className="text-2xs uppercase tracking-wide text-subtle">Ritmo de atividade · últimos 5 min</span>
+                <span className="text-xs text-subtle flex gap-3">
                   <span className="inline-flex items-center gap-1"><b className="w-2 h-2 rounded-sm inline-block bg-primary" />teclas</span>
                   <span className="inline-flex items-center gap-1"><b className="w-2 h-2 rounded-sm inline-block bg-danger" />suspeito</span>
                 </span>
@@ -371,7 +371,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
 
         {tab === 'stream' && (
           <div>
-            <p className="text-[11.5px] text-subtle mb-3">Eventos agrupados na ordem em que aconteceram: digitação normal vira um bloco só; cada comando fica destacado. “Só suspeitos” esconde os blocos de digitação.</p>
+            <p className="text-[0.71875rem] text-subtle mb-3">Eventos agrupados na ordem em que aconteceram: digitação normal vira um bloco só; cada comando fica destacado. “Só suspeitos” esconde os blocos de digitação.</p>
             {stream.length === 0 && !loading && <p className="text-sm text-muted text-center py-8">{emptyText}</p>}
             <div className="space-y-2">
               {stream.map((seg, i) => {
@@ -381,8 +381,8 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
                     <div key={i} className="flex items-center gap-3 rounded-xl border border-border bg-surface-2 p-2.5">
                       <div className="w-8 h-8 shrink-0 grid place-items-center rounded-lg bg-surface text-sm">⌨</div>
                       <div className="flex-1 min-w-0">
-                        <div className="font-mono text-[13px] text-text break-words leading-snug">{seg.text.trim() || <span className="text-subtle">(teclas sem campo de texto)</span>}</div>
-                        <div className="text-[11px] text-subtle mt-0.5">{seg.keys} tecla(s){seg.corr ? ` · ${seg.corr} correção(ões)` : ''} · {hhmmss(seg.start)}{seg.end !== seg.start ? ` → ${hhmmss(seg.end)}` : ''}</div>
+                        <div className="font-mono text-[0.8125rem] text-text break-words leading-snug">{seg.text.trim() || <span className="text-subtle">(teclas sem campo de texto)</span>}</div>
+                        <div className="text-2xs text-subtle mt-0.5">{seg.keys} tecla(s){seg.corr ? ` · ${seg.corr} correção(ões)` : ''} · {hhmmss(seg.start)}{seg.end !== seg.start ? ` → ${hhmmss(seg.end)}` : ''}</div>
                       </div>
                     </div>
                   )
@@ -394,14 +394,14 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
                   <div key={i} className={`flex items-center gap-3 rounded-xl border p-2.5 ${cls}`}>
                     <div className="w-8 h-8 shrink-0 grid place-items-center rounded-lg bg-surface text-sm">{seg.icon}</div>
                     <div className="flex-1 min-w-0">
-                      <div className={`text-[13px] font-semibold flex items-center gap-2 flex-wrap ${ttone}`}>
+                      <div className={`text-[0.8125rem] font-semibold flex items-center gap-2 flex-wrap ${ttone}`}>
                         {seg.label}
-                        {seg.count > 1 && <span className="font-mono text-[10px] font-bold rounded-full px-1.5 bg-surface-2 text-danger border border-danger/30">×{seg.count}</span>}
-                        {(seg.mods || seg.key) && seg.kind !== 'focus' && <span className="font-mono text-[10px] text-subtle bg-surface border border-border rounded px-1.5">{[seg.mods, seg.key].filter(Boolean).join('+')}</span>}
+                        {seg.count > 1 && <span className="font-mono text-xs font-bold rounded-full px-1.5 bg-surface-2 text-danger border border-danger/30">×{seg.count}</span>}
+                        {(seg.mods || seg.key) && seg.kind !== 'focus' && <span className="font-mono text-xs text-subtle bg-surface border border-border rounded px-1.5">{[seg.mods, seg.key].filter(Boolean).join('+')}</span>}
                       </div>
-                      {seg.detail && <div className="text-[11px] text-muted mt-0.5 break-words">{seg.detail}</div>}
+                      {seg.detail && <div className="text-2xs text-muted mt-0.5 break-words">{seg.detail}</div>}
                     </div>
-                    <div className="font-mono text-[11px] text-subtle whitespace-nowrap">{hhmmss(seg.t)}</div>
+                    <div className="font-mono text-2xs text-subtle whitespace-nowrap">{hhmmss(seg.t)}</div>
                   </div>
                 )
               })}
@@ -411,7 +411,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
       </div>
 
       {/* FOOT */}
-      <div className="flex items-center gap-2 pt-2 border-t border-border text-[11.5px] text-subtle">
+      <div className="flex items-center gap-2 pt-2 border-t border-border text-[0.71875rem] text-subtle">
         <span className="text-success">●</span> Captura ativa · atualiza a cada 2s
         <Button size="sm" variant="secondary" className="ml-auto" onClick={() => exportKeystrokesCsv(events, row?.name)}>Exportar histórico (CSV)</Button>
       </div>
@@ -1375,7 +1375,7 @@ export default function MonitorPage() {
               </div>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="rounded-lg border border-border bg-surface-2 px-4 py-3 min-w-[190px]" aria-live="polite">
-                  <p className="text-[11px] font-semibold uppercase text-muted">{applicationFinished ? 'Aplicação' : monitorTimer.collective ? (examHasStarted ? 'Tempo restante' : 'Duração da prova') : (examHasStarted ? 'Menor tempo restante' : 'Duração por aluno')}</p>
+                  <p className="text-2xs font-semibold uppercase text-muted">{applicationFinished ? 'Aplicação' : monitorTimer.collective ? (examHasStarted ? 'Tempo restante' : 'Duração da prova') : (examHasStarted ? 'Menor tempo restante' : 'Duração por aluno')}</p>
                   <div className="mt-1 flex items-center gap-2">
                     <Clock size={17} className={applicationFinished ? 'text-info' : examRemaining != null && examRemaining <= 300 && examHasStarted ? 'text-danger' : 'text-primary'} />
                     <span className={`font-mono text-xl font-bold tabular-nums ${applicationFinished ? 'text-info' : examRemaining != null && examRemaining <= 300 && examHasStarted ? 'text-danger' : 'text-text'}`}>
@@ -1383,10 +1383,10 @@ export default function MonitorPage() {
                     </span>
                   </div>
                   {applicationFinished && (
-                    <p className="mt-1 text-[11px] text-subtle">Cronômetros parados no encerramento</p>
+                    <p className="mt-1 text-2xs text-subtle">Cronômetros parados no encerramento</p>
                   )}
                   {!applicationFinished && selectedConfig.timerEnabled !== false && (
-                    <p className="mt-1 text-[11px] text-subtle">
+                    <p className="mt-1 text-2xs text-subtle">
                       {monitorTimer.collective
                         ? (examHasStarted ? 'Cronômetro coletivo da turma' : 'Inicia após a sala de espera')
                         : (examHasStarted
@@ -1493,11 +1493,11 @@ export default function MonitorPage() {
                       </td>
                       <td className="px-4 py-3">
                         <Badge tone={st[0]} dot>{st[1]}</Badge>
-                        {attemptCountLabel(r) && <p className="mt-1 text-[11px] font-medium text-muted">{attemptCountLabel(r)}</p>}
-                        {r.status === 'time_over' && <p className="mt-1 text-[11px] text-subtle">Entrega automática em instantes</p>}
-                        {r.status === 'discarded' && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">Tentativa em andamento desconsiderada no encerramento</p>}
-                        {r.status === 'finished' && deliveryLabel(r) && <p className={`mt-1 max-w-[220px] text-[11px] ${deliveryTone(r) === 'warning' ? 'text-warning' : 'text-subtle'}`}>{deliveryLabel(r)}</p>}
-                        {r.status !== 'finished' && r.reopenedAt && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">{reopenedRowLabel(r)}</p>}
+                        {attemptCountLabel(r) && <p className="mt-1 text-2xs font-medium text-muted">{attemptCountLabel(r)}</p>}
+                        {r.status === 'time_over' && <p className="mt-1 text-2xs text-subtle">Entrega automática em instantes</p>}
+                        {r.status === 'discarded' && <p className="mt-1 max-w-[220px] text-2xs text-subtle">Tentativa em andamento desconsiderada no encerramento</p>}
+                        {r.status === 'finished' && deliveryLabel(r) && <p className={`mt-1 max-w-[220px] text-2xs ${deliveryTone(r) === 'warning' ? 'text-warning' : 'text-subtle'}`}>{deliveryLabel(r)}</p>}
+                        {r.status !== 'finished' && r.reopenedAt && <p className="mt-1 max-w-[220px] text-2xs text-subtle">{reopenedRowLabel(r)}</p>}
                         {INTEGRITY_ROW_LABELS[r.integrity] && <p className="mt-1"><Badge tone="danger">{INTEGRITY_ROW_LABELS[r.integrity]}</Badge></p>}
                       </td>
                       <td className="px-4 py-3"><Button size="sm" variant="ghost" icon={GitBranch} onClick={() => assignVersion(r.email, r.assignedVersion)}>{r.assignedVersion || 'A'}</Button></td>
@@ -1518,7 +1518,7 @@ export default function MonitorPage() {
                         {r.focusLocked ? (
                           <div>
                             <Badge tone="danger">Bloqueado</Badge>
-                            {r.focusLockReason && <p className="mt-1 max-w-[220px] text-[11px] text-subtle">{lockReasonLabel(r.focusLockReason)}</p>}
+                            {r.focusLockReason && <p className="mt-1 max-w-[220px] text-2xs text-subtle">{lockReasonLabel(r.focusLockReason)}</p>}
                           </div>
                         ) : recentLogs.length > 0 ? <span className="text-xs text-muted">{recentLogs.join(' | ')}</span> : <span className="text-subtle">ok</span>}
                         {sessionRowBadges(r).map((badge) => (

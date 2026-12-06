@@ -433,7 +433,7 @@ export default function ChamadaPage() {
   }
 
   const pad = density === 'compact' ? 'py-1.5' : 'py-3'
-  const avatarSize = density === 'compact' ? 'w-8 h-8 text-[11px]' : 'w-10 h-10 text-xs'
+  const avatarSize = density === 'compact' ? 'w-8 h-8 text-2xs' : 'w-10 h-10 text-xs'
   const total = roster.length
   const pct = (n) => (total ? (n / total) * 100 : 0)
 
@@ -490,7 +490,7 @@ export default function ChamadaPage() {
                 <div className="flex items-start gap-3">
                   <CalendarOff size={20} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-[15px] font-semibold text-text">{semAula.naoLetivo ? `Não há aula neste dia: ${semAula.naoLetivo.nome}` : 'Fora do período letivo da turma'}</h3>
+                    <h3 className="text-[0.9375rem] font-semibold text-text">{semAula.naoLetivo ? `Não há aula neste dia: ${semAula.naoLetivo.nome}` : 'Fora do período letivo da turma'}</h3>
                     <p className="text-sm text-muted">{semAulaDetalhe(semAula)}</p>
                     <p className="text-sm text-muted">A chamada não é cobrada e a presença automática do acesso não conta na frequência.{semAula.temGrade && !readOnly ? ' Se houve aula (reposição), faça a chamada mesmo assim: ela conta normalmente.' : ''}</p>
                   </div>
@@ -588,7 +588,7 @@ export default function ChamadaPage() {
               <div className="flex flex-wrap gap-2 items-center bg-surface-2 border border-border rounded-xl p-2.5">
                 <div className="flex items-center gap-2 bg-surface border border-border rounded-md px-2.5 h-9 flex-1 min-w-[170px] max-w-[260px]">
                   <Search size={14} className="text-subtle shrink-0" />
-                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar aluno…" aria-label="Buscar aluno" className="bg-transparent border-none outline-none text-sm text-text w-full" />
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar aluno…" aria-label="Buscar aluno" className="bg-transparent border-none text-sm text-text w-full" />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {FILTROS.map((f) => (
@@ -621,10 +621,10 @@ export default function ChamadaPage() {
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium text-text truncate flex items-center gap-2">
                             {dispName(s)}
-                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums ${freqTone(s.frequencia)}`} title={`${s.faltasAcumuladas || 0} faltas acumuladas`}>
+                            <span className={`text-2xs font-bold px-2 py-0.5 rounded-full tabular-nums ${freqTone(s.frequencia)}`} title={`${s.faltasAcumuladas || 0} faltas acumuladas`}>
                               {s.frequencia == null ? '—' : `${s.frequencia}%`}
                             </span>
-                            {!s.salvo && <span className="text-[10px] text-subtle">· não salvo</span>}
+                            {!s.salvo && <span className="text-xs text-subtle">· não salvo</span>}
                           </p>
                           <div className="flex flex-wrap gap-1.5 mt-1">
                             {u.st === 'a' && (u.arrOrdem || u.arrHora) && <Tag tone="warning" Icon={Clock}>chegou {u.arrOrdem ? `${u.arrOrdem}ª aula` : ''}{u.arrOrdem && u.arrHora ? ' · ' : ''}{u.arrHora}</Tag>}
@@ -877,7 +877,7 @@ const TAG_TONE = {
   success: 'bg-success-soft text-success',
 }
 function Tag({ tone, Icon, children }) {
-  return <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${TAG_TONE[tone]}`}><Icon size={11} />{children}</span>
+  return <span className={`text-2xs font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${TAG_TONE[tone]}`}><Icon size={11} />{children}</span>
 }
 
 const BLOCK_TONE = { warning: 'border-l-warning', early: 'border-l-early', info: 'border-l-info' }
@@ -885,7 +885,7 @@ const BLOCK_TEXT = { warning: 'text-warning', early: 'text-early', info: 'text-i
 function DetailBlock({ tone, Icon, title, warn, children }) {
   return (
     <div className={`rounded-lg border border-border border-l-[3px] ${BLOCK_TONE[tone]} bg-surface-2 p-3 flex flex-col gap-2 min-w-[250px]`}>
-      <div className={`flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide ${BLOCK_TEXT[tone]}`}>
+      <div className={`flex items-center gap-2 text-2xs font-bold uppercase tracking-wide ${BLOCK_TEXT[tone]}`}>
         <Icon size={13} /> {title}
         {warn && <span className="normal-case tracking-normal font-semibold text-danger">— {warn}</span>}
       </div>
@@ -908,4 +908,4 @@ function AulaPicker({ grade, value, tone, onPick }) {
   )
 }
 
-const Kbd = ({ children }) => <kbd className="bg-surface-2 border border-border rounded px-1.5 py-0.5 text-[10px] font-semibold text-text mx-0.5">{children}</kbd>
+const Kbd = ({ children }) => <kbd className="bg-surface-2 border border-border rounded px-1.5 py-0.5 text-xs font-semibold text-text mx-0.5">{children}</kbd>

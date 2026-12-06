@@ -116,8 +116,8 @@ describe('Provas do aluno · média', () => {
     expect(document.getElementById(etapa2.getAttribute('aria-controls'))).toHaveTextContent('Seminário')
     fireEvent.click(etapa1)
     expect(document.getElementById(etapa1.getAttribute('aria-controls'))).toHaveTextContent('Nenhuma avaliação com nota publicada nesta etapa ainda.')
-    // Nenhum texto do cartão abaixo de 14 px (text-sm).
-    expect(card.innerHTML).not.toMatch(/text-\[1[0-3]px\]|text-xs/)
+    // Nenhum texto do cartão abaixo de 14 px (text-sm), nem em rem (F2b: text-2xs, text-[0.8125rem]).
+    expect(card.innerHTML).not.toMatch(/text-\[1[0-3]px\]|text-xs|text-2xs|text-\[0\.(?:[0-7]\d*|8[0-6]\d*)rem\]/)
     expect(card).toHaveTextContent('Média mínima para aprovação: 7,0.')
     expect(card).toHaveTextContent('Você ainda pode ter 6 faltas no período.')
     expect(within(card).getByText('Lógica')).toBeInTheDocument()

@@ -106,7 +106,7 @@ export function ApplicationTokenPanel({ applicationId, requiresToken, closed, le
 
   return (
     <div className="rounded-lg border border-border bg-surface-2 px-4 py-3 min-w-[190px]">
-      <p className="text-[11px] font-semibold uppercase text-muted">Token de acesso</p>
+      <p className="text-2xs font-semibold uppercase text-muted">Token de acesso</p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {/* Só o token vai em fonte monoespaçada; a situação dele é texto comum. */}
         {token
@@ -116,9 +116,9 @@ export function ApplicationTokenPanel({ applicationId, requiresToken, closed, le
         {canReveal && <Button size="sm" variant="secondary" icon={Eye} loading={revealing} onClick={reveal}>Mostrar token</Button>}
         {canRegenerate && <Button size="sm" variant={token || canReveal ? 'ghost' : 'secondary'} icon={RefreshCw} onClick={() => setConfirmOpen(true)}>{token ? 'Trocar' : unavailableMessage ? 'Gerar outro' : 'Gerar novo token'}</Button>}
       </div>
-      {staleToken && !unavailableMessage && <p className="mt-1 text-[11px] text-warning">{staleTokenMessage(canRegenerate, closed)}</p>}
-      {canRegenerate && !token && unavailableMessage && <p role="status" className="mt-1 max-w-[320px] text-[11px] text-warning">{unavailableMessage}</p>}
-      {canReveal && !staleToken && <p className="mt-1 text-[11px] text-subtle">Em outro computador ou com a aba fechada, use Mostrar token: o token continua o mesmo.</p>}
+      {staleToken && !unavailableMessage && <p className="mt-1 text-2xs text-warning">{staleTokenMessage(canRegenerate, closed)}</p>}
+      {canRegenerate && !token && unavailableMessage && <p role="status" className="mt-1 max-w-[320px] text-2xs text-warning">{unavailableMessage}</p>}
+      {canReveal && !staleToken && <p className="mt-1 text-2xs text-subtle">Em outro computador ou com a aba fechada, use Mostrar token: o token continua o mesmo.</p>}
       <Modal open={confirmOpen} onClose={() => { if (!busy) setConfirmOpen(false) }} title="Gerar novo token"
         description="O token atual deixa de valer para quem ainda vai entrar. Quem já validou o token continua fazendo a prova normalmente."
         footer={<><Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={busy}>Cancelar</Button><Button loading={busy} icon={RefreshCw} onClick={regenerate}>Gerar novo token</Button></>}>

@@ -21,7 +21,9 @@ function copyWithTextarea(text) {
   area.style.top = '0'
   area.style.left = '-9999px'
   area.style.opacity = '0'
-  area.style.fontSize = '12pt'
+  // 16 px (o 12pt de antes) para o iPhone não ampliar a página ao focar; em rem, como toda
+  // fonte do IClass (F2b, contrato-acessibilidade).
+  area.style.fontSize = '1rem'
   const previousFocus = document.activeElement
   document.body.appendChild(area)
   try {

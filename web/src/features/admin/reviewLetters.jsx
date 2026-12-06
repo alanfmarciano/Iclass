@@ -9,7 +9,7 @@ export function reviewLettersNote(mode) {
 
 export function OriginalLetter({ seen, original }) {
   if (!original || !seen || String(original).toUpperCase() === String(seen).toUpperCase()) return null
-  return <span className="shrink-0 font-mono text-[11px] text-subtle" title="Letra original no gabarito">(original {original})</span>
+  return <span className="shrink-0 font-mono text-2xs text-subtle" title="Letra original no gabarito">(original {original})</span>
 }
 
 // Texto "A (original C)" para as tabelas sem alternativas.

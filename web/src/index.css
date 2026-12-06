@@ -21,10 +21,19 @@ button, input, select, textarea { font: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 ::selection { background: var(--primary-soft); color: var(--text); }
 
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--info);
+/* Foco visível (fase 4, F2a; contrato C-FOCO do G2): todo focável ganha o anel do token
+   --focus-ring (3:1 ou mais sobre os fundos dos dois temas; tokens.css). Quem tira o
+   contorno (outline-none, outline: 0) põe outro indicador no lugar, na cor do foco: anel,
+   borda ou :focus-within no contêiner com --focus-ring. Só um fundo diferente no foco não
+   vale (test/backend/contrato-acessibilidade.test.js). */
+:where(a, button, input, select, textarea, summary, [tabindex], [contenteditable='true']):focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
+/* Foco que a faixa "Prova disponível" (fixa no rodapé do portal do aluno) cobriria: a
+   rolagem até o elemento focado e até as âncoras deixa a altura da faixa livre (G1, ACS-17,
+   WCAG 2.4.12). Sem a faixa, a variável não existe e nada muda. */
+html, main { scroll-padding-bottom: var(--exam-banner-space, 0px); }
 
 .app-canvas {
   isolation: isolate;
@@ -117,7 +126,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .prose-iclass h4,.prose-iclass h5,.prose-iclass h6 { color: var(--text); font-weight: 700; letter-spacing: -.02em; margin: 1.2em 0 .5em; }
 .prose-iclass .prose-nivel-1 { font-size: 1.6rem; } .prose-iclass .prose-nivel-2 { font-size: 1.3rem; } .prose-iclass .prose-nivel-3 { font-size: 1.1rem; }
 .prose-iclass p { margin: .7em 0; }
-.prose-iclass a { color: var(--primary); text-decoration: underline; }
+.prose-iclass a { color: var(--primary-text); text-decoration: underline; }
 .prose-iclass code { background: var(--surface-2); padding: .1em .4em; border-radius: 6px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .9em; }
 .prose-iclass pre { background: var(--surface-2); padding: 1em; border-radius: 14px; overflow-x: auto; }
 .prose-iclass ul,.prose-iclass ol { margin: .6em 0; padding-left: 1.4em; }
@@ -134,8 +143,10 @@ button { -webkit-tap-highlight-color: transparent; }
 
 /* Termo achado pela Busca do aluno (fase 3, C16 / P5-S2): no resultado e no leitor
    (?busca=). color-mix com recuo para o tom suave nos navegadores antigos; o trecho para
-   onde o leitor rolou ganha contorno. */
-mark.busca-marca { background: var(--warning-soft); background: color-mix(in srgb, var(--warning) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 .08em; }
+   onde o leitor rolou ganha contorno. O termo marcado fica na cor do texto principal
+   (F2a, C-TOKENS): herdando o text-muted do trecho do resultado, dava 3,9:1 no claro e
+   3,8:1 no escuro sobre o fundo da marca (tokens.contrast.test.js). */
+mark.busca-marca { background: var(--warning-soft); background: color-mix(in srgb, var(--warning) 30%, transparent); color: var(--text); border-radius: 3px; padding: 0 .08em; }
 mark.busca-marca-atual { outline: 2px solid var(--warning); outline-offset: 1px; }
 
 /* Questão de prova em Markdown (fase 3, P3-S2: QuestionMarkdown.jsx). Nada passa da
@@ -150,7 +161,7 @@ mark.busca-marca-atual { outline: 2px solid var(--warning); outline-offset: 1px;
 .question-md ul { list-style: disc; } .question-md ol { list-style: decimal; }
 .question-md li { margin: .2em 0; }
 .question-md blockquote { border-left: 3px solid var(--primary); padding-left: .8em; color: var(--text-muted); margin: .6em 0; }
-.question-md a { color: var(--primary); text-decoration: underline; }
+.question-md a { color: var(--primary-text); text-decoration: underline; }
 .question-md a:not([href]) { color: inherit; }
 .question-md code { background: var(--surface-2); padding: .1em .35em; border-radius: 5px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .9em; overflow-wrap: anywhere; }
 .question-md pre { background: var(--surface-2); border: 1px solid var(--border); padding: .7em .8em; border-radius: 10px; margin: .6em 0; max-width: 100%; overflow-x: auto; white-space: pre; overflow-wrap: normal; text-align: left; }
@@ -161,7 +172,7 @@ mark.busca-marca-atual { outline: 2px solid var(--warning); outline-offset: 1px;
 .question-md th { background: var(--surface-2); font-weight: 600; }
 .question-md img { max-width: 100%; height: auto; display: block; margin: .6em 0; border-radius: 8px; border: 1px solid var(--border); }
 .question-md img[data-zoomable] { cursor: zoom-in; }
-.question-md :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.question-md :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .wysiwyg-editor { overflow-wrap: anywhere; }
 .wysiwyg-editor:empty::before { content: 'Digite o conteúdo da apostila...'; color: var(--text-subtle); }
 .wysiwyg-editor:focus { min-height: 520px; }
@@ -180,7 +191,7 @@ mark.busca-marca-atual { outline: 2px solid var(--warning); outline-offset: 1px;
   html[data-impressao] body > *:not(.folha-impressao) { display: none !important; }
   html[data-impressao] .folha-impressao {
     display: block;
-    --text: #111; --text-muted: #444; --text-subtle: #666; --surface-2: #f1f1f1; --border: #b8b8b8; --primary: #1d4ed8;
+    --text: #111; --text-muted: #444; --text-subtle: #666; --surface-2: #f1f1f1; --border: #b8b8b8; --primary: #1d4ed8; --primary-text: #1d4ed8;
     color: #111; background: #fff; font-size: 11pt; line-height: 1.5;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }

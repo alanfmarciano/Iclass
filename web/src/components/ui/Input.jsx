@@ -14,7 +14,7 @@ export function Input({ label, error, helper, id, className, maxLength, counterF
   const describedBy = [(error || helper) ? helpId : null, showCounter ? counterId : null].filter(Boolean).join(' ') || undefined
   return (
     <div className="min-w-0 flex flex-col gap-1.5">
-      {label && <label htmlFor={fieldId} className="text-[13px] font-medium text-muted">{label}</label>}
+      {label && <label htmlFor={fieldId} className="text-[0.8125rem] font-medium text-muted">{label}</label>}
       <input id={fieldId}
         className={cn('h-11 min-w-0 w-full px-3.5 rounded-lg bg-surface-2 border text-text text-sm placeholder:text-subtle transition-all duration-300 hover:border-[var(--border-strong)] focus:bg-surface', error ? 'border-danger' : 'border-border', className)}
         maxLength={maxLength} aria-invalid={!!error} aria-describedby={describedBy} {...props} />

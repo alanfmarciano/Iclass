@@ -251,7 +251,7 @@ export function AnswerKeyCorrectionDialog({ open, application, onClose, onCorrec
               <p className="text-sm text-text whitespace-pre-line break-words">{shortText(item.text, 400)}</p>
               {(item.type === 'multiple_choice' || item.type === 'true_false') && (
                 <fieldset className="space-y-2">
-                  <legend className="text-[13px] font-medium text-muted mb-1">Resposta certa</legend>
+                  <legend className="text-[0.8125rem] font-medium text-muted mb-1">Resposta certa</legend>
                   {item.alternatives.map((alternative) => (
                     <label key={alternative.letter} className="flex min-h-[44px] items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-sm cursor-pointer">
                       <input type="radio" name="answer-key-letter" className="h-5 w-5 shrink-0" checked={draft.letter === alternative.letter} disabled={!!busy}
@@ -264,7 +264,7 @@ export function AnswerKeyCorrectionDialog({ open, application, onClose, onCorrec
               )}
               {item.type === 'multiple_answer' && (
                 <fieldset className="space-y-2">
-                  <legend className="text-[13px] font-medium text-muted mb-1">Respostas certas (marque todas)</legend>
+                  <legend className="text-[0.8125rem] font-medium text-muted mb-1">Respostas certas (marque todas)</legend>
                   {item.alternatives.map((alternative) => (
                     <label key={alternative.letter} className="flex min-h-[44px] items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-sm cursor-pointer">
                       <input type="checkbox" className="h-5 w-5 shrink-0" checked={(draft.letters || []).includes(alternative.letter)} disabled={!!busy}
