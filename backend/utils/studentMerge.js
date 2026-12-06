@@ -302,10 +302,13 @@ function annotationsCount(root, emails) {
     }, 0);
 }
 
+// Unidades concluídas: '<chave>#itens' (seções e atividades de uma página web em estudo,
+// fase 4, AG9c) não é unidade e não entra na conta "N unidades concluídas" da prévia; a
+// mesclagem continua juntando a lista (mergeProgress).
 function progressCount(root, emails) {
     return emails.reduce((sum, email) => {
         const map = own(root, email) && isPlainObject(root[email]) ? root[email] : {};
-        return sum + Object.values(map).filter(value => value === true || (Array.isArray(value) && value.length)).length;
+        return sum + Object.entries(map).filter(([key, value]) => !key.includes('#') && hasProgress(value)).length;
     }, 0);
 }
 
