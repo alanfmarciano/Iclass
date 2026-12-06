@@ -151,6 +151,6 @@ describe('[UC-MATERIAL-106] unidade com página web no leitor', () => {
     act(() => { wrapper.contentWindow.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { iclass: 'progresso', v: 1, tipo: 'apostila-concluida', id: 'fim' } })) })
     await act(async () => {})
     expect(progressPosts()).toHaveLength(0)
-    expect(screen.getByTestId('pagina-web-status').textContent).toBe('Pré-visualização: o progresso não é gravado.')
+    await waitFor(() => expect(screen.getByTestId('anunciador-polite')).toHaveTextContent('Pré-visualização: o progresso não é gravado.'))
   })
 })
