@@ -313,9 +313,11 @@ describe('[UC-CONTEUDO-003] termo da Busca marcado dentro do código continua le
 
   it('a regra do conteudo.css devolve a cor do texto ao termo marcado dentro do bloco', () => {
     expect(CSS.replace(/\s+/g, ' ')).toMatch(/\.prose-iclass pre mark\.busca-marca \{ color: var\(--text\); \}/)
-    // Mais específica que o mark.busca-marca { color: inherit } do index.css.
+    // Desde a F2a o mark.busca-marca do index.css também usa a cor do texto (o trecho do
+    // resultado da Busca é text-muted); a regra do bloco de código continua valendo, mais
+    // específica, se o index.css mudar.
     const index = readFileSync(join(__dirname, '../index.css'), 'utf8')
-    expect(index).toMatch(/mark\.busca-marca \{[^}]*color: inherit/)
+    expect(index).toMatch(/mark\.busca-marca \{[^}]*color: var\(--text\)/)
   })
 
   it.each(THEMES)('$nome: --text sobre a marca no bloco passa de 4,5:1 (a cor do token não passava)', ({ css, selector, codigo }) => {

@@ -343,3 +343,53 @@ describe('cores do quadro de Resultados com contraste AA [UC-CONTRASTE-007]', ()
     expect(piores).toEqual([])
   })
 })
+
+// ---------- termo marcado pela Busca do aluno (mark.busca-marca, index.css) ----------
+// O fundo da marca é o --warning misturado ao fundo da tela (color-mix ... transparent), com
+// recuo para o --warning-soft. O texto da marca é o --text: herdando o text-muted do trecho
+// do resultado (BuscaPage), dava 3,92:1 no claro e 3,76:1 no escuro (axe em
+// /aluno/busca?q=prova, 15 nós por tema).
+const INDEX_CSS = readFileSync(join(HERE, '..', 'index.css'), 'utf8')
+
+function regraDaMarca() {
+  const m = /(?:^|\n)mark\.busca-marca\s*\{([^}]*)\}/.exec(semComentarios(INDEX_CSS))
+  expect(m, 'mark.busca-marca em index.css').not.toBeNull()
+  const corpo = m[1]
+  const mistura = /background:\s*color-mix\(in srgb,\s*var\((--[\w-]+)\)\s*(\d+)%,\s*transparent\)/.exec(corpo)
+  const recuo = /background:\s*var\((--[\w-]+)\)/.exec(corpo)
+  const texto = /(?:^|;)\s*color:\s*var\((--[\w-]+)\)/.exec(corpo)
+  expect(mistura && recuo && texto, `fundo, recuo e cor do texto da marca: ${corpo}`).toBeTruthy()
+  return { fundo: mistura[1], percentual: Number(mistura[2]) / 100, recuo: recuo[1], texto: texto[1] }
+}
+
+function fundosDaMarca(tema, marca) {
+  const saida = {}
+  for (const [nome, fundo] of Object.entries(fundos(tema))) {
+    saida[`marca sobre ${nome}`] = blend(cor(tema, marca.fundo), fundo, marca.percentual)
+    saida[`recuo sobre ${nome}`] = blend(cor(tema, marca.recuo), fundo)
+  }
+  return saida
+}
+
+describe('termo marcado pela Busca com contraste AA [UC-CONTRASTE-009]', () => {
+  it('a marca usa a cor do texto principal (não herda o text-muted do trecho)', () => {
+    expect(regraDaMarca().texto).toBe('--text')
+  })
+
+  for (const [nomeTema, tema] of Object.entries(TEMAS)) {
+    it(`${nomeTema}: o texto da marca passa de 4,5:1 sobre o fundo dela em todos os fundos de tela`, () => {
+      const marca = regraDaMarca()
+      const frente = cor(tema, marca.texto)
+      expect(falhas(frente, fundosDaMarca(tema, marca), AA_TEXTO), `${marca.texto} (${frente})`).toEqual([])
+    })
+  }
+
+  it('o text-muted herdado reprovava sobre a marca nos dois temas (regressão)', () => {
+    const marca = regraDaMarca()
+    for (const nomeTema of ['Premium claro', 'Premium escuro']) {
+      const tema = TEMAS[nomeTema]
+      const sobreSurface = blend(cor(tema, marca.fundo), cor(tema, '--surface'), marca.percentual)
+      expect(contrastRatio(cor(tema, '--text-muted'), sobreSurface), nomeTema).toBeLessThan(AA_TEXTO)
+    }
+  })
+})

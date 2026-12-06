@@ -488,9 +488,9 @@ function ReviewQuestion({ question: q, answer, awaiting }) {
                 ? 'border-danger bg-danger-soft'
                 : 'border-border bg-surface'
             const letterBox = isCorrectAlt
-              ? 'bg-success text-surface border-success'
+              ? 'bg-success text-success-fg border-success'
               : isWrongChosen
-                ? 'bg-danger text-surface border-danger'
+                ? 'bg-danger text-danger-fg border-danger'
                 : 'bg-surface-2 text-muted border-border'
             return (
               <div key={letter} className={`flex flex-wrap items-start gap-x-3 gap-y-1 rounded-lg border px-3 py-2.5 text-sm ${box}`}>

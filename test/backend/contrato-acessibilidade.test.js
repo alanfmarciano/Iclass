@@ -4,7 +4,9 @@
 // pega: o foco não aparece na captura) fica proibido no código.
 // 1. Texto branco sobre fundo semântico cheio (bg-success/warning/danger/info/early): no
 //    tema escuro esses fundos são claros (branco sobre o vermelho dava 2,84:1). Use
-//    text-<semântico>-fg.
+//    text-<semântico>-fg. Também não vale a cor de um fundo neutro no lugar do -fg
+//    (text-surface, text-bg, text-black sobre o fundo cheio): ela só passa por acaso e
+//    não acompanha o -fg quando a paleta muda (a letra da alternativa na revisão da prova).
 // 2. Tirar o contorno de foco (outline-none, outline-0, outline: none/0) sem pôr outro
 //    indicador no lugar, na cor do foco: anel, borda ou contorno com a cor 'focus'
 //    (ring-focus, border-focus, outline-focus) ou sublinhado no foco, ou :focus-within no
@@ -57,10 +59,14 @@ function literais(fonte) {
 const classe = (nome) => new RegExp(`(?:^|[\\s'"\`{}])(?:[\\w-]+:)*${nome}(?=$|[\\s'"\`{}])`);
 const FUNDO_SEMANTICO = classe('bg-(?:success|warning|danger|info|early)(?:/\\d+)?');
 const TEXTO_BRANCO = classe('text-white(?:/\\d+)?');
+// Fundo semântico sem opacidade (o tingido bg-danger/10 fica sobre a tela, com texto comum).
+const FUNDO_SEMANTICO_CHEIO = classe('bg-(?:success|warning|danger|info|early)');
+const TEXTO_DE_FUNDO_NEUTRO = classe('text-(?:surface|surface-2|bg|black)(?:/\\d+)?');
 
 // Regra 1, aplicada a um texto (exportada para o teste da própria regra abaixo).
 function brancoSobreSemantico(texto) {
-    return FUNDO_SEMANTICO.test(texto) && TEXTO_BRANCO.test(texto);
+    if (FUNDO_SEMANTICO.test(texto) && TEXTO_BRANCO.test(texto)) return true;
+    return FUNDO_SEMANTICO_CHEIO.test(texto) && TEXTO_DE_FUNDO_NEUTRO.test(texto);
 }
 
 const SEM_CONTORNO = classe('outline-(?:none|0)');
@@ -73,12 +79,18 @@ function contornoSemSubstituto(texto, linhaDoArquivo) {
     return !FOCO_POR_PROGRAMA.test(linhaDoArquivo || '');
 }
 
-test('[UC-CONTRASTE-004] texto branco sobre fundo semântico cheio é proibido nas telas (C-TOKENS, ACS-07)', () => {
+test('[UC-CONTRASTE-004] texto branco (ou na cor de um fundo neutro) sobre fundo semântico cheio é proibido nas telas (C-TOKENS, ACS-07)', () => {
     // A regra pega o que reprovava antes da F2a e deixa passar o certo.
     assert.equal(brancoSobreSemantico("destructive: 'bg-danger text-white shadow-[0_8px_22px_var(--danger-soft)]'"), true);
     assert.equal(brancoSobreSemantico('bg-warning text-white'), true);
     assert.equal(brancoSobreSemantico('hover:bg-danger hover:text-white'), true);
     assert.equal(brancoSobreSemantico('bg-success/90 text-white/80'), true);
+    // A letra da alternativa na revisão da prova (ProvasPage do aluno) antes do ajuste 2.
+    assert.equal(brancoSobreSemantico('bg-success text-surface border-success'), true);
+    assert.equal(brancoSobreSemantico('bg-danger text-surface border-danger'), true);
+    assert.equal(brancoSobreSemantico('bg-warning text-black'), true);
+    assert.equal(brancoSobreSemantico('border-warning/50 bg-warning/10 text-text'), false);
+    assert.equal(brancoSobreSemantico('bg-success text-success-fg border-success'), false);
     assert.equal(brancoSobreSemantico('bg-danger text-danger-fg'), false);
     assert.equal(brancoSobreSemantico('bg-danger-soft text-danger'), false);
     assert.equal(brancoSobreSemantico('bg-primary text-white'), false);
@@ -90,7 +102,7 @@ test('[UC-CONTRASTE-004] texto branco sobre fundo semântico cheio é proibido n
             if (brancoSobreSemantico(texto)) achados.push(`${relativo(arquivo)}:${linha}`);
         }
     }
-    assert.deepEqual(achados, [], 'troque text-white por text-<semântico>-fg (text-danger-fg, text-warning-fg...)');
+    assert.deepEqual(achados, [], 'troque text-white (ou text-surface, text-bg, text-black) por text-<semântico>-fg (text-danger-fg, text-warning-fg...)');
 });
 
 test('[UC-CONTRASTE-005] contorno de foco tirado sem outro indicador é proibido nas telas (C-FOCO)', () => {

@@ -23,8 +23,9 @@ button { -webkit-tap-highlight-color: transparent; }
 
 /* Foco visível (fase 4, F2a; contrato C-FOCO do G2): todo focável ganha o anel do token
    --focus-ring (3:1 ou mais sobre os fundos dos dois temas; tokens.css). Quem tira o
-   contorno (outline-none, outline: 0) põe outro indicador no lugar: anel, borda, fundo ou
-   :focus-within no contêiner (test/backend/contrato-acessibilidade.test.js). */
+   contorno (outline-none, outline: 0) põe outro indicador no lugar, na cor do foco: anel,
+   borda ou :focus-within no contêiner com --focus-ring. Só um fundo diferente no foco não
+   vale (test/backend/contrato-acessibilidade.test.js). */
 :where(a, button, input, select, textarea, summary, [tabindex], [contenteditable='true']):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
@@ -142,8 +143,10 @@ html, main { scroll-padding-bottom: var(--exam-banner-space, 0px); }
 
 /* Termo achado pela Busca do aluno (fase 3, C16 / P5-S2): no resultado e no leitor
    (?busca=). color-mix com recuo para o tom suave nos navegadores antigos; o trecho para
-   onde o leitor rolou ganha contorno. */
-mark.busca-marca { background: var(--warning-soft); background: color-mix(in srgb, var(--warning) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 .08em; }
+   onde o leitor rolou ganha contorno. O termo marcado fica na cor do texto principal
+   (F2a, C-TOKENS): herdando o text-muted do trecho do resultado, dava 3,9:1 no claro e
+   3,8:1 no escuro sobre o fundo da marca (tokens.contrast.test.js). */
+mark.busca-marca { background: var(--warning-soft); background: color-mix(in srgb, var(--warning) 30%, transparent); color: var(--text); border-radius: 3px; padding: 0 .08em; }
 mark.busca-marca-atual { outline: 2px solid var(--warning); outline-offset: 1px; }
 
 /* Questão de prova em Markdown (fase 3, P3-S2: QuestionMarkdown.jsx). Nada passa da
