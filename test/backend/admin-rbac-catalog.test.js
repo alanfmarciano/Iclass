@@ -403,3 +403,167 @@ test('fase 3: anular e desfazer a anulação pelo Monitor pedem page.results; re
         assert.deepEqual(['admin', 'professor', 'monitor', 'secretaria'].map(name => passes(name, action)), [true, true, false, false], action);
     }
 });
+
+// ---------------------------------------------------------------- fase 4 — F1b
+// Divisão do admin.js por domínio (ENG-11, decisões D10 e D12 do G5; plano, F1b): cada
+// rota que morava no corpo do admin.js está no roteador do domínio (e não mais no
+// admin.js), o admin.js só monta roteadores, os 12 na ordem em que as rotas apareciam nele
+// e antes dos que já existiam, e nenhum dos arquivos usa a fachada readJSON/writeJSON nem
+// traz require que não usa. A ordem de quem atende cada pedido é do rotas-ordem.test.js.
+const F1B_ROUTERS = [
+    ['adminEnrollment.js', 'createAdminEnrollmentRouter', [
+        '/api/admin/enrollment-requests', '/api/admin/enrollment-requests/:id/approve', '/api/admin/enrollment-requests/:id/reject',
+    ]],
+    ['adminStudents.js', 'createAdminStudentsRouter', [
+        '/api/admin/reset-password', '/api/admin/student/unlock-login', '/api/admin/delete-student', '/api/admin/students',
+        '/api/admin/students/by-id/:id', '/api/admin/student/create', '/api/admin/student/update', '/api/admin/student/bulk-enroll',
+        '/api/admin/student/bulk-status', '/api/admin/student/audit', '/api/admin/student/login-logs', '/api/admin/student/observations',
+        '/api/admin/student/observations/create', '/api/admin/student/observations/update', '/api/admin/student/observations/delete',
+        '/api/admin/student/attendance', '/api/admin/student/academic', '/api/admin/student/report', '/api/admin/student/dashboard',
+    ]],
+    ['adminSubmissions.js', 'createAdminSubmissionsRouter', [
+        '/api/admin/submissions', '/api/admin/submissions/result-control', '/api/admin/submissions/:id/review', '/api/admin/submissions/publish',
+        '/api/admin/submissions/delete', '/api/admin/submissions/deleted', '/api/admin/submissions/restore', '/api/admin/submissions/manual-context',
+        '/api/admin/submissions/create', '/api/admin/export-grades/:class/:examKey', '/api/admin/gradebook', '/api/admin/exam-analytics/:class/:examKey',
+    ]],
+    ['adminAttendance.js', 'createAdminAttendanceRouter', [
+        '/api/admin/student/attendance/mark', '/api/admin/attendance/roster', '/api/admin/attendance/bulk', '/api/admin/attendance/export',
+        '/api/admin/attendance/justification-upload', '/api/admin/attendance/justification-file',
+    ]],
+    ['adminAnnouncements.js', 'createAdminAnnouncementsRouter', [
+        '/api/admin/announcements', '/api/admin/announcements/update', '/api/admin/announcements/delete', '/api/admin/announcements/calendar',
+        '/api/admin/announcements/calendar/update', '/api/admin/announcements/calendar/delete',
+    ]],
+    ['adminCertificates.js', 'createAdminLegacyCertificatesRouter', [
+        '/api/admin/student/certificates/issue', '/api/admin/student/certificates/revoke',
+    ]],
+    ['adminClasses.js', 'createAdminClassesRouter', [
+        '/api/admin/classes', '/api/admin/course-summaries', '/api/admin/class/create', '/api/admin/class/update', '/api/admin/course/disciplinas',
+        '/api/admin/course/grade-templates', '/api/admin/class/toggle-registration', '/api/admin/class/delete', '/api/admin/courses/:id/structure',
+        '/api/admin/courses/:id/clone',
+    ]],
+    ['adminSchools.js', 'createAdminSchoolsRouter', [
+        '/api/admin/schools', '/api/admin/schools/create', '/api/admin/schools/update', '/api/admin/schools/delete',
+    ]],
+    ['adminContent.js', 'createAdminContentRouter', [
+        '/api/admin/material/:key', '/api/admin/material/create', '/api/admin/evaluation', '/api/admin/evaluation/:key', '/api/admin/evaluation/duplicate',
+        '/api/admin/upload', '/api/admin/upload-image', '/api/admin/material/link', '/api/admin/material/delete-file',
+    ]],
+    ['adminLibrary.js', 'createAdminLibraryRouter', [
+        '/api/admin/library', '/api/admin/library/upload', '/api/admin/library/link', '/api/admin/library/update', '/api/admin/library/delete',
+    ]],
+    ['adminLiveExam.js', 'createAdminLiveExamRouter', [
+        '/api/admin/server-exam-control', '/api/admin/adjust-student-time', '/api/admin/assign-student-version', '/api/admin/unlock-student-focus',
+        '/api/admin/send-broadcast-message', '/api/admin/message-history', '/api/admin/message-history/delete', '/api/admin/monitor-status/:class/:examKey',
+        '/api/admin/monitor-review/:class/:examKey',
+    ]],
+    ['adminDashboard.js', 'createAdminDashboardRouter', [
+        '/api/admin/dashboard/students-overview', '/api/admin/dashboard/now', '/api/admin/dashboard/queue', '/api/admin/dashboard/trends',
+        '/api/admin/notifications', '/api/admin/notifications/seen',
+    ]],
+];
+
+// Caminhos declarados num arquivo de rotas (router.<método>('<caminho>'), com ou sem recuo).
+function declaredRoutePaths(source) {
+    return [...source.matchAll(/^[ \t]*router\.(?:get|post|put|patch|delete|all)\(\s*['"]([^'"]+)['"]/gm)].map(match => match[1]);
+}
+
+test('[UC-DIVISAO-004] rotas extraídas do admin.js (F1b): cada rota no roteador do domínio e o admin.js só monta roteadores', () => {
+    const routesDir = path.join(__dirname, '..', '..', 'backend', 'routes');
+    const adminSource = fs.readFileSync(path.join(routesDir, 'admin.js'), 'utf8');
+    // O admin.js não declara rota nenhuma (contrato K5).
+    assert.deepEqual(declaredRoutePaths(adminSource), [], 'o admin.js voltou a declarar rota');
+    assert.doesNotMatch(adminSource, /\brouter\.(get|post|put|patch|delete|all)\(/, 'o admin.js voltou a declarar rota');
+    const seen = new Set();
+    for (const [file, factory, routes] of F1B_ROUTERS) {
+        const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+        const declared = new Set(declaredRoutePaths(source));
+        routes.forEach(route => {
+            assert.equal(adminSource.includes(`'${route}'`), false, `${route} ainda está no admin.js`);
+            assert.ok(declared.has(route), `${route} não está em ${file}`);
+            seen.add(route);
+        });
+        const mod = require(path.join(routesDir, file));
+        assert.equal(typeof mod[factory], 'function', `${file} exporta ${factory}`);
+    }
+    // Nenhuma rota repetida em dois domínios.
+    assert.equal(seen.size, F1B_ROUTERS.reduce((sum, [, , routes]) => sum + routes.length, 0));
+
+    // Montagem: os 12, nesta ordem, antes de todos os roteadores que já existiam.
+    const mounts = [...adminSource.matchAll(/^router\.use\((?:\w+\.)?(create\w+Router)\(/gm)].map(match => match[1]);
+    const expected = F1B_ROUTERS.map(([, factory]) => factory);
+    assert.deepEqual(mounts.slice(0, expected.length), expected, `ordem de montagem: ${mounts.join(', ')}`);
+    assert.equal(mounts[expected.length], 'createAdminRecoveryRouter', 'os de antes vêm depois, a partir da recuperação');
+    assert.equal(new Set(mounts).size, mounts.length, 'roteador montado duas vezes');
+});
+
+test('[UC-DIVISAO-004] cada rota dos 12 roteadores está na pilha do admin.js uma vez só', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'iclass-rbac-f1b-'));
+    const env = ['ICLASS_DATA_DIR', 'ICLASS_CONTENT_DIR', 'ICLASS_ARCHIVE_DIR'].map(name => [name, process.env[name]]);
+    process.env.ICLASS_DATA_DIR = tempRoot;
+    process.env.ICLASS_CONTENT_DIR = path.join(tempRoot, 'content');
+    process.env.ICLASS_ARCHIVE_DIR = path.join(tempRoot, 'archives');
+    try {
+        const adminRouter = require('../../backend/routes/admin.js');
+        const keys = [];
+        const walk = stack => stack.forEach(layer => {
+            if (layer.route) Object.keys(layer.route.methods).filter(method => layer.route.methods[method]).forEach(method => keys.push(`${method.toUpperCase()} ${layer.route.path}`));
+            else if (layer.handle && Array.isArray(layer.handle.stack)) walk(layer.handle.stack);
+        });
+        walk(adminRouter.stack);
+        const paths = keys.map(key => key.split(' ')[1]);
+        for (const [file, , routes] of F1B_ROUTERS) {
+            routes.forEach(route => assert.ok(paths.includes(route), `${route} (${file}) não está montada`));
+        }
+        const repeated = keys.filter((key, index) => keys.indexOf(key) !== index);
+        assert.deepEqual(repeated, [], 'rota montada duas vezes');
+    } finally {
+        env.forEach(([name, value]) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+        // Fecha o banco que o require abriu na pasta temporária antes de apagá-la (Windows).
+        const database = require.cache[require.resolve('../../backend/database.js')];
+        if (database) await database.exports.close();
+        fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+});
+
+// require que o arquivo não usa: o nome aparece só na própria declaração.
+function unusedRequires(source) {
+    const unused = [];
+    const code = source.replace(/^\s*\/\/.*$/gm, '');
+    for (const match of code.matchAll(/^const\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*require\([^)]*\)[^;\n]*;/gm)) {
+        const names = match[1].startsWith('{')
+            ? match[1].slice(1, -1).split(',').map(part => part.trim()).filter(Boolean).map(part => part.split(':').pop().trim())
+            : [match[1]];
+        const rest = code.slice(0, match.index) + code.slice(match.index + match[0].length);
+        names.forEach(name => {
+            // Uso: o nome sozinho, sem ser propriedade (a.nome), ou espalhado (...nome).
+            const escaped = name.replace(/\$/g, '\\$');
+            if (!new RegExp(`(?:(?<![\\w$.])|(?<=\\.\\.\\.))${escaped}(?![\\w$])`).test(rest)) unused.push(name);
+        });
+    }
+    return unused;
+}
+
+test('[UC-DIVISAO-005] admin.js e os roteadores do domínio: sem readJSON/writeJSON e sem require que não usam (F1b)', () => {
+    const routesDir = path.join(__dirname, '..', '..', 'backend', 'routes');
+    const files = ['admin.js', ...new Set(F1B_ROUTERS.map(([file]) => file))];
+    for (const file of files) {
+        const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+        const code = source.replace(/^\s*\/\/.*$/gm, '');
+        assert.doesNotMatch(code, /\b(readJSON|writeJSON)\b/, `${file} ainda usa a fachada readJSON/writeJSON`);
+        assert.doesNotMatch(code, /\bDB_[A-Z]+_FILE\b|\bCONFIG_FILE\b/, `${file} ainda usa os nomes de arquivo da fachada`);
+        assert.deepEqual(unusedRequires(source), [], `${file} tem require que não usa`);
+    }
+    // Os três que o ENG-12 apontou no admin.js não voltam.
+    const adminSource = fs.readFileSync(path.join(routesDir, 'admin.js'), 'utf8');
+    ['getCourseItemKeys', 'attendanceAllowanceFor', 'CONFIG_FILE'].forEach(name => assert.equal(adminSource.includes(name), false, name));
+    // Helpers da turma do aluno: uma definição só, em utils/classMembership.js (D12).
+    for (const file of fs.readdirSync(routesDir).filter(name => /^admin.*\.js$/.test(name))) {
+        const source = fs.readFileSync(path.join(routesDir, file), 'utf8');
+        assert.doesNotMatch(source, /function\s+(studentClassNames|studentBelongsToClass)\s*\(/, `${file} define de novo um helper de utils/classMembership.js`);
+    }
+    // A conferência acha o require sem uso (não ficou cega).
+    assert.deepEqual(unusedRequires("const { a, b: c } = require('x');\nconst d = require('y');\nc(); a();\n"), ['d']);
+    assert.deepEqual(unusedRequires("const {\n    a,\n    b,\n} = require('x');\nb.c;\n"), ['a']);
+    assert.deepEqual(unusedRequires("const { a, b } = require('x');\nconst o = { ...a, x: y.b };\n"), ['b']);
+});

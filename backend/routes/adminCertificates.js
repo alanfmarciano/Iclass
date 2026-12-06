@@ -36,9 +36,11 @@
 // - Variável do modelo que sai em branco (a escola sem cidade para {cidade}, por exemplo)
 //   não para a emissão, mas vem em 'avisos' (issue, issue-batch e padroes.modelo.avisos
 //   da lista), para a tela mostrar antes de imprimir.
-// - As rotas antigas /api/admin/student/certificates/issue e /revoke (admin.js) continuam
-//   para a tela em cache e chamam o mesmo emissor (issueFromOldRoute, revokeFromOldRoute);
-//   cancelar de novo pela rota antiga continua 200, sem gravar.
+// - As rotas antigas /api/admin/student/certificates/issue e /revoke (aqui, em
+//   createAdminLegacyCertificatesRouter, montado no admin.js antes das turmas; antes
+//   moravam no próprio admin.js) continuam para a tela em cache e chamam o mesmo emissor
+//   (issueFromOldRoute, revokeFromOldRoute); cancelar de novo pela rota antiga continua
+//   200, sem gravar.
 // ---------------------------------------------------------------------------
 const express = require('express');
 const db = require('../database.js');
@@ -457,8 +459,72 @@ function createAdminCertificatesRouter() {
     return router;
 }
 
+// Emitir e cancelar certificado pela tela antiga (Fase 4; a tela em cache no navegador
+// ainda chama). B16 / P4-S11 (FUN-07): as duas chamam o mesmo emissor da tela nova
+// (issueFromOldRoute e revokeFromOldRoute acima, utils/certificates.js): código de crypto,
+// fotografia do que vai impresso, aluno conferido (antes não era), requisitos (422
+// not_eligible sem "emitir mesmo assim") e cancelamento com motivo ('Motivo não informado
+// (tela antiga)' quando a tela não manda; cancelar o que já está cancelado continua 200,
+// sem gravar). A resposta continua { success, certificate }. Moravam no admin.js; saíram
+// para cá na divisão por domínio (fase 4, F1b), montadas no admin.js no mesmo lugar de
+// antes por createAdminLegacyCertificatesRouter, com a mesma entrada (H9b: só tipo e
+// tamanho; a presença de cada campo continua com a rota).
+const LEGACY_SCHEMAS = Object.freeze({
+    issue: body({
+        email: str({ max: 254, nullable: true, label: 'e-mail' }),
+        courseName: str({ max: 200, nullable: true, label: 'curso' }),
+        courseId: str({ max: 100, nullable: true, label: 'curso' }),
+        ignorarRequisitos: bool({ label: 'emitir mesmo assim' }),
+        justificativa: str({ max: 500, nullable: true, label: 'justificativa' }),
+    }),
+    revoke: body({
+        id: str({ max: 100, nullable: true, label: 'certificado' }),
+        reason: str({ max: 500, nullable: true, label: 'motivo' }),
+    }),
+});
+
+function createAdminLegacyCertificatesRouter() {
+    const router = express.Router();
+
+    router.post('/api/admin/student/certificates/issue', LEGACY_SCHEMAS.issue, (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            const email = (req.body.email || '').trim().toLowerCase();
+            const courseName = (req.body.courseName || '').trim();
+            if (!email || (!courseName && !req.body.courseId)) return res.status(400).json({ error: 'Aluno e curso são obrigatórios.' });
+            const result = issueFromOldRoute(req, matchedAdmin);
+            if (!result.ok) {
+                const payload = { success: false, error: result.error };
+                ['field', 'code', 'motivos', 'certificateId'].forEach(key => { if (result[key] !== undefined) payload[key] = result[key]; });
+                return res.status(result.status || 400).json(payload);
+            }
+            auditIssued(req, matchedAdmin, result.certificate);
+            await db.save({ only: ['certificates', 'auditLogs'] });
+            res.json({ success: true, certificate: result.certificate });
+        });
+    });
+
+    router.post('/api/admin/student/certificates/revoke', LEGACY_SCHEMAS.revoke, (req, res) => {
+        validateAdmin(req, res, async (config, matchedAdmin) => {
+            const result = revokeFromOldRoute(req, matchedAdmin);
+            if (!result.ok) {
+                const payload = { error: result.error };
+                if (result.code) payload.code = result.code;
+                if (result.field) payload.field = result.field;
+                return res.status(result.status || 400).json(payload);
+            }
+            if (result.unchanged) return res.json({ success: true });
+            auditRevoked(req, matchedAdmin, result.certificate, result.previousStatus);
+            await db.save({ only: ['certificates', 'auditLogs'] });
+            res.json({ success: true });
+        });
+    });
+
+    return router;
+}
+
 module.exports = {
     createAdminCertificatesRouter,
+    createAdminLegacyCertificatesRouter,
     issueFromOldRoute,
     revokeFromOldRoute,
     auditIssued,

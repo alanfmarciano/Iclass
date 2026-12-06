@@ -52,13 +52,13 @@ const ROUTES_DIR = path.join(__dirname, '../../backend/routes');
 // Rotas que gravam nota ou presença e chamam assertClassOpen antes de gravar.
 // [arquivo, método, caminho]
 const ROTAS_QUE_GRAVAM = [
-    ['admin.js', 'POST', '/api/admin/submissions/result-control'],
-    ['admin.js', 'POST', '/api/admin/submissions/publish'],
-    ['admin.js', 'POST', '/api/admin/submissions/delete'],
-    ['admin.js', 'POST', '/api/admin/submissions/restore'],
-    ['admin.js', 'POST', '/api/admin/submissions/create'],
-    ['admin.js', 'POST', '/api/admin/student/attendance/mark'],
-    ['admin.js', 'POST', '/api/admin/attendance/bulk'],
+    ['adminSubmissions.js', 'POST', '/api/admin/submissions/result-control'],
+    ['adminSubmissions.js', 'POST', '/api/admin/submissions/publish'],
+    ['adminSubmissions.js', 'POST', '/api/admin/submissions/delete'],
+    ['adminSubmissions.js', 'POST', '/api/admin/submissions/restore'],
+    ['adminSubmissions.js', 'POST', '/api/admin/submissions/create'],
+    ['adminAttendance.js', 'POST', '/api/admin/student/attendance/mark'],
+    ['adminAttendance.js', 'POST', '/api/admin/attendance/bulk'],
     // Recorrigem as entregas da aplicação (regradeApplicationSubmissions).
     ['adminExamConfig.js', 'POST', '/api/admin/correct-live-question'],
     ['adminExamConfig.js', 'POST', '/api/admin/annul-question'],
@@ -70,10 +70,10 @@ const ROTAS_QUE_GRAVAM = [
     // Controle da aplicação (B10): abrir, retomar, pausar e a sala de espera passam pelo
     // portão; encerrar e cancelar não (entregam o que os alunos fizeram: controlActionCloses).
     ['adminExamConfig.js', 'POST', '/api/admin/exam-applications/:applicationId/control'],
-    ['admin.js', 'POST', '/api/admin/server-exam-control'],
+    ['adminLiveExam.js', 'POST', '/api/admin/server-exam-control'],
     // Tempo a mais (B10): devolve à prova a entrega do fim do tempo (mexe em nota).
     ['adminExamConfig.js', 'POST', '/api/admin/exam-applications/:applicationId/time-adjustment'],
-    ['admin.js', 'POST', '/api/admin/adjust-student-time'],
+    ['adminLiveExam.js', 'POST', '/api/admin/adjust-student-time'],
     // Começar a tentativa (B10): a prova da turma encerrada não aceita tentativa ("Esta
     // turma foi encerrada: a prova não aceita mais tentativas.").
     ['student.js', 'POST', '/api/student/exam-applications/:applicationId/start-attempt'],
@@ -133,7 +133,7 @@ const FORA_DO_PORTAO = [
     ['student.js', 'GET', '/api/ping', 'mesma presença automática do login, para a sessão que já estava aberta; a turma encerrada fica de fora sem recusar o ping'],
     ['student.js', 'POST', '/api/student/submit', 'entrega da prova pelo aluno: só existe com aplicação aberta, e o encerramento da turma não deixa aplicação aberta (class/close recusa e control recusa abrir); recusar perderia as respostas. O único caminho que muda nota depois do fim, o envio automático atrasado que troca a entrega do servidor (replaceServerFinalization, dentro de LATE_AUTO_SUBMIT_TOLERANCE_MS), não troca na turma encerrada: o aluno recebe a confirmação de sempre e a entrega do servidor fica (teste em exam-attempt-lifecycle.test.js)'],
     ['adminExamConfig.js', 'POST', '/api/admin/exam-applications/:applicationId/access-token', 'token novo da aplicação em andamento: a gravação parcial do Monitor leva as entregas na lista, mas a rota não mexe em nota; turma encerrada não tem aplicação em andamento'],
-    ['admin.js', 'GET', '/api/admin/monitor-status/:class/:examKey', 'entrega automática da tentativa vencida pelo fim do tempo (settleExpiredAttempts), como o envio do aluno; só existe com aplicação aberta, e recusar a leitura do Monitor deixaria a tentativa sem entregar'],
+    ['adminLiveExam.js', 'GET', '/api/admin/monitor-status/:class/:examKey', 'entrega automática da tentativa vencida pelo fim do tempo (settleExpiredAttempts), como o envio do aluno; só existe com aplicação aberta, e recusar a leitura do Monitor deixaria a tentativa sem entregar'],
     ['adminSystem.js', 'POST', '/api/admin/reset', 'o reset da sala encerra a prova em andamento entregando o que os alunos fizeram (com backup antes); recusar deixaria a prova aberta'],
     ['proctoring.js', 'POST', '/api/student/validate-exam-token', 'entrega automática da tentativa vencida pelo fim do tempo antes de validar o token; só existe com aplicação aberta, e a tentativa nova é recusada depois pelo start-attempt'],
     ['student.js', 'GET', '/api/student/sync', 'entrega automática da tentativa vencida pelo fim do tempo (settleStudentAttempt), como o envio do aluno; recusar perderia as respostas'],
@@ -391,22 +391,22 @@ test('turma da entrega: pelo curso e turma da entrega, do cadastro copiado ou s�
 const ADM = 'adm@turma.local';
 const ANA = 'ana@turma.local';
 const PERCURSO = {
-    'admin.js POST /api/admin/submissions/result-control': () => ({ url: '/api/admin/submissions/result-control', body: { submissionId: 'sub_guarda', action: 'archive' } }),
-    'admin.js POST /api/admin/submissions/publish': () => ({ url: '/api/admin/submissions/publish', body: { ids: ['sub_guarda'], published: true } }),
-    'admin.js POST /api/admin/submissions/delete': () => ({ url: '/api/admin/submissions/delete', body: { id: 'sub_guarda' } }),
-    'admin.js POST /api/admin/submissions/restore': ctx => ({ url: '/api/admin/submissions/restore', body: { auditId: ctx.deletedAuditId } }),
-    'admin.js POST /api/admin/submissions/create': () => ({ url: '/api/admin/submissions/create', body: { studentEmail: ANA, examKey: 'Prova_1', studentClass: '1DES', courseId: 'DES', grade: '8,5', type: 'manual' } }),
-    'admin.js POST /api/admin/student/attendance/mark': () => ({ url: '/api/admin/student/attendance/mark', body: { email: ANA, date: '2026-11-11', studentClass: '1DES', courseId: 'DES' } }),
-    'admin.js POST /api/admin/attendance/bulk': () => ({ url: '/api/admin/attendance/bulk', body: { courseId: 'DES', studentClass: '1DES', date: '2026-11-10', concluida: true, entries: [{ email: ANA, aulas: [{ ordem: 1, status: 'presente' }] }] } }),
+    'adminSubmissions.js POST /api/admin/submissions/result-control': () => ({ url: '/api/admin/submissions/result-control', body: { submissionId: 'sub_guarda', action: 'archive' } }),
+    'adminSubmissions.js POST /api/admin/submissions/publish': () => ({ url: '/api/admin/submissions/publish', body: { ids: ['sub_guarda'], published: true } }),
+    'adminSubmissions.js POST /api/admin/submissions/delete': () => ({ url: '/api/admin/submissions/delete', body: { id: 'sub_guarda' } }),
+    'adminSubmissions.js POST /api/admin/submissions/restore': ctx => ({ url: '/api/admin/submissions/restore', body: { auditId: ctx.deletedAuditId } }),
+    'adminSubmissions.js POST /api/admin/submissions/create': () => ({ url: '/api/admin/submissions/create', body: { studentEmail: ANA, examKey: 'Prova_1', studentClass: '1DES', courseId: 'DES', grade: '8,5', type: 'manual' } }),
+    'adminAttendance.js POST /api/admin/student/attendance/mark': () => ({ url: '/api/admin/student/attendance/mark', body: { email: ANA, date: '2026-11-11', studentClass: '1DES', courseId: 'DES' } }),
+    'adminAttendance.js POST /api/admin/attendance/bulk': () => ({ url: '/api/admin/attendance/bulk', body: { courseId: 'DES', studentClass: '1DES', date: '2026-11-10', concluida: true, entries: [{ email: ANA, aulas: [{ ordem: 1, status: 'presente' }] }] } }),
     'adminExamConfig.js POST /api/admin/correct-live-question': () => ({ url: '/api/admin/correct-live-question', body: { applicationId: 'app_run', questionNumber: 1 } }),
     'adminExamConfig.js POST /api/admin/annul-question': () => ({ url: '/api/admin/annul-question', body: { applicationId: 'app_fin', questionNumber: 1, mode: 'ponto_para_todos', reason: 'enunciado ambíguo' } }),
     'adminExamConfig.js POST /api/admin/replace-question': () => ({ url: '/api/admin/replace-question', body: { applicationId: 'app_run', questionNumber: 1 } }),
     'adminExamConfig.js POST /api/admin/exam-applications/:applicationId/attempt-action': () => ({ url: '/api/admin/exam-applications/app_run/attempt-action', body: { action: 'recolher', studentEmail: ANA } }),
     'adminExamConfig.js POST /api/admin/exam-applications/:applicationId/answer-key-correction': () => ({ url: '/api/admin/exam-applications/app_fin/answer-key-correction', body: { questionNumber: 1, correctAnswer: 'B', motivo: 'gabarito trocado' } }),
     'adminExamConfig.js POST /api/admin/exam-applications/:applicationId/control': () => ({ url: '/api/admin/exam-applications/app_pause/control', body: { action: 'resume' } }),
-    'admin.js POST /api/admin/server-exam-control': () => ({ url: '/api/admin/server-exam-control', body: { studentClass: '1DES', courseId: 'DES', examKey: 'Prova_1', applicationId: 'app_pause', action: 'resume' } }),
+    'adminLiveExam.js POST /api/admin/server-exam-control': () => ({ url: '/api/admin/server-exam-control', body: { studentClass: '1DES', courseId: 'DES', examKey: 'Prova_1', applicationId: 'app_pause', action: 'resume' } }),
     'adminExamConfig.js POST /api/admin/exam-applications/:applicationId/time-adjustment': () => ({ url: '/api/admin/exam-applications/app_run/time-adjustment', body: { adjustmentMinutes: 5 } }),
-    'admin.js POST /api/admin/adjust-student-time': () => ({ url: '/api/admin/adjust-student-time', body: { studentClass: '1DES', courseId: 'DES', examKey: 'Prova_1', applicationId: 'app_run', adjustmentMinutes: 5 } }),
+    'adminLiveExam.js POST /api/admin/adjust-student-time': () => ({ url: '/api/admin/adjust-student-time', body: { studentClass: '1DES', courseId: 'DES', examKey: 'Prova_1', applicationId: 'app_run', adjustmentMinutes: 5 } }),
     'student.js POST /api/student/exam-applications/:applicationId/start-attempt': () => ({ student: true, url: '/api/student/exam-applications/app_run/start-attempt', body: {}, message: 'Esta turma foi encerrada: a prova não aceita mais tentativas.' }),
     'adminCorrections.js POST /api/admin/submissions/:id/correction': () => ({ url: '/api/admin/submissions/sub_guarda/correction', body: { versao: 0, itens: { 1: { pontos: 1 } } } }),
     'adminAcademic.js POST /api/admin/calendar/non-school-days/create': () => ({ url: '/api/admin/calendar/non-school-days/create', body: { inicio: '2026-11-20', tipo: 'evento_escolar', nome: 'Feira', escopo: 'turma', courseId: 'DES', studentClass: '1DES' } }),
