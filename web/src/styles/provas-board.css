@@ -74,7 +74,7 @@
    C-TOKENS): 70% da cor e 30% da cor do texto comum, o que dá 4,9:1 ou mais nos dois temas
    mesmo com o tingido do quadro somado ao do selo. */
 .pvb-chip.active { border-color: color-mix(in srgb, var(--sc, var(--primary)) 55%, transparent); background: color-mix(in srgb, var(--sc, var(--primary)) 14%, transparent); color: color-mix(in srgb, var(--sc, var(--primary-text)) 70%, var(--text)); }
-.pvb-chip .pvb-count { font-size: 11px; font-weight: 800; opacity: .8; }
+.pvb-chip .pvb-count { font-size: 11px; font-weight: 800; }
 
 .pvb-view { display: inline-flex; margin-left: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 2px; }
 .pvb-view button { width: 32px; height: 30px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text-subtle); border-radius: 7px; cursor: pointer; }
@@ -190,13 +190,15 @@
 .ag-att { display: flex; align-items: center; gap: 12px; width: 100%; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; cursor: pointer; text-align: left; font: inherit; color: var(--text); transition: .13s; }
 .ag-att:hover { border-color: var(--border-strong); }
 .ag-att.counts { border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: color-mix(in srgb, var(--primary) 7%, var(--surface-2)); }
-.ag-att.discard { opacity: .5; }
+/* Tentativa que não conta sem opacity (o texto apagado reprovava o AA; fase 4, F2a): borda
+   tracejada, fundo da superfície e o selo riscado mostram o estado. */
+.ag-att.discard { border-style: dashed; background: var(--surface); }
 .ag-att .an { flex: 1; font-size: 12.5px; color: var(--text-muted); min-width: 0; }
 .ag-att .an b { color: var(--text); font-weight: 600; }
 .ag-att .as { font-size: 17px; font-weight: 800; letter-spacing: -.5px; min-width: 40px; text-align: right; }
 .ag-att .flag { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
 .ag-att.counts .flag { background: var(--primary-soft); color: var(--primary-text); }
-.ag-att.discard .flag { background: var(--surface); color: var(--text-subtle); text-decoration: line-through; }
+.ag-att.discard .flag { background: var(--surface-2); color: var(--text-muted); text-decoration: line-through; }
 .ag-arrow { align-self: center; color: var(--text-subtle); display: grid; place-items: center; flex: none; }
 .ag-result { width: 158px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 12px; border-radius: 11px; background: linear-gradient(160deg, color-mix(in srgb, var(--primary) 14%, var(--surface-2)), var(--surface-2)); border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); }
 .ag-result .rn { font-size: 36px; font-weight: 800; letter-spacing: -1.5px; line-height: 1; }

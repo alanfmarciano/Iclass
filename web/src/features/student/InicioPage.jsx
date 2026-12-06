@@ -53,7 +53,7 @@ function Metric({ label, value, helper, icon: Icon, tone = 'text-primary', onCli
     </Card>
   )
   if (typeof onClick !== 'function') return card
-  return <button type="button" onClick={onClick} className="block h-full w-full rounded-[inherit] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">{card}</button>
+  return <button type="button" onClick={onClick} className="block h-full w-full rounded-[inherit] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">{card}</button>
 }
 
 function CourseProgress({ value = 0 }) {

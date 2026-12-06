@@ -42,7 +42,7 @@ function WorkspaceCard({ item, favorite, onFavorite, onOpen, onManage, isProfess
     <Card
       className={`group relative h-full transition-all duration-300 ${enabled ? 'hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-[0_18px_45px_var(--primary-glow)]' : 'opacity-80'}`}
     >
-      {enabled && <button type="button" aria-label={label} onClick={open} className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" />}
+      {enabled && <button type="button" aria-label={label} onClick={open} className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus" />}
       <CardBody className={`relative z-10 flex h-full flex-col gap-4 pt-5 ${enabled ? 'pointer-events-none' : ''}`}>
         <div className="flex items-start gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><BookOpen size={19} /></span>

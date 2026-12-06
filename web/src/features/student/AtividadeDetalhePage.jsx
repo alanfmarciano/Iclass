@@ -463,7 +463,7 @@ export default function AtividadeDetalhePage() {
             )}
 
             {receiptVersion && (
-              <div ref={receiptRef} tabIndex={-1} role="status" className="rounded-xl border border-success/40 bg-success-soft p-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <div ref={receiptRef} tabIndex={-1} role="status" className="rounded-xl border border-success/40 bg-success-soft p-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                 <p className="flex items-center gap-2 font-semibold text-success"><CheckCircle2 aria-hidden="true" size={18} /> {receipt.recovered ? 'O seu envio chegou ao professor.' : 'Envio recebido.'}</p>
                 <p className="mt-1 break-words text-sm text-text">{receiptLine(receiptVersion, timezone)}</p>
                 <Button type="button" variant="secondary" size="sm" icon={Printer} className="mt-3 h-11" onClick={() => printReceipt(receiptVersion)}>Imprimir comprovante</Button>
@@ -519,7 +519,7 @@ export default function AtividadeDetalhePage() {
                       disabled={sending}
                       onChange={(event) => { addFiles(event.target.files); event.target.value = '' }}
                     />
-                    <label htmlFor="atividade-arquivos" className={`flex min-h-[56px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary/40 bg-primary-soft px-4 py-3 text-center text-sm font-semibold text-primary transition hover:border-primary focus-within:ring-2 focus-within:ring-primary ${sending ? 'pointer-events-none opacity-50' : ''}`}>
+                    <label htmlFor="atividade-arquivos" className={`flex min-h-[56px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary/40 bg-primary-soft px-4 py-3 text-center text-sm font-semibold text-primary transition hover:border-primary focus-within:ring-2 focus-within:ring-focus ${sending ? 'pointer-events-none opacity-50' : ''}`}>
                       <Camera aria-hidden="true" size={18} /> Escolher arquivo ou tirar foto
                     </label>
                     {items.length > 0 && (

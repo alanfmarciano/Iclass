@@ -278,3 +278,68 @@ describe('Tailwind usa os tokens [UC-CONTRASTE-003]', () => {
     expect(colors.focus).toBe('var(--focus-ring)')
   })
 })
+
+// ---------- cores locais do quadro de Resultados (resultados-board.css) ----------
+// Ocre (descartada), sálvia (reconsiderar) e a gradação das notas são cores próprias do
+// quadro, fora de tokens.css; pelo C-TOKENS também entram aqui. O ocre e a sálvia do
+// claro antes da rodada de ajuste (#9a6b1f e #2f7a63) davam 4,01:1 e 4,39:1 sobre o
+// próprio -soft ("Descartada", "Desconsiderar", "Considerar").
+const RB_CSS = readFileSync(join(HERE, 'resultados-board.css'), 'utf8')
+const RB = bloco(RB_CSS, '.rb')
+const RB_CLARO = bloco(RB_CSS, "[data-theme='light'] .rb")
+const RB_TEXTOS = ['--rb-ochre', '--rb-sage', '--g0', '--g6', '--g7', '--g9']
+// Fundos com -soft: a cor de texto (ou o --text-muted, no "off": o --text-subtle dava
+// 4,47:1 sobre o cinza suave no claro) sobre ele.
+const RB_SOFTS = [
+  ['--rb-ochre', '--rb-ochre-soft'],
+  ['--rb-sage', '--rb-sage-soft'],
+  ['--text-muted', '--rb-ash-soft'],
+]
+
+function temaDoQuadro(tema) {
+  return { ...tema, ...RB, ...(tema.claro ? RB_CLARO : {}) }
+}
+
+describe('cores do quadro de Resultados com contraste AA [UC-CONTRASTE-007]', () => {
+  for (const [nomeTema, temaBase] of Object.entries(TEMAS)) {
+    const tema = temaDoQuadro(temaBase)
+    it(`${nomeTema}: texto do quadro sobre os fundos e sobre o próprio -soft`, () => {
+      const telas = fundos(tema)
+      for (const token of RB_TEXTOS) {
+        expect(falhas(cor(tema, token), telas, AA_TEXTO), `${token} (${cor(tema, token)})`).toEqual([])
+      }
+      for (const [texto, soft] of RB_SOFTS) {
+        const sobreSoft = {}
+        for (const nome of ['--bg', '--surface', '--surface-2', '--surface-raised']) {
+          sobreSoft[`${soft} sobre ${nome}`] = blend(cor(tema, soft), telas[nome])
+        }
+        expect(falhas(cor(tema, texto), sobreSoft, AA_TEXTO), `${texto} sobre ${soft}`).toEqual([])
+      }
+    })
+  }
+
+  it('o ocre e a sálvia de antes reprovavam sobre o -soft no claro (regressão)', () => {
+    const claro = temaDoQuadro(TEMAS['Premium claro'])
+    expect(contrastRatio('#9a6b1f', blend('rgba(154, 107, 31, .12)', '#ffffff'))).toBeLessThan(AA_TEXTO)
+    expect(contrastRatio('#2f7a63', blend('rgba(47, 122, 99, .12)', '#ffffff'))).toBeLessThan(AA_TEXTO)
+    expect(cor(claro, '--rb-ochre')).not.toBe('#9a6b1f')
+    expect(cor(claro, '--rb-sage')).not.toBe('#2f7a63')
+  })
+
+  it('a nota grande do resultado passa de 3:1 sobre o fundo tingido pela cor da escola', () => {
+    // .rb-result .rn: 30px em negrito (texto grande) sobre a cor da escola a 13% no --surface-2.
+    const piores = []
+    for (const [nomeTema, temaBase] of Object.entries(TEMAS)) {
+      const tema = temaDoQuadro(temaBase)
+      const surface2 = cor(tema, '--surface-2')
+      for (const escola of CORES_DE_ESCOLA) {
+        const fundo = blend(escola, surface2, 0.13)
+        for (const token of ['--g0', '--g6', '--g7', '--g9', '--text-subtle']) {
+          const razao = contrastRatio(cor(tema, token), fundo)
+          if (!(razao >= AA_NAO_TEXTO)) piores.push(`${nomeTema}: ${token} sobre ${escola} ${razao.toFixed(2)}:1`)
+        }
+      }
+    }
+    expect(piores).toEqual([])
+  })
+})

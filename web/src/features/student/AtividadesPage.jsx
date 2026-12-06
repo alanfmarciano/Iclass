@@ -31,7 +31,7 @@ function AtividadeCard({ row, now, timezone }) {
     <li>
       <Link
         to={atividadeHref(row.id)}
-        className="group flex min-h-[64px] items-start gap-3 rounded-xl border border-border bg-surface p-4 transition hover:border-primary/50 hover:bg-surface-2/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="group flex min-h-[64px] items-start gap-3 rounded-xl border border-border bg-surface p-4 transition hover:border-primary/50 hover:bg-surface-2/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <span className="mt-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary" aria-hidden="true"><FileUp size={18} /></span>
         <span className="min-w-0 flex-1">

@@ -522,7 +522,7 @@ export default function EditorPage() {
             {mode === 'visual' ? (
               <div
                 ref={editorRef}
-                className="wysiwyg-editor prose-iclass min-h-[520px] rounded-md border border-border bg-surface px-5 py-4 focus:outline-none focus:ring-2 focus:ring-primary"
+                className="wysiwyg-editor prose-iclass min-h-[520px] rounded-md border border-border bg-surface px-5 py-4 focus:outline-none focus:ring-2 focus:ring-focus"
                 contentEditable={!loading}
                 suppressContentEditableWarning
                 onInput={syncFromEditor}

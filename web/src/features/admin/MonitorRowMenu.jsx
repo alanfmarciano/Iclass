@@ -105,7 +105,7 @@ export function MonitorRowMenu({ label, items }) {
             type="button"
             role="menuitem"
             onClick={() => { close(); item.onSelect() }}
-            className={cn('flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-2 focus:bg-surface-2 focus:outline-none', item.tone === 'danger' ? 'text-danger' : 'text-text')}
+            className={cn('flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-2 focus:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', item.tone === 'danger' ? 'text-danger' : 'text-text')}
           >
             {Icon && <Icon size={14} aria-hidden />}
             <span>{item.label}</span>

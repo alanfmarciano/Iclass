@@ -3,24 +3,27 @@
    Paleta "Brasa": a fagulha (--primary) só no que compõe;
    ocre = descartada, cinza = desconsiderada; nota em gradação quente.
    Escopo: tudo sob .rb (não vaza para outras telas). Light/dark.
+   Contraste (C-TOKENS): ocre, sálvia e a gradação das notas passam de
+   4,5:1 sobre os fundos e sobre o próprio -soft nos quatro temas
+   (tokens.contrast.test.js, UC-CONTRASTE-007).
    ============================================================ */
 .rb {
   --rb-ochre: #c99a5b;
   --rb-ochre-soft: rgba(201, 154, 91, .14);
   --rb-ash: #7c8494;
   --rb-ash-soft: rgba(124, 132, 148, .16);
-  --rb-sage: #6fa294;
-  --rb-sage-soft: rgba(111, 162, 148, .14);
+  --rb-sage: #78ab9d;
+  --rb-sage-soft: rgba(120, 171, 157, .14);
   --g0: #e06a52; --g6: #e0955a; --g7: #d8b26a; --g9: #e4cf94;
   display: flex; flex-direction: column; gap: 10px;
 }
 [data-theme='light'] .rb {
-  --rb-ochre: #9a6b1f;
-  --rb-ochre-soft: rgba(154, 107, 31, .12);
+  --rb-ochre: #85590f;
+  --rb-ochre-soft: rgba(133, 89, 15, .12);
   --rb-ash: #5f6672;
   --rb-ash-soft: rgba(95, 102, 114, .12);
-  --rb-sage: #2f7a63;
-  --rb-sage-soft: rgba(47, 122, 99, .12);
+  --rb-sage: #276a55;
+  --rb-sage-soft: rgba(39, 106, 85, .12);
   --g0: #b0402f; --g6: #8a5410; --g7: #7a6118; --g9: #6d5a1c;
 }
 .rb-g0 { color: var(--g0); } .rb-g6 { color: var(--g6); }
@@ -69,7 +72,7 @@
 .rb-mc .d { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .rb-mc.count { background: var(--primary-soft); color: var(--primary-text); } .rb-mc.count .d { background: var(--primary); }
 .rb-mc.disc  { background: var(--rb-ochre-soft); color: var(--rb-ochre); } .rb-mc.disc .d { background: var(--rb-ochre); }
-.rb-mc.off   { background: var(--rb-ash-soft); color: var(--text-subtle); } .rb-mc.off .d { background: var(--rb-ash); }
+.rb-mc.off   { background: var(--rb-ash-soft); color: var(--text-muted); } .rb-mc.off .d { background: var(--rb-ash); }
 .rb-mc.off .g { text-decoration: line-through; }
 
 .rb-rule { font-size: 10px; color: var(--text-subtle); white-space: nowrap; flex: none; }
@@ -91,8 +94,10 @@
 .rb-atts { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .rb-att { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 11px 9px 15px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 .rb-att.count { border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: color-mix(in srgb, var(--primary) 8%, var(--surface-2)); }
-.rb-att.disc { opacity: .85; }
-.rb-att.off { opacity: .55; }
+/* Descartada e desconsiderada sem opacity (o texto e os botões apagados reprovavam o AA;
+   fase 4, F2a): o estado aparece na barra, no selo, na borda tracejada e na nota riscada. */
+.rb-att.off { border-style: dashed; background: var(--surface); }
+.rb-att.off .rb-as { text-decoration: line-through; }
 .rb-abar { position: absolute; left: 0; top: 7px; bottom: 7px; width: 4px; border-radius: 0 3px 3px 0; }
 .rb-att.count .rb-abar { background: var(--primary); }
 .rb-att.disc .rb-abar { background: var(--rb-ochre); }
@@ -103,7 +108,7 @@
 .rb-tag { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
 .rb-tag.count { background: var(--primary-soft); color: var(--primary-text); }
 .rb-tag.disc { background: var(--rb-ochre-soft); color: var(--rb-ochre); }
-.rb-tag.off { background: var(--rb-ash-soft); color: var(--text-subtle); }
+.rb-tag.off { background: var(--rb-ash-soft); color: var(--text-muted); }
 .rb-al .meta { font-size: 10px; color: var(--text-subtle); margin-top: 3px; }
 .rb-as { font-size: 16px; font-weight: 800; letter-spacing: -.4px; min-width: 34px; text-align: right; flex: none; }
 .rb-acts { display: flex; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }

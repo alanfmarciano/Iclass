@@ -6,11 +6,18 @@
 //    tema escuro esses fundos são claros (branco sobre o vermelho dava 2,84:1). Use
 //    text-<semântico>-fg.
 // 2. Tirar o contorno de foco (outline-none, outline-0, outline: none/0) sem pôr outro
-//    indicador no lugar: anel (ring), borda, fundo, sombra ou sublinhado no foco, ou
-//    :focus-within no contêiner. Alvo de foco por programa (tabIndex={-1}: títulos que
-//    recebem o foco depois de navegar) e a impressão ficam de fora.
+//    indicador no lugar, na cor do foco: anel, borda ou contorno com a cor 'focus'
+//    (ring-focus, border-focus, outline-focus) ou sublinhado no foco, ou :focus-within no
+//    contêiner com --focus-ring. Só um fundo no foco não vale (o do menu da conta dava
+//    1,1:1), nem a cor da escola (ring-primary: a escola amarela dava 1,6:1), nem cor com
+//    opacidade (bg-surface-2/60 nem é gerada: o Tailwind 3 não aplica /NN a var()).
+//    Alvo de foco por programa (tabIndex={-1}: títulos que recebem o foco depois de
+//    navegar) e a impressão ficam de fora.
 // 3. O anel global de foco usa o token --focus-ring e vem depois dos utilitários do
 //    Tailwind (senão um outline-none de utilitário apagaria o anel).
+// 4. Nos CSS, opacity abaixo de 1 só em controle desabilitado (isento do AA), em enfeite
+//    (::before, ::after, orbes do fundo) e em animação: a linha "descartada" a 55% apagava
+//    o texto e os botões (Resultados e Minhas provas) abaixo de 4,5:1.
 // Mais regras (text-[Npx] na F2b, Card com onClick, Switch sem nome...) entram aqui.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -57,7 +64,7 @@ function brancoSobreSemantico(texto) {
 }
 
 const SEM_CONTORNO = classe('outline-(?:none|0)');
-const SUBSTITUTO = /(?:^|\s)(?:[\w-]+:)*(?:focus|focus-visible|focus-within):(?:ring(?:-|\b)|border(?:-|\b)|bg-|shadow(?:-|\b)|underline\b|outline-(?!none\b|0\b))/;
+const SUBSTITUTO = /(?:^|\s)(?:[\w-]+:)*(?:focus|focus-visible|focus-within):(?:(?:ring|border|outline)-focus(?=$|\s)|underline(?=$|\s))/;
 const FOCO_POR_PROGRAMA = /tabIndex=\{?\s*["']?-1["']?\s*\}?/;
 
 function contornoSemSubstituto(texto, linhaDoArquivo) {
@@ -87,8 +94,15 @@ test('[UC-CONTRASTE-004] texto branco sobre fundo semântico cheio é proibido n
 });
 
 test('[UC-CONTRASTE-005] contorno de foco tirado sem outro indicador é proibido nas telas (C-FOCO)', () => {
-    assert.equal(contornoSemSubstituto('focus:bg-surface-2 focus:outline-none'), false);
-    assert.equal(contornoSemSubstituto('focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'), false);
+    assert.equal(contornoSemSubstituto('focus:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus'), false);
+    assert.equal(contornoSemSubstituto('focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus'), false);
+    assert.equal(contornoSemSubstituto('focus:border-focus focus:outline-none focus:ring-1 focus:ring-focus'), false);
+    // O que passava antes da rodada de ajuste e não mostra o foco de verdade.
+    assert.equal(contornoSemSubstituto('focus:bg-surface-2 focus:outline-none'), true);
+    assert.equal(contornoSemSubstituto('hover:bg-surface-2/50 focus:outline-none focus-visible:bg-surface-2/60'), true);
+    assert.equal(contornoSemSubstituto('focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'), true);
+    assert.equal(contornoSemSubstituto('focus:border-primary focus:outline-none'), true);
+    assert.equal(contornoSemSubstituto('focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40'), true);
     assert.equal(contornoSemSubstituto('text-2xl font-bold focus:outline-none', '<h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold focus:outline-none">'), false);
     assert.equal(contornoSemSubstituto('bg-transparent text-sm w-full outline-none'), true);
     assert.equal(contornoSemSubstituto('rounded focus:outline-none'), true);
@@ -124,7 +138,12 @@ function blocosCss(css) {
             const cabecalho = pilha.pop();
             const corpo = limpo.slice(inicio, i);
             if (cabecalho !== undefined && !cabecalho.startsWith('@')) {
-                saida.push({ seletor: cabecalho, corpo, impressao: pilha.some((c) => /^@media\b[^{]*\bprint\b/.test(c)) });
+                saida.push({
+                    seletor: cabecalho,
+                    corpo,
+                    impressao: pilha.some((c) => /^@media\b[^{]*\bprint\b/.test(c)),
+                    animacao: pilha.some((c) => /^@(?:-webkit-)?keyframes\b/.test(c)),
+                });
             }
             inicio = i + 1;
         }
@@ -138,7 +157,7 @@ function cssSemSubstituto(css) {
     const blocos = blocosCss(css);
     const focoNoContainer = new Set();
     for (const { seletor, corpo } of blocos) {
-        if (!/\b(?:outline|box-shadow)\s*:/.test(corpo) || CSS_SEM_CONTORNO.test(corpo)) continue;
+        if (!/\b(?:outline|box-shadow)\s*:[^;]*var\(--focus-ring\)/.test(corpo) || CSS_SEM_CONTORNO.test(corpo)) continue;
         for (const parte of seletor.split(',')) {
             const m = /^(.*?):focus-within\s*$/.exec(parte.trim());
             if (m) focoNoContainer.add(m[1].trim());
@@ -147,8 +166,9 @@ function cssSemSubstituto(css) {
     const achados = [];
     for (const { seletor, corpo, impressao } of blocos) {
         if (impressao || !CSS_SEM_CONTORNO.test(corpo)) continue;
-        // No próprio foco, com sombra, borda ou fundo no lugar do contorno.
-        if (/:focus/.test(seletor) && /\b(?:box-shadow|border(?:-color)?|background(?:-color)?)\s*:/.test(corpo)) continue;
+        // No próprio foco, com sombra ou borda na cor do foco no lugar do contorno (só o fundo
+        // não basta: raramente dá 3:1 contra o vizinho).
+        if (/:focus/.test(seletor) && /\b(?:box-shadow|border(?:-color)?)\s*:[^;]*var\(--focus-ring\)/.test(corpo)) continue;
         const semIndicador = seletor.split(',').map((parte) => parte.trim()).filter((parte) => {
             const contexto = parte.split(/\s+/);
             // Algum ancestral do seletor (".pvb-search" de ".pvb-search input") mostra o foco.
@@ -167,6 +187,9 @@ test('[UC-CONTRASTE-006] CSS não tira o contorno de foco sem outro indicador; o
     assert.deepEqual(cssSemSubstituto('.busca input { outline: 0; } .busca:focus-within { outline: 2px solid var(--focus-ring); }'), []);
     assert.deepEqual(cssSemSubstituto('.campo:focus { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }'), []);
     assert.deepEqual(cssSemSubstituto('@media print { .tabela:focus-visible { outline: none; } }'), []);
+    assert.deepEqual(cssSemSubstituto('.item:focus { outline: none; background: var(--surface-2); }'), ['.item:focus']);
+    assert.deepEqual(cssSemSubstituto('.campo:focus { outline: none; box-shadow: 0 0 0 2px var(--primary); }'), ['.campo:focus']);
+    assert.deepEqual(cssSemSubstituto('.busca input { outline: 0; } .busca:focus-within { outline: 2px solid var(--primary); }'), ['.busca input']);
 
     const achados = [];
     for (const arquivo of ARQUIVOS_CSS) {
@@ -190,4 +213,34 @@ test('[UC-CONTRASTE-006] CSS não tira o contorno de foco sem outro indicador; o
     assert.match(provas, /\.pvb-search:focus-within\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/);
     // Foco coberto pela faixa "Prova disponível" (G1, ACS-17): a rolagem deixa a altura livre.
     assert.match(indexCss, /html, main \{ scroll-padding-bottom: var\(--exam-banner-space, 0px\); \}/);
+});
+
+// Regra 4: opacity < 1 em bloco com texto.
+const OPACIDADE_PERMITIDA = /:disabled\b|\[disabled\]|\[aria-disabled=['"]?true['"]?\]|::?(?:before|after)\b|\bambient-orb\b/;
+
+function opacidadeQueApagaTexto(css) {
+    const achados = [];
+    for (const { seletor, corpo, impressao, animacao } of blocosCss(css)) {
+        if (impressao || animacao) continue;
+        const m = /(?:^|;)\s*opacity\s*:\s*([\d.]+)/.exec(corpo);
+        if (!m || Number(m[1]) >= 1 || Number(m[1]) === 0) continue;
+        const partes = seletor.split(',').map((parte) => parte.trim()).filter((parte) => !OPACIDADE_PERMITIDA.test(parte));
+        if (partes.length) achados.push(`${partes.join(', ')} (opacity: ${m[1]})`);
+    }
+    return achados;
+}
+
+test('[UC-CONTRASTE-008] CSS não apaga texto com opacity (só desabilitado, enfeite e animação)', () => {
+    assert.deepEqual(opacidadeQueApagaTexto('.rb-att.off { opacity: .55; }'), ['.rb-att.off (opacity: .55)']);
+    assert.deepEqual(opacidadeQueApagaTexto('.ag-att.discard { opacity: .5; }'), ['.ag-att.discard (opacity: .5)']);
+    assert.deepEqual(opacidadeQueApagaTexto('.rb-btn:disabled { opacity: .5; cursor: default; }'), []);
+    assert.deepEqual(opacidadeQueApagaTexto('.app-canvas::before { content: ""; opacity: .16; }'), []);
+    assert.deepEqual(opacidadeQueApagaTexto('@keyframes pulso { 0%,100% { opacity: 1; } 50% { opacity: .35; } }'), []);
+    assert.deepEqual(opacidadeQueApagaTexto('.toast-saindo { opacity: 0; }'), []);
+
+    const achados = [];
+    for (const arquivo of ARQUIVOS_CSS) {
+        for (const item of opacidadeQueApagaTexto(fs.readFileSync(arquivo, 'utf8'))) achados.push(`${relativo(arquivo)}: ${item}`);
+    }
+    assert.deepEqual(achados, [], 'mostre o estado de outro jeito (borda tracejada, selo, texto riscado) e deixe o texto com a cor inteira');
 });
