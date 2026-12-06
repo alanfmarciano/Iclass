@@ -52,18 +52,25 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    Ambientes. O rótulo composto `Turma / Turno` com o valor `T1 / Tarde` dá a turma e o
    turno (um perfil sem o campo turno guarda `T1 / Tarde` inteiro na turma).
    **Sigla**, nesta ordem: o campo `Sigla`; o nome do arquivo (`FICHA_UC_RDX.md` dá RDX);
-   um título no topo no formato `**Nome - SIGLA**` (ou `# Nome - SIGLA`). Nunca o
-   cabeçalho de uma tabela (`| Código | Conhecimento |` é a lista de conhecimentos). Sem
-   nenhum dos três, o relatório avisa e a importação usa o nome da pasta.
+   um título no topo no formato `**Nome - SIGLA**` (ou `# Nome - SIGLA`; a SIGLA tem ao
+   menos duas letras, e versão como `V2` ou `REV3` não conta). Nunca o cabeçalho de uma
+   tabela (`| Código | Conhecimento |` é a lista de conhecimentos), nem quando ele cai no
+   corpo da tabela (tabela sem `| :---- |` ou depois de uma linha de título): tabela com
+   código de capacidade ou conhecimento na primeira coluna não tem campo. Uma palavra
+   comum com minúsculas (`Conhecimento`, `Descrição`) no campo da sigla não vale como
+   sigla (aviso). Sem nenhum dos três, o relatório avisa e a importação usa o nome da pasta.
    **Seções**: o título pode ser `## Título`, uma tabela de uma coluna só com o cabeçalho
-   (`| OBJETIVO OFICIAL DA UC |` seguido de `| :---- |`) ou uma linha só em negrito
-   (`**Objetivo**`). A seção do objetivo (`Objetivo`, `Objetivos`, `Objetivo geral`,
+   (`| OBJETIVO OFICIAL DA UC |` seguido de `| :---- |`, ou sozinho numa linha), uma
+   célula de título mesclada (`| OBJETIVO | |` seguido de `| :--- | :--- |`) ou uma linha
+   só em negrito (`**Objetivo**`); `**Objetivo:** texto` abre o objetivo com o texto da
+   própria linha. A seção do objetivo (`Objetivo`, `Objetivos`, `Objetivo geral`,
    `Objetivo oficial da UC`...) vira a descrição do curso e vai até o próximo título; as
    outras seções (análise da turma, lacunas, estratégias, conferência) não entram.
    **Capacidades e conhecimentos** são linhas que começam pelo código (`CB1`, `CT1`,
    `CS2`, `K1.2`), em lista ou tabela: marcadores `-`, `*`, `+`, `•`, `◦`, `▪`, `·`, `–`
    ou lista numerada (`1.`, `1)`), com `—`, `–`, `-`, `:` ou `.` entre o código e o
-   texto, com ou sem linha em branco entre os itens (`• CT1 — Identificar...`,
+   texto (sem marcador, o separador é obrigatório: `CT1 e CT2 são avaliadas juntas.` é
+   texto comum), com ou sem linha em branco entre os itens (`• CT1 — Identificar...`,
    `- **CT2:** Usar...`, `| K1.1 | Definição |`). O texto precisa ter letra (a linha
    `| K1 | 3 | 5 |` de uma tabela de contagem não conta) e vale a primeira vez que o
    código aparece. `K1.1` fica ligado ao `K1` (hierarquia). Tipos do perfil padrão:

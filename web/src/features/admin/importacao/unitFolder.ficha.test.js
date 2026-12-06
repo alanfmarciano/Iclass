@@ -180,6 +180,67 @@ describe('[UC-PACOTE-005] ficha da unidade no formato em que chega (AG9d)', () =
     expect(read('| Objetivo |\n| --- |\n| Montar e testar. |\n\n## Outra\n').objective).toBe('Montar e testar.')
   })
 
+  it('sigla: o cabeçalho que cai no corpo da tabela de capacidades ou conhecimentos não vira campo', () => {
+    const casos = [
+      // Tabela sem a linha separadora: o cabeçalho é uma linha comum.
+      '| Código | Conhecimento |\n| K1 | Redes de exemplo |\n| K1.1 | Definição |\n',
+      // Célula de título mesclada exportada como duas colunas, e o cabeçalho na linha de baixo.
+      '| CONHECIMENTOS OFICIAIS | |\n| :--- | :--- |\n| Código | Conhecimento |\n| K1 | Redes de exemplo |\n',
+      // Cabeçalho em negrito no corpo de uma tabela de capacidades.
+      '| Tabela | |\n|---|---|\n| **Código** | **Descrição** |\n| CT1 | Medir grandezas |\n',
+    ]
+    casos.forEach((markdown) => {
+      const data = read(markdown, 'FICHA_UC_UCEX.md')
+      expect(data).toMatchObject({ sigla: 'UCEX', siglaOrigem: 'arquivo', avisos: [] })
+      expect(data.fields.sigla).toBeUndefined()
+      expect(data.capacidades.length).toBeGreaterThan(0)
+    })
+    expect(read(casos[0]).capacidades.map((item) => [item.codigo, item.pai || null])).toEqual([['K1', null], ['K1.1', 'K1']])
+    // Mesmo sem nada que diga que a tabela é de capacidades, um rótulo de coluna (palavra
+    // comum, com minúsculas) não é sigla: aviso, e vale o nome do arquivo.
+    const rotulo = read('| Código | Nome |\n| X | Y |\n', 'FICHA_UC_UCEX.md')
+    expect(rotulo).toMatchObject({ sigla: 'UCEX', siglaOrigem: 'arquivo' })
+    expect(rotulo.avisos.map((item) => item.codigo)).toEqual(['ficha_sigla_invalida'])
+    expect(read('Código: Conhecimento\n', 'FICHA_UC_UCEX.md')).toMatchObject({ sigla: 'UCEX', siglaOrigem: 'arquivo' })
+    // Sigla de verdade no campo continua valendo (maiúsculas, ou com número ou hífen).
+    expect(read('| Campo | Valor |\n|---|---|\n| Código | INF-101 |\n', 'FICHA_UC_UCEX.md')).toMatchObject({ sigla: 'INF101', siglaOrigem: 'campo' })
+    expect(read('| Campo | Valor |\n|---|---|\n| Sigla | Rdx2 |\n')).toMatchObject({ sigla: 'RDX2', siglaOrigem: 'campo' })
+  })
+
+  it('sigla do título do topo: versão não é sigla', () => {
+    expect(read('**FICHA DA UNIDADE - V2**\n\nTexto.\n')).toMatchObject({ sigla: null, siglaOrigem: null })
+    expect(read('# Ficha da unidade - REV3\n')).toMatchObject({ sigla: null, siglaOrigem: null })
+    expect(read('**Unidade de Exemplo - V2**\n\n**Unidade de Exemplo - UCEX**\n')).toMatchObject({ sigla: 'UCEX', siglaOrigem: 'titulo' })
+    expect(read('# Unidade de Exemplo (UTX)\n')).toMatchObject({ sigla: 'UTX', siglaOrigem: 'titulo' })
+  })
+
+  it('capacidade: sem marcador, o separador é obrigatório (prosa que começa pelo código não vira item)', () => {
+    const data = read('CT1 e CT2 são avaliadas juntas.\n\n- CT1 — Medir.\n- CT2 Comparar.\nCS1: Cooperar.\n')
+    expect(data.capacidades.map((item) => [item.codigo, item.descricao])).toEqual([['CT1', 'Medir.'], ['CT2', 'Comparar.'], ['CS1', 'Cooperar.']])
+  })
+
+  it('objetivo: tabela-título sem a linha separadora, célula de título mesclada e "**Objetivo:** texto"', () => {
+    expect(read('| OBJETIVO OFICIAL DA UC |\n\nTexto do objetivo.\n\n| CAPACIDADES |\n\n• CT1 — X.\n').objective).toBe('Texto do objetivo.')
+    expect(read('| OBJETIVO OFICIAL DA UC | |\n| :--- | :--- |\n\nTexto do objetivo.\n\n| CAPACIDADES | |\n| :--- | :--- |\n\n• CT1 — X.\n').objective).toBe('Texto do objetivo.')
+    expect(read('**Objetivo:** Desenvolver algo.\nE continuar.\n\n**Capacidades**\n\n• CT1 — X.\n').objective).toBe('Desenvolver algo. E continuar.')
+    // Só a primeira seção do objetivo conta, e o campo não vira campo da ficha.
+    const data = read('**Objetivo:** Primeiro.\n\n## Outra\n\nObjetivo: Segundo.\n')
+    expect(data.objective).toBe('Primeiro.')
+    expect(Object.keys(data.fields)).toEqual([])
+  })
+
+  it('linha com milhares de espaços não trava a leitura (sem tempo quadrático)', () => {
+    const espacos = ' '.repeat(20000)
+    const linhas = [
+      espacos + 'x', '• ' + espacos, '\t'.repeat(20000) + 'x', '\u00a0'.repeat(20000) + 'x', 'CT1' + espacos,
+      '| a |' + espacos + '| b', '# a' + espacos + '#' + espacos + 'x', 'a' + espacos + 'x', 'Objetivo' + espacos + ':' + espacos,
+      '**Nome -' + espacos + 'AB**', '-' + espacos + 'CT',
+    ]
+    const inicio = Date.now()
+    linhas.forEach((linha) => read(linha, 'FICHA_UC_UCEX.md'))
+    expect(Date.now() - inicio).toBeLessThan(1000)
+  })
+
   it('o plano do pacote com a ficha: sigla, objetivo, turma, carga horária e contagens no relatório', async () => {
     const plan = await planUnitPackage(sourceFromMap({
       'Pasta/FICHA_UC_UCEX.md': enc(fichaText()),
