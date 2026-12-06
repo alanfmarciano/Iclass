@@ -16,7 +16,9 @@ const foldedStem = (file) => foldName(stemOf(baseName(file.caminho)))
 // candidates: os .md e .html livres da pasta do módulo; versionStem: de fileRoles
 // (unitFolder.js); readText(arquivo): texto ou null (cacheado pelo plano); roleOf: o mapa de
 // papéis do plano (a versão deixada de lado ganha { tipo: 'versao_ignorada', of }).
-// Devolve [{ file, stem }] na ordem de chegada (stem é o nome do grupo de versões).
+// Devolve [{ file, stem, versoes }] na ordem de chegada (stem é o nome do grupo de versões;
+// versoes, as outras versões deixadas de lado, na ordem de preferência: a página web do
+// AG9c procura nelas a versão HTML rica de uma apostila .md).
 export async function chooseApostilas({ candidates, versionStem, readText, report, roleOf }) {
   const byStem = new Map()
   candidates.forEach((file) => {
@@ -43,20 +45,23 @@ export async function chooseApostilas({ candidates, versionStem, readText, repor
     list.sort((a, b) => (isMarkdown(b) - isMarkdown(a)) || (suffixed(a) - suffixed(b)) || compareNames(a.caminho, b.caminho))
     const [first, ...rest] = list
     rest.forEach((file) => setAside(file, first))
-    chosen.push({ file: first, stem })
+    chosen.push({ file: first, stem, versoes: rest })
   }
   // Mesmo título: 'apostila.md' e 'SA1_apostila_completa.html', os dois "Algoritmos".
   if (chosen.some((item) => isMarkdown(item.file)) && chosen.some((item) => !isMarkdown(item.file))) {
     const markdownTitles = new Map()
     for (const item of chosen.filter((entry) => isMarkdown(entry.file))) {
       const title = foldName(firstHeading((await readText(item.file)) || ''))
-      if (title && !markdownTitles.has(title)) markdownTitles.set(title, item.file)
+      if (title && !markdownTitles.has(title)) markdownTitles.set(title, item)
     }
     const kept = []
     for (const item of chosen) {
       const title = isMarkdown(item.file) ? '' : foldName(htmlTitle((await readText(item.file)) || ''))
-      if (title && markdownTitles.has(title)) setAside(item.file, markdownTitles.get(title))
-      else kept.push(item)
+      if (title && markdownTitles.has(title)) {
+        const markdown = markdownTitles.get(title)
+        setAside(item.file, markdown.file)
+        markdown.versoes.push(item.file, ...item.versoes)
+      } else kept.push(item)
     }
     chosen = kept
   }

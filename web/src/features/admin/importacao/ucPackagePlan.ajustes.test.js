@@ -91,7 +91,8 @@ describe('[UC-PACOTE-005] títulos, entidades do HTML e manifesto (ajuste 2)', (
       'U/SA1/celula.html': enc('<title>C&#233;lula &amp; n&uacute;cleo</title>'),
       // Algo para os alunos: sem isso, a unidade só com a página que não virou unidade é recusada.
       'U/SA1/anexos/lista.pdf': enc('%PDF-1.4\n'),
-    }), { now: 0 })
+      // Só em texto (AG9b): com a página web (padrão desde a AG9c) a página vira unidade.
+    }), { now: 0, paginaWeb: false })
     const item = plan.manifest.biblioteca.find((entry) => entry.originalName === 'celula.html.zip')
     expect(item).toMatchObject({ moduleId: 'RDX_SA1', hidden: true, name: 'Célula & núcleo (HTML)' })
   })
@@ -194,7 +195,9 @@ describe('[UC-PACOTE-005] pasta com nome de papel, ficha certa e acentos trocado
       'RED/SA1/apostila.html': enc('<title>Cabos</title><link rel="stylesheet" href="../assets/estilo.css"><script src="../assets/app.js"></script><h1>Cabos</h1>'),
       'RED/SA2/apostila.md': enc('# Switch\n'),
     }
-    const withoutConverter = await planUnitPackage(sourceFromMap(map), { now: 0, convertHtml: null })
+    // Só em texto (AG9b). A página web (padrão desde a AG9c) leva o mesmo estilo e programa
+    // no ZIP dela: ver "[UC-MATERIAL-104]" em ucPackagePlan.test.js.
+    const withoutConverter = await planUnitPackage(sourceFromMap(map), { now: 0, convertHtml: null, paginaWeb: false })
     const course = withoutConverter.manifest.biblioteca.filter((item) => item.moduleId === '')
     expect(course).toEqual([])
     expect(withoutConverter.manifest.biblioteca.filter((item) => !item.hidden)).toEqual([])
@@ -205,7 +208,7 @@ describe('[UC-PACOTE-005] pasta com nome de papel, ficha certa e acentos trocado
     const zipFile = withoutConverter.files.find((file) => file.caminho === `midia/uploads/${zipItem.filename}`)
     const inside = (await openZip(zipFile.data)).files.map((entry) => entry.path)
     expect(inside).toEqual(expect.arrayContaining(['SA1/apostila.html', 'assets/estilo.css', 'assets/app.js']))
-    const converted = await planUnitPackage(sourceFromMap(map), { now: 0, convertHtml: () => ({ markdown: '# Cabos\n' }) })
+    const converted = await planUnitPackage(sourceFromMap(map), { now: 0, convertHtml: () => ({ markdown: '# Cabos\n' }), paginaWeb: false })
     expect(converted.manifest.biblioteca).toEqual([])
     expect(converted.report.foraDoPacote.map((item) => item.caminho)).toEqual(expect.arrayContaining(['assets/estilo.css', 'assets/app.js']))
   })
@@ -256,7 +259,7 @@ describe('[UC-PACOTE-005] pasta com nome de papel, ficha certa e acentos trocado
   })
 
   it('o material escondido dos alunos fica listado no relatório ("Só para a equipe"), sem prometer que aparece na Biblioteca', async () => {
-    const plan = await planFixture({ convertHtml: null })
+    const plan = await planFixture({ convertHtml: null, paginaWeb: false })
     const hidden = plan.manifest.biblioteca.filter((item) => item.hidden)
     expect(hidden.length).toBeGreaterThan(0)
     expect(plan.report.avisos.find((item) => item.codigo === 'escondidos_guardados')).toMatchObject({ nivel: 'aviso' })

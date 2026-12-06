@@ -72,8 +72,11 @@ describe('[UC-PACOTE-005] pasta de unidade de exemplo (perfil Unidade curricular
     expect(plan.manifest.avaliacoes).toEqual({})
   })
 
+  // Os casos com { paginaWeb: false } conferem a importação só em texto (AG9b): desde a AG9c
+  // o padrão guarda a apostila HTML rica e o simulador como página web (os testes dela estão
+  // em unitPaginasWeb.test.js).
   it('PDFs e anexos vão para a Biblioteca do módulo; a versão do professor e o simulador ficam escondidos', async () => {
-    const plan = await planFixture()
+    const plan = await planFixture({ paginaWeb: false })
     const byName = Object.fromEntries(plan.manifest.biblioteca.map((entry) => [entry.originalName, entry]))
     expect(byName['apostila.pdf']).toMatchObject({ moduleId: 'LOGP_SA1', name: 'Algoritmos e fluxogramas (PDF)', type: 'pdf' })
     expect(byName['apostila.pdf'].hidden).toBeFalsy()
@@ -95,14 +98,14 @@ describe('[UC-PACOTE-005] pasta de unidade de exemplo (perfil Unidade curricular
   })
 
   it('o simulador vai inteiro no ZIP (a página e o programa dela)', async () => {
-    const plan = await planFixture()
+    const plan = await planFixture({ paginaWeb: false })
     const entry = plan.manifest.biblioteca.find((item) => item.originalName === 'conversor.zip')
     const zip = await openZip(new Blob([plan.files.find((file) => file.caminho === `midia/uploads/${entry.filename}`).data]))
     expect(zip.files.map((file) => file.path).sort()).toEqual(['conversor/app.js', 'conversor/index.html'])
   })
 
   it('apostila só em HTML com a conversão desligada (convertHtml: null): vai como ZIP escondido, com o aviso', async () => {
-    const plan = await planFixture({ convertHtml: null })
+    const plan = await planFixture({ convertHtml: null, paginaWeb: false })
     expect(plan.manifest.curso.structure[1].units).toEqual([])
     const entry = plan.manifest.biblioteca.find((item) => item.originalName === 'apostila.html.zip')
     expect(entry).toMatchObject({ moduleId: 'LOGP_SA2', type: 'zip', hidden: true, name: 'Variáveis e tipos de dados (HTML)' })
@@ -146,7 +149,7 @@ describe('[UC-PACOTE-005] pasta de unidade de exemplo (perfil Unidade curricular
     expect(md).not.toContain('apostila.html')
     expect(md).toContain(`(${unitHref('Apostila_LOGP_SA2_1_0')})`)
     expect(codes(plan)).toContain('link_fora')
-    expect(codes(await planFixture({ convertHtml: null }))).toContain('link_escondido')
+    expect(codes(await planFixture({ convertHtml: null, paginaWeb: false }))).toContain('link_escondido')
     expect(codes(plan)).not.toContain('link_quebrado')
   })
 
@@ -216,7 +219,7 @@ describe('[UC-PACOTE-005] pasta de unidade de exemplo (perfil Unidade curricular
   })
 
   it('o relatório em texto traz o que entra, o que ficou de fora e os avisos', async () => {
-    const text = reportToText((await planFixture()).report)
+    const text = reportToText((await planFixture({ paginaWeb: false })).report)
     expect(text).toContain('Perfil de leitura: Unidade curricular com Situações de Aprendizagem')
     expect(text).toContain('Arquivos lidos da pasta: 19.')
     // Contagens como 'Rótulo: número' (sem plural local; o plural central ainda não existe).
@@ -245,7 +248,7 @@ describe('[UC-PACOTE-005] conversor de HTML injetado (outro no lugar do material
         avisos: [{ codigo: 'conversao', mensagem: 'o script da página foi tirado', nivel: 'info' }],
       }
     }
-    const plan = await planFixture({ convertHtml })
+    const plan = await planFixture({ convertHtml, paginaWeb: false })
     expect(calls).toEqual(['sa-02 Variáveis e tipos/apostila.html'])
     expect(plan.manifest.curso.structure[1].units).toEqual([{ id: '1', name: 'Variáveis e tipos de dados', apostilaKey: 'Apostila_LOGP_SA2_1_0', files: [] }])
     expect(codes(plan)).toContain('html_convertido')
@@ -262,14 +265,14 @@ describe('[UC-PACOTE-005] conversor de HTML injetado (outro no lugar do material
   })
 
   it('conversor que falha: a apostila vai como ZIP escondido, com o motivo no aviso', async () => {
-    const plan = await planFixture({ convertHtml: () => { throw new Error('HTML confuso') } })
+    const plan = await planFixture({ convertHtml: () => { throw new Error('HTML confuso') }, paginaWeb: false })
     const aviso = plan.report.avisos.find((item) => item.codigo === 'conversao_falhou')
     expect(aviso.mensagem).toContain('HTML confuso')
     expect(plan.manifest.biblioteca.find((item) => item.originalName === 'apostila.html.zip')).toMatchObject({ hidden: true, type: 'zip' })
   })
 
   it('conversor que não devolve texto conta como falha', async () => {
-    const plan = await planFixture({ convertHtml: async () => ({ markdown: 42 }) })
+    const plan = await planFixture({ convertHtml: async () => ({ markdown: 42 }), paginaWeb: false })
     expect(codes(plan)).toContain('conversao_falhou')
   })
 })
@@ -617,9 +620,11 @@ describe('[UC-PACOTE-005] pasta dentro de pasta, versões da apostila e material
     expect(plan.manifest.curso.structure.map((module) => module.units.map((unit) => unit.name))).toEqual([['Cabos'], ['Programação']])
     expect(plan.report.avisos.find((item) => item.codigo === 'outra_versao')).toMatchObject({ nivel: 'info', caminho: 'SA1/apostila-standalone.html' })
     expect(plan.manifest.biblioteca.find((item) => item.originalName === 'apostila_exemplo_v2_professor.html.zip')).toMatchObject({ moduleId: 'RDX_SA2', hidden: true, name: 'Programação (Versão do professor)' })
-    // Sem conversor, nenhuma apostila vira unidade e não sobra nada para os alunos: a pasta é
-    // recusada (no_units), com o motivo de cada apostila no relatório que vai junto do erro.
-    const semConversor = await planUnitPackage(sourceFromMap(files), { now: 0, convertHtml: null }).catch((error) => error)
+    // Sem conversor e só em texto (paginaWeb: false), nenhuma apostila vira unidade e não sobra
+    // nada para os alunos: a pasta é recusada (no_units), com o motivo de cada apostila no
+    // relatório que vai junto do erro. (Com a página web, padrão desde a AG9c, as duas viram
+    // unidade: ver unitPaginasWeb.test.js.)
+    const semConversor = await planUnitPackage(sourceFromMap(files), { now: 0, convertHtml: null, paginaWeb: false }).catch((error) => error)
     expect(semConversor).toMatchObject({ code: 'no_units', message: expect.stringContaining('As 2 apostilas em HTML da pasta não puderam virar unidade') })
     expect(semConversor.report.avisos.filter((item) => item.codigo === 'html_sem_conversor')).toHaveLength(2)
   })
@@ -630,7 +635,7 @@ describe('[UC-PACOTE-005] pasta dentro de pasta, versões da apostila e material
       'U/SA1/apostila.md': enc('# Cabos e conectores\n'),
       'U/SA1/SA1_material_completo.html': enc('<html><head><title>Página</title></head><body><h1>Cabos e Conectores</h1></body></html>'),
       'U/SA1/exercicios.html': enc('<h1>Exercícios</h1>'),
-    }), { now: 0, convertHtml: null })
+    }), { now: 0, convertHtml: null, paginaWeb: false })
     expect(plan.report.avisos.find((item) => item.codigo === 'html_ignorado')).toMatchObject({ caminho: 'SA1/SA1_material_completo.html' })
     // HTML com outro título continua sendo outra apostila.
     expect(plan.report.avisos.find((item) => item.codigo === 'html_sem_conversor')).toMatchObject({ caminho: 'SA1/exercicios.html' })

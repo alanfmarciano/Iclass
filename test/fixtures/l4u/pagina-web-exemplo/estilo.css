@@ -1,0 +1,12 @@
+/* Estilo próprio da página: vale só dentro dela. */
+body { font-family: system-ui, sans-serif; line-height: 1.5; margin: 0; padding: 1rem; color: #1f2937; background: #ffffff; }
+main { max-width: 44rem; margin: 0 auto; }
+h1 { color: #1e3a8a; }
+section { border-top: 1px solid #d1d5db; padding-top: .5rem; }
+.nota { font-size: .9rem; color: #4b5563; }
+img { max-width: 100%; height: auto; }
+input { font: inherit; padding: .25rem .5rem; max-width: 8rem; }
+button { font: inherit; padding: .4rem .9rem; border: 1px solid #1e3a8a; border-radius: .4rem; background: #1e3a8a; color: #ffffff; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+#resultado.certo { color: #166534; font-weight: 600; }
+#resultado.errado { color: #991b1b; font-weight: 600; }
