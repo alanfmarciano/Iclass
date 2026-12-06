@@ -137,8 +137,9 @@ test('[UC-CERT-001] código: IC + 12 caracteres Crockford de crypto, 10 000 sem 
     assert.equal(certificates.normalizeCertificateCode('IC-OOOO-LLLL-IIII'), 'IC-0000-1111-1111');
     assert.equal(certificates.normalizeCertificateCode('cert-f3f9-mv9uk942'), 'CERT-F3F9-MV9UK942');
     ['', 'IC-UUUU-0000-0000', 'IC-123', 'XYZ-1234', '<script>', 'IC-7K3M-Q9XW-2HDA-0000'].forEach(value => assert.equal(certificates.normalizeCertificateCode(value), null, value));
-    // A regressão do FUN-07: nada de Math.random no código do certificado.
-    const adminSource = fs.readFileSync(path.join(__dirname, '../../backend/routes/admin.js'), 'utf8');
+    // A regressão do FUN-07: nada de Math.random no código do certificado (as rotas da tela
+    // antiga saíram do admin.js para routes/adminCertificates.js na F1b).
+    const adminSource = fs.readFileSync(path.join(__dirname, '../../backend/routes/adminCertificates.js'), 'utf8');
     assert.ok(!/CERT-'\s*\+\s*Math\.random/.test(adminSource));
     const moduleSource = fs.readFileSync(path.join(__dirname, '../../backend/utils/certificates.js'), 'utf8');
     assert.ok(!/Math\.random/.test(moduleSource));

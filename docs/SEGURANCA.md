@@ -192,3 +192,7 @@ Correções aplicadas (backup pré-correção registrado em `data/backups/`):
 ## Validação após mudanças de segurança
 
 Rode `npm run check` (ver [TESTES.md](./TESTES.md)) e um smoke test manual: login admin e aluno; download de arquivo da biblioteca (IDOR); prova com token (rate limit não atrapalha); exportar CSV de notas; conta professor sem acesso a gestão de contas; troca de senha de primeiro acesso. Na prova (com o seed do modo de teste): a imagem `seed-demo-rede-da-bancada.png` dá 401 sem sessão e 403 para o aluno antes de começar a segunda chamada e para quem não participa dela, e 200 durante a tentativa; o `start-attempt` não traz explicação, respostas aceitas, rubrica nem resposta esperada (`demo-provas-seed.test.js`).
+
+## Fase 4 — fundação
+
+- Divisão do `student.js` (F1c; ENG-11), sem mudar regra: os controles que a tabela "Controles implementados" cita em `routes/student.js` ("Fim da sessão", "Login por matrícula e aluno sem e-mail" e "Troca de senha") moram em `routes/studentSession.js`, montado pelo `student.js`. O IP do pedido (sessão do aluno, registro de login, limites por IP) é sempre o `getClientIp` de `utils/security.js`.

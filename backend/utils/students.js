@@ -4,6 +4,7 @@
 const { recordAudit, getClientIp, auditTimestamp } = require('./audit.js');
 const { checkBirthDate } = require('./birthDate.js');
 const { normalizeSearch } = require('./textSearch.js');
+const { classEntryName, classEntryCourseId, studentClassEntries, studentInClass } = require('./classMembership.js');
 
 // Status permitidos para o aluno. "Ativo" é o padrão ao cadastrar.
 const STUDENT_STATUSES = ['Ativo', 'Inativo', 'Bloqueado', 'Concluído', 'Transferido', 'Evadido'];
@@ -262,38 +263,9 @@ function validateStudentFields(fields, students, selfEmail, { allowPlaceholder =
 }
 
 // ---- Turmas do aluno (DES-03) ----
-// `classes` guarda strings (legado) ou objetos { name, courseId, period };
-// `studentClass` é sempre o NOME (string) da turma principal. Fluxos antigos
-// (aprovação de matrícula seguida de matrícula em lote, cadastro com turmas em
-// objeto) gravavam o objeto em `studentClass` e derrubavam quem chamava
-// .toLowerCase() nele (o Monitor da prova devolvia 500 em todas as turmas).
-function classEntryName(entry) {
-    if (typeof entry === 'string') return entry.trim();
-    if (entry && typeof entry === 'object') return String(entry.name || entry.className || '').trim();
-    if (typeof entry === 'number') return String(entry);
-    return '';
-}
-
-function classEntryCourseId(entry) {
-    return entry && typeof entry === 'object' ? String(entry.courseId || '').trim() : '';
-}
-
-// Lista normalizada das matrículas do aluno: [{ name, courseId }]. Usa `classes`
-// quando há turmas; senão cai em `studentClass` (registros muito antigos).
-function studentClassEntries(student) {
-    if (!student) return [];
-    const raw = Array.isArray(student.classes) && student.classes.length
-        ? student.classes
-        : (student.studentClass ? [student.studentClass] : []);
-    const fallbackCourseId = String(student.courseId || '').trim();
-    return raw
-        .map(entry => ({ name: classEntryName(entry), courseId: classEntryCourseId(entry) || fallbackCourseId }))
-        .filter(entry => entry.name);
-}
-
-function studentClassNameList(student) {
-    return studentClassEntries(student).map(entry => entry.name);
-}
+// classEntryName, classEntryCourseId, studentClassEntries e studentInClass moram em
+// utils/classMembership.js desde a F1c da fase 4 (ENG-11: uma definição só para cada regra
+// de turma); este arquivo reexporta as mesmas funções para quem já as importava daqui.
 
 // Nome da turma principal, sempre string.
 function primaryStudentClassName(student) {
@@ -302,18 +274,6 @@ function primaryStudentClassName(student) {
     if (own) return own;
     const first = studentClassEntries(student)[0];
     return first ? first.name : '';
-}
-
-// O aluno está matriculado na turma `className` (do curso `courseId`, quando
-// informado)? Compara sem diferenciar maiúsculas. Entradas sem curso valem
-// para qualquer curso (dados legados).
-function studentInClass(student, className, courseId) {
-    const wanted = String(className || '').trim().toLowerCase();
-    if (!wanted) return false;
-    const wantedCourse = String(courseId || '').trim();
-    return studentClassEntries(student).some(entry =>
-        entry.name.toLowerCase() === wanted
-        && (!wantedCourse || !entry.courseId || entry.courseId === wantedCourse));
 }
 
 // Normaliza uma lista de turmas recebida (strings ou objetos) para gravação:
@@ -446,7 +406,6 @@ module.exports = {
     classEntryName,
     classEntryCourseId,
     studentClassEntries,
-    studentClassNameList,
     primaryStudentClassName,
     studentInClass,
     normalizeClassEntriesForStorage,

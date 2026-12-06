@@ -2,7 +2,8 @@
 //
 // - A cada edição, o texto anterior da apostila (ou da avaliação, em JSON) vai para
 //   data/backups/<chave>_<carimbo>.(md|json).bak (saveEditBackup, que substitui o
-//   makeBackup do admin.js na G3-S8b). O formato do nome não muda: o carimbo é o mesmo
+//   makeBackup de routes/adminContent.js na G3-S8b; até a divisão do admin.js, F1b, ele
+//   morava no admin.js). O formato do nome não muda: o carimbo é o mesmo
 //   de backupStore.js (ISO com ":" e "." trocados por "-") e a retenção continua a do
 //   pruneEditBackups (as 30 mais recentes de cada chave).
 // - Só as apostilas (.md.bak) têm lista, leitura e restauração (D12). Avaliações e

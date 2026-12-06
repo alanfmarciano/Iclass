@@ -183,7 +183,7 @@ function createAdminDiaryRouter() {
         if (!found) return undefined;
         if (!isValidDate(params.date)) return invalidDate(res);
         res.set('Cache-Control', 'no-store');
-        // Os mesmos valores que o roster da Chamada aceita para o "mesmo assim" (admin.js,
+        // Os mesmos valores que o roster da Chamada aceita para o "mesmo assim" (adminAttendance.js,
         // GET /api/admin/attendance/roster): qualquer caixa, valor desconhecido vale "não".
         const mesmoAssim = ['1', 'true', 'sim'].includes(String(params.mesmoAssim || '').trim().toLowerCase());
         return res.json({ success: true, diario: view(found, params.date, mesmoAssim), limites: DIARY_LIMITS });

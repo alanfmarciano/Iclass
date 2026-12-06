@@ -17,21 +17,51 @@ export function pageReturnLabel(details) {
   return match ? `Recarregou ou saiu da página e voltou em ${match[1]} s` : 'Recarregou ou saiu da página e voltou'
 }
 
+// Volta à tela da prova (aba, janela ou tela cheia) dentro do prazo da aplicação: a
+// prova destravou sozinha (regra de foco da fase 4, backend/utils/examFocusRules.js).
+export function focusReturnLabel(details) {
+  const match = /voltou em (\d+) s/i.exec(String(details || ''))
+  return match ? `Saiu da tela da prova e voltou em ${match[1]} s` : 'Saiu da tela da prova e voltou'
+}
+
+// Saída da aba, da janela ou da tela cheia de aluno com a acomodação de acessibilidade
+// (programa de apoio fora do navegador): só registrada, sem pausar a prova. Vale só a
+// marca que o servidor grava no registro (accommodation) quando decide não travar: o texto
+// (details) vem do navegador do aluno, e uma saída que travou com esse texto continua
+// sendo saída que travou.
+export function isAccommodationLog(log) {
+  if (!log || (log.eventType !== 'tab_blur' && log.eventType !== 'fullscreen_exit')) return false
+  return log.accommodation === true
+}
+
+// Saída da tela cheia pela tecla Esc: só registrada, sem pausar (a tela da prova esconde as
+// questões até o aluno voltar à tela cheia). Vale só a marca do servidor (viaEscape), nunca
+// o texto que o navegador mandou.
+export function isEscapeExitLog(log) {
+  if (!log || log.eventType !== 'fullscreen_exit') return false
+  return log.viaEscape === true
+}
+
 // Rótulo de um registro da prova no painel do Monitor.
 export function logLabel(log) {
   const type = log?.eventType
   if (type === 'exam_left') return examLeftLabel(log?.details)
   if (type === 'page_return') return pageReturnLabel(log?.details)
-  return LOG_INFO[type]?.label || focusLogLabel(log)
+  if (type === 'focus_return') return focusReturnLabel(log?.details)
+  return logInfoFor(log)?.label || focusLogLabel(log)
 }
 
 export function focusLogLabel(log) {
   const type = log?.eventType
-  if (type === 'tab_blur') return 'Foco perdido'
+  if (type === 'tab_blur') return isAccommodationLog(log) ? ACCOMMODATION_INFO.tab_blur.label : 'Foco perdido'
   if (type === 'tab_focus') return 'Foco recuperado'
   if (type === 'exam_left') return examLeftLabel(log?.details)
-  if (type === 'exam_return') return 'Retornou a prova'
-  if (type === 'fullscreen_exit') return 'Saiu da tela cheia'
+  if (type === 'exam_return') return 'Retornou à prova'
+  if (type === 'fullscreen_exit') {
+    if (isEscapeExitLog(log)) return ESCAPE_EXIT_INFO.label
+    return isAccommodationLog(log) ? ACCOMMODATION_INFO.fullscreen_exit.label : 'Saiu da tela cheia'
+  }
+  if (type === 'focus_return') return focusReturnLabel(log?.details)
   if (type === 'fullscreen_unsupported') return 'Dispositivo sem tela cheia'
   if (type === 'page_return') return pageReturnLabel(log?.details)
   if (type === 'exam_render_error') return 'Erro técnico na tela da prova'
@@ -69,6 +99,10 @@ export const LOG_INFO = {
   fullscreen_unsupported: { label: 'Dispositivo sem tela cheia', icon: '📱', sev: 'info', pauses: false, informative: true, badge: 'prova sem tela cheia' },
   // Recarregou ou saiu da página e a mesma sessão voltou logo: a prova destravou sozinha.
   page_return: { label: 'Recarregou ou saiu da página e voltou', icon: '↻', sev: 'info', pauses: false, informative: true, badge: 'destravou sozinha' },
+  // Saiu da aba, da janela ou da tela cheia e a mesma sessão voltou dentro do prazo da
+  // aplicação: a prova destravou sozinha (regra de foco da fase 4). A saída em si fica no
+  // registro de antes (tab_blur ou fullscreen_exit) e conta como saída de foco.
+  focus_return: { label: 'Saiu da tela da prova e voltou', icon: '↻', sev: 'info', pauses: false, informative: true, badge: 'destravou sozinha' },
   // Erro de tela na prova (falha do sistema, não do aluno): não trava a prova.
   exam_render_error: { label: 'Erro técnico na tela da prova', icon: '⚠', sev: 'info', pauses: false, informative: true, badge: 'não travou a prova' },
   // Recarga pelo botão da tela de erro da prova: volta à mesma tentativa, não é saída.
@@ -83,11 +117,23 @@ export const LOG_INFO = {
   ip_changed: { label: 'Mudou de endereço de rede (IP)', icon: '⇄', sev: 'info', pauses: false, informative: true, badge: 'não travou a prova' },
 }
 
-// Informação do painel para um registro: a de LOG_INFO e, no outro login, se ele travou a
-// prova (o registro guarda sessionChange.travou).
+// Variantes da saída que não pausa (fase 4): acomodação de acessibilidade e tecla Esc.
+// São avisos ao professor, não comandos suspeitos nem saídas de foco que travaram; a
+// assinatura própria (sig) não as junta com as saídas que travaram na linha do tempo.
+const ACCOMMODATION_INFO = {
+  tab_blur: { label: 'Saiu da aba ou da janela (acomodação)', icon: '♿', sev: 'info', pauses: false, informative: true, badge: 'acomodação: não pausou', sig: 'tab_blur:acomodacao' },
+  fullscreen_exit: { label: 'Saiu da tela cheia (acomodação)', icon: '♿', sev: 'info', pauses: false, informative: true, badge: 'acomodação: não pausou', sig: 'fullscreen_exit:acomodacao' },
+}
+const ESCAPE_EXIT_INFO = { label: 'Saiu da tela cheia pela tecla Esc', icon: '⛶', sev: 'info', pauses: false, informative: true, badge: 'não travou a prova', sig: 'fullscreen_exit:esc' }
+
+// Informação do painel para um registro: a de LOG_INFO; na saída com acomodação ou pela
+// tecla Esc, a variante que não pausa; no outro login, se ele travou a prova (o registro
+// guarda sessionChange.travou).
 export function logInfoFor(log) {
   const info = LOG_INFO[log?.eventType]
   if (!info) return info
+  if (isEscapeExitLog(log)) return ESCAPE_EXIT_INFO
+  if (isAccommodationLog(log)) return ACCOMMODATION_INFO[log.eventType]
   if (log.eventType === 'session_replaced' && log.sessionChange && log.sessionChange.travou !== true) {
     return { ...info, pauses: false, badge: 'não travou a prova' }
   }
@@ -115,10 +161,16 @@ export function sessionChangeText(log) {
   return `${lead}${changePairText(change)}`
 }
 
-// Motivo da trava mostrado na linha do Monitor: o código do servidor vira texto.
+// Motivo da trava mostrado na linha do Monitor: o código do servidor vira texto. O
+// servidor guarda o texto do registro que travou ou, sem ele, o tipo do evento.
+const LOCK_REASON_CODES = {
+  session_replaced: 'Entrou de outro aparelho',
+  tab_blur: 'Saiu da aba ou da janela da prova',
+  fullscreen_exit: 'Saiu da tela cheia',
+  exam_left: 'Saiu da prova',
+}
 export function lockReasonLabel(reason) {
-  if (reason === 'session_replaced') return 'Entrou de outro aparelho'
-  return reason || ''
+  return LOCK_REASON_CODES[reason] || reason || ''
 }
 
 function clockTime(ms) {

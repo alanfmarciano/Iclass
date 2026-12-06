@@ -17,7 +17,7 @@
 //   utils/certificates.js parseCourseCertificateConfig; null volta ao padrão). Entra na
 //   auditoria só quando o curso tem a configuração (curso de antes fica igual);
 // - cada mudança fica na trilha de auditoria (course_created, course_updated,
-//   course_deleted; o curso duplicado é course_cloned, na rota /clone de admin.js).
+//   course_deleted; o curso duplicado é course_cloned, na rota /clone de adminClasses.js).
 // As rotas antigas de escrita em /api/courses respondem 410 (common.js). Os campos que a
 // atribuição em massa já gravou num curso ficam onde estão: só deixam de ser graváveis.
 const express = require('express');

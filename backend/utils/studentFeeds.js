@@ -193,7 +193,7 @@ function collectInstructorQueue(ctx) {
     return collect('queue', ctx, normalizeQueueItem);
 }
 
-// Ordem do calendário do aluno (a mesma de student.js): data e hora de início.
+// Ordem do calendário do aluno (a mesma de studentContent.js): data e hora de início.
 function compareCalendarEvents(a, b) {
     return String(a.eventDate).localeCompare(String(b.eventDate)) || String(a.startTime || '').localeCompare(String(b.startTime || ''));
 }

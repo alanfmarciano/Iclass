@@ -15,6 +15,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const EXAM_ROUTE_FILES = ['adminExamConfig.js', 'adminCorrections.js', 'adminQuestionBank.js', 'proctoring.js'];
+const ADMIN_DOMAIN_FILES = ['admin.js', 'adminSubmissions.js', 'adminLiveExam.js', 'adminContent.js'];
+// O student.js só monta roteadores desde a divisão por domínio (fase 4, F1c): as rotas que
+// moravam nele estão na sessão, na prova, no conteúdo do aluno e no fórum.
+const STUDENT_DOMAIN_FILES = ['student.js', 'studentSession.js', 'studentExam.js', 'studentContent.js', 'forum.js'];
 const ADMIN_EXAM_ROUTE = /\/evaluation|\/upload-image|monitor-|exam-analytics|export-grades|server-exam-control|\/submissions|flush-exam-state/;
 const STUDENT_EXAM_ROUTE = /exam|submission|\/submit$|\/sync$|report-question|\/api\/status$|acknowledge-message|message-history/;
 const CITING_DOCS = ['API.md', 'ARQUITETURA.md', 'MODELO_DADOS.md', 'SEGURANCA.md', 'qualidade/casos-de-uso/provas-fase3.md'];
@@ -47,8 +51,12 @@ function examRoutes(root) {
   const routesDir = path.join(root, 'backend', 'routes');
   const read = name => declaredRoutes(fs.readFileSync(path.join(routesDir, name), 'utf8'));
   const routes = EXAM_ROUTE_FILES.flatMap(read);
-  read('admin.js').filter(route => route.path.startsWith('/api/admin/') && ADMIN_EXAM_ROUTE.test(route.path)).forEach(route => routes.push(route));
-  read('student.js').filter(route => STUDENT_EXAM_ROUTE.test(route.path)).forEach(route => routes.push(route));
+  // O admin.js só monta roteadores desde a divisão por domínio (fase 4, F1b): as rotas da
+  // prova que moravam nele estão nas notas, na prova ao vivo e no conteúdo.
+  ADMIN_DOMAIN_FILES.filter(name => fs.existsSync(path.join(routesDir, name))).flatMap(read)
+    .filter(route => route.path.startsWith('/api/admin/') && ADMIN_EXAM_ROUTE.test(route.path)).forEach(route => routes.push(route));
+  STUDENT_DOMAIN_FILES.filter(name => fs.existsSync(path.join(routesDir, name))).flatMap(read)
+    .filter(route => STUDENT_EXAM_ROUTE.test(route.path)).forEach(route => routes.push(route));
   // "Limpar estado de prova" (Sistema) e a imagem da questão (server.js, D11).
   read('adminSystem.js').filter(route => route.path === '/api/admin/flush-exam-state').forEach(route => routes.push(route));
   declaredRoutes(fs.readFileSync(path.join(root, 'backend', 'server.js'), 'utf8'))

@@ -7,7 +7,7 @@
 // - Retenção por grupo (retentionRules): o backup mais recente de cada grupo nunca sai, nem
 //   o que quem chama protege (o bem-sucedido agora); arquivo fora do padrão nunca é tocado,
 //   e nada fora de data/backups ou de <destino>/IClass-<computador>. Os .bak gravados a cada
-//   edição de apostila ou avaliação (admin.js makeBackup) ficam nos 30 mais recentes por
+//   edição de apostila ou avaliação (makeBackup de routes/adminContent.js) ficam nos 30 mais recentes por
 //   chave. Os .parcial (gravação interrompida: pendrive retirado, processo parado) com mais
 //   de 1 h saem.
 // - Estado (data/backups/estado.json): último sucesso local e externo, última falha (com a
@@ -33,7 +33,7 @@ const STAMP = '\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z';
 // 'antes-mesclagem' (antes de juntar dois cadastros do mesmo aluno, P4-S4).
 const BACKUP_ORIGINS = Object.freeze(['automatico', 'manual', 'seguranca-restauracao', 'seguranca-completa', 'antes-limpeza-prova', 'antes-resetar-sala', 'pre-atualizacao', 'antes-mesclagem']);
 const BACKUP_NAME = new RegExp(`^(${BACKUP_ORIGINS.join('|')})(?:_(dados|completo))?_(${STAMP})\\.(zip|json)$`);
-// .bak das edições: <chave>_<carimbo>.(md|json).bak (admin.js makeBackup).
+// .bak das edições: <chave>_<carimbo>.(md|json).bak (makeBackup de routes/adminContent.js).
 const EDIT_BACKUP_NAME = new RegExp(`^(.+)_(${STAMP})\\.(md|json)\\.bak$`);
 const EDIT_BACKUPS_KEPT = 30;
 // Gravação interrompida: <nome>.parcial (o ZIP) e <arquivo>.tmp (o .sha256 e o estado).

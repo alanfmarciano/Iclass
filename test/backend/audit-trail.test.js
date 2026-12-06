@@ -452,7 +452,8 @@ const MAY_ALTER = {
     'backend/utils/studentLifecycle.js': '*',
     'backend/database.js': '*',
     'backend/utils/gradebook.js': ['anonymizeStudentAuditTrail'],
-    'backend/routes/admin.js': ['renameStudentEmailEverywhere'],
+    // Saiu do admin.js na divisão por domínio (fase 4, F1b).
+    'backend/routes/adminStudents.js': ['renameStudentEmailEverywhere'],
     // Anonimizar e apagar de vez o aluno (C10): tira o texto livre das entradas das
     // entregas de tarefa dele, como anonymizeStudentAuditTrail faz com nome e e-mail.
     'backend/utils/assignmentLifecycle.js': ['scrubSubmissionAuditText'],
@@ -649,7 +650,7 @@ test('[UC-AUDITORIA-001] as funções permitidas continuam existindo onde a list
     // E a varredura de fato enxerga as alterações que essas funções fazem.
     const gradebook = auditLogFindings(fs.readFileSync(path.join(BACKEND, 'utils/gradebook.js'), 'utf8'));
     assert.ok(gradebook.findings.some(item => item.kind === 'alter'), 'anonymizeStudentAuditTrail troca entradas');
-    const admin = auditLogFindings(fs.readFileSync(path.join(BACKEND, 'routes/admin.js'), 'utf8'));
+    const admin = auditLogFindings(fs.readFileSync(path.join(BACKEND, 'routes/adminStudents.js'), 'utf8'));
     assert.ok(admin.findings.some(item => item.kind === 'alter'), 'a troca de e-mail renomeia entradas');
     const examFinish = auditLogFindings(fs.readFileSync(path.join(BACKEND, 'utils/examFinish.js'), 'utf8'));
     assert.deepEqual(examFinish.findings.map(item => item.kind), ['exam'], 'o registrador de prova é visto como tal');

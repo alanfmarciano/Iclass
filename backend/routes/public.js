@@ -28,7 +28,7 @@
 // ---------------------------------------------------------------------------
 const express = require('express');
 const db = require('../database.js');
-const { normalizeIp } = require('../middlewares.js');
+const { getClientIp } = require('../utils/security.js');
 const rateLimit = require('../utils/rateLimit.js');
 const certificates = require('../utils/certificates.js');
 const license = require('../utils/license.js');
@@ -49,7 +49,7 @@ function createPublicRouter(options = {}) {
 
     router.get('/api/public/certificates/:codigo', (req, res) => {
         res.set('Cache-Control', 'no-store');
-        const ip = normalizeIp(req.ip || (req.socket && req.socket.remoteAddress) || '') || 'desconhecido';
+        const ip = getClientIp(req) || 'desconhecido';
         const limit = rateLimit.hit(`public-certificate:${ip}`, CERTIFICATE_LOOKUP_LIMIT);
         if (!limit.allowed) {
             const seconds = Math.max(1, Math.ceil(limit.retryAfterMs / 1000));

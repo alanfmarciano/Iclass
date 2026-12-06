@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LOG_INFO, buildAlerts, countsAsFocusExit, examLeftLabel, focusLogLabel, isDeviceChangeItem, isSuspiciousItem, lockReasonLabel, logInfoFor, logLabel, sameIpLabel, sessionChangeText, sessionRowBadges, suspiciousCount } from './monitorLogs'
+import { LOG_INFO, buildAlerts, countsAsFocusExit, examLeftLabel, focusLogLabel, focusReturnLabel, isAccommodationLog, isDeviceChangeItem, isEscapeExitLog, isSuspiciousItem, lockReasonLabel, logInfoFor, logLabel, sameIpLabel, sessionChangeText, sessionRowBadges, suspiciousCount } from './monitorLogs'
 
 // Item da linha do tempo do painel como o MonitorPage monta a partir de um registro.
 function logItem(eventType, t, details = '') {
@@ -142,5 +142,89 @@ describe('[UC-TENTATIVA-005] Monitor: outro aparelho, troca de IP e IP repetido'
     expect(sameIpLabel({ sameIpAs: [{ email: 'sem@sem-email.invalid', name: '' }] }, (person) => person.name || 'Aluno sem e-mail')).toBe('Mesmo IP de Aluno sem e-mail')
     expect(sameIpLabel({ sameIpAs: [] })).toBe('')
     expect(sameIpLabel({})).toBe('')
+  })
+})
+
+// Regra de foco da fase 4 (AG16, contrato C4 do G1: UXA-04, ACS-03, ACS-X2): a volta
+// sozinha à tela da prova, a acomodação de acessibilidade e a saída pela tecla Esc.
+// Item do painel montado como o MonitorPage monta (a informação do registro por cima).
+function panelItem(log, t = 1) {
+  return { cat: 'cmd', kind: 'focus', t, sig: log.eventType, ...logInfoFor(log), label: logLabel(log), log }
+}
+
+describe('[UC-FOCO-001] Monitor: volta sozinha à tela da prova, acomodação e tecla Esc', () => {
+  it("'focus_return' mostra em quanto tempo o aluno voltou e que a prova destravou sozinha, sem contar como suspeito nem como saída", () => {
+    const details = 'Saiu da tela da prova e voltou em 12 s (prova destravada sozinha)'
+    expect(logLabel({ eventType: 'focus_return', details })).toBe('Saiu da tela da prova e voltou em 12 s')
+    expect(focusLogLabel({ eventType: 'focus_return', details })).toBe('Saiu da tela da prova e voltou em 12 s')
+    expect(focusReturnLabel('')).toBe('Saiu da tela da prova e voltou')
+    expect(LOG_INFO.focus_return).toMatchObject({ pauses: false, informative: true, badge: 'destravou sozinha' })
+    const item = panelItem({ eventType: 'focus_return', details })
+    expect(isSuspiciousItem(item)).toBe(false)
+    expect(countsAsFocusExit(item)).toBe(false)
+    expect(buildAlerts([item])).toHaveLength(1)
+    expect(suspiciousCount(buildAlerts([item]))).toBe(0)
+    // A saída que travou continua contando (uma saída, uma volta).
+    expect(countsAsFocusExit(panelItem({ eventType: 'tab_blur', details: 'Aba oculta' }))).toBe(true)
+  })
+
+  it('saída com a acomodação de acessibilidade: aviso que não pausou, nem suspeito nem saída de foco, e não se junta às saídas que travaram', () => {
+    const marked = { eventType: 'tab_blur', details: 'Janela perdeu o foco (acomodação de acessibilidade: não pausa)', accommodation: true }
+    const markedFullscreen = { eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova (acomodação de acessibilidade: não pausa)', accommodation: true }
+    expect(isAccommodationLog(marked)).toBe(true)
+    expect(isAccommodationLog(markedFullscreen)).toBe(true)
+    expect(isAccommodationLog({ eventType: 'exam_left', details: 'x (acomodação de acessibilidade: não pausa)' })).toBe(false)
+    expect(isAccommodationLog({ eventType: 'tab_blur', details: 'Aba oculta' })).toBe(false)
+    expect(logLabel(marked)).toBe('Saiu da aba ou da janela (acomodação)')
+    expect(focusLogLabel(marked)).toBe('Saiu da aba ou da janela (acomodação)')
+    expect(logLabel(markedFullscreen)).toBe('Saiu da tela cheia (acomodação)')
+    expect(logInfoFor(marked)).toMatchObject({ pauses: false, informative: true, badge: 'acomodação: não pausou' })
+    const items = [panelItem(marked, 1), panelItem({ eventType: 'tab_blur', details: 'Aba oculta' }, 2)]
+    expect(items.map(countsAsFocusExit)).toEqual([false, true])
+    expect(isSuspiciousItem(items[0])).toBe(false)
+    const alerts = buildAlerts(items)
+    expect(alerts).toHaveLength(2)
+    expect(suspiciousCount(alerts)).toBe(1)
+  })
+
+  it('saída da tela cheia pela tecla Esc: "não travou a prova"; a saída comum continua como antes', () => {
+    const esc = { eventType: 'fullscreen_exit', details: 'Saiu da tela cheia pela tecla Esc', viaEscape: true }
+    expect(isEscapeExitLog(esc)).toBe(true)
+    expect(isEscapeExitLog({ eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova' })).toBe(false)
+    expect(logLabel(esc)).toBe('Saiu da tela cheia pela tecla Esc')
+    expect(focusLogLabel(esc)).toBe('Saiu da tela cheia pela tecla Esc')
+    expect(logInfoFor(esc)).toMatchObject({ pauses: false, badge: 'não travou a prova' })
+    expect(countsAsFocusExit(panelItem(esc))).toBe(false)
+    expect(isSuspiciousItem(panelItem(esc))).toBe(false)
+    const common = { eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova' }
+    expect(logInfoFor(common)).toBe(LOG_INFO.fullscreen_exit)
+    expect(logLabel(common)).toBe('Saiu da tela cheia')
+    expect(focusLogLabel({ eventType: 'exam_return' })).toBe('Retornou à prova')
+  })
+
+  it('o texto que o navegador do aluno manda não vira saída que não travou: só a marca do servidor vale', () => {
+    // O servidor travou estas saídas (sem viaEscape, sem a acomodação no cadastro), mesmo
+    // com o texto parecido com o das variantes que não pausam.
+    const forgedEsc = { eventType: 'fullscreen_exit', details: 'Saiu da tela cheia pela tecla Esc' }
+    const forgedAccommodation = { eventType: 'tab_blur', details: 'Aba oculta (acomodação de acessibilidade: não pausa)' }
+    expect(isEscapeExitLog(forgedEsc)).toBe(false)
+    expect(isAccommodationLog(forgedAccommodation)).toBe(false)
+    expect(logInfoFor(forgedEsc)).toBe(LOG_INFO.fullscreen_exit)
+    expect(logInfoFor(forgedAccommodation)).toBe(LOG_INFO.tab_blur)
+    expect(logLabel(forgedEsc)).toBe('Saiu da tela cheia')
+    expect(focusLogLabel(forgedAccommodation)).toBe('Foco perdido')
+    const items = [panelItem(forgedEsc, 1), panelItem(forgedAccommodation, 2)]
+    expect(items.map(countsAsFocusExit)).toEqual([true, true])
+    expect(items.every(isSuspiciousItem)).toBe(true)
+    // A marca que não é booleana também não vale.
+    expect(isEscapeExitLog({ ...forgedEsc, viaEscape: 'true' })).toBe(false)
+    expect(isAccommodationLog({ ...forgedAccommodation, accommodation: 1 })).toBe(false)
+  })
+
+  it('motivo da trava pelo código do evento vira texto; o texto do registro continua como veio', () => {
+    expect(lockReasonLabel('tab_blur')).toBe('Saiu da aba ou da janela da prova')
+    expect(lockReasonLabel('fullscreen_exit')).toBe('Saiu da tela cheia')
+    expect(lockReasonLabel('exam_left')).toBe('Saiu da prova')
+    expect(lockReasonLabel('Janela perdeu o foco')).toBe('Janela perdeu o foco')
   })
 })

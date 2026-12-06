@@ -986,7 +986,7 @@ function mergeRowsByKey(entry, restored, current) {
 //   atuais que o backup não tem, em ordem de hora. Restaurar dados não apaga o registro de
 //   quem fez o quê depois do backup (FUN-03, CONF-09), e por isso o grade_restore deixa
 //   de valer na lixeira de notas quando há restauração de backup depois dele
-//   (gradeTrashIndex em routes/admin.js). Outra coleção em 'merge' (Termos e Privacidade)
+//   (gradeTrashIndex em routes/adminSubmissions.js). Outra coleção em 'merge' (Termos e Privacidade)
 //   junta pela chave do registro;
 // - 'reset': volta vazia.
 // exact: a volta ao estado de antes quando a restauração falha no meio. Aí tudo é

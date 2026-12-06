@@ -745,3 +745,7 @@ O desligamento ordenado (`serverLifecycle.requestShutdown`, um só para Ctrl+C, 
 - [ ] Nenhum dado sensível (gabarito/token/senha) na resposta.
 - [ ] Erros em pt-BR com status adequado.
 - [ ] Teste em `test/backend/`.
+
+## Fase 4 — fundação
+
+- Divisão do `student.js` (F1c; ENG-11): nenhuma rota nem resposta mudou. As rotas do aluno moram em `studentSession.js` (sessão e conta), `studentExam.js` (prova), `studentContent.js` (conteúdo e acompanhamento) e `forum.js` (fórum), todos montados pelo `student.js`. No "Rotas das provas: índice", "as de prova do `student.js`" são as do `studentExam.js`, que o `npm run test:docs` lê nos quatro arquivos.

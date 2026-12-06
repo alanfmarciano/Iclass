@@ -2,8 +2,6 @@ const express = require('express');
 const db = require('../database.js');
 const { recordAudit } = require('../utils/audit.js');
 const {
-    DB_ADMINS_FILE,
-    readJSON,
     validateAdmin,
     issueAdminSession,
     SERVER_INSTANCE_ID,
@@ -255,7 +253,7 @@ function createAdminAccountsRouter() {
 
     router.get('/api/admin/accounts', (req, res) => {
         validateAdmin(req, res, () => {
-            const admins = readJSON(DB_ADMINS_FILE);
+            const admins = db.memory.admins;
             const now = Date.now();
             res.json(admins.map(account => {
                 const listed = {
@@ -367,7 +365,7 @@ function createAdminAccountsRouter() {
             const invalidCourse = findUnknownCourse(assignedCourseIds);
             if (invalidCourse) return res.status(400).json({ error: `Curso inexistente: ${invalidCourse}.` });
 
-            const admins = readJSON(DB_ADMINS_FILE);
+            const admins = db.memory.admins;
             const normalizedEmail = email.trim().toLowerCase();
             if (admins.some(account => account.email && account.email.toLowerCase() === normalizedEmail)) {
                 return res.status(400).json({ error: 'E-mail administrativo já cadastrado.' });
@@ -410,7 +408,7 @@ function createAdminAccountsRouter() {
             if (!requireAdminManager(res, currentAdmin)) return;
             const email = (req.body.email || '').trim().toLowerCase();
             if (!email) return res.status(400).json({ error: 'E-mail não informado.' });
-            const admins = readJSON(DB_ADMINS_FILE);
+            const admins = db.memory.admins;
             const account = admins.find(item => item.email && item.email.toLowerCase() === email);
             const assignmentsBefore = account ? assignmentSnapshot(account) : null;
             if (!account) return res.status(404).json({ error: 'Conta não encontrada.' });
@@ -562,7 +560,7 @@ function createAdminAccountsRouter() {
                 return res.status(400).json({ error: 'Você não pode excluir a sua própria conta conectada.' });
             }
 
-            const admins = readJSON(DB_ADMINS_FILE);
+            const admins = db.memory.admins;
             const target = admins.find(account => account.email && account.email.toLowerCase() === targetEmail);
             const adminCount = admins.filter(account => isFullAdmin(account)).length;
             if (target && isFullAdmin(target) && adminCount <= 1) {

@@ -56,6 +56,7 @@ const settingsUtil = require('../utils/settings.js');
 const academicCalendar = require('../utils/academicCalendar.js');
 const gradingRules = require('../utils/gradingRules.js');
 const { effectiveStructure } = require('../utils/classContent.js');
+const { studentInClassRoster } = require('../utils/classMembership.js');
 const {
     MANUAL_TYPE_LABELS,
     buildClassGradebook,
@@ -466,7 +467,7 @@ function planView(account, { course, cls, structure }) {
 function classGradebookFor(account, course, cls, structure) {
     const courseId = String(course.id);
     const submissions = scopeSubmissionsToContext(filterSubmissionsForAdmin(db.memory.submissions || [], account), contextScope(courseId, cls.name));
-    const students = filterStudentsForAdmin(db.memory.students || [], account).filter(student => studentInClass(student, cls));
+    const students = filterStudentsForAdmin(db.memory.students || [], account).filter(student => studentInClassRoster(student, cls.name, cls.courseId));
     const grading = gradingFor(course, cls, structure);
     return buildClassGradebook({
         students,
@@ -475,17 +476,6 @@ function classGradebookFor(account, course, cls, structure) {
         evaluations: db.memory.evaluations || {},
         applications: db.memory.examApplications || [],
         grading,
-    });
-}
-
-function studentInClass(student, cls) {
-    const raw = student && Array.isArray(student.classes) && student.classes.length ? student.classes : (student && student.studentClass ? [student.studentClass] : []);
-    const fallback = String((student && (student.courseId || student.currentCourseId)) || '').trim();
-    return raw.some(entry => {
-        const name = String(typeof entry === 'string' ? entry : (entry && (entry.name || entry.className)) || '').trim();
-        if (name !== cls.name) return false;
-        const entryCourse = String((typeof entry === 'object' && entry ? entry.courseId : '') || fallback).trim();
-        return !cls.courseId || !entryCourse || entryCourse === String(cls.courseId);
     });
 }
 

@@ -437,7 +437,7 @@ function profileHistory(entries, audience) {
 }
 
 // Nome de cada prova citada no arquivo ({ examKey: título }), como o portal mostra
-// (studentApplicationLabel, student.js): o título da avaliação; senão o nome da unidade
+// (studentApplicationLabel, utils/studentExamView.js): o título da avaliação; senão o nome da unidade
 // na estrutura da turma dele (com a troca de nome da turma) ou do curso; senão o código
 // com espaços no lugar de "_". Assim a versão para imprimir mostra "Avaliação 2" e não
 // "Avaliacao_FUTEC_2". Lê só a memória recebida.
