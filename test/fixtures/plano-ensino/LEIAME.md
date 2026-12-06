@@ -16,7 +16,9 @@ esperado.
 | `logo-teste.png` | PNG 1x1 de 72 bytes fixos, aceito pelo python-docx. Base64: `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AMgeHgK2AQUOEk8pAAAAAElFTkSuQmCC` |
 | `logo-invalido.png` | O texto `nao sou png` com extensão `.png` (caso o2) |
 | `gerar-esperado.py` | Script que gera `esperado/` rodando o gerador |
+| `gerar-esquema-bordas.py` | Script que gera `esperado/esquema-bordas.json` rodando o jsonschema (não precisa do gerador) |
 | `esperado/*.json` | Respostas do gerador: uma por arquivo de `entrada/` e `casos/`, mais `minimo__com-logo.json`, `lpv__com-logo.json` e `funcoes.json` |
+| `esperado/esquema-bordas.json` | Casos de borda do esquema, respondidos pelo jsonschema (`Draft202012Validator` com `FormatChecker`), não pelo gerador: `casos` são cópias de `entrada/minimo.json` com `operacoes` (`trocar`, `remover`, `numero`, este com o texto do número, como `4.0`), cada um com `esquema` e `inteiros` (números escritos com ponto onde o esquema pede `integer`); `avulsos` são esquemas pequenos para as palavras-chave que o esquema do plano não usa; `divergencia` marca onde o `re` do Python e a RegExp do JavaScript discordam. Gerado por `python -I -X utf8 gerar-esquema-bordas.py` nesta pasta |
 
 O `.gitattributes` desta pasta desliga a conversão de fim de linha: os arquivos ficam
 com os mesmos bytes no Windows.
@@ -84,6 +86,7 @@ lxml, jsonschema e Pillow:
 ```
 cd test/fixtures/plano-ensino
 python -I -X utf8 gerar-esperado.py <caminho do gerar_plano_ensino.py>
+python -I -X utf8 gerar-esquema-bordas.py
 ```
 
 O script usa uma pasta temporária própria (dentro de `TMPDIR`, se definido) e a apaga
