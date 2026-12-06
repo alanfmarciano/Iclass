@@ -135,6 +135,54 @@ test('[UC-PADROES-001] R1: API fora do Node 20.19 em código, package.json e wor
     assert.equal(padroes.verificarR1('docs/TESTES.md', PROMISE_WR).length, 0, 'documentação não é código');
 });
 
+test('[UC-PADROES-001] R1: glob do fs em várias linhas, por colchete, por nome guardado e por import(); citação em mensagem não conta', () => {
+    const G = GLOB.slice(1);
+    const contam = [
+        // Desestruturação em várias linhas, no estilo do repositório (rodada 2 do AG22).
+        ['const {', '    existsSync,', `    ${G}Sync,`, "} = require('node:fs');"].join('\n'),
+        ['const {', `    promises: { ${G} },`, "} = require('fs');"].join('\n'),
+        ['import {', `    ${G},`, '    readFile,', "} from 'node:fs/promises';"].join('\n'),
+        ["const arq = require('fs');", 'const {', `    ${G}Sync,`, '} = arq;'].join('\n'),
+        `fs['${G}']('x')`,
+        `fs.promises['${G}Sync']('x')`,
+        `const arquivos = require('fs'); arquivos${GLOB}Sync('x')`,
+        `(await import('node:fs/promises'))${GLOB}('x')`,
+        ["const m = await import('node:fs/promises');", `m${GLOB}('x')`].join('\n'),
+        `import('fs').then(({ ${G} }) => ${G}('x'))`,
+        `import('fs').then(mod => mod${GLOB}Sync('x'))`,
+        ["import * as arq from 'node:fs';", `arq${GLOB}Sync('x')`].join('\n'),
+        ["import { promises as pr } from 'fs';", `pr${GLOB}('x')`].join('\n'),
+        ["const { promises: pr } = require('fs');", `pr['${G}']('x')`].join('\n'),
+        ["const arq = require('fs');", 'const p2 = arq.promises;', `p2${GLOB}('x')`].join('\n'),
+    ];
+    for (const trecho of contam) {
+        const itens = padroes.verificarR1('backend/utils/listaArquivos.js', trecho);
+        assert.equal(itens.length, 1, `devia contar: ${trecho}`);
+        assert.equal(itens[0].detalhe, 'glob do fs');
+    }
+    // A linha do item é a do nome do glob, não a do '{'.
+    assert.deepEqual(linhasDosItens(padroes.verificarR1('backend/x.js', contam[0])), [3]);
+    assert.deepEqual(linhasDosItens(padroes.verificarR1('backend/x.js', contam[2])), [2]);
+
+    const naoContam = [
+        `const msg = 'sem ${WR} no Node 20'; // ok`,
+        `x(); // ${PROMISE_WR} não existe no Node 20.19`,
+        `const t = "${PROMISE_WR}" // string`,
+        `throw new Error('não use fs${GLOB}');`,
+        `const { ${G} } = pacote; minimatch${GLOB}('x');`,
+        `const { ${G} } = fs.readJson('x');`,
+        ['const {', '    existsSync,', `    ${G}o,`, "} = require('node:fs');"].join('\n'),
+        ['/*', `  fs${GLOB}('x') no bloco de comentário`, '*/'].join('\n'),
+        `const re = /fs${GLOB.replace('.', '\\.')}/;`,
+    ];
+    for (const trecho of naoContam) assert.deepEqual(padroes.verificarR1('backend/x.js', trecho), [], `não devia contar: ${trecho}`);
+    // O que é o próprio uso continua contando entre aspas: o módulo, a chave e a opção.
+    assert.equal(padroes.verificarR1('backend/x.js', `const p = Promise['${WR}']();`).length, 1);
+    assert.equal(padroes.verificarR1('backend/x.js', `const MOD = '${SQLITE}'; // guardado num nome`).length, 1);
+    assert.equal(padroes.verificarR1('backend/x.js', `spawn('node', ['${EXPERIMENTAL}']);`).length, 1);
+    assert.equal(padroes.verificarR1('package.json', JSON.stringify({ scripts: { lista: `node -e "require('fs')${GLOB}Sync('*')"` } }, null, 2)).length, 1);
+});
+
 test('[UC-PADROES-001] R2: marcador de conflito em qualquer arquivo de texto; sublinhado de título no .md não conta', () => {
     const conflito = ['a', `${MARCA_ABRE} HEAD`, 'b', MARCA_MEIO, 'c', `${MARCA_FECHA} fase4-x`, 'd'].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR2('backend/x.js', conflito)), [2, 4, 6]);
@@ -247,6 +295,36 @@ test('[UC-PADROES-001] R4 a R7 e R11: fetch cru, caixa do navegador, impressão 
     // Atributo do SVG: número sem unidade é px.
     const r11b = ['<text fontSize="14">a</text>', '<text fontSize={12} />', '<text fontSize="10px" />', '<text fontSize="0.875rem" />', '<text fontSize={tamanho} />', "<text fontSize={'11px'} />"].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/features/x/Grafico.jsx', r11b)), [1, 2, 3, 6]);
+});
+
+test('[UC-PADROES-001] R4 a R7 e R11: texto de tela e mensagem não contam; colchete, quebra de linha e forma curta contam', () => {
+    // Número com '#' no texto da tela não é cor; a cor entre aspas e no template de CSS é.
+    const r7 = [
+        '<td>Pedido #1234</td> <p>#123 item</p>',
+        '<td>',
+        '  Pedido #1234',
+        '</td>',
+        "<div style={{ border: '1px solid #ccc' }} />",
+        'const css = `',
+        '  color: #fff;',
+        '`;',
+        '<p>x</p> {/* #fff no comentário */}',
+    ].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR7('web/src/features/x/Tela.jsx', r7)), [5, 7]);
+
+    const r4 = ['const s = "use fetch(x)"', '<p>Faça o fetch (x)</p>', "  await fetch('/x')", "const f = () => fetch('/y')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR4('web/src/features/x/Tela.jsx', r4)), [3, 4]);
+
+    const r5 = ['<p>Um alert (importante)</p>', 'if (a > b) alert(1)', "const t = 'confirm(x)'", 'window.confirm', "('x')", "  alert('z')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR5('web/src/features/x/Tela.jsx', r5)), [2, 4, 6]);
+
+    const r6 = ["window['print']()", "const m = 'win.print()'", 'win.print', '()', '<p>Use o botão de print (Ctrl+P)</p>'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR6('web/src/features/x/Tela.jsx', r6)), [1, 3]);
+
+    const r11 = ['.a { font: 12px/1.2 sans-serif; }', '.b { font-size:12PX; }', '.c { font: inherit; }', '.d { font: bold 0.8rem/12px x; }', '.e { font: italic bold 11px x; }'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/styles/x.css', r11)), [1, 2, 5]);
+    const r11b = ['<p style={{ fontSize: `${n}px` }} />', '<text fontSize={`${n}px`} />', '<p style={{ fontSize: `${n}rem` }} />', 'x() // text-[11px] no comentário'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/features/x/Grafico.jsx', r11b)), [1, 2]);
 });
 
 test('[UC-PADROES-001] R9 e R10: tela grande sem teste, espaço no fim da linha e CRLF gravado no git', () => {
