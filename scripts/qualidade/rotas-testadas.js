@@ -13,7 +13,8 @@
 //                 recusa (saída 1) e não grava nada;
 //   --permitir-novas  com --atualizar, aceita rota nova na lista e lista cada uma que entrou
 //                 (só na criação da lista, na F0, ou quando a junção decide aceitar a dívida);
-//   --json        imprime o resumo em JSON;
+//   --json        imprime no stdout só o resumo em JSON (o progresso e a saída da suíte vão
+//                 para o stderr, para o stdout continuar sendo um JSON válido);
 //   --raiz <dir>  outro repositório (os testes desta conferência usam um de mentira).
 //
 // Regras (K4): toda rota do servidor (router.get/post/put/patch/delete em backend/routes e
@@ -262,8 +263,9 @@ function lerArgumentos(argv) {
     return opcoes;
 }
 
-// Roda node --test test/backend/*.test.js com a pré-carga gravando em dir.
-function rodarSuite(raiz, dir) {
+// Roda node --test test/backend/*.test.js com a pré-carga gravando em dir. Com
+// saidaNoErro (--json), a saída da suíte vai para o stderr: o stdout fica só com o JSON.
+function rodarSuite(raiz, dir, { saidaNoErro = false } = {}) {
     const pastaTestes = path.join(raiz, 'test', 'backend');
     const arquivos = fs.readdirSync(pastaTestes).filter(nome => nome.endsWith('.test.js')).sort()
         .map(nome => path.join('test', 'backend', nome));
@@ -276,7 +278,7 @@ function rodarSuite(raiz, dir) {
     // JSON.stringify protege espaço e barra invertida do Windows no NODE_OPTIONS.
     env.NODE_OPTIONS = `${env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ` : ''}--require ${JSON.stringify(PRECARGA)}`;
     const resultado = spawnSync(process.execPath, ['--test', '--test-reporter=dot', ...arquivos], {
-        cwd: raiz, env, stdio: ['ignore', 'inherit', 'inherit'],
+        cwd: raiz, env, stdio: ['ignore', saidaNoErro ? 2 : 'inherit', 'inherit'],
     });
     if (resultado.error) throw resultado.error;
     return resultado.status === 0;
@@ -297,8 +299,10 @@ function principal(argv = process.argv.slice(2)) {
     if (!dir) {
         temporario = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-rotas-'));
         dir = temporario;
-        console.log('Rodando a suíte do servidor com a pré-carga das rotas (node --test test/backend/*.test.js)...');
-        suiteOk = rodarSuite(opcoes.raiz, dir);
+        const progresso = 'Rodando a suíte do servidor com a pré-carga das rotas (node --test test/backend/*.test.js)...';
+        if (opcoes.json) console.error(progresso);
+        else console.log(progresso);
+        suiteOk = rodarSuite(opcoes.raiz, dir, { saidaNoErro: opcoes.json });
     } else if (!fs.existsSync(dir)) {
         console.error(`A pasta ${dir} não existe: rode a suíte com ICLASS_ROTAS_DIR=${dir} e a pré-carga antes.`);
         return 2;

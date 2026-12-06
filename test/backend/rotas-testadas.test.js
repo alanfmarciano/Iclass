@@ -8,8 +8,10 @@
 // passou a ter teste ou que sumiu só avisa (a lista só diminui), varredura fora da conta;
 // o --atualizar diz o que saiu e recusa rota que entraria na lista sem --permitir-novas; o
 // modo padrão roda a suíte com a pré-carga e reprova se ela falhar.
-// [UC-ROTASTESTE-003] o repositório: catálogo sem rota de caminho dinâmico e a lista bem
-// formada. A conferência inteira (a suíte com a pré-carga) roda pelo próprio script.
+// [UC-ROTASTESTE-003] o repositório: catálogo sem rota de caminho dinâmico, igual às rotas que
+// o createApp e o createBootApp montam de verdade (rota que o catálogo não acha sairia da
+// conferência sem aviso), e a lista bem formada. A conferência inteira (a suíte com a
+// pré-carga) roda pelo próprio script.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -380,12 +382,23 @@ test('[UC-ROTASTESTE-002] sem --dir o script roda a suíte do repositório com a
     assert.match(verde.saida, /Rodando a suíte do servidor com a pré-carga/);
     assert.match(verde.saida, /Rotas do servidor: 8; executadas por teste: 2; sem teste: 6 \(1 arquivos de teste medidos/);
 
+    // --json: o stdout é só o JSON (o progresso e os pontos do reporter vão para o stderr).
+    const verdeJson = rodarScript(['--raiz', raiz, '--json']);
+    assert.equal(verdeJson.status, 0, verdeJson.saida + verdeJson.erro);
+    const resumoVerde = JSON.parse(verdeJson.saida);
+    assert.deepEqual({ total: resumoVerde.total, testadas: resumoVerde.testadas, semTeste: resumoVerde.semTeste, arquivos: resumoVerde.arquivosDeTeste },
+        { total: 8, testadas: 2, semTeste: 6, arquivos: 1 });
+    assert.match(verdeJson.erro, /Rodando a suíte do servidor com a pré-carga/);
+
     fs.writeFileSync(path.join(pastaTestes, 'vermelho.test.js'), `
         require('node:test')('falha de propósito', () => { require('node:assert/strict').equal(1, 2); });
     `);
     const vermelho = rodarScript(['--raiz', raiz]);
     assert.equal(vermelho.status, 1, vermelho.saida + vermelho.erro);
     assert.match(vermelho.erro, /A suíte do servidor falhou/);
+    const vermelhoJson = rodarScript(['--raiz', raiz, '--json']);
+    assert.equal(vermelhoJson.status, 1, vermelhoJson.saida + vermelhoJson.erro);
+    assert.match(JSON.parse(vermelhoJson.saida).problemas.join('\n'), /A suíte do servidor falhou/);
     const atualizar = rodarScript(['--raiz', raiz, '--atualizar']);
     assert.equal(atualizar.status, 1);
     assert.doesNotMatch(atualizar.saida, /Lista regravada/, 'com a suíte vermelha a lista não é regravada');
@@ -400,4 +413,49 @@ test('[UC-ROTASTESTE-003] o catálogo do servidor não tem rota de caminho dinâ
     const chaves = new Set(catalogo.map(rota => rota.chave));
     // D5: rota da lista que saiu do código não reprova; avisa para a junção regravar.
     lista.rotas.filter(rota => !chaves.has(rota)).forEach(rota => console.warn(`Aviso: ${rota} está em ${rotas().LISTA_RELATIVA} mas não existe mais no código.`));
+});
+
+// Percorre a pilha do createApp e do createBootApp num processo à parte (pasta de dados
+// temporária, TEST_MODE para as rotas de teste existirem) e devolve as chaves "MÉTODO /caminho".
+function rotasMontadas(t) {
+    const dados = pastaTemporaria(t, 'iclass-rotas-pilha-');
+    const programa = `
+        const { createApp, createBootApp } = require(${JSON.stringify(path.join(RAIZ, 'backend', 'server.js'))});
+        const chaves = new Set();
+        const andar = pilha => {
+            for (const camada of pilha || []) {
+                if (camada.route) {
+                    const metodos = Object.keys(camada.route.methods).filter(metodo => camada.route.methods[metodo]);
+                    const caminhos = Array.isArray(camada.route.path) ? camada.route.path : [camada.route.path];
+                    for (const metodo of metodos) for (const caminho of caminhos) chaves.add((metodo === '_all' ? 'ALL' : metodo.toUpperCase()) + ' ' + caminho);
+                } else if (camada.handle && camada.handle.stack) andar(camada.handle.stack);
+            }
+        };
+        for (const app of [createApp(), createBootApp()]) andar((app.router || app._router).stack);
+        process.stdout.write(JSON.stringify([...chaves].sort()), () => process.exit(0));
+    `;
+    const resultado = spawnSync(process.execPath, ['-e', programa], {
+        cwd: RAIZ,
+        encoding: 'utf8',
+        timeout: 60000,
+        env: ambiente({
+            ICLASS_DATA_DIR: dados,
+            ICLASS_CONTENT_DIR: path.join(dados, 'content'),
+            ICLASS_ARCHIVE_DIR: path.join(dados, 'archives'),
+            TEST_MODE: '1',
+        }),
+    });
+    assert.equal(resultado.status, 0, resultado.stderr);
+    return JSON.parse(resultado.stdout);
+}
+
+test('[UC-ROTASTESTE-003] o catálogo lido do código é igual às rotas que o servidor monta', t => {
+    const montadas = new Set(rotasMontadas(t));
+    const catalogo = new Set(rotas().catalogoDeRotas(RAIZ).rotas.map(rota => rota.chave));
+    assert.ok(montadas.size > 300, `o servidor montou só ${montadas.size} rotas`);
+    assert.deepEqual([...montadas].filter(chave => !catalogo.has(chave)).sort(), [],
+        'rota montada que o catálogo não acha (roteador com outro nome de variável, router.route(...), caminho em variável): '
+        + 'a conferência ficaria cega para ela. Use router.get/post/... num roteador chamado router, ou ensine o catálogo.');
+    assert.deepEqual([...catalogo].filter(chave => !montadas.has(chave)).sort(), [],
+        'rota do catálogo que o servidor não monta (código morto ou comentário fora do padrão)');
 });
