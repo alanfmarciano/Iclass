@@ -7,8 +7,8 @@
 // - leitura: formulários e textos (max-w-4xl, 896 px);
 // - padrao: listas e telas mistas (max-w-6xl, 1152 px), o padrão;
 // - largo: tabelas e quadros largos (o quadro inteiro, 1500 px).
-// O quadro só se centraliza quando a área da página passa de 1500 px (monitor grande), e
-// mesmo assim igual em todas as telas. Página nova já nasce com <PageContainer> na raiz;
+// O quadro também fica à esquerda (desenho G4, D5): em monitor grande a sobra fica à direita
+// e o título não se afasta da borda. Página nova já nasce com <PageContainer> na raiz;
 // a guarda em PageContainer.test.jsx reprova a página do painel cuja raiz não é ele (e,
 // com isso, max-w com mx-auto na raiz). className leva o espaçamento da página
 // (space-y-6, pb-28...), nunca largura nem centralização.
@@ -27,7 +27,7 @@ export function pageContainerSize(size) {
 export function PageContainer({ size = PAGE_CONTAINER_DEFAULT_SIZE, className = '', children, ...rest }) {
   const resolved = pageContainerSize(size)
   return (
-    <div className="mx-auto w-full max-w-[1500px]" data-page-frame="">
+    <div className="w-full max-w-[1500px]" data-page-frame="">
       <div {...rest} data-page-container={resolved} className={['w-full min-w-0', PAGE_CONTAINER_SIZES[resolved], className].filter(Boolean).join(' ')}>
         {children}
       </div>
