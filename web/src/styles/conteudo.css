@@ -27,7 +27,7 @@
 .tabela-rolagem > table { margin: 0; }
 .tabela-rolagem:focus-visible,
 .prose-iclass pre:focus-visible,
-.prose-iclass math:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.prose-iclass math:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* Cores do código (fase 4, AG6; CRIT-10, contrato C-G3-6): markdownToHtml no modo leitor
    põe <span class="tk-kw|tk-str|tk-com|tk-num|tk-fn"> nos blocos com linguagem
@@ -90,7 +90,7 @@
   font: inherit; font-weight: 500; cursor: pointer;
 }
 .codigo-copiar:hover { background: var(--surface); }
-.codigo-copiar:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.codigo-copiar:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .codigo-copiar::after { content: 'Copiar'; }
 .codigo-copiar[data-estado='copiado']::after { content: 'Copiado'; }
 .codigo-copiar svg { width: 1rem; height: 1rem; flex-shrink: 0; }

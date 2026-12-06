@@ -14,9 +14,10 @@ const {
 } = require('./support/acessibilidade');
 
 // Dívida de contraste do /login no tema claro, medida com o fundo neutralizado em 30/11/2026
-// (texto "subtle" sobre os cartões de vidro e o selo verde). A correção é do F2a (tokens de
-// contraste, G2); aqui a contagem só reprova se subir. O tema escuro não tem dívida.
-const DIVIDA_CONTRASTE_LOGIN_CLARO = { 1280: 8, 375: 1 };
+// (texto "subtle" sobre os cartões de vidro e o selo verde): era 8 a 1280 px e 1 a 375 px,
+// zerada pelos tokens de contraste do F2a (C-TOKENS); a contagem só reprova se subir. O
+// tema escuro não tem dívida.
+const DIVIDA_CONTRASTE_LOGIN_CLARO = { 1280: 0, 375: 0 };
 
 async function estadoVisual(page) {
     return page.evaluate(() => ({

@@ -140,7 +140,7 @@ function examBoardStatus(cfg) {
   return BOARD_STATUS[s] ? s : 'none'
 }
 // cor de referência por módulo, só para o visual do painel (ciclo determinístico).
-const MODULE_ACCENTS = ['var(--primary)', 'var(--info)', 'var(--violet, #a78bfa)', 'var(--success)', 'var(--warning)']
+const MODULE_ACCENTS = ['var(--primary-text)', 'var(--info)', 'var(--early)', 'var(--success)', 'var(--warning)']
 
 function clampCount(value, max) {
   return Math.max(1, Math.min(Number(value) || 1, Math.max(1, max || 1)))

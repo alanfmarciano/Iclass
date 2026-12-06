@@ -87,7 +87,7 @@ export function sectionsFromSummary(summary) {
 // Chave do grupo de tentativas: mesma aplicacao = mesmo grupo (espelha attemptGroupKey do backend).
 const groupKeyOf = (s) => String(s.applicationId || s.examKey || '')
 const POLICY_LABEL = { highest: 'Maior nota', latest: 'Última tentativa', average: 'Média das tentativas', selected: 'Selecionada pelo professor' }
-const MOD_ACCENTS = ['var(--info)', 'var(--success)', 'var(--warning)', 'var(--primary)', 'var(--danger)']
+const MOD_ACCENTS = ['var(--info)', 'var(--success)', 'var(--warning)', 'var(--primary-text)', 'var(--danger)']
 // Mesmo arredondamento do boletim e de Resultados (7,35 -> 7,4).
 const fmtGrade = (n) => fmtGradeValue(n)
 const BAND_CLASS = { excelente: 'g-success', bom: 'g-info', suficiente: 'g-warning', abaixo: 'g-danger', muito_abaixo: 'g-danger' }

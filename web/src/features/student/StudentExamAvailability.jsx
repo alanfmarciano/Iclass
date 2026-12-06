@@ -55,7 +55,7 @@ export function ExamAvailabilityPopup({ application, count = 1, now = Date.now()
         <button
           type="button"
           onClick={() => onOpen?.(application)}
-          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-bold transition active:translate-y-px ${paused ? 'bg-warning text-white hover:brightness-105' : 'bg-primary text-primary-fg hover:bg-primary-hover'}`}
+          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-bold transition active:translate-y-px ${paused ? 'bg-warning text-warning-fg hover:brightness-105' : 'bg-primary text-primary-fg hover:bg-primary-hover'}`}
         >
           <ClipboardList size={16} aria-hidden="true" className="hidden sm:block" />
           {actionLabel}

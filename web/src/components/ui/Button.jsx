@@ -3,7 +3,7 @@ import { cn } from '../../lib/cn'
 const VARIANTS = {
   primary: 'bg-primary text-primary-fg shadow-[0_8px_22px_var(--primary-glow)] hover:bg-primary-hover',
   secondary: 'bg-surface-raised text-text border border-border hover:border-[var(--border-strong)] hover:bg-surface-2',
-  destructive: 'bg-danger text-white shadow-[0_8px_22px_var(--danger-soft)] hover:brightness-110',
+  destructive: 'bg-danger text-danger-fg shadow-[0_8px_22px_var(--danger-soft)] hover:brightness-110',
   ghost: 'text-muted hover:bg-surface-2 hover:text-text',
 }
 const SIZES = { sm: 'h-8 px-3 text-sm', md: 'h-[38px] px-4 text-sm', lg: 'h-11 px-5 text-base' }

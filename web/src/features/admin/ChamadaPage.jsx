@@ -588,7 +588,7 @@ export default function ChamadaPage() {
               <div className="flex flex-wrap gap-2 items-center bg-surface-2 border border-border rounded-xl p-2.5">
                 <div className="flex items-center gap-2 bg-surface border border-border rounded-md px-2.5 h-9 flex-1 min-w-[170px] max-w-[260px]">
                   <Search size={14} className="text-subtle shrink-0" />
-                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar aluno…" aria-label="Buscar aluno" className="bg-transparent border-none outline-none text-sm text-text w-full" />
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar aluno…" aria-label="Buscar aluno" className="bg-transparent border-none text-sm text-text w-full" />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {FILTROS.map((f) => (

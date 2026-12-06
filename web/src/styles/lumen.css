@@ -26,12 +26,17 @@
   --text-subtle: #626862;
   --info: #3048e8;
   --info-soft: rgba(48, 72, 232, .10);
-  --success: #0c7752;
-  --success-soft: rgba(12, 119, 82, .10);
-  --warning: #986000;
-  --warning-soft: rgba(152, 96, 0, .10);
-  --danger: #c83f4a;
-  --danger-soft: rgba(200, 63, 74, .10);
+  /* Fase 4 (F2a, C-TOKENS): verde, laranja e vermelho mais fechados para passar de 4,6:1
+     também sobre o próprio -soft (antes #0c7752, #986000 e #c83f4a: 4,4, 4,1 e 3,9:1).
+     Os -fg (texto sobre o semântico cheio) vêm de tokens.css. */
+  --success: #0c7250;
+  --success-soft: rgba(12, 114, 80, .10);
+  --warning: #8e5900;
+  --warning-soft: rgba(142, 89, 0, .10);
+  --danger: #b5343f;
+  --danger-soft: rgba(181, 52, 63, .10);
+  /* Foco do Lumen: anel de 3px na cor do texto (contraste máximo nos dois temas). */
+  --focus-ring: var(--text);
   --shadow-card: 0 1px 2px rgba(23, 26, 36, .05), 0 8px 24px rgba(23, 26, 36, .045);
   --shadow-float: 0 24px 65px rgba(23, 26, 36, .16);
 }
@@ -63,6 +68,7 @@
   --warning-soft: rgba(255, 202, 103, .12);
   --danger: #ff858c;
   --danger-soft: rgba(255, 133, 140, .12);
+  --focus-ring: var(--text);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, .18), 0 10px 30px rgba(0, 0, 0, .15);
   --shadow-float: 0 26px 70px rgba(0, 0, 0, .36);
 }
@@ -76,7 +82,7 @@
 }
 
 [data-interface='lumen'] :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 3px solid var(--text);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -257,7 +263,7 @@
 
 [data-interface='lumen'] .lumen-nav-link:hover { color: var(--text); transform: translateY(-1px); }
 [data-interface='lumen'] .lumen-nav-link.is-active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
-[data-interface='lumen'] .lumen-nav-link.is-active svg { color: var(--lumen-cobalt); }
+[data-interface='lumen'] .lumen-nav-link.is-active svg { color: var(--primary-text); }
 /* Número de um item da barra de cima (Mensagens do professor no modo instituição). */
 [data-interface='lumen'] .lumen-nav-link .lumen-nav-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 760; line-height: 18px; text-align: center; }
 
@@ -395,7 +401,7 @@
   text-transform: uppercase;
 }
 
-[data-interface='lumen'] .lumen-page-context span { color: var(--lumen-cobalt); }
+[data-interface='lumen'] .lumen-page-context span { color: var(--primary-text); }
 [data-interface='lumen'] .lumen-page-context span::after { margin-left: 8px; color: var(--text-subtle); content: '/'; }
 [data-interface='lumen'] .lumen-page-context strong { color: var(--text-subtle); font-weight: 700; }
 
@@ -433,7 +439,7 @@
 }
 
 [data-interface='lumen'] .lumen-menu-head > div { display: grid; }
-[data-interface='lumen'] .lumen-menu-head span { color: var(--lumen-cobalt); font-size: 9px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+[data-interface='lumen'] .lumen-menu-head span { color: var(--primary-text); font-size: 9px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
 [data-interface='lumen'] .lumen-menu-head strong { margin-top: 5px; color: var(--text); font-size: 19px; letter-spacing: -.035em; }
 [data-interface='lumen'] .lumen-menu-groups { display: grid; gap: 20px; overflow-y: auto; padding: 20px; }
 [data-interface='lumen'] .lumen-menu-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
@@ -456,7 +462,7 @@
 [data-interface='lumen'] .lumen-menu-link:hover { border-color: var(--border); background: var(--surface-2); color: var(--text); transform: translateY(-1px); }
 [data-interface='lumen'] .lumen-menu-link.is-active { background: var(--lumen-ink); color: var(--surface); }
 [data-interface='lumen'][data-theme='dark'] .lumen-menu-link.is-active { color: #171a24; }
-[data-interface='lumen'] .lumen-menu-icon { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 10px; background: var(--surface-2); color: var(--lumen-cobalt); }
+[data-interface='lumen'] .lumen-menu-icon { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 10px; background: var(--surface-2); color: var(--primary-text); }
 [data-interface='lumen'] .lumen-menu-link.is-active .lumen-menu-icon { background: var(--lumen-lime); color: var(--lumen-lime-ink); }
 [data-interface='lumen'] .lumen-menu-footer { display: flex; align-items: center; gap: 7px; padding: 14px 20px; border-top: 1px solid var(--border); color: var(--text-subtle); font-size: 10px; }
 [data-interface='lumen'] .lumen-menu-footer button { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 11px; }

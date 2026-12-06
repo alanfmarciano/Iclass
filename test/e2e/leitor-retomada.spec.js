@@ -12,9 +12,10 @@ const COURSE = 'curso_legacy_01';
 const UNIT = 'Apostila_FECOP_4';
 const MOBILE = { viewport: { width: 375, height: 700 }, hasTouch: true, isMobile: true };
 const DESKTOP = { viewport: { width: 1280, height: 900 } };
-// O leitor tem dívida de contraste anterior ao AG3 no tema claro (a dica "Clique em um
+// O leitor tinha dívida de contraste anterior ao AG3 no tema claro (a dica "Clique em um
 // parágrafo" e o selo "Concluída" no texto; no computador, a barra lateral e o caminho do
-// topo), que é do F2a: aqui só se exige que nenhum nó com contraste baixo seja do aviso.
+// topo). Os tokens de contraste do F2a (C-TOKENS) zeraram: agora o axe inteiro vale, e o
+// aviso continua conferido à parte (nenhum nó com contraste baixo dentro dele).
 
 // Apostila longa: 6 seções com 6 parágrafos cada (o 20º fica bem abaixo da primeira tela).
 const APOSTILA = ['# Retomada da leitura', ''];
@@ -133,7 +134,7 @@ for (const [nome, options] of [['celular 375 px', MOBILE], ['computador 1280 px'
                     try { return !!document.querySelector(alvo)?.closest('[data-testid="aviso-retomada"]'); } catch { return false; }
                 }), contraste ? contraste.alvos : []);
                 expect(noAviso, `Contraste baixo no aviso de retomada: ${descreverResultado(resultado)}`).toEqual([]);
-                esperarSemViolacoes(resultado, { ignorar: ['color-contrast'] });
+                esperarSemViolacoes(resultado);
             }
             await expect(aviso).toBeVisible();
 

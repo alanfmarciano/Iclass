@@ -1,6 +1,18 @@
 /* ============================================================
    ICLASS DESIGN SYSTEM — premium, calm and brandable.
    BrandingProvider may override the semantic accent tokens.
+
+   Contraste (fase 4, F2a; contratos C-TOKENS e C-FOCO do G2: ACS-06, ACS-07):
+   - texto: --text, --text-muted, --text-subtle e os semânticos (--success, --warning,
+     --danger, --info, --early) passam de 4,6:1 sobre --bg, --surface, --surface-2, a barra
+     lateral, o vidro e o próprio -soft (web/src/styles/tokens.contrast.test.js confere;
+     cor nova só com teste ali);
+   - texto sobre fundo semântico cheio (bg-danger, bg-warning...): --<semântico>-fg (branco
+     no claro, quase preto no escuro). text-white sobre fundo semântico é proibido
+     (test/backend/contrato-acessibilidade.test.js);
+   - texto na cor da escola: --primary-text (Tailwind text-primary). --primary continua a
+     cor exata da escola para fundos, botões e logos;
+   - foco visível: --focus-ring (anel global em index.css).
    ============================================================ */
 :root,
 [data-theme='dark'] {
@@ -10,6 +22,12 @@
   --primary-fg: #160507;
   --primary-soft: rgba(255, 77, 87, .14);
   --primary-glow: rgba(255, 77, 87, .22);
+  /* Texto na cor da escola: --primary-text-dark (calculada pelo BrandingProvider, B14) ou,
+     sem ela, a cor da escola clareada até a luminosidade OKLab 0,78 (só se for mais escura;
+     cor que já passa fica igual), o que dá 4,6:1 ou mais sobre as superfícies escuras.
+     Navegador sem cor relativa (CSS Color 5): a própria --primary, como antes. */
+  --primary-text-auto: var(--primary);
+  --primary-text: var(--primary-text-dark, var(--primary-text-auto));
   --bg: #090b10;
   --surface: #11141c;
   --surface-2: #191e29;
@@ -32,6 +50,14 @@
   /* Saída antecipada — status de presença sem equivalente semântico nos demais tokens. */
   --early: #c08cff;
   --early-soft: rgba(192, 140, 255, .14);
+  /* Texto sobre o semântico cheio: no escuro os semânticos são claros (branco sobre
+     #ff6670 dava 2,84:1), então o texto é quase preto. */
+  --success-fg: #14161c;
+  --warning-fg: #14161c;
+  --danger-fg: #14161c;
+  --info-fg: #14161c;
+  --early-fg: #14161c;
+  --focus-ring: #63b3ff;
   --shadow-card: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 18px 44px rgba(0, 0, 0, .18);
   --shadow-float: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 28px 70px rgba(0, 0, 0, .38);
 }
@@ -43,6 +69,10 @@
   --primary-fg: #ffffff;
   --primary-soft: rgba(229, 72, 80, .09);
   --primary-glow: rgba(229, 72, 80, .14);
+  /* Texto na cor da escola no claro: --primary-text-light (BrandingProvider, B14) ou a cor
+     da escola escurecida até a luminosidade OKLab 0,45 (só se for mais clara). */
+  --primary-text-auto: var(--primary);
+  --primary-text: var(--primary-text-light, var(--primary-text-auto));
   --bg: #f4f5f7;
   --surface: #ffffff;
   --surface-2: #f0f2f5;
@@ -53,18 +83,42 @@
   --border-strong: rgba(22, 28, 45, .14);
   --text: #171a21;
   --text-muted: #596273;
-  --text-subtle: #8790a0;
-  --success: #16875f;
-  --success-soft: rgba(22, 135, 95, .09);
-  --danger: #cf3943;
-  --danger-soft: rgba(207, 57, 67, .09);
-  --warning: #a5650c;
-  --warning-soft: rgba(165, 101, 12, .1);
-  --info: #176fba;
-  --info-soft: rgba(23, 111, 186, .09);
+  /* Valores de antes da fase 4 (F2a) entre parênteses: reprovavam o AA nos fundos -soft
+     e no --surface-2. */
+  --text-subtle: #5f6776; /* (#8790a0, 2,87:1 sobre --surface-2) */
+  --success: #137351; /* (#16875f) */
+  --success-soft: rgba(19, 115, 81, .09);
+  --danger: #ba2d36; /* (#cf3943) */
+  --danger-soft: rgba(186, 45, 54, .09);
+  --warning: #8d560a; /* (#a5650c) */
+  --warning-soft: rgba(141, 86, 10, .1);
+  --info: #1567ac; /* (#176fba) */
+  --info-soft: rgba(21, 103, 172, .09);
   /* Saída antecipada — status de presença sem equivalente semântico nos demais tokens. */
-  --early: #7c3aed;
-  --early-soft: rgba(124, 58, 237, .1);
+  --early: #7733ec; /* (#7c3aed) */
+  --early-soft: rgba(119, 51, 236, .1);
+  --success-fg: #ffffff;
+  --warning-fg: #ffffff;
+  --danger-fg: #ffffff;
+  --info-fg: #ffffff;
+  --early-fg: #ffffff;
+  --focus-ring: #1567ac;
   --shadow-card: 0 1px 0 rgba(255, 255, 255, .8) inset, 0 12px 32px rgba(30, 38, 55, .055);
   --shadow-float: 0 1px 0 rgba(255, 255, 255, .9) inset, 0 28px 70px rgba(30, 38, 55, .14);
+}
+
+/* Cor relativa (CSS Color 5; Chrome 119, Firefox 128, Safari 18): --primary-text calculado
+   da cor da escola no próprio CSS, para valer antes do BrandingProvider (B14) e em qualquer
+   cor que a escola escolher. OKLab e não OKLCH: o tom de um cinza sai como 'none' no OKLCH
+   e o axe-core não lê. Os limites (0,45 e 0,78) foram medidos no Chromium com 682 cores
+   (tons a cada 15°, 4 saturações, 7 luminosidades): pior caso 4,7:1 no claro e 4,6:1 no
+   escuro, inclusive sobre o --primary-soft; tokens.contrast.test.js repete a conta. */
+@supports (color: oklab(from red l a b)) {
+  :root,
+  [data-theme='dark'] {
+    --primary-text-auto: oklab(from var(--primary) max(l, 0.78) a b);
+  }
+  [data-theme='light'] {
+    --primary-text-auto: oklab(from var(--primary) min(l, 0.45) a b);
+  }
 }

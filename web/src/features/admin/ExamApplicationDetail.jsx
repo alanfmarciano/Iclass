@@ -241,7 +241,7 @@ export function ExamApplicationDetail({ entry, title, subtitle, onBack, onReprin
                           >
                             <span
                               className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-xs font-bold uppercase ${
-                                alt.isCorrect ? 'bg-success text-white' : 'bg-surface-2 text-text'
+                                alt.isCorrect ? 'bg-success text-success-fg' : 'bg-surface-2 text-text'
                               }`}
                             >
                               {letter}

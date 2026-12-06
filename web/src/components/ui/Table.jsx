@@ -72,7 +72,7 @@ export function DataTable({
         <div className="flex items-center gap-2 mb-3 h-[38px] px-3 rounded-md bg-surface border border-border max-w-xs">
           <Search size={16} className="text-subtle" />
           <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} placeholder="Buscar…"
-            className="bg-transparent text-sm text-text placeholder:text-subtle w-full outline-none" aria-label="Buscar" />
+            className="bg-transparent text-sm text-text placeholder:text-subtle w-full" aria-label="Buscar" />
         </div>
       )}
       <div className="overflow-x-auto border border-border rounded-lg">

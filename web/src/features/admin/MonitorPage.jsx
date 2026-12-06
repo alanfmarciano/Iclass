@@ -284,7 +284,7 @@ function KeystrokeViewer({ events, row, loading, logs: liveLogs, emptyText = 'Ne
       <div className="flex items-center gap-3 flex-wrap">
         <div className="inline-flex bg-surface-2 border border-border rounded-lg p-1">
           <button onClick={() => setTab('resumo')} className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition ${tab === 'resumo' ? 'bg-primary text-primary-fg' : 'text-muted hover:text-text'}`}>
-            Resumo {suspCount > 0 && <span className="font-mono text-[10px] rounded px-1.5 bg-danger text-white">{suspCount}</span>}
+            Resumo {suspCount > 0 && <span className="font-mono text-[10px] rounded px-1.5 bg-danger text-danger-fg">{suspCount}</span>}
           </button>
           <button onClick={() => setTab('stream')} className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition ${tab === 'stream' ? 'bg-primary text-primary-fg' : 'text-muted hover:text-text'}`}>
             Fluxo completo

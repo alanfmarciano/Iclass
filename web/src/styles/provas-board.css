@@ -49,6 +49,9 @@
   color: var(--text-subtle);
 }
 .pvb-search input { flex: 1; background: transparent; border: 0; outline: 0; color: var(--text); font-size: 13px; }
+/* O campo não tem contorno próprio: o foco aparece na caixa inteira (fase 4, F2a; G1 D15,
+   ACS-17; contrato C-FOCO). */
+.pvb-search:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .pvb-search input::placeholder { color: var(--text-subtle); }
 
 .pvb-filter { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
@@ -67,7 +70,10 @@
 }
 .pvb-chip:hover { border-color: var(--border-strong); color: var(--text); }
 .pvb-chip .pvb-cdot { width: 7px; height: 7px; border-radius: 50%; background: var(--sc, currentColor); }
-.pvb-chip.active { border-color: color-mix(in srgb, var(--sc, var(--primary)) 55%, transparent); background: color-mix(in srgb, var(--sc, var(--primary)) 14%, transparent); color: var(--sc, var(--primary)); }
+/* Texto na cor do módulo ou do status sobre o fundo tingido com a mesma cor (fase 4, F2a;
+   C-TOKENS): 70% da cor e 30% da cor do texto comum, o que dá 4,9:1 ou mais nos dois temas
+   mesmo com o tingido do quadro somado ao do selo. */
+.pvb-chip.active { border-color: color-mix(in srgb, var(--sc, var(--primary)) 55%, transparent); background: color-mix(in srgb, var(--sc, var(--primary)) 14%, transparent); color: color-mix(in srgb, var(--sc, var(--primary-text)) 70%, var(--text)); }
 .pvb-chip .pvb-count { font-size: 11px; font-weight: 800; opacity: .8; }
 
 .pvb-view { display: inline-flex; margin-left: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 2px; }
@@ -80,7 +86,7 @@
 /* ---------- MODULE SECTIONS ---------- */
 .pvb-board { display: flex; flex-direction: column; gap: 14px; }
 .pvb-mod {
-  --mc: var(--primary);
+  --mc: var(--primary-text);
   border: 1px solid color-mix(in srgb, var(--mc) 22%, var(--border));
   border-radius: 16px;
   overflow: hidden;
@@ -95,7 +101,7 @@
   transition: .15s;
 }
 .pvb-mod-head:hover { background: linear-gradient(90deg, color-mix(in srgb, var(--mc) 18%, transparent), rgba(0,0,0,0) 55%); }
-.pvb-mbadge { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 800; font-size: 13px; color: var(--mc); background: color-mix(in srgb, var(--mc) 16%, transparent); border: 1px solid color-mix(in srgb, var(--mc) 32%, transparent); flex-shrink: 0; }
+.pvb-mbadge { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 800; font-size: 13px; color: color-mix(in srgb, var(--mc) 70%, var(--text)); background: color-mix(in srgb, var(--mc) 16%, transparent); border: 1px solid color-mix(in srgb, var(--mc) 32%, transparent); flex-shrink: 0; }
 .pvb-mtitle { flex: 1; min-width: 0; }
 .pvb-mtitle .pvb-mname { font-size: 14.5px; font-weight: 700; color: var(--text); }
 .pvb-mtitle .pvb-msub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
@@ -103,7 +109,7 @@
 .pvb-mstat { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
 .pvb-mstat .pvb-mv { font-size: 14px; font-weight: 800; color: var(--text); }
 .pvb-mstat .pvb-mk { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-subtle); font-weight: 700; }
-.pvb-mcount { font-size: 11.5px; font-weight: 800; color: var(--mc); background: color-mix(in srgb, var(--mc) 14%, transparent); padding: 6px 12px; border-radius: 20px; border: 1px solid color-mix(in srgb, var(--mc) 30%, transparent); white-space: nowrap; }
+.pvb-mcount { font-size: 11.5px; font-weight: 800; color: color-mix(in srgb, var(--mc) 70%, var(--text)); background: color-mix(in srgb, var(--mc) 14%, transparent); padding: 6px 12px; border-radius: 20px; border: 1px solid color-mix(in srgb, var(--mc) 30%, transparent); white-space: nowrap; }
 .pvb-chev { color: var(--text-subtle); display: grid; place-items: center; transition: transform .2s; transform: rotate(90deg); }
 .pvb-mod.collapsed .pvb-chev { transform: rotate(0deg); }
 .pvb-mod.collapsed .pvb-mod-body { display: none; }
@@ -142,14 +148,15 @@
 .pvb-board.grid .pvb-exam:hover { border-color: var(--border-strong); }
 .pvb-board.grid .pvb-emeta { white-space: normal; }
 
-/* status pill */
+/* status pill: o fundo suave fica por cima da superfície (e não sobre o módulo tingido),
+   para o selo ter o mesmo contraste em qualquer módulo (fase 4, F2a). */
 .pvb-st { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .pvb-st .pvb-sdot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.pvb-st.success { background: var(--success-soft); color: var(--success); }
-.pvb-st.warning { background: var(--warning-soft); color: var(--warning); }
-.pvb-st.info    { background: var(--info-soft);    color: var(--info); }
+.pvb-st.success { background: linear-gradient(var(--success-soft), var(--success-soft)) var(--surface); color: var(--success); }
+.pvb-st.warning { background: linear-gradient(var(--warning-soft), var(--warning-soft)) var(--surface); color: var(--warning); }
+.pvb-st.info    { background: linear-gradient(var(--info-soft), var(--info-soft)) var(--surface);    color: var(--info); }
 .pvb-st.neutral { background: var(--surface-2);    color: var(--text-muted); }
-.pvb-st.danger  { background: var(--danger-soft);  color: var(--danger); }
+.pvb-st.danger  { background: linear-gradient(var(--danger-soft), var(--danger-soft)) var(--surface);  color: var(--danger); }
 .pvb-st.success .pvb-sdot { animation: pvb-pulse 1.6s infinite; }
 @keyframes pvb-pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 
@@ -173,11 +180,11 @@
 /* ---------- GRUPO DE TENTATIVAS ---------- */
 .pvb-attgroup { grid-column: 1 / -1; background: var(--surface); border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border)); border-radius: 13px; overflow: hidden; }
 .ag-top { display: flex; align-items: center; gap: 12px; padding: 12px 15px; border-bottom: 1px solid var(--border); }
-.ag-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--primary-soft); display: grid; place-items: center; color: var(--primary); flex: none; }
+.ag-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--primary-soft); display: grid; place-items: center; color: var(--primary-text); flex: none; }
 .ag-ttl { flex: 1; min-width: 0; }
 .ag-ttl .n { font-size: 13.5px; font-weight: 700; color: var(--text); }
 .ag-ttl .m { font-size: 11.5px; color: var(--text-subtle); margin-top: 2px; }
-.ag-policy { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; padding: 5px 11px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); white-space: nowrap; }
+.ag-policy { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; padding: 5px 11px; border-radius: 999px; background: var(--primary-soft); color: var(--primary-text); white-space: nowrap; }
 .ag-body { display: flex; align-items: stretch; gap: 14px; padding: 14px 15px; }
 .ag-attempts { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .ag-att { display: flex; align-items: center; gap: 12px; width: 100%; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; cursor: pointer; text-align: left; font: inherit; color: var(--text); transition: .13s; }
@@ -188,7 +195,7 @@
 .ag-att .an b { color: var(--text); font-weight: 600; }
 .ag-att .as { font-size: 17px; font-weight: 800; letter-spacing: -.5px; min-width: 40px; text-align: right; }
 .ag-att .flag { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
-.ag-att.counts .flag { background: var(--primary-soft); color: var(--primary); }
+.ag-att.counts .flag { background: var(--primary-soft); color: var(--primary-text); }
 .ag-att.discard .flag { background: var(--surface); color: var(--text-subtle); text-decoration: line-through; }
 .ag-arrow { align-self: center; color: var(--text-subtle); display: grid; place-items: center; flex: none; }
 .ag-result { width: 158px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 12px; border-radius: 11px; background: linear-gradient(160deg, color-mix(in srgb, var(--primary) 14%, var(--surface-2)), var(--surface-2)); border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); }
