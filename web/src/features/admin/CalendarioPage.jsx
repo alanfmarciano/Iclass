@@ -20,6 +20,7 @@ import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission } from '../../lib/adminPermissions'
 import { groupOptionLabel, useClassGroupOptions } from './useClassGroupOptions'
 import { NonSchoolDayDialog, NationalHolidaysDialog } from './NonSchoolDayDialog'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Calendário do painel: eventos do curso e da turma e, desde a fase 3 (B7 / P2-S6,
 // FUN-15), os dias não letivos que valem para a turma (feriado, recesso, ponto
@@ -113,10 +114,10 @@ export default function CalendarioPage() {
     } catch (error) { toast.error(error.message) } finally { setDownloading(false) }
   }
 
-  if (!courseId) return <Card className="p-6"><EmptyState icon={CalendarDays} title="Escolha um curso" description="Entre em um curso para organizar o calendário." /></Card>
+  if (!courseId) return <PageContainer size="leitura"><Card className="p-6"><EmptyState icon={CalendarDays} title="Escolha um curso" description="Entre em um curso para organizar o calendário." /></Card></PageContainer>
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5">
+    <PageContainer size="largo" className="space-y-5">
       <PageHeader title="Calendário" helpTopic="calendario" subtitle={`Aulas, provas, entregas, avisos e dias sem aula · ${courseName || courseId} · ${className}`}>
         {canEdit && <Button icon={Plus} onClick={() => openNew()}>Novo evento</Button>}
         {canCreateDay && <Button variant="secondary" icon={CalendarOff} onClick={() => setDayDialog({ day: null, date: '' })}>Dia não letivo</Button>}
@@ -238,7 +239,7 @@ export default function CalendarioPage() {
               <p className="whitespace-pre-wrap">{readOnlyDetail.message || readOnlyDetail.description || 'Sem descrição.'}</p>
             </div>)}
       </Modal>
-    </div>
+    </PageContainer>
   )
 }
 

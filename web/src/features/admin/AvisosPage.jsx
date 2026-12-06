@@ -18,6 +18,7 @@ import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { matchesSearch } from '../../lib/textSearch'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { groupOptionLabel, useClassGroupOptions } from './useClassGroupOptions'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 function when(ts) { try { return new Date(ts).toLocaleString('pt-BR') } catch { return '' } }
 
@@ -136,7 +137,7 @@ export default function AvisosPage() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <PageContainer size="leitura" className="space-y-6">
       <PageHeader title="Avisos & Comunicados" subtitle={`${canPublish ? 'Comunique alunos e turmas' : 'Avisos da turma (só consulta)'} · ${courseName || activeCourseId} · ${activeClassName}`} />
 
       {canPublish && <Card className="p-4 space-y-3">
@@ -260,6 +261,6 @@ export default function AvisosPage() {
         description={pendingDelete ? `"${pendingDelete.title}" deixa de aparecer para os alunos.` : ''}
         confirmLabel="Excluir"
       />
-    </div>
+    </PageContainer>
   )
 }

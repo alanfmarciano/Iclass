@@ -19,6 +19,7 @@ import { printBoletins } from './boletimPrint'
 import { ExportActions } from './relatorios/ExportActions'
 import { cardFields, formatCell, isNumericColumn, printReport, resumoItems } from './relatorios/reportView'
 import { GuardianLetterDialog } from './GuardianLetterDialog'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Central de relatórios (fase 3, B14 / P4-S10; FUN-12 e FUN-06, D6 e D7 do P4).
 //
@@ -621,7 +622,7 @@ export default function RelatoriosPage() {
   const open = (id) => setParams(id ? { r: id } : {})
 
   return (
-    <div className="space-y-5">
+    <PageContainer size="largo" className="space-y-5">
       <PageHeader title="Relatórios" helpTopic="relatorios" helpClassName="h-11 w-11 md:h-8 md:w-8" subtitle="Listas, frequência, notas, progresso e boletins das suas turmas, na tela, em planilha ou para imprimir." />
       <PageState loading={catalog.loading} error={catalog.error} onRetry={catalog.refetch}>
         {selected
@@ -634,6 +635,6 @@ export default function RelatoriosPage() {
           )}
       </PageState>
       <p className="text-xs text-subtle">Baixar ou imprimir um relatório fica registrado na Auditoria (qual relatório, os filtros e quantas linhas). Até 5.000 linhas por arquivo; o período vai até 400 dias.</p>
-    </div>
+    </PageContainer>
   )
 }

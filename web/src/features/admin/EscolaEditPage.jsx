@@ -9,6 +9,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
 import { useToast } from '../../context/ToastProvider'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const emptyInfo = { tradeName: '', legalName: '', registrationId: '', address: '', cityState: '', zip: '', phone: '', email: '', website: '', directorName: '', directorRole: '', signatureUrl: '' }
 
@@ -73,7 +74,7 @@ export default function EscolaEditPage() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <PageContainer size="leitura" className="space-y-5">
       <button onClick={() => nav('/escolas')} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text"><ArrowLeft size={16} />Voltar às escolas</button>
 
       <PageState loading={schools.loading && !form} error={schools.error} onRetry={schools.refetch}>
@@ -115,6 +116,6 @@ export default function EscolaEditPage() {
           </div>
         ) : null}
       </PageState>
-    </div>
+    </PageContainer>
   )
 }

@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useApi } from '../../hooks/useApi'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 export default function EscolasPage() {
   const nav = useNavigate()
@@ -31,7 +32,7 @@ export default function EscolasPage() {
   ]
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Escolas / Instituições" subtitle="Dados institucionais. A identidade visual de cada uma é editada em Identidade.">
         <Button icon={Plus} onClick={() => nav('/escolas/novo')}>Nova escola</Button>
       </PageHeader>
@@ -40,6 +41,6 @@ export default function EscolasPage() {
           searchKeys={['name']} rowActions={(r) => open(r.id)} onRowClick={(r) => open(r.id)}
           emptyTitle="Nenhuma escola" emptyDesc="Crie a primeira instituição." />
       </PageState>
-    </div>
+    </PageContainer>
   )
 }

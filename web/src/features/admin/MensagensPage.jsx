@@ -50,6 +50,7 @@ import {
   ADMIN_READING_NOTICE, READ_NOTICE, REASON_MAX, STUDENT_INACTIVE_NOTICE, SUBJECT_MAX, TEXT_COUNTER_FROM, TEXT_MAX,
   actionErrorText, fullDateTime, timeAgo, unreadLabel,
 } from '../mensagens/conversationFormat'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const BASE = '/api/admin/conversations'
 export const STATUS_FILTERS = [
@@ -430,7 +431,7 @@ export default function MensagensPage() {
   ]
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
+    <PageContainer size="padrao" className="space-y-4">
       <PageHeader title="Mensagens" subtitle="Conversas particulares com os alunos das suas turmas." helpTopic="mensagens" helpClassName="h-11 w-11">
         {canStart && <Button icon={MessageSquarePlus} onClick={() => setCreating(true)} className="h-11 w-full sm:h-[38px] sm:w-auto">Nova conversa</Button>}
       </PageHeader>
@@ -478,6 +479,6 @@ export default function MensagensPage() {
       </div>
 
       {canStart && <NewConversationDialog open={creating} onClose={() => setCreating(false)} defaultCourseId={courseId} defaultClassName={className} limits={data.limites} onCreated={onCreated} />}
-    </div>
+    </PageContainer>
   )
 }

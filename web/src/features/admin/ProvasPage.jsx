@@ -65,6 +65,7 @@ import {
   totalPoints,
   withBankLink,
 } from './questionEditorModel'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const EXAM_TOKEN_LENGTH = 5
 // Tema da prova e categoria do banco de questões: até 500 caracteres, o teto do servidor
@@ -845,7 +846,7 @@ export default function ProvasPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       {viewApplication ? (
         <ExamApplicationDetail
           entry={viewApplication}
@@ -1387,6 +1388,6 @@ export default function ProvasPage() {
         onSubmit={() => finishSelected('submit')}
         onDiscard={() => finishSelected('discard')}
       />
-    </div>
+    </PageContainer>
   )
 }

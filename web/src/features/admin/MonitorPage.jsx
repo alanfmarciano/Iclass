@@ -36,6 +36,7 @@ import { answerSummary, questionTypeLabel } from './questionEditorModel'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canReadStudentGrades } from '../../lib/adminPermissions'
 import { displayEmail } from '../../lib/studentProfile'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const ACTIVE_EXAM_STATUSES = new Set(['running', 'waiting', 'paused'])
 const ACTIVE_EXAM_STATUS_PRIORITY = { running: 0, waiting: 1, paused: 2 }
@@ -1178,7 +1179,7 @@ export default function MonitorPage() {
   const absent = rows.filter((r) => ['absent', 'ausente'].includes(r.status)).length
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       <PageHeader title="Monitor Online" helpTopic="monitor" subtitle={`Acompanhe a prova em tempo real · ${courseName || activeCourseId} · ${activeClassName}.`}><RoomAddressButton /></PageHeader>
       {activeApplications.length > 0 && (
         <section className="border-y border-success/45 bg-success-soft/20" aria-labelledby="active-monitor-applications-title">
@@ -1736,7 +1737,7 @@ export default function MonitorPage() {
         onReleaseGrades={confirmReleaseGrades}
         onStudentAction={confirmStudentAction}
       />
-    </div>
+    </PageContainer>
   )
 }
 

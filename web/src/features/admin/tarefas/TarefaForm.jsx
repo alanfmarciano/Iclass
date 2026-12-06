@@ -18,6 +18,7 @@ import { markdownToHtml } from '../../../lib/contentMarkdown'
 import { createBody, deadlineChanged, emptyForm, formFieldOf, formFromAssignment, limitsOf, updateBody, validateForm } from './assignmentForm'
 import { hidePlaceholderEmails, latePolicyText } from './assignmentText'
 import { TOUCH, TOUCH_SQUARE } from './touch'
+import { PageContainer } from '../../../components/layout/PageContainer'
 
 // Formulário "Nova tarefa" e "Editar tarefa" (fase 3, C7 / P1-e; FUN-01, D6, D8 e D17 do
 // P1). Rotas /tarefas/nova e /tarefas/:id/editar.
@@ -193,7 +194,7 @@ export default function TarefaForm() {
   const loadError = detail.error || optionsState.error
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <PageContainer size="leitura" className="space-y-5">
       <PageHeader title={title} subtitle={studentClass ? `Turma ${studentClass}${options?.timezone ? ` · horários no relógio da escola (${options.timezone})` : ''}` : ''} helpTopic="tarefas" helpClassName={TOUCH_SQUARE}>
         <Button variant="ghost" icon={ArrowLeft} className="min-h-[44px] sm:min-h-0" onClick={() => navigate('/tarefas')}>Voltar para Tarefas</Button>
       </PageHeader>
@@ -401,6 +402,6 @@ export default function TarefaForm() {
           </form>
         )}
       </PageState>
-    </div>
+    </PageContainer>
   )
 }

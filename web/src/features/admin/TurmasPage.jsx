@@ -27,6 +27,7 @@ import { TOUCH_SQUARE } from './tarefas/touch'
 import { ClassClosureDialog } from './ClassClosureDialog'
 import { CertificadosTurmaPanel } from './CertificadosTurmaPanel'
 import { useBranding } from '../../context/BrandingProvider'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const CLASS_PERIODS = ['Manhã', 'Tarde', 'Noite']
 
@@ -333,7 +334,7 @@ export default function TurmasPage() {
   const error = coursesApi.error || classesApi.error || schoolsApi.error || (isAdmin && accountsApi.error)
 
   return (
-    <div className="mx-auto max-w-[1500px] space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-1.5"><h1 className="text-[2rem] font-semibold tracking-[-0.045em] text-text">Cursos e turmas</h1><HelpLink topic="turmas" className={TOUCH_SQUARE} /></div>
@@ -448,6 +449,6 @@ export default function TurmasPage() {
       </Modal>
 
       <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} onConfirm={executeConfirm} danger={confirm?.type !== 'archive'} title={confirm?.type === 'class' ? 'Excluir turma?' : confirm?.type === 'archive' ? 'Arquivar curso?' : confirm?.type === 'archive-delete' ? 'Excluir arquivo definitivamente?' : 'Excluir curso?'} description={confirm?.type === 'archive' ? 'Será criado um pacote restaurável com curso, turmas, tarefas, entregas e dados relacionados. Os arquivos das entregas continuam neste computador e voltam com o curso.' : confirm?.type === 'course' ? undefined : confirm?.type === 'archive-delete' ? 'O pacote do curso é apagado. Os arquivos dos trabalhos entregues vão para a lixeira de arquivos (Sistema, cartão Lixeira).' : 'Confirme a operação.'} note={confirm?.type === 'course' ? 'O curso ficará desativado e poderá ser restaurado.' : undefined} confirmLabel={confirm?.type === 'archive' ? 'Arquivar' : 'Excluir'} />
-    </div>
+    </PageContainer>
   )
 }

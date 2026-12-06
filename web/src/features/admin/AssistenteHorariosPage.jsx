@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthProvider'
 import { useToast } from '../../context/ToastProvider'
 import { AssistenteHorariosWizard } from './TurmaPresencaConfig'
 import { isFullAdmin, isProfessorRoleAccount } from '../../lib/adminPermissions'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 export default function AssistenteHorariosPage() {
   const { courseId, className } = useParams()
@@ -54,7 +55,7 @@ export default function AssistenteHorariosPage() {
   const error = coursesApi.error || classesApi.error
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <button onClick={() => nav('/turmas')} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text">
         <ArrowLeft size={16} />Voltar para cursos e turmas
       </button>
@@ -78,6 +79,6 @@ export default function AssistenteHorariosPage() {
           </>
         )}
       </PageState>
-    </div>
+    </PageContainer>
   )
 }

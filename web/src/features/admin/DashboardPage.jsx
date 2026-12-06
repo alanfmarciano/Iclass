@@ -23,6 +23,7 @@ import { snoozedWith } from './dashboard/snooze'
 import { compareOrdinal } from '../../lib/textSearch'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canReadStudentGrades, isReadOnlyAccount } from '../../lib/adminPermissions'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Dashboard v3 — "fila de trabalho do dia", não relatório em miniatura.
 // São 4 endpoints com volatilidades diferentes; cada seção carrega, falha e
@@ -165,7 +166,7 @@ export default function DashboardPage() {
   const openStudent = (student) => nav('/alunos/' + studentRouteKey(student))
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       {/* O Dashboard é o destino de acesso negado do app inteiro — este alerta não pode sumir. */}
       {location.state?.accessDenied && (
         <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-text">Sua conta não possui permissão para abrir essa tela.</div>
@@ -241,6 +242,6 @@ export default function DashboardPage() {
       </section>
 
       <DataQualityNote notes={dataQuality} />
-    </div>
+    </PageContainer>
   )
 }

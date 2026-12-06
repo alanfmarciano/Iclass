@@ -33,6 +33,7 @@ import {
   questionKey,
   validateDraft,
 } from './correctionForm'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Tela "Corrigir" (fase 3, P3-S4b / A18: AVA-07, UXA-17; D7 e D8 do desenho P3; API do
 // A9 em backend/routes/adminCorrections.js). Endereço: /resultados/correcao, com
@@ -557,7 +558,7 @@ export default function CorrecaoPage() {
     : (detail?.aluno?.name || detail?.aluno?.email || 'Aluno')
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-28">
+    <PageContainer size="padrao" className="space-y-5 pb-28">
       <PageHeader
         title="Corrigir provas"
         helpTopic="correcao"
@@ -746,6 +747,6 @@ export default function CorrecaoPage() {
         tone="danger"
         onConfirm={leaveAnyway}
       />
-    </div>
+    </PageContainer>
   )
 }

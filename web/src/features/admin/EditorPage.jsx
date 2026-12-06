@@ -33,6 +33,7 @@ import { htmlToMarkdown, markEditorState, roundTripSafe } from '../../lib/markdo
 import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { EditorLinkDialog } from './EditorLinkDialog'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 function ToolButton({ icon: Icon, label, onClick, disabled }) {
   return (
@@ -430,7 +431,7 @@ export default function EditorPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-text">Editor de Conteúdo</h1>
         <p className="text-sm text-muted">Edite apostilas em modo visual e salve em Markdown.</p>
@@ -581,6 +582,6 @@ export default function EditorPage() {
         message={`Esta alteração substituirá este recurso em: ${scopeNames}. Para mudar só a turma ${className}, cancele e escolha "Somente esta turma".`}
         confirmLabel={scopeConfirm?.action === 'create' ? 'Criar em todas' : 'Salvar em todas'}
       />
-    </div>
+    </PageContainer>
   )
 }
