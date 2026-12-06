@@ -127,7 +127,7 @@ function conferenceToken(fileSha256, target, mapping, options, analysis) {
     return crypto.createHash('sha256').update(payload, 'utf8').digest('hex');
 }
 
-// gradeLaunch (de routes/adminSubmissions.js, passados pelo admin.js; os mesmos do lançamento manual):
+// gradeLaunch (de utils/gradeLaunch.js, passados pelo admin.js; os mesmos do lançamento manual):
 //   loadExamQuestions(examKey), launchExamForClass(cls, examKey, questions, { place }),
 //   previousLaunchAttempts(submissions, email, examKey, courseId),
 //   newLaunchedSubmission({ previousAttempts, student, examKey, score, ... }).

@@ -57,7 +57,7 @@ const { withoutSealedToken } = require('../utils/examToken.js');
 const { activeStudent } = require('../utils/examParticipants.js');
 const { assertClassOpen, CLASS_CLOSED_EXAM_MESSAGE } = require('../utils/academicCalendar.js');
 const studentIdentity = require('../utils/studentIdentity.js');
-const { adminEmailField, adminIdField, adminTextField, body, str } = require('../utils/inputSchema.js');
+const { adminEmailField, adminIdField, adminTextField, body } = require('../utils/inputSchema.js');
 const { alternativeIsCorrect, reviewAnswerFields } = require('../utils/examReviewAnswers.js');
 
 // Entrada das rotas do professor que respondiam 500 com um campo de tipo errado (fase 2,
@@ -67,7 +67,7 @@ const { alternativeIsCorrect, reviewAnswerFields } = require('../utils/examRevie
 // opcionais (adminIdField, adminTextField, adminEmailField) vêm de utils/inputSchema.js.
 const ADMIN_SCHEMAS = {
     // Ajuste de tempo do Monitor: o motivo é opcional (diálogo do tempo, D20 do P3).
-    adjustStudentTime: body({ reason: str({ max: 300, nullable: true, label: 'motivo' }) }),
+    adjustStudentTime: body({ reason: adminTextField(300, 'motivo') }),
     examStudent: body({
         studentEmail: adminEmailField('e-mail do aluno'),
         studentClass: adminTextField(200, 'turma'),

@@ -4,7 +4,7 @@
 // G5) sem mudar comportamento: as rotas, a ordem entre as que atendem o mesmo pedido, os
 // middlewares e as respostas são os de antes (test/backend/rotas-ordem.test.js confere a
 // pilha). Montado em admin.js por createAdminContentRouter(deps), com os ajudantes de
-// envio de arquivo do admin.js (uploadForRequest, sendUploadError, rejectInvalidUpload).
+// envio de arquivo de utils/adminUploads.js (uploadForRequest, sendUploadError, rejectInvalidUpload).
 //
 // PUT    /api/admin/material/:key
 // POST   /api/admin/material/create

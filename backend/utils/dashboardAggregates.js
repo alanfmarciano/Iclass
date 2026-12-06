@@ -1,7 +1,7 @@
 // Dashboard v3 — agregadores das faixas "Agora", "Precisa de você" e "Pulso".
 // Funções puras: recebem memory + contexto resolvido (turma, curso, alunos já
 // escopados pelo professor) e devolvem os payloads dos endpoints. Nada aqui lê
-// req/res nem aplica permissão — isso é papel da rota (admin.js).
+// req/res nem aplica permissão — isso é papel da rota (adminDashboard.js).
 //
 // Armadilha de datas (ver PLANO_DASHBOARD_V3.md §2.3): `submissions.timestamp` é
 // string ISO, `attendance.date` é 'YYYY-MM-DD' e `moduleAccess.timestamp` é número

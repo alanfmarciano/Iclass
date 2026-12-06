@@ -16,7 +16,7 @@ const settingsUtil = require('../utils/settings.js');
 const { attemptPasswordLogin, waitText } = require('../utils/passwordLogin.js');
 const { body: inputBody } = require('../utils/inputSchema.js');
 
-// uploadErrorMessage e isUploadRequestError vêm de admin.js: o envio recusado (multer,
+// uploadErrorMessage e isUploadRequestError vêm de utils/adminUploads.js, pelo admin.js: o envio recusado (multer,
 // formulário cortado) responde 400 em português; o resto é falha do disco (500 com código).
 function createAdminRecoveryRouter({ uploadForRequest, rejectInvalidUpload, uploadErrorMessage, isUploadRequestError, uploadDir }) {
     if (typeof uploadForRequest !== 'function' || typeof rejectInvalidUpload !== 'function' || typeof uploadErrorMessage !== 'function' || typeof isUploadRequestError !== 'function' || !uploadDir) {

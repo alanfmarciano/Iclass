@@ -58,7 +58,7 @@ const certificates = require('../utils/certificates.js');
 const { findStudentById, findStudentByEmail } = require('../utils/studentIdentity.js');
 const { normalizeEmail, studentClassEntries } = require('../utils/students.js');
 const settingsUtil = require('../utils/settings.js');
-const { body, bool, either, int, list, oneOf, str } = require('../utils/inputSchema.js');
+const { adminEmailField, adminIdField, adminTextField, body, bool, either, int, list, oneOf, str } = require('../utils/inputSchema.js');
 
 const { LIMITS } = certificates;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -468,18 +468,20 @@ function createAdminCertificatesRouter() {
 // sem gravar). A resposta continua { success, certificate }. Moravam no admin.js; saíram
 // para cá na divisão por domínio (fase 4, F1b), montadas no admin.js no mesmo lugar de
 // antes por createAdminLegacyCertificatesRouter, com a mesma entrada (H9b: só tipo e
-// tamanho; a presença de cada campo continua com a rota).
+// tamanho; a presença de cada campo continua com a rota), pelos mesmos campos opcionais
+// dos outros roteadores do painel (adminEmailField, adminIdField e adminTextField de
+// utils/inputSchema.js).
 const LEGACY_SCHEMAS = Object.freeze({
     issue: body({
-        email: str({ max: 254, nullable: true, label: 'e-mail' }),
-        courseName: str({ max: 200, nullable: true, label: 'curso' }),
-        courseId: str({ max: 100, nullable: true, label: 'curso' }),
+        email: adminEmailField(),
+        courseName: adminTextField(200, 'curso'),
+        courseId: adminIdField('curso'),
         ignorarRequisitos: bool({ label: 'emitir mesmo assim' }),
-        justificativa: str({ max: 500, nullable: true, label: 'justificativa' }),
+        justificativa: adminTextField(500, 'justificativa'),
     }),
     revoke: body({
-        id: str({ max: 100, nullable: true, label: 'certificado' }),
-        reason: str({ max: 500, nullable: true, label: 'motivo' }),
+        id: adminIdField('certificado'),
+        reason: adminTextField(500, 'motivo'),
     }),
 });
 

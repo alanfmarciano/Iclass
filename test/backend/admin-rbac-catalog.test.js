@@ -596,8 +596,12 @@ test('[UC-DIVISAO-005] helper que mais de um roteador do painel usa mora em util
         // Um roteador da divisão não importa de outro roteador da divisão.
         const fromSibling = [...source.matchAll(/require\(\s*['"]\.\/(admin\w*\.js)['"]\s*\)/g)].map(match => match[1]).filter(name => f1bFiles.has(name));
         assert.deepEqual(fromSibling, [], `${file} importa helper de outro roteador do painel`);
-        // Os campos opcionais das rotas vêm de utils/inputSchema.js, sem cópia em cada arquivo.
+        // Os campos opcionais das rotas vêm de utils/inputSchema.js, sem cópia em cada arquivo
+        // nem o campo escrito à mão (str só com max, nullable e label é adminTextField,
+        // adminIdField ou adminEmailField).
         assert.doesNotMatch(source, /\bconst\s+admin(Email|Id|Text)Field\s*=/, `${file} copia um campo de utils/inputSchema.js`);
+        const handWritten = source.match(/\bstr\(\{\s*max:\s*\w+,\s*nullable:\s*true,\s*label:\s*'[^']*'\s*\}\)/);
+        assert.equal(handWritten, null, `${file} escreve à mão um campo opcional de utils/inputSchema.js: ${handWritten && handWritten[0]}`);
         // O curso excluído é o isCourseDeleted de utils/contentAccess.js.
         assert.doesNotMatch(source, /function\s+isDeletedCourse\s*\(/, `${file} define de novo isCourseDeleted (utils/contentAccess.js)`);
     }
@@ -607,6 +611,8 @@ test('[UC-DIVISAO-005] helper que mais de um roteador do painel usa mora em util
         'enrollmentRequests.js': ['enrollmentChange', 'withEnrollmentChange', 'enrollmentStatusChange', 'enrollmentRows', 'canApproveEnrollments'],
         'academicAudit.js': ['recordAcademicAudit'],
         'examReviewAnswers.js': ['reviewAnswerFields', 'alternativeIsCorrect'],
+        'gradeLaunch.js': ['loadManualExamQuestions', 'launchExamForClass', 'previousLaunchAttempts', 'newLaunchedSubmission'],
+        'adminUploads.js': ['uploadForRequest', 'uploadErrorMessage', 'isUploadRequestError', 'sendUploadError', 'rejectInvalidUpload'],
     };
     for (const [file, names] of Object.entries(homes)) {
         const mod = require(path.join(utilsDir, file));
@@ -622,5 +628,76 @@ test('[UC-DIVISAO-005] helper que mais de um roteador do painel usa mora em util
             assert.doesNotMatch(source, new RegExp(`function\\s+${name}\\s*\\(`), `${file} define ${name}, que mora em utils`);
         });
     }
+    // O admin.js só monta (K5): de um roteador ele importa só a fábrica (create...Router),
+    // nunca um helper, e não define função nem estado próprio; o que ele repassa como
+    // dependência vem de utils.
+    const adminCode = fs.readFileSync(path.join(routesDir, 'admin.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    for (const match of adminCode.matchAll(/const\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]\.\/(admin\w*|systemHealth)\.js['"]\s*\)/g)) {
+        const names = match[1].startsWith('{') ? match[1].slice(1, -1).split(',').map(part => part.trim()).filter(Boolean) : [];
+        names.forEach(name => assert.match(name, /^create\w+Router$/, `admin.js importa ${name} de ${match[2]}.js (helper de roteador)`));
+    }
+    assert.doesNotMatch(adminCode, /\bfunction\b|=>/, 'o admin.js define função própria');
+    const topLevel = [...adminCode.matchAll(/^(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*([^\n;]*)/gm)];
+    topLevel.forEach(match => assert.match(match[2], /^(require\(|express\.Router\(\))/, `admin.js guarda estado próprio: ${match[0]}`));
+    // Os helpers que o admin.js repassa vêm de utils/.
+    ['uploadForRequest', 'sendUploadError', 'rejectInvalidUpload', 'uploadErrorMessage', 'isUploadRequestError', 'loadManualExamQuestions', 'launchExamForClass'].forEach(name => {
+        assert.match(adminCode, new RegExp(`\\b${name}\\b[^;]*\\}\\s*=\\s*require\\('\\.\\./utils/`), `admin.js recebe ${name} de fora de utils/`);
+    });
     assertDatabaseInTempRoot();
+});
+
+// Comentário ou documento que ainda manda procurar no admin.js uma função que a divisão
+// levou para outro arquivo (a documentação velha que a revisão da F1b achou).
+function staleAdminReferences(root, homes) {
+    const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => (entry.isDirectory()
+        ? (entry.name === 'node_modules' ? [] : walk(path.join(dir, entry.name)))
+        : [path.join(dir, entry.name)]));
+    const targets = walk(path.join(root, 'backend')).filter(file => file.endsWith('.js')).concat([path.join(root, 'docs', 'ARQUITETURA.md')]);
+    const stale = [];
+    for (const file of targets) {
+        fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((line, index) => {
+            if (!/\badmin\.js\b/.test(line)) return;
+            homes.forEach((home, name) => {
+                if (path.basename(file) === home || line.includes(home)) return;
+                if (new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(line)) stale.push(`${path.relative(root, file)}:${index + 1} ${name} (mora em ${home})`);
+            });
+        });
+    }
+    return stale;
+}
+
+test('[UC-DIVISAO-007] documentação da divisão: nenhum comentário manda procurar no admin.js o que saiu dele, e a ARQUITETURA cita cada helper comum', () => {
+    const root = path.join(__dirname, '..', '..');
+    const routesDir = path.join(root, 'backend', 'routes');
+    const utilsDir = path.join(root, 'backend', 'utils');
+    const utilsFiles = ['classMembership.js', 'enrollmentRequests.js', 'academicAudit.js', 'examReviewAnswers.js', 'gradeLaunch.js', 'adminUploads.js'];
+    // Onde cada função de topo dos 12 roteadores e dos helpers comuns mora (a fábrica
+    // create...Router é citada no admin.js de propósito, na montagem).
+    const homes = new Map();
+    const sources = [...new Set(F1B_ROUTERS.map(([file]) => path.join(routesDir, file)))].concat(utilsFiles.map(file => path.join(utilsDir, file)));
+    sources.forEach(file => {
+        for (const match of fs.readFileSync(file, 'utf8').matchAll(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/gm)) {
+            if (!/^create\w+Router$/.test(match[1]) && !homes.has(match[1])) homes.set(match[1], path.basename(file));
+        }
+    });
+    assert.ok(homes.get('makeBackup') === 'adminContent.js' && homes.get('uploadForRequest') === 'adminUploads.js', 'a lista das funções movidas ficou vazia');
+    assert.deepEqual(staleAdminReferences(root, homes), []);
+
+    const architecture = fs.readFileSync(path.join(root, 'docs', 'ARQUITETURA.md'), 'utf8');
+    utilsFiles.forEach(file => assert.ok(architecture.includes(`utils/${file}`), `docs/ARQUITETURA.md não cita utils/${file}`));
+    // A linha do adminEnrollment.js não diz que ele guarda o que mora em utils.
+    const enrollmentRow = architecture.split(/\r?\n/).find(line => line.startsWith('| `adminEnrollment.js`'));
+    assert.ok(enrollmentRow, 'docs/ARQUITETURA.md sem a linha do adminEnrollment.js');
+    assert.ok(!enrollmentRow.includes('enrollmentChange') || enrollmentRow.includes('utils/enrollmentRequests.js'), enrollmentRow);
+
+    // A conferência acha a referência velha (não ficou cega).
+    const sample = fs.mkdtempSync(path.join(TEMP_ROOT, 'docs-velhos-'));
+    fs.mkdirSync(path.join(sample, 'backend', 'utils'), { recursive: true });
+    fs.mkdirSync(path.join(sample, 'docs'));
+    fs.writeFileSync(path.join(sample, 'backend', 'utils', 'x.js'), '// grava o .bak (makeBackup do admin.js)\n// makeBackup de routes/adminContent.js, que era do admin.js\n');
+    fs.writeFileSync(path.join(sample, 'docs', 'ARQUITETURA.md'), '| `adminAttendance.js` | uploadForRequest do `admin.js` |\n');
+    assert.deepEqual(staleAdminReferences(sample, new Map([['makeBackup', 'adminContent.js'], ['uploadForRequest', 'adminUploads.js']])), [
+        'backend/utils/x.js:1 makeBackup (mora em adminContent.js)',
+        'docs/ARQUITETURA.md:1 uploadForRequest (mora em adminUploads.js)',
+    ]);
 });

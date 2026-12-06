@@ -45,7 +45,7 @@ const { courseIdError, parseCourseName, schoolExists } = require('./adminCourses
 const { resolveClassTermInput, CLASS_TERM_SCHEMA } = require('./adminAcademic.js');
 const { remapCourseKeys } = require('../utils/coursePackage.js');
 const { markReleaseBaseline } = require('../utils/releaseBaseline.js');
-const { body, int, list, shape, str } = require('../utils/inputSchema.js');
+const { adminTextField, body, int, list, shape, str } = require('../utils/inputSchema.js');
 const {
     courseClasses: contentCourseClasses,
     effectiveStructure,
@@ -85,7 +85,7 @@ function estimateCourseHours(course) {
 const DISCIPLINAS_SCHEMA = body({
     disciplinas: list(shape({
         cargaHoraria: int({ min: 0, max: attendanceUtil.DISCIPLINA_CARGA_MAX, coerce: true, nullable: true, emptyAsNull: true, label: 'carga horária' }),
-        professor: str({ max: 80, nullable: true, label: 'professor responsável' }),
+        professor: adminTextField(80, 'professor responsável'),
         modulos: list(str({ max: 200, label: 'módulo' }), { max: 60, nullable: true, label: 'módulos da disciplina' }),
     }, { nullable: true, label: 'disciplina' }), { max: 100, label: 'disciplinas' }),
 });

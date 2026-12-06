@@ -19,7 +19,7 @@
 //   O resto é aviso.
 // - mergeStudentRecords(memory, { keepId, mergeId, actor, reason, req, at, today, backup })
 //   grava na memória (a rota faz o backup antes e o db.save() depois). Primeiro os blocos
-//   de hoje, os mesmos de renameStudentEmailEverywhere (admin.js), trocando "renomear" por
+//   de hoje, os mesmos de renameStudentEmailEverywhere (adminStudents.js), trocando "renomear" por
 //   "juntar" onde o mapa é por e-mail: progresso (união), caderno (os textos dos dois,
 //   com separador), anotações (união; nota repetida junta), liberações individuais (vale a
 //   do que fica), tempo extra e versão da prova (vale a do que fica). Depois os handlers
@@ -332,7 +332,7 @@ function attendanceDayKey(record) {
 // os registros do 'sai' de um dia que o 'fica' não tem, que entram na frequência dele).
 // O dia é curso, turma e data. Registro antigo sem curso (de versões antigas) é do mesmo
 // dia que o registro do outro cadastro na mesma turma e data quando o outro tem um curso
-// só ali (a Chamada já trata os dois como o mesmo dia, _isRosterDayRecord de admin.js):
+// só ali (a Chamada já trata os dois como o mesmo dia, _isRosterDayRecord de adminAttendance.js):
 // ele entra na conta com esse curso, e a mesclagem grava o curso nele (fill: registro ->
 // curso). Assim a frequência, que separa o dia por curso (attendance.dedupeByDate), não
 // conta o dia duas vezes depois da mesclagem (rodada 2 do C22).
