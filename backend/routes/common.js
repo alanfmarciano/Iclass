@@ -326,6 +326,9 @@ router.get('/:key.md', async (req, res, next) => {
     });
 });
 
+// rejectInvalidBranding mora em utils/branding.js, não aqui (fase 4, F1c): a D12 do G5 dizia
+// "só em common.js, exportado", mas este arquivo exporta só o roteador e o adminSchools.js
+// também usa; quem mexer depois (A9, D14) importa de utils/branding.js.
 const { extractBranding, effectiveBrandingFor, rejectInvalidBranding } = require('../utils/branding.js');
 const setupChecklist = require('../utils/setupChecklist.js');
 const { recordAudit } = require('../utils/audit.js');

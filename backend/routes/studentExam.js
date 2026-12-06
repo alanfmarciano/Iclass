@@ -1234,8 +1234,8 @@ function createStudentExamRouter() {
         }
         
         // A entrega nova entra na lista (submissions é só acréscimo) e a tentativa sai dos
-        // estados. Rota quente (H1-c, DES-01): uma gravação parcial só, em vez do db.save() completo
-        // (gravação completa) seguido de outra; os caminhos raros acima (entrega pelo
+        // estados. Rota quente (H1-c, DES-01): uma gravação parcial só, em vez de uma gravação
+        // completa seguida de outra; os caminhos raros acima (entrega pelo
         // servidor fora do prazo, troca da entrega automática) continuam completos.
         db.memory.submissions.push(submissionObj);
 

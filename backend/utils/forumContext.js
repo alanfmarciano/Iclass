@@ -1,6 +1,8 @@
 // Turma de uma dúvida do fórum. Saiu do student.js na divisão por domínio (fase 4, F1c;
 // ENG-11, decisão D10 do G5), porque o fórum (routes/forum.js) e o sino do aluno
-// (routes/studentContent.js) usam a mesma regra. Sem mudar comportamento.
+// (routes/studentContent.js) usam a mesma regra. Sem mudar comportamento. O arquivo é da
+// trilha D (contrato C10 do G4): o D12 acrescenta aqui resolveForumClassId, a regra única de
+// turma da dúvida, e inferLegacyForumContext passa a ser o adaptador dele.
 //
 // A dúvida nova grava courseId e studentClass. A antiga, sem turma, tem a turma inferida
 // pelo aluno: a única turma em que ele tem matrícula aprovada e que tem o tópico da dúvida

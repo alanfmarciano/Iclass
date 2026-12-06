@@ -29,7 +29,7 @@ const { studentOverview, buildOverviewIndex } = require('../utils/studentAnalyti
 const { computeNow, computeQueue, computeTrends } = require('../utils/dashboardAggregates.js');
 const attendanceUtil = require('../utils/attendance.js');
 const { effectiveStructure } = require('../utils/classContent.js');
-const { studentInClassRoster } = require('../utils/classMembership.js');
+const { studentClassNames, studentInClassRoster } = require('../utils/classMembership.js');
 const { isCourseDeleted } = require('../utils/contentAccess.js');
 const { canApproveEnrollments, enrollmentRows } = require('../utils/enrollmentRequests.js');
 
@@ -46,11 +46,10 @@ function _dashboardScope(req, matchedAdmin) {
             || (db.memory.classes || []).find(c => c.name === studentClass) || null)
         : null;
     const course = (db.memory.courses || []).find(c => String(c.id) === courseId) || null;
-    const scn = (st) => (Array.isArray(st.classes) && st.classes.length ? st.classes : (st.studentClass ? [st.studentClass] : [])).map(c => typeof c === 'string' ? c : (c && c.name)).filter(Boolean);
     let students = filterStudentsForAdmin(db.memory.students || [], matchedAdmin);
     if (courseId) {
         const clsNames = new Set((db.memory.classes || []).filter(c => c.courseId === courseId).map(c => c.name));
-        students = students.filter(st => scn(st).some(nm => clsNames.has(nm)));
+        students = students.filter(st => studentClassNames(st).some(nm => clsNames.has(nm)));
     }
     if (studentClass) students = students.filter(st => studentInClassRoster(st, studentClass, courseId));
     return { courseId, studentClass, cls, course, students };
@@ -186,11 +185,10 @@ function createAdminDashboardRouter() {
         validateAdmin(req, res, (config, matchedAdmin) => {
             const courseId = (req.query.courseId || '').trim();
             const studentClass = (req.query.studentClass || '').trim();
-            const scn = (st) => (Array.isArray(st.classes) && st.classes.length ? st.classes : (st.studentClass ? [st.studentClass] : [])).map(c => typeof c === 'string' ? c : (c && c.name)).filter(Boolean);
             let list = filterStudentsForAdmin(db.memory.students || [], matchedAdmin);
             if (courseId) {
                 const clsNames = new Set((db.memory.classes || []).filter(c => c.courseId === courseId).map(c => c.name));
-                list = list.filter(st => scn(st).some(nm => clsNames.has(nm)));
+                list = list.filter(st => studentClassNames(st).some(nm => clsNames.has(nm)));
             }
             if (studentClass) list = list.filter(st => studentInClassRoster(st, studentClass, courseId));
             // Índice montado uma vez por requisição: a tela de Alunos chama esta rota sem
@@ -203,7 +201,7 @@ function createAdminDashboardRouter() {
                 id: st.id || null,
                 email: st.email,
                 name: (st.nomeSocial && st.nomeSocial.trim()) || st.name || st.email,
-                className: studentClass || scn(st)[0] || '',
+                className: studentClass || studentClassNames(st)[0] || '',
                 ...studentOverview(db.memory, st, {
                     courseId,
                     studentClass,

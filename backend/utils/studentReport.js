@@ -15,6 +15,7 @@ const attendanceUtil = require('./attendance.js');
 const settingsUtil = require('./settings.js');
 const studentIdentity = require('./studentIdentity.js');
 const { effectiveBrandingFor } = require('./branding.js');
+const { studentInClassRoster } = require('./classMembership.js');
 const {
     attendanceAllowanceFor,
     buildClassGradebook,
@@ -450,22 +451,6 @@ function buildStudentAttendance(memory, { email, course = null, cls = null, hoje
     };
 }
 
-// O aluno está matriculado na turma (formato antigo: turma em texto e curso no cadastro);
-// matrícula sem curso vale para o curso pedido. A mesma regra do quadro de sempre.
-function classMember(student, className, courseId) {
-    const raw = student && Array.isArray(student.classes) && student.classes.length
-        ? student.classes
-        : (student && student.studentClass ? [student.studentClass] : []);
-    const fallbackCourseId = String(student && (student.courseId || student.currentCourseId) || '').trim();
-    const expectedCourseId = String(courseId || '').trim();
-    return raw.some(entry => {
-        const entryName = String(typeof entry === 'string' ? entry : entry && (entry.name || entry.className) || '').trim();
-        if (entryName !== className) return false;
-        const entryCourseId = String(typeof entry === 'object' && entry ? entry.courseId || fallbackCourseId : fallbackCourseId).trim();
-        return !expectedCourseId || !entryCourseId || entryCourseId === expectedCourseId;
-    });
-}
-
 // Quadro de notas da turma (UXI-01, FUN-06) como a conta o vê: os alunos e as entregas do
 // escopo dela, com a mesma consolidação da tela Resultados e o contexto de notas da turma
 // (avaliações manuais, provedores e, com os critérios do curso, etapas, média final,
@@ -478,7 +463,7 @@ function buildScopedClassGradebook(memory, { account, cls, course = null, hoje =
     const structure = effectiveStructure(courseId, studentClass)?.structure || course?.structure || [];
     const submissions = scopeSubmissionsToContext(filterSubmissionsForAdmin(memory.submissions || [], account), gradeScope(memory, courseId, studentClass));
     const students = filterStudentsForAdmin(memory.students || [], account)
-        .filter(student => classMember(student, studentClass, courseId));
+        .filter(student => studentInClassRoster(student, studentClass, courseId));
     const grading = classGradingContext(memory, { course, cls, structure, hoje: hoje || settingsUtil.today() });
     return buildClassGradebook({
         students,

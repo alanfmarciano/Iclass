@@ -11,7 +11,9 @@
 // 3) reprova require sem uso em server.js, middlewares.js, proctoring.js,
 //    adminExamConfig.js e common.js (os do student.js e dos roteadores do aluno ficam no
 //    admin-rbac-catalog.test.js);
-// 4) confere as regras de cada helper como eram antes da divisão.
+// 4) confere as regras de cada helper como eram antes da divisão;
+// 5) reprova a leitura das turmas do aluno (`classes`/`studentClass`) copiada à mão fora de
+//    utils/classMembership.js, que pega cópia com outro nome (rodada de ajuste da F1c).
 'use strict';
 
 const test = require('node:test');
@@ -46,6 +48,10 @@ const HOMES = {
     studentClassNames: 'utils/classMembership.js',
     studentBelongsToClass: 'utils/classMembership.js',
     studentInClassRoster: 'utils/classMembership.js',
+    studentInClass: 'utils/classMembership.js',
+    studentClassEntries: 'utils/classMembership.js',
+    classEntryName: 'utils/classMembership.js',
+    classEntryCourseId: 'utils/classMembership.js',
     applicationForClass: 'utils/examApplications.js',
     getClientIp: 'utils/security.js',
     rejectInvalidBranding: 'utils/branding.js',
@@ -101,6 +107,9 @@ test('[UC-DIVISAO-010] cada helper das turmas, da aplicação, do IP e da identi
     const middlewares = require('../../backend/middlewares.js');
     const membership = require('../../backend/utils/classMembership.js');
     assert.equal(middlewares.studentBelongsToClass, membership.studentBelongsToClass);
+    const students = require('../../backend/utils/students.js');
+    ['studentInClass', 'studentClassEntries', 'classEntryName', 'classEntryCourseId']
+        .forEach(name => assert.equal(students[name], membership[name], `utils/students.js reexporta o ${name} de classMembership.js`));
     assert.equal(require('../../backend/utils/audit.js').getClientIp, require('../../backend/utils/security.js').getClientIp);
     // A conferência acha a cópia (não ficou cega).
     const sample = fs.mkdtempSync(path.join(TEMP_ROOT, 'copias-'));
@@ -111,6 +120,59 @@ test('[UC-DIVISAO-010] cada helper das turmas, da aplicação, do IP e da identi
     assert.equal(sampleSites.studentClassNames.length, 1);
     assert.equal(sampleSites.applicationForClass.length, 1);
     assert.equal(sampleSites.studentBelongsToClass.length, 0, 'comentário não conta');
+});
+
+// A leitura "turmas do aluno" (`classes`, ou `studentClass` no cadastro antigo) escrita à
+// mão, fora de utils/classMembership.js. A revisão da F1c achou cópias de studentClassNames e
+// de studentInClassRoster com outro nome (`scn` no adminDashboard.js, `studentInClass` no
+// adminGrading.js e no adminSystem.js, `classMember` no studentReport.js), que a procura por
+// nome não pegava. Toda pergunta "em que turmas o aluno está" ou "o aluno está nesta turma"
+// usa as funções de classMembership.js; os lugares abaixo leem a lista para outra coisa
+// (gravar, montar resposta, outra regra) e ficam como estão, no máximo com esta contagem.
+const CLASS_LIST_READ = /\.classes(?:\.length)?\s*(?:\?\s*(?:[^:?;]|\?\.){0,60}?\??\.classes\s*:|\|\|)\s*\(\s*(?:[^()?;]|\?\.){0,60}?\??\.studentClass\s*\?\s*\[/g;
+const CLASS_LIST_READ_ALLOWED = {
+    'utils/classMembership.js': { max: 4, motivo: 'a casa das regras' },
+    'database.js': { max: 1, motivo: 'migração do boot (versão escolhida no Monitor em 5b69148), antes de qualquer utilitário' },
+    'middlewares.js': { max: 2, motivo: 'escopo do professor por turma (adminCanAccessStudent) e matrícula na turma da aplicação (studentEnrolledInApplicationClass)' },
+    'utils/passwordChange.js': { max: 1, motivo: 'matrícula na turma da aplicação (a mesma pergunta do middlewares.js; unificar fica para a trilha dona)' },
+    'routes/adminAttendance.js': { max: 1, motivo: 'regra da chamada: entrada sem curso vale para qualquer curso, sem o curso do cadastro como reserva; trocar pela da lista da turma muda quem aparece na chamada' },
+    'utils/gradebook.js': { max: 1, motivo: 'matrículas { name, courseId } do quadro de notas, com currentCourseId como reserva' },
+    'utils/studentReport.js': { max: 1, motivo: 'matrículas { name, courseId } do boletim' },
+    'routes/adminSubmissions.js': { max: 1, motivo: 'matrícula que recebe a entrega manual' },
+    'routes/adminStudents.js': { max: 1, motivo: 'turmas gravadas antes da edição (auditoria)' },
+    'routes/adminStudentImport.js': { max: 1, motivo: 'turmas gravadas antes da importação' },
+    'utils/studentMerge.js': { max: 2, motivo: 'junção de dois cadastros: lê as listas gravadas' },
+    'routes/setupMode.js': { max: 1, motivo: 'monta turma, curso e período do acesso rápido' },
+    'routes/studentSession.js': { max: 2, motivo: 'monta a matrícula do aluno na resposta (Minha conta e login)' },
+};
+
+function classListReads(code) {
+    return [...withoutLineComments(code).matchAll(CLASS_LIST_READ)].length;
+}
+
+test('[UC-DIVISAO-010] as regras de turma do aluno não são copiadas com outro nome fora de classMembership.js', () => {
+    const offenders = [];
+    backendFiles().forEach(file => {
+        const relative = path.relative(BACKEND, file).split(path.sep).join('/');
+        const count = classListReads(fs.readFileSync(file, 'utf8'));
+        const allowed = CLASS_LIST_READ_ALLOWED[relative];
+        if (count > (allowed ? allowed.max : 0)) offenders.push(`${relative}: ${count} leitura(s) de classes/studentClass à mão`);
+    });
+    assert.deepEqual(offenders, [], 'use studentClassNames, studentInClassRoster ou studentInClass de utils/classMembership.js');
+    // As cópias que a revisão achou não voltam.
+    const source = file => fs.readFileSync(path.join(BACKEND, file), 'utf8');
+    assert.doesNotMatch(source('routes/adminDashboard.js'), /\bscn\b/);
+    assert.doesNotMatch(source('routes/adminGrading.js'), /function\s+studentInClass\b/);
+    assert.doesNotMatch(source('routes/adminSystem.js'), /function\s+studentInClass\b/);
+    assert.doesNotMatch(source('utils/studentReport.js'), /function\s+classMember\b/);
+    // A procura acha as formas que já apareceram (não ficou cega).
+    [
+        'const scn = (st) => (Array.isArray(st.classes) && st.classes.length ? st.classes : (st.studentClass ? [st.studentClass] : [])).map(c => c);',
+        'const raw = student && Array.isArray(student.classes) && student.classes.length ? student.classes : (student && student.studentClass ? [student.studentClass] : []);',
+        'const m = Array.isArray(student?.classes) && student.classes.length\n        ? student.classes\n        : (student?.studentClass ? [student.studentClass] : []);',
+        'const m = studentRecord.classes || (studentRecord.studentClass ? [studentRecord.studentClass] : []);',
+    ].forEach(sample => assert.equal(classListReads(sample), 1, sample));
+    assert.equal(classListReads('// const x = s.classes.length ? s.classes : (s.studentClass ? [s.studentClass] : []);'), 0, 'comentário não conta');
 });
 
 test('[UC-DIVISAO-010] a fachada readJSON/writeJSON saiu do backend (D12)', () => {
@@ -159,6 +221,19 @@ test('[UC-DIVISAO-011] turmas do aluno: matrícula aprovada no portal e lista da
     assert.equal(studentInClassRoster({ classes: [{ className: ' 1DES ', courseId: 'DES' }] }, '1DES', 'DES'), true);
     assert.equal(studentInClassRoster({ classes: [{ name: '1DES', courseId: 'DES' }] }, '1DES', ''), true, 'sem curso no pedido vale qualquer curso');
     assert.equal(studentInClassRoster(null, '1DES', 'DES'), false);
+    // Lista da turma sem diferenciar maiúsculas (veio de utils/students.js; tarefas, diário,
+    // responsáveis, Monitor e a limpeza de prova do adminSystem.js).
+    const { studentInClass, studentClassEntries } = require('../../backend/utils/classMembership.js');
+    assert.equal(studentInClass({ classes: [{ name: '1des', courseId: 'DES' }] }, ' 1DES ', 'DES'), true);
+    assert.equal(studentInClass({ classes: [{ name: '1DES', courseId: 'OUTRO' }] }, '1DES', 'DES'), false, 'outro curso');
+    assert.equal(studentInClass({ classes: ['1DES'], courseId: 'OUTRO' }, '1DES', 'DES'), false, 'texto usa o curso do cadastro');
+    assert.equal(studentInClass({ classes: ['1DES'] }, '1DES', 'DES'), true, 'texto sem curso no cadastro vale para qualquer curso');
+    assert.equal(studentInClass({ classes: [{ name: '1DES' }], courseId: 'OUTRO' }, '1DES', 'DES'), false, 'objeto sem curso usa o curso do cadastro');
+    assert.equal(studentInClass({ studentClass: '1DES' }, '1DES', ''), true, 'cadastro antigo');
+    assert.equal(studentInClass({ classes: ['1DES'] }, '', 'DES'), false, 'sem turma no pedido');
+    assert.equal(studentInClass(null, '1DES', 'DES'), false);
+    assert.deepEqual(studentClassEntries({ classes: [' A ', { className: 'B', courseId: 'X' }, 7, null], courseId: 'C' }),
+        [{ name: 'A', courseId: 'C' }, { name: 'B', courseId: 'X' }, { name: '7', courseId: 'C' }]);
     // Nomes das turmas: aluno nulo e `classes` que não é lista não derrubam.
     assert.deepEqual(studentClassNames(null), []);
     assert.deepEqual(studentClassNames({ classes: 'estragado', studentClass: '1DES' }), ['1DES']);

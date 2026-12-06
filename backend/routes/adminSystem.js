@@ -60,8 +60,8 @@ const {
     classSessionsToDrop,
     planClassReset,
     planExamStateFlush,
-    sameClassName,
 } = require('../utils/examMaintenance.js');
+const { studentInClass } = require('../utils/classMembership.js');
 
 function normalizedEmail(value) {
     return String(value || '').trim().toLowerCase();
@@ -82,21 +82,10 @@ function examTitleFor(examKey) {
     return String(examKey || 'Prova').replace(/_/g, ' ');
 }
 
-function studentInClass(student, cls) {
-    const memberships = Array.isArray(student?.classes) && student.classes.length
-        ? student.classes
-        : (student?.studentClass ? [student.studentClass] : []);
-    return memberships.some(item => {
-        const name = typeof item === 'string' ? item : (item && (item.name || item.className));
-        const courseId = item && typeof item === 'object' ? item.courseId : (student.courseId || null);
-        return !!name && sameClassName(name, cls.name) && (!courseId || !cls.courseId || String(courseId) === String(cls.courseId));
-    });
-}
-
 // Alunos matriculados e provas do curso da turma (para estados de prova antigos,
 // gravados sem aplicação nem turma).
 function classHelpers(cls) {
-    const emails = new Set((db.memory.students || []).filter(student => studentInClass(student, cls)).map(student => normalizedEmail(student.email)));
+    const emails = new Set((db.memory.students || []).filter(student => studentInClass(student, cls.name, cls.courseId)).map(student => normalizedEmail(student.email)));
     return {
         isClassStudent: email => emails.has(normalizedEmail(email)),
         courseExamKeys: getCourseItemKeys(cls),

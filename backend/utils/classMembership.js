@@ -5,7 +5,7 @@
 // O aluno guarda as turmas em `classes` (texto, no formato antigo, ou { name, courseId,
 // desde... }); cadastro de versão antiga pode ter só `studentClass`.
 //
-// Duas perguntas diferentes, com regras diferentes de propósito (cada uma é a de antes da
+// Perguntas diferentes, com regras diferentes de propósito (cada uma é a de antes da
 // divisão, sem mudar comportamento):
 // - studentBelongsToClass(aluno, turma): o portal do aluno e tudo que libera dado de turma
 //   para ele (prova, conteúdo, fórum, arquivos). Vale só a matrícula aprovada em `classes`;
@@ -13,6 +13,14 @@
 // - studentInClassRoster(aluno, nomeDaTurma, curso): a lista da turma no painel do
 //   professor (contagens, filtros, avisos, chamada). Aceita o cadastro antigo só com
 //   `studentClass` e usa o curso do cadastro para a entrada sem curso.
+// - studentInClass(aluno, nomeDaTurma, curso): a mesma lista da turma, sem diferenciar
+//   maiúsculas, para as telas que vieram de utils/students.js (tarefas, diário,
+//   responsáveis, Monitor, configuração da prova, alunos). Veio de lá na F1c com
+//   studentClassEntries, classEntryName e classEntryCourseId, que o cadastro do aluno
+//   continua reexportando.
+//
+// Ninguém copia estas regras em outro arquivo: o helpers-unicos.test.js procura a
+// leitura `classes`/`studentClass` fora daqui e só aceita a lista de exceções dele.
 
 // Nomes das turmas do aluno (as entradas sem nome ficam de fora). Aceita aluno nulo e
 // `classes` que não é lista (cadastro estragado): vale então o `studentClass`.
@@ -64,4 +72,54 @@ function studentInClassRoster(student, className, courseId) {
     });
 }
 
-module.exports = { studentClassNames, studentBelongsToClass, studentInClassRoster };
+// ---- Matrículas normalizadas (vieram de utils/students.js, DES-03) ----
+// `classes` guarda strings (legado) ou objetos { name, courseId, period };
+// `studentClass` é sempre o NOME (string) da turma principal. Fluxos antigos
+// (aprovação de matrícula seguida de matrícula em lote, cadastro com turmas em
+// objeto) gravavam o objeto em `studentClass` e derrubavam quem chamava
+// .toLowerCase() nele (o Monitor da prova devolvia 500 em todas as turmas).
+function classEntryName(entry) {
+    if (typeof entry === 'string') return entry.trim();
+    if (entry && typeof entry === 'object') return String(entry.name || entry.className || '').trim();
+    if (typeof entry === 'number') return String(entry);
+    return '';
+}
+
+function classEntryCourseId(entry) {
+    return entry && typeof entry === 'object' ? String(entry.courseId || '').trim() : '';
+}
+
+// Lista normalizada das matrículas do aluno: [{ name, courseId }]. Usa `classes`
+// quando há turmas; senão cai em `studentClass` (registros muito antigos).
+function studentClassEntries(student) {
+    if (!student) return [];
+    const raw = Array.isArray(student.classes) && student.classes.length
+        ? student.classes
+        : (student.studentClass ? [student.studentClass] : []);
+    const fallbackCourseId = String(student.courseId || '').trim();
+    return raw
+        .map(entry => ({ name: classEntryName(entry), courseId: classEntryCourseId(entry) || fallbackCourseId }))
+        .filter(entry => entry.name);
+}
+
+// O aluno está matriculado na turma `className` (do curso `courseId`, quando
+// informado)? Compara sem diferenciar maiúsculas. Entradas sem curso valem
+// para qualquer curso (dados legados).
+function studentInClass(student, className, courseId) {
+    const wanted = String(className || '').trim().toLowerCase();
+    if (!wanted) return false;
+    const wantedCourse = String(courseId || '').trim();
+    return studentClassEntries(student).some(entry =>
+        entry.name.toLowerCase() === wanted
+        && (!wantedCourse || !entry.courseId || entry.courseId === wantedCourse));
+}
+
+module.exports = {
+    studentClassNames,
+    studentBelongsToClass,
+    studentInClassRoster,
+    classEntryName,
+    classEntryCourseId,
+    studentClassEntries,
+    studentInClass,
+};
