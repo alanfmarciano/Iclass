@@ -271,7 +271,6 @@ const MINIATURAS = [
     { arquivo: 'features/admin/CertificadoModeloSection.jsx', funcao: 'CertificatePreview' },
     { arquivo: 'features/admin/IdentidadePage.jsx', funcao: 'InterfaceMiniPreview' },
     { arquivo: 'features/admin/IdentidadePage.jsx', funcao: 'LumenLivePreview' },
-    { arquivo: 'components/ui/MiniLineChart.jsx', funcao: 'MiniLineChart' },
 ];
 
 // Linhas (1..n) do corpo de uma função de nível de topo: da declaração até a '}' na coluna 0.
@@ -284,11 +283,18 @@ function linhasDaFuncao(fonte, nome) {
     return { de: inicio + 1, ate: fim + 1 };
 }
 
-const TEXTO_PX = /(?:^|[\s'"`{}])(?:[\w-]+:)*text-\[(?:length:)?\d+(?:\.\d+)?px\](?=$|[\s'"`{}])/;
-const TEXTO_REM = /(?:^|[\s'"`{}])(?:[\w-]+:)*text-\[(?:length:)?(\d*\.?\d+)rem\](?=$|[\s'"`{}])/g;
-// style={{ fontSize: 11 }} ou fontSize: '11px'
-const ESTILO_PX = /\bfontSize\s*:\s*(?:\d|['"`]\s*\d+(?:\.\d+)?px)/;
-const ESTILO_REM = /\bfontSize\s*:\s*['"`]\s*(\d*\.?\d+)rem/g;
+// Antes da classe: começo, espaço, aspas, chaves, ':' de variante (md:, hover:, [&_p]:) ou o
+// '!' do important. Depois: nada é exigido, para pegar também text-[11px]/5 (altura de linha)
+// e o text-[11px]! do Tailwind 4.
+const ANTES_DA_CLASSE = `(?:^|[\\s'"\`{}:!])`;
+// text-[11px], md:!text-[11px], [&_p]:text-[11px], text-[length:13px], text-[clamp(10px,2vw,14px)], text-[9pt].
+const TEXTO_PX = new RegExp(`${ANTES_DA_CLASSE}!?text-\\[[^\\]\\s]*?\\d(?:px|pt)\\b[^\\]\\s]*\\]`);
+const TEXTO_REM = new RegExp(`${ANTES_DA_CLASSE}!?text-\\[(?:length:)?(\\d*\\.?\\d+)rem\\]`, 'g');
+// style={{ fontSize: 11 }}, fontSize: '11px' ou '9pt' (também em template string) e o atributo
+// do SVG ou do HTML: fontSize="14", fontSize={14}, font-size="14px". O número sem unidade no
+// atributo do SVG é px (unidade do usuário) e não acompanha a fonte.
+const ESTILO_PX = /\bfontSize\s*:\s*(?:\d|['"`][^'"`]*?[\d}](?:px|pt)\b)|\bfont-?[sS]ize\s*=\s*(?:\{\s*\d|\{?\s*['"`]\s*\d*\.?\d+\s*(?:px|pt)?\s*['"`])/;
+const ESTILO_REM = /\bfont-?[sS]ize\s*[:=]\s*\{?\s*['"`]\s*(\d*\.?\d+)rem/g;
 
 // Achados de um arquivo .js/.jsx: [{ linha, motivo }].
 function fonteForaDoContrato(fonte, rotuloArquivo = '') {
@@ -337,6 +343,22 @@ test('[UC-CONTRASTE-011] text-[Npx] e fontSize em px são proibidos nas telas; t
     assert.deepEqual(linhasDe('<span className="text-[length:13px]">'), [1]);
     assert.deepEqual(linhasDe('<text style={{ fontSize: 9 }}>'), [1]);
     assert.deepEqual(linhasDe("<p style={{ fontSize: '11px' }}>"), [1]);
+    // Formas que a primeira versão da regra deixava passar (revisão da F2b).
+    assert.deepEqual(linhasDe('<div className="[&_p]:text-[11px] text-sm">'), [1]);
+    assert.deepEqual(linhasDe('<p className="!text-[11px]">'), [1]);
+    assert.deepEqual(linhasDe('<p className="text-sm md:!text-[11px]">'), [1]);
+    assert.deepEqual(linhasDe('<p className="text-[11px]/5">'), [1]);
+    assert.deepEqual(linhasDe('<p className="text-[11px]!">'), [1]);
+    assert.deepEqual(linhasDe('<p className="text-[9pt]">'), [1]);
+    assert.deepEqual(linhasDe('<p className="text-[clamp(10px,2vw,14px)]">'), [1]);
+    assert.deepEqual(linhasDe('<text x="30" y="34" textAnchor="middle" fontSize="14">'), [1]);
+    assert.deepEqual(linhasDe('<text fontSize={14}>'), [1]);
+    assert.deepEqual(linhasDe('<text fontSize="14px">'), [1]);
+    assert.deepEqual(linhasDe('<text font-size="9">'), [1]);
+    assert.deepEqual(linhasDe("<p style={{ fontSize: '11pt' }}>"), [1]);
+    assert.deepEqual(linhasDe('<p style={{ fontSize: `${tamanho}px` }}>'), [1]);
+    assert.deepEqual(linhasDe('<p className="[&_p]:text-[0.5rem] !text-[0.5rem]">'), [1, 1]);
+    assert.deepEqual(linhasDe('<text fontSize="0.5rem">'), [1]);
     // Abaixo do piso, fora de uma miniatura.
     assert.deepEqual(linhasDe('<p className="text-[0.625rem] uppercase">'), [1]);
     assert.deepEqual(linhasDe("<text style={{ fontSize: '0.5625rem' }}>"), [1]);
@@ -346,6 +368,10 @@ test('[UC-CONTRASTE-011] text-[Npx] e fontSize em px são proibidos nas telas; t
     assert.deepEqual(linhasDe('<p className="text-[0.8125rem] sm:text-[2.125rem]">'), []);
     assert.deepEqual(linhasDe("<p style={{ fontSize: '0.75rem' }}>"), []);
     assert.deepEqual(linhasDe('<div className="w-[30px] h-[76px] min-w-[18px] tracking-[.16em]">'), []);
+    assert.deepEqual(linhasDe('<div className="context-[11px] max-w-[11px] [&_p]:text-xs md:!text-sm text-2xs/5">'), []);
+    assert.deepEqual(linhasDe('<text fontSize="0.875rem">'), []);
+    assert.deepEqual(linhasDe("<text fontSize={'0.75rem'}>"), []);
+    assert.deepEqual(linhasDe("const css = 'font-size: 11pt'"), []); // CSS de impressão em string (printDocument)
     // Dentro de uma miniatura vale a escala dela; fora, não.
     const miniatura = [
         'export function CertificatePreview() {',
