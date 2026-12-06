@@ -10,7 +10,7 @@ export function MiniLineChart({ points = [], min = 0, max = 10, height = 150 }) 
       {[0, 0.5, 1].map((t) => <line key={t} x1={pad} x2={w - pad} y1={pad + t * (h - pad * 2)} y2={pad + t * (h - pad * 2)} className="text-border" stroke="currentColor" strokeWidth="0.5" />)}
       <path d={d} fill="none" className="text-primary" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
       {points.map((p, i) => <circle key={i} cx={xs(i)} cy={ys(p.value)} r="3" className="text-primary" fill="currentColor" />)}
-      {points.map((p, i) => <text key={`t${i}`} x={xs(i)} y={h - 6} textAnchor="middle" className="fill-current text-subtle" style={{ fontSize: 9 }}>{p.label}</text>)}
+      {points.map((p, i) => <text key={`t${i}`} x={xs(i)} y={h - 6} textAnchor="middle" className="fill-current text-subtle" style={{ fontSize: '0.5625rem' }}>{p.label}</text>)}
     </svg>
   )
 }

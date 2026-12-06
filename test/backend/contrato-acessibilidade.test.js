@@ -20,7 +20,14 @@
 // 4. Nos CSS, opacity abaixo de 1 só em controle desabilitado (isento do AA), em enfeite
 //    (::before, ::after, orbes do fundo) e em animação: a linha "descartada" a 55% apagava
 //    o texto e os botões (Resultados e Minhas provas) abaixo de 4,5:1.
-// Mais regras (text-[Npx] na F2b, Card com onClick, Switch sem nome...) entram aqui.
+// 5. Fonte só em rem (F2b; contrato C-MODOS, ACS-09): text-[Npx], style fontSize em número
+//    ou em px e font-size em px nos CSS (fora da impressão) são proibidos, porque não
+//    acompanham o zoom de texto do navegador nem a escala de fonte do aluno
+//    (data-font-scale). Piso: nada abaixo de 0,6875rem (os 11 px de antes, text-2xs); os
+//    rótulos de 9 e 10 px passaram a 0,75rem (text-xs). Só as miniaturas (prévia do
+//    certificado e do estilo da interface, rótulos do gráfico de linha) desenham menor,
+//    na proporção do que imitam.
+// Mais regras (Card com onClick, Switch sem nome...) entram aqui.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -255,4 +262,130 @@ test('[UC-CONTRASTE-008] CSS não apaga texto com opacity (só desabilitado, enf
         for (const item of opacidadeQueApagaTexto(fs.readFileSync(arquivo, 'utf8'))) achados.push(`${relativo(arquivo)}: ${item}`);
     }
     assert.deepEqual(achados, [], 'mostre o estado de outro jeito (borda tracejada, selo, texto riscado) e deixe o texto com a cor inteira');
+});
+
+// Regra 5: fonte em px e abaixo do piso.
+const PISO_REM = 0.6875;
+// Miniaturas: desenham o documento ou a tela em escala, então a letra acompanha a escala.
+const MINIATURAS = [
+    { arquivo: 'features/admin/CertificadoModeloSection.jsx', funcao: 'CertificatePreview' },
+    { arquivo: 'features/admin/IdentidadePage.jsx', funcao: 'InterfaceMiniPreview' },
+    { arquivo: 'features/admin/IdentidadePage.jsx', funcao: 'LumenLivePreview' },
+    { arquivo: 'components/ui/MiniLineChart.jsx', funcao: 'MiniLineChart' },
+];
+
+// Linhas (1..n) do corpo de uma função de nível de topo: da declaração até a '}' na coluna 0.
+function linhasDaFuncao(fonte, nome) {
+    const linhas = fonte.split('\n');
+    const inicio = linhas.findIndex((linha) => new RegExp(`^(?:export\\s+)?(?:default\\s+)?function\\s+${nome}\\b`).test(linha));
+    if (inicio < 0) return null;
+    let fim = inicio;
+    while (fim < linhas.length && !/^}/.test(linhas[fim])) fim += 1;
+    return { de: inicio + 1, ate: fim + 1 };
+}
+
+const TEXTO_PX = /(?:^|[\s'"`{}])(?:[\w-]+:)*text-\[(?:length:)?\d+(?:\.\d+)?px\](?=$|[\s'"`{}])/;
+const TEXTO_REM = /(?:^|[\s'"`{}])(?:[\w-]+:)*text-\[(?:length:)?(\d*\.?\d+)rem\](?=$|[\s'"`{}])/g;
+// style={{ fontSize: 11 }} ou fontSize: '11px'
+const ESTILO_PX = /\bfontSize\s*:\s*(?:\d|['"`]\s*\d+(?:\.\d+)?px)/;
+const ESTILO_REM = /\bfontSize\s*:\s*['"`]\s*(\d*\.?\d+)rem/g;
+
+// Achados de um arquivo .js/.jsx: [{ linha, motivo }].
+function fonteForaDoContrato(fonte, rotuloArquivo = '') {
+    const achados = [];
+    const faixas = MINIATURAS.filter((m) => m.arquivo === rotuloArquivo).map((m) => linhasDaFuncao(fonte, m.funcao)).filter(Boolean);
+    const naMiniatura = (linha) => faixas.some((f) => linha >= f.de && linha <= f.ate);
+    for (const { texto, linha } of literais(fonte)) {
+        if (TEXTO_PX.test(texto)) achados.push({ linha, motivo: `px (${texto.trim().slice(0, 60)})` });
+        for (const m of texto.matchAll(TEXTO_REM)) {
+            if (Number(m[1]) < PISO_REM && !naMiniatura(linha)) achados.push({ linha, motivo: `abaixo do piso (text-[${m[1]}rem])` });
+        }
+    }
+    fonte.split('\n').forEach((texto, i) => {
+        if (ESTILO_PX.test(texto)) achados.push({ linha: i + 1, motivo: 'style fontSize em px' });
+        for (const m of texto.matchAll(ESTILO_REM)) {
+            if (Number(m[1]) < PISO_REM && !naMiniatura(i + 1)) achados.push({ linha: i + 1, motivo: `style fontSize abaixo do piso (${m[1]}rem)` });
+        }
+    });
+    return achados;
+}
+
+// Achados de um CSS: seletores com font-size (ou font) em px/pt, ou em rem abaixo do piso.
+// A impressão (@media print) fica de fora: o papel não tem zoom de texto.
+function cssFonteForaDoContrato(css) {
+    const achados = [];
+    for (const { seletor, corpo, impressao } of blocosCss(css)) {
+        if (impressao) continue;
+        for (const declaracao of corpo.split(';')) {
+            const m = /^\s*font(?:-size)?\s*:\s*(.*)$/.exec(declaracao);
+            if (!m) continue;
+            if (/(?:^|[\s/(])\d*\.?\d+(?:px|pt)\b/.test(m[1])) achados.push(`${seletor} (${m[1].trim()})`);
+            const rem = /(?:^|[\s/(])(\d*\.?\d+)rem\b/.exec(m[1]);
+            if (rem && Number(rem[1]) < PISO_REM) achados.push(`${seletor} (${m[1].trim()}: abaixo do piso)`);
+        }
+    }
+    return achados;
+}
+
+test('[UC-CONTRASTE-011] text-[Npx] e fontSize em px são proibidos nas telas; texto abaixo de 0,6875rem só nas miniaturas (C-MODOS, ACS-09)', () => {
+    const linhasDe = (fonte, rotulo) => fonteForaDoContrato(fonte, rotulo).map((a) => a.linha);
+    // O que havia antes da F2b.
+    assert.deepEqual(linhasDe('<p className="mb-2 px-3 text-[10px] font-semibold uppercase">'), [1]);
+    assert.deepEqual(linhasDe("cn('rounded px-2 text-[11px]', ativo && 'x')"), [1]);
+    assert.deepEqual(linhasDe('<p className="text-[9px] font-bold sm:text-[11px]">'), [1]);
+    assert.deepEqual(linhasDe('<span className="md:text-[12.5px]">'), [1]);
+    assert.deepEqual(linhasDe('<span className="text-[length:13px]">'), [1]);
+    assert.deepEqual(linhasDe('<text style={{ fontSize: 9 }}>'), [1]);
+    assert.deepEqual(linhasDe("<p style={{ fontSize: '11px' }}>"), [1]);
+    // Abaixo do piso, fora de uma miniatura.
+    assert.deepEqual(linhasDe('<p className="text-[0.625rem] uppercase">'), [1]);
+    assert.deepEqual(linhasDe("<text style={{ fontSize: '0.5625rem' }}>"), [1]);
+    // O certo.
+    assert.deepEqual(linhasDe('<p className="text-xs uppercase text-subtle">'), []);
+    assert.deepEqual(linhasDe('<p className="text-2xs text-muted">'), []);
+    assert.deepEqual(linhasDe('<p className="text-[0.8125rem] sm:text-[2.125rem]">'), []);
+    assert.deepEqual(linhasDe("<p style={{ fontSize: '0.75rem' }}>"), []);
+    assert.deepEqual(linhasDe('<div className="w-[30px] h-[76px] min-w-[18px] tracking-[.16em]">'), []);
+    // Dentro de uma miniatura vale a escala dela; fora, não.
+    const miniatura = [
+        'export function CertificatePreview() {',
+        '  return <p className="text-[0.4375rem]">x</p>',
+        '}',
+        'export function Outra() {',
+        '  return <p className="text-[0.4375rem]">x</p>',
+        '}',
+    ].join('\n');
+    assert.deepEqual(linhasDe(miniatura, 'features/admin/CertificadoModeloSection.jsx'), [5]);
+    assert.deepEqual(linhasDe(miniatura, 'features/admin/Outra.jsx'), [2, 5]);
+
+    const achados = [];
+    for (const arquivo of ARQUIVOS_JS) {
+        for (const { linha, motivo } of fonteForaDoContrato(fs.readFileSync(arquivo, 'utf8'), relativo(arquivo))) achados.push(`${relativo(arquivo)}:${linha} ${motivo}`);
+    }
+    assert.deepEqual(achados, [], 'use rem: text-2xs (11 px), text-xs (12 px, o piso para rótulos), text-sm ou text-[0.8125rem]');
+    // As miniaturas da lista existem (senão a exceção vira brecha sem dono).
+    for (const { arquivo, funcao } of MINIATURAS) {
+        assert.ok(linhasDaFuncao(fs.readFileSync(path.join(WEB_SRC, arquivo), 'utf8'), funcao), `${arquivo} tem a função ${funcao}`);
+    }
+});
+
+test('[UC-CONTRASTE-012] CSS sem font-size em px (só na impressão) e text-2xs no Tailwind (C-MODOS, ACS-09)', () => {
+    assert.deepEqual(cssFonteForaDoContrato('.pvb-stat .pvb-stat-label { font-size: 11px; color: red; }'), ['.pvb-stat .pvb-stat-label (11px)']);
+    assert.deepEqual(cssFonteForaDoContrato('.x { font: 700 10px/1.2 Inter, sans-serif; }'), ['.x (700 10px/1.2 Inter, sans-serif)']);
+    assert.deepEqual(cssFonteForaDoContrato('.x { font-size: 9pt; }'), ['.x (9pt)']);
+    assert.deepEqual(cssFonteForaDoContrato('.rb-pollab { font-size: 0.5625rem; }'), ['.rb-pollab (0.5625rem: abaixo do piso)']);
+    assert.deepEqual(cssFonteForaDoContrato('@media print { .folha { font-size: 9pt; } }'), []);
+    assert.deepEqual(cssFonteForaDoContrato('.x { font-size: 0.75rem; letter-spacing: .6px; line-height: 18px; }'), []);
+    assert.deepEqual(cssFonteForaDoContrato('.x { font-size: .9em; } .y { font-size: 1.05em; }'), []);
+    assert.deepEqual(cssFonteForaDoContrato('.x { font-weight: 700; font-family: ui-monospace, monospace; }'), []);
+
+    const achados = [];
+    for (const arquivo of ARQUIVOS_CSS) {
+        for (const item of cssFonteForaDoContrato(fs.readFileSync(arquivo, 'utf8'))) achados.push(`${relativo(arquivo)}: ${item}`);
+    }
+    assert.deepEqual(achados, [], 'troque px por rem (11px = 0.6875rem; rótulo menor que 11px vai para 0.75rem)');
+
+    // text-2xs: só o tamanho (sem line-height), como o text-[11px] que ele substituiu.
+    const tailwind = fs.readFileSync(path.join(WEB_SRC, '..', 'tailwind.config.js'), 'utf8');
+    assert.match(tailwind, /fontSize:\s*\{\s*'2xs':\s*'0\.6875rem'\s*\}/);
 });

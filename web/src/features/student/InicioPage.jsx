@@ -47,7 +47,7 @@ function Metric({ label, value, helper, icon: Icon, tone = 'text-primary', onCli
   const card = (
     <Card className="premium-card-interactive relative h-full overflow-hidden p-5">
       <span className="absolute -right-5 -top-6 h-20 w-20 rounded-full bg-primary-soft blur-2xl" aria-hidden />
-      <div className="flex items-center justify-between gap-3"><span className="text-[13px] font-medium text-muted">{label}</span><span className={`grid h-10 w-10 place-items-center rounded-xl bg-surface-2 ${tone}`}><Icon size={17} /></span></div>
+      <div className="flex items-center justify-between gap-3"><span className="text-[0.8125rem] font-medium text-muted">{label}</span><span className={`grid h-10 w-10 place-items-center rounded-xl bg-surface-2 ${tone}`}><Icon size={17} /></span></div>
       <p className="mt-4 text-[1.8rem] font-semibold leading-none tracking-[-0.04em] tabular-nums text-text">{value}</p>
       <p className="mt-2 text-xs text-subtle">{helper}</p>
     </Card>
@@ -61,7 +61,7 @@ function CourseProgress({ value = 0 }) {
   return (
     <div className="relative grid h-28 w-28 place-items-center rounded-full" style={{ background: `conic-gradient(var(--primary) ${safe * 3.6}deg, var(--surface-2) 0deg)` }} aria-label={`${safe}% de progresso`}>
       <div className="grid h-[92px] w-[92px] place-items-center rounded-full bg-surface shadow-[inset_0_1px_0_var(--border-strong)]">
-        <div className="text-center"><strong className="block text-2xl font-semibold tracking-[-0.04em] text-text">{safe}%</strong><span className="text-[10px] uppercase tracking-[.12em] text-subtle">concluído</span></div>
+        <div className="text-center"><strong className="block text-2xl font-semibold tracking-[-0.04em] text-text">{safe}%</strong><span className="text-xs uppercase tracking-[.12em] text-subtle">concluído</span></div>
       </div>
     </div>
   )
@@ -100,7 +100,7 @@ function MiniCalendar({ events = [], onOpen }) {
         <div><h2 className="flex items-center gap-2 font-semibold text-text"><CalendarDays size={17} /> Calendário</h2><p className="mt-0.5 text-xs capitalize text-muted">{title}</p></div>
         <button type="button" onClick={onOpen} className="text-xs text-muted hover:text-text">Abrir</button>
       </div>
-      <div className="grid grid-cols-7 px-3 pt-3 text-center text-[10px] font-semibold uppercase text-subtle">
+      <div className="grid grid-cols-7 px-3 pt-3 text-center text-xs font-semibold uppercase text-subtle">
         {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}
       </div>
       <div className="grid grid-cols-7 gap-y-1 p-3 pt-2">
@@ -158,7 +158,7 @@ export default function InicioPage() {
   return (
     <div className="mx-auto max-w-[1320px] space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><p className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[.16em] text-primary"><Sparkles size={13} /> Seu espaço de aprendizagem</p><h1 className="text-[2rem] font-semibold leading-tight tracking-[-0.045em] text-text">Olá, {firstName} <span aria-hidden>👋</span></h1><p className="mt-1.5 text-sm text-muted">Aqui está o que merece sua atenção hoje.</p></div>
+        <div><p className="mb-2 flex items-center gap-2 text-2xs font-semibold uppercase tracking-[.16em] text-primary"><Sparkles size={13} /> Seu espaço de aprendizagem</p><h1 className="text-[2rem] font-semibold leading-tight tracking-[-0.045em] text-text">Olá, {firstName} <span aria-hidden>👋</span></h1><p className="mt-1.5 text-sm text-muted">Aqui está o que merece sua atenção hoje.</p></div>
         <div className="hidden rounded-full border border-border bg-surface-glass px-4 py-2 text-xs text-muted backdrop-blur-lg md:block">{new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }).format(new Date())}</div>
       </div>
       <PageState loading={dashboard.loading} error={dashboard.error} onRetry={dashboard.refetch}>
@@ -171,7 +171,7 @@ export default function InicioPage() {
         <Card className="relative grid min-h-[210px] items-center gap-6 overflow-hidden p-6 md:grid-cols-[minmax(0,1fr)_auto] md:px-8">
           <span className="ambient-orb pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-primary-soft blur-3xl" aria-hidden />
           <span className="pointer-events-none absolute bottom-0 left-1/3 h-28 w-80 rounded-full bg-info-soft blur-3xl" aria-hidden />
-          <div className="relative z-10"><p className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary-soft px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[.14em] text-primary"><BookOpen size={12} /> Seu curso atual</p><h2 className="mt-4 text-2xl font-semibold tracking-[-0.035em] text-text md:text-[1.75rem]">{data.courseName || courseId || 'Curso'}</h2><p className="mt-2 text-sm text-muted">Turma {studentClass || '-'} · {data.completedCount || 0} de {data.totalUnits || 0} tópicos concluídos.</p><button type="button" onClick={() => nav('/aluno/modulos')} className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-text transition-colors hover:text-primary">Continuar aprendendo <ArrowRight size={15} /></button></div>
+          <div className="relative z-10"><p className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary-soft px-3 py-1.5 text-xs font-semibold uppercase tracking-[.14em] text-primary"><BookOpen size={12} /> Seu curso atual</p><h2 className="mt-4 text-2xl font-semibold tracking-[-0.035em] text-text md:text-[1.75rem]">{data.courseName || courseId || 'Curso'}</h2><p className="mt-2 text-sm text-muted">Turma {studentClass || '-'} · {data.completedCount || 0} de {data.totalUnits || 0} tópicos concluídos.</p><button type="button" onClick={() => nav('/aluno/modulos')} className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-text transition-colors hover:text-primary">Continuar aprendendo <ArrowRight size={15} /></button></div>
           <div className="relative z-10 flex items-center justify-center md:pr-3"><CourseProgress value={data.progress} /></div>
         </Card>
 
@@ -202,13 +202,13 @@ export default function InicioPage() {
               {modules.length === 0 ? <p className="p-5 text-sm text-muted">Nenhum módulo disponível.</p> : <div className="grid grid-cols-1 md:grid-cols-3">
                 {modules.slice(0, 6).map((module, index) => (
                   <button key={module.id || index} type="button" onClick={() => nav('/aluno/modulos')} className="border-b border-border p-4 text-left transition last:border-b-0 hover:bg-surface-2/40 md:border-b-0 md:border-r md:last:border-r-0">
-                    <div className="flex items-start justify-between gap-2"><span className="grid h-9 w-9 place-items-center rounded-md bg-surface-2 text-primary"><BookOpen size={17} /></span><span className="text-right">{module.noteStatus === 'published' ? <><small className="block text-[10px] uppercase text-subtle">Nota publicada</small><strong className="text-lg text-text">{fmtGradeValue(module.note)}</strong></> : module.noteStatus === 'review' ? <Badge tone="warning">Nota em revisão</Badge> : <small className="text-subtle">Sem nota</small>}</span></div>
+                    <div className="flex items-start justify-between gap-2"><span className="grid h-9 w-9 place-items-center rounded-md bg-surface-2 text-primary"><BookOpen size={17} /></span><span className="text-right">{module.noteStatus === 'published' ? <><small className="block text-xs uppercase text-subtle">Nota publicada</small><strong className="text-lg text-text">{fmtGradeValue(module.note)}</strong></> : module.noteStatus === 'review' ? <Badge tone="warning">Nota em revisão</Badge> : <small className="text-subtle">Sem nota</small>}</span></div>
                     <h3 className="mt-4 truncate text-sm font-semibold text-text">{module.name}</h3><p className="mt-1 text-xs text-muted">{module.done} de {module.total} tópicos concluídos</p>
                     <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-2"><div className="progress-reveal h-full rounded-full bg-primary" style={{ width: `${module.progress}%` }} /></div>
                   </button>
                 ))}
               </div>}
-              <p className="border-t border-border px-5 py-2.5 text-[11px] text-subtle">🔒 As notas aparecem somente depois da publicação pelo professor.</p>
+              <p className="border-t border-border px-5 py-2.5 text-2xs text-subtle">🔒 As notas aparecem somente depois da publicação pelo professor.</p>
             </Card>
 
             {data.performance?.length > 0 && <Card>
@@ -218,7 +218,7 @@ export default function InicioPage() {
                 {data.performance.map((item) => {
                   const label = item.title || item.examKey?.replace(/^Avaliacao_/, '')
                   const out = item.foraDaMedia === true
-                  return <div key={item.id} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center"><span className="mb-1 text-xs font-semibold text-text">{fmtGradeValue(item.note)}</span><div className={`mx-auto w-full max-w-10 rounded-t ${out ? 'border border-dashed border-border bg-surface-2' : 'bg-info'}`} style={{ height: `${Math.max(8, item.note * 10)}%` }} /><span className="mt-2 truncate text-[10px] text-subtle" title={out ? `${label} · fora da média` : label}>{label}</span>{out && <span className="text-[10px] leading-tight text-subtle">fora da média</span>}</div>
+                  return <div key={item.id} className="flex h-full min-w-0 flex-1 flex-col justify-end text-center"><span className="mb-1 text-xs font-semibold text-text">{fmtGradeValue(item.note)}</span><div className={`mx-auto w-full max-w-10 rounded-t ${out ? 'border border-dashed border-border bg-surface-2' : 'bg-info'}`} style={{ height: `${Math.max(8, item.note * 10)}%` }} /><span className="mt-2 truncate text-xs text-subtle" title={out ? `${label} · fora da média` : label}>{label}</span>{out && <span className="text-xs leading-tight text-subtle">fora da média</span>}</div>
                 })}
               </div>
             </Card>}
@@ -231,7 +231,7 @@ export default function InicioPage() {
 
             <Card>
               <div className="flex items-center justify-between border-b border-border px-4 py-3"><h2 className="flex items-center gap-2 font-semibold text-text"><CalendarDays size={17} /> Próximos compromissos</h2><button type="button" onClick={() => nav('/aluno/calendario')} className="text-xs text-muted hover:text-text">Calendário</button></div>
-              {data.calendar?.length ? data.calendar.map((item) => <button key={item.id} type="button" onClick={() => nav('/aluno/calendario')} className="flex w-full items-center gap-3 border-b border-border px-4 py-3 text-left transition last:border-0 hover:bg-surface-2/40"><span className="grid h-10 min-w-10 place-items-center rounded-md bg-primary-soft px-1 text-[11px] font-semibold uppercase text-primary">{formatDate(item.eventDate)}</span><span className="min-w-0 flex-1"><strong className="block truncate text-sm text-text">{item.title}</strong><span className="mt-0.5 flex items-center gap-1 text-xs text-muted"><Clock size={11} /> {item.endDate ? `até ${formatDate(item.endDate)}` : (item.startTime || 'Dia todo')}</span></span><Badge tone={EVENT_TONES[item.eventType] || 'neutral'}>{EVENT_LABELS[item.eventType] || item.eventType}</Badge></button>) : <p className="p-4 text-sm text-muted">Nenhum compromisso agendado.</p>}
+              {data.calendar?.length ? data.calendar.map((item) => <button key={item.id} type="button" onClick={() => nav('/aluno/calendario')} className="flex w-full items-center gap-3 border-b border-border px-4 py-3 text-left transition last:border-0 hover:bg-surface-2/40"><span className="grid h-10 min-w-10 place-items-center rounded-md bg-primary-soft px-1 text-2xs font-semibold uppercase text-primary">{formatDate(item.eventDate)}</span><span className="min-w-0 flex-1"><strong className="block truncate text-sm text-text">{item.title}</strong><span className="mt-0.5 flex items-center gap-1 text-xs text-muted"><Clock size={11} /> {item.endDate ? `até ${formatDate(item.endDate)}` : (item.startTime || 'Dia todo')}</span></span><Badge tone={EVENT_TONES[item.eventType] || 'neutral'}>{EVENT_LABELS[item.eventType] || item.eventType}</Badge></button>) : <p className="p-4 text-sm text-muted">Nenhum compromisso agendado.</p>}
             </Card>
 
             <Card>

@@ -141,7 +141,7 @@ function CertificatesCard({ enabled, displayName }) {
                   <li key={cert.id} className="rounded-lg border border-border p-3">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="break-words text-[15px] font-semibold text-text">{cert.curso}{cert.turma ? ` · turma ${cert.turma}` : ''}</p>
+                        <p className="break-words text-[0.9375rem] font-semibold text-text">{cert.curso}{cert.turma ? ` · turma ${cert.turma}` : ''}</p>
                         <p className="font-mono text-sm text-muted">{cert.codigo}</p>
                         <p className="text-sm text-muted">Emitido em {brDate(cert.emitidoEm) || '—'}{cert.cargaHoraria !== null && cert.cargaHoraria !== undefined ? ` · ${cert.cargaHoraria} horas` : ''}</p>
                         {cancelado && <p className="text-sm text-muted">{cert.motivoCancelamento || 'Cancelado pela escola.'}</p>}

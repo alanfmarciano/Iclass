@@ -11,10 +11,10 @@ export function DisciplineFrequency({ disciplinas = [], limiar = 75, semDiscipli
         {disciplinas.map((d) => (
           <div key={d.disciplinaId}>
             <div className="mb-1.5 flex items-baseline justify-between gap-3">
-              <span className="text-[13px] text-text">{d.nome}</span>
-              <span className={cn('text-[13px] font-semibold tabular-nums', d.emRisco ? 'text-danger' : 'text-text')}>
+              <span className="text-[0.8125rem] text-text">{d.nome}</span>
+              <span className={cn('text-[0.8125rem] font-semibold tabular-nums', d.emRisco ? 'text-danger' : 'text-text')}>
                 {d.frequencia == null ? '—' : `${d.frequencia}%`}
-                <span className="ml-1.5 text-[11.5px] font-normal text-subtle">{d.presentes}/{d.total} aulas</span>
+                <span className="ml-1.5 text-[0.71875rem] font-normal text-subtle">{d.presentes}/{d.total} aulas</span>
               </span>
             </div>
             <div className="relative h-[3px] rounded-full bg-border">
@@ -27,7 +27,7 @@ export function DisciplineFrequency({ disciplinas = [], limiar = 75, semDiscipli
         ))}
       </div>
       {semDisciplina > 0 && (
-        <p className="border-t border-border px-5 py-3 text-[12.5px] text-subtle">
+        <p className="border-t border-border px-5 py-3 text-[0.78125rem] text-subtle">
           {semDisciplina} {semDisciplina === 1 ? 'registro antigo sem disciplina não entra' : 'registros antigos sem disciplina não entram'} neste recorte
         </p>
       )}

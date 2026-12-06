@@ -114,7 +114,7 @@ function Cell({ cell, criterio, muted = false }) {
       {cell?.anulada && cell.score == null
         ? <span className="text-xs italic text-subtle">anulada</span>
         : cell ? <span className={tone ? TONE_TEXT[tone] : undefined}>{fmtGrade(cell.score)}</span> : <span className="text-subtle">—</span>}
-      {cell?.pending > 0 && <span className="ml-1 text-[10px] text-warning" title="Há tentativa ainda não publicada para o aluno">•</span>}
+      {cell?.pending > 0 && <span className="ml-1 text-xs text-warning" title="Há tentativa ainda não publicada para o aluno">•</span>}
     </>
   )
 }
@@ -134,7 +134,7 @@ function EtapaValue({ value, criterio }) {
   return (
     <span className={`font-semibold ${TONE_TEXT[tone]}`} title={detail}>
       {fmtGradeValue(value.final)}
-      {value.recuperacaoAplicada && <span className="ml-1 text-[10px] font-normal text-muted">(rec.)</span>}
+      {value.recuperacaoAplicada && <span className="ml-1 text-xs font-normal text-muted">(rec.)</span>}
     </span>
   )
 }
@@ -174,7 +174,7 @@ function PhoneList({ gradebook, criterio, withCriteria, groups, onOpenStudent })
               </span>
               <span className="shrink-0 text-right">
                 <span className={`block text-lg font-semibold tabular-nums ${TONE_TEXT[tone]}`}>{media == null ? '—' : fmtGrade(media)}</span>
-                <span className="block text-[11px] text-subtle">{withCriteria ? 'média final' : 'média'}</span>
+                <span className="block text-2xs text-subtle">{withCriteria ? 'média final' : 'média'}</span>
               </span>
               <ChevronDown size={16} className="shrink-0 text-muted transition-transform" style={{ transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)' }} aria-hidden />
             </button>
@@ -310,7 +310,7 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
                 <caption className="sr-only">Quadro de notas da turma {studentClass}</caption>
                 <thead>
                   {withCriteria && (
-                    <tr className="bg-surface-2 text-left text-[11px] uppercase tracking-wide text-subtle">
+                    <tr className="bg-surface-2 text-left text-2xs uppercase tracking-wide text-subtle">
                       <th scope="col" className="sticky left-0 z-10 bg-surface-2 px-3 pt-2" />
                       {groups.map((group) => (
                         <th key={group.key} scope="colgroup" colSpan={group.colunas.length + (group.etapa ? 1 : 0)} className="border-l border-border px-3 pt-2 text-center font-semibold">
@@ -325,13 +325,13 @@ export function GradebookPanel({ courseId, studentClass, refreshKey, onExport, o
                     {withCriteria ? groups.flatMap((group) => [
                       ...group.colunas.map((column, index) => (
                         <th key={column.id} scope="col" className={`max-w-[12rem] px-3 py-2 text-right font-semibold ${index === 0 ? 'border-l border-border' : ''}`} title={columnTitle(column)}>
-                          {column.label}{column.recuperacaoDe ? <span className="block text-[10px] font-normal text-subtle">recuperação</span> : null}
+                          {column.label}{column.recuperacaoDe ? <span className="block text-xs font-normal text-subtle">recuperação</span> : null}
                         </th>
                       )),
                       ...(group.etapa ? [<th key={`${group.key}-media`} scope="col" className={`px-3 py-2 text-right font-semibold text-text ${group.colunas.length === 0 ? 'border-l border-border' : ''}`}>Média da etapa</th>] : []),
                     ]) : columns.map((column) => (
                       <th key={column.id} scope="col" className="max-w-[12rem] px-3 py-2 text-right font-semibold" title={columnTitle(column)}>
-                        {column.label}{column.foraDaMedia ? <span className="block text-[10px] font-normal text-subtle">fora da média</span> : null}
+                        {column.label}{column.foraDaMedia ? <span className="block text-xs font-normal text-subtle">fora da média</span> : null}
                       </th>
                     ))}
                     {withCriteria ? (

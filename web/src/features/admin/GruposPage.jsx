@@ -169,7 +169,7 @@ function GroupFormModal({ open, mode, group, data, courseId, className, onClose,
         <datalist id="grupos-conjuntos">{conjuntoOptions.map(option => <option key={option} value={option} />)}</datalist>
         <div className="space-y-2">
           <div className="flex flex-wrap items-end justify-between gap-2">
-            <p className="text-[13px] font-medium text-muted">Alunos ({selected.size} marcados)</p>
+            <p className="text-[0.8125rem] font-medium text-muted">Alunos ({selected.size} marcados)</p>
           </div>
           <Input aria-label="Buscar aluno" value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar por nome ou matrícula" />
           {people.length === 0

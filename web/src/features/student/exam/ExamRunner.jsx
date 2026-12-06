@@ -1746,8 +1746,8 @@ function ExamRunnerScreen() {
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:contents">
             <div className="min-w-0 flex-1 basis-24 sm:col-start-1 sm:row-start-2 flex flex-wrap items-baseline gap-x-2">
               <p className="text-xs text-subtle">{answeredCount}/{questions.length} respondidas</p>
-              {scheduleCloseLabel && <p className="text-[11px] font-medium text-warning" data-testid="schedule-close">Fecha em {scheduleCloseLabel}</p>}
-              <p className={`text-[11px] ${saveState.status === 'error' ? 'text-danger' : saveState.status === 'offline' || saveState.status === 'retrying' ? 'text-warning' : 'text-subtle'}`} aria-live="polite">
+              {scheduleCloseLabel && <p className="text-2xs font-medium text-warning" data-testid="schedule-close">Fecha em {scheduleCloseLabel}</p>}
+              <p className={`text-2xs ${saveState.status === 'error' ? 'text-danger' : saveState.status === 'offline' || saveState.status === 'retrying' ? 'text-warning' : 'text-subtle'}`} aria-live="polite">
                 {saveState.status === 'saving' && 'Salvando respostas...'}
                 {saveState.status === 'saved' && `Salvo às ${saveState.at?.toLocaleTimeString('pt-BR')}`}
                 {saveState.status === 'offline' && SAVE_OFFLINE_TEXT}
@@ -1763,7 +1763,7 @@ function ExamRunnerScreen() {
           </div>
         </div>
         {noFullscreen && (
-          <p className="mt-1 flex items-center gap-1 text-[11px] text-subtle"><Info size={12} aria-hidden="true" className="shrink-0" /> Este aparelho não permite tela cheia. A prova segue normalmente e o professor foi avisado.</p>
+          <p className="mt-1 flex items-center gap-1 text-2xs text-subtle"><Info size={12} aria-hidden="true" className="shrink-0" /> Este aparelho não permite tela cheia. A prova segue normalmente e o professor foi avisado.</p>
         )}
       </div>
 

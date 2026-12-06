@@ -107,7 +107,7 @@ export function Sidebar({ open, onNavigate }) {
         {logo ? <img src={logo} alt={brandName} className="h-9 max-w-[165px] object-contain" /> : (
           <>
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-primary-fg shadow-[0_10px_28px_var(--primary-glow)]"><GraduationCap size={20} /></span>
-            <div className="min-w-0"><span className="block truncate font-semibold tracking-[-0.025em] text-text">{brandName}</span><span className="block text-[10px] font-medium uppercase tracking-[.16em] text-subtle">Learning OS</span></div>
+            <div className="min-w-0"><span className="block truncate font-semibold tracking-[-0.025em] text-text">{brandName}</span><span className="block text-xs font-medium uppercase tracking-[.16em] text-subtle">Learning OS</span></div>
           </>
         )}
       </div>
@@ -117,19 +117,19 @@ export function Sidebar({ open, onNavigate }) {
         )}
         {visibleGroups.map((g) => (
           <div key={g.label} className="mb-6">
-            <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[.18em] text-subtle">{g.label}</p>
+            <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-[.18em] text-subtle">{g.label}</p>
             {g.items.map((it) => (
               <NavLink key={it.to} to={it.to} end={it.end} onClick={onNavigate}
-                className={({ isActive }) => cn('group mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] transition-all duration-300',
+                className={({ isActive }) => cn('group mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[0.8125rem] transition-all duration-300',
                   isActive ? 'bg-primary-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--primary-soft)]' : 'text-muted hover:bg-surface-2 hover:text-text')}>
-                {({ isActive }) => <><span className={cn('grid h-7 w-7 place-items-center rounded-lg transition-colors', isActive ? 'bg-primary text-primary-fg' : 'text-subtle group-hover:text-text')}><it.icon size={16} /></span><span className="truncate">{it.text}</span>{it.badge > 0 ? <><span aria-hidden="true" className={cn('ml-auto rounded-full px-2 py-0.5 text-[10px] font-bold', it.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-warning-fg')}>{it.badge > 99 ? '99+' : it.badge}</span><span className="sr-only">{`, ${navBadgeLabel(it)}`}</span></> : isActive && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}</>}
+                {({ isActive }) => <><span className={cn('grid h-7 w-7 place-items-center rounded-lg transition-colors', isActive ? 'bg-primary text-primary-fg' : 'text-subtle group-hover:text-text')}><it.icon size={16} /></span><span className="truncate">{it.text}</span>{it.badge > 0 ? <><span aria-hidden="true" className={cn('ml-auto rounded-full px-2 py-0.5 text-xs font-bold', it.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-warning-fg')}>{it.badge > 99 ? '99+' : it.badge}</span><span className="sr-only">{`, ${navBadgeLabel(it)}`}</span></> : isActive && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}</>}
               </NavLink>
             ))}
           </div>
         ))}
       </nav>
       <div className="border-t border-border px-5 py-4">
-        <div className="flex items-center gap-2 text-[11px] text-subtle"><ConnectionStatus /></div>
+        <div className="flex items-center gap-2 text-2xs text-subtle"><ConnectionStatus /></div>
       </div>
     </aside>
   )

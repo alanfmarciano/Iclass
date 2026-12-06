@@ -326,7 +326,7 @@ export default function BemVindoPage() {
               <Input label="Sigla (opcional)" value={inst.sigla} maxLength={SHORT_MAX}
                 onChange={(e) => setInst((c) => ({ ...c, sigla: e.target.value }))} error={errors.sigla} placeholder="Ex.: ETEC" />
               <div className="space-y-2">
-                <p className="text-[13px] font-medium text-muted">Logo (opcional)</p>
+                <p className="text-[0.8125rem] font-medium text-muted">Logo (opcional)</p>
                 <div className="flex flex-wrap items-center gap-3">
                   {inst.logo
                     ? <img src={resolveContentUrl(inst.logo)} alt="Logo escolhida" className="h-14 max-w-[160px] rounded-md border border-border bg-white object-contain p-1" />

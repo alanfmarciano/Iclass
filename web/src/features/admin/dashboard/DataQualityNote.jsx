@@ -10,10 +10,10 @@ export function DataQualityNote({ notes = [] }) {
         <Database size={15} aria-hidden="true" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="mb-1.5 text-[13px] font-semibold text-text">O que está faltando lançar</p>
+        <p className="mb-1.5 text-[0.8125rem] font-semibold text-text">O que está faltando lançar</p>
         <ul className="flex flex-col gap-1">
           {notes.map((n, i) => (
-            <li key={i} className="flex items-baseline gap-2 text-[12.5px] text-muted">
+            <li key={i} className="flex items-baseline gap-2 text-[0.78125rem] text-muted">
               <span className="h-1 w-1 flex-none translate-y-[-2px] rounded-full bg-subtle" aria-hidden="true" />
               <span>
                 {n.text}

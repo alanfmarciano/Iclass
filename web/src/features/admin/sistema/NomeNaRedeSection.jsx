@@ -91,7 +91,7 @@ export function NomeNaRedeSection({ name, settings, port, canEdit = false, onSav
         <fieldset className="space-y-3" disabled={busy}>
           <legend className="sr-only">Nome na rede</legend>
           <div className="space-y-1">
-            <label htmlFor="network-hostname" className="text-[13px] font-medium text-muted">Nome na rede</label>
+            <label htmlFor="network-hostname" className="text-[0.8125rem] font-medium text-muted">Nome na rede</label>
             <div className="flex max-w-sm items-stretch">
               <input
                 id="network-hostname"

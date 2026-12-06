@@ -139,7 +139,7 @@ export function DisciplinasModal({ open, onClose, course, onSave, saving }) {
                     onChange={e => patch(i, { professor: e.target.value })} />
                 </div>
                 <fieldset className="mt-3">
-                  <legend className="text-[13px] font-medium text-muted">{`Módulos de ${label}`}</legend>
+                  <legend className="text-[0.8125rem] font-medium text-muted">{`Módulos de ${label}`}</legend>
                   {modules.length === 0 && stale.length === 0
                     ? <p className="mt-1 text-xs text-subtle">Este curso ainda não tem módulos.</p>
                     : <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
@@ -347,7 +347,7 @@ function Stepper({ step }) {
         return (
           <li key={label} className="flex flex-1 items-center gap-1">
             <span className="flex items-center gap-2">
-              <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${done ? 'bg-success-soft text-success' : current ? 'bg-primary text-primary-fg' : 'bg-surface-2 text-subtle border border-border'}`}>
+              <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-2xs font-bold ${done ? 'bg-success-soft text-success' : current ? 'bg-primary text-primary-fg' : 'bg-surface-2 text-subtle border border-border'}`}>
                 {done ? <Check size={13} /> : n}
               </span>
               <span className={`hidden text-xs font-medium sm:block ${current ? 'text-text' : 'text-subtle'}`}>{label}</span>
@@ -581,7 +581,7 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
                     const big = rhythm.gaps[i] > rhythm.defaultGap
                     return (
                       <div key={i} className={`rounded-lg border p-2.5 ${big ? 'border-warning/50 bg-warning-soft' : 'border-border bg-surface-2'}`}>
-                        <label className={`mb-1.5 block text-[11px] font-medium ${big ? 'text-warning' : 'text-subtle'}`}>Entre {i + 1}ª e {i + 2}ª · {minToHm(s.end)}</label>
+                        <label className={`mb-1.5 block text-2xs font-medium ${big ? 'text-warning' : 'text-subtle'}`}>Entre {i + 1}ª e {i + 2}ª · {minToHm(s.end)}</label>
                         <div className="flex items-center gap-2">
                           <input type="number" min="0" step="5" value={rhythm.gaps[i]} onChange={e => setGap(i, e.target.value)}
                             className="h-9 w-full rounded-md border border-border bg-surface px-2 text-sm text-text" aria-label={`Intervalo entre a ${i + 1}ª e a ${i + 2}ª aula`} />
@@ -598,10 +598,10 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
               <div className="flex items-stretch gap-1 overflow-x-auto">
                 {slots.map((s, i) => (
                   <div key={i} className="flex items-stretch gap-1">
-                    <div className="grid min-w-[40px] place-items-center rounded-md border border-primary/40 bg-primary/10 px-1 text-[11px] font-bold text-primary" title={`${minToHm(s.start)}–${minToHm(s.end)}`}>{i + 1}ª</div>
+                    <div className="grid min-w-[40px] place-items-center rounded-md border border-primary/40 bg-primary/10 px-1 text-2xs font-bold text-primary" title={`${minToHm(s.start)}–${minToHm(s.end)}`}>{i + 1}ª</div>
                     {i < slots.length - 1 && (
                       s.gapAfter > rhythm.defaultGap
-                        ? <div className="grid min-w-[30px] place-items-center rounded bg-warning-soft text-[10px] font-bold text-warning" title={`${s.gapAfter} min`}>{s.gapAfter}'</div>
+                        ? <div className="grid min-w-[30px] place-items-center rounded bg-warning-soft text-xs font-bold text-warning" title={`${s.gapAfter} min`}>{s.gapAfter}'</div>
                         : <div className="min-w-[10px] rounded bg-border" title={`${s.gapAfter} min`} />
                     )}
                   </div>
@@ -630,13 +630,13 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
                 <>
                   <div className="mb-4 rounded-lg border border-border bg-surface-2 p-3">
                     <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-subtle">Preencher por posição (aplica no mesmo horário de todos os dias marcados)</p>
+                      <p className="text-2xs font-bold uppercase tracking-wide text-subtle">Preencher por posição (aplica no mesmo horário de todos os dias marcados)</p>
                       <Button size="sm" variant="secondary" onClick={applyBulk} disabled={activeDays.length === 0}>Aplicar aos dias marcados</Button>
                     </div>
                     <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
                       {slots.map((s, i) => (
                         <label key={i} className="min-w-0">
-                          <span className="mb-1 block text-[11px] text-subtle">{i + 1}ª · {minToHm(s.start)}</span>
+                          <span className="mb-1 block text-2xs text-subtle">{i + 1}ª · {minToHm(s.start)}</span>
                           <select value={bulk[i] || ''} onChange={e => setBulk(b => b.map((v, idx) => (idx === i ? e.target.value : v)))}
                             className="h-9 w-full min-w-0 rounded-md border border-border bg-surface px-2 text-sm text-text" aria-label={`Matéria da ${i + 1}ª aula para todos os dias`}>
                             <option value="">—</option>
@@ -665,13 +665,13 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
                                       className="grid h-7 w-7 place-items-center rounded-md border border-border text-muted hover:text-text"><Copy size={14} /></button>
                                     {copyFrom === d.key && (
                                       <div className="absolute right-0 top-8 z-10 w-44 rounded-lg border border-[var(--border-strong)] bg-surface-raised p-2.5 shadow-lg">
-                                        <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-subtle">Copiar {d.full} para:</p>
+                                        <p className="mb-1.5 text-2xs font-bold uppercase tracking-wide text-subtle">Copiar {d.full} para:</p>
                                         {activeDays.filter(x => x.key !== d.key).length === 0
-                                          ? <p className="text-[11px] text-subtle">Nenhum outro dia marcado.</p>
+                                          ? <p className="text-2xs text-subtle">Nenhum outro dia marcado.</p>
                                           : (
                                             <>
                                               {activeDays.filter(x => x.key !== d.key).map(x => (
-                                                <label key={x.key} className="flex cursor-pointer items-center gap-2 py-0.5 text-[13px] text-text">
+                                                <label key={x.key} className="flex cursor-pointer items-center gap-2 py-0.5 text-[0.8125rem] text-text">
                                                   <input type="checkbox" checked={copyTargets.has(x.key)}
                                                     onChange={e => setCopyTargets(prev => { const n = new Set(prev); e.target.checked ? n.add(x.key) : n.delete(x.key); return n })} />
                                                   {x.full}
@@ -688,9 +688,9 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
                               <div className="space-y-1.5">
                                 {slots.map((s, i) => (
                                   <div key={i} className="flex items-center gap-1.5">
-                                    <span className="w-9 shrink-0 text-[11px] text-subtle">{minToHm(s.start)}</span>
+                                    <span className="w-9 shrink-0 text-2xs text-subtle">{minToHm(s.start)}</span>
                                     <select value={row[i] || ''} onChange={e => setCell(d.key, i, e.target.value)}
-                                      className="h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-1.5 text-[13px] text-text" aria-label={`${i + 1}ª aula de ${d.full}`}>
+                                      className="h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-1.5 text-[0.8125rem] text-text" aria-label={`${i + 1}ª aula de ${d.full}`}>
                                       <option value="">—</option>
                                       {options.map(o => <option key={o.id} value={o.id}>{o.nome}</option>)}
                                     </select>
@@ -727,7 +727,7 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
                   ))}
                   {clashes.length > 6 && <li>… e mais {clashes.length - 6} conflito(s).</li>}
                 </ul>
-                <p className="mt-1.5 text-[11px] text-warning/80">A grade pode ser salva mesmo assim — este é apenas um alerta.</p>
+                <p className="mt-1.5 text-2xs text-warning/80">A grade pode ser salva mesmo assim — este é apenas um alerta.</p>
               </div>
             )}
 
@@ -735,7 +735,7 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
               {[[activeDays.length, 'dias letivos'], [rhythm.count, 'aulas por dia'], [totalAulasSemana, 'aulas por semana'], [fmtDur(rhythm.count * rhythm.duration), 'de aula por dia']].map(([num, lbl]) => (
                 <div key={lbl} className="rounded-lg border border-border bg-surface-2 p-3">
                   <div className="text-lg font-bold text-text">{num}</div>
-                  <div className="text-[11px] text-subtle">{lbl}</div>
+                  <div className="text-2xs text-subtle">{lbl}</div>
                 </div>
               ))}
             </div>
@@ -743,15 +743,15 @@ export function AssistenteHorariosWizard({ course, turma, allClasses = [], profe
               ? <p className="rounded-lg border border-dashed border-border p-3 text-sm text-muted">Nenhum dia letivo marcado — volte ao passo 3.</p>
               : (
                 <div className="overflow-x-auto rounded-lg border border-border">
-                  <table className="w-full min-w-[440px] text-[13px]">
-                    <thead><tr className="bg-surface-2 text-[11px] uppercase tracking-wide text-subtle">
+                  <table className="w-full min-w-[440px] text-[0.8125rem]">
+                    <thead><tr className="bg-surface-2 text-2xs uppercase tracking-wide text-subtle">
                       <th className="px-2.5 py-2 text-left font-bold">Horário</th>
                       {activeDays.map(d => <th key={d.key} className="px-2.5 py-2 text-left font-bold">{d.short}</th>)}
                     </tr></thead>
                     <tbody>
                       {slots.map((s, i) => (
                         <tr key={i} className="border-t border-border">
-                          <td className="whitespace-nowrap px-2.5 py-2 text-[11px] text-subtle">{minToHm(s.start)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2 text-2xs text-subtle">{minToHm(s.start)}</td>
                           {activeDays.map(d => {
                             const subj = subjectById(grid[d.key][i])
                             return <td key={d.key} className="px-2.5 py-2">{subj

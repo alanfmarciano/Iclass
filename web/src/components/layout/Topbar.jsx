@@ -18,7 +18,7 @@ export function Topbar({ onMenu, breadcrumb }) {
   return (
     <header className="glass-panel z-20 flex h-[72px] shrink-0 items-center gap-2 border-x-0 border-t-0 px-4 md:px-7">
       <button onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text md:hidden" aria-label="Menu"><Menu size={21} /></button>
-      <nav aria-label="Trilha" className="hidden items-center gap-1.5 text-[13px] text-muted sm:flex">
+      <nav aria-label="Trilha" className="hidden items-center gap-1.5 text-[0.8125rem] text-muted sm:flex">
         {breadcrumb.map((b, i) => (
           <span key={i} className="flex items-center gap-1.5">
             <span className={i === breadcrumb.length - 1 ? 'font-semibold text-text' : ''}>{b}</span>
@@ -30,7 +30,7 @@ export function Topbar({ onMenu, breadcrumb }) {
       {auth.role === 'admin' && courseLabel && (
         <button
           onClick={clearActiveWorkspace}
-          className="hidden h-10 items-center gap-2 rounded-xl border border-primary/20 bg-primary-soft px-3 text-[13px] font-semibold text-primary transition-all duration-300 hover:border-primary/40 hover:bg-primary-soft sm:flex"
+          className="hidden h-10 items-center gap-2 rounded-xl border border-primary/20 bg-primary-soft px-3 text-[0.8125rem] font-semibold text-primary transition-all duration-300 hover:border-primary/40 hover:bg-primary-soft sm:flex"
           title="Trocar curso ou turma"
         >
           <BookOpen size={15} />

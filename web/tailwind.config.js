@@ -37,6 +37,12 @@ export default {
           soft: 'var(--primary-soft)',
         },
       },
+      // Fonte só em rem (fase 4, F2b; ACS-09): acompanha o zoom de texto do navegador e a
+      // escala de fonte do aluno (data-font-scale). text-2xs = os 11 px de antes, só o
+      // tamanho (sem line-height, como o text-[11px] que substitui); texto informativo
+      // menor que isso usa text-xs (12 px, o piso). text-[Npx] é proibido
+      // (test/backend/contrato-acessibilidade.test.js).
+      fontSize: { '2xs': '0.6875rem' },
       borderRadius: { sm: '8px', md: '12px', lg: '16px', xl: '22px' },
       fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] },
       boxShadow: {

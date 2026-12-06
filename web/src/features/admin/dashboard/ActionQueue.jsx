@@ -31,16 +31,16 @@ function QueueRow({ item, onOpen, onSnooze }) {
           <Icon size={15} aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13.5px] font-medium text-text">{item.titulo}</span>
+          <span className="block truncate text-[0.84375rem] font-medium text-text">{item.titulo}</span>
           <span className="mt-0.5 block truncate text-xs text-subtle">{item.detalhe}</span>
         </span>
-        <span className={cn('flex-none text-[19px] font-semibold tabular-nums tracking-[-0.02em]', TONE_N[item.tone] || TONE_N.neutral)}>{item.count}</span>
+        <span className={cn('flex-none text-[1.1875rem] font-semibold tabular-nums tracking-[-0.02em]', TONE_N[item.tone] || TONE_N.neutral)}>{item.count}</span>
         <ArrowRight size={14} className="flex-none text-subtle" aria-hidden="true" />
       </button>
       {/* Item que não se adia (backup falhou ou atrasado, H4b): sem o "adiar 24h". */}
       {onSnooze && item.adiavel !== false && (
         <button onClick={() => onSnooze(item)} title="Adiar por 24 horas" aria-label={`Adiar "${item.titulo}" por 24 horas`}
-          className="flex-none rounded-md px-1.5 py-1 text-[11px] text-subtle opacity-0 transition-opacity hover:bg-surface hover:text-text focus-visible:opacity-100 group-hover:opacity-100">
+          className="flex-none rounded-md px-1.5 py-1 text-2xs text-subtle opacity-0 transition-opacity hover:bg-surface hover:text-text focus-visible:opacity-100 group-hover:opacity-100">
           adiar 24h
         </button>
       )}

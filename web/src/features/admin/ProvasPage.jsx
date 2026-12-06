@@ -867,15 +867,15 @@ export default function ProvasPage() {
         {!editor && <Button variant="ghost" icon={Library} onClick={() => openQuestionBank('page')}>Ver banco de questões</Button>}
         <div className="grid grid-cols-3 gap-2 min-w-[360px]">
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
-            <p className="text-[11px] uppercase font-semibold text-subtle">Curso</p>
+            <p className="text-2xs uppercase font-semibold text-subtle">Curso</p>
             <p className="text-sm font-semibold text-text truncate">{selectedCourse?.name || 'Não selecionado'}</p>
           </div>
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
-            <p className="text-[11px] uppercase font-semibold text-subtle">Turma</p>
+            <p className="text-2xs uppercase font-semibold text-subtle">Turma</p>
             <p className="text-sm font-semibold text-text truncate">{selectedClass?.name || className || 'Não selecionada'}</p>
           </div>
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
-            <p className="text-[11px] uppercase font-semibold text-subtle">Status</p>
+            <p className="text-2xs uppercase font-semibold text-subtle">Status</p>
             <p className="text-sm font-semibold text-text truncate">{onlineConfig?.status || 'Não aplicada'}</p>
           </div>
         </div>
