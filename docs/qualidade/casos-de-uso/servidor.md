@@ -136,7 +136,7 @@ Nada muda na tela nesta etapa. Com o N4b, os links de `/uploads` e `/imagens` de
 ### Então — servidor e persistência
 - O token é `fa1.<base64url>`: a credencial, o tipo (`professor`, `aluno` ou `previa`), o escopo e as horas de emissão e de vencimento, cifrados com AES-256-GCM e uma chave aleatória que nasce a cada início do processo (como o `TOKEN_SECRET` do `utils/paginaWeb.js`). Nada vai para o banco.
 - Prazo padrão de 30 min (`FILE_ACCESS_TTL_MS`); quem sela pode dar outro, até 24 h.
-- Escopo `'*'` = qualquer arquivo de `/uploads` e `/imagens` (sem diferença de maiúsculas, como as rotas); um escopo de arquivo (`/uploads/a.pdf`) só abre nele, e um de pasta (`/imagens/fecop/`) só no que está dentro dela.
+- Escopo `'*'` = qualquer arquivo de `/uploads` e `/imagens` (sem diferença de maiúsculas, como as rotas); um escopo de arquivo (`/uploads/a.pdf`) só abre nele, e um de pasta (`/imagens/fecop/`) só no que está dentro dela. Caminho com barra invertida, barra codificada (`%2f`, `%5c`) ou caractere de controle (cru ou codificado) nunca abre: o `..` entre eles não seria visto como segmento (a entrega de hoje também recusa esses nomes).
 - Abrir devolve `{ credencial, tipo, escopo, emitidoEm, expiraEm }`; quem serve o arquivo aplica as mesmas conferências de hoje (`checkAdminSessionToken`, `checkStudentSessionToken`, `checkPreviewToken`).
 
 ### Segurança e bordas
@@ -162,17 +162,19 @@ Chega um pedido com (ou sem) `x-admin-session`, `x-session-token` ou `x-preview-
 Nada muda na tela.
 
 ### Então — servidor e persistência
-- Um cookie por tipo: `iclass_arq_prof`, `iclass_arq_aluno` e `iclass_arq_previa`, cada um em dois `Set-Cookie` com o mesmo token selado: `Path=/uploads` e `Path=/imagens` (nunca `Path=/`), `HttpOnly`, `SameSite=Strict`, `Max-Age` do prazo (1800) e `Secure` sempre no modo servidor (no modo local, só no pedido que chegou cifrado; o cabeçalho do proxy não conta no modo local).
-- Marca sem segredo, uma por tipo (`iclass_arq_marca_prof`, `iclass_arq_marca_aluno`, `iclass_arq_marca_previa`), em `Path=/api`, gravada sempre junto com os cookies do tipo: `m1.<vencimento>.<HMAC da credencial>`, com outra chave do processo. Como o cookie da credencial só vai para `/uploads` e `/imagens`, é pela marca que o pedido da API mostra o estado do navegador. Ela não abre arquivo nenhum e não revela a sessão.
-- Pedido com a sessão válida: recebe o cookie do tipo quando o navegador não tem um desta sessão (sem marca, marca de outro processo, adulterada ou de outra sessão) ou quando falta menos da metade do prazo; com folga, nenhum `Set-Cookie`. No download de `/uploads` com o cabeçalho, o próprio cookie mostra a folga.
-- Pedido com a sessão inválida (vencida, encerrada, desconhecida ou com mais de 512 caracteres): os dois cookies e a marca daquele tipo são apagados (`Max-Age=0`); os dos outros tipos ficam.
-- Pedido sem cabeçalho de sessão (ou com ele vazio): nada (nem conferência, nem `Set-Cookie`).
-- As conferências chegam por injeção (`checkAdminSessionToken`, `checkStudentSessionToken`, `checkPreviewToken`, obrigatórias); `isSecure`, `relogio`, `prazoMs` e `onError` são opcionais.
+- Um cookie por tipo: `iclass_arq_prof`, `iclass_arq_aluno` e `iclass_arq_previa`, cada um em dois `Set-Cookie` com o mesmo token selado: `Path=/uploads` e `Path=/imagens` (nunca `Path=/`), `HttpOnly`, `SameSite=Strict`, `Max-Age` do prazo (1800) e `Secure` sempre no modo servidor (no modo local, só no pedido que chegou cifrado; o cabeçalho do proxy não conta no modo local). Nenhum outro cookie: a API, a apostila `.md` e as páginas não recebem cookie nenhum do IClass.
+- Memória das entregas: como o cookie só vai para `/uploads` e `/imagens`, o pedido da API não mostra o que o navegador guarda. O middleware lembra, por sessão (chave = HMAC do tipo e da credencial, com outra chave aleatória do processo; a credencial não é guardada), até quando vale o último cookie que entregou. Cada middleware tem a sua memória; ela some ao reiniciar (junto com a chave dos tokens) e tem limite (`maxEntregas`, 10000 por padrão: cheia, sai o vencido e depois as entregas mais antigas, um décimo do limite de uma vez; essas sessões só recebem o cookie de novo no próximo pedido). A entrega só entra na memória depois que o `Set-Cookie` foi posto na resposta.
+- Pedido com a sessão válida: recebe o cookie do tipo quando a sessão mudou (sessão que o middleware ainda não entregou) ou quando falta menos da metade do prazo; com folga, nenhum `Set-Cookie`, seja na API, na apostila `.md` ou em qualquer outro caminho. No download de `/uploads` ou `/imagens` com o cabeçalho, o próprio cookie do pedido vale mais que a memória (e a acerta).
+- Pedido com a sessão inválida (vencida, encerrada, desconhecida ou com mais de 512 caracteres): os dois cookies daquele tipo são apagados (`Max-Age=0`); os dos outros tipos ficam. Como o `Max-Age=0` tira o cookie do tipo seja de que sessão for (a aba esquecida de outra conta do mesmo tipo no mesmo navegador), o middleware esquece as entregas daquele tipo, e a próxima sessão válida dele recebe o cookie de novo.
+- Resposta que leva `Set-Cookie` (entregar ou apagar) sai com `Cache-Control: private, no-store`, a menos que já tenha `no-store`: um cache na frente do modo servidor nunca guarda o cookie de uma pessoa para servir a outra. Sem `Set-Cookie`, o `Cache-Control` da rota fica como está.
+- Pedido sem cabeçalho de sessão (ou com ele vazio): nada (nem conferência, nem `Set-Cookie`, nem `Cache-Control`).
+- As conferências chegam por injeção (`checkAdminSessionToken`, `checkStudentSessionToken`, `checkPreviewToken`, obrigatórias); `isSecure`, `relogio`, `prazoMs`, `maxEntregas` e `onError` são opcionais.
 
 ### Segurança e bordas
 - Erro numa conferência não derruba o pedido nem tira o cookie dos outros tipos (vai para `onError`, se houver); dependência faltando ou prazo inválido é recusado ao criar o middleware.
 - O cabeçalho `Cookie` é lido por um leitor próprio: pares na ordem em que vieram, repetidos guardados, aspas em volta tiradas, valor sem decodificar; par sem `=`, nome fora do formato e valor de mais de 4 KB ficam de fora; no máximo 32 KB e 500 pares (outros programas no mesmo endereço também mandam cookies: o cookie não separa portas); `__proto__` não polui nada.
 - O valor do `Set-Cookie` só aceita os caracteres do token: nada de `;`, quebra de linha ou espaço.
+- Limite conhecido: se o navegador perder o cookie sem a sessão mudar (apagado à mão, ou outro IClass no mesmo endereço em outra porta gravou o seu, já que o cookie não separa portas), o pedido da API não mostra isso; o cookie volta no próximo download com o cabeçalho ou na renovação da metade do prazo (até 15 min).
 
 ## UC-ARQUIVO-003 — Credenciais dos cookies na entrega do arquivo
 
@@ -193,13 +195,13 @@ A imagem e o arquivo abrem como hoje, sem segredo na URL. Na prévia como aluno,
 
 ### Então — servidor e persistência
 - `fileAccessCredentials` devolve `[{ tipo, credencial, expiraEm }]` só num caminho de `/uploads` ou `/imagens` (em qualquer outro, `[]`), com os cookies abertos na ordem de uso: professor, aluno e, por último, a prévia (a ordem do `?access=` de hoje). Com `vista=previa` (do pedido ou dado por quem chama; repetido, vale o último), só a da prévia: sem ela, nada (nunca cai na sessão do painel).
-- Por tipo, vale o primeiro cookie que abre (o navegador manda primeiro o de caminho mais longo); o vencido, o de outro escopo, a marca e o lixo não contam.
+- Por tipo, vale o primeiro cookie que abre (o navegador manda primeiro o de caminho mais longo); o vencido, o de outro escopo, outro nome e o lixo não contam.
 - Quem serve o arquivo confere cada credencial com a conferência do tipo e o acesso ao arquivo, como hoje.
 
 ### Segurança e bordas
 - Presa à sessão viva: depois do Sair, de "Sair dos outros aparelhos" ou da troca de senha do professor, da conta apagada, do Sair do aluno, da conta de aluno desativada, da senha redefinida pelo professor e do fim da prévia, o cookie que o navegador ainda guarda não abre mais nada. Depois de 30 min sem pedido da API, o navegador nem manda mais o cookie.
 - Duas contas no mesmo navegador: um cookie por tipo. Sem marcador, o do professor vale antes do do aluno; o do aluno nunca passa na conferência do professor, nem posto no nome do cookie do professor. Dois alunos em seguida no computador da sala: o primeiro pedido da Bia troca o cookie, o navegador só manda o dela, e o cookie da Ana que saiu (copiado antes) não abre nada.
-- A API recebe só as marcas (sem token selado); as páginas, a raiz e a apostila web isolada (`/pagina-web/...`, AG9c) não recebem cookie nenhum do IClass. Além do `Path`, o iframe da apostila web tem sandbox sem `allow-same-origin` (origem opaca), e o navegador não manda cookie `SameSite=Strict` no pedido de uma origem opaca. A conferência com o navegador de verdade fica no N4b.
+- A API, a apostila `.md`, as páginas, a raiz e a apostila web isolada (`/pagina-web/...`, AG9c) não recebem cookie nenhum do IClass. Além do `Path`, o iframe da apostila web tem sandbox sem `allow-same-origin` (origem opaca), e o navegador não manda cookie `SameSite=Strict` no pedido de uma origem opaca. A conferência com o navegador de verdade fica no N4b.
 
 ## UC-ARQUIVO-004 — Política de rede conta o cookie de professor
 
@@ -223,4 +225,4 @@ Na regra "só o computador do IClass", o arquivo pedido de outro aparelho com o 
 - Até o N4b, a entrega do arquivo ainda não lê o cookie: depois da política, o arquivo sem cabeçalho nem `?access=` continua pedindo autenticação.
 
 ### Segurança e bordas
-Não contam: o cookie do aluno (também posto no nome do professor), o da prévia (mesmo com a sessão do professor dentro), o vencido, o de outro processo, o adulterado, a marca, o da sessão encerrada, o pedido com `?vista=previa` (a entrega usaria só a prévia, como o `?access=` da prévia hoje), e qualquer caminho fora de `/uploads` e `/imagens`. O Sair do professor continua passando sempre.
+Não contam: o cookie do aluno (também posto no nome do professor), o da prévia (mesmo com a sessão do professor dentro), o vencido, o de outro processo, o adulterado, o de outro nome, o da sessão encerrada, o pedido com `?vista=previa` (a entrega usaria só a prévia, como o `?access=` da prévia hoje), qualquer caminho fora de `/uploads` e `/imagens` e o caminho com barra invertida, barra codificada ou caractere de controle (a entrega também não usaria o cookie ali). O Sair do professor continua passando sempre.

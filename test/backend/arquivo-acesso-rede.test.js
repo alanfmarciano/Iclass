@@ -125,11 +125,16 @@ test('[UC-ARQUIVO-004] isInstructorRequest conta o cookie de professor válido n
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: cookieOf('iclass_arq_prof', sealFileAccess(anaToken, { tipo: 'professor', agora: now })) }),
         // Prévia com a sessão do professor dentro: o tipo é 'previa', não conta.
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: cookieOf('iclass_arq_previa', sealFileAccess(adminToken, { tipo: 'previa', agora: now })) }),
-        // Vencido, de outro processo, adulterado, a marca e lixo.
+        // Vencido, de outro processo, adulterado, outro nome e lixo.
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: cookieOf('iclass_arq_prof', sealFileAccess(adminToken, { tipo: 'professor', agora: now - FILE_ACCESS_TTL_MS })) }),
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: cookieOf('iclass_arq_prof', otherProcess) }),
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: cookieOf('iclass_arq_prof', `${prof.slice(0, -2)}AA`) }),
-        fakeReq({ url: '/uploads/material-arquivo.pdf', headers: cookieOf('iclass_arq_marca_prof', 'm1.abc.AAAAAAAAAAAAAAAAAAAAAA') }),
+        fakeReq({ url: '/uploads/material-arquivo.pdf', headers: cookieOf('iclass_arq_prof_copia', prof) }),
+        // Barra invertida, barra codificada ou caractere de controle no caminho: a entrega
+        // também não usa o cookie ali (a mesma fileAccessCredentials), então não conta.
+        fakeReq({ url: '/imagens/fecop/..%5c..%5cuploads%5cbackup.zip', headers: cookieOf('iclass_arq_prof', prof) }),
+        fakeReq({ url: '/imagens/fecop/a%2f..%2f..%2fx.png', headers: cookieOf('iclass_arq_prof', prof) }),
+        fakeReq({ url: '/uploads/a%00.pdf', headers: cookieOf('iclass_arq_prof', prof) }),
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: { cookie: 'iclass_arq_prof=__proto__; iclass_arq_prof=' } }),
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: { cookie: `${'x=1; '.repeat(5000)}iclass_arq_prof=${prof}` } }),
         // Sair do professor passa sempre (mesmo com o cookie).

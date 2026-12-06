@@ -25,7 +25,6 @@ const serverMode = require('../../backend/utils/serverMode.js');
 const {
     FILE_ACCESS_COOKIES,
     FILE_ACCESS_HEADERS,
-    FILE_ACCESS_MARK_COOKIES,
     FILE_ACCESS_PATHS,
     FILE_ACCESS_SCOPE_ALL,
     FILE_ACCESS_TTL_MS,
@@ -164,6 +163,18 @@ test('[UC-ARQUIVO-001] escopo: "*" só abre em arquivo de /uploads e /imagens; e
     assert.equal(openFileAccess(pasta, { agora: T0, caminho: '/imagens/fecop/' }), null);
     assert.equal(openFileAccess(pasta, { agora: T0, caminho: '/imagens/fecopx/a.png' }), null);
     assert.equal(openFileAccess(pasta, { agora: T0, caminho: '/uploads/fecop/a.png' }), null);
+    // Barra invertida, barra codificada e caractere de controle: o '..' entre eles não sai da
+    // pasta (nem com '*': a entrega de hoje recusa esses nomes).
+    for (const caminho of ['/imagens/fecop/..%5c..%5cuploads%5cbackup.zip', '/imagens/fecop/..%5C..%5Cx', '/imagens/fecop/..\\..\\x',
+        '/imagens/fecop/a%2f..%2f..%2fx', '/imagens/fecop/a%2F..%2F..%2Fx', '/imagens/fecop/a%00.png', '/imagens/fecop/a%0a.png',
+        '/imagens/fecop/a%7f.png', '/imagens/fecop/a\u0001.png', '/imagens/fecop/a\u007f.png']) {
+        assert.equal(openFileAccess(pasta, { agora: T0, caminho }), null, caminho);
+        assert.equal(openFileAccess(todos, { agora: T0, caminho }), null, `* ${caminho}`);
+    }
+    // Nome com outro caractere codificado (espaço, acento, %25) continua abrindo.
+    for (const caminho of ['/imagens/fecop/a%20b.png', '/imagens/fecop/fun%C3%A7%C3%A3o.png', '/imagens/fecop/100%25.png', '/imagens/fecop/a%252f..png']) {
+        assert.ok(openFileAccess(pasta, { agora: T0, caminho }), caminho);
+    }
     // Sem caminho, o escopo do token precisa ser o pedido ('*' por padrão).
     assert.ok(openFileAccess(todos, { agora: T0 }));
     assert.equal(openFileAccess(arquivo, { agora: T0 }), null);
@@ -203,6 +214,10 @@ test('[UC-ARQUIVO-001] entradas estranhas nunca lançam exceção ao abrir; sela
         [() => sealFileAccess(SESSAO, { escopo: '/uploads/../api' }), 'escopo com ..'],
         [() => sealFileAccess(SESSAO, { escopo: '/uploads/a b' }), 'escopo com espaço'],
         [() => sealFileAccess(SESSAO, { escopo: '/uploads/a?b' }), 'escopo com consulta'],
+        [() => sealFileAccess(SESSAO, { escopo: '/imagens/a%2fb/' }), 'escopo com barra codificada'],
+        [() => sealFileAccess(SESSAO, { escopo: '/imagens/a%5cb/' }), 'escopo com barra invertida codificada'],
+        [() => sealFileAccess(SESSAO, { escopo: '/imagens/a\\b/' }), 'escopo com barra invertida'],
+        [() => sealFileAccess(SESSAO, { escopo: '/imagens/a%00b/' }), 'escopo com caractere de controle codificado'],
         [() => sealFileAccess(SESSAO, { escopo: '' }), 'escopo vazio'],
         [() => sealFileAccess(SESSAO, { tipo: 'admin' }), 'tipo desconhecido'],
         [() => sealFileAccess(SESSAO, { prazoMs: 0 }), 'prazo zero'],
@@ -215,15 +230,18 @@ test('[UC-ARQUIVO-001] entradas estranhas nunca lançam exceção ao abrir; sela
     invalid.forEach(([fn, label]) => assert.throws(fn, TypeError, label));
 });
 
-test('[UC-ARQUIVO-002] nomes: três cookies (um por tipo), marcas sem segredo e os cabeçalhos de sessão de hoje', () => {
+test('[UC-ARQUIVO-002] nomes: três cookies (um por tipo, nenhum outro) e os cabeçalhos de sessão de hoje', () => {
     assert.deepEqual(FILE_ACCESS_TYPES, ['professor', 'aluno', 'previa']);
     assert.deepEqual({ ...FILE_ACCESS_COOKIES }, { professor: 'iclass_arq_prof', aluno: 'iclass_arq_aluno', previa: 'iclass_arq_previa' });
-    assert.deepEqual({ ...FILE_ACCESS_MARK_COOKIES }, { professor: 'iclass_arq_marca_prof', aluno: 'iclass_arq_marca_aluno', previa: 'iclass_arq_marca_previa' });
+    const exported = require(MODULE);
+    assert.equal(exported.FILE_ACCESS_MARK_COOKIES, undefined, 'sem a marca da rodada anterior: só os três cookies do contrato');
     assert.deepEqual({ ...FILE_ACCESS_HEADERS }, { professor: 'x-admin-session', aluno: 'x-session-token', previa: PREVIEW_HEADER });
     assert.deepEqual([...FILE_ACCESS_PATHS], ['/uploads', '/imagens']);
     assert.ok(Object.isFrozen(FILE_ACCESS_COOKIES) && Object.isFrozen(FILE_ACCESS_PATHS));
     assert.equal(isFileAccessPath('/uploads/a.png'), true);
     assert.equal(isFileAccessPath('/api/uploads/a.png'), false);
+    assert.equal(isFileAccessPath('/uploads/a%5c..%5cb.png'), false);
+    assert.equal(isFileAccessPath('/uploads/a%2fb.png'), false);
 });
 
 test('[UC-ARQUIVO-002] Set-Cookie: dois por credencial (Path=/uploads e Path=/imagens, nunca Path=/), HttpOnly, SameSite=Strict, Max-Age e Secure só quando pedido', () => {
@@ -239,11 +257,14 @@ test('[UC-ARQUIVO-002] Set-Cookie: dois por credencial (Path=/uploads e Path=/im
         `iclass_arq_prof=${token}; Path=/imagens; Max-Age=600; HttpOnly; SameSite=Strict; Secure`,
     ]);
     for (const line of [...plain, ...secure]) assert.doesNotMatch(line, /Path=\/(;|$)/, 'nunca Path=/');
-    // Apagar: os dois cookies e a marca do tipo, com Max-Age=0.
+    // Apagar: os dois cookies do tipo, com Max-Age=0.
     assert.deepEqual(fileAccessClearCookie('previa', { secure: true }), [
         'iclass_arq_previa=; Path=/uploads; Max-Age=0; HttpOnly; SameSite=Strict; Secure',
         'iclass_arq_previa=; Path=/imagens; Max-Age=0; HttpOnly; SameSite=Strict; Secure',
-        'iclass_arq_marca_previa=; Path=/api; Max-Age=0; HttpOnly; SameSite=Strict; Secure',
+    ]);
+    assert.deepEqual(fileAccessClearCookie('aluno'), [
+        'iclass_arq_aluno=; Path=/uploads; Max-Age=0; HttpOnly; SameSite=Strict',
+        'iclass_arq_aluno=; Path=/imagens; Max-Age=0; HttpOnly; SameSite=Strict',
     ]);
     // Nada de injetar atributo ou linha nova no cabeçalho.
     for (const value of [`${token}; Path=/`, `${token}\r\nSet-Cookie: x=1`, 'a b', 'a,b', 'a"b', 42, null]) {

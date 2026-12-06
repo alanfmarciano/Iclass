@@ -12,8 +12,9 @@
 // checkPreviewToken), com as sessões de verdade do authSessions.js.
 //
 // [UC-ARQUIVO-002] middleware: entrega com sessão válida, renova com menos da metade do
-//   prazo ou sessão trocada, apaga com sessão inválida, nada sem cabeçalho, marca sem
-//   segredo, Secure, erro que não derruba o pedido.
+//   prazo ou sessão trocada (pela memória das entregas, sem cookie nenhum na API), apaga
+//   com sessão inválida, nada sem cabeçalho, Secure, no-store na resposta com o cookie,
+//   erro que não derruba o pedido.
 // [UC-ARQUIVO-003] credenciais: só em /uploads e /imagens, ordem de uso, vista=previa,
 //   presa à sessão viva (Sair, revogação, troca de senha), duas contas no mesmo navegador,
 //   e a API, as páginas e a apostila web nunca recebem a credencial.
@@ -22,6 +23,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const express = require('express');
 const request = require('supertest');
 
@@ -49,7 +51,6 @@ const { checkPreviewToken } = require('../../backend/middlewares.js');
 const { accountStamp } = require('../../backend/utils/previewAccess.js');
 const {
     FILE_ACCESS_COOKIES,
-    FILE_ACCESS_MARK_COOKIES,
     FILE_ACCESS_TTL_MS,
     createFileAccessCookieMiddleware,
     fileAccessCredentials,
@@ -161,6 +162,8 @@ function buildApp(deps) {
     app.get('/imagens/*rest', deliverFile);
     app.get('/', echo);
     app.get('/uploadsx/:filename', echo);
+    // A apostila em Markdown que a tela busca com o cabeçalho (ModulosPage, EditorPage).
+    app.get('/conteudo/*rest', echo);
     return app;
 }
 
@@ -230,43 +233,41 @@ test('[UC-ARQUIVO-002] sem cabeçalho de sessão, o middleware não faz nada (ne
     const { deps, calls } = stubDeps();
     const app = buildApp(deps);
     const token = sealFileAccess('sessao-qualquer', { tipo: 'professor', agora: clock.agora });
-    for (const caminho of ['/api/ping', '/uploads/a.png', '/imagens/x/y.png', '/']) {
-        const res = await request(app).get(caminho).set('Cookie', `iclass_arq_prof=${token}; iclass_arq_marca_prof=lixo; outro=1`);
+    for (const caminho of ['/api/ping', '/uploads/a.png', '/imagens/x/y.png', '/', '/conteudo/curso/sa1.md']) {
+        const res = await request(app).get(caminho).set('Cookie', `iclass_arq_prof=${token}; iclass_arq_aluno=lixo; outro=1`);
         assert.deepEqual(setCookies(res), [], caminho);
+        assert.equal(res.headers['cache-control'], undefined, `${caminho}: sem cookie, o Cache-Control fica como está`);
     }
     const empty = await request(app).get('/api/ping').set('x-admin-session', '');
     assert.deepEqual(setCookies(empty), [], 'cabeçalho vazio é o mesmo que sem cabeçalho');
     assert.deepEqual(calls, { professor: 0, aluno: 0, previa: 0 });
 });
 
-test('[UC-ARQUIVO-002] pedido da API com a sessão válida recebe o cookie do tipo: dois caminhos de arquivo e a marca em /api', async () => {
+test('[UC-ARQUIVO-002] pedido da API com a sessão válida recebe o cookie do tipo: só os dois caminhos de arquivo, nenhum outro cookie', async () => {
     const adminToken = createAdminSession(db.memory, ADMIN, { now: clock.agora });
     const anaToken = createStudentSession(db.memory, ANA, { now: clock.agora });
     const app = realApp();
     const res = await request(app).get('/api/ping').set('x-admin-session', adminToken);
     const lines = setCookies(res);
-    assert.equal(lines.length, 3, lines.join('\n'));
+    assert.equal(lines.length, 2, lines.join('\n'));
     const prof = cookieValue(lines, 'iclass_arq_prof', '/uploads');
     assert.equal(cookieValue(lines, 'iclass_arq_prof', '/imagens'), prof, 'o mesmo valor nos dois caminhos');
     assert.match(lines[0], /^iclass_arq_prof=fa1\.[A-Za-z0-9_-]+; Path=\/uploads; Max-Age=1800; HttpOnly; SameSite=Strict$/);
     assert.match(lines[1], /^iclass_arq_prof=fa1\.[A-Za-z0-9_-]+; Path=\/imagens; Max-Age=1800; HttpOnly; SameSite=Strict$/);
-    assert.match(lines[2], /^iclass_arq_marca_prof=m1\.[0-9a-z]+\.[A-Za-z0-9_-]{22}; Path=\/api; Max-Age=1800; HttpOnly; SameSite=Strict$/);
+    assert.equal(res.headers['cache-control'], 'private, no-store', 'resposta com o cookie: nenhum cache guarda');
     const opened = openFileAccess(prof, { agora: clock.agora, tipo: 'professor', caminho: '/uploads/a.png' });
     assert.equal(opened.credencial, adminToken);
     assert.equal(opened.expiraEm, clock.agora + FILE_ACCESS_TTL_MS);
-    // A marca não tem a sessão e não abre arquivo nenhum.
-    const mark = cookieValue(lines, 'iclass_arq_marca_prof', '/api');
-    assert.ok(!mark.includes(adminToken));
-    assert.equal(openFileAccess(mark, { agora: clock.agora }), null);
 
     const aluno = setCookies(await request(app).get('/api/student/painel').set('x-session-token', anaToken));
-    assert.deepEqual(aluno.map(line => line.split('=')[0]), ['iclass_arq_aluno', 'iclass_arq_aluno', 'iclass_arq_marca_aluno']);
+    assert.deepEqual(aluno.map(line => line.split('=')[0]), ['iclass_arq_aluno', 'iclass_arq_aluno']);
     assert.equal(openFileAccess(cookieValue(aluno, 'iclass_arq_aluno', '/uploads'), { tipo: 'aluno', agora: clock.agora }).credencial, anaToken);
 
-    // Os dois cabeçalhos juntos: um cookie de cada tipo.
-    const both = setCookies(await request(app).get('/api/ping').set('x-admin-session', adminToken).set('x-session-token', anaToken));
-    assert.deepEqual(both.map(line => line.split('=')[0]),
-        ['iclass_arq_prof', 'iclass_arq_prof', 'iclass_arq_marca_prof', 'iclass_arq_aluno', 'iclass_arq_aluno', 'iclass_arq_marca_aluno']);
+    // Os dois cabeçalhos juntos, num middleware novo: um cookie de cada tipo.
+    const both = setCookies(await request(realApp()).get('/api/ping').set('x-admin-session', adminToken).set('x-session-token', anaToken));
+    assert.deepEqual(both.map(line => line.split('=')[0]), ['iclass_arq_prof', 'iclass_arq_prof', 'iclass_arq_aluno', 'iclass_arq_aluno']);
+    // Só os três nomes do contrato, em qualquer resposta.
+    for (const line of [...lines, ...aluno, ...both]) assert.ok(Object.values(FILE_ACCESS_COOKIES).includes(line.split('=')[0]), line);
 });
 
 test('[UC-ARQUIVO-002] renova só quando falta menos da metade do prazo; com folga, nenhum Set-Cookie', async () => {
@@ -275,20 +276,29 @@ test('[UC-ARQUIVO-002] renova só quando falta menos da metade do prazo; com fol
     const nav = new Navegador(clock);
     const start = clock.agora;
     const first = await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } });
-    assert.equal(setCookies(first).length, 3);
+    assert.equal(setCookies(first).length, 2);
     const firstValue = nav.valor('iclass_arq_prof', '/uploads');
 
     clock.agora = start + 60 * 1000;
     const fresh = await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } });
-    assert.deepEqual(setCookies(fresh), [], 'a marca diz que o cookie desta sessão ainda tem folga');
-    assert.match(fresh.body.cookie, /^iclass_arq_marca_prof=m1\./, 'a API recebe só a marca');
+    assert.deepEqual(setCookies(fresh), [], 'a memória das entregas diz que o cookie desta sessão ainda tem folga');
+    assert.equal(fresh.body.cookie, '', 'a API não recebe cookie nenhum do IClass');
+    assert.equal(fresh.headers['cache-control'], undefined, 'sem Set-Cookie, o Cache-Control fica como está');
+    // A apostila .md que a tela busca com o cabeçalho também não renova com folga (antes,
+    // sem a marca de /api, entregava de novo a cada busca).
+    for (const caminho of ['/conteudo/curso/sa1.md', '/', '/data.js']) {
+        const res = await nav.pedir(app, caminho, { headers: { 'x-admin-session': adminToken } });
+        assert.deepEqual(setCookies(res), [], caminho);
+    }
 
     clock.agora = start + HALF;
     assert.deepEqual(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } })), [], 'exatamente metade: ainda não');
+    assert.deepEqual(setCookies(await nav.pedir(app, '/conteudo/curso/sa1.md', { headers: { 'x-admin-session': adminToken } })), []);
 
     clock.agora = start + HALF + 1;
-    const renewed = await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } });
-    assert.equal(setCookies(renewed).length, 3, 'menos da metade: renova');
+    const renewed = await nav.pedir(app, '/conteudo/curso/sa1.md', { headers: { 'x-admin-session': adminToken } });
+    assert.equal(setCookies(renewed).length, 2, 'menos da metade: renova (em qualquer pedido com o cabeçalho)');
+    assert.deepEqual(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } })), [], 'renovado: o pedido seguinte não entrega de novo');
     const renewedValue = nav.valor('iclass_arq_prof', '/uploads');
     assert.notEqual(renewedValue, firstValue);
     assert.equal(openFileAccess(renewedValue, { agora: clock.agora, tipo: 'professor' }).expiraEm, clock.agora + FILE_ACCESS_TTL_MS);
@@ -299,39 +309,120 @@ test('[UC-ARQUIVO-002] renova só quando falta menos da metade do prazo; com fol
     assert.equal(download.status, 200);
     assert.deepEqual(setCookies(download), []);
     clock.agora += HALF;
-    assert.equal(setCookies(await nav.pedir(app, '/uploads/a.pdf', { headers: { 'x-admin-session': adminToken } })).length, 3);
+    assert.equal(setCookies(await nav.pedir(app, '/uploads/a.pdf', { headers: { 'x-admin-session': adminToken } })).length, 2);
+    assert.deepEqual(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } })), [], 'a entrega do download entra na memória');
 });
 
-test('[UC-ARQUIVO-002] renova quando a sessão mudou, quando a marca é de outro processo ou adulterada e quando o pedido não traz estado', async () => {
-    const { deps } = stubDeps({ aluno: ['sessao-ana', 'sessao-bia'] });
+test('[UC-ARQUIVO-002] renova quando a sessão mudou; a memória das entregas é de cada middleware (reiniciar entrega de novo) e tem limite', async () => {
+    const { deps } = stubDeps({ aluno: ['sessao-ana', 'sessao-bia', 'sessao-caio'] });
     const app = buildApp(deps);
     const nav = new Navegador(clock);
-    await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-ana' } });
+    assert.equal(setCookies(await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-ana' } })).length, 2);
     const ana = nav.valor('iclass_arq_aluno', '/uploads');
     const changed = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-bia' } });
-    assert.equal(setCookies(changed).length, 3, 'outra sessão do mesmo tipo: troca o cookie');
+    assert.equal(setCookies(changed).length, 2, 'outra sessão do mesmo tipo: troca o cookie');
     assert.equal(openFileAccess(nav.valor('iclass_arq_aluno', '/imagens'), { agora: clock.agora }).credencial, 'sessao-bia');
     assert.notEqual(nav.valor('iclass_arq_aluno', '/uploads'), ana);
+    assert.deepEqual(setCookies(await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-bia' } })), [], 'a mesma sessão com folga: nada');
 
-    const mark = nav.valor('iclass_arq_marca_aluno', '/api');
-    const forged = [
-        'm1.zzzzzzzzzz.AAAAAAAAAAAAAAAAAAAAAA', // prazo longo, assinatura de mentira
-        `${mark.slice(0, -1)}${mark.endsWith('A') ? 'B' : 'A'}`,
-        mark.replace(/^m1\.[0-9a-z]+/, `m1.${(clock.agora + FILE_ACCESS_TTL_MS * 10).toString(36)}`),
-        'm2.abc.def',
-        sealFileAccess('sessao-bia', { tipo: 'aluno', agora: clock.agora }),
-    ];
-    for (const value of forged) {
-        const res = await request(app).get('/api/student/painel').set('x-session-token', 'sessao-bia').set('Cookie', `iclass_arq_marca_aluno=${value}`);
-        assert.equal(setCookies(res).length, 3, value);
+    // IClass reiniciado (middleware novo, memória e chave novas): o primeiro pedido entrega.
+    const restarted = buildApp(deps);
+    assert.equal(setCookies(await nav.pedir(restarted, '/api/student/painel', { headers: { 'x-session-token': 'sessao-bia' } })).length, 2);
+    assert.deepEqual(setCookies(await nav.pedir(restarted, '/api/student/painel', { headers: { 'x-session-token': 'sessao-bia' } })), []);
+
+    // Memória cheia: sai a entrega mais antiga, e a sessão dela recebe de novo (errar para o
+    // lado de entregar); as outras continuam lembradas.
+    const small = buildApp({ ...deps, maxEntregas: 2 });
+    for (const sessao of ['sessao-ana', 'sessao-bia']) {
+        assert.equal(setCookies(await request(small).get('/api/student/painel').set('x-session-token', sessao)).length, 2, sessao);
     }
-    const ok = await request(app).get('/api/student/painel').set('x-session-token', 'sessao-bia').set('Cookie', `iclass_arq_marca_aluno=${mark}`);
-    assert.deepEqual(setCookies(ok), [], 'a marca verdadeira desta sessão: nada');
-    // Página (/x.md, /data.js) não recebe a marca: entrega de novo (errar para o lado de entregar).
-    assert.equal(setCookies(await request(app).get('/').set('x-session-token', 'sessao-bia')).length, 3);
+    assert.equal(setCookies(await request(small).get('/api/student/painel').set('x-session-token', 'sessao-caio')).length, 2);
+    assert.deepEqual(setCookies(await request(small).get('/api/student/painel').set('x-session-token', 'sessao-bia')), [], 'a Bia continua lembrada');
+    assert.deepEqual(setCookies(await request(small).get('/api/student/painel').set('x-session-token', 'sessao-caio')), []);
+    assert.equal(setCookies(await request(small).get('/api/student/painel').set('x-session-token', 'sessao-ana')).length, 2, 'a Ana, a mais antiga, saiu da memória');
+    const all = { checkAdminSessionToken() {}, checkStudentSessionToken() {}, checkPreviewToken() {} };
+    for (const maxEntregas of [0, -1, 1.5, 1000001, '10']) {
+        assert.throws(() => createFileAccessCookieMiddleware({ ...all, maxEntregas }), TypeError, String(maxEntregas));
+    }
 });
 
-test('[UC-ARQUIVO-002] cabeçalho com sessão inválida apaga o cookie e a marca daquele tipo (Max-Age=0) e não mexe nos outros', async () => {
+test('[UC-ARQUIVO-002] limite conhecido: cookie perdido sem a sessão mudar (apagado, ou outro IClass no mesmo endereço) volta no download com o cabeçalho ou na renovação', async () => {
+    const { deps } = stubDeps({ professor: ['sessao-prof'] });
+    const app = buildApp(deps);
+    const nav = new Navegador(clock);
+    const start = clock.agora;
+    await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': 'sessao-prof' } });
+    // Outro IClass no mesmo endereço, em outra porta (o cookie não separa portas), grava o
+    // seu: outro processo, outra chave.
+    const child = spawnSync(process.execPath, ['-e', [
+        `const f = require(${JSON.stringify(path.join(__dirname, '..', '..', 'backend', 'utils', 'fileAccessToken.js'))});`,
+        `process.stdout.write(f.fileAccessSetCookie('professor', f.sealFileAccess('sessao-outro-iclass', { tipo: 'professor', agora: ${clock.agora} })).join('\\n'));`,
+    ].join('\n')], { encoding: 'utf8', timeout: 30000, env: { ...process.env, ICLASS_MODO: '' } });
+    assert.equal(child.status, 0, child.stderr);
+    nav.receber({ headers: { 'set-cookie': child.stdout.split('\n') } });
+    assert.equal(nav.cabecalho('/uploads/a.png').split('; ').length, 1, 'o navegador guarda só um cookie por nome e caminho');
+    assert.equal((await nav.pedir(app, '/uploads/a.png')).status, 401, 'o cookie de outro processo não abre aqui');
+    // O pedido da API não mostra o cookie: a memória ainda diz que este navegador tem o daqui.
+    assert.deepEqual(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': 'sessao-prof' } })), []);
+    // No download com o cabeçalho, o próprio cookie mostra que não é o desta sessão: entrega.
+    const download = await nav.pedir(app, '/uploads/a.pdf', { headers: { 'x-admin-session': 'sessao-prof' } });
+    assert.equal(setCookies(download).length, 2);
+    assert.equal(openFileAccess(nav.valor('iclass_arq_prof', '/uploads'), { agora: clock.agora }).credencial, 'sessao-prof');
+    // Cookie apagado à mão: volta na renovação da metade do prazo.
+    nav.cookies.clear();
+    clock.agora = start + HALF + 1;
+    assert.equal(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': 'sessao-prof' } })).length, 2);
+    assert.ok(nav.valor('iclass_arq_prof', '/imagens'));
+});
+
+test('[UC-ARQUIVO-002] Set-Cookie que não chegou à resposta não entra na memória: o próximo pedido entrega de novo', async () => {
+    const { deps } = stubDeps({ professor: ['sessao-prof'] });
+    const errors = [];
+    const app = express();
+    app.use((req, res, next) => {
+        // Uma resposta que já saiu (headersSent) e uma em que o append falha.
+        if (req.path === '/enviada') Object.defineProperty(res, 'headersSent', { value: true });
+        if (req.path === '/falha') res.append = () => { throw new Error('append quebrado'); };
+        next();
+    });
+    app.use(createFileAccessCookieMiddleware({ ...deps, relogio: () => clock.agora, onError: error => errors.push(error.message) }));
+    app.use((req, res) => res.status(200).end('ok'));
+    const sent = await request(app).get('/enviada').set('x-admin-session', 'sessao-prof');
+    assert.equal(sent.status, 200);
+    const broken = await request(app).get('/falha').set('x-admin-session', 'sessao-prof');
+    assert.equal(broken.status, 200);
+    assert.deepEqual(errors, ['append quebrado']);
+    assert.equal(setCookies(await request(app).get('/api/ping').set('x-admin-session', 'sessao-prof')).length, 2, 'nenhuma das duas entrou na memória');
+    assert.deepEqual(setCookies(await request(app).get('/api/ping').set('x-admin-session', 'sessao-prof')), []);
+});
+
+test('[UC-ARQUIVO-002] resposta com o cookie sai com no-store (nenhum cache guarda); quem já pôs no-store fica como está; sem cookie, nada muda', async () => {
+    const { deps } = stubDeps({ aluno: ['sessao-ana'], professor: ['sessao-prof'] });
+    const app = express();
+    app.use((req, res, next) => {
+        if (req.path === '/publico') res.set('Cache-Control', 'public, max-age=600');
+        if (req.path === '/api/ja') res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        next();
+    });
+    app.use(createFileAccessCookieMiddleware({ ...deps, relogio: () => clock.agora }));
+    app.use((req, res) => res.json({ ok: true }));
+    const cached = await request(app).get('/publico').set('x-session-token', 'sessao-ana');
+    assert.equal(setCookies(cached).length, 2);
+    assert.equal(cached.headers['cache-control'], 'private, no-store', 'o cache público sai quando a resposta leva o cookie');
+    const already = await request(app).get('/api/ja').set('x-admin-session', 'sessao-prof');
+    assert.equal(setCookies(already).length, 2);
+    assert.equal(already.headers['cache-control'], 'no-store, no-cache, must-revalidate, private');
+    const cleared = await request(app).get('/publico').set('x-admin-session', 'sessao-invalida');
+    assert.ok(setCookies(cleared).every(line => line.includes('Max-Age=0')));
+    assert.equal(cleared.headers['cache-control'], 'private, no-store', 'apagar também');
+    // Com folga (nenhum Set-Cookie) e sem cabeçalho: o Cache-Control da rota fica.
+    const quiet = await request(app).get('/publico').set('x-session-token', 'sessao-ana');
+    assert.deepEqual(setCookies(quiet), []);
+    assert.equal(quiet.headers['cache-control'], 'public, max-age=600');
+    assert.equal((await request(app).get('/publico')).headers['cache-control'], 'public, max-age=600');
+});
+
+test('[UC-ARQUIVO-002] cabeçalho com sessão inválida apaga o cookie daquele tipo (Max-Age=0) e não mexe nos outros', async () => {
     const { deps, calls } = stubDeps({ professor: ['sessao-prof'] });
     const app = buildApp(deps);
     const nav = new Navegador(clock);
@@ -342,7 +433,6 @@ test('[UC-ARQUIVO-002] cabeçalho com sessão inválida apaga o cookie e a marca
     assert.deepEqual(setCookies(res), [
         'iclass_arq_aluno=; Path=/uploads; Max-Age=0; HttpOnly; SameSite=Strict',
         'iclass_arq_aluno=; Path=/imagens; Max-Age=0; HttpOnly; SameSite=Strict',
-        'iclass_arq_marca_aluno=; Path=/api; Max-Age=0; HttpOnly; SameSite=Strict',
     ]);
     assert.equal(nav.valor('iclass_arq_aluno', '/uploads'), undefined, 'o navegador apagou o do aluno');
     assert.ok(nav.valor('iclass_arq_prof', '/uploads'), 'o do professor continua');
@@ -350,7 +440,7 @@ test('[UC-ARQUIVO-002] cabeçalho com sessão inválida apaga o cookie e a marca
     // Valor comprido demais nem passa pela conferência: apaga direto.
     const before = calls.aluno;
     const long = await request(app).get('/api/ping').set('x-session-token', 'x'.repeat(600));
-    assert.equal(setCookies(long).length, 3);
+    assert.equal(setCookies(long).length, 2);
     assert.ok(setCookies(long).every(line => line.includes('Max-Age=0')));
     assert.equal(calls.aluno, before);
     // Sessão de verdade encerrada (Sair): o próximo pedido com ela apaga.
@@ -363,7 +453,27 @@ test('[UC-ARQUIVO-002] cabeçalho com sessão inválida apaga o cookie e a marca
     const after = await realNav.pedir(real, '/api/ping', { headers: { 'x-admin-session': adminToken } });
     assert.ok(setCookies(after).every(line => line.includes('Max-Age=0')));
     assert.equal(realNav.valor('iclass_arq_prof', '/imagens'), undefined);
-    assert.equal(realNav.valor('iclass_arq_marca_prof', '/api'), undefined);
+});
+
+test('[UC-ARQUIVO-002] apagar o cookie de um tipo esquece as entregas do tipo: a outra conta do mesmo tipo no mesmo navegador recebe o cookie de novo', async () => {
+    const { deps } = stubDeps({ professor: ['sessao-prof'], aluno: ['sessao-bia'] });
+    const app = buildApp(deps);
+    const nav = new Navegador(clock);
+    await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': 'sessao-prof', 'x-session-token': 'sessao-bia' } });
+    assert.ok(nav.valor('iclass_arq_aluno', '/uploads'));
+    // A aba esquecida da Ana (sessão que já não vale) faz um pedido no mesmo navegador: o
+    // Max-Age=0 apaga o cookie do aluno, que era o da Bia.
+    const stale = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-ana-encerrada' } });
+    assert.ok(setCookies(stale).every(line => line.startsWith('iclass_arq_aluno=;')));
+    assert.equal(nav.valor('iclass_arq_aluno', '/uploads'), undefined);
+    // O próximo pedido da Bia recebe de novo (sem esperar a metade do prazo).
+    const again = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-bia' } });
+    assert.equal(setCookies(again).length, 2);
+    assert.equal(openFileAccess(nav.valor('iclass_arq_aluno', '/imagens'), { agora: clock.agora }).credencial, 'sessao-bia');
+    assert.deepEqual(setCookies(await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-bia' } })), []);
+    // O do professor, que não foi apagado, continua lembrado.
+    assert.deepEqual(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': 'sessao-prof' } })), []);
+    assert.ok(nav.valor('iclass_arq_prof', '/uploads'));
 });
 
 test('[UC-ARQUIVO-002] Secure: no modo local só no pedido cifrado; no modo servidor sempre', async () => {
@@ -380,7 +490,7 @@ test('[UC-ARQUIVO-002] Secure: no modo local só no pedido cifrado; no modo serv
     serverMode.resetForTests();
     try {
         const server = setCookies(await request(buildApp(deps)).get('/api/ping').set('x-admin-session', 'sessao-prof'));
-        assert.equal(server.length, 3);
+        assert.equal(server.length, 2);
         assert.ok(server.every(line => line.endsWith('; Secure')), 'modo servidor: sempre Secure');
         const cleared = setCookies(await request(buildApp(deps)).get('/api/ping').set('x-admin-session', 'outra'));
         assert.ok(cleared.every(line => line.includes('Max-Age=0') && line.endsWith('; Secure')), 'apagar também com Secure');
@@ -401,7 +511,7 @@ test('[UC-ARQUIVO-002] erro numa conferência não derruba o pedido nem tira o c
     });
     const res = await request(app).get('/api/ping').set('x-admin-session', 'qualquer').set('x-session-token', 'sessao-ana');
     assert.equal(res.status, 200);
-    assert.deepEqual(setCookies(res).map(line => line.split('=')[0]), ['iclass_arq_aluno', 'iclass_arq_aluno', 'iclass_arq_marca_aluno']);
+    assert.deepEqual(setCookies(res).map(line => line.split('=')[0]), ['iclass_arq_aluno', 'iclass_arq_aluno']);
     assert.deepEqual(errors, [['falha de teste', '/api/ping']]);
     // Sem onError, o erro some em silêncio (o pedido segue).
     const quiet = buildApp({ checkAdminSessionToken: () => { throw new Error('x'); }, checkStudentSessionToken: () => ({}), checkPreviewToken: () => null });
@@ -427,7 +537,7 @@ test('[UC-ARQUIVO-002] prazo dado ao middleware vale para o token, o Max-Age e a
     clock.agora = start + 300000;
     assert.deepEqual(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-preview-session': 'token-previa' } })), []);
     clock.agora = start + 300001;
-    assert.equal(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-preview-session': 'token-previa' } })).length, 3);
+    assert.equal(setCookies(await nav.pedir(app, '/api/ping', { headers: { 'x-preview-session': 'token-previa' } })).length, 2);
 });
 
 // ------------------------------------------------------------------ credenciais
@@ -457,10 +567,10 @@ test('[UC-ARQUIVO-003] credenciais só em /uploads e /imagens, na ordem professo
     // Cookie de um tipo com o nome de outro (o do aluno posto no nome do professor) não abre.
     const swapped = { originalUrl: '/uploads/a.png', headers: { cookie: `iclass_arq_prof=${aluno}` }, query: {} };
     assert.deepEqual(fileAccessCredentials(swapped, { agora: now }), []);
-    // A marca, o token vencido, o de outro escopo e o lixo não contam; o primeiro que abre vale.
+    // Outro nome, o token vencido, o de outro escopo e o lixo não contam; o primeiro que abre vale.
     const expired = sealFileAccess('cred-velha', { tipo: 'professor', agora: now - FILE_ACCESS_TTL_MS });
     const otherScope = sealFileAccess('cred-outra', { tipo: 'professor', agora: now, escopo: '/uploads/b.png' });
-    const mixed = { originalUrl: '/uploads/a.png', headers: { cookie: `iclass_arq_prof=lixo; iclass_arq_prof=${expired}; iclass_arq_prof=${otherScope}; iclass_arq_marca_prof=m1.x.y; iclass_arq_prof=${prof}; iclass_arq_prof=${sealFileAccess('cred-depois', { tipo: 'professor', agora: now })}` }, query: {} };
+    const mixed = { originalUrl: '/uploads/a.png', headers: { cookie: `iclass_arq_prof=lixo; iclass_arq_prof=${expired}; iclass_arq_prof=${otherScope}; iclass_arq_prof_x=${prof}; iclass_arq_prof=${prof}; iclass_arq_prof=${sealFileAccess('cred-depois', { tipo: 'professor', agora: now })}` }, query: {} };
     assert.deepEqual(tipos(fileAccessCredentials(mixed, { agora: now })), ['professor:cred-prof']);
     // Entradas estranhas: [] sem exceção.
     for (const value of [undefined, null, {}, { headers: {} }, { headers: { cookie: 42 } }, { originalUrl: 42, headers: { cookie } }]) {
@@ -548,19 +658,24 @@ test('[UC-ARQUIVO-003] duas contas no mesmo navegador: professor antes do aluno,
     revokeStudentSession(db.memory, ANA, { reason: 'logout', now: clock.agora });
     const bia = createStudentSession(db.memory, BIA, { now: clock.agora });
     const swap = await sala.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia } });
-    assert.equal(setCookies(swap).length, 3, 'o cookie é trocado no primeiro pedido da Bia');
+    assert.equal(setCookies(swap).length, 2, 'o cookie é trocado no primeiro pedido da Bia');
     assert.notEqual(sala.valor('iclass_arq_aluno', '/uploads'), anaCookie);
     assert.deepEqual((await sala.pedir(app, '/uploads/a.pdf')).body, { tipo: 'aluno', email: BIA });
     // O cookie da Ana (copiado antes) não abre mais nada.
     assert.equal((await request(app).get('/uploads/a.pdf').set('Cookie', `iclass_arq_aluno=${anaCookie}`)).status, 401);
 
-    // Sem a Ana sair: o pedido seguinte da Bia troca o cookie, e o navegador só manda o da Bia.
+    // Sem a Ana sair, em outro computador: a Bia entra (cada entrada é uma sessão nova), o
+    // pedido seguinte dela troca o cookie, e o navegador só manda o da Bia.
     const semSair = new Navegador(clock);
     const ana3 = createStudentSession(db.memory, ANA, { now: clock.agora });
     await semSair.pedir(app, '/api/student/painel', { headers: { 'x-session-token': ana3 } });
-    await semSair.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia } });
+    const bia3 = createStudentSession(db.memory, BIA, { now: clock.agora });
+    const troca = await semSair.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia3 } });
+    assert.equal(setCookies(troca).length, 2);
     assert.equal(semSair.cabecalho('/uploads/a.pdf').split('; ').length, 1);
     assert.deepEqual((await semSair.pedir(app, '/uploads/a.pdf')).body, { tipo: 'aluno', email: BIA });
+    assert.equal(checkStudentSessionToken(ana3).ok, true, 'a sessão da Ana segue viva no servidor');
+    assert.equal((await request(app).get('/uploads/a.pdf').set('Cookie', semSair.cabecalho('/uploads/a.pdf'))).body.email, BIA, 'e nada da Ana vaza para a Bia');
 });
 
 test('[UC-ARQUIVO-003] prévia como aluno: com vista=previa só o cookie da prévia (o aluno virtual da turma); prévia encerrada não cai na sessão do painel', async () => {
@@ -574,7 +689,7 @@ test('[UC-ARQUIVO-003] prévia como aluno: com vista=previa só o cookie da pré
     assert.equal(checkPreviewToken(previewToken, clock.agora).ok, true, 'a prévia de teste vale');
     await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } });
     const portal = await nav.pedir(app, '/api/student/painel', { headers: { 'x-preview-session': previewToken } });
-    assert.deepEqual(setCookies(portal).map(line => line.split('=')[0]), ['iclass_arq_previa', 'iclass_arq_previa', 'iclass_arq_marca_previa']);
+    assert.deepEqual(setCookies(portal).map(line => line.split('=')[0]), ['iclass_arq_previa', 'iclass_arq_previa']);
 
     const asStudent = await nav.pedir(app, '/imagens/fecop/figura.png?vista=previa');
     assert.equal(asStudent.body.tipo, 'previa');
@@ -589,19 +704,16 @@ test('[UC-ARQUIVO-003] prévia como aluno: com vista=previa só o cookie da pré
     assert.ok(nav.valor('iclass_arq_prof', '/uploads'), 'o do professor continua');
 });
 
-test('[UC-ARQUIVO-003] a API, as páginas e a apostila web nunca recebem a credencial; só /uploads e /imagens', async () => {
+test('[UC-ARQUIVO-003] a API, as páginas e a apostila web não recebem cookie nenhum do IClass; só /uploads e /imagens, com os três nomes', async () => {
     const { deps } = stubDeps({ professor: ['sessao-prof'], aluno: ['sessao-ana'], previa: ['token-previa'] });
     const app = buildApp(deps);
     const nav = new Navegador(clock);
     await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': 'sessao-prof', 'x-session-token': 'sessao-ana', 'x-preview-session': 'token-previa' } });
     const credentialNames = Object.values(FILE_ACCESS_COOKIES);
-    const markNames = Object.values(FILE_ACCESS_MARK_COOKIES);
     const namesSent = header => header.split('; ').filter(Boolean).map(pair => pair.split('=')[0]);
 
-    const api = await nav.pedir(app, '/api/student/painel');
-    assert.deepEqual(namesSent(api.body.cookie).sort(), [...markNames].sort(), 'a API recebe só as marcas');
-    assert.ok(!api.body.cookie.includes('fa1.'), 'nenhum token selado na API');
-    for (const caminho of ['/pagina-web/tok123/index.html', '/pagina-web/tok123/uploads/a.png', '/', '/uploadsx/a.png']) {
+    for (const caminho of ['/api/student/painel', '/api/ping', '/conteudo/curso/sa1.md', '/pagina-web/tok123/index.html',
+        '/pagina-web/tok123/uploads/a.png', '/', '/uploadsx/a.png']) {
         const res = await nav.pedir(app, caminho);
         assert.equal(res.body.cookie, '', `${caminho} não recebe cookie nenhum do IClass`);
     }
@@ -609,6 +721,7 @@ test('[UC-ARQUIVO-003] a API, as páginas e a apostila web nunca recebem a crede
         const header = nav.cabecalho(caminho);
         assert.deepEqual(namesSent(header).sort(), [...credentialNames].sort(), caminho);
     }
-    // Nenhum cookie com Path=/ no navegador.
-    assert.ok([...nav.cookies.values()].every(cookie => cookie.path !== '/'));
+    // No navegador: só os três nomes, cada um em Path=/uploads e Path=/imagens (nunca Path=/).
+    assert.deepEqual([...nav.cookies.values()].map(cookie => `${cookie.name}|${cookie.path}`).sort(),
+        credentialNames.flatMap(name => [`${name}|/imagens`, `${name}|/uploads`]).sort());
 });
