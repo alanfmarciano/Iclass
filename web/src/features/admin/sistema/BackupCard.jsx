@@ -5,13 +5,14 @@
 // histórico. Baixar um backup pede a senha do administrador de novo; restaurar passa pela
 // prévia (RestorePreview). O professor com "Executar manutenção" vê a situação e faz o
 // backup no servidor; baixar, restaurar e o destino são do administrador (SEG-X1).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Clock3, Database, Download, HardDriveUpload, RotateCcw, Save, Upload, Usb } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../../components/ui/Card'
 import { Badge } from '../../../components/ui/Badge'
 import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
 import { Modal } from '../../../components/ui/Modal'
+import { FileDrop } from '../../../components/ui/FileDrop'
 import { useApi } from '../../../hooks/useApi'
 import { api, downloadFile } from '../../../lib/api'
 import { useToast } from '../../../context/ToastProvider'
@@ -47,6 +48,10 @@ export function legacyRestoreNote({ applicationsDiscarded = 0, applicationsRebui
 const KB = 1024
 const MB = 1024 * KB
 const GB = 1024 * MB
+// Teto do arquivo enviado para restaurar: o mesmo do servidor (RESTORE_UPLOAD_MAX_BYTES em
+// backend/routes/adminRecovery.js). O FileDrop recusa antes de enviar; o servidor confere de novo.
+export const RESTORE_FILE_MAX_BYTES = 8 * GB
+export const RESTORE_FILE_ACCEPT = '.json,.zip'
 export function formatBackupBytes(bytes) {
   const value = Math.max(0, Number(bytes) || 0)
   const decimal = (n) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
@@ -367,7 +372,6 @@ export function BackupCard({ isAdmin }) {
   // Prévia da restauração (H4a): o servidor confere o arquivo (enviado ou da lista) sem
   // mudar nada e devolve o token de uso único com o que o backup traz ao lado de hoje.
   const [preview, setPreview] = useState(null)
-  const fileInputRef = useRef(null)
   const refreshAll = () => {
     status.refetch(true)
     if (isAdmin) { list.refetch(true); history.refetch(true) }
@@ -423,7 +427,6 @@ export function BackupCard({ isAdmin }) {
   }
   function clearFile() {
     setFile(null)
-    if (fileInputRef.current) fileInputRef.current.value = ''
   }
   async function restore({ replaceAccounts }) {
     if (!preview?.token) return
@@ -466,7 +469,11 @@ export function BackupCard({ isAdmin }) {
           <p className="text-sm font-semibold text-text">Restaurar de um arquivo</p>
           <p className="text-xs text-muted">Substitui TODOS os dados atuais. Antes de mudar qualquer coisa, o IClass confere o arquivo e mostra o que ele traz ao lado do que há hoje. Um backup de segurança é criado automaticamente antes. As contas de acesso (administradores e professores) continuam as de hoje, a menos que você marque a opção na conferência. Numa instalação nova (troca de computador), marque a opção para trazer os professores do backup.</p>
           <p className="text-xs text-muted">{NETWORK_KEPT_NOTE}</p>
-          <input ref={fileInputRef} type="file" accept=".json,.zip" aria-label="Arquivo de backup" onChange={(e) => setFile(e.target.files?.[0] || null)} className="max-w-full text-sm text-muted file:mr-3 file:px-3 file:py-1.5 file:rounded-md file:border-0 file:bg-surface-2 file:text-text file:font-medium" />
+          {/* Seletor de arquivo único do painel (FileDrop, contrato C5 do G4: UXI-14): botão de
+              verdade, arrastar e soltar, tipo e tamanho conferidos antes de enviar. */}
+          <FileDrop id="backup-arquivo" label="Arquivo de backup" description="Arquivo .zip ou .json de um backup do IClass, até 8 GB."
+            accept={RESTORE_FILE_ACCEPT} maxBytes={RESTORE_FILE_MAX_BYTES} value={file ? [file] : []}
+            onFiles={(files) => setFile(files[0] || null)} disabled={checking || busy} />
           <Button variant="destructive" icon={Upload} loading={checking} disabled={!file} onClick={check}>Conferir backup</Button>
         </div>}
         {isAdmin && <BackupHistory entries={history.data?.entries} />}

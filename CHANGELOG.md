@@ -7,6 +7,9 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 ### Leitor, material de fora, editor e ficha do aluno
 
 - Início do aluno: "Continuar aprendendo" abre a unidade em que o aluno parou (a mesma do "Continue de onde parou"; antes abria só a lista de módulos). Só entra unidade liberada para a turma: se o professor bloqueou de novo a última unidade aberta, ou se ela já foi concluída, vai para a próxima liberada que falta estudar, e o cartão diz se é "Seu último conteúdo", "Sua próxima unidade" ou, com tudo concluído, "Para revisar" (antes podia levar ao aviso "A unidade do link não está liberada"). Cada cartão de "Meus módulos" abre a lista de Módulos já no módulo escolhido, com o título dele em foco para quem usa o teclado ou o leitor de tela; abrir uma unidade e voltar pelo navegador volta ao mesmo módulo.
+- Biblioteca de Materiais: excluir "Somente esta turma" agora pergunta antes, como já acontecia em "Todas as turmas do curso", e o diálogo diz o que acontece com o material: o do curso inteiro sai só desta turma; o arquivo de um material só da turma vai para a Lixeira (Sistema > Lixeira, de onde dá para recuperá-lo); link não vai para a Lixeira.
+- Biblioteca de Materiais: o cartão do material não abre mais a edição com um clique em qualquer lugar; a edição é pelo botão "Editar" do cartão (o leitor de tela ouve "Editar" com o nome do material), que leva o foco ao formulário, e "Cancelar edição" volta ao cartão.
+- Biblioteca de Materiais e restauração do Backup: o arquivo é escolhido pelo botão "Escolher arquivo" ou arrastando para a área, com o nome e o tamanho à vista e "Remover"; o backup recusa antes de enviar o arquivo que não é .zip ou .json ou que passa de 8 GB, e na Biblioteca o erro do arquivo aparece junto do campo.
 
 ## 3.1.0 · 01/12/2026
 

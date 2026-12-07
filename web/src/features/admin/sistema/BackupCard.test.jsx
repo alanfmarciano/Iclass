@@ -1,7 +1,7 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BackupCard, DESTINATION_DATA_WARNING, DOWNLOAD_PASSWORD_REASON, backupBand, serverBackupMessage } from './BackupCard'
+import { BackupCard, DESTINATION_DATA_WARNING, DOWNLOAD_PASSWORD_REASON, RESTORE_FILE_MAX_BYTES, backupBand, serverBackupMessage } from './BackupCard'
 import { ActionQueue } from '../dashboard/ActionQueue'
 
 const HOUR = 3600000
@@ -225,5 +225,65 @@ describe('ActionQueue: itens do backup', () => {
     expect(serverBackupMessage({ fileName: 'a.zip', externo: { fileName: 'b.zip' }, espelho: { ok: true, copiados: 0, diferentes: 1 } }))
       .toEqual({ tone: 'warning', text: 'Backup feito neste computador e no destino externo (b.zip). 1 arquivo de trabalho deste computador não confere com o registro da entrega e ficou de fora da cópia; veja o cartão Armazenamento.' })
     expect(serverBackupMessage({ fileName: 'a.zip', externoErro: 'O destino externo não está acessível.' }).tone).toBe('warning')
+  })
+})
+
+// Fase 4, A10 (UXI-14, contrato C5 do G4): o arquivo para restaurar era escolhido no input
+// type=file cru ("Choose File / No file chosen"), sem arrastar, e o tipo e o tamanho só eram
+// conferidos depois de enviar o arquivo inteiro.
+describe('[UC-MATERIAL-202] BackupCard: arquivo para restaurar pelo FileDrop', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setData()
+  })
+  afterEach(cleanup)
+
+  function fileOf(name, { size = 10, type = '' } = {}) {
+    const file = new File(['{}'], name, { type })
+    Object.defineProperty(file, 'size', { value: size })
+    return file
+  }
+  const dropOn = (zone, file) => fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [file], items: [] } })
+
+  it('botão de verdade, tipo e tamanho conferidos antes de enviar; o escolhido vai na prévia e dá para tirá-lo', async () => {
+    mocks.post.mockRejectedValue(Object.assign(new Error('A assinatura do arquivo não corresponde ao formato informado.'), { status: 400 }))
+    const user = userEvent.setup()
+    const { container } = render(<BackupCard isAdmin />)
+    const zone = screen.getByRole('group', { name: 'Arquivo de backup' })
+    expect(zone).toHaveAccessibleDescription('Arquivo .zip ou .json de um backup do IClass, até 8 GB.')
+    const choose = within(zone).getByRole('button', { name: 'Escolher arquivo' })
+    expect(choose).toBeEnabled()
+    const inputs = container.querySelectorAll('input[type="file"]')
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0]).toHaveClass('sr-only')
+    expect(inputs[0]).toHaveAttribute('accept', '.json,.zip')
+    expect(RESTORE_FILE_MAX_BYTES).toBe(8 * 1024 * 1024 * 1024)
+    const conferir = screen.getByRole('button', { name: 'Conferir backup' })
+    expect(conferir).toBeDisabled()
+
+    dropOn(zone, fileOf('anotacoes.txt', { type: 'text/plain' }))
+    expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('“anotacoes.txt” não é de um tipo aceito (aceitos: .json, .zip).')
+    expect(conferir).toBeDisabled()
+    dropOn(zone, fileOf('grande.zip', { size: 9 * 1024 * 1024 * 1024 }))
+    expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('“grande.zip” tem 9 GB; o limite é 8 GB.')
+    expect(conferir).toBeDisabled()
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    const backup = fileOf('backup.zip', { size: 2048, type: 'application/zip' })
+    await user.upload(inputs[0], backup)
+    expect(container.querySelector('#backup-arquivo-erro')).toBeNull()
+    expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('backup.zip')
+    expect(conferir).toBeEnabled()
+    await user.click(conferir)
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('A assinatura do arquivo não corresponde ao formato informado.'))
+    const [url, form, options] = mocks.post.mock.calls[0]
+    expect(url).toBe('/api/admin/backup/restore/preview')
+    expect(form.get('file')).toBe(backup)
+    expect(options).toEqual({ timeoutMs: 0 })
+
+    await user.click(screen.getByRole('button', { name: 'Remover backup.zip' }))
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    expect(conferir).toBeDisabled()
+    expect(choose).toHaveFocus()
   })
 })
