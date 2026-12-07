@@ -112,7 +112,9 @@ test('[UC-SERVIDOR-005] ICLASS_URL_PUBLICA só com o nome de um site de verdade:
         // Revisão do N1b: o localdomain do próprio servidor, nomes e IPs só de dentro de uma
         // rede (ninguém chega pela internet nem há certificado do Let's Encrypt) e a porta 80.
         ['https://localhost.localdomain', /aponta para o próprio servidor/],
-        ['https://iclass.local', /é um endereço só de dentro de uma rede \(nome terminado em \.local, \.localdomain, \.lan, \.internal, \.intranet, \.corp ou \.home\.arpa, ou IP de rede interna.*\), e os alunos de casa não chegam por ele\. Use o endereço do site na internet/],
+        // Revisão 3 do N1b: a mensagem cita também o .invalid e os IPs reservados (224.x em
+        // diante, 192.0.0.x, 198.18.x), que caem nela.
+        ['https://iclass.local', /é um endereço só de dentro de uma rede ou que não existe na internet \(nome terminado em \.local, \.localdomain, \.lan, \.internal, \.intranet, \.corp, \.home\.arpa ou \.invalid; IP de rede interna, como 10\.x, 172\.16\.x a 172\.31\.x, 192\.168\.x, 100\.64\.x a 100\.127\.x e 169\.254\.x; ou IP reservado, como 192\.0\.0\.x, 198\.18\.x e os de 224\.x em diante\), e os alunos de casa não chegam por ele\. Use o endereço do site na internet/],
         ['https://iclass.localdomain', /só de dentro de uma rede/],
         ['https://sala3.escola.lan', /só de dentro de uma rede/],
         ['https://iclass.internal', /só de dentro de uma rede/],
@@ -123,13 +125,13 @@ test('[UC-SERVIDOR-005] ICLASS_URL_PUBLICA só com o nome de um site de verdade:
         ['https://192.168.0.10', /só de dentro de uma rede/],
         ['https://169.254.1.1', /só de dentro de uma rede/],
         ['https://100.64.0.1', /só de dentro de uma rede/],
-        ['https://224.0.0.251', /só de dentro de uma rede/],
+        ['https://224.0.0.251', /só de dentro de uma rede .*ou IP reservado, como 192\.0\.0\.x, 198\.18\.x e os de 224\.x em diante\)/],
         ['https://255.255.255.255', /só de dentro de uma rede/],
         // Revisão 2 do N1b: .intranet, .corp e .invalid (nunca existem na internet) e as faixas
         // dos protocolos (192.0.0.x) e de medição (198.18.x e 198.19.x).
         ['https://iclass.escola.corp', /só de dentro de uma rede/],
         ['https://iclass.intranet', /só de dentro de uma rede/],
-        ['https://iclass.invalid', /só de dentro de uma rede/],
+        ['https://iclass.invalid', /só de dentro de uma rede ou que não existe na internet \(nome terminado em .*\.home\.arpa ou \.invalid;/],
         ['https://192.0.0.8', /só de dentro de uma rede/],
         ['https://198.18.0.1', /só de dentro de uma rede/],
         ['https://198.19.255.254', /só de dentro de uma rede/],

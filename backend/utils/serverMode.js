@@ -171,7 +171,7 @@ function parsePublicUrl(raw) {
         return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} aponta para o próprio servidor (localhost, 127.x ou 0.0.0.0), e os alunos não chegam por ele. Use o endereço do site que os alunos vão abrir, como ${PUBLIC_URL_EXAMPLE}` };
     }
     if (hostProblem === 'interno') {
-        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} é um endereço só de dentro de uma rede (nome terminado em .local, .localdomain, .lan, .internal, .intranet, .corp ou .home.arpa, ou IP de rede interna, como 10.x, 172.16.x a 172.31.x, 192.168.x e 169.254.x), e os alunos de casa não chegam por ele. Use o endereço do site na internet, como ${PUBLIC_URL_EXAMPLE}` };
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} é um endereço só de dentro de uma rede ou que não existe na internet (nome terminado em .local, .localdomain, .lan, .internal, .intranet, .corp, .home.arpa ou .invalid; IP de rede interna, como 10.x, 172.16.x a 172.31.x, 192.168.x, 100.64.x a 100.127.x e 169.254.x; ou IP reservado, como 192.0.0.x, 198.18.x e os de 224.x em diante), e os alunos de casa não chegam por ele. Use o endereço do site na internet, como ${PUBLIC_URL_EXAMPLE}` };
     }
     if (hostProblem === 'nome') {
         return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} não tem um nome de site válido. Use o nome completo do site, só com letras, números, pontos e hífens (sem "*", sem espaço, sem ponto no começo ou no fim e sem ".."), como ${PUBLIC_URL_EXAMPLE}` };

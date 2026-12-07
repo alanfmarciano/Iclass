@@ -339,3 +339,48 @@ test('[UC-SERVIDOR-008] modo local sobe como antes: http e https na mesma porta 
         await new Promise(resolve => sink.close(resolve));
     }
 });
+
+test('[UC-SERVIDOR-011] servidor de verdade atrás do proxy: 5 senhas erradas de um visitante não trancam a conta para quem entra de outro endereço', { timeout: 120000 }, async () => {
+    const dataDir = tempDir('iclass-servidor-espera-');
+    seedDatabase(dataDir);
+    const port = await proc.freePort();
+    const server = proc.launch(CHILD, { dataDir, port, env: SERVER_ENV });
+    const proxy = await startTestProxy({ targetPort: port, tlsDir: tempDir('iclass-servidor-espera-tls-') });
+    const attacker = '198.51.100.66';
+    const home = '203.0.113.200';
+    try {
+        await proc.waitForHealth(server.base, { exited: server.exited });
+        for (const [pathName, account] of [['/api/session/admin-login', ADMIN], ['/api/student/login', ANA]]) {
+            const wrong = { email: account.email, password: 'senha-errada-123' };
+            proxy.configure({ visitorIp: attacker });
+            for (let n = 1; n <= 5; n += 1) {
+                const res = await proxy.request('https', { method: 'POST', path: pathName, body: wrong });
+                assert.equal(res.status, 401, `${pathName} falha ${n}: ${res.text}`);
+            }
+            const delayed = await proxy.request('https', { method: 'POST', path: pathName, body: account });
+            assert.equal(delayed.status, 429, `${pathName}: do endereço que errou, a conta espera`);
+            assert.equal(delayed.body.loginDelayed, true);
+            // Antes do ajuste: 429 também de casa, com a senha certa.
+            proxy.configure({ visitorIp: home });
+            const fromHome = await proxy.request('https', { method: 'POST', path: pathName, body: account });
+            assert.equal(fromHome.status, 200, `${pathName}: ${fromHome.text}`);
+            assert.ok(fromHome.body.sessionToken);
+        }
+        proxy.configure({ visitorIp: '203.0.113.77' });
+
+        server.child.kill('SIGTERM');
+        const exit = await server.exited;
+        assert.equal(exit.code, 0, server.output());
+        const logs = readLoginLogs(dataDir);
+        for (const account of [ADMIN, ANA]) {
+            const mine = logs.filter(entry => entry.email === account.email);
+            assert.ok(mine.some(entry => entry.status === 'throttled' && entry.ip === attacker), JSON.stringify(mine));
+            assert.deepEqual(mine.filter(entry => entry.status === 'success').map(entry => entry.ip), [home], JSON.stringify(mine));
+            assert.ok(mine.every(entry => entry.ip === attacker || entry.ip === home), JSON.stringify(mine));
+        }
+    } finally {
+        if (server.child.exitCode === null) server.child.kill('SIGKILL');
+        await server.exited;
+        await proxy.close();
+    }
+});

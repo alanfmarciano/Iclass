@@ -14,13 +14,32 @@
 // o backup. Uma conta some 24 h depois da última falha; acima de 10.000 contas, sai a
 // que errou há mais tempo (o Map guarda a ordem da última falha). Todas as funções
 // aceitam `now`, para os testes.
+//
+// Trilha N (modo servidor, utils/serverMode.js; revisão de segurança do N1b): no
+// servidor alugado o IClass fica na internet, e com a espera valendo para a conta
+// inteira qualquer pessoa deixaria a conta de outra esperando (5 senhas erradas, e 1
+// pedido por espera para renovar), até a senha certa vinda de casa. Ali, check e
+// recordFailure recebem também o endereço de quem tenta ({ address }: o IP do visitante,
+// que o Caddy manda no X-Forwarded-For), e a espera vale para os endereços de onde a
+// senha desta conta foi errada na sequência (failedAddresses; IPv6 pelo bloco /64, o de
+// uma casa ou de um aparelho). De um endereço que não errou, a senha é conferida: a certa
+// entra e zera a conta, a errada conta mais uma falha (a espera cresce) e põe o endereço
+// na lista. A lista guarda até 20 endereços por sequência (MAX_FAILED_ADDRESSES): com ela
+// cheia (muitos endereços tentando a mesma conta, cara de ataque espalhado), a espera
+// volta a valer para todos, como antes; assim quem tenta adivinhar ganha no máximo 20
+// conferências a mais por sequência. Endereço desconhecido espera como antes. No modo
+// local nada muda (a rede é a da escola, e a lista nem é guardada).
 // ---------------------------------------------------------------------------
+
+const net = require('net');
+const serverMode = require('./serverMode.js');
 
 const FAILURES_BEFORE_DELAY = 5;
 const BASE_DELAY_MS = 30 * 1000;
 const MAX_DELAY_MS = 15 * 60 * 1000;
 const ENTRY_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 10000;
+const MAX_FAILED_ADDRESSES = 20;
 
 const entries = new Map();
 
@@ -47,11 +66,60 @@ function liveEntry(key, now) {
     return entry;
 }
 
-// { delayed, retryAfterSeconds, retryAt, failures }: a conta está esperando agora?
-function check(key, now = Date.now()) {
+// --- Trilha N: espera pelo endereço no modo servidor (ver o começo do arquivo) ---------
+// Os 4 primeiros grupos (o /64) de um IPv6 já validado, por extenso e sem zeros à esquerda.
+function ipv6Prefix64(value) {
+    let text = value;
+    // IPv4 escrito no fim (64:ff9b::1.2.3.4) vira os dois últimos grupos.
+    const tailV4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+    if (tailV4) {
+        const [a, b, c, d] = tailV4.slice(1).map(Number);
+        text = `${text.slice(0, tailV4.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+    }
+    const [head, tail] = text.split('::');
+    const first = head ? head.split(':') : [];
+    const last = tail === undefined || tail === '' ? [] : tail.split(':');
+    const groups = [...first, ...Array(Math.max(0, 8 - first.length - last.length)).fill('0'), ...last];
+    return `${groups.slice(0, 4).map(group => parseInt(group, 16).toString(16)).join(':')}::/64`;
+}
+
+// O endereço como a lista guarda: IPv4 inteiro (também o ::ffff:1.2.3.4), IPv6 pelo /64;
+// '' quando não é um IP.
+function addressBucket(address) {
+    const value = String(address || '').trim().toLowerCase().replace(/%.*$/, '');
+    if (value.startsWith('::ffff:') && net.isIP(value.slice(7)) === 4) return value.slice(7);
+    if (net.isIP(value) === 4) return value;
+    if (net.isIP(value) === 6) return ipv6Prefix64(value);
+    return '';
+}
+
+// No modo servidor, a conta que espera ainda confere a senha deste endereço? Só se ele
+// não errou a senha desta conta na sequência e a lista não está cheia.
+function passesByAddress(entry, address) {
+    if (!serverMode.isServerMode() || !entry || !Array.isArray(entry.failedAddresses)) return false;
+    const bucket = addressBucket(address);
+    return !!bucket && entry.failedAddresses.length < MAX_FAILED_ADDRESSES && !entry.failedAddresses.includes(bucket);
+}
+
+// A lista de endereços depois de mais uma falha (só no modo servidor; null no local).
+function failedAddressesAfter(previous, address) {
+    if (!serverMode.isServerMode()) return null;
+    const list = previous && Array.isArray(previous.failedAddresses) ? previous.failedAddresses.slice() : [];
+    const bucket = addressBucket(address);
+    if (bucket && !list.includes(bucket) && list.length < MAX_FAILED_ADDRESSES) list.push(bucket);
+    return list;
+}
+
+// { delayed, retryAfterSeconds, retryAt, failures }: a conta está esperando agora? No
+// modo servidor, `address` é quem tenta (trilha N): de um endereço que não errou a senha
+// desta conta, delayed é false (com otherAddress: true) mesmo durante a espera.
+function check(key, now = Date.now(), { address } = {}) {
     const entry = liveEntry(key, now);
     if (!entry || !entry.retryAt || entry.retryAt <= now) {
         return { delayed: false, retryAfterSeconds: 0, retryAt: entry && entry.retryAt ? entry.retryAt : null, failures: entry ? entry.failures : 0 };
+    }
+    if (passesByAddress(entry, address)) {
+        return { delayed: false, retryAfterSeconds: 0, retryAt: entry.retryAt, failures: entry.failures, otherAddress: true };
     }
     return {
         delayed: true,
@@ -68,17 +136,20 @@ function evictOldest() {
     }
 }
 
-// Mais uma senha errada. Devolve o estado depois dela (como check).
-function recordFailure(key, now = Date.now()) {
+// Mais uma senha errada. Devolve o estado depois dela (como check). No modo servidor,
+// `address` entra na lista de endereços que erraram (trilha N).
+function recordFailure(key, now = Date.now(), { address } = {}) {
     const previous = liveEntry(key, now);
     const failures = (previous ? previous.failures : 0) + 1;
     const delay = delayAfterFailures(failures);
     const entry = { failures, lastFailureAt: now, retryAt: delay ? now + delay : null };
+    const failedAddresses = failedAddressesAfter(previous, address);
+    if (failedAddresses) entry.failedAddresses = failedAddresses;
     // Apaga e grava de novo: a chave vai para o fim da ordem (a mais recente).
     entries.delete(key);
     entries.set(key, entry);
     evictOldest();
-    return check(key, now);
+    return check(key, now, { address });
 }
 
 function recordSuccess(key) {
@@ -125,7 +196,9 @@ module.exports = {
     MAX_DELAY_MS,
     ENTRY_TTL_MS,
     MAX_ENTRIES,
+    MAX_FAILED_ADDRESSES,
     accountKey,
+    addressBucket,
     delayAfterFailures,
     check,
     recordFailure,

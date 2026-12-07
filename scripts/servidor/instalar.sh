@@ -125,8 +125,18 @@ conferir_sistema() {
 
 # --- 2. domínio, e-mail e fuso -----------------------------------------------------------
 
+# O nome do site, com as regras do IClass (publicHostProblem de backend/utils/serverMode.js):
+# o que passa aqui o IClass aceita em ICLASS_URL_PUBLICA (senão ele recusaria ligar, com a
+# saída 2, e o instalador só diria que ele não respondeu).
 dominio_valido() {
-    [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]
+    [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] && ((${#1} <= 253)) && ! dominio_interno "$1"
+}
+
+# Nome que só existe dentro de uma rede (o .local do mDNS, a rede de casa ou da empresa), que
+# nunca existe (.invalid) ou que é o próprio servidor (*.localhost): ninguém chega por ele pela
+# internet, e o Let's Encrypt não dá certificado.
+dominio_interno() {
+    [[ $1 =~ \.(local|localdomain|lan|internal|intranet|corp|home\.arpa|invalid|localhost)$ ]]
 }
 
 # Só os caracteres de um e-mail comum: o e-mail vai para o Caddyfile e para o iclass.env, e um
@@ -167,6 +177,9 @@ decidir_endereco() {
     DOMINIO=${DOMINIO#https://}
     DOMINIO=${DOMINIO#http://}
     DOMINIO=${DOMINIO%/}
+    if dominio_interno "$DOMINIO"; then
+        iclass_falhar 2 "\"$DOMINIO\" é um nome só de dentro de uma rede ou que não existe na internet (terminado em .local, .localdomain, .lan, .internal, .intranet, .corp, .home.arpa, .invalid ou .localhost): os alunos de casa não chegam por ele, e o certificado HTTPS não sai. Use o endereço do site na internet, como iclass.escola.com.br."
+    fi
     dominio_valido "$DOMINIO" || iclass_falhar 2 "\"$DOMINIO\" não é um endereço válido. Use só o nome, como iclass.escola.com.br (sem https:// e sem barra)."
     if [[ -z $EMAIL ]]; then
         if [[ -n $anterior_email ]]; then EMAIL=$anterior_email

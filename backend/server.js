@@ -28,8 +28,8 @@ const { SYNCED_FOLDER_WARNING } = require('./utils/syncedFolder.js');
 const { createNetworkPolicy, networkHttpsStatus, studentNameUrl, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
 const { consoleLines, createAddressWatcher, networkAddresses, WATCH_INTERVAL_MS: NETWORK_WATCH_INTERVAL_MS } = require('./utils/networkAddresses.js');
 const secureConnection = require('./utils/secureConnection.js');
-const serverMode = require('./utils/serverMode.js');
-const startup = require('./utils/serverStart.js');
+const serverMode = require('./utils/serverMode.js'); // trilha N
+const startup = require('./utils/serverStart.js'); // trilha N (partida conforme o modo)
 const { SERVER_RENEW_BEFORE_MS } = require('./utils/tlsCertificates.js');
 const mdns = require('./utils/mdnsResponder.js');
 const { recordAudit } = require('./utils/audit.js');
@@ -1315,7 +1315,7 @@ function sendToSupervisor(message) {
     try { process.send(message); } catch (e) { /* supervisor já saiu */ }
 }
 
-async function startServer({ port = PORT, host } = {}) {
+async function startServer({ port = PORT, host } = {}) { // trilha N: host pelo startup.listenHost
     // Trilha N (N1b, utils/serverStart.js): modo servidor mal configurado sai com 2 aqui.
     if (startup.refuseBadServerMode()) return null;
     installProcessHandlers();
@@ -1326,10 +1326,10 @@ async function startServer({ port = PORT, host } = {}) {
     }
 
     const handler = createSwitchableHandler(createBootApp());
-    // A porta conforme o modo: no local, http e https com a CA do H6c; no servidor, só http.
+    // Trilha N: a porta conforme o modo (no local, http e https com a CA do H6c; no servidor, só http).
     serverInstance = startup.createListener(handler, { port, onTls: warnCaRecreated });
     try {
-        await listenWithRetry(serverInstance, Number(port), startup.listenHost(host));
+        await listenWithRetry(serverInstance, Number(port), startup.listenHost(host)); // trilha N
     } catch (err) {
         return failBoot('listen', err, { port });
     }
@@ -1360,11 +1360,11 @@ async function startServer({ port = PORT, host } = {}) {
     const resumed = restored || {};
     serverLifecycle.markReady({ sessionsRestored: { students: resumed.students || 0, admins: resumed.admins || 0, dropped: resumed.dropped || 0 } });
     // Nome na rede (A21c): depois da porta e dos dados (ordem do createApp, P6-S8).
-    await startup.startNameService(() => startNameService(actualPort, serverInstance));
+    await startup.startNameService(() => startNameService(actualPort, serverInstance)); // trilha N
     if (serverLifecycle.shutdownRequested()) return serverInstance;
     printBanner(actualPort);
     nameConsoleReady = true;
-    if (startup.watchesLocalNetwork()) startNetworkWatcher(actualPort, serverInstance);
+    if (startup.watchesLocalNetwork()) startNetworkWatcher(actualPort, serverInstance); // trilha N
     if (serverLifecycle.isSupervised()) console.log('🔁 Reinício automático ligado (supervisor).');
     sendToSupervisor({ type: 'ready', instanceId: SERVER_INSTANCE_ID, port: actualPort, pid: process.pid });
     return serverInstance;

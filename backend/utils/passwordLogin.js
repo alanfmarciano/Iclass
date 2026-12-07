@@ -13,9 +13,10 @@
 // - Atraso progressivo por conta (utils/loginGuard.js, H5b, SEG-06, decisão 6 do Alan):
 //   da 5.ª senha errada seguida em diante a conta espera (30 s, 1, 2, 4, 8 e 15 min) e
 //   recebe 429 { loginDelayed: true, retryAfterSeconds } sem a senha ser conferida. O
-//   professor libera ("Liberar login"); nunca há trava definitiva. As tentativas de uma
-//   mesma conta são conferidas uma de cada vez (accountQueue): uma rajada de pedidos
-//   simultâneos não passa toda junto antes de o atraso começar.
+//   professor libera ("Liberar login"); nunca há trava definitiva. No modo servidor (trilha
+//   N), a espera vale só para os endereços que erraram a senha da conta (loginGuard.js).
+//   As tentativas de uma mesma conta são conferidas uma de cada vez (accountQueue): uma
+//   rajada de pedidos simultâneos não passa toda junto antes de o atraso começar.
 // - E-mail que não é de conta nenhuma também conta no atraso e confere a senha contra um
 //   valor qualquer (mesmo tempo de resposta): nem a demora nem o 429 dizem se a conta
 //   existe.
@@ -244,7 +245,9 @@ async function attemptPasswordLogin({ kind, email, password, req, purpose = 'log
 
 async function checkPassword({ kind, settings, check, normalizedEmail, secret, req, guardKey }) {
     const knownAccount = () => accountsWithEmail(settings, normalizedEmail)[0] || null;
-    const guard = loginGuard.check(guardKey);
+    // Trilha N: no modo servidor a espera vale para os endereços que erraram (loginGuard.js).
+    const address = getClientIp(req);
+    const guard = loginGuard.check(guardKey, Date.now(), { address });
     if (guard.delayed) {
         // Conta esperando o atraso: não confere a senha e não conta outra falha.
         recordLoginLog(db.memory, { email: normalizedEmail, role: logRole(kind, knownAccount()), status: 'throttled', reason: check.throttledReason, req, aggregate: true });
@@ -293,7 +296,7 @@ async function checkPassword({ kind, settings, check, normalizedEmail, secret, r
     // errada de quem tenta adivinhar (o professor redefiniu no meio), não conta no atraso.
     if (!passwordChanged) {
         const now = Date.now();
-        loginGuard.recordFailure(guardKey, now);
+        loginGuard.recordFailure(guardKey, now, { address });
         recordLoginLog(db.memory, { email: normalizedEmail, role: logRole(kind, knownAccount()), status: 'fail', reason: check.failReason, req, aggregate: true, now });
         noteIpFailure(req, now);
         scheduleLoginLogSave(now);
