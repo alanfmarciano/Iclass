@@ -30,7 +30,7 @@ export function reportToText(report) {
   if (r.origem && (r.origem.nome || r.origem.pastaRaiz)) lines.push(`Origem: ${r.origem.nome || r.origem.pastaRaiz}`)
   const fields = [
     ['Curso', unidade.curso], ['Módulo do curso', unidade.modulo], ['Carga horária', unidade.cargaHoraria !== undefined ? `${unidade.cargaHoraria} h` : ''],
-    ['Encontros', unidade.encontros], ['Período', unidade.periodo], ['Turma', unidade.turma], ['Docente', unidade.docente], ['Ambientes', unidade.ambientes],
+    ['Encontros', unidade.encontros], ['Período', unidade.periodo], ['Turma', unidade.turma], ['Turno', unidade.turno], ['Docente', unidade.docente], ['Ambientes', unidade.ambientes],
     ['Objetivo', unidade.objetivo],
   ].filter(([, value]) => value !== undefined && value !== '')
   // A seção da unidade só sai com algum campo da ficha (o nome e a sigla já estão no topo).

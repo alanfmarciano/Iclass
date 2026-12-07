@@ -48,7 +48,8 @@ import { isSystemPath } from './zipReader.js'
 import { DEFAULT_PROFILE } from './perfis/index.js'
 import { unitHref } from '../../student/unitLinks.js'
 import { URL_SCHEME, baseName, clip, codeOf, compareNames, decodeText, dirName, firstHeading, foldName, formatCount, foldWithMap, htmlTitle, humanize, humanizeFileName, isPlainObject, joinRelative, lookupKey, moduleName, rewriteMarkdownReferences, shortPath, slugSegment, splitTarget, stemOf, uniqueName } from './materialText.js'
-import { LAYOUTS, checkFolderManifest, chooseFicha, commonRoot, fichaNameMatcher, fileRoles, firstInteger, validateProfile } from './unitFolder.js'
+import { LAYOUTS, checkFolderManifest, commonRoot, fileRoles, validateProfile } from './unitFolder.js'
+import { chooseFicha, fichaNameMatcher, firstInteger } from './unitFicha.js'
 import { leaveOut, warn } from './unitReport.js'
 import { assemblePackageFiles } from './unitPackageFiles.js'
 import { groupUnitFolders, noUnits } from './unitGroups.js'
@@ -57,7 +58,8 @@ import { convertHtmlApostilas, placeHtmlApostilas } from './unitHtmlApostilas.js
 import { buildPaginasWeb, choosePaginasWeb } from './unitPaginasWeb.js'
 
 // Um ponto de entrada só para a tela de importação (A5) e para os testes.
-export { LAYOUTS, parseFicha, parseFolderManifest, sourceFromFiles, sourceFromMap, sourceFromZip, validateProfile } from './unitFolder.js'
+export { LAYOUTS, parseFolderManifest, sourceFromFiles, sourceFromMap, sourceFromZip, validateProfile } from './unitFolder.js'
+export { parseFicha } from './unitFicha.js'
 export { decodeText, foldName, rewriteMarkdownReferences } from './materialText.js'
 export { reportToText } from './unitReport.js'
 
@@ -214,7 +216,7 @@ export async function planUnitPackage(source, options = {}) {
     }
   })
 
-  // Ficha: na raiz (chooseFicha, unitFolder.js: a do prefixo mais específico do perfil e
+  // Ficha: na raiz (chooseFicha, unitFicha.js: a do prefixo mais específico do perfil e
   // com campos reconhecidos; as outras seguem como arquivos soltos).
   const ficha = await chooseFicha({ rootFiles, fichaNameOf, readText, prepared, report })
   const special = new Map()
@@ -283,12 +285,13 @@ export async function planUnitPackage(source, options = {}) {
     ...(encontros !== null ? { encontros } : {}),
     ...(fields.periodo ? { periodo: clip(fields.periodo, 200) } : {}),
     ...(fields.turma ? { turma: clip(fields.turma, 200) } : {}),
+    ...(fields.turno ? { turno: clip(fields.turno, 60) } : {}),
     ...(fields.docente ? { docente: clip(fields.docente, 80) } : {}),
     ...(fields.ambientes ? { ambientes: clip(fields.ambientes, 300) } : {}),
     ...(fichaData.objective ? { objetivo: clip(fichaData.objective, 2000) } : {}),
   }
   if (encontros !== null || fields.periodo || fields.turma) {
-    warn(report, 'calendario', `A ficha traz o calendário (${[encontros !== null ? `encontros: ${encontros}` : '', fields.periodo ? `período: ${clip(fields.periodo, 60)}` : '', fields.turma ? `turma: ${clip(fields.turma, 40)}` : ''].filter(Boolean).join('; ')}); cadastre as aulas no calendário da turma.`, { nivel: 'info' })
+    warn(report, 'calendario', `A ficha traz o calendário (${[encontros !== null ? `encontros: ${encontros}` : '', fields.periodo ? `período: ${clip(fields.periodo, 60)}` : '', fields.turma ? `turma: ${clip(fields.turma, 40)}` : '', fields.turno ? `turno: ${clip(fields.turno, 30)}` : ''].filter(Boolean).join('; ')}); cadastre as aulas no calendário da turma.`, { nivel: 'info' })
   }
   report.capacidades = fichaData.capacidades
   const typesFound = prepared.capacityTypes.map((type) => ({ ...type, total: fichaData.capacidades.filter((item) => item.tipo === type.tipo).length })).filter((type) => type.total)
@@ -320,6 +323,12 @@ export async function planUnitPackage(source, options = {}) {
     return item
   }
 
+  // A apostila numa pasta de anexos ou de imagens de um módulo ('SA1/anexos/apostila.md') vira
+  // unidade quando nenhum módulo tem apostila fora dessas pastas: a única apostila da unidade
+  // nunca vai como arquivo para baixar (com outra apostila, ela continua anexo, com aviso).
+  const apostilaRole = (group, file) => (isApostilaFile(file) && !special.has(file) && !prepared.ignored.has(foldName(stemOf(baseName(file.caminho))))
+    ? roleOfPath(file.caminho.slice(group.folder ? group.folder.length + 1 : 0).split('/'), group.folder).role : null)
+  const papelApostila = !moduleGroups.some((group) => group.files.some((file) => apostilaRole(group, file) === 'livre'))
   for (const group of moduleGroups) {
     const position = modules.length + 1
     const moduleCode = group.numero !== null ? `${prepared.moduleCode}${group.numero}` : `M${position}`
@@ -333,8 +342,7 @@ export async function planUnitPackage(source, options = {}) {
     // .html fora das pastas de imagens, anexos, simuladores e professor.
     const inside = group.files.filter((file) => !special.has(file))
     const roles = new Map(inside.map((file) => [file, roleOfPath(file.caminho.slice(module.prefixLength).split('/'), group.folder)]))
-    const candidates = inside.filter((file) => roles.get(file).role === 'livre' && isApostilaFile(file)
-      && !prepared.ignored.has(foldName(stemOf(baseName(file.caminho)))))
+    const candidates = inside.filter((file) => apostilaRole(group, file) === 'livre' || (papelApostila && ['anexo', 'imagens'].includes(apostilaRole(group, file))))
     // Versões da mesma apostila viram uma unidade só (chooseApostilas, unitApostilas.js);
     // 'index.html' só vira unidade quando não há outra apostila.
     const chosen = await chooseApostilas({ candidates, versionStem, readText, report, roleOf })
@@ -347,6 +355,9 @@ export async function planUnitPackage(source, options = {}) {
     })
     apostilas.sort((a, b) => compareNames(a.file.caminho, b.file.caminho))
     module.apostilas = apostilas.map((item) => ({ file: item.file, stem: item.stem, versoes: item.versoes || [], html: HTML_EXTENSIONS.has(extensionOf(item.file.caminho)) }))
+    module.apostilas.filter((item) => roles.get(item.file).role !== 'livre').forEach(({ file }) => {
+      warn(report, 'apostila_em_anexos', `"${shortPath(file.caminho)}" está numa pasta de ${roles.get(file).role === 'imagens' ? 'imagens' : 'anexos'}, mas a unidade não tem apostila fora dessas pastas; entrou como unidade de leitura, não como arquivo para baixar.`, { caminho: file.caminho })
+    })
     module.inside = inside
     module.roles = roles
   }
@@ -630,12 +641,17 @@ export async function planUnitPackage(source, options = {}) {
   // unidade) e unidade sem nada para os alunos (recusada, como a pasta vazia: unitGroups.js).
   // Só conta a apostila que virou unidade: a guardada num ZIP escondido não é dos alunos.
   const forStudents = (module) => library.filter((item) => item.moduleId === module.id && !item.hidden && !item.dropped).length
-  modules.filter((module) => !module.units.length).forEach((module) => {
+  // O módulo único da pasta sem apostila nenhuma já tem o aviso sem_apostila (unitGroups.js).
+  modules.filter((module) => !module.units.length && !(module.group.semApostila && !module.apostilas.length)).forEach((module) => {
     const visible = forStudents(module)
     const pasta = `A pasta "${shortPath(module.group.folder || root || '.')}"`
+    // A apostila que ficou numa pasta de anexos ou de imagens dele (outro módulo tem apostila).
+    const anexadas = module.inside.filter((file) => ['anexo', 'imagens'].includes(apostilaRole(module.group, file))).map((file) => `"${shortPath(file.caminho)}"`)
     warn(report, 'modulo_sem_apostila', `${module.apostilas.length
       ? `${pasta} tem apostila, mas nenhuma virou unidade de leitura (o motivo está no aviso de cada uma)`
-      : `${pasta} não tem apostila (.md ou .html fora das pastas de anexos, imagens e do professor)`}; ${visible
+      : anexadas.length
+        ? `${pasta} só tem apostila dentro das pastas de anexos ou de imagens dela (${anexadas.slice(0, 5).join(', ')}${anexadas.length > 5 ? '…' : ''}), que não vira unidade de leitura quando outra pasta da unidade tem apostila`
+        : `${pasta} não tem apostila (.md ou .html fora das pastas de anexos, imagens e do professor)`}; ${visible
       ? `o módulo entrou só com os arquivos para baixar (${formatCount(visible)} na Biblioteca dele).`
       : 'o módulo ficou vazio para os alunos (só tem o que está escondido deles); confira a pasta.'}`, { caminho: module.group.folder })
   })

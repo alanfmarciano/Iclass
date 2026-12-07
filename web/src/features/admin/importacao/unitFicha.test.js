@@ -1,4 +1,4 @@
-// Leitura da ficha da unidade (fase 4, AG9d; parseFicha em unitFolder.js, perfil em
+// Leitura da ficha da unidade (fase 4, AG9d e A5p; parseFicha em unitFicha.js, perfil em
 // perfis/unidadeCurricular.js). A ficha de teste/fixtures/l4u/fichas/FICHA_UC_UCEX.md é
 // uma cópia ANÔNIMA de uma ficha real, com a mesma estrutura linha a linha: títulos de
 // seção em tabela de uma coluna ('| OBJETIVO OFICIAL DA UC |' + '| :---- |'), linhas só em
@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest'
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseFicha, planUnitPackage, sourceFromMap, validateProfile } from './ucPackagePlan'
+import { planUnitPackage, reportToText, sourceFromMap, validateProfile } from './ucPackagePlan'
+import { parseFicha } from './unitFicha'
 import { DEFAULT_PROFILE } from './perfis'
 import unidadeCurricular from './perfis/unidadeCurricular'
 
@@ -258,5 +259,92 @@ describe('[UC-PACOTE-005] ficha da unidade no formato em que chega (AG9d)', () =
     }), { now: 0 })
     expect(semSigla.report.unidade.sigla).toBe('PASTA')
     expect(semSigla.report.avisos.find((item) => item.codigo === 'ficha_sem_sigla')).toMatchObject({ nivel: 'aviso', caminho: 'FICHA_UC.md' })
+  })
+})
+
+describe('[UC-PACOTE-010] ficha: nome de cópia, objetivo em negrito, versão no título e turno (A5p; AG9d)', () => {
+  const campos = '| Campo | Valor |\n| --- | --- |\n| Unidade curricular | Redes de Exemplo |\n'
+
+  it('sigla do nome do arquivo sem o fim de cópia ou de versão', () => {
+    const nomes = [
+      'FICHA_UC_RDX (1).md', 'FICHA_UC_RDX (2).md', 'FICHA_UC_RDX_v2.md', 'FICHA_UC_RDX_V3.md', 'FICHA_UC_RDX-final.md',
+      'FICHA_UC_RDX - Cópia.md', 'FICHA_UC_RDX - Cópia (2).md', 'FICHA_UC_RDX (cópia).md', 'FICHA_UC_RDX copy.md', 'FICHA_UC_RDX_rev2.md',
+      'FICHA_UC_RDX_versao_2.md', 'FICHA_UC_RDX_versão_final.md', 'FICHA_UC_RDX_final_v2.md', 'FICHA_UC_RDX_atualizada.md', 'FICHA UC RDX Rascunho.md',
+    ]
+    nomes.forEach((nome) => expect([nome, read(campos, nome)]).toMatchObject([nome, { sigla: 'RDX', siglaOrigem: 'arquivo' }]))
+    // A sigla com número continua inteira; a primeira palavra nunca sai.
+    expect(read(campos, 'FICHA_UC_RDX2.md').sigla).toBe('RDX2')
+    expect(read(campos, 'FICHA_UC_RDX_2.md').sigla).toBe('RDX2')
+    expect(read(campos, 'FICHA_UC_INF_101 (1).md').sigla).toBe('INF101')
+    expect(read(campos, 'FICHA_UC_REV.md').sigla).toBe('REV')
+    expect(read(campos, 'FICHA_UC_NOVA_v2.md').sigla).toBe('NOVA')
+  })
+
+  it('o nome de cópia ganha do título certo do topo só com a sigla certa (o "(1)" não vira parte dela)', async () => {
+    const plan = await planUnitPackage(sourceFromMap({
+      'Pasta/FICHA_UC_UCEX (1).md': enc(fichaText()),
+      'Pasta/SA1_Primeira/apostila.md': enc('# Primeira apostila\n\nTexto.\n'),
+    }), { now: 0 })
+    expect(plan.report.unidade.sigla).toBe('UCEX')
+    expect(plan.manifest.curso.codigo).toBe('UCEX')
+    expect(plan.manifest.curso.disciplinas[0].id).toBe('UCEX')
+  })
+
+  it('objetivo escrito inteiro numa linha só em negrito é o objetivo, não um título', () => {
+    const frase = 'Desenvolver capacidades técnicas para configurar redes de exemplo, com normas e boas práticas.'
+    expect(read(`**Redes de Exemplo - RDX**\n\n## Objetivo\n\n**${frase}**\n\n## Capacidades\n\n- CT1 — Configurar.\n`)).toMatchObject({ objective: frase, sigla: 'RDX', avisos: [] })
+    expect(read(`**Objetivo**\n\n**${frase}**\n\n**Capacidades**\n\nTexto de outra seção.\n`).objective).toBe(frase)
+    expect(read(`| OBJETIVO OFICIAL DA UC |\n| :---- |\n\n__${frase}__\n\n| CAPACIDADES |\n| :---- |\n\nOutro texto.\n`).objective).toBe(frase)
+    // Sem ponto final, mas longo: também é texto.
+    const longo = 'Desenvolver capacidades técnicas e socioemocionais para configurar e manter redes de exemplo'
+    expect(read(`## Objetivo\n\n**${longo}**\n\n## Capacidades\n`).objective).toBe(longo)
+    // Depois do texto do objetivo, a frase em negrito continua o objetivo e o título curto fecha.
+    expect(read(`## Objetivo\n\nPrimeira parte.\n\n**Segunda parte, em destaque.**\n\n**Análise da turma**\n\nFora.\n`).objective).toBe('Primeira parte. Segunda parte, em destaque.')
+    // A frase em negrito do objetivo não vira campo da ficha, mesmo com "Rótulo: texto".
+    const comRotulo = read('## Objetivo\n\n**Curso: formar técnicos de exemplo para redes pequenas.**\n')
+    expect(comRotulo.objective).toBe('Curso: formar técnicos de exemplo para redes pequenas.')
+    expect(comRotulo.fields.curso).toBeUndefined()
+    // Título curto em negrito dentro da seção continua título (a seção seguinte não entra).
+    expect(read('## Objetivo\n\nTexto do objetivo.\n\n**Capacidades técnicas**\n\nOutra coisa.\n').objective).toBe('Texto do objetivo.')
+  })
+
+  it('seção do objetivo sem texto lido: aviso, em vez de descrição vazia calada', async () => {
+    const data = read('## Objetivo\n\n## Capacidades\n\n- CT1 — Configurar.\n', 'FICHA_UC_RDX.md')
+    expect(data.objective).toBe('')
+    expect(data.avisos.map((item) => item.codigo)).toEqual(['ficha_objetivo_vazio'])
+    expect(data.avisos[0].mensagem).toContain('"Objetivo"')
+    // Sem seção do objetivo nenhuma, nada a avisar.
+    expect(read(campos, 'FICHA_UC_RDX.md').avisos).toEqual([])
+    const plan = await planUnitPackage(sourceFromMap({
+      'U/FICHA_UC_RDX.md': enc('## Objetivo\n\n## Capacidades\n'),
+      'U/SA1/a.md': enc('# A\n\nTexto.\n'),
+    }), { now: 0 })
+    expect(plan.report.avisos.find((item) => item.codigo === 'ficha_objetivo_vazio')).toMatchObject({ nivel: 'aviso', caminho: 'FICHA_UC_RDX.md' })
+  })
+
+  it('título com versão não dá sigla: "Versão 2 - FINAL", "Ficha - RASCUNHO", "Rev. 3 - ABC"', () => {
+    ;['**Versão 2 - FINAL**', '# Ficha da unidade - RASCUNHO', '# Rev. 3 - ABC', '**Ficha da unidade (FINAL)**', '# Versão final - XPTO', '# Ficha - REVISADA'].forEach((titulo) => {
+      const data = read(`${titulo}\n\nTexto.\n`)
+      expect([titulo, data.sigla]).toEqual([titulo, null])
+      expect(data.avisos.map((item) => item.codigo)).toEqual(['ficha_sem_sigla'])
+    })
+    // O título certo do topo continua valendo, também depois de uma linha de versão.
+    expect(read('**Versão 2 - FINAL**\n\n**Redes de Exemplo - RDX**\n')).toMatchObject({ sigla: 'RDX', siglaOrigem: 'titulo' })
+    expect(read('# Nova ficha de Redes - RDX\n')).toMatchObject({ sigla: 'RDX', siglaOrigem: 'titulo' })
+  })
+
+  it('o relatório mostra o turno que a ficha traz ("Turma / Turno")', async () => {
+    const plan = await planUnitPackage(sourceFromMap({
+      'Pasta/FICHA_UC_UCEX.md': enc(fichaText()),
+      'Pasta/SA1_Primeira/apostila.md': enc('# Primeira apostila\n\nTexto.\n'),
+    }), { now: 0 })
+    expect(plan.report.unidade).toMatchObject({ turma: 'T-EX01', turno: 'Tarde' })
+    const text = reportToText(plan.report)
+    expect(text).toContain('  Turma: T-EX01\n  Turno: Tarde\n')
+    expect(plan.report.avisos.find((item) => item.codigo === 'calendario').mensagem).toContain('turno: Tarde')
+    // Sem turno na ficha, a linha não sai.
+    const semTurno = await planUnitPackage(sourceFromMap({ 'U/FICHA_UC_RDX.md': enc(campos), 'U/SA1/a.md': enc('# A\n') }), { now: 0 })
+    expect(semTurno.report.unidade.turno).toBeUndefined()
+    expect(reportToText(semTurno.report)).not.toContain('Turno')
   })
 })

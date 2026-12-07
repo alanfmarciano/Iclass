@@ -493,3 +493,80 @@ describe('[UC-PACOTE-005] pasta com nome de papel, apostila única e relatório 
     expect(text).toContain('  - Cronograma (cronograma.pdf)')
   })
 })
+
+// A5p (pendências do AG9a que sobraram depois do ajuste 6): a única apostila da unidade
+// numa pasta de anexos ou de imagens nunca vai como arquivo para baixar, também ao lado de
+// uma SA só com PDF e dentro da pasta de anexos de uma SA; e os avisos dizem a verdade.
+describe('[UC-PACOTE-010] a única apostila nunca vai como arquivo para baixar e os avisos dizem a verdade (A5p; AG9a)', () => {
+  const ficha = 'Sigla: Z\n'
+  const PDF = '%PDF-1.4\n'
+  const modules = (plan) => plan.manifest.curso.structure.map((module) => [module.id, module.name, module.units.map((unit) => unit.name)])
+  const library = (plan) => plan.manifest.biblioteca.map((item) => [item.moduleId, item.originalName, !!item.hidden])
+  const plan = (map) => planUnitPackage(sourceFromMap(Object.fromEntries(Object.entries(map).map(([key, value]) => [key, typeof value === 'string' ? enc(value) : value]))), { now: 0 })
+  const aviso = (result, codigo) => result.report.avisos.find((item) => item.codigo === codigo)
+
+  it('a apostila numa pasta de anexos do topo, ao lado de uma SA só com PDF, vira módulo (não arquivo para baixar)', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/apostila.md': '# Cabos\n\nTexto.\n', 'U/SA1/aula.pdf': PDF })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1', []], ['Z_M2', 'Cabos', ['Cabos']]])
+    expect(library(result)).toEqual([['Z_SA1', 'aula.pdf', false]])
+    expect(codes(result)).not.toContain('markdown_como_anexo')
+    // O aviso não diz que a unidade não tem pastas de SA: ela tem, só que sem apostila.
+    const mensagem = aviso(result, 'pasta_papel_com_apostila').mensagem
+    expect(mensagem).toContain('mas tem a apostila da unidade e nenhuma pasta de situação de aprendizagem tem apostila; entrou como módulo.')
+    expect(mensagem).not.toContain('não tem pastas de')
+    const text = reportToText(result.report)
+    expect(text).toContain('  Cabos (pasta Materiais)\n    - Cabos\n')
+    expect(text).not.toContain('fora dos módulos')
+    // Com uma SA com apostila, a da pasta de anexos do topo continua anexo do curso (com aviso).
+    const other = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/extra.md': '# Extra\n', 'U/SA1/a.md': '# A\n' })
+    expect(modules(other)).toEqual([['Z_SA1', 'SA1 · A', ['A']]])
+    expect(library(other)).toEqual([['', 'extra.md', false]])
+    expect(codes(other)).toContain('markdown_como_anexo')
+  })
+
+  it('pasta de anexos com uma SA só com PDF e a apostila solta nela: o aviso não diz que a unidade não tem SA', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/apostila.md': '# Cabos\n', 'U/Materiais/SA1/aula.pdf': PDF })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1', []], ['Z_M2', 'Cabos', ['Cabos']]])
+    expect(aviso(result, 'pasta_agrupadora').mensagem).toContain('que entraram como módulos: "SA1".')
+    expect(aviso(result, 'pasta_papel_com_apostila').mensagem).toContain('nenhuma pasta de situação de aprendizagem tem apostila')
+    expect(aviso(result, 'pasta_papel_com_apostila').mensagem).not.toContain('não tem pastas de')
+  })
+
+  it('a única apostila numa pasta de anexos ou de imagens de uma SA vira a unidade dessa SA, com aviso', async () => {
+    const anexos = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/anexos/apostila.md': '# Cabos\n\nTexto.\n', 'U/SA1/aula.pdf': PDF })
+    expect(modules(anexos)).toEqual([['Z_SA1', 'SA1 · Cabos', ['Cabos']]])
+    expect(library(anexos)).toEqual([['Z_SA1', 'aula.pdf', false]])
+    expect(aviso(anexos, 'apostila_em_anexos')).toMatchObject({ nivel: 'aviso', caminho: 'SA1/anexos/apostila.md', mensagem: expect.stringContaining('entrou como unidade de leitura, não como arquivo para baixar') })
+    ;['markdown_como_anexo', 'modulo_sem_apostila', 'sem_apostila'].forEach((codigo) => expect(codes(anexos)).not.toContain(codigo))
+    const imagens = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/imagens/apostila.md': '# Cabos\n\n![Foto](foto.png)\n', 'U/SA1/imagens/foto.png': PNG })
+    expect(modules(imagens)).toEqual([['Z_SA1', 'SA1 · Cabos', ['Cabos']]])
+    expect(aviso(imagens, 'apostila_em_anexos').mensagem).toContain('está numa pasta de imagens')
+    expect(imagens.files.some((file) => file.caminho.startsWith('midia/imagens/') && file.caminho.endsWith('/foto.png'))).toBe(true)
+    // Também na SA dentro de uma pasta que agrupa as SAs.
+    const grouped = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/SA1/anexos/apostila.md': '# Cabos\n' })
+    expect(modules(grouped)).toEqual([['Z_SA1', 'SA1 · Cabos', ['Cabos']]])
+    // O material de apoio da equipe numa pasta de anexos continua escondido, nunca unidade.
+    const apoio = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/anexos/gabarito.md': '# Gabarito\n', 'U/SA1/aula.pdf': PDF })
+    expect(modules(apoio)).toEqual([['Z_SA1', 'SA1', []]])
+    expect(library(apoio)).toEqual([['Z_SA1', 'gabarito.md', true], ['Z_SA1', 'aula.pdf', false]])
+  })
+
+  it('com outra apostila na unidade, o .md da pasta de anexos de uma SA continua anexo e o aviso da SA não diz que ela não tem apostila', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/SA1/a.md': '# A\n', 'U/SA2/anexos/b.md': '# B\n', 'U/SA2/x.pdf': PDF })
+    expect(modules(result)).toEqual([['Z_SA1', 'SA1 · A', ['A']], ['Z_SA2', 'SA2', []]])
+    expect(library(result)).toEqual([['Z_SA2', 'b.md', false], ['Z_SA2', 'x.pdf', false]])
+    expect(aviso(result, 'markdown_como_anexo')).toMatchObject({ caminho: 'SA2/anexos/b.md' })
+    const mensagem = aviso(result, 'modulo_sem_apostila').mensagem
+    expect(mensagem).toContain('A pasta "SA2" só tem apostila dentro das pastas de anexos ou de imagens dela ("SA2/anexos/b.md")')
+    expect(mensagem).not.toContain('não tem apostila')
+    expect(codes(result)).not.toContain('apostila_em_anexos')
+  })
+
+  it('pasta sem apostila nenhuma: um aviso só diz isso (sem_apostila), sem o do módulo repetindo', async () => {
+    const result = await plan({ 'U/FICHA_UC_Z.md': ficha, 'U/Materiais/README.md': '# Leia\n', 'U/Materiais/aula.pdf': PDF })
+    expect(modules(result)).toEqual([['Z_SA1', 'U', []]])
+    expect(codes(result)).toContain('sem_apostila')
+    expect(codes(result)).not.toContain('modulo_sem_apostila')
+    expect(result.report.avisos.filter((item) => item.mensagem.includes('não tem apostila'))).toHaveLength(1)
+  })
+})
