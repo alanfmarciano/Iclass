@@ -7,29 +7,32 @@ web/dist/
 # Dados da escola (fase 4, D0a). O repositório é público, e na instalação pelo git a pasta
 # de dados fica dentro dele: banco, trabalhos dos alunos (data/entregas), alunos, uploads,
 # backups, registros, data/runtime, a chave da conexão segura (data/tls) e a senha temporária
-# do administrador (data/bootstrap-admin.txt). As pastas data/ e data-demo/ ficam inteiras
-# fora do git, também o que o IClass criar nelas depois: com a barra no fim, o git nem entra
-# nelas, e nem um .gitignore deixado lá dentro traz arquivo de volta. Nenhum arquivo delas é
-# versionado. Um exemplo só entraria de propósito, com 'git add -f' e na lista PERMITIDOS de
-# test/backend/gitignore-dados.test.js, que confere com 'git check-ignore' cada pasta do
-# runtimePaths; nunca dado de escola ou de aluno.
-/data/
-/data-demo/
+# do administrador (data/bootstrap-admin.txt). As pastas data e data-demo ficam inteiras fora
+# do git, também o que o IClass criar nelas depois: a regra casa a pasta inteira, então o git
+# nem entra nela, e nem um .gitignore deixado lá dentro traz arquivo de volta. Sem a barra no
+# fim a regra vale também quando a pasta é um atalho (link simbólico ou junção do Windows)
+# para outro lugar. Nenhum arquivo delas é versionado, nem com 'git add -f': numa atualização
+# (git pull), o git troca sem aviso um arquivo ignorado da escola por um versionado com o
+# mesmo nome. test/backend/gitignore-dados.test.js confere tudo isso com 'git check-ignore'.
+/data
+/data-demo
 
 # Conteúdo criado pelo professor (fase 4, D0a). Na instalação pelo git a pasta de conteúdo
 # padrão é content/, dentro do clone: as apostilas, as avaliações (o .md da avaliação leva o
-# gabarito) e as imagens que o professor cria ou envia ficam fora do git (com a barra no fim,
-# como data/). Os exemplos que já estão versionados continuam versionados (o git não aplica o
-# .gitignore a arquivo que já está no índice). Para versionar um exemplo NOVO de propósito:
-# 'git add -f content/<arquivo>' e confira com test/backend/gitignore-dados.test.js; nunca com
-# material de turma real.
-/content/
+# gabarito) e as imagens que o professor cria ou envia ficam fora do git (como data). Os
+# exemplos que já estão versionados continuam versionados (o git não aplica o .gitignore a
+# arquivo que já está no índice), e a lista deles é fechada: nenhum arquivo NOVO entra em
+# content/, nem com 'git add -f'. Numa atualização (git pull), o git trocaria sem aviso a
+# apostila do professor que tivesse o mesmo nome (Apostila_<MÓDULO>_<n>.md, por exemplo).
+# Exemplo novo vai em outra pasta e o código o copia só quando o arquivo não existe.
+/content
 
 # Backups, arquivos arquivados e configuracao local. A opção [7] do ligarIclassV3.bat grava
 # em backups/ (ou na pasta da 1a linha do backup_path.txt) um ZIP da pasta do programa
-# inteira, com data/ junto: banco, trabalhos dos alunos e senhas.
-backups/
-cursos_arquivados/
+# inteira, com data/ junto: banco, trabalhos dos alunos e senhas. Sem a barra no fim, como
+# data, para valer também quando a pasta é um atalho.
+backups
+cursos_arquivados
 backup_path.txt
 
 # Pastas de preparo da restauração de backup ao lado de content/ e cursos_arquivados/, na
@@ -37,18 +40,18 @@ backup_path.txt
 # ficam para trás se a restauração for interrompida.
 /.iclass-restauracao-*
 
-# Dados da primeira versão do IClass (junho de 2026), que ficavam na raiz da pasta: alunos com
-# senha em texto puro, administradores, turmas, entregas, configuração e banco. Uma pasta antiga
-# reaproveitada ainda pode ter esses arquivos.
+# Arquivos de dados de versões antigas do IClass, que ficavam na raiz da pasta (cadastros,
+# turmas, entregas, configuração, banco e envios). Uma pasta antiga reaproveitada ainda pode
+# ter esses arquivos.
 /db_*.json*
 /config.json
 /database.db*
-/uploads/
+/uploads
 
 # Ambiente de demonstracao (recriado do zero pela opcao 6 do ligarIclassV3.bat; a pasta
-# data-demo/ está no bloco dos dados da escola, lá em cima)
-content-demo/
-cursos_arquivados-demo/
+# data-demo está no bloco dos dados da escola, lá em cima)
+content-demo
+cursos_arquivados-demo
 
 # Artefatos de teste e cobertura
 coverage/
