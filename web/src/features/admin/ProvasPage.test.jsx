@@ -522,3 +522,56 @@ describe('[UC-APLICACAO-003] ProvasPage · link direto e controles pelo estado d
     expect(legacyCalls()).toHaveLength(0)
   })
 })
+
+// C3 (contrato C4 do G1): "Se o aluno sair da tela da prova" na montagem online e em "Aplicar
+// prova novamente"; o prazo escolhido (segundos, número) vai em applicationOptions.
+describe('[UC-FOCO-017] ProvasPage do professor · se o aluno sair da tela da prova', () => {
+  function mockPrepare() {
+    mocks.post.mockImplementation(async (url) => {
+      if (url === '/api/admin/exam-history/add') return { success: true, entry: { id: 'eh_1' } }
+      if (url === '/api/admin/exam-applications') return { success: true, application: { id: 'app_1' } }
+      return { success: true }
+    })
+  }
+
+  it('montagem online: padrão 60 s; "Trava até eu liberar" manda 0', async () => {
+    await openTypedExam()
+    mockPrepare()
+    const select = screen.getByRole('combobox', { name: 'Se o aluno sair da tela da prova' })
+    expect(select).toHaveValue('60')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Preparar e abrir monitor' })) })
+    await waitFor(() => expect(posts('/api/admin/exam-applications')).toHaveLength(1))
+    expect(posts('/api/admin/exam-applications')[0][1].applicationOptions.focusReturnSeconds).toBe(60)
+
+    fireEvent.change(select, { target: { value: '0' } })
+    expect(select).toHaveAccessibleDescription('Sair da aba, da janela ou da tela cheia trava a prova até você liberar pelo Monitor.')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Preparar e abrir monitor' })) })
+    await waitFor(() => expect(posts('/api/admin/exam-applications')).toHaveLength(2))
+    expect(posts('/api/admin/exam-applications')[1][1].applicationOptions.focusReturnSeconds).toBe(0)
+  })
+
+  it('Aplicar prova novamente: começa em 60 s e manda o prazo escolhido', async () => {
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/courses/C1/structure')) return { structure: [{ id: 'm1', name: 'Módulo 1', units: [{ avaliacaoKey: 'Avaliacao_1', name: 'Avaliação 1' }] }] }
+      if (url === '/api/admin/evaluation/Avaliacao_1') return { evaluation: typedEvaluation }
+      if (url.startsWith('/api/status')) return {}
+      if (url.startsWith('/api/admin/exam-history')) return { history: [preparationEntry('A')] }
+      if (url.startsWith('/api/admin/exam-applications')) return { applications: [] }
+      return {}
+    })
+    mocks.post.mockImplementation(async (url) => (url === '/api/admin/exam-applications' ? { success: true, application: { id: 'app_2' } } : { success: true }))
+    render(<MemoryRouter><ProvasPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: /Avaliação 1/ }))
+    await screen.findByRole('heading', { name: 'Prova de redes' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Aplicar online' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Aplicar prova novamente' })
+    const select = within(dialog).getByRole('combobox', { name: 'Se o aluno sair da tela da prova' })
+    expect(select).toHaveValue('60')
+    fireEvent.change(select, { target: { value: '120' } })
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Aplicar prova' })) })
+    await waitFor(() => expect(posts('/api/admin/exam-applications')).toHaveLength(1))
+    const [[, prepared]] = posts('/api/admin/exam-applications')
+    expect(prepared.historyId).toBe('hist_1')
+    expect(prepared.applicationOptions.focusReturnSeconds).toBe(120)
+  })
+})

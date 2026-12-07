@@ -9,6 +9,7 @@ const { ensureExamToken, hashExamToken, normalizeExamToken, sealExamToken, unsea
 const { normalizeMaxAttempts, parseMaxAttempts } = require('../utils/examAttempts.js');
 const { normalizeKeystrokeMode, parseKeystrokeModeOption, withKeystrokeMode } = require('../utils/keystrokePolicy.js');
 const { SESSION_POLICIES, normalizeSessionPolicy, withSessionTrail } = require('../utils/examSessionIntegrity.js');
+const { FOCUS_RETURN_OPTIONS, focusReturnSecondsOf } = require('../utils/examFocusRules.js');
 const {
     attemptQuestion,
     questionNumber,
@@ -83,6 +84,7 @@ const examDraw = require('../utils/examDraw.js');
 // abre, fecha e libera roda no timer do servidor (server.js); aqui ficam as rotas.
 const examSchedule = require('../utils/examSchedule.js');
 const { recordAudit } = require('../utils/audit.js');
+const { DESCRIBED_HERE, describeMonitorActionAudit } = require('../utils/examApplicationAuditText.js');
 const { recordMaterialRelease, releasableItems } = require('../utils/materialReleases.js');
 const { displayName, normalizeEmail, studentInClass } = require('../utils/students.js');
 const { answerIdSecret } = require('../utils/examAnswerIds.js');
@@ -186,6 +188,9 @@ function buildPreparedOnlineExamConfig(historyEntry, previousConfig = {}, applic
         keystrokeMode: normalizeKeystrokeMode(parseKeystrokeModeOption(applicationOptions).value),
         // Outro aparelho no meio da prova (P3-S13, D28): 'travar' (padrão) ou 'avisar'.
         sessionPolicy: normalizeSessionPolicy(applicationOptions.sessionPolicy),
+        // Se o aluno sair da tela da prova (C3, contrato C4): 0, 30, 60 ou 120 s; sem a
+        // escolha (pedido de antes desta versão), o padrão de 60 s.
+        focusReturnSeconds: focusReturnSecondsOf(applicationOptions),
         versionSnapshots,
         preparedAt: updatedAt,
         updatedAt,
@@ -434,6 +439,8 @@ function prepareApplicationFromHistory(cls, examKey, historyEntry, applicationOp
     // Token reexibível (P3-S8, D19): o selo fica só na aplicação (nunca na turma).
     sealApplicationToken(application, rawToken);
     db.memory.examApplications.push(application);
+    // A regra da saída da tela escolhida (C3): quem preparou e o prazo, no registro da aplicação.
+    recordExamAudit('exam_application_focus_rule_set', application, actor, { focusReturnSeconds: application.focusReturnSeconds });
     recordAudienceAudit(application, actor, { participantsChanged: true, before: { finalidade: 'regular', participants: null, studentOverrides: {} }, onlyWhenRestricted: true });
     cls.onlineExamConfigs[examKey] = applicationToOnlineConfig(application, cls.onlineExamConfigs?.[examKey] || {});
     cls.releasedItems[examKey] = false;
@@ -501,7 +508,11 @@ const SCHEDULE_SCHEMA = body({
 });
 // Liberação agendada de material (P3-S12, D27): releaseAtLocal agenda em vez de liberar
 // agora; cancelSchedule tira a agenda do item.
+// "Se o aluno sair da tela da prova" (C3, contrato C4 do G1): prazo para a prova voltar
+// sozinha, em segundos (0 = trava até o professor); sem o campo, o padrão (60 s).
+const FOCUS_RETURN_FIELD = oneOf(FOCUS_RETURN_OPTIONS, { nullable: true, label: 'se o aluno sair da tela da prova' });
 const RELEASE_ITEM_SCHEMA = body({
+    applicationOptions: shape({ focusReturnSeconds: FOCUS_RETURN_FIELD }, { nullable: true, label: 'opções da aplicação' }),
     releaseAtLocal: str({ max: 20, nullable: true, label: 'liberar em' }),
     cancelSchedule: bool({ nullable: true, label: 'cancelar a liberação agendada' }),
     // Liberar para um grupo da turma (P5-S5, D18): só apostila e gabarito.
@@ -514,6 +525,7 @@ const PREPARE_AUDIENCE_SCHEMA = body({
         // "Outro aparelho no meio da prova" (P3-S13, D28): travar até o professor liberar
         // (padrão) ou só avisar no Monitor.
         sessionPolicy: oneOf(SESSION_POLICIES, { nullable: true, label: 'outro aparelho no meio da prova' }),
+        focusReturnSeconds: FOCUS_RETURN_FIELD,
         // "Quando" (P3-S12, D25): sem agenda (ausente ou null) a aplicação fica preparada
         // esperando o "Iniciar" do Monitor, como sempre.
         agenda: shape(SCHEDULE_INPUT_FIELDS, { nullable: true, label: 'agendamento' }),
@@ -990,117 +1002,6 @@ function applicationSummary(application) {
         .filter(report => report && report.status === 'open').length;
     summary.versionLabels = applicationVersionLabels(application);
     return summary;
-}
-
-// Linhas do "Para quem" e das ações por aluno do Monitor no registro da aplicação (o texto
-// do "Para quem" vem de examParticipants.js; gradebook.js é da trilha B até a J2 e
-// devolveria só 'Evento da prova').
-const DESCRIBED_HERE = new Set([
-    'exam_application_participants_set',
-    'exam_attempt_extra_granted',
-    'exam_attempt_collected',
-    'exam_attempt_reopened_by_instructor',
-    'exam_access_token_revealed',
-    'exam_application_token_regenerated',
-    'exam_answer_key_corrected',
-    'exam_application_scheduled',
-    'exam_application_schedule_changed',
-    'exam_application_auto_opened',
-    'exam_application_auto_finished',
-    'exam_application_schedule_missed',
-    // Só o encerramento feito pela agenda (reason 'agendamento', ator 'sistema'); o do
-    // professor continua com o texto de utils/gradebook.js.
-    'exam_application_finished',
-]);
-
-function describeMonitorActionAudit(entry, nameByEmail) {
-    const details = (entry && entry.details) || {};
-    const email = normalizeEmail(entry.studentEmail || details.studentEmail);
-    const name = nameByEmail.get(email) || (entry.studentAnonymized ? 'Aluno anonimizado' : email || 'aluno');
-    const join = (...parts) => parts.filter(Boolean).join(' · ');
-    if (entry.type === 'exam_attempt_collected') {
-        const answered = Number(details.answeredCount) || 0;
-        return {
-            title: `Prova de ${name} recolhida pelo professor`,
-            detail: join(`${answered} ${answered === 1 ? 'resposta salva' : 'respostas salvas'}`, details.motivo ? `motivo: ${details.motivo}` : ''),
-        };
-    }
-    if (entry.type === 'exam_attempt_reopened_by_instructor') {
-        const minutes = details.minutosRestantes;
-        return {
-            title: `Prova de ${name} reaberta pelo professor`,
-            detail: join(minutes === null || minutes === undefined ? '' : `${minutes} min para terminar`, details.motivo ? `motivo: ${details.motivo}` : ''),
-        };
-    }
-    if (entry.type === 'exam_access_token_revealed') return { title: 'Token da prova mostrado de novo', detail: '' };
-    if (entry.type === 'exam_answer_key_corrected') {
-        const changed = Number(details.changed) || 0;
-        return {
-            title: `Gabarito da questão ${details.questionNumber} corrigido: ${details.antes || '—'} → ${details.depois || '—'}`,
-            detail: join(
-                changed === 0 ? 'nenhuma nota mudou' : `${changed} ${changed === 1 ? 'nota mudou' : 'notas mudaram'}`,
-                details.notifiedStudents ? `${details.notifiedStudents} ${details.notifiedStudents === 1 ? 'aluno avisado' : 'alunos avisados'}` : '',
-                details.tirouAnulacao ? 'anulação retirada' : '',
-                details.motivo ? `motivo: ${details.motivo}` : '',
-            ),
-        };
-    }
-    if (entry.type === 'exam_application_token_regenerated') return { title: 'Token da prova trocado', detail: '' };
-    // Agendamento (P3-S12).
-    const when = ms => examSchedule.formatWhen(ms) || '—';
-    if (entry.type === 'exam_application_scheduled') {
-        return { title: 'Prova agendada', detail: examSchedule.describeWindow(details.abreEm, details.fechaEm) };
-    }
-    if (entry.type === 'exam_application_schedule_changed') {
-        if (details.fechamentoCancelado) return { title: 'Fechamento automático retirado', detail: 'a prova não encerra mais sozinha' };
-        if (!details.depois) return { title: 'Agendamento cancelado', detail: details.antes ? `era: ${examSchedule.describeWindow(details.antes.abreEm, details.antes.fechaEm)}` : '' };
-        return {
-            title: 'Agendamento alterado',
-            detail: join(details.antes ? `antes: ${examSchedule.describeWindow(details.antes.abreEm, details.antes.fechaEm)}` : '', `agora: ${examSchedule.describeWindow(details.depois.abreEm, details.depois.fechaEm)}`),
-        };
-    }
-    if (entry.type === 'exam_application_auto_opened') {
-        const late = Number(details.atrasoSegundos) || 0;
-        return {
-            title: 'Prova aberta pelo agendamento',
-            // formatWhen já diz "20/11 às 08:00" (antes saía "às 20/11 às 08:00").
-            detail: late > 60 ? `${Math.round(late / 60)} min depois de ${when(details.abreEm)} (o computador estava desligado)` : `em ${when(details.abreEm)}, no horário marcado`,
-        };
-    }
-    if (entry.type === 'exam_application_auto_finished') {
-        const delivered = Number(details.entregues) || 0;
-        const deliveredText = `${delivered} ${delivered === 1 ? 'prova em andamento entregue' : 'provas em andamento entregues'} com o que estava salvo`;
-        // Encerrada depois do horário de fechar (o computador estava desligado): a hora real (A18).
-        const late = Number(details.atrasoSegundos) || 0;
-        if (late > 60) {
-            return { title: 'Prova encerrada pelo agendamento', detail: `${Math.round(late / 60)} min depois de ${when(details.fechaEfetivaEm || details.fechaEm)} (o computador estava desligado) · ${deliveredText}` };
-        }
-        // Horário de fechar adiado (tempo a mais ou tempo devolvido de uma queda): a hora em
-        // que fechou e a marcada, como o aluno e o log dizem (A18, ajuste 2). O registro
-        // antigo, sem adiadoSegundos, calcula pelos dois horários.
-        const postponed = Number(details.adiadoSegundos)
-            || (Number(details.fechaEfetivaEm) && Number(details.fechaEm) ? Math.round((Number(details.fechaEfetivaEm) - Number(details.fechaEm)) / 1000) : 0);
-        if (postponed > 60) {
-            return { title: 'Prova encerrada pelo agendamento', detail: `em ${when(details.fechaEfetivaEm)}, ${Math.round(postponed / 60)} min depois de ${when(details.fechaEm)} pelo tempo extra ou pelo tempo em que a prova ficou parada · ${deliveredText}` };
-        }
-        return { title: 'Prova encerrada pelo agendamento', detail: deliveredText };
-    }
-    // O encerramento da agenda (finishApplication com o ator 'sistema'): antes o registro
-    // dizia "provas em andamento enviadas pelo professor".
-    if (entry.type === 'exam_application_finished') {
-        if (details.reason !== 'agendamento') return null;
-        const submitted = Number(details.submitted) || 0;
-        return {
-            title: 'Aplicação encerrada no horário marcado',
-            detail: submitted > 0
-                ? `${submitted} ${submitted === 1 ? 'prova em andamento enviada' : 'provas em andamento enviadas'} pelo agendamento, com o que estava salvo`
-                : '',
-        };
-    }
-    if (entry.type === 'exam_application_schedule_missed') {
-        return { title: 'Agendamento perdido: a prova não abriu', detail: `o computador estava desligado entre ${when(details.abreEm)} e ${when(details.fechaEm)}` };
-    }
-    return null;
 }
 
 function describeAudienceEntries(rows) {

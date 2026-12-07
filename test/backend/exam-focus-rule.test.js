@@ -103,8 +103,10 @@ const SNAPSHOT = [{
     questions: [1, 2].map(number => ({ originalNumber: number, text: `Questão ${number}`, alternatives: [{ letter: 'A', text: 'Certa' }, { letter: 'B', text: 'Errada' }] })),
 }];
 
-// Aplicação em andamento. focusReturnSeconds vai direto na aplicação gravada (a tela de
-// preparar ganha a escolha depois, no C3); undefined = aplicação sem o campo.
+// Aplicação em andamento. focusReturnSeconds vai direto na aplicação gravada (inclusive os
+// valores que a preparação recusaria, para conferir a leitura tolerante); undefined =
+// aplicação sem o campo, como as de antes do C3. A escolha pela preparação está nos casos
+// UC-FOCO-013 a 015.
 async function running({ focusReturnSeconds } = {}) {
     const history = await admin(request(app).post('/api/admin/exam-history/add')).send({
         studentClass, courseId, examKey, type: 'online', questionNumbers: [1, 2], printSnapshot: SNAPSHOT,
@@ -345,6 +347,130 @@ test('[UC-FOCO-005] prazo 0 trava até o professor; prazo da aplicação lido co
     };
     assert.equal(focusRules.focusReturnDecision(otherDevice, { sessionToken: 't', now: 2000 }).unlock, false);
     assert.equal(focusRules.markFocusExit({ ...otherDevice, focusExit: undefined }, { sessionToken: 't', kind: 'tab_blur', now: 2000 }), null);
+});
+
+// Preparação pela rota, com a regra escolhida (C3): applicationOptions.focusReturnSeconds
+// ausente quando `options` não traz o campo.
+async function prepareWith(options = {}, { start = false } = {}) {
+    const history = await admin(request(app).post('/api/admin/exam-history/add')).send({
+        studentClass, courseId, examKey, type: 'online', questionNumbers: [1, 2], printSnapshot: SNAPSHOT,
+        durationMinutes: 30, waitingRoomMinutes: 0, maxAttempts: 1,
+    }).expect(200);
+    const response = await admin(request(app).post('/api/admin/exam-applications')).send({
+        studentClass, courseId, examKey, historyId: history.body.entry.id,
+        applicationOptions: { timerMode: 'per_attempt', waitingRoomMinutes: 0, maxAttempts: 1, ...options },
+    });
+    if (response.status !== 201 || !start) return response;
+    await admin(request(app).post(`/api/admin/exam-applications/${response.body.application.id}/control`)).send({ action: 'start' }).expect(200);
+    return response;
+}
+
+const focusAudits = applicationId => db.memory.auditLogs.filter(entry => entry.type === 'exam_application_focus_rule_set' && entry.applicationId === applicationId);
+
+test('[UC-FOCO-013] a regra escolhida na preparação e na reaplicação fica gravada na aplicação, com quem escolheu no registro', async () => {
+    const { describeMonitorActionAudit, focusRuleText } = require('../../backend/utils/examApplicationAuditText.js');
+    const chosen = await prepareWith({ focusReturnSeconds: 30 });
+    assert.equal(chosen.status, 201, JSON.stringify(chosen.body));
+    assert.equal(chosen.body.application.focusReturnSeconds, 30, 'a resposta da preparação traz a regra');
+    const stored = db.memory.examApplications.find(item => item.id === chosen.body.application.id);
+    assert.equal(stored.focusReturnSeconds, 30);
+    const [audit] = focusAudits(stored.id);
+    assert.ok(audit, 'a preparação grava o registro da regra');
+    assert.equal(audit.actor, 'admin@foco.local');
+    assert.deepEqual(audit.details, { focusReturnSeconds: 30 });
+    const trail = await admin(request(app).get(`/api/admin/exam-applications/${stored.id}/audit`)).expect(200);
+    const row = trail.body.entries.find(entry => entry.id === audit.id);
+    assert.equal(row.title, 'Regra da saída da tela da prova');
+    assert.match(row.detail, /voltar em até 30 s, ela continua sozinha \(até 3 vezes por tentativa\)/);
+
+    // Reaplicação (outra preparação da mesma prova): cada aplicação guarda a sua regra; a
+    // preparada antes, ainda não iniciada, é substituída e continua com a dela.
+    const strict = await prepareWith({ focusReturnSeconds: 0 });
+    assert.equal(strict.status, 201, JSON.stringify(strict.body));
+    assert.equal(strict.body.application.focusReturnSeconds, 0);
+    assert.equal(stored.focusReturnSeconds, 30, 'a aplicação substituída não muda');
+    assert.deepEqual(focusAudits(strict.body.application.id).map(entry => entry.details), [{ focusReturnSeconds: 0 }]);
+    const longer = await prepareWith({ focusReturnSeconds: 120 });
+    assert.equal(longer.body.application.focusReturnSeconds, 120);
+
+    // Pedido sem o campo (tela de antes desta versão em cache) ou com null: o padrão, 60 s.
+    const legacy = await prepareWith({});
+    assert.equal(legacy.status, 201);
+    assert.equal(legacy.body.application.focusReturnSeconds, 60);
+    assert.deepEqual(focusAudits(legacy.body.application.id).map(entry => entry.details), [{ focusReturnSeconds: 60 }]);
+    assert.equal((await prepareWith({ focusReturnSeconds: null })).body.application.focusReturnSeconds, 60);
+
+    // Os textos do registro em palavras (aplicação antiga, sem o campo, vale 60 s).
+    assert.equal(focusRuleText(0), 'se o aluno sair da tela da prova, ela trava até o professor liberar');
+    assert.match(focusRuleText(60), /voltar em até 60 s, ela continua sozinha/);
+    assert.match(focusRuleText(120), /voltar em até 2 min/);
+    assert.match(focusRuleText(undefined), /voltar em até 60 s/);
+    assert.deepEqual(describeMonitorActionAudit({ type: 'exam_application_focus_rule_set', details: {} }, new Map()),
+        { title: 'Regra da saída da tela da prova', detail: focusRuleText(60) });
+});
+
+test('[UC-FOCO-014] valor fora da lista (0, 30, 60 ou 120 s) é recusado com o campo, sem preparar nada; a rota antiga de liberar também confere', async () => {
+    const before = db.memory.examApplications.length;
+    for (const value of [45, -1, 600, '60', true, 'sessenta', 60.5]) {
+        const refused = await prepareWith({ focusReturnSeconds: value });
+        assert.equal(refused.status, 400, `${JSON.stringify(value)}: ${JSON.stringify(refused.body)}`);
+        assert.equal(refused.body.field, 'applicationOptions.focusReturnSeconds');
+        assert.match(refused.body.error, /se o aluno sair da tela da prova/);
+    }
+    assert.equal(db.memory.examApplications.length, before, 'nenhuma aplicação preparada');
+    assert.equal(db.memory.auditLogs.filter(entry => entry.type === 'exam_application_focus_rule_set').length, 0);
+
+    // Liberar pela rota antiga (com a configuração salva) prepara e inicia: mesma regra.
+    const history = await admin(request(app).post('/api/admin/exam-history/add')).send({
+        studentClass, courseId, examKey, type: 'online', questionNumbers: [1, 2], printSnapshot: SNAPSHOT,
+        durationMinutes: 30, waitingRoomMinutes: 0, maxAttempts: 1,
+    }).expect(200);
+    const release = options => admin(request(app).post('/api/admin/release-item')).send({
+        studentClass, courseId, itemKey: examKey, released: true, historyId: history.body.entry.id, applicationOptions: options,
+    });
+    const refused = await release({ focusReturnSeconds: 45 });
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.field, 'applicationOptions.focusReturnSeconds');
+    assert.equal(db.memory.examApplications.length, before);
+    const released = await release({ focusReturnSeconds: 120 });
+    assert.equal(released.status, 200, JSON.stringify(released.body));
+    const started = db.memory.examApplications.find(item => item.status === 'running');
+    assert.equal(started.focusReturnSeconds, 120);
+    assert.deepEqual(focusAudits(started.id).map(entry => entry.details), [{ focusReturnSeconds: 120 }]);
+});
+
+test('[UC-FOCO-015] o sync manda a regra desta aplicação para este aluno (focusRule), a mesma que a saída da tela segue', async () => {
+    const { studentExamRules } = require('../../backend/utils/studentExamRules.js');
+    const prepared = await prepareWith({ focusReturnSeconds: 30, sessionPolicy: 'avisar' }, { start: true });
+    const application = db.memory.examApplications.find(item => item.id === prepared.body.application.id);
+
+    const alice = await sync(ALICE, application.id).expect(200);
+    const config = alice.body.onlineExamConfigs[examKey];
+    assert.deepEqual(config.focusRule, { returnSeconds: 30, maxAutoReturns: 3, accommodation: false }, 'a regra chega antes da primeira saída');
+    assert.equal(config.sessionPolicy, 'avisar', 'a regra do outro aparelho continua indo');
+    // Acomodação do cadastro: só para quem tem o programa de apoio (outra marca não vale).
+    assert.equal((await sync(BRUNO, application.id).expect(200)).body.onlineExamConfigs[examKey].focusRule.accommodation, true);
+    assert.equal((await sync(CARLA, application.id).expect(200)).body.onlineExamConfigs[examKey].focusRule.accommodation, false);
+
+    // A saída da tela segue a mesma regra que o sync anunciou.
+    await begin(ALICE, application.id);
+    const out = await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    assert.equal(out.body.returnSeconds, config.focusRule.returnSeconds);
+    assert.equal(openState(ALICE, application.id).focusExit.windowMs, 30 * 1000);
+    await begin(BRUNO, application.id);
+    const accommodated = await activity(BRUNO, application, 'tab_blur', 'Aba oculta').expect(200);
+    assert.equal(accommodated.body.locked, false);
+    assert.equal(accommodated.body.accommodation, true);
+
+    // Aplicação antiga (sem o campo, de backup ou de antes desta versão): 60 s.
+    delete application.focusReturnSeconds;
+    assert.equal((await sync(CARLA, application.id).expect(200)).body.onlineExamConfigs[examKey].focusRule.returnSeconds, 60);
+    // Prova sem aplicação: a regra padrão, sem a do outro aparelho (como antes).
+    assert.deepEqual(studentExamRules(null, null), { focusRule: { returnSeconds: 60, maxAutoReturns: 3, accommodation: false } });
+    assert.deepEqual(studentExamRules({ focusReturnSeconds: 0 }, { accessibility: { programaApoio: true } }), {
+        focusRule: { returnSeconds: 0, maxAutoReturns: 3, accommodation: true },
+        sessionPolicy: 'travar',
+    });
 });
 
 test('[UC-FOCO-006] acomodação (programa de apoio): sair da aba, da janela ou da tela cheia só fica registrado; sair pelo botão continua travando', async () => {

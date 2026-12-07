@@ -296,6 +296,11 @@ const ACTION_LABELS = Object.freeze({
     // Certificado no servidor (B16 / P4-S11): o certificado antigo, sem fotografia, ganhou
     // o documento com os dados do dia em que foi pedido.
     certificate_document_generated: 'Documento do certificado antigo gerado',
+
+    // ---------------------------------------------------------------- fase 4 — trilha C
+    // Provas: a regra da saída da tela escolhida na preparação da aplicação (C3; contrato
+    // C4 do G1), gravada no formato das provas (recordExamAudit) com details.focusReturnSeconds.
+    exam_application_focus_rule_set: 'Regra da saída da tela da prova definida na preparação',
 });
 
 // Categoria de uma ação sem category gravada (entradas antigas, ou ação nova que não

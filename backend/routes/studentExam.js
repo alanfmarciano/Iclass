@@ -79,11 +79,11 @@ const {
     manualItemOfClass,
 } = require('../utils/gradebook.js');
 const {
-    applicationSessionPolicy,
     lockedAttemptMessage,
     noteAttemptIp,
     requestUserAgent,
 } = require('../utils/examSessionIntegrity.js');
+const { studentExamRules } = require('../utils/studentExamRules.js');
 const { body, bool, int, shape, str } = require('../utils/inputSchema.js');
 const { createSubmissionFromAttempt, questionsForAttempt } = require('../utils/examGrading.js');
 const {
@@ -435,9 +435,9 @@ function createStudentExamRouter() {
                     && onlineCfg?.applicationId !== application.id) {
                     studentConfigs[examKey] = { ...studentConfigs[examKey], applicationId: application.id, status: application.status, onlineActive: false };
                 }
-                // Outro aparelho no meio da prova (P3-S13): as instruções dizem se a prova trava
-                // ou só avisa o professor (aplicação antiga: o padrão).
-                if (application && studentConfigs[examKey]) studentConfigs[examKey].sessionPolicy = applicationSessionPolicy(application);
+                // Regras da aplicação para as instruções e a pausa (utils/studentExamRules.js): outro
+                // aparelho (P3-S13) e a saída da tela da prova (C3, focusRule; aplicação antiga: o padrão).
+                if (studentConfigs[examKey]) Object.assign(studentConfigs[examKey], studentExamRules(application, req.studentAccount));
                 // Tentativa vencida vira entrega (com as respostas salvas) antes de qualquer
                 // outra decisão: assim ela conta como usada e nunca é recriada vazia. Na
                 // pré-visualização (req.preview) o sync só lê: nada de entrega, tentativa,

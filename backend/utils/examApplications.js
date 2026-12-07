@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { normalizeMaxAttempts } = require('./examAttempts.js');
 const { keystrokeModeOf } = require('./keystrokePolicy.js');
+const { focusReturnSecondsOf } = require('./examFocusRules.js');
 // Para quem é a aplicação (finalidade, participants, studentOverrides) e o limite de
 // tentativas de cada aluno (P3-S7): regras em utils/examParticipants.js, que também
 // registra o handler do ciclo de vida do aluno para esses mapas por e-mail.
@@ -133,6 +134,11 @@ function createExamApplication({
         // Outro aparelho no meio da prova (P3-S13, D28): 'travar' (padrão) ou 'avisar'. A
         // aplicação antiga, sem o campo, vale o padrão (utils/examSessionIntegrity.js).
         sessionPolicy: config.sessionPolicy === 'avisar' ? 'avisar' : 'travar',
+        // Se o aluno sair da tela da prova (fase 4, C3; contrato C4 do G1): prazo em segundos
+        // para a prova voltar sozinha, um de FOCUS_RETURN_OPTIONS (0 = trava até o professor).
+        // Escolhido ao preparar e não muda depois; a aplicação antiga, sem o campo, vale 60 s
+        // (utils/examFocusRules.js, focusReturnSecondsOf).
+        focusReturnSeconds: focusReturnSecondsOf(config),
         // Para quem (P3-S7, D15 e D16): finalidade ('regular' | 'segunda_chamada' |
         // 'recuperacao'), participants (null = a turma inteira; senão os e-mails) e as
         // exceções por aluno. A rota confere tudo antes (parseApplicationAudience).

@@ -9,14 +9,19 @@ vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
 import {
   ApplicationAudienceFields,
   ApplicationAudienceModal,
+  DEFAULT_FOCUS_RETURN_SECONDS,
   DEFAULT_SESSION_POLICY,
+  FOCUS_RETURN_OPTIONS,
+  FocusReturnSelect,
   PrepareApplicationForm,
   RECUPERACAO_VISIVEL,
   SessionPolicySelect,
   sessionPolicyDescription,
   audiencePayload,
   audienceProblem,
+  focusReturnDescription,
   initialAudience,
+  normalizeFocusReturnSeconds,
 } from './PrepareApplicationForm'
 import { drawAvailability, drawPayload, drawProblem } from './ApplicationDraw'
 
@@ -298,6 +303,81 @@ describe('[UC-TENTATIVA-005] Outro aparelho no meio da prova', () => {
   it('o seletor sozinho (montagem online em Provas) lê valor desconhecido como o padrão', () => {
     render(<SessionPolicySelect value={undefined} onChange={() => {}} />)
     expect(screen.getByLabelText('Outro aparelho no meio da prova')).toHaveValue('travar')
+  })
+})
+
+// "Se o aluno sair da tela da prova" (C3, contrato C4 do G1): o prazo de volta da aplicação,
+// em segundos (0, 30, 60 ou 120; padrão 60), na reaplicação e na montagem online de Provas.
+describe('[UC-FOCO-017] Se o aluno sair da tela da prova', () => {
+  function FormHarness({ onValue, initial = {} }) {
+    const [value, setValue] = useState({
+      entry: { label: 'Prova 1', questionCount: 2 },
+      availableVersions: 1,
+      onlineVersions: 1,
+      durationMinutes: 30,
+      waitingRoomMinutes: 0,
+      timerEnabled: true,
+      timerMode: 'per_attempt',
+      tokenEnabled: false,
+      accessToken: 'ABCDE',
+      maxAttempts: '1',
+      keystrokeMode: 'eventos',
+      audience: initialAudience(),
+      ...initial,
+    })
+    return (
+      <PrepareApplicationForm
+        value={value}
+        onChange={(next) => { setValue(next); onValue(next) }}
+        candidates={{ data: CANDIDATES, loading: false, refreshing: false, error: '', refetch: () => {} }}
+        tokenTools={{ normalize: (text) => text, generate: () => 'ABCDE' }}
+      />
+    )
+  }
+
+  it('reaplicação: padrão 60 s, as quatro opções e a troca manda número com a explicação nova', () => {
+    const onValue = vi.fn()
+    render(<FormHarness onValue={onValue} />)
+    const select = screen.getByRole('combobox', { name: 'Se o aluno sair da tela da prova' })
+    expect(DEFAULT_FOCUS_RETURN_SECONDS).toBe(60)
+    expect(select).toHaveValue('60')
+    expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Volta sozinha em até 60 s (padrão)',
+      'Volta sozinha em até 30 s',
+      'Volta sozinha em até 2 min',
+      'Trava até eu liberar',
+    ])
+    expect(FOCUS_RETURN_OPTIONS.map((option) => option.value)).toEqual([60, 30, 120, 0])
+    // A explicação é a descrição acessível do campo (aria-describedby), não só um texto ao lado.
+    expect(select).toHaveAccessibleDescription(/voltar em até 60 s, a prova continua sozinha, até 3 vezes por tentativa/)
+
+    fireEvent.change(select, { target: { value: '0' } })
+    expect(onValue).toHaveBeenLastCalledWith(expect.objectContaining({ focusReturnSeconds: 0 }))
+    expect(select).toHaveValue('0')
+    expect(select).toHaveAccessibleDescription('Sair da aba, da janela ou da tela cheia trava a prova até você liberar pelo Monitor.')
+
+    fireEvent.change(select, { target: { value: '120' } })
+    expect(onValue).toHaveBeenLastCalledWith(expect.objectContaining({ focusReturnSeconds: 120 }))
+    expect(select).toHaveAccessibleDescription(/voltar em até 2 min/)
+  })
+
+  it('valor salvo volta marcado; o seletor sozinho (montagem online em Provas) lê valor desconhecido como 60 s', () => {
+    render(<FormHarness onValue={() => {}} initial={{ focusReturnSeconds: 30 }} />)
+    expect(screen.getByRole('combobox', { name: 'Se o aluno sair da tela da prova' })).toHaveValue('30')
+    cleanup()
+    const onChange = vi.fn()
+    render(<FocusReturnSelect value={45} onChange={onChange} />)
+    const select = screen.getByRole('combobox', { name: 'Se o aluno sair da tela da prova' })
+    expect(select).toHaveValue('60')
+    fireEvent.change(select, { target: { value: '30' } })
+    expect(onChange).toHaveBeenLastCalledWith(30)
+  })
+
+  it('normalização igual à do servidor: só 0, 30, 60 e 120; o resto vira 60', () => {
+    expect([0, 30, 60, 120, '0', '30', '120'].map(normalizeFocusReturnSeconds)).toEqual([0, 30, 60, 120, 0, 30, 120])
+    expect([undefined, null, '', 45, -1, 600, 'abc', true].map(normalizeFocusReturnSeconds)).toEqual([60, 60, 60, 60, 60, 60, 60, 60])
+    expect(focusReturnDescription(30)).toBe('Se o aluno sair da aba, da janela ou da tela cheia e voltar em até 30 s, a prova continua sozinha, até 3 vezes por tentativa. Depois disso, só você libera pelo Monitor. Toda saída aparece no Monitor.')
+    expect(focusReturnDescription(undefined)).toMatch(/em até 60 s/)
   })
 })
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { RefreshCw, UserPlus, Users, X } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -558,6 +558,42 @@ export function SessionPolicySelect({ value, onChange }) {
   )
 }
 
+// "Se o aluno sair da tela da prova" (C3, contrato C4 do G1): prazo em segundos para o aluno
+// que saiu da aba, da janela ou da tela cheia voltar sem o professor. Os valores são os de
+// backend/utils/examFocusRules.js (FOCUS_RETURN_OPTIONS); 0 trava até o professor liberar.
+export const DEFAULT_FOCUS_RETURN_SECONDS = 60
+export const FOCUS_RETURN_OPTIONS = [
+  { value: 60, label: 'Volta sozinha em até 60 s (padrão)' },
+  { value: 30, label: 'Volta sozinha em até 30 s' },
+  { value: 120, label: 'Volta sozinha em até 2 min' },
+  { value: 0, label: 'Trava até eu liberar' },
+]
+
+export function normalizeFocusReturnSeconds(value) {
+  const seconds = value === '' || value === null || value === undefined ? NaN : Number(value)
+  return FOCUS_RETURN_OPTIONS.some((option) => option.value === seconds) ? seconds : DEFAULT_FOCUS_RETURN_SECONDS
+}
+
+export function focusReturnDescription(value) {
+  const seconds = normalizeFocusReturnSeconds(value)
+  if (seconds === 0) return 'Sair da aba, da janela ou da tela cheia trava a prova até você liberar pelo Monitor.'
+  const prazo = seconds === 120 ? '2 min' : `${seconds} s`
+  return `Se o aluno sair da aba, da janela ou da tela cheia e voltar em até ${prazo}, a prova continua sozinha, até 3 vezes por tentativa. Depois disso, só você libera pelo Monitor. Toda saída aparece no Monitor.`
+}
+
+export function FocusReturnSelect({ value, onChange }) {
+  const descriptionId = useId()
+  const current = normalizeFocusReturnSeconds(value)
+  return (
+    <div className="flex flex-col gap-1">
+      <Select label="Se o aluno sair da tela da prova" value={String(current)} aria-describedby={descriptionId} onChange={(e) => onChange(normalizeFocusReturnSeconds(e.target.value))}>
+        {FOCUS_RETURN_OPTIONS.map((option) => <option key={option.value} value={String(option.value)}>{option.label}</option>)}
+      </Select>
+      <span id={descriptionId} className="text-xs text-subtle">{focusReturnDescription(current)}</span>
+    </div>
+  )
+}
+
 // Campos de "Aplicar prova novamente" (extraídos da tela Provas): versões, duração, sala
 // de espera, cronômetro, tentativas, teclado, token, o "Para quem" e o "Quando" (P3-S12).
 // value/onChange: o estado applyHistory da tela; tokenTools: { normalize, generate } do
@@ -615,6 +651,9 @@ export function PrepareApplicationForm({ value, onChange, candidates, tokenTools
         </div>
         <div className="sm:col-span-2">
           <SessionPolicySelect value={value.sessionPolicy} onChange={(sessionPolicy) => set({ sessionPolicy })} />
+        </div>
+        <div className="sm:col-span-2">
+          <FocusReturnSelect value={value.focusReturnSeconds} onChange={(focusReturnSeconds) => set({ focusReturnSeconds })} />
         </div>
         {value.tokenEnabled && <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
           <Input label="Token de acesso" value={value.accessToken} maxLength={5} autoComplete="off" spellCheck={false} className="font-mono text-base font-semibold tracking-[0.2em]" helper="Obrigatório · 5 letras" onChange={(e) => set({ accessToken: tokenTools.normalize(e.target.value) })} />

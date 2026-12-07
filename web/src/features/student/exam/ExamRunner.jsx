@@ -37,6 +37,7 @@ import {
 import { fmtGrade } from '../../../lib/grades'
 import { useOnReconnect } from '../../../hooks/useServerConnection'
 import { isAltGrTyping, isAnswerEditingShortcut, isAnswerFieldContextMenu, isAnswerTextField, keystrokeNotice, normalizeKeystrokeMode, shouldRecordKeystroke } from './keystrokePolicy'
+import { focusExitNotice, focusExitPauses, normalizeFocusRule, sessionPolicyNotice } from './examRuleNotices'
 
 // A cada sincronização (4 s) as respostas que mudaram desde o último salvamento vão
 // junto para o servidor: encerrar a aplicação ou perder a rede custa poucos segundos.
@@ -192,17 +193,6 @@ function modsOf(e) {
   return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta'].filter(Boolean).join('+')
 }
 
-// O que as instruções dizem do aparelho e da rede (P3-S13, D28): o IP e o aparelho de cada
-// entrada na conta ficam registrados; entrar em outro aparelho trava a prova ('travar', o
-// padrão) ou só avisa o professor ('avisar'); trocar de rede nunca trava.
-export function sessionPolicyNotice(policy) {
-  const base = 'O endereço de rede (IP) e o aparelho de cada entrada na sua conta durante a prova ficam registrados para o professor.'
-  const other = policy === 'avisar'
-    ? 'Se a sua conta entrar em outro aparelho, o professor é avisado.'
-    : 'Se a sua conta entrar em outro aparelho (ou se você sair da conta e entrar de novo), a prova é pausada até a liberação do professor.'
-  return `${base} ${other} Trocar de rede (do Wi-Fi para os dados do celular, por exemplo) só fica registrado e não pausa a prova.`
-}
-
 // Na pré-visualização como aluno (C15 / P5-S6b) a prova não começa: nem o estado da
 // prova é pedido (o StudentExamShell já mostra o aviso; aqui é a segunda trava, para a
 // tela montada em outro lugar).
@@ -226,6 +216,8 @@ function ExamRunnerScreen() {
   // Registro do teclado desta aplicação (H8b) e o prazo de guarda do monitoramento, para
   // as instruções. O ref é o que o keydown lê (sem refazer os ouvintes a cada sync).
   const keystrokeModeRef = useRef('eventos')
+  // Regra de foco da aplicação (C3): com a acomodação, sair da tela não pausa aqui.
+  const focusRuleRef = useRef(normalizeFocusRule(null))
   const [proctoringRetentionDays, setProctoringRetentionDays] = useState(0)
   const [questions, setQuestions] = useState([])
   const [answers, setAnswers] = useState({})
@@ -793,7 +785,7 @@ function ExamRunnerScreen() {
       if (!active && phase === 'active' && !submittedRef.current && !updateReloadPending()) {
         flushKeystrokes()
         api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova' }).catch(() => {})
-        setPhase('paused')
+        if (focusExitPauses(focusRuleRef.current)) setPhase('paused')
       }
     }
     // O Safari do iPad antigo só emite o evento com prefixo.
@@ -824,7 +816,7 @@ function ExamRunnerScreen() {
       // está sendo entregue, então perder o foco agora não é saída da prova.
       if (submittedRef.current) return
       api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType, details }).catch(() => {})
-      setPhase('paused')
+      if (focusExitPauses(focusRuleRef.current)) setPhase('paused')
     }
     const onBlur = () => report('tab_blur', 'Janela perdeu o foco')
     const onVis = () => { if (document.hidden) report('tab_blur', 'Aba oculta') }
@@ -947,6 +939,7 @@ function ExamRunnerScreen() {
       }
       setCfg(c)
       keystrokeModeRef.current = normalizeKeystrokeMode(c.keystrokeMode)
+      focusRuleRef.current = normalizeFocusRule(c.focusRule)
       setProctoringRetentionDays(Number(r.proctoringRetentionDays) || 0)
       setExamConfigVersion(r.examConfigVersion || null)
       setExtraMinutes(Number(r.accessibilityExtraMinutes) || 0)
@@ -1595,9 +1588,7 @@ function ExamRunnerScreen() {
         )}
         <ul className="mt-5 space-y-2 text-sm text-muted list-disc pl-5">
           <li>Suas respostas são salvas automaticamente durante a prova.</li>
-          {noFullscreen
-            ? <li>Este aparelho não permite <strong>tela cheia</strong>: a prova abre sem ela e o professor é avisado. Sair da aba ou da janela é registrado e bloqueia a prova até a liberação do professor.</li>
-            : <li>A prova roda em <strong>tela cheia</strong>. Sair da tela cheia, da aba ou da janela é registrado e bloqueia a prova até a liberação do professor.</li>}
+          <li data-testid="focus-notice">{focusExitNotice(cfg?.focusRule, { noFullscreen })}</li>
           <li data-testid="keystroke-notice">{keystrokeNotice(cfg?.keystrokeMode, proctoringRetentionDays)}</li>
           <li data-testid="session-notice">{sessionPolicyNotice(cfg?.sessionPolicy)}</li>
           <li>Durante a prova, o menu do portal fica indisponível. Sair da prova (pelo botão Sair ou pelo voltar do navegador) pede confirmação, fica registrado para o professor e bloqueia a prova até a liberação dele.</li>

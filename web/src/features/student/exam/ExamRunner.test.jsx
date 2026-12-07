@@ -13,7 +13,8 @@ vi.mock('../../../lib/api', () => ({ api: apiMock, hasActiveSession: sessionMock
 vi.mock('../useStudent', () => ({ useStudent: () => ({ email: 'ana@escola.local', studentClass: '1DES', courseId: 'curso' }) }))
 vi.mock('../../../context/ToastProvider', () => ({ useToast: () => toast }))
 
-import ExamRunner, { KEYSTROKE_BATCH_MAX, KEYSTROKE_KEEPALIVE_MAX_BYTES, SUBMIT_RETRY_TEXT, keepaliveKeystrokeBatch, keystrokeRetryDelay, sessionPolicyNotice } from './ExamRunner'
+import ExamRunner, { KEYSTROKE_BATCH_MAX, KEYSTROKE_KEEPALIVE_MAX_BYTES, SUBMIT_RETRY_TEXT, keepaliveKeystrokeBatch, keystrokeRetryDelay } from './ExamRunner'
+import { sessionPolicyNotice } from './examRuleNotices'
 import { AppErrorBoundary } from '../../../components/ui/ErrorScreen'
 import { ExamErrorScreen } from './ExamErrorScreen'
 import { clearInterruptedExam, clearRenderError } from '../../../lib/renderErrors'
@@ -2527,5 +2528,79 @@ describe('[UC-TENTATIVA-005] ExamRunner: instruções falam do IP, do aparelho e
 
   it('servidor sem o campo (versão anterior): vale o padrão', () => {
     expect(sessionPolicyNotice(undefined)).toMatch(/a prova é pausada até a liberação do professor/)
+  })
+})
+
+// Regra de foco da aplicação no sync (C3, contrato C4 do G1: onlineExamConfigs[examKey].focusRule).
+// O aluno com programa de apoio não pausa ao sair da janela, da aba ou da tela cheia (a saída
+// fica só registrada, como no servidor); sem a acomodação, ou com o servidor de antes (sem o
+// campo), a saída pausa até a liberação do professor.
+describe('[UC-FOCO-018] ExamRunner: regra de foco da aplicação', () => {
+  function withFocusRule(response, focusRule) {
+    response.onlineExamConfigs[EXAM].focusRule = focusRule
+    return response
+  }
+
+  it('com acomodação: sair da janela ou da tela cheia fica registrado e a prova não pausa', async () => {
+    apiMock.get.mockResolvedValue(withFocusRule(syncResponse({ timerRemaining: 600 }), { returnSeconds: 30, maxAutoReturns: 3, accommodation: true }))
+    renderRunner()
+    enterFullscreen()
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+
+    act(() => { window.dispatchEvent(new Event('blur')) })
+    expect(activityLogs('tab_blur')).toHaveLength(1)
+    expect(activityLogs('tab_blur')[0][1]).toMatchObject({ attemptId: 'att-1', applicationId: 'app-1' })
+    expect(screen.queryByRole('heading', { name: 'Prova pausada' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Dois/ })).toBeVisible()
+
+    // A tela cheia que cai também só fica registrada; as questões ficam ocultas até voltar a ela.
+    delete document.fullscreenElement
+    act(() => { document.dispatchEvent(new Event('fullscreenchange')) })
+    expect(activityLogs('fullscreen_exit')).toHaveLength(1)
+    expect(screen.queryByRole('heading', { name: 'Prova pausada' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Tela cheia obrigatória' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Dois/ })).not.toBeInTheDocument()
+  })
+
+  it('sem acomodação: sair da janela pausa a prova, qualquer que seja o prazo', async () => {
+    apiMock.get.mockResolvedValue(withFocusRule(syncResponse({ timerRemaining: 600 }), { returnSeconds: 120, maxAutoReturns: 3, accommodation: false }))
+    renderRunner()
+    enterFullscreen()
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+    act(() => { window.dispatchEvent(new Event('blur')) })
+    expect(activityLogs('tab_blur')).toHaveLength(1)
+    expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+  })
+
+  it('servidor sem a regra (versão anterior): sair da tela cheia pausa a prova', async () => {
+    apiMock.get.mockResolvedValue(syncResponse({ timerRemaining: 600 }))
+    renderRunner()
+    enterFullscreen()
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+    delete document.fullscreenElement
+    act(() => { document.dispatchEvent(new Event('fullscreenchange')) })
+    expect(activityLogs('fullscreen_exit')).toHaveLength(1)
+    expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+  })
+
+  it('instruções: com acomodação a saída só fica registrada; sem ela, bloqueia até o professor liberar', async () => {
+    apiMock.get.mockResolvedValue(withFocusRule(syncResponse({ startedAt: null }), { returnSeconds: 60, maxAutoReturns: 3, accommodation: true }))
+    renderRunner()
+    const notice = await screen.findByTestId('focus-notice')
+    expect(notice).toHaveTextContent('A prova roda em tela cheia. Como você usa programa de apoio, sair da tela cheia, da aba ou da janela fica registrado para o professor, mas não pausa a prova.')
+    expect(notice).not.toHaveTextContent('bloqueia a prova')
+    cleanup()
+
+    apiMock.get.mockResolvedValue(withFocusRule(syncResponse({ startedAt: null }), { returnSeconds: 0, maxAutoReturns: 3, accommodation: false }))
+    renderRunner()
+    expect(await screen.findByTestId('focus-notice')).toHaveTextContent('A prova roda em tela cheia. Sair da tela cheia, da aba ou da janela é registrado e bloqueia a prova até a liberação do professor.')
+  })
+
+  it('instruções sem tela cheia (iPhone) e com acomodação: fala só da aba e da janela', async () => {
+    removeFullscreenApi()
+    apiMock.get.mockResolvedValue(withFocusRule(syncResponse({ startedAt: null }), { returnSeconds: 60, maxAutoReturns: 3, accommodation: true }))
+    renderRunner()
+    const notice = await screen.findByTestId('focus-notice')
+    expect(notice).toHaveTextContent('Este aparelho não permite tela cheia: a prova abre sem ela e o professor é avisado. Como você usa programa de apoio, sair da aba ou da janela fica registrado para o professor, mas não pausa a prova.')
   })
 })

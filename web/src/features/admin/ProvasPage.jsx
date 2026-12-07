@@ -30,13 +30,16 @@ import { DEFAULT_KEYSTROKE_MODE } from '../../lib/keystrokeModes'
 import {
   ApplicationAudienceFields,
   ApplicationAudienceModal,
+  DEFAULT_FOCUS_RETURN_SECONDS,
   DEFAULT_SESSION_POLICY,
+  FocusReturnSelect,
   KeystrokeModeSelect,
   PrepareApplicationForm,
   SessionPolicySelect,
   audiencePayload,
   audienceProblem,
   initialAudience,
+  normalizeFocusReturnSeconds,
   useParticipantCandidates,
 } from './PrepareApplicationForm'
 import { ApplicationScheduleFields, initialSchedule, schedulePayload, scheduleProblem } from './ApplicationSchedule'
@@ -120,6 +123,7 @@ const DEFAULT_FORM = {
   timerMode: 'per_attempt',
   keystrokeMode: DEFAULT_KEYSTROKE_MODE,
   sessionPolicy: DEFAULT_SESSION_POLICY,
+  focusReturnSeconds: DEFAULT_FOCUS_RETURN_SECONDS,
 }
 
 function statusTone(status) {
@@ -542,6 +546,7 @@ export default function ProvasPage() {
             maxAttempts: parsedMaxAttempts.value,
             keystrokeMode: form.keystrokeMode || DEFAULT_KEYSTROKE_MODE,
             sessionPolicy: form.sessionPolicy || DEFAULT_SESSION_POLICY,
+            focusReturnSeconds: normalizeFocusReturnSeconds(form.focusReturnSeconds),
             ...audiencePayload(audience, { timerMode: form.timerMode }),
             ...schedulePayload(schedule),
             ...(perStudentDraw ? drawPayload(draw) : {}),
@@ -598,6 +603,7 @@ export default function ProvasPage() {
         : String(DEFAULT_MAX_ATTEMPTS),
       keystrokeMode: DEFAULT_KEYSTROKE_MODE,
       sessionPolicy: DEFAULT_SESSION_POLICY,
+      focusReturnSeconds: DEFAULT_FOCUS_RETURN_SECONDS,
       audience: initialAudience(),
       schedule: initialSchedule(),
       draw: initialDraw(),
@@ -635,6 +641,7 @@ export default function ProvasPage() {
           maxAttempts: parsedMaxAttempts.value,
           keystrokeMode: applyHistory.keystrokeMode || DEFAULT_KEYSTROKE_MODE,
           sessionPolicy: applyHistory.sessionPolicy || DEFAULT_SESSION_POLICY,
+          focusReturnSeconds: normalizeFocusReturnSeconds(applyHistory.focusReturnSeconds),
           ...audiencePayload(applyHistory.audience, { timerMode: applyHistory.timerMode }),
           ...schedulePayload(applyHistory.schedule),
           ...drawPayload(applyHistory.draw),
@@ -1085,6 +1092,9 @@ export default function ProvasPage() {
                           </div>
                           <div className="col-span-2">
                             <SessionPolicySelect value={form.sessionPolicy} onChange={(sessionPolicy) => setForm({ ...form, sessionPolicy })} />
+                          </div>
+                          <div className="col-span-2">
+                            <FocusReturnSelect value={form.focusReturnSeconds} onChange={(focusReturnSeconds) => setForm({ ...form, focusReturnSeconds })} />
                           </div>
                           {form.tokenEnabled && <div className="col-span-2 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
                             <Input
