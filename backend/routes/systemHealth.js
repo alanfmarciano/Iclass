@@ -324,7 +324,9 @@ function createSystemHealthRouter() {
 // GET /api/admin/system/diagnostics: o ZIP de utils/diagnostics.js, montado na memória (uns 2
 // MB no máximo) e mandado direto, sem guardar. 1 por minuto por conta (429 com Retry-After;
 // a vez volta se o pacote não chegou a sair). A auditoria (diagnostics_exported, com o tamanho
-// e os arquivos) grava antes do primeiro byte: a falha da gravação ainda sai em JSON.
+// e os arquivos) grava antes do primeiro byte: a falha da gravação ainda sai em JSON. HEAD (o
+// Express 5 o atende pelo handler do GET) recebe 405 sem montar nada: não gasta a vez do
+// minuto nem põe na auditoria um pacote que ninguém recebeu.
 const DIAGNOSTICS_ADMIN_ONLY = 'Só o administrador pode gerar o diagnóstico para o suporte.';
 const DIAGNOSTICS_LIMIT = Object.freeze({ max: 1, windowMs: 60 * 1000 });
 
@@ -344,6 +346,7 @@ async function diagnosticsLive(req, account) {
 async function sendDiagnosticsZip(req, res, account) {
     res.set('Cache-Control', 'no-store');
     if (!isFullAdmin(account)) return res.status(403).json({ success: false, error: DIAGNOSTICS_ADMIN_ONLY });
+    if (req.method === 'HEAD') return res.status(405).set('Allow', 'GET').end();
     const limitKey = `diagnostics-export:${String(account.email || '').toLowerCase()}`;
     const allowed = rateLimit.hit(limitKey, DIAGNOSTICS_LIMIT);
     if (!allowed.allowed) {

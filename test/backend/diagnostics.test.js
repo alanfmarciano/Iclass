@@ -6,14 +6,19 @@
 //   diagnostics_exported; nada de senha, hash, token, segredo nem e-mail ou IP sem máscara;
 // - GET /api/admin/system/diagnostics/summary: o texto para colar no WhatsApp e o resumo, sem
 //   auditoria;
-// - utils/diagnostics.js: máscaras, lista permitida das configurações, rotas mais lentas do
-//   dia e o resumo com o servidor desligado (o launcher, D6) sem carregar o banco.
+// - utils/diagnostics.js e utils/diagnosticsMask.js: máscaras (lineares, também a pasta do
+//   aluno), lista permitida das configurações, rotas mais lentas do dia e o resumo com o
+//   servidor desligado (o launcher, D6) sem carregar o banco;
+// - ajuste 1 do D3: HEAD do ZIP (405, sem gastar a vez nem gravar auditoria), a conta com
+//   system.manage que não é o administrador (403 da rota), a pasta do aluno nos registros e o
+//   pacote com linhas enormes sem travar o servidor.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { monitorEventLoopDelay } = require('node:perf_hooks');
 const request = require('supertest');
 const AdmZip = require('adm-zip');
 
@@ -34,11 +39,17 @@ const { version: APP_VERSION } = require('../../package.json');
 const ADMIN = 'adm@diagnostico.local';
 const ADMIN2 = 'adm2@diagnostico.local';
 const PROF = 'prof@diagnostico.local';
+const PROF_SYSTEM = 'prof.sistema@diagnostico.local';
 const SECRETARIA = 'secretaria@diagnostico.local';
 const STUDENT = 'aluna.segredo@escola.local';
 const STUDENT_IP = '192.168.0.57';
 const STUDENT_IPV6 = 'fe80::1a2b:3c4d:5e6f:7081';
 const MAINTENANCE_SECRET = 'TEXTO-LIVRE-DA-MANUTENCAO';
+// A pasta do aluno em data/alunos (storage.js: '<matrícula> - <nome>') e um atestado dentro.
+const FOLDER_MATRICULA = '2024009911';
+const FOLDER_NAME = 'Natália Souza Pereira';
+const STUDENT_FOLDER = `${FOLDER_MATRICULA} - ${FOLDER_NAME}`;
+const ATESTADO = 'Atestado CID J11 Natalia.pdf';
 const ENTRIES = ['resumo.json', 'resumo.txt', 'crash-log.txt', 'crash-log-anterior.txt', 'servidor-log.txt', 'pedidos-hoje.txt', 'pedidos-ontem.txt'];
 const EMAIL = /[^\s@<>()[\]"',;:]+@[^\s@<>()[\]"',;:]+/g;
 
@@ -73,6 +84,8 @@ function seedAccounts() {
         { email: ADMIN, name: 'Admin', role: 'admin', password: db.hashPassword('senha-adm') },
         { email: ADMIN2, name: 'Admin 2', role: 'admin', password: db.hashPassword('senha-adm') },
         { email: PROF, name: 'Prof', role: 'professor', password: db.hashPassword('senha-prof'), assignedClasses: [], additionalPermissions: ['page.system'] },
+        // Professor com system.manage concedido: passa o guarda, e a rota confere o administrador.
+        { email: PROF_SYSTEM, name: 'Prof Sistema', role: 'professor', password: db.hashPassword('senha-prof'), assignedClasses: [], additionalPermissions: ['page.system', 'system.manage'] },
         { email: SECRETARIA, name: 'Secretaria', role: 'secretaria', password: db.hashPassword('senha-sec'), assignedSchoolIds: [] },
     ];
     db.memory.adminSessions = {};
@@ -81,6 +94,7 @@ function seedAccounts() {
         admin: createAdminSession(db.memory, ADMIN),
         admin2: createAdminSession(db.memory, ADMIN2),
         prof: createAdminSession(db.memory, PROF),
+        profSystem: createAdminSession(db.memory, PROF_SYSTEM),
         secretaria: createAdminSession(db.memory, SECRETARIA),
     };
     if (!(db.memory.students || []).some(student => student.email === STUDENT)) {
@@ -190,6 +204,48 @@ test('[UC-SUPORTE-102] nada de senha, hash, token, segredo, texto livre, e-mail 
     assert.match(files['crash-log.txt'].toString('utf8'), /\[hash\]/);
 });
 
+test('[UC-SUPORTE-102] a pasta do aluno (matrícula, nome e o atestado) não sai no ZIP nem no resumo, com o servidor ligado ou desligado', async () => {
+    // Erro de arquivo na pasta do aluno (EEXIST aqui; no Windows, EPERM ou EBUSY do antivírus):
+    // o caminho vai para o crash.log (a "Última falha" é este bloco), para o servidor.log e
+    // para a falha do backup.
+    const posixFolder = path.join(tempRoot, 'alunos', STUDENT_FOLDER);
+    const windowsFile = `C:\\IClass\\dados\\alunos\\${STUDENT_FOLDER}\\atestados\\2026-12-07_${ATESTADO}`;
+    const now = new Date();
+    fs.writeFileSync(path.join(tempRoot, 'crash.log'), `\n[${now.toISOString()}] route-error a1b2c3d4 POST /api/admin/attendance/justification-upload (admin [e-mail])\n`
+        + `Error: EEXIST: file already exists, mkdir '${posixFolder}'\n    at Object.mkdirSync (node:fs:1372:26)\n`);
+    fs.writeFileSync(path.join(tempRoot, 'crash.log.1'), `\n[2026-12-06T10:00:00.000Z] route-error b2c3d4e5 POST /api/admin/attendance/justification-upload (admin [e-mail])\n`
+        + `Error: EPERM: operation not permitted, rename 'C:\\IClass\\dados\\.recebendo\\x1' -> '${windowsFile}'\n`);
+    fs.writeFileSync(path.join(logsDir(), 'servidor.log'), `🛑 erro interno a1b2c3d4 POST /api/admin/attendance/justification-upload: EEXIST: file already exists, mkdir '${posixFolder}'\n`
+        + `movido para ${path.join(tempRoot, 'lixeira', `k9x2__${ATESTADO}`)}\n`);
+    const stateFile = path.join(tempRoot, 'backups', 'estado.json');
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify({ ultimaFalha: { em: now.toISOString(), etapa: 'copiar', alvo: 'local', mensagem: `EBUSY: resource busy or locked, open '${windowsFile}'`, origem: 'automatico' } }));
+    const forbidden = [FOLDER_NAME, 'Natália', 'Souza Pereira', FOLDER_MATRICULA, 'Atestado CID', 'J11'];
+    const assertClean = (name, content) => forbidden.forEach(word => assert.equal(content.includes(word), false, `${name} tem ${word}`));
+    try {
+        const summary = await request(app).get('/api/admin/system/diagnostics/summary').set('x-admin-session', tokens.admin).expect(200);
+        assertClean('texto do resumo', summary.body.texto);
+        assertClean('resumo', JSON.stringify(summary.body.resumo));
+        assert.match(summary.body.texto, /Última falha registrada: .*mkdir '.*alunos\/\[pasta do aluno\]'/);
+        assert.match(summary.body.texto, /Falha do backup: .*alunos\\\[pasta do aluno\]'/);
+        const res = await zipBody(request(app).get('/api/admin/system/diagnostics').set('x-admin-session', tokens.admin)).expect(200);
+        const files = unzip(res.body);
+        Object.entries(files).forEach(([name, data]) => assertClean(name, data.toString('utf8')));
+        assert.match(files['crash-log.txt'].toString('utf8'), /mkdir '.*\/alunos\/\[pasta do aluno\]'/);
+        assert.match(files['crash-log-anterior.txt'].toString('utf8'), /-> 'C:\\IClass\\dados\\alunos\\\[pasta do aluno\]'/);
+        assert.match(files['servidor-log.txt'].toString('utf8'), /lixeira\/\[item da lixeira\]/);
+        const resumo = JSON.parse(files['resumo.json'].toString('utf8'));
+        assert.match(resumo.servidor.ultimaFalha.summary, /alunos\/\[pasta do aluno\]/);
+        assert.match(files['resumo.txt'].toString('utf8'), /as pastas dos alunos como \[pasta do aluno\]/);
+        // Servidor desligado (o launcher, D6): a mesma máscara.
+        const pacote = await diagnostics.buildPackage({ live: null, dataDir: tempRoot });
+        pacote.entradas.forEach(entry => assertClean(`${entry.name} (desligado)`, entry.content));
+        assert.match(pacote.resumo.servidor.ultimaFalha.summary, /alunos\/\[pasta do aluno\]/);
+    } finally {
+        fs.rmSync(stateFile, { force: true });
+    }
+});
+
 test('[UC-SUPORTE-102] professor, secretaria e quem não entrou não baixam nem leem o resumo', async () => {
     const before = (db.memory.auditLogs || []).filter(entry => entry.action === 'diagnostics_exported').length;
     for (const token of [tokens.prof, tokens.secretaria]) {
@@ -199,6 +255,18 @@ test('[UC-SUPORTE-102] professor, secretaria e quem não entrou não baixam nem 
     await request(app).get('/api/admin/system/diagnostics').expect(401);
     await request(app).get('/api/admin/system/diagnostics/summary').expect(401);
     assert.equal((db.memory.auditLogs || []).filter(entry => entry.action === 'diagnostics_exported').length, before);
+});
+
+test('[UC-SUPORTE-102] professor com system.manage concedido passa o guarda, mas a rota só atende o administrador pleno', async () => {
+    const before = (db.memory.auditLogs || []).length;
+    for (const url of ['/api/admin/system/diagnostics', '/api/admin/system/diagnostics/summary']) {
+        const res = await request(app).get(url).set('x-admin-session', tokens.profSystem).expect(403);
+        assert.equal(res.body.error, 'Só o administrador pode gerar o diagnóstico para o suporte.', url);
+        assert.equal(res.headers['content-disposition'], undefined, url);
+    }
+    // Nem auditoria nem a vez do minuto gasta.
+    assert.equal(db.memory.auditLogs.length, before);
+    await zipBody(request(app).get('/api/admin/system/diagnostics').set('x-admin-session', tokens.admin)).expect(200);
 });
 
 test('[UC-SUPORTE-102] um ZIP por minuto por conta (429 com Retry-After), com auditoria diagnostics_exported', async () => {
@@ -221,6 +289,19 @@ test('[UC-SUPORTE-102] um ZIP por minuto por conta (429 com Retry-After), com au
     await db.flush();
     const stored = await db.readStoredData();
     assert.ok(stored.memory.auditLogs.some(item => item.id === entry.id), 'auditoria gravada');
+});
+
+test('[UC-SUPORTE-102] HEAD do ZIP: 405 sem montar o pacote, sem gastar a vez do minuto e sem auditoria', async () => {
+    const before = (db.memory.auditLogs || []).filter(entry => entry.action === 'diagnostics_exported').length;
+    const head = await request(app).head('/api/admin/system/diagnostics').set('x-admin-session', tokens.admin).expect(405);
+    assert.equal(head.headers.allow, 'GET');
+    assert.equal(head.headers['content-disposition'], undefined);
+    assert.equal(db.memory.auditLogs.filter(entry => entry.action === 'diagnostics_exported').length, before, 'HEAD não é um download');
+    // O download de verdade logo depois sai (a vez continua lá) e é o único na auditoria.
+    await zipBody(request(app).get('/api/admin/system/diagnostics').set('x-admin-session', tokens.admin)).expect(200);
+    assert.equal(db.memory.auditLogs.filter(entry => entry.action === 'diagnostics_exported').length, before + 1);
+    // Quem não é o administrador continua recebendo 403 no HEAD (o guarda e a rota).
+    await request(app).head('/api/admin/system/diagnostics').set('x-admin-session', tokens.profSystem).expect(403);
 });
 
 test('[UC-SUPORTE-102] falha ao gravar a auditoria: nada de ZIP, erro em JSON e a vez volta', async () => {
@@ -307,6 +388,43 @@ test('[UC-SUPORTE-102] registro grande vai só o fim, começando numa linha inte
     fs.rmSync(path.join(logsDir(), 'servidor.log'), { recursive: true, force: true });
 });
 
+test('[UC-SUPORTE-102] registros com linhas enormes sem espaço: o pacote sai sem travar o servidor e a linha vai cortada', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-diagnostico-linhas-'));
+    try {
+        // Uma linha de 32 KB de um token só (o teto do detalhe do errorLog), como um base64, com
+        // e-mail e IP no fim; a mensagem do erro, a primeira linha, é curta.
+        const token = 'QUJD'.repeat(8192);
+        const block = `\n[2026-12-07T10:00:00.000Z] uncaught\nError: falhou ${STUDENT} ${STUDENT_IP}\n    ${token}\n`;
+        fs.mkdirSync(path.join(dataDir, 'logs'), { recursive: true });
+        fs.writeFileSync(path.join(dataDir, 'crash.log'), block.repeat(6));
+        fs.writeFileSync(path.join(dataDir, 'crash.log.1'), block.repeat(6));
+        fs.writeFileSync(path.join(dataDir, 'logs', 'servidor.log'), `POST /api/${token}${token.slice(0, 8000)} 400\n`.repeat(5));
+        // A máscara de um texto de 256 KB sem espaço nem separador é linear (era quadrática:
+        // uns 35 s; agora, milissegundos).
+        const started = process.hrtime.bigint();
+        diagnostics.maskText('a'.repeat(256 * 1024));
+        diagnostics.maskText(`${'x%40'.repeat(64 * 1024)}`);
+        assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 1000, 'máscara linear');
+        const histogram = monitorEventLoopDelay({ resolution: 10 });
+        histogram.enable();
+        const pacote = await diagnostics.buildPackage({ live: null, dataDir });
+        histogram.disable();
+        const maxBlockMs = histogram.max / 1e6;
+        assert.ok(maxBlockMs < 1000, `o servidor ficou parado ${Math.round(maxBlockMs)} ms de uma vez`);
+        const crash = pacote.entradas.find(entry => entry.name === 'crash-log.txt').content;
+        assert.match(crash.split('\n')[0], /6 linhas com mais de 4\.000 caracteres foram cortadas\.$/);
+        assert.match(crash, /\[… linha cortada: mais 28\.\d{3} caracteres\]/);
+        assert.ok(crash.split('\n').every(line => line.length <= 4100), 'nenhuma linha longa inteira');
+        assert.equal(crash.includes(STUDENT), false);
+        assert.equal(pacote.arquivos.find(entry => entry.nome === 'crash-log.txt').linhasCortadas, 6);
+        assert.equal(pacote.arquivos.find(entry => entry.nome === 'servidor-log.txt').linhasCortadas, 5);
+        // Arquivo sem linha longa: nada no cabeçalho.
+        assert.doesNotMatch(pacote.entradas.find(entry => entry.name === 'pedidos-hoje.txt').content, /cortad/);
+    } finally {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+});
+
 test('[UC-SUPORTE-102] máscaras: e-mail, IPv4 e IPv6 só com o começo, segredos trocados; hora e versão ficam', () => {
     const cases = [
         ['aluno 192.168.0.57 e 10.0.0.1.', 'aluno 192.168.0.x e 10.0.0.x.'],
@@ -321,6 +439,17 @@ test('[UC-SUPORTE-102] máscaras: e-mail, IPv4 e IPv6 só com o começo, segredo
         ['/pagina-web/tok3n/index.html', '/pagina-web/[token]/index.html'],
         ['2026-12-07 10:31:02 Node v20.19.0 3.1.0 Chrome/120.0.6099.109 aa:bb:cc', '2026-12-07 10:31:02 Node v20.19.0 3.1.0 Chrome/120.0.6099.109 aa:bb:cc'],
         ['erro std::bad_alloc em 10:31', 'erro std::bad_alloc em 10:31'],
+        // Ajuste 1: IPv6 logo depois de ':', e-mail com %2B antes do %40, entre <> e no fim da frase.
+        ['IP:fe80::1a2b:3c4d:5e6f:7081 e ip=2804:14c:5b80:8000:1234:5678:9abc:def0', 'IP:fe80:0:0:0::x e ip=2804:14c:5b80:8000::x'],
+        ['conta joao%2Bx%40escola.com', 'conta [e-mail]'],
+        ['MAIL<a@b.co> e mailto:aluna@escola.com.', 'MAIL<[e-mail]> e mailto:[e-mail].'],
+        ['at Object.<anonymous> (/x/y.js:12:34) node:internal/fs/utils:347:5', 'at Object.<anonymous> (/x/y.js:12:34) node:internal/fs/utils:347:5'],
+        // A pasta do aluno (com ' no nome, com \\ do Windows e escapada em JSON) e a lixeira; o índice da lixeira fica.
+        [`mkdir '/d/alunos/${STUDENT_FOLDER}'`, "mkdir '/d/alunos/[pasta do aluno]'"],
+        ["mkdir '/d/alunos/2026-TI-002 - Joana D'Ávila/atestados' falhou", "mkdir '/d/alunos/[pasta do aluno]' falhou"],
+        [`rename 'C:\\d\\alunos\\${STUDENT_FOLDER}\\atestados\\${ATESTADO}' -> 'C:\\d\\lixeira\\abc__${ATESTADO}'`, "rename 'C:\\d\\alunos\\[pasta do aluno]' -> 'C:\\d\\lixeira\\[item da lixeira]'"],
+        [`{"alvo":"C:\\\\d\\\\alunos\\\\${STUDENT_FOLDER}"}`, '{"alvo":"C:\\\\d\\\\alunos\\\\[pasta do aluno]"}'],
+        ['lendo /d/lixeira/_index.json: Unexpected token', 'lendo /d/lixeira/_index.json: Unexpected token'],
     ];
     cases.forEach(([input, expected]) => assert.equal(diagnostics.maskText(input), expected, input));
 });

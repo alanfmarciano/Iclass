@@ -120,7 +120,7 @@ function summaryText(summary, { completo = false, rotasMaisLentas = [], arquivos
             const state = item.existe ? `${sizeText(item.bytesIncluidos)}${item.cortado ? `, o fim de ${sizeText(item.bytes)}` : ''}` : missing;
             lines.push(`- ${item.nome}: ${item.titulo} (${state}).`);
         });
-        lines.push('', 'O que não vai neste pacote: senhas, notas, respostas de prova, textos e nomes dos alunos. Os e-mails aparecem como [e-mail] e os endereços IP só com o começo (192.168.0.x).');
+        lines.push('', 'O que não vai neste pacote: senhas, notas, respostas de prova, textos e nomes dos alunos. Os e-mails aparecem como [e-mail], os endereços IP só com o começo (192.168.0.x) e as pastas dos alunos como [pasta do aluno].');
     }
     return lines.join('\r\n') + '\r\n';
 }

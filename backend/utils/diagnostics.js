@@ -22,19 +22,25 @@
 // ou resposta. As configurações só pela DIAGNOSTIC_SETTINGS_ALLOWLIST (quem cria configuração
 // útil ao suporte acrescenta a chave aqui; nunca segredo, texto livre de pessoa ou caminho de
 // arquivo de aluno); as contagens só em número, de db.storageStatus().rows (coleção nova
-// entra sozinha). Tudo o que sai, o resumo e os registros, passa por maskText: e-mail vira
-// [e-mail], IP fica só com o começo (192.168.0.x), e o que parece segredo (scrypt$...,
-// sequência hexadecimal longa como um hash de token, ?access=, o código de um certificado no
-// caminho da validação pública) é trocado. Os caminhos das pastas (que podem ter o nome do
-// usuário do Windows) vão: o suporte precisa deles, e a tela mostra o texto antes de copiar.
+// entra sozinha). Tudo o que sai, o resumo e os registros, passa pelas máscaras de
+// utils/diagnosticsMask.js: a pasta de cada aluno (alunos/<matrícula> - <nome>/...) e o que
+// está na lixeira viram [pasta do aluno] e [item da lixeira], e-mail vira [e-mail], IP fica só
+// com o começo (192.168.0.x), e o que parece segredo (scrypt$..., sequência hexadecimal longa
+// como um hash de token, ?access=, o código de um certificado no caminho da validação pública)
+// é trocado; as máscaras são lineares e os registros são mascarados em blocos, devolvendo a vez
+// ao servidor (o pacote sai com a prova em andamento). Os caminhos das pastas de dados (que
+// podem ter o nome do usuário do Windows) vão: o suporte precisa deles, e a tela mostra o
+// texto antes de copiar.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const runtimePaths = require('../runtimePaths.js');
-const { crashLogPath, maskEmails, readLastCrash } = require('./errorLog.js');
+const { crashLogPath, readLastCrash } = require('./errorLog.js');
+const { maskDeep, maskText, maskTextAsync, MAX_LINE_CHARS } = require('./diagnosticsMask.js');
 const requestLog = require('./requestLog.js');
 const { sizeText, summaryText } = require('./diagnosticsText.js');
+const { formatCount, plural, pluralWord } = require('./plural.js');
 
 const FORMAT = 1;
 const KB = 1024;
@@ -73,57 +79,6 @@ const DIAGNOSTIC_SETTINGS_ALLOWLIST = Object.freeze([
     'entregas.discoLivreMinimoMb',
     'comunicacao.linksExternos',
 ]);
-
-// ------------------------------------------------------------------ máscaras
-const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
-const IPV4 = new RegExp(`(?<![\\d.])(${OCTET}\\.${OCTET}\\.${OCTET})\\.${OCTET}(?!\\d|\\.\\d)`, 'g');
-const IPV6_CANDIDATE = /(?<![0-9a-z:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![0-9a-z:.])/gi;
-const SECRET_PATTERNS = [
-    [/scrypt\$[^\s"',;]+/g, '[hash]'],
-    [/[^\s/?#&=%@"']+%40[^\s/?#&"']+/gi, '[e-mail]'],
-    [/\b[0-9a-f]{40,}\b/gi, '[hex]'],
-    [/([?&](?:access|token)=)[^\s&#"']+/gi, '$1[removido]'],
-    [/(\/api\/public\/certificates\/)[^\s/?#"']+/gi, '$1[código]'],
-    [/(\/pagina-web\/)[^\s/?#"']+/gi, '$1[token]'],
-];
-
-// Endereço IPv6 com só o começo (/64): fe80::1a2b:3c4d -> fe80:0:0:0::x. O ::1 fica.
-function maskIpv6(candidate) {
-    const text = String(candidate);
-    const colons = (text.match(/:/g) || []).length;
-    if (!text.includes('::') && colons !== 7) return text;
-    if ((text.match(/::/g) || []).length > 1 || /:::/.test(text) || !/[0-9a-f]/i.test(text)) return text;
-    const [head, tail] = text.includes('::') ? text.split('::') : [text, null];
-    const left = head ? head.split(':') : [];
-    const right = tail ? tail.split(':') : [];
-    const missing = 8 - left.length - right.length;
-    if ((tail === null && missing !== 0) || missing < 0) return text;
-    const groups = [...left, ...Array(tail === null ? 0 : missing).fill('0'), ...right];
-    if (groups.length !== 8 || groups.some(group => !/^[0-9a-f]{1,4}$/i.test(group))) return text;
-    if (groups.slice(0, 7).every(group => /^0+$/.test(group))) return text; // ::1 e ::
-    return `${groups.slice(0, 4).map(group => group.replace(/^0+(?=.)/, '').toLowerCase()).join(':')}::x`;
-}
-
-function maskText(value) {
-    let text = String(value == null ? '' : value);
-    SECRET_PATTERNS.forEach(([pattern, replacement]) => { text = text.replace(pattern, replacement); });
-    text = maskEmails(text);
-    text = text.replace(IPV4, '$1.x');
-    return text.replace(IPV6_CANDIDATE, maskIpv6);
-}
-
-// Cópia do objeto com cada texto mascarado (as chaves são do próprio IClass).
-function maskDeep(value, depth = 0) {
-    if (depth > 20) return null;
-    if (typeof value === 'string') return maskText(value);
-    if (Array.isArray(value)) return value.map(item => maskDeep(item, depth + 1));
-    if (value && typeof value === 'object') {
-        const out = {};
-        Object.keys(value).forEach(key => { out[key] = maskDeep(value[key], depth + 1); });
-        return out;
-    }
-    return value;
-}
 
 // ------------------------------------------------------------------ utilidades
 const pad2 = value => String(value).padStart(2, '0');
@@ -519,10 +474,16 @@ function tailState(item, tail) {
     return tail.cut ? `fim de ${item.title} (os últimos ${sizeText(Buffer.byteLength(tail.text))} de ${sizeText(tail.size)})` : `${item.title}, inteiro`;
 }
 
-function tailEntry(item, tail) {
+// O registro mascarado em blocos (devolve a vez ao servidor), com o cabeçalho que diz o que é.
+async function tailEntry(item, tail) {
+    const masked = await maskTextAsync(tail.text);
+    const cutLines = masked.linhasCortadas
+        ? ` ${plural(masked.linhasCortadas, 'linha', 'linhas')} com mais de ${formatCount(MAX_LINE_CHARS)} caracteres ${pluralWord(masked.linhasCortadas, 'foi cortada', 'foram cortadas')}.`
+        : '';
     const header = `# IClass: ${tailState(item, tail)}.`
-        + ' E-mails trocados por [e-mail] e endereços IP só com o começo (192.168.0.x).\n';
-    return header + maskText(tail.text);
+        + ' E-mails trocados por [e-mail], endereços IP só com o começo (192.168.0.x) e as pastas dos alunos por [pasta do aluno].'
+        + `${cutLines}\n`;
+    return { content: header + masked.text, linhasCortadas: masked.linhasCortadas };
 }
 
 // O pacote inteiro (sem gravar nada): { resumo, rotasMaisLentas, arquivos, entradas, nome }.
@@ -537,9 +498,9 @@ async function buildPackage({ live = null, now = new Date(), dataDir = runtimePa
     const arquivos = [];
     for (const item of files) {
         const tail = await readTail(item.file, item.max);
-        const content = tailEntry(item, tail);
+        const { content, linhasCortadas } = await tailEntry(item, tail);
         entries.push({ name: item.entry, content });
-        arquivos.push({ nome: item.entry, titulo: item.title, existe: tail.exists, bytes: tail.size, bytesIncluidos: Buffer.byteLength(tail.text), cortado: tail.cut, erro: tail.error });
+        arquivos.push({ nome: item.entry, titulo: item.title, existe: tail.exists, bytes: tail.size, bytesIncluidos: Buffer.byteLength(tail.text), cortado: tail.cut, linhasCortadas, erro: tail.error });
     }
     const resumo = { ...summary, rotasMaisLentas, arquivos };
     const text = summaryText(summary, { completo: true, rotasMaisLentas, arquivos });
