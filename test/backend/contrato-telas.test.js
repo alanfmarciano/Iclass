@@ -21,6 +21,15 @@ const db = require('../../backend/database.js');
 const { createApp } = require('../../backend/server.js');
 const { DEMO_ACCOUNTS } = require('../../backend/utils/demoAccounts.js');
 const { NOTE_MAX_CHARS, ANNOTATION_NOTE_MAX_CHARS } = require('../../backend/utils/studentNotes.js');
+const settingsUtil = require('../../backend/utils/settings.js');
+
+// Prazo novo de refazer e de prorrogar: o servidor recusa prazo que já passou, então a data
+// conta a partir de hoje no relógio da escola. Eram datas fixas de dezembro de 2026, e o caso
+// reprovava em qualquer máquina a partir de 08/12/2026 às 18:00 de Brasília.
+function diasDepoisDeHoje(dias) {
+    const [ano, mes, dia] = settingsUtil.today().split('-').map(Number);
+    return new Date(Date.UTC(ano, mes - 1, dia + dias)).toISOString().slice(0, 10);
+}
 
 const WEB_SRC = path.join(__dirname, '..', '..', 'web', 'src');
 const COURSE_ID = 'curso_legacy_01';
@@ -567,10 +576,10 @@ test('[UC-ERRO-003] contrato das telas do professor: entregas e correção (abri
     assert.equal(noReason.body.code, 'reason_required');
     ok(await asInstructor(`${base}/grade`, 'professor').send(web.gradeBody({ studentEmail: row.studentEmail, action: 'salvar', gradeText: '9', comment: 'Revisada', version: version.n, reason: 'r'.repeat(web.CORRECTION_LIMITS.reasonMax) })), 'alterar com motivo');
     screen('features/admin/tarefas/CorrecaoPanel.jsx', "await api.post(`${base}/grade`, redoBody({ studentEmail: row.studentEmail, gradeText: form.gradeText, comment: form.comment, version: versionArg(), waivePenalty: form.waive, dueDate: deadline.date, dueTime: deadline.time, closeDate: deadline.closeDate, closeTime: deadline.closeTime, reason: reason || '' }))");
-    ok(await asInstructor(`${base}/grade`, 'professor').send(web.redoBody({ studentEmail: row.studentEmail, gradeText: '9', comment: 'Refaça a parte 2', version: version.n, dueDate: '2026-12-10', dueTime: '23:59', reason: 'Pedido de refazer' })), 'refazer');
+    ok(await asInstructor(`${base}/grade`, 'professor').send(web.redoBody({ studentEmail: row.studentEmail, gradeText: '9', comment: 'Refaça a parte 2', version: version.n, dueDate: diasDepoisDeHoje(3), dueTime: '23:59', reason: 'Pedido de refazer' })), 'refazer');
 
     screen('features/admin/tarefas/CorrecaoPanel.jsx', 'await api.post(`${base}/extension`, extensionBody({ studentEmail: row.studentEmail, dueDate: deadline.date, dueTime: deadline.time, closeDate: deadline.closeDate, closeTime: deadline.closeTime, reason }))');
-    ok(await asInstructor(`${base}/extension`, 'professor').send(web.extensionBody({ studentEmail: other.studentEmail, dueDate: '2026-12-08', dueTime: '18:00', reason: ` ${'m'.repeat(web.CORRECTION_LIMITS.reasonMax)} ` })), 'prorrogar');
+    ok(await asInstructor(`${base}/extension`, 'professor').send(web.extensionBody({ studentEmail: other.studentEmail, dueDate: diasDepoisDeHoje(1), dueTime: '18:00', reason: ` ${'m'.repeat(web.CORRECTION_LIMITS.reasonMax)} ` })), 'prorrogar');
     screen('features/admin/tarefas/CorrecaoPanel.jsx', "await api.post(`${base}/manual-entry`, manualEntryBody({ studentEmail: row.studentEmail, note: manual.note, gradeText: manual.gradeText, comment: form.comment !== initial.comment ? form.comment : '', returnNow: manual.returnNow }))");
     ok(await asInstructor(`${base}/manual-entry`, 'professor').send(web.manualEntryBody({ studentEmail: other.studentEmail, note: 'n'.repeat(web.CORRECTION_LIMITS.manualNoteMax), gradeText: '7', comment: 'Entregue no papel', returnNow: false })), 'entrega em mãos');
     // Zero sem entrega (sem versão: o servidor escolhe) para um terceiro aluno, se houver.
