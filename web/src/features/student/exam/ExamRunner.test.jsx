@@ -1827,8 +1827,6 @@ describe('[UC-TENTATIVA-001] ExamRunner: servidor fora do ar durante a prova', (
     await sendAgain()
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
     expect(toast.error).toHaveBeenLastCalledWith(SUBMIT_RETRY_TEXT)
-    // Com o erro aberto, o fim da página rola acima da pilha de avisos.
-    expect(screen.getByRole('button', { name: /Enviar prova \(/ }).parentElement.style.paddingBottom).toBe('calc(2rem + var(--toast-stack-space, 0px))')
     // A segunda falha troca o erro de antes (não empilha dois iguais).
     await sendAgain()
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
@@ -1868,29 +1866,51 @@ describe('[UC-TENTATIVA-001] ExamRunner: servidor fora do ar durante a prova', (
 // de região viva; o leitor de tela ouve o minuto pelo anunciador. Antes a contagem era
 // aria-live="polite" e o leitor de tela lia "02:55", "02:54"... sem parar.
 describe('[UC-VIVO-004] ExamRunner: sala de espera lida por minuto', () => {
+  // Relógio falso (regra das pausas: nada de esperar o relógio de verdade andar). Cada passo
+  // anda o tempo pedido e depois mais 100 ms, porque os efeitos do React rodam no fim do act:
+  // o anúncio agendado ali sai 50 ms depois (ANNOUNCE_DELAY_MS).
+  const advance = async (ms) => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  }
+
   it('a contagem muda na tela sem região viva e o anunciador diz o minuto só quando ele muda', async () => {
-    const startsAt = Date.now() + 62500
-    apiMock.get.mockImplementation(async () => {
-      const response = syncResponse({ startedAt: null, status: 'waiting' })
-      response.onlineExamConfigs[EXAM].startTime = startsAt
-      return response
-    })
-    renderRunner()
-    expect(await screen.findByRole('heading', { name: 'Sala de espera' })).toBeVisible()
-    const polite = () => document.querySelector('[data-anunciador="polite"]')?.textContent || ''
-    await waitFor(() => expect(polite()).toBe('Sala de espera: a prova começa em 2 minutos.'))
-    const clock = screen.getByText(/^01:0\d$/)
-    expect(clock.closest('[aria-live], [role="status"], [role="alert"], [role="timer"], [role="log"]')).toBeNull()
-    const liveTexts = () => Array.from(document.querySelectorAll('[aria-live], [role="status"], [role="alert"]'))
-      .filter((el) => !el.hasAttribute('data-anunciador'))
-      .map((el) => el.textContent)
-    const before = { clock: clock.textContent, live: liveTexts() }
-    await waitFor(() => expect(polite()).toBe('A prova começa em menos de 1 minuto.'), { timeout: 5000 })
-    const after = screen.getByText(/^0[01]:\d\d$/)
-    expect(after.textContent).not.toBe(before.clock)
-    expect(liveTexts()).toEqual(before.live)
-    expect(liveTexts().some((text) => /\d\d:\d\d/.test(text))).toBe(false)
-  }, 15000)
+    vi.useFakeTimers()
+    try {
+      const startsAt = Date.now() + 62_500 // 63 s na tela: "01:03"
+      apiMock.get.mockImplementation(async () => {
+        const response = syncResponse({ startedAt: null, status: 'waiting' })
+        response.onlineExamConfigs[EXAM].startTime = startsAt
+        return response
+      })
+      renderRunner()
+      await advance(100) // sincronização, sala de espera na tela e o anúncio da entrada
+      expect(screen.getByRole('heading', { name: 'Sala de espera' })).toBeVisible()
+      const polite = () => document.querySelector('[data-anunciador="polite"]')?.textContent || ''
+      expect(polite()).toBe('Sala de espera: a prova começa em 2 minutos.')
+      const clock = screen.getByText('01:03')
+      expect(clock.closest('[aria-live], [role="status"], [role="alert"], [role="timer"], [role="log"]')).toBeNull()
+      const liveTexts = () => Array.from(document.querySelectorAll('[aria-live], [role="status"], [role="alert"]'))
+        .filter((el) => !el.hasAttribute('data-anunciador'))
+        .map((el) => el.textContent)
+      const live = liveTexts()
+      // Dois segundos: a tela muda a cada segundo; o minuto (2) não muda e nada é lido de novo.
+      await advance(900)
+      expect(screen.getByText('01:02')).toBeVisible()
+      await advance(900)
+      expect(screen.getByText('01:01')).toBeVisible()
+      expect(polite()).toBe('Sala de espera: a prova começa em 2 minutos.')
+      expect(liveTexts()).toEqual(live)
+      // 01:00: entra no último minuto e o anunciador lê uma vez.
+      await advance(900)
+      expect(screen.getByText('01:00')).toBeVisible()
+      expect(polite()).toBe('A prova começa em menos de 1 minuto.')
+      expect(liveTexts()).toEqual(live)
+      expect(liveTexts().some((text) => /\d\d:\d\d/.test(text))).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('[UC-LGPD-009] ExamRunner: registro do teclado conforme a aplicação', () => {

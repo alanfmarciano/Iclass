@@ -1,6 +1,7 @@
 import { createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, AlertTriangle, Info, X } from 'lucide-react'
-import { TOAST_SPACE_VAR, useToastStackSpace } from '../hooks/useToastBottomSpace'
+import { TOAST_BAR_VAR, TOAST_SPACE_VAR, useToastStackSpace } from '../hooks/useToastBottomSpace'
+import '../styles/toasts.css'
 
 // Avisos rápidos da tela (toasts). Contrato C8 do G1 (fase 4, C1; ACS-12, WCAG 2.2.1 e 4.1.3):
 // - toast.error: o texto vai num role="alert" (lido na hora pelo leitor de tela), o aviso não
@@ -10,14 +11,19 @@ import { TOAST_SPACE_VAR, useToastStackSpace } from '../hooks/useToastBottomSpac
 // - success, warning e info: região visível aria-live="polite" (o anunciador único,
 //   lib/announce.js, é para o que não aparece na tela; os toasts mantêm as regiões deles),
 //   somem em TOAST_DURATION_MS, com o relógio parado enquanto o mouse está em cima dos avisos
-//   ou o foco está dentro deles; também no máximo TOAST_MAX_PER_KIND;
+//   ou o foco está dentro deles; também no máximo TOAST_MAX_PER_KIND. "Mouse em cima" é o
+//   ponteiro que se mexeu até a pilha (pointerHoversStack): o aviso que nasce debaixo do
+//   ponteiro parado (o "Tentativa iniciada" aparece onde estava o "Iniciar prova" clicado)
+//   não fica parado para sempre, e o toque na tela não conta;
 // - o mesmo aviso repetido (mesmo tipo e texto) não empilha: sai o de antes e entra o novo,
 //   que o leitor de tela lê de novo; erro sem texto vira TOAST_ERROR_FALLBACK, e aviso sem
 //   texto dos outros tipos não aparece;
-// - a pilha fica acima da faixa "Prova disponível" do aluno (--exam-banner-space), no celular
-//   e no computador, e acima do botão fixo que pediu espaço (useToastBottomSpace, como o
-//   "Mensagens" das telas da prova); a altura da pilha vai para --toast-stack-space enquanto
-//   há aviso, para o fim da página da prova poder rolar acima dela;
+// - a pilha fica acima da faixa "Prova disponível" do aluno (--exam-banner-space, mais
+//   --exam-banner-lift quando a faixa sobe acima da barra de baixo do Lumen), no celular
+//   e no computador, acima do botão fixo que pediu espaço (useToastBottomSpace, como o
+//   "Mensagens" das telas da prova) e acima da barra de baixo do visual Lumen
+//   (--toast-bar-space, medida); o espaço que ela ocupa vai para --toast-stack-space enquanto
+//   há aviso, e styles/toasts.css o usa na rolagem até o foco e no fim da página que rola;
 // - fechar um aviso com o foco nele leva o foco ao aviso vizinho ou, sem outro aviso, de volta
 //   para onde estava antes de entrar nos avisos.
 // A API não muda: const toast = useToast(); toast.success|error|warning|info(mensagem). O
@@ -28,7 +34,7 @@ export const TOAST_DURATION_MS = 4000
 export const TOAST_MAX_PER_KIND = 3
 export const TOAST_ERROR_FALLBACK = 'Não foi possível concluir a ação.'
 
-const TOAST_BOTTOM = `calc(1rem + var(--exam-banner-space, 0px) + var(${TOAST_SPACE_VAR}, 0px))`
+const TOAST_BOTTOM = `max(calc(1rem + var(--exam-banner-space, 0px) + var(--exam-banner-lift, 0px) + var(${TOAST_SPACE_VAR}, 0px)), var(${TOAST_BAR_VAR}, 0px))`
 const TYPES = ['success', 'error', 'warning', 'info']
 const ToastCtx = createContext()
 const ICONS = { success: CheckCircle2, error: XCircle, warning: AlertTriangle, info: Info }
@@ -40,6 +46,16 @@ function normalizeMessage(message) {
   if (message instanceof Error) return normalizeMessage(message.message)
   if (typeof message === 'number' && Number.isFinite(message)) return String(message)
   return typeof message === 'string' ? message.trim() : ''
+}
+
+// O ponteiro se mexeu até a pilha? last é o último lugar visto do ponteiro na página (movimento
+// ou clique); event, o pointermove de agora. O toque na tela não conta (não há "mouse em
+// cima"), e o pointermove no mesmo lugar do anterior também não: o aviso que nasce debaixo do
+// ponteiro parado não é o usuário indo até ele.
+export function pointerHoversStack(last, event, region) {
+  if (!region || event.pointerType === 'touch') return null
+  if (last && last.x === event.clientX && last.y === event.clientY) return null
+  return region.contains(event.target)
 }
 
 function ToastItem({ toast, onClose }) {
@@ -75,6 +91,7 @@ export function ToastProvider({ children }) {
   const regionRef = useRef(null)
   const returnFocusRef = useRef(null)
   const focusAfterRef = useRef(null)
+  const pointerRef = useRef(null)
 
   const commit = useCallback((next) => {
     listRef.current = next
@@ -115,6 +132,31 @@ export function ToastProvider({ children }) {
       timer.remaining = Math.max(0, timer.remaining - (now - timer.startedAt))
     })
   }, [runTimer])
+
+  const setHovered = useCallback((hovered) => {
+    pauseRef.current.hovered = hovered
+    syncPause()
+  }, [syncPause])
+
+  // Mouse em cima: só o ponteiro que se mexeu (pointerHoversStack). Antes valia o mouseenter,
+  // que o navegador também dispara quando o aviso nasce debaixo do ponteiro parado: o
+  // "Tentativa iniciada" ficava na tela até o aluno mexer o mouse.
+  useEffect(() => {
+    const track = (event) => {
+      const last = pointerRef.current
+      pointerRef.current = { x: event.clientX, y: event.clientY }
+      if (event.type !== 'pointermove') return
+      const inside = pointerHoversStack(last, event, regionRef.current)
+      if (inside !== null && inside !== pauseRef.current.hovered) setHovered(inside)
+    }
+    const options = { capture: true, passive: true }
+    document.addEventListener('pointermove', track, options)
+    document.addEventListener('pointerdown', track, options)
+    return () => {
+      document.removeEventListener('pointermove', track, options)
+      document.removeEventListener('pointerdown', track, options)
+    }
+  }, [setHovered])
 
   const push = useCallback((type, raw) => {
     const kind = TYPES.includes(type) ? type : 'info'
@@ -202,10 +244,6 @@ export function ToastProvider({ children }) {
     pauseRef.current.focused = false
     syncPause()
   }
-  const setHovered = (hovered) => {
-    pauseRef.current.hovered = hovered
-    syncPause()
-  }
 
   return (
     <ToastCtx.Provider value={toast}>
@@ -218,7 +256,6 @@ export function ToastProvider({ children }) {
         className="fixed left-4 right-4 z-[9999] flex flex-col sm:left-auto"
         style={{ bottom: TOAST_BOTTOM }}
         data-toasts=""
-        onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onFocus={onFocus}
         onBlur={onBlur}

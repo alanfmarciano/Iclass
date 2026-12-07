@@ -3,12 +3,18 @@ import { ArrowRight, BellRing, ClipboardList, Clock3, PauseCircle } from 'lucide
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthProvider'
 import { useApi } from '../../hooks/useApi'
+import { useBottomBarsSpace } from '../../hooks/useBottomBars'
 import { announce } from '../../lib/announce'
 import { plural } from '../../lib/plural'
 import { waitingMinutesText } from './exam/examWaitingRoom'
 
 const ACTIVE_STATUSES = new Set(['waiting', 'running', 'paused'])
 const STATUS_PRIORITY = { running: 0, waiting: 1, paused: 2 }
+// Espaço que a faixa reserva no fim do conteúdo e na rolagem até o foco; e quanto ela sobe
+// para ficar acima da barra de baixo do visual Lumen no celular (fase 4, C1, rodada 2: antes a
+// faixa, fixa no fim da tela, cobria os cinco atalhos da barra enquanto havia prova aberta).
+export const EXAM_BANNER_SPACE_VAR = '--exam-banner-space'
+export const EXAM_BANNER_LIFT_VAR = '--exam-banner-lift'
 
 function formatCountdown(seconds) {
   const safe = Math.max(0, Number(seconds) || 0)
@@ -58,7 +64,7 @@ export function availabilityAnnouncement(application, { now = Date.now(), count 
   }
 }
 
-export function ExamAvailabilityPopup({ application, count = 1, now = Date.now(), onOpen }) {
+export function ExamAvailabilityPopup({ application, count = 1, now = Date.now(), onOpen, lift = 0 }) {
   // Anuncia só quando a frase muda de sentido (key), nunca a cada segundo.
   const announcement = availabilityAnnouncement(application, { now, count })
   const announcementRef = useRef(announcement)
@@ -90,6 +96,7 @@ export function ExamAvailabilityPopup({ application, count = 1, now = Date.now()
   // fica na tela e o leitor de tela ouve o anúncio por minuto acima (C1, ACS-12).
   return (
     <aside
+      style={lift > 0 ? { bottom: `${lift}px` } : undefined}
       className={`fixed inset-x-0 bottom-0 z-[70] border-t bg-surface-raised/95 shadow-[0_-12px_40px_rgba(0,0,0,.28)] backdrop-blur-xl md:inset-x-auto md:bottom-5 md:right-6 md:w-[min(560px,calc(100vw-320px))] md:rounded-xl md:border ${paused ? 'border-warning/55' : 'border-primary/55'}`}
       aria-label="Aviso de prova disponível"
     >
@@ -167,13 +174,22 @@ export function StudentExamAvailability() {
   }, [applications.pollNow])
 
   const showBanner = !!application && !insideCurrentExam
+  // Barra de baixo do Lumen na tela (celular): a faixa fica acima dela, não por cima.
+  const lift = useBottomBarsSpace(showBanner)
   useEffect(() => {
-    // Reserva espaço no fim do conteúdo para a faixa não cobrir a última linha.
+    // Reserva espaço no fim do conteúdo para a faixa não cobrir a última linha; com a faixa
+    // erguida acima da barra de baixo, a rolagem até o foco e a pilha de avisos (toasts.css,
+    // ToastProvider) somam a altura da barra (--exam-banner-lift).
     const root = document.documentElement
-    if (showBanner) root.style.setProperty('--exam-banner-space', '88px')
-    else root.style.removeProperty('--exam-banner-space')
-    return () => root.style.removeProperty('--exam-banner-space')
-  }, [showBanner])
+    if (showBanner) root.style.setProperty(EXAM_BANNER_SPACE_VAR, '88px')
+    else root.style.removeProperty(EXAM_BANNER_SPACE_VAR)
+    if (showBanner && lift > 0) root.style.setProperty(EXAM_BANNER_LIFT_VAR, `${lift}px`)
+    else root.style.removeProperty(EXAM_BANNER_LIFT_VAR)
+    return () => {
+      root.style.removeProperty(EXAM_BANNER_SPACE_VAR)
+      root.style.removeProperty(EXAM_BANNER_LIFT_VAR)
+    }
+  }, [showBanner, lift])
 
   if (!showBanner) return null
 
@@ -187,5 +203,5 @@ export function StudentExamAvailability() {
     navigate(`/aluno/prova/${encodeURIComponent(target.examKey)}?applicationId=${encodeURIComponent(target.id)}`)
   }
 
-  return <ExamAvailabilityPopup application={application} count={available.length} now={now} onOpen={openApplication} />
+  return <ExamAvailabilityPopup application={application} count={available.length} now={now} onOpen={openApplication} lift={lift} />
 }

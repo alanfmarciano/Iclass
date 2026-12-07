@@ -10,6 +10,7 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 - Faixa "Prova disponível" do aluno e sala de espera dentro da prova: a contagem continua na tela segundo a segundo, mas o leitor de tela só avisa quando o minuto muda ("A prova começa em 3 minutos") e quando a prova é liberada ou pausada.
 - Avisos rápidos (os que aparecem no canto da tela): o erro é lido na hora pelo leitor de tela e fica na tela até ser fechado (no máximo 3 de cada vez); os outros avisos param de contar o tempo enquanto o mouse está em cima ou o foco está neles, e a pilha fica acima da faixa da prova do aluno.
 - Prova do aluno: o erro de uma ação que depois deu certo sai da tela sozinho (o "Não foi possível enviar a prova agora" some quando o reenvio entrega a prova, e o "Token incorreto" some quando o token certo é aceito); os avisos ficam acima do botão "Mensagens" e o fim da prova ("Enviar prova") rola para cima do erro aberto, no celular também.
+- Avisos que não escondem a tela: com um erro aberto, quem navega pelo teclado não fica com o botão ou o campo atual escondido atrás do aviso (a página rola o bastante, em qualquer tela do painel, do portal e da prova); no visual Lumen pelo celular, os avisos e a faixa "Prova disponível" ficam acima da barra de baixo (Início, Módulos, Biblioteca, Provas, Mais), que antes ficava coberta; e o aviso que aparece embaixo do mouse parado (como o "Tentativa iniciada") some normalmente, sem esperar o mouse se mexer.
 
 ## 3.1.0 · 01/12/2026
 

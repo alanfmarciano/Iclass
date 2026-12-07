@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TOAST_DURATION_MS, TOAST_ERROR_FALLBACK, TOAST_MAX_PER_KIND, ToastProvider, useToast } from './ToastProvider'
+import { TOAST_DURATION_MS, TOAST_ERROR_FALLBACK, TOAST_MAX_PER_KIND, ToastProvider, pointerHoversStack, useToast } from './ToastProvider'
 
 // Fase 4, C1 (contrato C8 do G1; ACS-12, WCAG 2.2.1 e 4.1.3). Antes, todo aviso ia para a
 // mesma região aria-live="polite" e sumia sozinho (4 s; o erro em 7 s), sem pausar com o
@@ -22,6 +22,13 @@ function renderProvider(extra = null) {
 const show = (fn) => act(() => { fn() })
 const wait = (ms) => act(() => { vi.advanceTimersByTime(ms) })
 const region = () => document.querySelector('[data-toasts]')
+// O jsdom não tem PointerEvent: um MouseEvent com o nome do evento e o pointerType.
+function pointer(type, target, x, y, pointerType = 'mouse') {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y })
+  Object.defineProperty(event, 'pointerType', { value: pointerType })
+  act(() => { target.dispatchEvent(event) })
+}
+const rootVar = (name) => document.documentElement.style.getPropertyValue(name)
 
 beforeEach(() => {
   api = null
@@ -98,7 +105,8 @@ describe('[UC-TOAST-002] sucesso, aviso e informação: educados, 4 s pausados n
     renderProvider()
     show(() => api.info('Ajuste registrado.'))
     wait(1000)
-    fireEvent.mouseEnter(region())
+    pointer('pointermove', document.body, 10, 10)
+    pointer('pointermove', region(), 300, 700)
     wait(10_000)
     expect(screen.getByText('Ajuste registrado.')).toBeInTheDocument()
     fireEvent.mouseLeave(region())
@@ -138,21 +146,23 @@ describe('[UC-TOAST-002] sucesso, aviso e informação: educados, 4 s pausados n
 })
 
 describe('[UC-TOAST-003] posição, foco ao fechar e API estável', () => {
-  it('a pilha fica acima da faixa "Prova disponível" (--exam-banner-space) e do botão fixo que pediu espaço (--toast-bottom-space)', () => {
+  it('a pilha fica acima da faixa "Prova disponível" (--exam-banner-space, erguida por --exam-banner-lift), do botão fixo que pediu espaço (--toast-bottom-space) e da barra de baixo (--toast-bar-space)', () => {
     renderProvider()
-    expect(region().style.bottom).toBe('calc(1rem + var(--exam-banner-space, 0px) + var(--toast-bottom-space, 0px))')
+    expect(region().style.bottom).toBe('max(calc(1rem + var(--exam-banner-space, 0px) + var(--exam-banner-lift, 0px) + var(--toast-bottom-space, 0px)), var(--toast-bar-space, 0px))')
   })
 
-  it('com aviso na tela, a altura da pilha vai para --toast-stack-space; sem aviso, sai', () => {
+  it('com aviso na tela, o espaço da pilha a partir do fim da tela vai para --toast-stack-space; sem aviso, sai', () => {
     renderProvider()
-    vi.spyOn(region(), 'getBoundingClientRect').mockReturnValue({ height: 88, width: 300, top: 0, left: 0, right: 300, bottom: 88, x: 0, y: 0 })
-    const space = () => document.documentElement.style.getPropertyValue('--toast-stack-space')
-    expect(space()).toBe('')
+    // Tela de 768 px (jsdom): pilha de 88 px com o fundo 16 px acima do fim da tela.
+    vi.spyOn(region(), 'getBoundingClientRect').mockReturnValue({ height: 88, width: 300, top: 664, left: 0, right: 300, bottom: 752, x: 0, y: 664 })
+    expect(window.innerHeight).toBe(768)
+    expect(rootVar('--toast-stack-space')).toBe('')
     let id = null
     show(() => { id = api.error('Não foi possível enviar a prova agora.') })
-    expect(space()).toBe('88px')
+    // 104 px do fim da tela ao topo da pilha, mais 8 px de folga para o contorno do foco.
+    expect(rootVar('--toast-stack-space')).toBe('112px')
     show(() => api.dismiss(id))
-    expect(space()).toBe('')
+    expect(rootVar('--toast-stack-space')).toBe('')
   })
 
   it('fechar pelo teclado leva o foco ao aviso vizinho e, no último, de volta para onde estava', () => {
@@ -195,5 +205,73 @@ describe('[UC-TOAST-003] posição, foco ao fechar e API estável', () => {
     expect(screen.getByText('Enviado!')).toBeInTheDocument()
     show(() => api.dismiss(12345))
     expect(screen.getByText('Enviado!')).toBeInTheDocument()
+  })
+})
+
+describe('[UC-TOAST-005] a pilha não esconde a barra de baixo nem o elemento com o foco', () => {
+  // Rodada 2 do C1: no visual Lumen a 375 px o erro aberto cobria a barra de baixo inteira
+  // (Início, Módulos, Biblioteca, Provas, Mais), inclusive o atalho com o foco.
+  it('com a barra de baixo do Lumen na tela, a pilha sobe acima dela; sem a barra (computador), não', () => {
+    renderProvider(<nav className="lumen-bottom-nav" aria-label="Navegação móvel" />)
+    const bar = document.querySelector('.lumen-bottom-nav')
+    // Barra de 61 px, 12 px acima do fim da tela: o topo fica 73 px acima do fim.
+    const rect = vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 61, width: 367, top: 695, left: 4, right: 371, bottom: 756, x: 4, y: 695 })
+    let id = null
+    show(() => { id = api.error('Falha ao salvar.') })
+    expect(rootVar('--toast-bar-space')).toBe('81px')
+    show(() => api.dismiss(id))
+    expect(rootVar('--toast-bar-space')).toBe('')
+    rect.mockReturnValue({ height: 0, width: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0 })
+    show(() => { id = api.error('Falha ao salvar.') })
+    expect(rootVar('--toast-bar-space')).toBe('')
+  })
+})
+
+// Rodada 2 do C1: "mouse em cima" é o ponteiro que se mexeu até a pilha.
+describe('[UC-TOAST-006] pausa pelo mouse só com o ponteiro que se mexeu até a pilha', () => {
+  it('o mouse que sai da pilha para outro lugar da página solta o relógio (sem o mouseleave)', () => {
+    renderProvider()
+    show(() => api.success('Salvo.'))
+    pointer('pointermove', region(), 300, 700)
+    wait(10_000)
+    expect(screen.getByText('Salvo.')).toBeInTheDocument()
+    pointer('pointermove', document.body, 200, 200)
+    wait(TOAST_DURATION_MS)
+    expect(screen.queryByText('Salvo.')).toBeNull()
+  })
+
+  // Rodada 2 do C1: o "Tentativa iniciada" nascia debaixo do ponteiro parado (onde estava o
+  // "Iniciar prova" clicado), o navegador dava o mouseenter e o aviso ficava na tela até o
+  // aluno mexer o mouse.
+  it('aviso que nasce debaixo do ponteiro parado some em 4 s; o toque na tela não pausa', () => {
+    renderProvider(<button type="button">Iniciar prova</button>)
+    const start = screen.getByRole('button', { name: 'Iniciar prova' })
+    pointer('pointermove', start, 180, 620)
+    pointer('pointerdown', start, 180, 620)
+    show(() => api.success('Tentativa iniciada'))
+    // O navegador repete o lugar do ponteiro depois que a tela muda: não é o mouse indo ao aviso.
+    fireEvent.mouseEnter(region())
+    pointer('pointermove', region(), 180, 620)
+    wait(TOAST_DURATION_MS)
+    expect(screen.queryByText('Tentativa iniciada')).toBeNull()
+    // Toque: o dedo em cima do aviso não para o relógio.
+    show(() => api.info('Dica.'))
+    pointer('pointermove', region(), 50, 600, 'touch')
+    pointer('pointermove', region(), 60, 610, 'touch')
+    wait(TOAST_DURATION_MS)
+    expect(screen.queryByText('Dica.')).toBeNull()
+  })
+
+  it('pointerHoversStack: só o ponteiro de mouse ou caneta que se mexeu conta', () => {
+    const stack = document.createElement('div')
+    const inside = document.createElement('span')
+    stack.append(inside)
+    const event = (target, x, y, pointerType = 'mouse') => ({ target, clientX: x, clientY: y, pointerType })
+    expect(pointerHoversStack(null, event(inside, 1, 1), stack)).toBe(true)
+    expect(pointerHoversStack({ x: 0, y: 0 }, event(inside, 1, 1, 'pen'), stack)).toBe(true)
+    expect(pointerHoversStack({ x: 0, y: 0 }, event(document.body, 1, 1), stack)).toBe(false)
+    expect(pointerHoversStack({ x: 1, y: 1 }, event(inside, 1, 1), stack)).toBeNull()
+    expect(pointerHoversStack({ x: 0, y: 0 }, event(inside, 1, 1, 'touch'), stack)).toBeNull()
+    expect(pointerHoversStack(null, event(inside, 1, 1), null)).toBeNull()
   })
 })

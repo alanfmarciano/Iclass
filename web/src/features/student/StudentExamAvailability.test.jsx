@@ -1,8 +1,19 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ANNOUNCE_DELAY_MS } from '../../lib/announce'
-import { ExamAvailabilityPopup, availabilityAnnouncement, waitingMinutesText } from './StudentExamAvailability'
+
+// A faixa completa (StudentExamAvailability) lê a sessão e a lista de provas: os dois de mentira.
+const apiState = vi.hoisted(() => ({ applications: [] }))
+vi.mock('../../context/AuthProvider', () => ({
+  useAuth: () => ({ auth: { email: 'ana@escola.local', activeClass: { courseId: 'curso', name: '1DES' }, student: { classes: [] } }, setActiveClass: () => {} }),
+}))
+vi.mock('../../hooks/useApi', () => ({
+  useApi: () => ({ data: { applications: apiState.applications }, pollNow: () => {} }),
+}))
+
+import { EXAM_BANNER_LIFT_VAR, EXAM_BANNER_SPACE_VAR, ExamAvailabilityPopup, StudentExamAvailability, availabilityAnnouncement, waitingMinutesText } from './StudentExamAvailability'
 
 const runningApplication = {
   id: 'app-1',
@@ -13,7 +24,12 @@ const runningApplication = {
   status: 'running',
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  apiState.applications = []
+  document.querySelectorAll('.lumen-bottom-nav').forEach((bar) => bar.remove())
+  vi.restoreAllMocks()
+})
 
 describe('ExamAvailabilityPopup', () => {
   it('permanece visível e abre a prova sem oferecer botão de dispensar', async () => {
@@ -151,5 +167,41 @@ describe('[UC-VIVO-003] faixa "Prova disponível": contagem lida por minuto', ()
     expect(label.className).not.toMatch(/text-\[\d+px\]/)
     rerender(<ExamAvailabilityPopup application={{ ...runningApplication, status: 'paused' }} now={5000} />)
     expect(screen.getByText('PROVA PAUSADA').className).toMatch(/\btext-warning\b/)
+  })
+})
+
+// Fase 4, C1, rodada 2: no visual Lumen a 375 px a faixa, fixa no fim da tela (z-index 70),
+// ficava por cima da barra de navegação de baixo (Início, Módulos, Biblioteca, Provas, Mais)
+// enquanto havia prova aberta: os cinco atalhos sumiam, inclusive o que tinha o foco.
+describe('[UC-TOAST-005] faixa "Prova disponível" acima da barra de baixo do Lumen', () => {
+  const rootVar = (name) => document.documentElement.style.getPropertyValue(name)
+  function renderBanner() {
+    apiState.applications = [runningApplication]
+    return render(<MemoryRouter initialEntries={['/aluno']}><StudentExamAvailability /></MemoryRouter>)
+  }
+
+  it('com a barra na tela, a faixa sobe acima dela e a rolagem até o foco soma a subida', () => {
+    const bar = document.createElement('nav')
+    bar.className = 'lumen-bottom-nav'
+    document.body.append(bar)
+    // Barra de 61 px, 12 px acima do fim da tela (768 px no jsdom): topo 73 px acima do fim.
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ height: 61, width: 367, top: 695, left: 4, right: 371, bottom: 756, x: 4, y: 695 })
+    const view = renderBanner()
+    const aside = screen.getByRole('complementary', { name: 'Aviso de prova disponível' })
+    expect(aside.style.bottom).toBe('81px')
+    expect(rootVar(EXAM_BANNER_SPACE_VAR)).toBe('88px')
+    expect(rootVar(EXAM_BANNER_LIFT_VAR)).toBe('81px')
+    view.unmount()
+    expect(rootVar(EXAM_BANNER_SPACE_VAR)).toBe('')
+    expect(rootVar(EXAM_BANNER_LIFT_VAR)).toBe('')
+  })
+
+  it('sem a barra (visual Premium ou computador), a faixa fica no fim da tela como antes', () => {
+    renderBanner()
+    const aside = screen.getByRole('complementary', { name: 'Aviso de prova disponível' })
+    expect(aside.style.bottom).toBe('')
+    expect(aside.className).toMatch(/\bbottom-0\b/)
+    expect(rootVar(EXAM_BANNER_SPACE_VAR)).toBe('88px')
+    expect(rootVar(EXAM_BANNER_LIFT_VAR)).toBe('')
   })
 })

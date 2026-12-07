@@ -1,0 +1,30 @@
+/* Pilha de avisos (ToastProvider) e o elemento com o foco (fase 4, C1; contrato C8 do G1,
+   WCAG 2.4.11 e 2.4.12). Importado pelo ToastProvider.jsx.
+
+   Desde o C1 o erro não some sozinho (antes sumia em 7 s) e, no celular, a pilha ocupa a
+   largura da tela. Enquanto há aviso, o ToastProvider publica em --toast-stack-space quanto a
+   pilha ocupa a partir do fim da tela (hooks/useToastBottomSpace.js); sem aviso, a variável
+   não existe e nada muda.
+
+   1. Rolagem até o elemento com o foco (Tab, âncoras): deixa livre o espaço da pilha, além da
+      faixa "Prova disponível" (--exam-banner-space, mais --exam-banner-lift quando a faixa sobe
+      acima da barra de baixo do Lumen; a regra de sempre do index.css, que esta soma e
+      substitui, com seletor mais forte). Antes, a 375 px na prova com o erro de envio
+      aberto, o Tab levava o foco a "Reportar problema nesta questão" e a "Enviar prova"
+      inteiros debaixo do erro: a rolagem parava na borda de baixo do <main>, embaixo da pilha. */
+:root,
+:root main {
+  scroll-padding-bottom: max(calc(var(--exam-banner-space, 0px) + var(--exam-banner-lift, 0px)), var(--toast-stack-space, 0px));
+}
+
+/* 2. Fim do conteúdo que rola nas cascas (o <main> que rola do painel, do portal e da prova, e
+      o do visual Lumen): ganha o espaço da pilha enquanto há aviso, para o último elemento
+      da página (o "Enviar prova", o último botão de um formulário) poder subir acima dela.
+      Só nesses <main> de bloco: num <main> em grade ou flex (login, primeiro acesso) o
+      espaço viraria mais uma linha. */
+main.overflow-y-auto::after,
+.lumen-main::after {
+  content: '';
+  display: block;
+  height: var(--toast-stack-space, 0px);
+}

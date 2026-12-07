@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect } from 'react'
+import { BOTTOM_BAR_GAP_PX, bottomBarsSpace, watchBottomBars } from './useBottomBars'
 
 // Espaço reservado no fim da tela para a pilha de avisos (ToastProvider) não cobrir um botão
 // fixo no canto de baixo (fase 4, C1; contrato C8 do G1, WCAG 2.4.11).
@@ -10,12 +11,19 @@ import { useEffect, useLayoutEffect } from 'react'
 // já sobe pela faixa "Prova disponível", --exam-banner-space), enquanto o componente estiver
 // na tela. Com mais de um pedido ao mesmo tempo vale o maior; o último a sair tira a variável.
 //
-// No sentido contrário, o ToastProvider publica a altura da pilha (useToastStackSpace) em
-// --toast-stack-space enquanto há aviso na tela, e quem tem conteúdo no fim de uma página que
-// rola soma esse espaço no fim dela (a prova faz isso embaixo do "Enviar prova"): o erro que
-// não some sozinho não esconde a última questão nem o botão do fim da página.
+// As barras fixas das cascas, que não são da prova, não pedem espaço: a pilha as mede
+// (hooks/useBottomBars.js) e fica acima delas (--toast-bar-space). Hoje é a barra de navegação
+// de baixo do visual Lumen (aluno e professor, abaixo de 820 px): antes o erro aberto cobria
+// os cinco atalhos dela, inclusive o que estava com o foco.
+//
+// No sentido contrário, o ToastProvider publica em --toast-stack-space quanto a pilha ocupa a
+// partir do fim da tela (do fim da tela ao topo da pilha, mais BOTTOM_BAR_GAP_PX de folga para
+// o contorno do foco) enquanto há aviso na tela. styles/toasts.css usa esse espaço na rolagem
+// até o elemento com o foco (scroll-padding-bottom) e no fim do conteúdo que rola: o erro que
+// não some sozinho não esconde o elemento com o foco, nem a última questão da prova.
 export const TOAST_SPACE_VAR = '--toast-bottom-space'
 export const TOAST_STACK_VAR = '--toast-stack-space'
+export const TOAST_BAR_VAR = '--toast-bar-space'
 
 const requests = new Map()
 let nextRequest = 0
@@ -44,26 +52,44 @@ export function useToastBottomSpace(space, enabled = true) {
   }, [space, enabled])
 }
 
-// Altura da pilha de avisos em --toast-stack-space, só enquanto há aviso (sem aviso, a
-// variável sai). regionRef é a pilha; count, quantos avisos há. Acompanha a altura quando o
-// texto quebra de outro jeito (girar o celular, zoom) pelo ResizeObserver, quando há.
+function setVar(root, name, px) {
+  if (px > 0) root.style.setProperty(name, `${px}px`)
+  else root.style.removeProperty(name)
+}
+
+// Enquanto há aviso (count > 0): a altura das barras de baixo em --toast-bar-space (a pilha
+// sobe acima delas) e o espaço da pilha em --toast-stack-space; sem aviso, as duas saem.
+// Mede de novo quando a pilha ou uma barra muda de tamanho (texto que quebra de outro jeito,
+// zoom), quando a janela muda (celular girado; a barra do Lumen só existe abaixo de 820 px) e
+// quando a tela muda por baixo (a prova não tem a barra, o portal tem).
 export function useToastStackSpace(regionRef, count) {
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return undefined
     const root = document.documentElement
     const region = regionRef.current
-    const publish = () => {
-      const height = region && count > 0 ? Math.ceil(region.getBoundingClientRect().height) : 0
-      if (height > 0) root.style.setProperty(TOAST_STACK_VAR, `${height}px`)
-      else root.style.removeProperty(TOAST_STACK_VAR)
+    const active = !!region && count > 0
+    const watcher = active ? watchBottomBars(publish) : null
+    function publish() {
+      if (!active) {
+        setVar(root, TOAST_BAR_VAR, 0)
+        setVar(root, TOAST_STACK_VAR, 0)
+        return
+      }
+      const viewportHeight = window.innerHeight
+      const { bars, space } = bottomBarsSpace(document, viewportHeight)
+      bars.forEach((bar) => watcher.observe(bar))
+      setVar(root, TOAST_BAR_VAR, space)
+      // Mede depois de pôr a variável: a pilha já está no lugar novo.
+      const rect = region.getBoundingClientRect()
+      setVar(root, TOAST_STACK_VAR, rect.height > 0 ? Math.ceil(viewportHeight - rect.top) + BOTTOM_BAR_GAP_PX : 0)
     }
     publish()
-    if (!region || count <= 0 || typeof ResizeObserver !== 'function') return undefined
-    const observer = new ResizeObserver(publish)
-    observer.observe(region)
-    return () => observer.disconnect()
+    watcher?.observe(region)
+    return () => watcher?.stop()
   }, [regionRef, count])
   useEffect(() => () => {
-    if (typeof document !== 'undefined') document.documentElement.style.removeProperty(TOAST_STACK_VAR)
+    if (typeof document === 'undefined') return
+    document.documentElement.style.removeProperty(TOAST_STACK_VAR)
+    document.documentElement.style.removeProperty(TOAST_BAR_VAR)
   }, [])
 }

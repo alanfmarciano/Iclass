@@ -19,7 +19,6 @@ import { PreviewExamNotice } from './PreviewExamNotice'
 import { ExamMessagesButton } from './ExamMessagesButton'
 import { useWaitingRoomCountdown } from './examWaitingRoom'
 import { useExamErrorToasts } from './useExamErrorToasts'
-import { TOAST_STACK_VAR } from '../../../hooks/useToastBottomSpace'
 import { normQuestion, fmtTime, fullscreenElement, fullscreenSupported, blankQuestionPositions, formatQuestionPoints, joinPositions } from './examUtils'
 import QuestionMarkdown from '../../exam/QuestionMarkdown'
 import QuestionAnswer from './QuestionAnswer'
@@ -1820,7 +1819,7 @@ function ExamRunnerScreen() {
         {questions.length === 0 && <Card className="p-8 text-center text-muted">As questões aparecerão quando a prova iniciar.</Card>}
       </div>
 
-      <div className="flex justify-end" style={{ paddingBottom: `calc(2rem + var(${TOAST_STACK_VAR}, 0px))` }}>{/* rola acima do erro aberto (C1) */}
+      <div className="pb-8 flex justify-end">{/* com o erro aberto, o fim rola acima dele (styles/toasts.css, C1) */}
         <Button icon={Send} loading={submitting} onClick={() => setSubmitConfirm(true)}>Enviar prova ({answeredCount}/{questions.length})</Button>
       </div>
     </div>
