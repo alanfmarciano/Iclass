@@ -89,7 +89,8 @@ test('[UC-SERVIDOR-054] iclass.service: usuário próprio, endurecido, só escre
         LockPersonality: 'true',
         CapabilityBoundingSet: '',
         UMask: '0027',
-        ReadWritePaths: '/var/lib/iclass/dados /var/lib/iclass/conteudo /var/lib/iclass/cursos-arquivados',
+        // Uma pasta só, com as três pastas de dados dentro (servidor-restaurar-tela.test.js).
+        ReadWritePaths: '/var/lib/iclass/app',
     };
     Object.entries(esperado).forEach(([chave, valor]) => assert.equal(unidade.get(chave), valor, chave));
     assert.match(unidade.get('RestrictAddressFamilies'), /AF_INET\b.*AF_INET6.*AF_UNIX/);
@@ -99,11 +100,11 @@ test('[UC-SERVIDOR-054] iclass.service: usuário próprio, endurecido, só escre
     assert.equal(unidade.get('IPAddressDeny'), 'any');
     assert.equal(unidade.get('IPAddressAllow'), 'localhost');
     assert.doesNotMatch(ler('iclass.service'), /TEST_MODE|\bUser=root\b/);
-    // As pastas de escrita são as mesmas do iclass.env (e nada de /opt nem /etc).
+    // As pastas de dados do iclass.env ficam dentro da pasta de escrita (e nada de /opt nem /etc).
     const env = ler('iclass.env.modelo');
     ['ICLASS_DATA_DIR', 'ICLASS_CONTENT_DIR', 'ICLASS_ARCHIVE_DIR'].forEach(chave => {
         const valor = new RegExp(`^${chave}=(.+)$`, 'm').exec(env)[1];
-        assert.ok(unidade.get('ReadWritePaths').split(' ').includes(valor), chave);
+        assert.equal(path.posix.dirname(valor), unidade.get('ReadWritePaths'), chave);
     });
 });
 
@@ -126,8 +127,8 @@ test('[UC-SERVIDOR-054] cópia para o Drive: serviço do iclass-backup endurecid
 test('[UC-SERVIDOR-054] iclass.env.modelo segue o contrato do modo servidor (e nunca TEST_MODE)', { skip: NO_WINDOWS }, () => {
     const env = ler('iclass.env.modelo');
     ['ICLASS_MODO=servidor', 'ICLASS_URL_PUBLICA=https://@DOMINIO@', 'ICLASS_HOST=127.0.0.1', 'PORT=3000',
-        'ICLASS_DATA_DIR=/var/lib/iclass/dados', 'ICLASS_CONTENT_DIR=/var/lib/iclass/conteudo',
-        'ICLASS_ARCHIVE_DIR=/var/lib/iclass/cursos-arquivados', 'TZ=@FUSO@', 'ICLASS_EMAIL_AVISOS=@EMAIL@',
+        'ICLASS_DATA_DIR=/var/lib/iclass/app/dados', 'ICLASS_CONTENT_DIR=/var/lib/iclass/app/conteudo',
+        'ICLASS_ARCHIVE_DIR=/var/lib/iclass/app/cursos-arquivados', 'TZ=@FUSO@', 'ICLASS_EMAIL_AVISOS=@EMAIL@',
         'ICLASS_DRIVE_ESTADO=/var/lib/iclass/backup-drive/estado.json', 'ICLASS_DRIVE_GUARDAR_DIAS=90']
         .forEach(linha => assert.ok(env.split('\n').includes(linha), linha));
     assert.doesNotMatch(env, /^\s*TEST_MODE\s*=/m);
@@ -145,6 +146,31 @@ test('[UC-SERVIDOR-054] iclass.env.modelo segue o contrato do modo servidor (e n
     assert.match(caddy, /^\s*@controle path \/api\/system\/control \/api\/system\/control\/\*$/m);
     assert.match(caddy, /^\s*respond @controle 404$/m);
     assert.ok(caddy.indexOf('respond @controle 404') < caddy.indexOf('reverse_proxy'));
+    // O IClass vê o endereço da conexão (o Caddy põe X-Forwarded-For); um X-Real-IP ou um
+    // Forwarded mandado pelo próprio visitante é tirado. E a resposta não diz quais programas
+    // o servidor usa.
+    const repasse = /reverse_proxy 127\.0\.0\.1:@PORTA@ \{([^}]*)\}/.exec(caddy)[1];
+    assert.match(repasse, /^\s*header_up -X-Real-IP$/m);
+    assert.match(repasse, /^\s*header_up -Forwarded$/m);
+    assert.match(caddy, /^\s*-Server$/m);
+    assert.match(caddy, /^\s*-X-Powered-By$/m);
+});
+
+test('[UC-SERVIDOR-054] o root nunca segue link na pasta de outro usuário: todo chown é -h (ou -R root:root numa pasta do root) e o backup-drive.sh nunca segue link', { skip: NO_WINDOWS }, () => {
+    scriptsSh().forEach(nome => {
+        ler(nome).split('\n').forEach((linha, i) => {
+            const codigo = linha.replace(/^\s*#.*$/, '');
+            if (!/(^|[\s;&|(])chown\s/.test(codigo) || /iclass_exigir_falsos/.test(codigo)) return;
+            assert.match(codigo, /chown (-h -- |-R root:root )/, `${nome}:${i + 1}: ${linha.trim()}`);
+        });
+    });
+    const copia = ler('backup-drive.sh').split('\n').filter(linha => !/^\s*#/.test(linha)).join('\n');
+    // As chamadas do rclone (com as linhas continuadas por "\") e as opções comuns delas.
+    const chamadas = copia.replace(/\\\n\s*/g, ' ').split('\n').filter(linha => /(rodar_rclone|iclass_rclone|OPCOES=)/.test(linha));
+    assert.ok(chamadas.length >= 5, chamadas.join('\n'));
+    chamadas.forEach(linha => assert.doesNotMatch(linha, /\s(-L|--copy-links|--links|-l)(\s|$)/, `o rclone nunca segue nem copia links: ${linha.trim()}`));
+    assert.match(copia, /--one-file-system/);
+    assert.match(copia, /--filter '- rclone\.conf\*'/);
 });
 
 test('[UC-SERVIDOR-054] iclass-iniciar.sh liga o supervisor da versão do versao-atual.txt e recusa ponteiro ruim com o código 2', { skip: NO_WINDOWS }, () => {
@@ -236,7 +262,7 @@ test('[UC-SERVIDOR-054] iclass_sem_segredos esconde token, chave do cliente e se
     // O que não é segredo passa igual (inclusive o endereço da autorização pelo túnel).
     const comuns = [
         'Transferred:   1 / 1, 100%',
-        'Backup criado: /var/lib/iclass/dados/backups/manual_dados_2026-12-06T03-00-00-000Z.zip (2 MB).',
+        'Backup criado: /var/lib/iclass/app/dados/backups/manual_dados_2026-12-06T03-00-00-000Z.zip (2 MB).',
         'http://127.0.0.1:53682/auth?state=abc',
         '[iclass-drive]',
         'type = drive',
@@ -244,4 +270,94 @@ test('[UC-SERVIDOR-054] iclass_sem_segredos esconde token, chave do cliente e se
         'O token de acesso do Google venceu: rode configurar-drive.sh --religar',
     ];
     assert.equal(filtrar(`${comuns.join('\n')}\n`), `${comuns.join('\n')}\n`);
+});
+
+// As funções de pasta e arquivo do comum.sh com o chown, o runuser e o chmod de verdade:
+// o "iclass-backup" deste teste é o nobody, e o "arquivo do root" é um arquivo do root de
+// verdade. Precisa do root (nos outros testes, a simulação usa um chown falso).
+const COMO_ROOT = NO_WINDOWS
+    || (process.getuid() !== 0 && 'precisa do root (chown e runuser de verdade); a simulação cobre a lógica')
+    || (spawnSync('runuser', ['-u', 'nobody', '--', 'true']).status !== 0 && 'sem o runuser ou sem o usuário nobody');
+
+test('[UC-SERVIDOR-054] comum.sh de verdade, como root: link, link duro e link trocado no meio nunca levam o root a mudar um arquivo do root', { skip: COMO_ROOT }, () => {
+    const topo = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-links-'));
+    const grupo = spawnSync('id', ['-gn', 'nobody'], { encoding: 'utf8' }).stdout.trim();
+    const funcao = (...args) => spawnSync('bash', ['-c', 'source "$1"; shift; "$@"', 'comum', path.join(PASTA, 'comum.sh'), ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
+    const dono = arquivo => { const st = fs.lstatSync(arquivo); return [st.uid, (st.mode & 0o7777).toString(8)]; };
+    try {
+        fs.chmodSync(topo, 0o755);
+        const alvo = path.join(topo, 'arquivo-do-root');
+        fs.writeFileSync(alvo, 'DO-ROOT\n');
+        fs.chmodSync(alvo, 0o644);
+        const sistema = path.join(topo, 'pasta-do-root');
+        fs.mkdirSync(sistema, { mode: 0o755 });
+        fs.chmodSync(sistema, 0o755);
+        // A pasta do "iclass-backup".
+        const pasta = path.join(topo, 'do-usuario');
+        fs.mkdirSync(pasta);
+        assert.equal(spawnSync('chown', [`nobody:${grupo}`, pasta]).status, 0);
+        const intacto = () => {
+            assert.deepEqual(dono(alvo), [0, '644']);
+            assert.equal(fs.readFileSync(alvo, 'utf8'), 'DO-ROOT\n');
+            assert.deepEqual(dono(sistema), [0, '755']);
+        };
+
+        // rclone.conf trocado por um link para o arquivo do root: recusado.
+        const conf = path.join(pasta, 'rclone.conf');
+        fs.symlinkSync(alvo, conf);
+        let r = funcao('iclass_arquivo_do_usuario', conf, 'nobody', grupo, '0600');
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        assert.match(r.stderr, /é um link \(atalho\)/);
+        intacto();
+        fs.rmSync(conf);
+        // Link duro para o arquivo do root: recusado.
+        fs.linkSync(alvo, conf);
+        r = funcao('iclass_arquivo_do_usuario', conf, 'nobody', grupo, '0600');
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        assert.match(r.stderr, /link duro/);
+        intacto();
+        fs.rmSync(conf);
+        // O link trocado DEPOIS da conferência: o modo é acertado pelo dono (nobody), que não
+        // pode mudar o arquivo do root.
+        fs.symlinkSync(alvo, conf);
+        r = funcao('iclass_como', 'nobody', 'chmod', '--', '0600', conf);
+        assert.notEqual(r.status, 0);
+        intacto();
+        fs.rmSync(conf);
+        // Arquivo de verdade, criado à mão pelo root: o root só faz chown -h; o modo, o dono.
+        fs.writeFileSync(conf, '[iclass-cripto]\n');
+        r = funcao('iclass_arquivo_do_usuario', conf, 'nobody', grupo, '0600');
+        assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+        assert.deepEqual(dono(conf), [65534, '600']);
+
+        // cache trocada por um link para uma pasta do root: recusada.
+        const cache = path.join(pasta, 'cache');
+        fs.symlinkSync(sistema, cache);
+        r = funcao('iclass_pasta_do_usuario', cache, 'nobody', grupo, '0700');
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        intacto();
+        fs.rmSync(cache);
+        r = funcao('iclass_pasta_do_usuario', cache, 'nobody', grupo, '0700');
+        assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+        assert.deepEqual(dono(cache), [65534, '700'], 'criada pelo próprio dono');
+
+        // conferencia.json (ou pausado) trocado por um link: gravado pelo dono, o link é trocado.
+        const conferencia = path.join(pasta, 'conferencia.json');
+        fs.symlinkSync(alvo, conferencia);
+        r = spawnSync('bash', ['-c', 'source "$1"; shift; printf "{}\\n" | iclass_gravar_como "$@"', 'comum', path.join(PASTA, 'comum.sh'), 'nobody', conferencia, '0640'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+        assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+        intacto();
+        assert.ok(fs.lstatSync(conferencia).isFile());
+        assert.deepEqual(dono(conferencia), [65534, '640']);
+        assert.equal(fs.readFileSync(conferencia, 'utf8'), '{}\n');
+
+        // Numa pasta do root (iclass_pasta), um link também é recusado.
+        const link = path.join(topo, 'link-para-pasta-do-root');
+        fs.symlinkSync(sistema, link);
+        r = funcao('iclass_pasta', link, 'nobody', grupo, '0700');
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+        intacto();
+    } finally {
+        fs.rmSync(topo, { recursive: true, force: true });
+    }
 });

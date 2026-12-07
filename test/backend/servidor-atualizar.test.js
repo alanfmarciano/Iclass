@@ -28,7 +28,7 @@ async function servidorInstalado() {
     const zip = await sim.criarPacote(pacotes, '3.2.0');
     const r = s.rodar('instalar.sh', ['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan@escola.com.br']);
     assert.equal(r.codigo, 0, r.tudo);
-    const runtime = path.join(s.raiz, 'var/lib/iclass/dados/runtime');
+    const runtime = path.join(s.raiz, 'var/lib/iclass/app/dados/runtime');
     fs.mkdirSync(runtime, { recursive: true });
     fs.writeFileSync(path.join(runtime, 'control.token'), `${TOKEN}\n`);
     s.limparLog();
@@ -77,10 +77,10 @@ test('[UC-SERVIDOR-051] atualizar.sh: backup antes pela versão atual, troca a v
         // O registro: a rota de controle (token num arquivo, nunca no comando), IClass
         // parado, backup pela backup-cli da 3.2.0 sem TEST_MODE, e só depois a troca.
         const log = s.log();
-        const backups = path.join(s.raiz, 'var/lib/iclass/dados/backups');
+        const backups = path.join(s.raiz, 'var/lib/iclass/app/dados/backups');
         const controle = posicao(log, /^curl -sS --max-time 5 -H @\S+ http:\/\/127\.0\.0\.1:3000\/api\/system\/control\/status$/);
         const parou = log.indexOf('systemctl stop iclass.service');
-        const backup = log.indexOf(`node[3.2.0] ${path.join(srv.programa, '3.2.0/backend/scripts/backup-cli.js')} criar --dados --destino ${backups} | dados=${path.join(s.raiz, 'var/lib/iclass/dados')} test_mode=ausente`);
+        const backup = log.indexOf(`node[3.2.0] ${path.join(srv.programa, '3.2.0/backend/scripts/backup-cli.js')} criar --dados --destino ${backups} | dados=${path.join(s.raiz, 'var/lib/iclass/app/dados')} test_mode=ausente`);
         const ligou = log.indexOf('systemctl start iclass.service');
         assert.ok(controle >= 0 && controle < parou && parou < backup && backup < ligou, log.join('\n'));
         // O token é lido como o usuário iclass (a pasta de dados é dele), não pelo root.
@@ -142,7 +142,7 @@ test('[UC-SERVIDOR-051] atualizar.sh volta sozinho quando a versão nova não re
         // A volta: parar, restaurar o backup com a backup-cli da versão de antes, ligar.
         const ligouNova = log.indexOf('systemctl start iclass.service');
         const parou = log.indexOf('systemctl stop iclass.service', ligouNova);
-        const restaurou = log.indexOf(`node[3.2.0] ${path.join(srv.programa, '3.2.0/backend/scripts/backup-cli.js')} restaurar ${backup} --sim | dados=${path.join(s.raiz, 'var/lib/iclass/dados')} test_mode=ausente`);
+        const restaurou = log.indexOf(`node[3.2.0] ${path.join(srv.programa, '3.2.0/backend/scripts/backup-cli.js')} restaurar ${backup} --sim | dados=${path.join(s.raiz, 'var/lib/iclass/app/dados')} test_mode=ausente`);
         const ligouAntiga = log.indexOf('systemctl start iclass.service', restaurou);
         assert.ok(ligouNova >= 0 && ligouNova < parou && parou < restaurou && restaurou < ligouAntiga, log.join('\n'));
         // Depois de quedas seguidas o systemd recusaria ligar: a contagem é limpa antes.
@@ -248,7 +248,7 @@ test('[UC-SERVIDOR-051] atualizar.sh: uma atualização por vez', { skip: PULAR 
     const { s } = srv;
     // A trava fica em /run/lock (some quando o servidor reinicia).
     fs.mkdirSync(path.join(s.raiz, 'run/lock'), { recursive: true });
-    const trava = spawn('bash', ['-c', 'exec 9> "$1"; flock 9; echo pronto; sleep 60', 'trava', path.join(s.raiz, 'run/lock/iclass-atualizar.lock')]);
+    const trava = spawn('bash', ['-c', 'exec 9> "$1"; flock 9; echo pronto; exec sleep 60', 'trava', path.join(s.raiz, 'run/lock/iclass-atualizar.lock')]);
     try {
         await new Promise((resolve, reject) => {
             trava.stdout.on('data', dados => { if (String(dados).includes('pronto')) resolve(); });
@@ -256,7 +256,7 @@ test('[UC-SERVIDOR-051] atualizar.sh: uma atualização por vez', { skip: PULAR 
         });
         const r = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.0')]);
         assert.equal(r.codigo, 1);
-        assert.match(r.erro, /Já há uma atualização rodando neste servidor/);
+        assert.match(r.erro, /Já há uma instalação, atualização ou restauração do IClass rodando neste servidor/);
         assert.equal(srv.versao(), '3.2.0');
         assert.equal(s.log().some(linha => /^systemctl stop/.test(linha)), false);
     } finally {
@@ -376,7 +376,7 @@ test('[UC-SERVIDOR-051] atualizar.sh: falha depois de desligar e antes de trocar
     const srv = await servidorInstalado();
     const { s } = srv;
     try {
-        const backups = path.join(s.raiz, 'var/lib/iclass/dados/backups');
+        const backups = path.join(s.raiz, 'var/lib/iclass/app/dados/backups');
         fs.symlinkSync(path.join(s.topo, 'nao-existe'), backups);
         const r = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.0', { scriptsServidor: true })]);
         assert.equal(r.codigo, 1, r.tudo);

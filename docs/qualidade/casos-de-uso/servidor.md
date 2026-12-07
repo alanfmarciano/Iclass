@@ -2,7 +2,7 @@
 
 Fase 4, trilha N. Os números de 001 a 049 ficam para o modo servidor dentro do IClass (N1 a N4: `serverMode.js`, política de rede, links de arquivo). De 050 em diante, os scripts do servidor (N8): `scripts/servidor/` e o passo a passo `docs/SERVIDOR.md`.
 
-Os scripts são bash para Ubuntu. Os testes rodam cada script de verdade, com o bash, em modo de simulação: uma pasta faz o papel da raiz do servidor, e comandos falsos (`systemctl`, `apt-get`, `ufw`, `caddy`, `sshd`, `useradd`, `chown`, `runuser`, `curl`...) anotam o que fariam. O script recusa rodar se um desses comandos não for o falso. Os falsos são simples: o `runuser` não troca de usuário, o `chown` não faz nada e o `caddy validate` confere só o básico. O rclone e a cifra são os de verdade, com uma pasta no lugar do Google Drive. A backup-cli é a de verdade no teste de ponta a ponta da restauração. Os testes pulam no Windows; os que usam o rclone de verdade (052, 053 e parte do 054) pulam também quando o rclone não está instalado. Sem o `unzip` ou sem o ShellCheck, os testes falham (não pulam). O que depende de um servidor de verdade (systemd, Caddy, Let's Encrypt, ufw, SSH, apt e Google) está na lista "Conferência depois de instalar" do `docs/SERVIDOR.md`.
+Os scripts são bash para Ubuntu. Os testes rodam cada script de verdade, com o bash, em modo de simulação: uma pasta faz o papel da raiz do servidor, e comandos falsos (`systemctl`, `apt-get`, `ufw`, `caddy`, `sshd`, `useradd`, `chown`, `runuser`, `curl`...) anotam o que fariam. O script recusa rodar se um desses comandos não for o falso. Os falsos são simples: o `runuser` não troca de usuário, o `chown` não faz nada e o `caddy validate` confere só o básico; um teste à parte roda as funções de pasta e arquivo do `comum.sh` com o `chown` e o `runuser` de verdade quando os testes rodam como root. Na cópia para o Drive (052), o rclone e a cifra são os de verdade, com uma pasta no lugar do Google Drive. Na restauração (053), um rclone falso faz o papel do Drive (uma pasta, sem cifra), e só o teste de ponta a ponta usa a cifra e a backup-cli de verdade. O "Restaurar backup" da tela Sistema (054) roda de verdade com as pastas montadas como a unidade do systemd monta. Os testes pulam no Windows; os que usam o rclone de verdade (052, o de ponta a ponta do 053 e parte do 054) pulam também quando o rclone não está instalado. Sem o `unzip` ou sem o ShellCheck, os testes falham (não pulam). O que depende de um servidor de verdade (systemd, Caddy, Let's Encrypt, ufw, SSH, apt e Google) está na lista "Conferência depois de instalar" do `docs/SERVIDOR.md`.
 
 ## UC-SERVIDOR-050 — Instalar o IClass num servidor Ubuntu
 
@@ -22,15 +22,17 @@ Um servidor Ubuntu 24.04 ou 22.04 (x86_64), o pacote `IClass-<versão>-linux-x64
 - Usuários de sistema `iclass` e `iclass-backup` (este no grupo `iclass`), sem senha e sem shell.
 - Pastas e permissões:
   - `/opt/iclass`, `programa` e `scripts`: `root:root`, 0755.
-  - `/var/lib/iclass` e as três pastas de dados: `iclass:iclass`, 0750.
-  - `/var/lib/iclass/backup-drive`: `iclass-backup:iclass`, 2750 (o que o `iclass-backup` grava fica no grupo `iclass`).
+  - `/var/lib/iclass`: `root:iclass`, 0750.
+  - `/var/lib/iclass/app` e as três pastas de dados dentro dele (`dados`, `conteudo`, `cursos-arquivados`): `iclass:iclass`, 0750.
+  - `/var/lib/iclass/backup-drive`: `iclass-backup:iclass`, 2750 (o que o `iclass-backup` grava fica no grupo `iclass`); o `cache` dentro dela, 0700.
   - `/etc/iclass`: `root:iclass`, 0750.
   - `/etc/iclass/rclone`: `iclass-backup`, 0700.
 - O pacote fica em `/opt/iclass/programa/<versão>`, com o `iclass-pastas.json`. O `versao-atual.txt` aponta para essa versão.
-- `/etc/iclass/iclass.env` sai do modelo (`ICLASS_MODO=servidor`, `ICLASS_URL_PUBLICA=https://<domínio>`, `ICLASS_HOST=127.0.0.1`, `PORT=3000`, as três pastas, o fuso), `root:iclass` 0640. Nunca leva `TEST_MODE`.
-- O Caddyfile tem o domínio, o e-mail e o `reverse_proxy 127.0.0.1:3000` (keepalive 2m), `admin off` (sem a API de administração do Caddy em `localhost:2019`) e `respond 404` para `/api/system/control` e `/api/system/control/*` antes do repasse (a rota de controle é só para os scripts, que falam direto com `127.0.0.1:3000`). O Caddyfile novo é gravado ao lado, conferido pelo `caddy validate` e só então entra no lugar; o Caddy é reiniciado (`restart`: sem a API de administração, o `reload` não funciona). O Caddyfile que já existia fica guardado uma vez.
-- As unidades `iclass.service` e `iclass-backup-drive.service`/`.timer` são copiadas. O `iclass.service` roda como `iclass`, com NoNewPrivileges, ProtectSystem=strict (só escreve nas três pastas de dados), PrivateTmp, ProtectHome, filtro de chamadas do sistema, `IPAddressDeny=any` com `IPAddressAllow=localhost` (rede só com o próprio servidor) e o resto do endurecimento.
-- O Caddy vem do Ubuntu no 24.04. No 22.04, vem do repositório oficial do Caddy, com a chave, e esse repositório entra nas atualizações automáticas.
+- `/etc/iclass/iclass.env` sai do modelo (`ICLASS_MODO=servidor`, `ICLASS_URL_PUBLICA=https://<domínio>`, `ICLASS_HOST=127.0.0.1`, `PORT=3000`, as três pastas em `/var/lib/iclass/app`, o fuso), `root:iclass` 0640. Nunca leva `TEST_MODE`. As três pastas são fixas: o instalador as põe de volta se estiverem diferentes.
+- Nas pastas dos usuários `iclass` e `iclass-backup`, quem cria e acerta o modo é o próprio usuário (`runuser`); o root só faz `chown -h` (que nunca segue link).
+- O Caddyfile tem o domínio, o e-mail e o `reverse_proxy 127.0.0.1:3000` (keepalive 2m, sem o `X-Real-IP` e o `Forwarded` que o visitante mandar), as respostas sem `Server` e sem `X-Powered-By`, `admin off` (sem a API de administração do Caddy em `localhost:2019`) e `respond 404` para `/api/system/control` e `/api/system/control/*` antes do repasse (a rota de controle é só para os scripts, que falam direto com `127.0.0.1:3000`). O Caddyfile novo é gravado ao lado, conferido pelo `caddy validate` e só então entra no lugar; o Caddy é reiniciado (`restart`: sem a API de administração, o `reload` não funciona). O Caddyfile que já existia fica guardado uma vez.
+- As unidades `iclass.service` e `iclass-backup-drive.service`/`.timer` são copiadas. O `iclass.service` roda como `iclass`, com NoNewPrivileges, ProtectSystem=strict (só escreve em `/var/lib/iclass/app`, uma montagem só com as três pastas de dados, para o "Restaurar backup" da tela Sistema trocar pastas nela), PrivateTmp, ProtectHome, filtro de chamadas do sistema, `IPAddressDeny=any` com `IPAddressAllow=localhost` (rede só com o próprio servidor) e o resto do endurecimento.
+- O Caddy vem do Ubuntu no 24.04 (componente `universe`, avisado na saída). No 22.04, vem do repositório oficial do Caddy, com a chave conferida pela impressão digital fixada no script (`65760C51EDEA2017CEA2CA15155B6D79CA56EA34`), e esse repositório entra nas atualizações automáticas.
 - No 22.04, o rclone vem do Ubuntu 24.04 (o do 22.04, 1.53, é antigo demais para o Google Drive): `iclass-rclone-24-04.sources` (`noble`, `noble-updates` e `noble-security`, só `universe`, assinado pela chave do Ubuntu) e `iclass-rclone-24-04.pref` (`rclone` do `noble` com prioridade 600, o resto do `noble` com 100). A regra entra antes do `apt-get update`, e as atualizações automáticas ganham `origin=Ubuntu,archive=noble-security` (só alcança o rclone). Os nomes dos arquivos seguem a regra do apt (um nome fora dela seria ignorado). No 24.04, esses arquivos saem (de um servidor que passou do 22.04).
 - O instalador mostra a versão do rclone. Se for anterior ao 1.56, avisa no meio e no fim que o backup no Google Drive ainda não funciona (em vez de "Ligue o backup").
 - Atualizações automáticas de segurança, com reinício às 03:30 quando o núcleo pede.
@@ -56,6 +58,11 @@ Um servidor Ubuntu 24.04 ou 22.04 (x86_64), o pacote `IClass-<versão>-linux-x64
   - `TEST_MODE` no `iclass.env`;
   - `ICLASS_CADDY_ORIGEM=ubuntu` no 22.04 (código 2: o 22.04 não tem o pacote do Caddy).
 - Caddyfile gerado que não passa no `caddy validate`: recusa, e o Caddyfile que estava no ar fica.
+- No 22.04, chave do Caddy baixada com outra impressão digital: recusa sem pôr nada do repositório do Caddy no apt. Uma chave que já estava no lugar e não confere é baixada e conferida de novo.
+- Uma instalação, atualização ou restauração por vez (a mesma trava em `/run/lock`); uma trava que é um link é recusada.
+- Pacote que traz `scripts/servidor/` com scripts diferentes dos que estão rodando (um instalador de outro pacote): recusa sem mudar nada; `--forcar` passa por cima, com aviso.
+- Um link plantado no lugar de uma pasta ou arquivo dos usuários (`backup-drive/cache`, `rclone.conf`, `app/dados`, `app/conteudo`), ou um `rclone.conf` com outro nome no disco (link duro): recusa, e o arquivo ou a pasta do outro lado não muda.
+- Pastas de dados do jeito antigo (direto em `/var/lib/iclass`): movidas para `app/` com o IClass desligado, sem apagar nada, e o `iclass.env` acompanha.
 - Sem descobrir a porta do SSH (`sshd -T` falhou, sem `SSH_CONNECTION` nem `--porta-ssh`) e com o ufw desligado: o firewall **não** é ligado, e a mensagem pede `--porta-ssh`.
 - Domínio inválido, ou nenhuma resposta às perguntas: código 2.
 - O IClass não respondeu depois de instalar: o instalador diz para olhar o `journalctl`. A instalação fica feita e pode rodar de novo.
@@ -71,10 +78,10 @@ Um servidor Ubuntu 24.04 ou 22.04 (x86_64), o pacote `IClass-<versão>-linux-x64
 `sudo /opt/iclass/scripts/atualizar.sh --pacote <zip novo>`.
 
 ### Então — servidor e persistência
-- Uma atualização por vez: a trava fica em `/run/lock/iclass-atualizar.lock` (some quando o servidor reinicia).
+- Uma atualização por vez: a trava fica em `/run/lock/iclass-atualizar.lock` (some quando o servidor reinicia), a mesma do instalar e do restaurar.
 - O script pergunta à rota de controle se há prova em andamento. O token é lido como o usuário `iclass` (`runuser -u iclass -- cat`) e vai num arquivo (`curl -H @arquivo`), nunca na linha de comando.
 - Com o IClass ainda ligado: instala a versão nova ao lado da atual e, se o pacote trouxer `scripts/servidor/`, confere os scripts novos pela lista do `comum.sh` **novo** (uma versão nova pode acrescentar ou renomear um arquivo) e prepara a pasta deles ao lado da de agora.
-- Desliga o IClass. Faz o backup com a `backup-cli criar --dados` da versão **atual**, sem `TEST_MODE`, em `/var/lib/iclass/dados/backups` (pasta criada como `iclass`), e anota tudo em `ultima-atualizacao.txt`.
+- Desliga o IClass. Faz o backup com a `backup-cli criar --dados` da versão **atual**, sem `TEST_MODE`, em `/var/lib/iclass/app/dados/backups` (pasta criada como `iclass`), e anota tudo em `ultima-atualizacao.txt`.
 - Troca o `versao-atual.txt` (a versão de antes vai para o `versao-anterior.txt`), a pasta inteira dos scripts e as unidades que mudaram (com `daemon-reload`), guardando as de antes. Nenhuma sobra fica (`scripts.novos`, `scripts.anterior`, `unidades.anterior`).
 - Liga o IClass e espera o `/api/health` responder `ok` com a versão nova. Deu certo: guarda só a versão atual e a anterior.
 - A versão nova não respondeu: o script volta sozinho e sai com o código 3.
@@ -106,21 +113,21 @@ Um servidor Ubuntu 24.04 ou 22.04 (x86_64), o pacote `IClass-<versão>-linux-x64
 - Testes: `servidor-drive.test.js`, `servidor-scripts.test.js`
 
 ### Dado
-O backup automático do IClass em `/var/lib/iclass/dados/backups`, os arquivos enviados (`dados/uploads`) e os trabalhos dos alunos (`dados/entregas`).
+O backup automático do IClass em `/var/lib/iclass/app/dados/backups`, os arquivos enviados (`dados/uploads`) e os trabalhos dos alunos (`dados/entregas`).
 
 ### Quando
 O `configurar-drive.sh` roda uma vez (cliente OAuth próprio, escopo `drive.file`). Depois, o `backup-drive.sh` roda às 04:30 e às 16:30.
 
 ### Então — servidor e persistência
 - A senha da cifra tem 30 letras e números, mostrados uma vez em 6 grupos de 5, e o último grupo é conferido. Sem a conferência, nada liga.
-- No `rclone.conf` (0600, do `iclass-backup`), a senha fica só obscurecida, nunca escrita como foi digitada.
+- No `rclone.conf` (0600, do `iclass-backup`, criado vazio e gravado por ele), a senha fica só obscurecida, nunca escrita como foi digitada. (Obscurecida não é cifrada: quem for root no servidor lê a senha; o `docs/SERVIDOR.md` explica a cópia fora da nuvem e o que fazer depois de uma invasão.)
 - No Drive, nenhum nome nem conteúdo fica legível. A senha anotada, num rclone de fora do servidor, abre tudo.
 - Vai para o Drive, só copiando:
   - `backups/`: os ZIP e os `.sha256`. Um ZIP que já está lá nunca é trocado: se o daqui mudou, a cópia falha, avisa, e a cópia boa fica.
   - `arquivos/uploads` e `arquivos/entregas`, sem os envios pela metade.
-  - `substituidos/<data>/`: a versão de antes de um arquivo que mudou.
+  - `substituidos/<data>/`: a versão de antes de um arquivo que mudou (`<data>` é a hora em que ela foi substituída).
 - Apagar um arquivo no servidor não o apaga no Drive. Do servidor, nada é apagado.
-- Limpeza no Drive pelo `ICLASS_DRIVE_GUARDAR_DIAS` (padrão 90; 0 = para sempre): só com pelo menos 3 backups mais novos que o prazo lá.
+- Limpeza no Drive pelo `ICLASS_DRIVE_GUARDAR_DIAS` (padrão 90; 0 = para sempre): só com pelo menos 3 backups mais novos que o prazo lá. `backups/` pela data do backup; `substituidos/<data>/` pela `<data>` do nome, nunca pela data do arquivo (a versão de antes de um arquivo de 200 dias fica os 90 dias inteiros).
 - O `estado.json` (formato 1) traz:
   - `situacao`: `ok`, `falhou`, `nao-configurado` ou `pausado`;
   - `mensagem` em português, com o que fazer;
@@ -134,13 +141,16 @@ O `configurar-drive.sh` roda uma vez (cliente OAuth próprio, escopo `drive.file
 - O script nunca troca a senha: com a cifra já configurada, recusa (só o `--religar` refaz a autorização do Google, com a mesma senha).
 - Também recusa sortear senha nova sobre uma pasta do Drive que já tem backups.
 - Senha anotada errada ou incompleta: recusa, e a cifra não fica configurada.
+- `--religar --novo-cliente` pede de novo o ID e a chave do cliente OAuth (depois de `invalid_client`), com a mesma senha; `--novo-cliente` sozinho é uso errado (código 2).
+- IClass invadido: uma pasta de origem trocada por um link (`dados/uploads` para `/etc/iclass/rclone`, ou a própria `dados`) não vai para o Drive, e a cópia falha com "Por segurança, não foi para o Google Drive"; um link dentro da pasta é pulado (o rclone nunca segue link e não sai do disco da pasta) e nada chamado `rclone.conf*` vai. O `rclone.conf` nunca chega ao Drive, nem com outro nome.
+- O root nunca segue um link plantado: `rclone.conf` (ou a pasta dele) trocado por um link ou com outro nome no disco é recusado; o `pausado` é gravado pelo `iclass-backup` (o link é trocado, nunca seguido).
 
 ## UC-SERVIDOR-053 — Restaurar do Google Drive
 
 - Estado: automatizado
 - Atores: quem administra o servidor
 - APIs: `GET /api/health` (depois de ligar)
-- Testes: `servidor-restaurar.test.js`
+- Testes: `servidor-restaurar.test.js`, `servidor-restaurar-tela.test.js`
 
 ### Quando
 `sudo /opt/iclass/scripts/restaurar-do-drive.sh [--listar | --so-conferir | --ultimo | --arquivo <nome> | --so-arquivos] [--sem-arquivos] [--sim] [--mesmo-com-prova]`.
@@ -166,11 +176,15 @@ O `configurar-drive.sh` roda uma vez (cliente OAuth próprio, escopo `drive.file
 - Um link plantado na pasta de dados (para uma pasta do sistema) não leva a escrita para lá: a cópia roda como `iclass`, e um arquivo que é link (mesmo quebrado) é pulado.
 - Um arquivo que não copia (disco cheio, pasta que é um link quebrado) não para os outros: o IClass liga, o script avisa, sai com 1 e diz para rodar `--so-arquivos` depois de resolver.
 - Qualquer falha depois de desligar o IClass (por exemplo, o `systemctl start` que falhou) liga ele de novo e diz o que ficou feito (banco restaurado ou não). A pasta de trabalho sai sempre.
+- Uma restauração por vez, com a trava do instalar e do atualizar (o `--listar` roda junto).
+- A pasta de trabalho e o `conferencia.json` são criados e gravados pelo `iclass-backup`; um link plantado no lugar deles é trocado, nunca seguido, e o arquivo ou a pasta do outro lado não muda. O `.sha256` é lido como `iclass-backup`.
+- Erro do rclone (conexão) ao baixar: recusa sem mexer em nada, com a mensagem sem token. Conexão que cai só nos arquivos: o resto vem, e a saída manda rodar `--so-arquivos`.
+- O "Restaurar backup" da tela Sistema (o mesmo `restoreFromFile` da rota) funciona com as pastas da unidade `iclass.service`: um backup completo feito pela backup-cli volta (alunos e conteúdo) sem sobrar pasta de preparo, rodando com a raiz só para leitura e só o `ReadWritePaths` gravável (como root, numa cópia particular das montagens; sem root, pela permissão das pastas). Com o jeito antigo (uma montagem por pasta de dados), a mesma restauração falha.
 
 ## UC-SERVIDOR-054 — Scripts sem segredo na tela e com qualidade conferida
 
 - Estado: automatizado
-- Testes: `servidor-scripts.test.js`, `servidor-drive.test.js`, `servidor-restaurar.test.js`
+- Testes: `servidor-scripts.test.js`, `servidor-drive.test.js`, `servidor-restaurar.test.js`, `servidor-restaurar-tela.test.js`
 
 ### Então
 - Todo script:
@@ -179,12 +193,15 @@ O `configurar-drive.sh` roda uma vez (cliente OAuth próprio, escopo `drive.file
   - é gravado com LF, com o bit de execução certo.
 - O `comum.sh` lista todos os arquivos da pasta (o instalador copia tudo).
 - As unidades e os modelos seguem o contrato do modo servidor:
-  - só as pastas de dados com escrita;
+  - só `/var/lib/iclass/app` com escrita (a pasta-mãe das três pastas de dados, na mesma montagem; a situação do Drive, o `rclone.conf`, o `iclass.env` e os scripts ficam fora);
   - rede do IClass só com o próprio servidor (`IPAddressDeny=any`, `IPAddressAllow=localhost`);
   - `ICLASS_HOST=127.0.0.1`;
   - nunca `TEST_MODE`;
   - nada de `http://` nem certificado próprio no Caddyfile;
-  - `admin off` no Caddyfile e `respond @controle 404` antes do `reverse_proxy`.
+  - `admin off` no Caddyfile e `respond @controle 404` antes do `reverse_proxy`;
+  - no repasse, `header_up -X-Real-IP` e `header_up -Forwarded`; na resposta, sem `Server` e sem `X-Powered-By`.
+- Todo `chown` dos scripts é `chown -h` (ou `-R root:root` numa pasta do root). O `backup-drive.sh` nunca passa `-L`, `--copy-links` ou `--links` ao rclone, usa `--one-file-system` e o filtro `- rclone.conf*`.
+- As funções de pasta e arquivo do `comum.sh`, com o `chown` e o `runuser` de verdade (como root; o `nobody` no papel do dono): link, link duro e link trocado depois da conferência nunca levam o root a mudar um arquivo ou uma pasta do root.
 - O `iclass-iniciar.sh` liga o supervisor da versão do `versao-atual.txt`. Com o ponteiro ausente ou inválido, sai com o código 2 (o systemd não insiste).
 - A simulação recusa rodar sem os comandos falsos ou com a raiz `/`, antes de qualquer comando.
 
@@ -195,4 +212,4 @@ Nenhum segredo aparece na saída, no registro dos comandos nem no `estado.json`:
 - a senha da cifra só aparece uma vez, em grupos, e nunca sem os hífens;
 - a senha anotada digitada não volta para a tela.
 
-Um erro do rclone que cita token vira "(detalhe omitido)" no estado.
+Um erro desconhecido do rclone vai para o estado passado pelo mesmo filtro (o token sai, o resto fica), com onde ver o resto (`journalctl -u iclass-backup-drive`).

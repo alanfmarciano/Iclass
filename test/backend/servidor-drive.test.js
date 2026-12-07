@@ -42,7 +42,7 @@ async function servidor({ drive, envDrive = true } = {}) {
     const r = s.rodar('instalar.sh', ['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan@escola.com.br']);
     assert.equal(r.codigo, 0, r.tudo);
     const pastaDrive = drive || path.join(s.topo, 'drive');
-    const dados = path.join(s.raiz, 'var/lib/iclass/dados');
+    const dados = path.join(s.raiz, 'var/lib/iclass/app/dados');
     const env = envDrive ? { ICLASS_DRIVE_TESTE_PASTA: pastaDrive } : {};
     return {
         s,
@@ -131,7 +131,11 @@ test('[UC-SERVIDOR-052] configurar-drive.sh + backup-drive.sh: senha mostrada um
 
         // rclone.conf: só do iclass-backup, com a senha obscurecida (nunca a senha em si).
         assert.equal(modo(srv.conf), '0600');
-        assert.ok(s.log().includes(`chown iclass-backup:iclass-backup ${srv.conf}`));
+        // Criado e gravado pelo próprio iclass-backup; o root só acerta o dono com chown -h.
+        assert.ok(s.log().includes(`chown -h -- iclass-backup:iclass-backup ${srv.conf}`));
+        assert.ok(s.log().some(linha => linha.startsWith('runuser -u iclass-backup -- bash -c umask 0077 && set -o noclobber') && linha.endsWith(srv.conf)), 'o rclone.conf nasce vazio, criado pelo iclass-backup');
+        assert.ok(s.log().includes(`runuser -u iclass-backup -- tee -a -- ${srv.conf}`), 'a cifra é gravada pelo iclass-backup');
+        assert.equal(s.log().some(linha => /^chown (?!-h -- |-R root:root )/.test(linha)), false, 'o root só faz chown -h (e -R root:root no programa)');
         const conf = ler(srv.conf);
         assert.match(conf, /^\[iclass-cripto\]\ntype = crypt\nremote = iclass-drive:IClass-backup\nfilename_encryption = standard\ndirectory_name_encryption = true\npassword = \S+$/m);
         assert.equal(conf.includes(senha), false);
@@ -233,13 +237,23 @@ test('[UC-SERVIDOR-052] servidor novo: --senha-anotada confere a senha com o Dri
             resposta = await anotada('curta');
             assert.equal(resposta.codigo, 1);
             assert.match(resposta.tudo, /A senha tem 30 letras e números/);
+            // O iclass-backup trocou o "pausado" (a pasta é dele) por um link para um arquivo do
+            // root: a pausa é gravada pelo próprio iclass-backup, e o link é trocado, nunca seguido.
+            const alvo = path.join(novo.s.topo, 'arquivo-do-root');
+            fs.writeFileSync(alvo, 'ARQUIVO-DO-ROOT\n');
+            fs.chmodSync(alvo, 0o644);
+            fs.symlinkSync(alvo, path.join(novo.s.raiz, 'var/lib/iclass/backup-drive/pausado'));
             resposta = await anotada(grupos.toLowerCase().replace(/-/g, ' '));
             assert.equal(resposta.codigo, 0, resposta.tudo);
+            assert.equal(ler(alvo), 'ARQUIVO-DO-ROOT\n');
+            assert.equal(modo(alvo), '0644');
             assert.match(resposta.tudo, /A senha confere/);
             assert.match(resposta.tudo, /restaurar-do-drive\.sh --ultimo/);
             assert.equal(resposta.tudo.includes(grupos), false, 'a senha digitada não volta para a tela');
             const pausa = path.join(novo.s.raiz, 'var/lib/iclass/backup-drive/pausado');
-            assert.ok(fs.existsSync(pausa));
+            assert.ok(fs.lstatSync(pausa).isFile(), 'o pausado é um arquivo (o link saiu)');
+            assert.match(ler(pausa), /pausada até restaurar/);
+            assert.ok(novo.s.log().some(linha => linha.startsWith('runuser -u iclass-backup -- bash -c ') && linha.endsWith(`iclass-gravar ${pausa} 0640`)));
             // Pausado: o IClass vazio do servidor novo não vai para o Drive.
             novo.backup(`automatico_dados_${carimbo(0)}.zip`, 'ZIP-VAZIO-DO-SERVIDOR-NOVO');
             const antes = todosOsArquivos(antigo.drive).length;
@@ -378,6 +392,21 @@ test('[UC-SERVIDOR-054] Google de verdade (simulado): a chave do cliente vai par
         assert.match(religar.tudo, /A senha da cifra continua a mesma\./);
         assert.ok(ler(srv.conf).includes(linhaSenha));
         proibidos.forEach(segredo => assert.equal(`${religar.tudo}${ler(s.registro)}`.includes(segredo), false, segredo));
+        // --religar --novo-cliente: pede de novo o ID e a chave (o cliente de antes não vale
+        // mais: "invalid_client"); a senha da cifra continua a mesma.
+        const novoSegredo = 'GOC' + 'SPX-ChaveNovaDoClienteDoTeste456';
+        s.limparLog();
+        const novoCliente = await s.conversar('configurar-drive.sh', ['--religar', '--novo-cliente'], {
+            env: { PATH: caminho },
+            respostas: [{ quando: /(?:)/, responder: () => `${CLIENTE_ID}\n${novoSegredo}\n` }],
+        });
+        assert.equal(novoCliente.codigo, 0, novoCliente.tudo);
+        const confNovo = ler(srv.conf);
+        assert.match(confNovo, new RegExp(`^client_secret = ${novoSegredo}$`, 'm'));
+        assert.equal(confNovo.includes(CLIENTE_SEGREDO), false, 'a chave antiga saiu');
+        assert.ok(confNovo.includes(linhaSenha), 'a senha da cifra é a mesma');
+        assert.equal(`${novoCliente.tudo}${ler(s.registro)}`.includes(novoSegredo), false);
+        assert.equal(s.rodar('configurar-drive.sh', ['--novo-cliente']).codigo, 2, '--novo-cliente só com --religar');
     } finally {
         s.apagar();
     }
@@ -411,12 +440,20 @@ test('[UC-SERVIDOR-054] backup-drive.sh com erro do rclone: estado em português
         assert.match(estado.mensagem, /O Google recusou o acesso .*configurar-drive\.sh --religar/);
         assert.match(r.erro, /"access_token":"\(omitido\)"/);
         assert.equal(`${r.tudo}${JSON.stringify(estado)}`.includes('VAZOU'), false);
-        // Erro desconhecido que cita token: a mensagem do estado não repete a linha.
+        // Erro desconhecido que cita token: a linha vai para o estado sem o token, com onde
+        // ver o resto.
         falso('2026/12/06 04:30:01 ERROR : copy failed: bad refresh_token=1//VAZOU-DE-NOVO for client');
         r = s.rodar('backup-drive.sh', [], { env });
         assert.equal(r.codigo, 1);
         estado = srv.estado();
-        assert.equal(estado.mensagem, 'A cópia para o Google Drive falhou: (detalhe omitido)');
+        assert.equal(estado.mensagem, 'A cópia para o Google Drive falhou: 2026/12/06 04:30:01 ERROR : copy failed: bad refresh_token=(omitido) for client. Veja o resto com: sudo journalctl -u iclass-backup-drive -n 50');
+        assert.equal(`${r.tudo}${JSON.stringify(estado)}`.includes('VAZOU'), false);
+        // O cliente OAuth não vale mais (chave trocada ou cliente apagado no Google Cloud).
+        falso('2026/12/06 04:30:01 ERROR : Attempt 1/3 failed with 1 errors and: couldn\'t fetch token: oauth2: cannot fetch token: 401 Unauthorized Response: { "error": "invalid_client", "error_description": "Unauthorized", "client_secret": "GOC' + 'SPX-VAZOU-O-CLIENTE" }');
+        r = s.rodar('backup-drive.sh', [], { env });
+        assert.equal(r.codigo, 1);
+        estado = srv.estado();
+        assert.match(estado.mensagem, /O Google recusou o cliente OAuth do backup .*configurar-drive\.sh --religar --novo-cliente$/);
         assert.equal(`${r.tudo}${JSON.stringify(estado)}`.includes('VAZOU'), false);
         // Sem rede.
         falso('2026/12/06 04:30:01 ERROR : dial tcp: lookup www.googleapis.com: no such host');
@@ -426,6 +463,161 @@ test('[UC-SERVIDOR-054] backup-drive.sh com erro do rclone: estado em português
         // Voltou a funcionar: ok, com o último sucesso atualizado.
         assert.equal(s.rodar('backup-drive.sh').codigo, 0);
         assert.equal(srv.estado().situacao, 'ok');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-052] backup-drive.sh: pasta de dados trocada por um link para a pasta do rclone (IClass invadido) não vai para o Drive, e o rclone.conf nunca vai', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        srv.backup(`automatico_dados_${carimbo(0.2)}.zip`, 'ZIP-DO-DIA');
+        srv.arquivo('entregas/t1/trabalho.pdf', 'TRABALHO');
+        const cfg = await configurar(srv);
+        assert.equal(cfg.codigo, 0, cfg.tudo);
+        const senha = SENHA_NA_SAIDA.exec(cfg.tudo)[1].replace(/-/g, '');
+        const conf = ler(srv.conf);
+        const pastaRclone = path.dirname(srv.conf);
+        const naoVazou = () => {
+            const tudo = rcloneComASenha(srv, senha, 'lsf', '-R', '--files-only', 'c:').stdout;
+            assert.doesNotMatch(tudo, /rclone\.conf|segredos|conf\.png/, tudo);
+            // Nem com outro nome: nenhum arquivo do Drive (decifrado) tem o conteúdo do rclone.conf.
+            tudo.split('\n').filter(Boolean).forEach(nome => {
+                const conteudo = rcloneComASenha(srv, senha, 'cat', `c:${nome}`).stdout;
+                assert.equal(conteudo.includes('type = crypt'), false, nome);
+            });
+        };
+
+        // 1. uploads trocada por um link para /etc/iclass/rclone: recusada; o resto copia.
+        fs.rmSync(path.join(srv.dados, 'uploads'), { recursive: true, force: true });
+        fs.symlinkSync(pastaRclone, path.join(srv.dados, 'uploads'));
+        srv.arquivo('entregas/t1/novo.pdf', 'NOVO-TRABALHO');
+        let r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 1, r.tudo);
+        let estado = srv.estado();
+        assert.equal(estado.situacao, 'falhou');
+        assert.equal(estado.etapa, 'arquivos');
+        assert.match(estado.mensagem, /^Por segurança, não foi para o Google Drive: \S+\/var\/lib\/iclass\/app\/dados\/uploads\. .*"Se o servidor foi invadido"\.$/);
+        assert.equal(rcloneComASenha(srv, senha, 'cat', 'c:arquivos/entregas/t1/novo.pdf').stdout, 'NOVO-TRABALHO', 'o que não passa por link foi copiado');
+        naoVazou();
+        assert.equal(ler(srv.conf), conf);
+        fs.rmSync(path.join(srv.dados, 'uploads'));
+
+        // 2. Links dentro da pasta (para a pasta e para o arquivo do rclone): o rclone pula,
+        // nunca segue. E um arquivo chamado rclone.conf nunca vai.
+        fs.mkdirSync(path.join(srv.dados, 'uploads'));
+        fs.symlinkSync(pastaRclone, path.join(srv.dados, 'uploads/segredos'));
+        fs.symlinkSync(srv.conf, path.join(srv.dados, 'uploads/conf.png'));
+        srv.arquivo('uploads/rclone.conf', '[copia]\ntype = crypt\n');
+        srv.arquivo('uploads/foto.png', 'FOTO');
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.equal(rcloneComASenha(srv, senha, 'cat', 'c:arquivos/uploads/foto.png').stdout, 'FOTO');
+        naoVazou();
+
+        // 3. A própria pasta de dados trocada por um link: nada dela vai.
+        const dadosDeVerdade = `${srv.dados}-de-verdade`;
+        fs.renameSync(srv.dados, dadosDeVerdade);
+        const falsa = path.join(s.topo, 'dados-falsos');
+        fs.mkdirSync(path.join(falsa, 'backups'), { recursive: true });
+        fs.writeFileSync(path.join(falsa, 'backups', `automatico_dados_${carimbo(0.1)}.zip`), 'ZIP-PLANTADO');
+        fs.symlinkSync(pastaRclone, path.join(falsa, 'uploads'));
+        fs.symlinkSync(falsa, srv.dados);
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 1, r.tudo);
+        estado = srv.estado();
+        assert.match(estado.mensagem, /^Por segurança, não foi para o Google Drive: \S+\/var\/lib\/iclass\/app\/dados\. /);
+        assert.doesNotMatch(rcloneComASenha(srv, senha, 'lsf', '-R', '--files-only', 'c:backups').stdout, /T\d\d-\d\d-\d\d-\d{3}Z\.zip\n.*T\d\d-\d\d-\d\d-\d{3}Z\.zip\n.*\.zip/s);
+        naoVazou();
+        fs.rmSync(srv.dados);
+        fs.renameSync(dadosDeVerdade, srv.dados);
+        // De volta ao normal: ok.
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.equal(srv.estado().situacao, 'ok');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-052] backup-drive.sh: a versão substituída fica no Drive pelo prazo contado de quando foi substituída (não pela data do arquivo)', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        srv.guardarDias(30);
+        // 3 backups recentes no Drive (a limpeza só roda com eles lá).
+        [3, 2, 1].forEach(dias => srv.backup(`automatico_dados_${carimbo(dias)}.zip`, `R${dias}`, dias));
+        // Uma apostila de 200 dias atrás.
+        srv.arquivo('uploads/apostila.pdf', 'VERSAO-ANTIGA');
+        const velho = new Date(AGORA.getTime() - 200 * 86400000);
+        fs.utimesSync(path.join(srv.dados, 'uploads/apostila.pdf'), velho, velho);
+        const cfg = await configurar(srv);
+        assert.equal(cfg.codigo, 0, cfg.tudo);
+        const senha = SENHA_NA_SAIDA.exec(cfg.tudo)[1].replace(/-/g, '');
+        // Uma pasta de substituídos de 40 dias atrás (passou do prazo de 30).
+        const antiga = path.join(s.topo, 'antiga.pdf');
+        fs.writeFileSync(antiga, 'SUBSTITUIDA-HA-40-DIAS');
+        const quando = new Date(AGORA.getTime() - 40 * 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/:/g, '-');
+        const subiu = rcloneComASenha(srv, senha, 'copyto', antiga, `c:substituidos/${quando}/uploads/antiga.pdf`);
+        assert.equal(subiu.status, 0, subiu.stderr);
+        // A apostila muda hoje: a versão de 200 dias vai para substituidos/<hoje>.
+        srv.arquivo('uploads/apostila.pdf', 'VERSAO-NOVA-DE-HOJE');
+        let r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        const substituidos = () => rcloneComASenha(srv, senha, 'lsf', '-R', '--files-only', 'c:substituidos').stdout.trim().split('\n').filter(Boolean);
+        let lista = substituidos();
+        const deHoje = lista.find(nome => nome.endsWith('/uploads/apostila.pdf'));
+        assert.ok(deHoje, `a versão de antes foi guardada: ${lista.join(', ')}`);
+        assert.equal(rcloneComASenha(srv, senha, 'cat', `c:substituidos/${deHoje}`).stdout, 'VERSAO-ANTIGA');
+        assert.equal(lista.some(nome => nome.startsWith(`${quando}/`)), false, 'a pasta de 40 dias saiu');
+        // Rodando de novo (a limpeza roda toda vez): a versão substituída hoje continua lá,
+        // mesmo com o arquivo dela tendo 200 dias.
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        lista = substituidos();
+        assert.ok(lista.includes(deHoje), lista.join(', '));
+        assert.equal(rcloneComASenha(srv, senha, 'cat', 'c:arquivos/uploads/apostila.pdf').stdout, 'VERSAO-NOVA-DE-HOJE');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-052] configurar-drive.sh: rclone.conf trocado por um link (ou com outro nome no disco) é recusado; o arquivo do outro lado não muda', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        const alvo = path.join(s.topo, 'shadow-de-mentira');
+        fs.writeFileSync(alvo, 'root:SENHAS:...\n');
+        fs.chmodSync(alvo, 0o640);
+        fs.symlinkSync(alvo, srv.conf);
+        let r = await configurar(srv);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.tudo, /rclone\.conf é um link \(atalho\) para outro lugar, e devia ser um arquivo\. Por segurança nada foi mudado nele\./);
+        assert.equal(ler(alvo), 'root:SENHAS:...\n');
+        assert.equal(modo(alvo), '0640');
+        assert.equal(s.log().some(linha => linha.includes('tee -a')), false, 'nada acrescentado');
+        // Link duro (o mesmo arquivo com dois nomes): recusado também.
+        fs.rmSync(srv.conf);
+        fs.linkSync(alvo, srv.conf);
+        r = await configurar(srv);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.tudo, /tem outro nome no disco \(link duro\)/);
+        assert.equal(ler(alvo), 'root:SENHAS:...\n');
+        assert.equal(modo(alvo), '0640');
+        // A pasta do rclone trocada por um link: recusada.
+        fs.rmSync(srv.conf);
+        const pasta = path.dirname(srv.conf);
+        fs.rmSync(pasta, { recursive: true });
+        const outra = path.join(s.topo, 'etc-de-mentira');
+        fs.mkdirSync(outra);
+        fs.chmodSync(outra, 0o755);
+        fs.symlinkSync(outra, pasta);
+        r = await configurar(srv);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.tudo, /rclone é um link \(atalho\) para outro lugar, e devia ser uma pasta/);
+        assert.equal(modo(outra), '0755');
+        assert.deepEqual(fs.readdirSync(outra), []);
     } finally {
         s.apagar();
     }

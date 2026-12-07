@@ -2,7 +2,7 @@
 # Instala o IClass num servidor Ubuntu alugado (fase 4, trilha N, N8a).
 #
 #   sudo bash instalar.sh --pacote IClass-<versão>-linux-x64.zip [--dominio iclass.escola.com.br]
-#        [--email voce@escola.com.br] [--fuso America/Sao_Paulo] [--porta-ssh 22]
+#        [--email voce@escola.com.br] [--fuso America/Sao_Paulo] [--porta-ssh 22] [--forcar]
 #
 # Pode rodar de novo quantas vezes quiser: o que já está certo fica como está (usuários,
 # pastas, configuração que você mudou, firewall). Para trocar de versão use o atualizar.sh,
@@ -11,15 +11,17 @@
 # O que ele faz (passo a passo no docs/SERVIDOR.md, detalhes no LEIAME.md desta pasta):
 #  1. confere o sistema (Ubuntu 22.04 ou 24.04, 64 bits) e o pacote (nome e .sha256);
 #  2. instala do Ubuntu: ufw, unattended-upgrades, unzip, curl, rclone e o Caddy (do Ubuntu
-#     no 24.04; do repositório oficial do Caddy no 22.04, que não tem o Caddy). No 22.04, o
-#     rclone vem do Ubuntu 24.04 (o do 22.04 é antigo demais para o Google Drive): só ele, com
-#     a mesma assinatura do Ubuntu (LEIAME.md);
+#     no 24.04, componente universe; do repositório oficial do Caddy no 22.04, que não tem o
+#     Caddy, com a chave conferida pela impressão digital). No 22.04, o rclone vem do Ubuntu
+#     24.04 (o do 22.04 é antigo demais para o Google Drive): só ele, com a mesma assinatura
+#     do Ubuntu (LEIAME.md);
 #  3. acerta o fuso do servidor (o da escola);
 #  4. cria os usuários de sistema iclass (roda o IClass) e iclass-backup (cópia para o
 #     Google Drive), sem senha e sem shell;
 #  5. cria as pastas com dono e permissão certos: /opt/iclass (programa, só leitura para o
-#     IClass), /var/lib/iclass/{dados,conteudo,cursos-arquivados} (dados, só do IClass),
-#     /var/lib/iclass/backup-drive e /etc/iclass (configuração);
+#     IClass), /var/lib/iclass/app/{dados,conteudo,cursos-arquivados} (dados, só do IClass),
+#     /var/lib/iclass/backup-drive e /etc/iclass (configuração). Nas pastas dos usuários
+#     iclass e iclass-backup, quem cria e acerta o modo é o próprio usuário (comum.sh);
 #  6. instala o pacote em /opt/iclass/programa/<versão> e grava o versao-atual.txt;
 #  7. grava /etc/iclass/iclass.env (do iclass.env.modelo; nunca por cima do que existe),
 #     o Caddyfile (HTTPS automático, repasse para 127.0.0.1:3000), as unidades do systemd e
@@ -27,6 +29,9 @@
 #  8. firewall (ufw): só SSH (22 e a porta em que o SSH deste servidor escuta, lida com
 #     sshd -T), 80 e 443;
 #  9. liga o IClass, o Caddy e a cópia para o Drive, e espera o IClass responder.
+# Uma instalação, atualização ou restauração por vez (trava em /run/lock). Se o pacote trouxer
+# scripts/servidor/, estes scripts precisam ser os de dentro dele (um instalar.sh de um pacote
+# mais antigo gravaria scripts e unidades antigos por cima): --forcar passa por cima.
 # Códigos de saída: 0 deu certo; 1 falhou (a mensagem diz o que fazer); 2 uso errado.
 set -euo pipefail
 
@@ -37,6 +42,10 @@ source "$AQUI/comum.sh"
 readonly MARCA_CADDYFILE='# IClass: gerado pelo instalar.sh'
 readonly FUSO_PADRAO=America/Sao_Paulo
 readonly CADDY_CHAVE_URL=https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+# Impressão digital da chave "Caddy Web Server <contact@caddyserver.com>", a que assina o
+# repositório oficial do Caddy (a subchave de assinatura dela é a ABA1F9B8875A6661). A chave
+# baixada só vale se for esta: um servidor de download trocado não põe outra chave no apt.
+readonly CADDY_CHAVE_DIGITAL=65760C51EDEA2017CEA2CA15155B6D79CA56EA34
 readonly CADDY_REPOSITORIO='https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main'
 # Só no Ubuntu 22.04: de onde vem o rclone (o do Ubuntu 24.04) e a regra do apt que deixa vir
 # só ele.
@@ -52,6 +61,7 @@ Uso: sudo bash instalar.sh --pacote IClass-<versão>-linux-x64.zip [opções]
   --fuso <fuso>         fuso da escola (padrão: America/Sao_Paulo)
   --porta-ssh <número>  outra porta para o SSH no firewall (a do SSH deste servidor já
                         entra sozinha; use quando o instalador pedir)
+  --forcar              instala estes scripts mesmo que não sejam os que vêm no pacote
   --ajuda               mostra esta ajuda
 Sem --dominio e --email, o instalador pergunta (ou usa os da instalação anterior).
 FIM
@@ -61,6 +71,7 @@ PACOTE_ARG=''
 DOMINIO=''
 EMAIL=''
 FUSO=''
+FORCAR=0
 declare -a PORTAS_SSH=()
 
 ARGUMENTOS=("$@")
@@ -76,6 +87,7 @@ while [[ $# -gt 0 ]]; do
         --fuso=*) FUSO=${1#*=}; shift ;;
         --porta-ssh) PORTAS_SSH+=("$(iclass_valor_da_opcao "$1" "${2:-}")"); shift 2 ;;
         --porta-ssh=*) PORTAS_SSH+=("${1#*=}"); shift ;;
+        --forcar) FORCAR=1; shift ;;
         --simular) SIMULAR=1; shift ;;
         --ajuda|-h|--help) uso; exit 0 ;;
         *) printf 'Opção desconhecida: %s\n\n' "$1" >&2; uso >&2; exit 2 ;;
@@ -84,6 +96,7 @@ done
 
 iclass_preparar "${ARGUMENTOS[@]}"
 iclass_exigir_falsos apt-get systemctl ufw caddy useradd groupadd usermod getent chown timedatectl runuser curl sshd
+iclass_travar
 
 # --- 1. sistema e pacote -----------------------------------------------------------------
 
@@ -106,7 +119,7 @@ conferir_sistema() {
     arquitetura=$(uname -m)
     [[ $arquitetura == x86_64 ]] || iclass_falhar "Este servidor é $arquitetura; o pacote do IClass é para x86_64 (Intel/AMD 64 bits). Escolha um servidor x86_64 no provedor."
     if [[ $UBUNTU_VERSAO == 22.04 ]]; then
-        iclass_dizer 'Ubuntu 22.04: o Caddy vem do repositório oficial do Caddy, e o rclone (que faz o backup no Google Drive) vem do Ubuntu 24.04, porque o do 22.04 é antigo demais para o Google Drive. Para um servidor novo, prefira o Ubuntu 24.04.'
+        iclass_dizer 'Ubuntu 22.04: o Caddy vem do repositório oficial do Caddy (com a chave conferida), e o rclone (que faz o backup no Google Drive) vem do Ubuntu 24.04, porque o do 22.04 é antigo demais para o Google Drive. Para um servidor novo, prefira o Ubuntu 24.04.'
     fi
 }
 
@@ -232,21 +245,58 @@ instalar_pacotes() {
     apt_atualizar_lista
     apt_instalar ca-certificates curl gnupg unzip ufw unattended-upgrades rclone
     if [[ $CADDY_ORIGEM == oficial ]]; then
-        iclass_exigir_falsos gpg
-        local chave=$RAIZ/usr/share/keyrings/caddy-stable-archive-keyring.gpg
-        local lista=$RAIZ/etc/apt/sources.list.d/caddy-stable.list
-        if [[ ! -s $chave ]]; then
-            mkdir -p -- "$(dirname -- "$chave")"
-            curl -fsSL "$CADDY_CHAVE_URL" | gpg --dearmor --yes -o "$chave"
-            chmod 0644 "$chave"
-        fi
-        if iclass_gravar_se_mudou "$lista" 0644 "deb [signed-by=/usr/share/keyrings/caddy-stable-archive-keyring.gpg] $CADDY_REPOSITORIO"$'\n'; then
-            apt_atualizar_lista
-        fi
+        preparar_repositorio_do_caddy
     fi
     apt_instalar caddy
-    iclass_dizer "Caddy: do repositório $([[ $CADDY_ORIGEM == ubuntu ]] && printf 'do Ubuntu' || printf 'oficial do Caddy')."
+    if [[ $CADDY_ORIGEM == ubuntu ]]; then
+        iclass_dizer 'Caddy: do repositório do Ubuntu (componente universe, mantido pela comunidade do Ubuntu; as correções de segurança chegam pelas atualizações automáticas).'
+    else
+        iclass_dizer 'Caddy: do repositório oficial do Caddy.'
+    fi
     conferir_rclone_instalado
+}
+
+# Impressões digitais das chaves principais de um arquivo de chave (texto ou binário), uma
+# por linha. Num GNUPGHOME provisório: nada entra no chaveiro do root.
+digitais_da_chave() {
+    local arquivo=$1 casa saida
+    casa=$(mktemp -d)
+    saida=$(GNUPGHOME=$casa gpg --batch --quiet --show-keys --with-colons -- "$arquivo" 2> /dev/null) || saida=''
+    rm -rf -- "$casa"
+    awk -F: '$1 == "pub" { principal = 1; next } $1 == "fpr" && principal { print $10 } { principal = 0 }' <<< "$saida"
+}
+
+# Repositório oficial do Caddy (Ubuntu 22.04): a chave só entra no apt se a impressão digital
+# for a fixada aqui (CADDY_CHAVE_DIGITAL). Uma chave que já estava no lugar também é
+# conferida a cada instalação; se não for a esperada, é baixada e conferida de novo.
+preparar_repositorio_do_caddy() {
+    iclass_exigir_falsos gpg
+    local chave=$RAIZ/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    local lista=$RAIZ/etc/apt/sources.list.d/caddy-stable.list
+    local baixada digitais casa
+    if [[ ! -s $chave || $(digitais_da_chave "$chave") != "$CADDY_CHAVE_DIGITAL" ]]; then
+        baixada=$(mktemp)
+        if ! curl -fsSL -o "$baixada" "$CADDY_CHAVE_URL"; then
+            rm -f -- "$baixada"
+            iclass_falhar "Não deu para baixar a chave do repositório do Caddy ($CADDY_CHAVE_URL). Confira a conexão do servidor e rode de novo. (No Ubuntu 24.04 o Caddy vem do próprio Ubuntu, sem essa chave.)"
+        fi
+        digitais=$(digitais_da_chave "$baixada")
+        if [[ $digitais != "$CADDY_CHAVE_DIGITAL" ]]; then
+            rm -f -- "$baixada"
+            iclass_falhar "A chave baixada do repositório do Caddy não é a esperada (impressão digital ${digitais:-ilegível}; a certa é $CADDY_CHAVE_DIGITAL). Nada foi instalado do repositório do Caddy. Tente de novo mais tarde; se continuar, use um servidor com o Ubuntu 24.04, em que o Caddy vem do próprio Ubuntu."
+        fi
+        mkdir -p -- "$(dirname -- "$chave")"
+        casa=$(mktemp -d)
+        if ! GNUPGHOME=$casa gpg --batch --dearmor < "$baixada" | iclass_gravar_atomico "$chave" 0644; then
+            rm -rf -- "$casa" "$baixada"
+            iclass_falhar 'Não deu para gravar a chave do repositório do Caddy.'
+        fi
+        rm -rf -- "$casa" "$baixada"
+        iclass_dizer "Chave do repositório do Caddy conferida ($CADDY_CHAVE_DIGITAL)."
+    fi
+    if iclass_gravar_se_mudou "$lista" 0644 "deb [signed-by=/usr/share/keyrings/caddy-stable-archive-keyring.gpg] $CADDY_REPOSITORIO"$'\n'; then
+        apt_atualizar_lista
+    fi
 }
 
 # O rclone que ficou instalado serve para o Google Drive? Sem ele, o backup no Drive não
@@ -296,7 +346,7 @@ criar_usuarios() {
     if getent passwd "$ICLASS_USUARIO" > /dev/null; then
         iclass_dizer "Usuário $ICLASS_USUARIO: já existe."
     else
-        useradd --system --gid "$ICLASS_USUARIO" --home-dir /var/lib/iclass --no-create-home \
+        useradd --system --gid "$ICLASS_USUARIO" --home-dir /var/lib/iclass/app --no-create-home \
             --shell /usr/sbin/nologin --comment 'IClass' "$ICLASS_USUARIO"
         iclass_dizer "Usuário $ICLASS_USUARIO: criado (sem senha e sem shell)."
     fi
@@ -311,26 +361,53 @@ criar_usuarios() {
     usermod -a -G "$ICLASS_USUARIO" "$ICLASS_USUARIO_BACKUP"
 }
 
+# As pastas de dados do jeito antigo (direto em /var/lib/iclass, de uma instalação de teste
+# feita antes do app/) vão para /var/lib/iclass/app, com o IClass desligado. Nada é apagado;
+# uma pasta que já existe em app/ não é trocada (o instalador avisa).
+mover_pastas_antigas() {
+    local nome antiga nova
+    for nome in dados conteudo cursos-arquivados; do
+        antiga=$VARLIB/$nome
+        nova=$APP_DIR/$nome
+        [[ -d $antiga && ! -L $antiga ]] || continue
+        if [[ -e $nova || -L $nova ]]; then
+            iclass_aviso "a pasta $antiga (do jeito antigo) ficou onde estava, porque $nova já existe. O IClass usa a de app/; confira as duas antes de apagar alguma."
+            continue
+        fi
+        if systemctl is-active --quiet "$ICLASS_SERVICO"; then
+            systemctl stop "$ICLASS_SERVICO"
+        fi
+        # rename: a pasta inteira, sem seguir link nenhum (no destino, um link no lugar seria
+        # trocado, nunca seguido).
+        mv -T -- "$antiga" "$nova"
+        iclass_dizer "Pasta $antiga movida para $nova."
+        ICLASS_MUDOU=1
+    done
+}
+
 criar_pastas() {
     iclass_titulo 'Pastas'
     iclass_pasta "$OPT_ICLASS" root root 0755
     iclass_pasta "$PROGRAMA" root root 0755
     iclass_pasta "$SCRIPTS_INSTALADOS" root root 0755
-    iclass_pasta "$VARLIB" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
-    iclass_pasta "$DADOS" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
-    iclass_pasta "$CONTEUDO" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
-    iclass_pasta "$ARQUIVADOS" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
+    # /var/lib/iclass é do root: o IClass não renomeia nem troca nada aqui (nem a pasta da
+    # cópia para o Drive). O grupo iclass só atravessa (o iclass-backup está nele).
+    iclass_pasta "$VARLIB" root "$ICLASS_USUARIO" 0750
+    # app/: a única pasta em que o IClass escreve (ReadWritePaths do iclass.service), com as
+    # três pastas de dados juntas (o "Restaurar backup" da tela Sistema troca pastas nela).
+    iclass_pasta "$APP_DIR" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
+    mover_pastas_antigas
+    iclass_pasta_do_usuario "$DADOS" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
+    iclass_pasta_do_usuario "$CONTEUDO" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
+    iclass_pasta_do_usuario "$ARQUIVADOS" "$ICLASS_USUARIO" "$ICLASS_USUARIO" 0750
     # setgid: o que o iclass-backup grava aqui (estado.json, conferencia.json) fica no grupo
     # iclass, e o IClass consegue ler a situação da cópia.
     iclass_pasta "$DRIVE_DIR" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO" 2750
-    iclass_pasta "$DRIVE_DIR/cache" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO_BACKUP" 0700
+    iclass_pasta_do_usuario "$DRIVE_DIR/cache" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO_BACKUP" 0700
     iclass_pasta "$ETC_ICLASS" root "$ICLASS_USUARIO" 0750
     iclass_pasta "$RCLONE_DIR" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO_BACKUP" 0700
-    if [[ -f $RCLONE_CONF ]]; then
-        chown "$ICLASS_USUARIO_BACKUP:$ICLASS_USUARIO_BACKUP" "$RCLONE_CONF"
-        chmod 0600 "$RCLONE_CONF"
-    fi
-    iclass_dizer 'Programa em /opt/iclass (só leitura para o IClass); dados em /var/lib/iclass; configuração em /etc/iclass.'
+    iclass_arquivo_do_usuario "$RCLONE_CONF" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO_BACKUP" 0600
+    iclass_dizer 'Programa em /opt/iclass (só leitura para o IClass); dados em /var/lib/iclass/app; configuração em /etc/iclass.'
 }
 
 # --- 5. programa --------------------------------------------------------------------------
@@ -347,6 +424,32 @@ instalar_programa() {
     iclass_gravar_atomico "$PONTEIRO" 0644 < <(printf '%s\n' "$PACOTE_VERSAO")
     iclass_dizer "Instalado em $PROGRAMA/$PACOTE_VERSAO."
     ICLASS_MUDOU=1
+}
+
+# Os scripts que estão rodando são os que vêm dentro do pacote? A partir do N8b o pacote leva
+# scripts/servidor/; um instalar.sh de outro pacote (um mais antigo, por exemplo) gravaria os
+# scripts e as unidades dele por cima dos que vêm com esta versão. Rodando de
+# /opt/iclass/scripts, nada é copiado por cima (só as unidades, que são as de lá).
+conferir_scripts_do_pacote() {
+    [[ $AQUI != "$SCRIPTS_INSTALADOS" ]] || return 0
+    local nome
+    local -a no_pacote=() diferentes=()
+    mapfile -t no_pacote < <(unzip -Z1 "$PACOTE" 2> /dev/null | sed -n 's#^scripts/servidor/\([^/][^/]*\)$#\1#p')
+    [[ ${#no_pacote[@]} -gt 0 ]] || return 0
+    for nome in "${no_pacote[@]}"; do
+        if [[ ! -f $AQUI/$nome ]] || ! unzip -p "$PACOTE" "scripts/servidor/$nome" | cmp -s - "$AQUI/$nome"; then
+            diferentes+=("$nome")
+        fi
+    done
+    for nome in "${ICLASS_ARQUIVOS_SCRIPTS[@]}" "${ICLASS_ARQUIVOS_MODELOS[@]}"; do
+        if ! printf '%s\n' "${no_pacote[@]}" | grep -qxF -- "$nome"; then diferentes+=("$nome"); fi
+    done
+    [[ ${#diferentes[@]} -gt 0 ]] || return 0
+    if [[ $FORCAR == 1 ]]; then
+        iclass_aviso "estes scripts não são os do pacote $PACOTE_VERSAO (diferem: ${diferentes[*]}); instalando assim mesmo (--forcar)."
+        return 0
+    fi
+    iclass_falhar "Estes scripts ($AQUI) não são os que vêm dentro do pacote $PACOTE_VERSAO (diferem: ${diferentes[*]}). Instalados, eles gravariam scripts e unidades de outra versão por cima. Use o instalar.sh de dentro deste pacote (docs/SERVIDOR.md, passo 4) ou, se tiver certeza, rode de novo com --forcar. Nada foi mudado."
 }
 
 # --- 6. configuração ---------------------------------------------------------------------
@@ -382,11 +485,21 @@ configurar_env() {
         if [[ $(iclass_valor ICLASS_URL_PUBLICA) != "https://$DOMINIO" ]]; then trocar_no_env ICLASS_URL_PUBLICA "https://$DOMINIO"; mudou=0; fi
         if [[ $(iclass_valor ICLASS_EMAIL_AVISOS) != "$EMAIL" ]]; then trocar_no_env ICLASS_EMAIL_AVISOS "$EMAIL"; mudou=0; fi
         if [[ $(iclass_valor TZ) != "$FUSO" ]]; then trocar_no_env TZ "$FUSO"; mudou=0; fi
-        if [[ $mudou == 0 ]]; then iclass_dizer 'Atualizada (endereço, e-mail ou fuso); o resto ficou como estava.'
+        # As pastas de dados são fixas: a unidade do systemd só deixa o IClass escrever nelas.
+        local chave pasta
+        for chave in ICLASS_DATA_DIR ICLASS_CONTENT_DIR ICLASS_ARCHIVE_DIR; do
+            case $chave in
+                ICLASS_DATA_DIR) pasta=/var/lib/iclass/app/dados ;;
+                ICLASS_CONTENT_DIR) pasta=/var/lib/iclass/app/conteudo ;;
+                ICLASS_ARCHIVE_DIR) pasta=/var/lib/iclass/app/cursos-arquivados ;;
+            esac
+            if [[ $(iclass_valor "$chave") != "$pasta" ]]; then trocar_no_env "$chave" "$pasta"; mudou=0; fi
+        done
+        if [[ $mudou == 0 ]]; then iclass_dizer 'Atualizada (endereço, e-mail, fuso ou pastas de dados); o resto ficou como estava.'
         else iclass_dizer 'Já existia: ficou como estava.'
         fi
     fi
-    chown "root:$ICLASS_USUARIO" "$ENV_FILE"
+    chown -h -- "root:$ICLASS_USUARIO" "$ENV_FILE"
     chmod 0640 "$ENV_FILE"
     iclass_ler_env
     if [[ -n $(iclass_valor TEST_MODE) ]]; then
@@ -561,6 +674,7 @@ conferir_dns() {
 
 conferir_sistema
 iclass_conferir_pacote "$PACOTE_ARG"
+conferir_scripts_do_pacote
 VERSAO_ATUAL=$(iclass_ler_versao "$PONTEIRO")
 if [[ -n $VERSAO_ATUAL && $VERSAO_ATUAL != "$PACOTE_VERSAO" ]]; then
     iclass_falhar "O IClass $VERSAO_ATUAL já está instalado aqui. Para passar para a $PACOTE_VERSAO, use: sudo /opt/iclass/scripts/atualizar.sh --pacote $PACOTE (ele faz o backup antes e volta sozinho se der errado)."
@@ -574,9 +688,9 @@ AVISO_SSH=0
 instalar_pacotes
 configurar_atualizacoes
 timedatectl set-timezone "$FUSO"
+ICLASS_MUDOU=0
 criar_usuarios
 criar_pastas
-ICLASS_MUDOU=0
 iclass_instalar_scripts "$AQUI"
 if [[ $SCRIPTS_MUDARAM == 1 || $UNIDADES_MUDARAM == 1 ]]; then ICLASS_MUDOU=1; fi
 instalar_programa

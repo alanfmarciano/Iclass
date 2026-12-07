@@ -4,17 +4,26 @@
 # rodar agora: sudo /opt/iclass/scripts/backup-drive.sh
 #
 # Manda para o remoto cifrado iclass-cripto (configurar-drive.sh), só copiando:
-#   backups/            os ZIP de /var/lib/iclass/dados/backups e o .sha256 de cada um (o
+#   backups/            os ZIP de /var/lib/iclass/app/dados/backups e o .sha256 de cada um (o
 #                       backup automático diário do IClass e os de antes de atualizar). Um
 #                       ZIP que já está no Drive nunca é trocado (--immutable): se o daqui
 #                       mudou, a cópia falha e avisa, em vez de estragar a cópia boa;
 #   arquivos/uploads/   os arquivos enviados ao IClass (ficam fora do backup automático);
 #   arquivos/entregas/  os trabalhos dos alunos (também fora de todo backup ZIP);
-#   substituidos/<data>/ a versão de antes de um arquivo de uploads ou entregas que mudou.
+#   substituidos/<data>/ a versão de antes de um arquivo de uploads ou entregas que mudou
+#                       (<data> é a hora da cópia em que ela foi substituída).
 # Nunca apaga nada deste servidor. No Drive, apaga só o que passou de
-# ICLASS_DRIVE_GUARDAR_DIAS (iclass.env; padrão 90, 0 = guardar para sempre) em backups/ e
-# substituidos/, e só quando o Drive tem pelo menos 3 backups mais novos que isso. arquivos/
-# nunca é apagado no Drive.
+# ICLASS_DRIVE_GUARDAR_DIAS (iclass.env; padrão 90, 0 = guardar para sempre): em backups/,
+# pela data do backup; em substituidos/, pela data em que a versão foi substituída (o nome
+# da pasta), nunca pela data do arquivo. E só quando o Drive tem pelo menos 3 backups mais
+# novos que o prazo. arquivos/ nunca é apagado no Drive.
+#
+# A pasta de dados é do IClass (que fica na internet). Um IClass invadido poderia trocar
+# dados/uploads por um link para outra pasta do servidor (a do rclone.conf, por exemplo) e
+# fazer o iclass-backup mandar o que está lá para o Drive. Por isso: uma pasta de origem que
+# é um link (ou que passa por um link) não é copiada (a cópia falha e diz qual); o rclone
+# nunca segue os links de dentro dela (sem --copy-links), não sai do disco dela
+# (--one-file-system) e nunca manda um arquivo chamado rclone.conf*.
 #
 # Situação da última cópia em /var/lib/iclass/backup-drive/estado.json (a tela Sistema do
 # IClass lê; formato no LEIAME.md). Códigos de saída: 0 copiou (ou não está configurado,
@@ -79,6 +88,8 @@ explicar_erro() {
     linha=$(grep -E 'ERROR|Failed|error' "$LOG" | tail -n 1) || linha=''
     [[ -n $linha ]] || linha=$(tail -n 1 "$LOG" 2> /dev/null) || linha=''
     case $linha in
+        *invalid_client*)
+            printf '%s' 'O Google recusou o cliente OAuth do backup (o ID ou a chave secreta do cliente não valem mais: a chave foi trocada ou o cliente foi apagado no Google Cloud). Confira o cliente (docs/SERVIDOR.md, passo 7) e refaça a ligação com ele: sudo /opt/iclass/scripts/configurar-drive.sh --religar --novo-cliente' ;;
         *invalid_grant*|*"token expired"*|*"Token has been expired"*|*unauthorized_client*)
             printf '%s' 'O Google recusou o acesso (a autorização venceu ou foi retirada). Refaça a ligação: sudo /opt/iclass/scripts/configurar-drive.sh --religar' ;;
         *storageQuotaExceeded*|*quotaExceeded*|*"storage quota"*)
@@ -88,9 +99,10 @@ explicar_erro() {
         *"no such host"*|*"dial tcp"*|*timeout*|*"connection refused"*|*"network is unreachable"*)
             printf '%s' 'Sem conexão com o Google Drive. A cópia tenta de novo no próximo horário.' ;;
         *)
+            # A linha passa pelo filtro de segredos (o token e a chave saem, o resto fica).
+            linha=$(iclass_sem_segredos <<< "$linha")
             linha=${linha:0:300}
-            if [[ $linha =~ [Tt]oken|[Ss]ecret|[Pp]assword ]]; then linha='(detalhe omitido)'; fi
-            printf 'A cópia para o Google Drive falhou: %s' "${linha:-erro sem mensagem}" ;;
+            printf 'A cópia para o Google Drive falhou: %s. Veja o resto com: sudo journalctl -u iclass-backup-drive -n 50' "${linha:-erro sem mensagem}" ;;
     esac
 }
 
@@ -153,19 +165,42 @@ if (( GUARDAR_DIAS > 0 )); then
     # Só o que ainda está dentro do prazo: o que já saiu do Drive pela idade não volta.
     FILTRO_IDADE=(--max-age "${GUARDAR_DIAS}d")
 fi
-declare -a OPCOES=(--log-level ERROR --retries 3 --low-level-retries 10 --transfers 2 --checkers 4)
+# Sem --copy-links/--links: um link de dentro da pasta é pulado, nunca seguido. Nada sai do
+# disco da pasta de dados, e nada chamado rclone.conf* vai para o Drive (a configuração do
+# rclone, com o acesso ao Drive e a senha da cifra, nunca vai junto com os backups).
+declare -a OPCOES=(--log-level ERROR --retries 3 --low-level-retries 10 --transfers 2 --checkers 4 --one-file-system)
+declare -a RECUSADAS=()
+
+# A pasta de origem existe e é ela mesma (nenhum link no caminho)? Devolve 1 quando ela não
+# existe (nada a copiar); 2 quando é (ou passa por) um link: anotada em RECUSADAS. Com a
+# própria pasta de dados trocada por um link, nada dela é copiado.
+origem_segura() {
+    local pasta=$1
+    if [[ ${#RECUSADAS[@]} -gt 0 && ${RECUSADAS[0]} == "$DADOS" ]]; then return 1; fi
+    if [[ -L $DADOS ]] || { [[ -e $DADOS ]] && ! iclass_caminho_sem_link "$DADOS"; }; then
+        RECUSADAS=("$DADOS")
+        return 2
+    fi
+    if [[ ! -e $pasta && ! -L $pasta ]]; then return 1; fi
+    if [[ ! -d $pasta ]] || ! iclass_caminho_sem_link "$pasta"; then
+        RECUSADAS+=("$pasta")
+        return 2
+    fi
+    return 0
+}
 
 ETAPA=backups
-if [[ -d $DADOS/backups ]]; then
+if origem_segura "$DADOS/backups"; then
     rodar_rclone copy "${OPCOES[@]}" --immutable "${FILTRO_IDADE[@]}" \
-        --include '*.zip' --include '*.zip.sha256' "$DADOS/backups" "$ICLASS_REMOTO_CRIPTO:backups"
+        --filter '- rclone.conf*' --filter '+ *.zip' --filter '+ *.zip.sha256' --filter '- **' \
+        "$DADOS/backups" "$ICLASS_REMOTO_CRIPTO:backups"
 fi
 
 ETAPA=arquivos
 SUBSTITUIDOS="$ICLASS_REMOTO_CRIPTO:substituidos/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
 for PASTA in uploads entregas; do
-    [[ -d $DADOS/$PASTA ]] || continue
-    rodar_rclone copy "${OPCOES[@]}" --exclude '.recebendo/**' \
+    origem_segura "$DADOS/$PASTA" || continue
+    rodar_rclone copy "${OPCOES[@]}" --filter '- .recebendo/**' --filter '- rclone.conf*' \
         --backup-dir "$SUBSTITUIDOS/$PASTA" "$DADOS/$PASTA" "$ICLASS_REMOTO_CRIPTO:arquivos/$PASTA"
 done
 
@@ -175,16 +210,34 @@ NO_DRIVE=$(grep -c . <<< "$LISTA" || true)
 if (( GUARDAR_DIAS > 0 )); then
     RECENTES=$(iclass_rclone lsf --files-only --include '*.zip' --max-age "${GUARDAR_DIAS}d" "$ICLASS_REMOTO_CRIPTO:backups" 2>> "$LOG") || RECENTES=''
     if (( $(grep -c . <<< "$RECENTES" || true) >= MINIMO_RECENTES )); then
+        # backups/: pela data do arquivo (a hora em que o IClass fez o backup).
         rodar_rclone delete --log-level ERROR --min-age "${GUARDAR_DIAS}d" "$ICLASS_REMOTO_CRIPTO:backups"
+        # substituidos/<data>/: pela <data> do nome, a hora da cópia em que a versão foi
+        # substituída. A data do arquivo não serve: o --backup-dir guarda a data original, e
+        # a versão de antes de um arquivo antigo sairia do Drive na mesma hora em que entrou.
         PASTAS=$(iclass_rclone lsf --dirs-only "$ICLASS_REMOTO_CRIPTO:" 2>> "$LOG") || PASTAS=''
         if grep -qx 'substituidos/' <<< "$PASTAS"; then
-            rodar_rclone delete --log-level ERROR --min-age "${GUARDAR_DIAS}d" --rmdirs "$ICLASS_REMOTO_CRIPTO:substituidos"
+            LIMITE=$(date -u -d "-${GUARDAR_DIAS} days" +%Y-%m-%dT%H-%M-%SZ)
+            DATAS=$(iclass_rclone lsf --dirs-only "$ICLASS_REMOTO_CRIPTO:substituidos" 2>> "$LOG") || DATAS=''
+            while IFS= read -r DATA; do
+                DATA=${DATA%/}
+                [[ $DATA =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$ ]] || continue
+                if [[ $DATA < "$LIMITE" ]]; then
+                    rodar_rclone purge --log-level ERROR "$ICLASS_REMOTO_CRIPTO:substituidos/$DATA"
+                fi
+            done <<< "$DATAS"
         fi
         LISTA=$(iclass_rclone lsf --files-only --include '*.zip' "$ICLASS_REMOTO_CRIPTO:backups" 2>> "$LOG") || LISTA=''
         NO_DRIVE=$(grep -c . <<< "$LISTA" || true)
     else
         iclass_aviso "o Drive tem menos de $MINIMO_RECENTES backups dos últimos $GUARDAR_DIAS dias: nada antigo foi apagado de lá."
     fi
+fi
+
+if [[ ${#RECUSADAS[@]} -gt 0 ]]; then
+    ETAPA=arquivos
+    MENSAGEM_FALHA="Por segurança, não foi para o Google Drive: ${RECUSADAS[*]}. Devia ser uma pasta do IClass, mas é (ou passa por) um link para outro lugar do servidor, o que o IClass nunca faz sozinho. O que não passa por link foi copiado. Veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."
+    exit 1
 fi
 
 iclass_agora_utc > "$DRIVE_DIR/ultimo-sucesso.txt.tmp"

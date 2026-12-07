@@ -89,10 +89,17 @@ iclass_preparar() {
     OPT_ICLASS=$RAIZ/opt/iclass
     PROGRAMA=$OPT_ICLASS/programa
     SCRIPTS_INSTALADOS=$OPT_ICLASS/scripts
+    # /var/lib/iclass é do root. As três pastas de dados ficam juntas em app/, a única pasta
+    # em que o IClass escreve (ReadWritePaths do iclass.service): o "Restaurar backup" da
+    # tela Sistema troca uma pasta de dados por outra criando a pasta de preparo AO LADO dela
+    # (backend/utils/backup.js, swapFolder) e renomeando, o que só funciona com a pasta-mãe
+    # gravável e no mesmo ponto de montagem. A situação da cópia para o Drive (backup-drive)
+    # fica fora de app/: o IClass só lê.
     VARLIB=$RAIZ/var/lib/iclass
-    DADOS=$VARLIB/dados
-    CONTEUDO=$VARLIB/conteudo
-    ARQUIVADOS=$VARLIB/cursos-arquivados
+    APP_DIR=$VARLIB/app
+    DADOS=$APP_DIR/dados
+    CONTEUDO=$APP_DIR/conteudo
+    ARQUIVADOS=$APP_DIR/cursos-arquivados
     DRIVE_DIR=$VARLIB/backup-drive
     ETC_ICLASS=$RAIZ/etc/iclass
     ENV_FILE=$ETC_ICLASS/iclass.env
@@ -106,7 +113,8 @@ iclass_preparar() {
     REGISTRO_ATUALIZACAO=$PROGRAMA/ultima-atualizacao.txt
     ESTADO_DRIVE=$DRIVE_DIR/estado.json
     PAUSA_DRIVE=$DRIVE_DIR/pausado
-    # Trava do atualizar.sh em /run/lock (some quando o servidor reinicia).
+    # Trava do instalar.sh, do atualizar.sh e do restaurar-do-drive.sh em /run/lock (some
+    # quando o servidor reinicia): um por vez.
     TRAVA_ATUALIZACAO=$RAIZ/run/lock/iclass-atualizar.lock
 }
 
@@ -229,12 +237,85 @@ iclass_copiar_se_mudou() {
     return 0
 }
 
-# Pasta com dono, grupo e modo certos (sem mexer no que está dentro).
+# Regra destes scripts, que rodam como root: o root nunca segue um link simbólico numa pasta
+# que outro usuário controla. O iclass (o IClass, que fica na internet) controla
+# /var/lib/iclass/app e tudo dentro; o iclass-backup controla /var/lib/iclass/backup-drive e
+# /etc/iclass/rclone. Nessas pastas, o dono pode trocar uma pasta ou um arquivo por um link
+# para /etc/shadow a qualquer hora: um chown, chmod ou ">" do root nesse caminho mudaria o
+# arquivo do sistema. Por isso:
+#   - iclass_pasta só serve para pasta cuja pasta-mãe é do root (só o root troca o que tem
+#     nela), e mesmo assim recusa um link e usa chown -h;
+#   - dentro das pastas dos usuários, quem cria, muda o modo e grava é o próprio dono
+#     (runuser): um link que ele plantou só leva aonde ele já escreve. O root só faz chown -h
+#     (que nunca segue link), e só quando o dono está errado.
+
+# Roda um comando como <usuário>, a partir da pasta /, sem shell de login.
+iclass_como() {
+    local usuario=$1
+    shift
+    (cd / && runuser -u "$usuario" -- "$@")
+}
+
+# Pasta numa pasta-mãe do root: cria se faltar e acerta dono, grupo e modo (sem mexer no que
+# está dentro). Um link no lugar é recusado, nunca seguido.
 iclass_pasta() {
     local caminho=$1 dono=$2 grupo=$3 modo=$4
+    [[ ! -L $caminho ]] || iclass_falhar "$caminho é um link (atalho) para outro lugar, e devia ser uma pasta. Por segurança nada foi mudado nele. Veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."
     mkdir -p -- "$caminho"
-    chown "$dono:$grupo" "$caminho"
-    chmod "$modo" "$caminho"
+    [[ -d $caminho && ! -L $caminho ]] || iclass_falhar "$caminho devia ser uma pasta. Nada foi mudado nele."
+    chown -h -- "$dono:$grupo" "$caminho"
+    chmod -- "$modo" "$caminho"
+}
+
+# Pasta dentro de uma pasta de <dono> (que ele pode trocar por um link a qualquer hora):
+# criada e com o modo acertado pelo próprio dono. Se ela existe com outro dono ou grupo
+# (criada à mão como root, por exemplo), o root acerta com chown -h, que nunca segue link.
+iclass_pasta_do_usuario() {
+    local caminho=$1 dono=$2 grupo=$3 modo=$4 atual
+    [[ ! -L $caminho ]] || iclass_falhar "$caminho é um link (atalho) para outro lugar, e devia ser uma pasta. Por segurança nada foi mudado nele. Veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."
+    if [[ ! -e $caminho ]]; then
+        iclass_como "$dono" mkdir -p -- "$caminho" || iclass_falhar "Não deu para criar a pasta $caminho (como o usuário $dono)."
+    fi
+    [[ -d $caminho && ! -L $caminho ]] || iclass_falhar "$caminho devia ser uma pasta. Nada foi mudado nele."
+    atual=$(stat -c '%U:%G' -- "$caminho")
+    if [[ $atual != "$dono:$grupo" ]]; then
+        chown -h -- "$dono:$grupo" "$caminho"
+    fi
+    iclass_como "$dono" chmod -- "$modo" "$caminho" || iclass_falhar "Não deu para acertar a permissão de $caminho."
+}
+
+# Arquivo dentro de uma pasta de <dono>, quando existe: o mesmo cuidado da pasta. Um link,
+# ou um arquivo com mais de um nome (link "duro" para outro arquivo), é recusado.
+iclass_arquivo_do_usuario() {
+    local caminho=$1 dono=$2 grupo=$3 modo=$4 atual
+    [[ ! -L $caminho ]] || iclass_falhar "$caminho é um link (atalho) para outro lugar, e devia ser um arquivo. Por segurança nada foi mudado nele. Veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."
+    [[ -e $caminho ]] || return 0
+    [[ -f $caminho ]] || iclass_falhar "$caminho devia ser um arquivo. Nada foi mudado nele."
+    [[ $(stat -c %h -- "$caminho") == 1 ]] || iclass_falhar "$caminho tem outro nome no disco (link duro). Por segurança nada foi mudado nele."
+    atual=$(stat -c '%U:%G' -- "$caminho")
+    if [[ $atual != "$dono:$grupo" ]]; then
+        chown -h -- "$dono:$grupo" "$caminho"
+    fi
+    iclass_como "$dono" chmod -- "$modo" "$caminho" || iclass_falhar "Não deu para acertar a permissão de $caminho."
+}
+
+# Grava o que vem na entrada em <destino> como <usuário> (arquivo provisório renomeado no
+# fim), numa pasta desse usuário.
+iclass_gravar_como() {
+    local usuario=$1 destino=$2 modo=$3
+    # shellcheck disable=SC2016 # o $1 e o $2 são do bash de dentro
+    iclass_como "$usuario" bash -c 'set -eu; t=$(mktemp "$1.XXXXXX"); if cat > "$t" && chmod "$2" "$t" && mv -f -- "$t" "$1"; then exit 0; fi; rm -f -- "$t"; exit 1' iclass-gravar "$destino" "$modo" \
+        || iclass_falhar "Não deu para gravar $destino (disco cheio ou sem permissão?)."
+}
+
+# Uma operação por vez: instalar.sh, atualizar.sh e restaurar-do-drive.sh pegam a mesma
+# trava (/run/lock/iclass-atualizar.lock, some quando o servidor reinicia). Aberta para
+# acrescentar (nunca apaga o conteúdo de nada), e um link no lugar dela é recusado.
+iclass_travar() {
+    mkdir -p -- "$(dirname -- "$TRAVA_ATUALIZACAO")"
+    [[ ! -L $TRAVA_ATUALIZACAO ]] || iclass_falhar "A trava $TRAVA_ATUALIZACAO é um link (atalho). Apague com: sudo rm $TRAVA_ATUALIZACAO e rode de novo."
+    exec 9>> "$TRAVA_ATUALIZACAO"
+    flock -n 9 || iclass_falhar 'Já há uma instalação, atualização ou restauração do IClass rodando neste servidor. Espere ela terminar e rode de novo.'
 }
 
 # Valor de uma opção da linha de comando (--opcao valor): recusa a opção sem valor.
@@ -415,7 +496,7 @@ iclass_node() {
     declare -p ICLASS_ENV > /dev/null 2>&1 || iclass_ler_env
     pasta=$PROGRAMA/$versao
     [[ -x $pasta/node/node ]] || iclass_falhar "A versão $versao não está instalada em $pasta."
-    local -a ambiente=("PATH=$ICLASS_PATH_PADRAO" "HOME=$VARLIB" 'LANG=C.UTF-8')
+    local -a ambiente=("PATH=$ICLASS_PATH_PADRAO" "HOME=$APP_DIR" 'LANG=C.UTF-8')
     for chave in "${!ICLASS_ENV[@]}"; do
         case $chave in
             TEST_MODE|PATH|HOME|ICLASS_DATA_DIR|ICLASS_CONTENT_DIR|ICLASS_ARCHIVE_DIR) ;;
@@ -594,6 +675,22 @@ iclass_sem_segredos() {
         -e 's/GOCSPX-[A-Za-z0-9_-]+/(omitido)/g' \
         -e 's/ya29\.[A-Za-z0-9._-]+/(omitido)/g' \
         -e 's/\b1\/\/[A-Za-z0-9._-]{8,}/(omitido)/g'
+}
+
+# iclass_rclone com a saída de erro passando pelo filtro de segredos (a saída normal fica
+# como está, para quem lê a lista). Devolve o código do rclone.
+iclass_rclone_sem_segredos() {
+    local codigo=0
+    { iclass_rclone "$@" 2>&1 1>&3 3>&- | iclass_sem_segredos >&2; } 3>&1 || codigo=$?
+    return "$codigo"
+}
+
+# O caminho é ele mesmo, sem nenhum link no meio (o que o rclone vai ler é o que o caminho
+# diz, e não outra pasta para onde um link aponta)?
+iclass_caminho_sem_link() {
+    local caminho=$1 real
+    real=$(realpath -e -- "$caminho" 2> /dev/null) || return 1
+    [[ $real == "$caminho" ]]
 }
 
 # A configuração do rclone tem o remoto cifrado do IClass?

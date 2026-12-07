@@ -78,15 +78,18 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         const raiz = s.raiz;
         const log = s.log();
 
-        // Pastas e permissões (o dono vai pelo chown, anotado no registro).
+        // Pastas e permissões (o dono vai pelo chown -h, que nunca segue link, anotado no
+        // registro). /var/lib/iclass é do root; as três pastas de dados ficam juntas em app/,
+        // a única pasta em que o IClass escreve.
         const pastas = {
             'opt/iclass': ['0755', 'root:root'],
             'opt/iclass/programa': ['0755', 'root:root'],
             'opt/iclass/scripts': ['0755', 'root:root'],
-            'var/lib/iclass': ['0750', 'iclass:iclass'],
-            'var/lib/iclass/dados': ['0750', 'iclass:iclass'],
-            'var/lib/iclass/conteudo': ['0750', 'iclass:iclass'],
-            'var/lib/iclass/cursos-arquivados': ['0750', 'iclass:iclass'],
+            'var/lib/iclass': ['0750', 'root:iclass'],
+            'var/lib/iclass/app': ['0750', 'iclass:iclass'],
+            'var/lib/iclass/app/dados': ['0750', 'iclass:iclass'],
+            'var/lib/iclass/app/conteudo': ['0750', 'iclass:iclass'],
+            'var/lib/iclass/app/cursos-arquivados': ['0750', 'iclass:iclass'],
             'var/lib/iclass/backup-drive': ['2750', 'iclass-backup:iclass'],
             'var/lib/iclass/backup-drive/cache': ['2700', 'iclass-backup:iclass-backup'],
             'etc/iclass': ['0750', 'root:iclass'],
@@ -95,12 +98,22 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         Object.entries(pastas).forEach(([pasta, [esperado, dono]]) => {
             const completo = path.join(raiz, pasta);
             assert.equal(modo(completo), esperado, pasta);
-            assert.ok(log.includes(`chown ${dono} ${completo}`), `chown ${dono} ${pasta}`);
+            assert.ok(log.includes(`chown -h -- ${dono} ${completo}`), `chown -h -- ${dono} ${pasta}`);
         });
+        assert.equal(log.some(linha => /^chown (?!-h -- |-R root:root )/.test(linha)), false, 'todo chown do instalador é -h (ou -R root:root no programa)');
+        // Dentro das pastas dos usuários, quem cria e acerta o modo é o próprio dono.
+        ['dados', 'conteudo', 'cursos-arquivados'].forEach(nome => {
+            const completo = path.join(raiz, 'var/lib/iclass/app', nome);
+            assert.ok(log.includes(`runuser -u iclass -- mkdir -p -- ${completo}`), nome);
+            assert.ok(log.includes(`runuser -u iclass -- chmod -- 0750 ${completo}`), nome);
+        });
+        assert.ok(log.includes(`runuser -u iclass-backup -- mkdir -p -- ${path.join(raiz, 'var/lib/iclass/backup-drive/cache')}`));
+        assert.ok(log.includes(`runuser -u iclass-backup -- chmod -- 0700 ${path.join(raiz, 'var/lib/iclass/backup-drive/cache')}`));
+        assert.equal(fs.existsSync(path.join(raiz, 'var/lib/iclass/dados')), false, 'nada no lugar antigo');
 
         // Usuários de sistema sem shell; o iclass-backup lê os backups pelo grupo iclass.
         assert.ok(log.includes('groupadd --system iclass'));
-        assert.ok(log.some(linha => /^useradd --system --gid iclass .*--shell \/usr\/sbin\/nologin .* iclass$/.test(linha)));
+        assert.ok(log.some(linha => /^useradd --system --gid iclass --home-dir \/var\/lib\/iclass\/app .*--shell \/usr\/sbin\/nologin .* iclass$/.test(linha)));
         assert.ok(log.some(linha => /^useradd --system --user-group .*--shell \/usr\/sbin\/nologin .* iclass-backup$/.test(linha)));
         assert.ok(log.includes('usermod -a -G iclass iclass-backup'));
         assert.ok(log.includes('timedatectl set-timezone America/Sao_Paulo'));
@@ -111,9 +124,9 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         assert.equal(modo(path.join(raiz, 'opt/iclass/programa/3.2.0/backend/server.js')), '0644');
         assert.ok(log.includes(`chown -R root:root ${path.join(raiz, 'opt/iclass/programa/.instalando-3.2.0')}`));
         assert.deepEqual(JSON.parse(ler(path.join(raiz, 'opt/iclass/programa/3.2.0/iclass-pastas.json'))), {
-            dados: path.join(raiz, 'var/lib/iclass/dados'),
-            conteudo: path.join(raiz, 'var/lib/iclass/conteudo'),
-            cursosArquivados: path.join(raiz, 'var/lib/iclass/cursos-arquivados'),
+            dados: path.join(raiz, 'var/lib/iclass/app/dados'),
+            conteudo: path.join(raiz, 'var/lib/iclass/app/conteudo'),
+            cursosArquivados: path.join(raiz, 'var/lib/iclass/app/cursos-arquivados'),
         });
         assert.deepEqual(fs.readdirSync(path.join(raiz, 'opt/iclass/programa')).sort(), ['3.2.0', 'versao-atual.txt']);
 
@@ -133,9 +146,10 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         const envArquivo = path.join(raiz, 'etc/iclass/iclass.env');
         const env = ler(envArquivo);
         assert.equal(modo(envArquivo), '0640');
-        assert.ok(log.includes(`chown root:iclass ${envArquivo}`));
+        assert.ok(log.includes(`chown -h -- root:iclass ${envArquivo}`));
         ['ICLASS_MODO=servidor', 'ICLASS_URL_PUBLICA=https://iclass.escola.com.br', 'ICLASS_HOST=127.0.0.1', 'PORT=3000',
-            'TZ=America/Sao_Paulo', 'ICLASS_EMAIL_AVISOS=alan@escola.com.br', 'ICLASS_DATA_DIR=/var/lib/iclass/dados']
+            'TZ=America/Sao_Paulo', 'ICLASS_EMAIL_AVISOS=alan@escola.com.br', 'ICLASS_DATA_DIR=/var/lib/iclass/app/dados',
+            'ICLASS_CONTENT_DIR=/var/lib/iclass/app/conteudo', 'ICLASS_ARCHIVE_DIR=/var/lib/iclass/app/cursos-arquivados']
             .forEach(linha => assert.ok(env.split('\n').includes(linha), linha));
         assert.doesNotMatch(env, /@[A-Z]+@|^\s*TEST_MODE/m);
 
@@ -149,6 +163,14 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         assert.match(caddy, /^\s*respond @controle 404$/m);
         assert.ok(caddy.indexOf('respond @controle') < caddy.indexOf('reverse_proxy'));
         assert.match(caddy, /reverse_proxy 127\.0\.0\.1:3000 \{/);
+        // O endereço de quem visita é o da conexão: um X-Real-IP ou Forwarded mandado pelo
+        // próprio visitante não passa para o IClass. E nada diz a quem visita que programas
+        // o servidor usa.
+        const repasse = /reverse_proxy 127\.0\.0\.1:3000 \{([^}]*)\}/.exec(caddy)[1];
+        assert.match(repasse, /^\s*header_up -X-Real-IP$/m);
+        assert.match(repasse, /^\s*header_up -Forwarded$/m);
+        assert.match(caddy, /^\s*-X-Powered-By$/m);
+        assert.match(caddy, /^\s*-Server$/m);
         assert.doesNotMatch(caddy, /@[A-Z]+@/);
         // Conferido pelo Caddy antes de ir para o lugar (o provisório não fica).
         const novo = path.join(raiz, 'etc/caddy/Caddyfile.iclass-novo');
@@ -162,7 +184,7 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         assert.equal(fs.existsSync(path.join(raiz, 'etc/apt/sources.list.d/caddy-stable.list')), false);
         assert.equal(fs.existsSync(path.join(raiz, 'etc/apt/sources.list.d/iclass-rclone-24-04.sources')), false, 'no 24.04 o rclone é o do próprio sistema');
         assert.equal(fs.existsSync(path.join(raiz, 'etc/apt/preferences.d/iclass-rclone-24-04.pref')), false);
-        assert.match(r.saida, /Caddy: do repositório do Ubuntu\./);
+        assert.match(r.saida, /Caddy: do repositório do Ubuntu \(componente universe, mantido pela comunidade do Ubuntu; as correções de segurança chegam pelas atualizações automáticas\)\./);
         assert.match(ler(path.join(raiz, 'etc/apt/apt.conf.d/20auto-upgrades')), /APT::Periodic::Unattended-Upgrade "1";/);
         const atualizacoes = ler(path.join(raiz, 'etc/apt/apt.conf.d/52iclass-atualizacoes'));
         assert.match(atualizacoes, /Unattended-Upgrade::Automatic-Reboot "true";/);
@@ -272,10 +294,15 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 22.04: Caddy do repositório ofici
         const r = s.instalar(['--pacote', zip, ...ENDERECO]);
         assert.equal(r.codigo, 0, r.tudo);
         const log = s.log();
-        assert.ok(log.includes('curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key'));
+        // A chave do repositório do Caddy só entra com a impressão digital fixada no script.
+        const baixou = log.findIndex(linha => /^curl -fsSL -o \S+ https:\/\/dl\.cloudsmith\.io\/public\/caddy\/stable\/gpg\.key$/.test(linha));
+        const conferiu = log.findIndex((linha, i) => i > baixou && /^gpg --batch --quiet --show-keys --with-colons -- \S+$/.test(linha));
+        const gravou = log.indexOf('gpg --batch --dearmor');
+        assert.ok(baixou >= 0 && conferiu > baixou && gravou > conferiu, log.join('\n'));
         const chave = path.join(s.raiz, 'usr/share/keyrings/caddy-stable-archive-keyring.gpg');
-        assert.ok(log.includes(`gpg --dearmor --yes -o ${chave}`));
         assert.equal(ler(chave), 'CHAVE FALSA DO CADDY\n');
+        assert.equal(modo(chave), '0644');
+        assert.match(r.saida, /Chave do repositório do Caddy conferida \(65760C51EDEA2017CEA2CA15155B6D79CA56EA34\)\./);
         assert.equal(ler(path.join(s.raiz, 'etc/apt/sources.list.d/caddy-stable.list')),
             'deb [signed-by=/usr/share/keyrings/caddy-stable-archive-keyring.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main\n');
         const atualizacoes = ler(path.join(s.raiz, 'etc/apt/apt.conf.d/52iclass-atualizacoes'));
@@ -311,7 +338,8 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 22.04: Caddy do repositório ofici
         const antes = fs.statSync(path.join(s.raiz, 'etc/apt/preferences.d/iclass-rclone-24-04.pref')).mtimeMs;
         s.limparLog();
         assert.equal(s.instalar(['--pacote', zip]).codigo, 0);
-        assert.equal(s.log().some(linha => /^(gpg|curl -fsSL)/.test(linha)), false);
+        assert.equal(s.log().some(linha => /^(gpg --batch --dearmor|curl -fsSL)/.test(linha)), false, 'a chave que está lá confere: nada baixado');
+        assert.ok(s.log().some(linha => linha.startsWith('gpg --batch --quiet --show-keys --with-colons -- ')), 'a chave que está lá é conferida');
         assert.equal(fs.statSync(path.join(s.raiz, 'etc/apt/preferences.d/iclass-rclone-24-04.pref')).mtimeMs, antes);
         // O Caddy do Ubuntu não existe no 22.04: forçar essa origem é recusado.
         const forcado = s.instalar(['--pacote', zip], { env: { ICLASS_CADDY_ORIGEM: 'ubuntu' } });
@@ -493,6 +521,163 @@ test('[UC-SERVIDOR-050] Caddyfile que o Caddy recusa nunca vai para o lugar: o d
         assert.equal(ler(caddyfile), antes);
         assert.equal(fs.existsSync(`${caddyfile}.iclass-novo`), false);
         assert.equal(s.log().some(linha => /^systemctl (start|restart)/.test(linha)), false);
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 22.04: chave do Caddy com outra impressão digital é recusada; a que estava no lugar e não confere é trocada', { skip: PULAR }, async () => {
+    const { s, zip } = await simulacaoComPacote('3.2.0', { ubuntu: '22.04' });
+    try {
+        const chave = path.join(s.raiz, 'usr/share/keyrings/caddy-stable-archive-keyring.gpg');
+        const lista = path.join(s.raiz, 'etc/apt/sources.list.d/caddy-stable.list');
+        // O servidor de download entregou outra chave: nada do repositório do Caddy entra.
+        let r = s.instalar(['--pacote', zip, ...ENDERECO], { env: { SIM_CADDY_CHAVE: 'CHAVE DE OUTRA PESSOA' } });
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /A chave baixada do repositório do Caddy não é a esperada \(impressão digital 11112222333344445555666677778888999900AA; a certa é 65760C51EDEA2017CEA2CA15155B6D79CA56EA34\)\. Nada foi instalado do repositório do Caddy\./);
+        assert.equal(fs.existsSync(chave), false);
+        assert.equal(fs.existsSync(lista), false);
+        assert.equal(s.log().includes('gpg --batch --dearmor'), false);
+        assert.equal((fs.existsSync(path.join(s.estado, 'apt-instalados')) ? ler(path.join(s.estado, 'apt-instalados')) : '').split('\n').includes('caddy'), false);
+        // Uma chave que já estava no lugar e não é a do Caddy: baixada e conferida de novo.
+        fs.mkdirSync(path.dirname(chave), { recursive: true });
+        fs.writeFileSync(chave, 'CHAVE DE OUTRA PESSOA\n');
+        s.limparLog();
+        r = s.instalar(['--pacote', zip, ...ENDERECO]);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.equal(ler(chave), 'CHAVE FALSA DO CADDY\n');
+        assert.ok(s.log().some(linha => /^curl -fsSL -o \S+ https:\/\/dl\.cloudsmith\.io\/public\/caddy\/stable\/gpg\.key$/.test(linha)));
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-050] instalar.sh: uma instalação, atualização ou restauração por vez (a mesma trava do atualizar.sh)', { skip: PULAR }, async () => {
+    const { s, zip } = await simulacaoComPacote();
+    try {
+        const r = s.rodarComTrava('instalar.sh', ['--pacote', zip, ...ENDERECO], { env: { PATH: s.rcloneDeVersao('1.60.1') } });
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /Já há uma instalação, atualização ou restauração do IClass rodando neste servidor\. Espere ela terminar e rode de novo\./);
+        assert.equal(fs.existsSync(path.join(s.raiz, 'opt')), false, 'nada instalado');
+        assert.equal(s.log().some(linha => /^(apt-get|useradd|systemctl)/.test(linha)), false);
+        // Uma trava que é um link (atalho) é recusada, sem abrir o arquivo do outro lado.
+        const trava = path.join(s.raiz, 'run/lock/iclass-atualizar.lock');
+        const alvo = path.join(s.topo, 'arquivo-do-root');
+        fs.writeFileSync(alvo, 'NAO-MEXER\n');
+        fs.rmSync(trava, { force: true });
+        fs.symlinkSync(alvo, trava);
+        const link = s.instalar(['--pacote', zip, ...ENDERECO]);
+        assert.equal(link.codigo, 1);
+        assert.match(link.erro, /A trava .*iclass-atualizar\.lock é um link \(atalho\)/);
+        assert.equal(ler(alvo), 'NAO-MEXER\n');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-050] instalar.sh de outro pacote não grava scripts e unidades por cima dos que vêm no pacote (só com --forcar)', { skip: PULAR }, async () => {
+    // O pacote leva scripts/servidor/ (N8b): o instalar.sh que roda precisa ser o dele.
+    const { s, zip } = await simulacaoComPacote('3.2.0', { pacote: { scriptsServidor: true, extra: { 'scripts/servidor/backup-drive.sh': '#!/usr/bin/env bash\n# o backup-drive.sh de outra versão\n' } } });
+    try {
+        let r = s.instalar(['--pacote', zip, ...ENDERECO]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /Estes scripts \(.*\) não são os que vêm dentro do pacote 3\.2\.0 \(diferem: backup-drive\.sh\)\..*--forcar\. Nada foi mudado\./);
+        assert.equal(fs.existsSync(path.join(s.raiz, 'opt')), false, 'nada instalado');
+        assert.equal(fs.existsSync(path.join(s.raiz, 'etc/systemd/system/iclass.service')), false);
+        r = s.instalar(['--pacote', zip, ...ENDERECO, '--forcar']);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(r.saida, /Aviso: estes scripts não são os do pacote 3\.2\.0 \(diferem: backup-drive\.sh\); instalando assim mesmo \(--forcar\)\./);
+    } finally {
+        s.apagar();
+    }
+    // O pacote com os mesmos scripts: instala sem perguntar nada.
+    const igual = await simulacaoComPacote('3.2.0', { pacote: { scriptsServidor: true } });
+    try {
+        const r = igual.s.instalar(['--pacote', igual.zip, ...ENDERECO]);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.doesNotMatch(r.tudo, /--forcar/);
+    } finally {
+        igual.s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-050] instalar.sh: o root nunca segue um link plantado nas pastas do iclass-backup (cache e rclone.conf) nem do iclass (pastas de dados)', { skip: PULAR }, async () => {
+    // Cada ponto, numa instalação já feita: o dono da pasta troca o que é dele por um link para
+    // um arquivo (ou pasta) "do root". O instalador recusa e o arquivo do outro lado fica
+    // como estava (modo e conteúdo).
+    const pontos = [
+        ['var/lib/iclass/backup-drive/cache', 'pasta'],
+        ['etc/iclass/rclone/rclone.conf', 'arquivo'],
+        ['var/lib/iclass/app/dados', 'pasta'],
+        ['var/lib/iclass/app/conteudo', 'pasta'],
+    ];
+    for (const [ponto, tipo] of pontos) {
+        const { s, zip } = await simulacaoComPacote();
+        try {
+            assert.equal(s.instalar(['--pacote', zip, ...ENDERECO]).codigo, 0);
+            const alvo = path.join(s.topo, `do-root-${path.basename(ponto)}`);
+            if (tipo === 'arquivo') fs.writeFileSync(alvo, 'ARQUIVO-DO-ROOT\n', { mode: 0o644 });
+            else fs.mkdirSync(alvo, { mode: 0o755 });
+            fs.chmodSync(alvo, tipo === 'arquivo' ? 0o644 : 0o755);
+            const completo = path.join(s.raiz, ponto);
+            fs.rmSync(completo, { recursive: true, force: true });
+            fs.symlinkSync(alvo, completo);
+            s.limparLog();
+            const r = s.instalar(['--pacote', zip]);
+            assert.equal(r.codigo, 1, `${ponto}: ${r.tudo}`);
+            assert.match(r.erro, /é um link \(atalho\) para outro lugar.*Por segurança nada foi mudado nele\. Veja docs\/SERVIDOR\.md, "Se o servidor foi invadido"\./, ponto);
+            assert.equal(modo(alvo), tipo === 'arquivo' ? '0644' : '0755', `${ponto}: o modo do alvo mudou`);
+            if (tipo === 'arquivo') assert.equal(ler(alvo), 'ARQUIVO-DO-ROOT\n', ponto);
+            assert.equal(s.log().some(linha => linha.startsWith('chown') && linha.endsWith(completo)), false, `${ponto}: chown no link`);
+            assert.ok(fs.lstatSync(completo).isSymbolicLink(), `${ponto}: o link ficou (para quem for olhar)`);
+        } finally {
+            s.apagar();
+        }
+    }
+    // rclone.conf com outro nome no disco (link duro para um arquivo de fora): recusado.
+    const { s, zip } = await simulacaoComPacote();
+    try {
+        assert.equal(s.instalar(['--pacote', zip, ...ENDERECO]).codigo, 0);
+        const alvo = path.join(s.topo, 'shadow-de-mentira');
+        fs.writeFileSync(alvo, 'SENHAS\n', { mode: 0o640 });
+        fs.chmodSync(alvo, 0o640);
+        fs.linkSync(alvo, path.join(s.raiz, 'etc/iclass/rclone/rclone.conf'));
+        const r = s.instalar(['--pacote', zip]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /rclone\.conf tem outro nome no disco \(link duro\)\. Por segurança nada foi mudado nele\./);
+        assert.equal(modo(alvo), '0640');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-050] instalar.sh leva as pastas de dados do jeito antigo (/var/lib/iclass/dados) para /var/lib/iclass/app, sem apagar nada', { skip: PULAR }, async () => {
+    const { s, zip } = await simulacaoComPacote();
+    try {
+        assert.equal(s.instalar(['--pacote', zip, ...ENDERECO]).codigo, 0);
+        // Como ficava uma instalação de teste de antes do app/: dados direto em /var/lib/iclass.
+        const varlib = path.join(s.raiz, 'var/lib/iclass');
+        fs.rmSync(path.join(varlib, 'app'), { recursive: true });
+        fs.mkdirSync(path.join(varlib, 'dados/backups'), { recursive: true });
+        fs.writeFileSync(path.join(varlib, 'dados/database.db'), 'BANCO-DA-ESCOLA');
+        fs.mkdirSync(path.join(varlib, 'conteudo'));
+        fs.writeFileSync(path.join(varlib, 'conteudo/Apostila.md'), '# Apostila');
+        const envArquivo = path.join(s.raiz, 'etc/iclass/iclass.env');
+        fs.writeFileSync(envArquivo, ler(envArquivo).replace(/\/var\/lib\/iclass\/app\//g, '/var/lib/iclass/'));
+        s.limparLog();
+        const r = s.instalar(['--pacote', zip]);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.equal(ler(path.join(varlib, 'app/dados/database.db')), 'BANCO-DA-ESCOLA');
+        assert.equal(ler(path.join(varlib, 'app/conteudo/Apostila.md')), '# Apostila');
+        assert.equal(fs.existsSync(path.join(varlib, 'dados')), false);
+        assert.match(r.saida, /Pasta \S+\/var\/lib\/iclass\/dados movida para \S+\/var\/lib\/iclass\/app\/dados\./);
+        const env = ler(envArquivo);
+        ['ICLASS_DATA_DIR=/var/lib/iclass/app/dados', 'ICLASS_CONTENT_DIR=/var/lib/iclass/app/conteudo', 'ICLASS_ARCHIVE_DIR=/var/lib/iclass/app/cursos-arquivados']
+            .forEach(linha => assert.ok(env.split('\n').includes(linha), linha));
+        const log = s.log();
+        const parou = log.indexOf('systemctl stop iclass.service');
+        assert.ok(parou >= 0, 'o IClass desligado antes de mover');
+        assert.ok(log.findIndex((linha, i) => i > parou && /^systemctl (start|restart) iclass\.service$/.test(linha)) > parou, 'e religado com as pastas novas');
     } finally {
         s.apagar();
     }

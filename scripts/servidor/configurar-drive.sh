@@ -6,6 +6,9 @@
 #                                                                  os backups que já estão no Drive
 #   sudo /opt/iclass/scripts/configurar-drive.sh --religar        refaz só a autorização do Google
 #                                                                  (a senha da cifra não muda)
+#   sudo /opt/iclass/scripts/configurar-drive.sh --religar --novo-cliente
+#                                                                  idem, pedindo de novo o ID e a
+#                                                                  chave do cliente OAuth
 #
 # Antes, crie o cliente OAuth do Google (tipo "App para computador", escopo drive.file) e
 # entre no servidor com o túnel do SSH (passo a passo no docs/SERVIDOR.md):
@@ -23,6 +26,9 @@
 # dos backups (papel, e um gerenciador de senhas que não seja o do Google nem o do Chrome
 # dessa conta). Sem ela ninguém abre os backups, nem você. Ela nunca é trocada
 # por este script: refazer a configuração do zero é apagar o rclone.conf à mão.
+# O rclone.conf fica numa pasta do iclass-backup: quem cria e grava nele é o próprio
+# iclass-backup (runuser), nunca o root (um link plantado ali levaria a escrita do root para
+# um arquivo do sistema).
 # Códigos de saída: 0 deu certo; 1 falhou (nada ficou pela metade); 2 uso errado.
 set -euo pipefail
 
@@ -35,25 +41,34 @@ readonly TAMANHO_SENHA=30
 
 uso() {
     cat << 'FIM'
-Uso: sudo /opt/iclass/scripts/configurar-drive.sh [--senha-anotada | --religar]
+Uso: sudo /opt/iclass/scripts/configurar-drive.sh [--senha-anotada | --religar [--novo-cliente]]
   (sem opção)       primeira vez: liga com o Google e cria a senha da cifra
   --senha-anotada   servidor novo: liga com o Google e usa a senha que você anotou
   --religar         refaz só a autorização do Google (por exemplo, depois de "invalid_grant")
+  --novo-cliente    com --religar: pede de novo o ID e a chave do cliente OAuth (por
+                    exemplo, depois de "invalid_client" ou de gerar uma chave nova)
   --ajuda           mostra esta ajuda
 FIM
 }
 
 MODO=novo
+NOVO_CLIENTE=0
 ARGUMENTOS=("$@")
 while [[ $# -gt 0 ]]; do
     case $1 in
         --senha-anotada) MODO=anotada; shift ;;
         --religar) MODO=religar; shift ;;
+        --novo-cliente) NOVO_CLIENTE=1; shift ;;
         --simular) SIMULAR=1; shift ;;
         --ajuda|-h|--help) uso; exit 0 ;;
         *) printf 'Opção desconhecida: %s\n\n' "$1" >&2; uso >&2; exit 2 ;;
     esac
 done
+
+if [[ $NOVO_CLIENTE == 1 && $MODO != religar ]]; then
+    printf '%s\n' '--novo-cliente só vale junto com --religar.' >&2
+    exit 2
+fi
 
 iclass_preparar "${ARGUMENTOS[@]}"
 iclass_exigir_falsos chown runuser
@@ -127,16 +142,21 @@ senha_valida() {
 
 # --- ligações do rclone -----------------------------------------------------------------
 
+# Dono iclass-backup e 0600, pelo cuidado do comum.sh (sem seguir link).
 acertar_dono() {
-    if [[ -f $RCLONE_CONF ]]; then
-        chown "$ICLASS_USUARIO_BACKUP:$ICLASS_USUARIO_BACKUP" "$RCLONE_CONF"
-        chmod 0600 "$RCLONE_CONF"
-    fi
+    iclass_arquivo_do_usuario "$RCLONE_CONF" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO_BACKUP" 0600
+}
+
+# Acrescenta ao rclone.conf o que vem na entrada, como o iclass-backup (o dono). O texto vai
+# por um cano, nunca pela linha de comando (que aparece na lista de processos).
+acrescentar_na_configuracao() {
+    iclass_como "$ICLASS_USUARIO_BACKUP" tee -a -- "$RCLONE_CONF" > /dev/null \
+        || iclass_falhar 'Não deu para gravar a configuração do rclone. Nada mais foi feito.'
 }
 
 apagar_secao() {
     if tem_secao "$1"; then
-        iclass_rclone config delete "$1" > /dev/null
+        iclass_rclone_sem_segredos config delete "$1" > /dev/null
     fi
 }
 
@@ -145,7 +165,7 @@ ligar_google() {
     apagar_secao "$ICLASS_REMOTO_DRIVE"
     if [[ -n $DRIVE_TESTE ]]; then
         mkdir -p -- "$DRIVE_TESTE"
-        iclass_rclone config create "$ICLASS_REMOTO_DRIVE" alias "remote=$DRIVE_TESTE" > /dev/null
+        iclass_rclone_sem_segredos config create "$ICLASS_REMOTO_DRIVE" alias "remote=$DRIVE_TESTE" > /dev/null
         acertar_dono
         return 0
     fi
@@ -155,11 +175,12 @@ ligar_google() {
     iclass_dizer 'entre na conta Google onde quer guardar os backups e clique em Permitir.'
     iclass_dizer 'Se o Google avisar que o app não foi verificado, clique em Avançado e continue (o app é o seu).'
     iclass_dizer ''
-    # O ID e a chave secreta vão direto para o arquivo (comando interno do bash), e não pela
-    # linha de comando do rclone, que aparece na lista de processos do servidor. O rclone
-    # então só pede a autorização (config_refresh_token) e grava o token na mesma ligação.
+    # O ID e a chave secreta vão direto para o arquivo (printf é comando interno do bash e o
+    # texto vai por um cano), e não pela linha de comando do rclone, que aparece na lista de
+    # processos do servidor. O rclone então só pede a autorização (config_refresh_token) e
+    # grava o token na mesma ligação.
     printf '\n[%s]\ntype = drive\nclient_id = %s\nclient_secret = %s\nscope = drive.file\n' \
-        "$ICLASS_REMOTO_DRIVE" "$id" "$segredo" >> "$RCLONE_CONF"
+        "$ICLASS_REMOTO_DRIVE" "$id" "$segredo" | acrescentar_na_configuracao
     acertar_dono
     # A saída do rclone passa por um filtro: o segredo do cliente e o token não aparecem.
     if ! iclass_rclone config update "$ICLASS_REMOTO_DRIVE" config_refresh_token=true 2>&1 | iclass_sem_segredos; then
@@ -172,13 +193,13 @@ ligar_google() {
 
 criar_cifra() {
     local senha=$1 obscurecida
-    obscurecida=$(printf '%s\n' "$senha" | iclass_rclone obscure -)
+    obscurecida=$(printf '%s\n' "$senha" | iclass_rclone_sem_segredos obscure -)
     [[ -n $obscurecida ]] || iclass_falhar 'Não deu para preparar a senha da cifra no rclone.'
     apagar_secao "$ICLASS_REMOTO_CRIPTO"
-    # Gravado direto no arquivo (comando interno do bash): a senha não aparece na lista de
-    # processos do servidor.
+    # Gravado no arquivo por um cano (printf é comando interno do bash): a senha não aparece
+    # na lista de processos do servidor.
     printf '\n[%s]\ntype = crypt\nremote = %s:%s\nfilename_encryption = standard\ndirectory_name_encryption = true\npassword = %s\n' \
-        "$ICLASS_REMOTO_CRIPTO" "$ICLASS_REMOTO_DRIVE" "$ICLASS_PASTA_NO_DRIVE" "$obscurecida" >> "$RCLONE_CONF"
+        "$ICLASS_REMOTO_CRIPTO" "$ICLASS_REMOTO_DRIVE" "$ICLASS_PASTA_NO_DRIVE" "$obscurecida" | acrescentar_na_configuracao
     acertar_dono
 }
 
@@ -243,12 +264,15 @@ mostrar_senha_uma_vez() {
 # --- principal ---------------------------------------------------------------------------
 
 conferir_rclone
-mkdir -p -- "$RCLONE_DIR"
-chown "$ICLASS_USUARIO_BACKUP:$ICLASS_USUARIO_BACKUP" "$RCLONE_DIR"
-chmod 0700 "$RCLONE_DIR"
-# O arquivo nasce vazio e fechado (0600) antes de receber qualquer segredo.
-if [[ ! -f $RCLONE_CONF ]]; then
-    (umask 0077 && : > "$RCLONE_CONF")
+# /etc/iclass/rclone: a pasta-mãe é do root.
+iclass_pasta "$RCLONE_DIR" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO_BACKUP" 0700
+# O arquivo nasce vazio e fechado (0600), criado pelo iclass-backup, antes de receber
+# qualquer segredo. Um link no lugar é recusado (acertar_dono).
+acertar_dono
+if [[ ! -e $RCLONE_CONF ]]; then
+    # shellcheck disable=SC2016 # o $1 é do bash de dentro
+    iclass_como "$ICLASS_USUARIO_BACKUP" bash -c 'umask 0077 && set -o noclobber && : > "$1"' iclass-conf "$RCLONE_CONF" \
+        || iclass_falhar 'Não deu para criar a configuração do rclone (/etc/iclass/rclone/rclone.conf).'
 fi
 acertar_dono
 
@@ -263,7 +287,7 @@ case $MODO in
         tem_secao "$ICLASS_REMOTO_CRIPTO" || iclass_falhar 'O backup no Google Drive ainda não foi configurado aqui: rode sem opção (primeira vez) ou com --senha-anotada (servidor novo).'
         CLIENTE_ID=$(valor_da_secao "$ICLASS_REMOTO_DRIVE" client_id)
         CLIENTE_SEGREDO=$(valor_da_secao "$ICLASS_REMOTO_DRIVE" client_secret)
-        if [[ -z $DRIVE_TESTE && ( -z $CLIENTE_ID || -z $CLIENTE_SEGREDO ) ]]; then
+        if [[ $NOVO_CLIENTE == 1 ]] || [[ -z $DRIVE_TESTE && ( -z $CLIENTE_ID || -z $CLIENTE_SEGREDO ) ]]; then
             perguntar_cliente
         fi
         ;;
@@ -272,7 +296,7 @@ esac
 iclass_titulo 'Ligando com o Google Drive'
 ligar_google "$CLIENTE_ID" "$CLIENTE_SEGREDO"
 unset CLIENTE_SEGREDO
-iclass_rclone mkdir "$ICLASS_REMOTO_DRIVE:$ICLASS_PASTA_NO_DRIVE" \
+iclass_rclone_sem_segredos mkdir "$ICLASS_REMOTO_DRIVE:$ICLASS_PASTA_NO_DRIVE" \
     || iclass_falhar 'Não deu para criar a pasta IClass-backup no Google Drive. Confira a conexão do servidor e rode de novo.'
 iclass_dizer 'Ligado. No seu Google Drive aparece a pasta IClass-backup (com nomes embaralhados dentro: é a cifra).'
 
@@ -307,14 +331,14 @@ case $MODO in
         ;;
 esac
 
-iclass_rclone mkdir "$ICLASS_REMOTO_CRIPTO:backups" \
+iclass_rclone_sem_segredos mkdir "$ICLASS_REMOTO_CRIPTO:backups" \
     || iclass_falhar 'Não deu para gravar no Google Drive. Confira a conexão do servidor e rode de novo.'
 
 if [[ $MODO == anotada ]]; then
     # Servidor novo: a cópia automática fica parada até a restauração. Sem isso, os backups
     # do IClass vazio deste servidor iriam para o Drive e passariam a ser "os mais recentes".
-    iclass_gravar_atomico "$PAUSA_DRIVE" 0640 < <(printf 'Cópia para o Drive pausada até restaurar (configurar-drive.sh --senha-anotada, %s).\n' "$(iclass_agora_utc)")
-    chown "$ICLASS_USUARIO_BACKUP:$ICLASS_USUARIO" "$PAUSA_DRIVE"
+    # Gravada pelo iclass-backup (a pasta é dele; o setgid dela põe o arquivo no grupo iclass).
+    iclass_gravar_como "$ICLASS_USUARIO_BACKUP" "$PAUSA_DRIVE" 0640 < <(printf 'Cópia para o Drive pausada até restaurar (configurar-drive.sh --senha-anotada, %s).\n' "$(iclass_agora_utc)")
     iclass_titulo 'Pronto'
     iclass_dizer 'A cópia automática para o Drive fica parada até você restaurar. Agora rode:'
     iclass_dizer '  sudo /opt/iclass/scripts/restaurar-do-drive.sh --ultimo'

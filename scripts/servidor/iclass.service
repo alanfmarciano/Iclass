@@ -33,11 +33,15 @@ TimeoutStopSec=45
 UMask=0027
 LimitNOFILE=65536
 
-# Endurecimento: o IClass só escreve nas pastas de dados; o programa, a configuração e o
-# resto do sistema ficam só para leitura.
+# Endurecimento: o IClass só escreve em /var/lib/iclass/app (as três pastas de dados); o
+# programa, a configuração, a situação da cópia para o Drive e o resto do sistema ficam só
+# para leitura. Uma pasta só, e não uma por pasta de dados: cada ReadWritePaths vira um ponto
+# de montagem separado, e o "Restaurar backup" da tela Sistema cria a pasta de preparo ao
+# lado da pasta de dados e renomeia (backend/utils/backup.js, swapFolder). Com /var/lib/iclass
+# só para leitura, ou com as pastas em montagens diferentes, a restauração falharia.
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/iclass/dados /var/lib/iclass/conteudo /var/lib/iclass/cursos-arquivados
+ReadWritePaths=/var/lib/iclass/app
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

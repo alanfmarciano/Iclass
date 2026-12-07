@@ -103,10 +103,33 @@ for p in \${SIM_SSHD_PORTAS:-22}; do printf 'port %s\\n' "$p"; done
 printf 'permitrootlogin %s\\n' "\${SIM_SSHD_ROOT:-without-password}"
 printf 'passwordauthentication %s\\n' "\${SIM_SSHD_SENHA:-no}"
 exit 0`,
+    // gpg --show-keys --with-colons <arquivo>: a chave falsa do Caddy tem a impressão digital
+    // da chave de verdade (65760C51...); "CHAVE DE OUTRA PESSOA", outra. --dearmor: a entrada
+    // vai como está para a saída (ou para o -o).
     gpg: `
-saida=''
-while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && saida=$2; shift; done
-cat > "$saida"
+modo=''; saida=''; ultimo=''
+while [[ $# -gt 0 ]]; do
+  case $1 in --show-keys) modo=mostrar ;; --dearmor) modo=dearmor ;; -o) saida=$2; shift ;; esac
+  ultimo=$1; shift
+done
+case $modo in
+  mostrar)
+    if grep -q 'CHAVE FALSA DO CADDY' "$ultimo" 2> /dev/null; then
+      echo 'pub:-:4096:1:155B6D79CA56EA34:1640000000:::-:::scESC::::::23::0:'
+      echo 'fpr:::::::::65760C51EDEA2017CEA2CA15155B6D79CA56EA34:'
+      echo 'uid:-::::1640000000::0::Caddy Web Server <contact@caddyserver.com>::::::::::0:'
+      echo 'sub:-:4096:1:ABA1F9B8875A6661:1640000000::::::s::::::23:'
+      echo 'fpr:::::::::00000000000000000000000000000000ABA1F9B8875A6661:'
+      exit 0
+    fi
+    if grep -q 'CHAVE DE OUTRA PESSOA' "$ultimo" 2> /dev/null; then
+      echo 'pub:-:4096:1:9999888877776666:1640000000:::-:::scESC::::::23::0:'
+      echo 'fpr:::::::::11112222333344445555666677778888999900AA:'
+      exit 0
+    fi
+    exit 2 ;;
+  dearmor) if [[ -n $saida ]]; then cat > "$saida"; else cat; fi; exit 0 ;;
+esac
 exit 0`,
     runuser: `
 while [[ $# -gt 0 && $1 != -- ]]; do shift; done
@@ -130,10 +153,84 @@ case $url in
     printf '%s\\n' "$cabecalho" >> "$E/cabecalhos-controle"
     if [[ -n \${SIM_TOKEN:-} && $cabecalho != "x-iclass-control: $SIM_TOKEN" ]]; then printf '{"success":false}'; exit 0; fi
     printf '{"success":true,"versao":"x","provasEmAndamento":%s}' "\${SIM_PROVAS:-0}"; exit 0 ;;
-  *gpg.key) echo 'CHAVE FALSA DO CADDY'; exit 0 ;;
+  *gpg.key)
+    # A chave do repositório do Caddy (SIM_CADDY_CHAVE troca o conteúdo), no -o ou na saída.
+    saida=''
+    while [[ $# -gt 0 ]]; do [[ $1 == -o ]] && saida=$2; shift; done
+    if [[ -n $saida ]]; then printf '%s\\n' "\${SIM_CADDY_CHAVE:-CHAVE FALSA DO CADDY}" > "$saida"; else printf '%s\\n' "\${SIM_CADDY_CHAVE:-CHAVE FALSA DO CADDY}"; fi
+    exit 0 ;;
 esac
 exit 6`,
 };
+
+// O programa do rclone falso de rcloneLocal (Node; @DRIVE@ é a pasta do "Drive").
+const RCLONE_LOCAL = `
+const fs = require('fs');
+const path = require('path');
+const DRIVE = @DRIVE@;
+const args = process.argv.slice(2);
+if (process.env.ICLASS_SIM_LOG) fs.appendFileSync(process.env.ICLASS_SIM_LOG, 'rclone ' + args.join(' ') + '\\n');
+const falha = process.env.SIM_RCLONE_FALHA;
+if (falha && args.join(' ').includes(falha)) {
+    process.stderr.write((process.env.SIM_RCLONE_MENSAGEM || 'ERROR : falha de teste') + '\\n');
+    process.exit(1);
+}
+const COM_VALOR = new Set(['--config', '--include', '--format', '--separator', '--log-level', '--max-depth']);
+const opcoes = { include: [] };
+const posicionais = [];
+for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (COM_VALOR.has(a)) { if (a === '--include') opcoes.include.push(args[i + 1]); else opcoes[a.slice(2)] = args[i + 1]; i++; continue; }
+    if (a.startsWith('-')) { opcoes[a.replace(/^-+/, '')] = true; continue; }
+    posicionais.push(a);
+}
+const [op, ...caminhos] = posicionais;
+const local = c => (/^iclass-cripto:/.test(c) ? path.join(DRIVE, c.replace(/^iclass-cripto:/, '')) : c);
+const sair = (texto, codigo) => { process.stderr.write(texto + '\\n'); process.exit(codigo); };
+const casa = (padrao, nome, relativo) => {
+    const ancorado = padrao.startsWith('/');
+    const re = new RegExp('^' + (ancorado ? padrao.slice(1) : padrao).replace(/[.+^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\*/g, '[^/]*').replace(/\\?/g, '[^/]') + '$');
+    return re.test(ancorado ? relativo : nome);
+};
+if (op === 'version') { console.log('rclone v1.60.1-falso'); process.exit(0); }
+if (op === 'lsf') {
+    const pasta = local(caminhos[0]);
+    if (!fs.existsSync(pasta) || !fs.statSync(pasta).isDirectory()) sair('ERROR : : error listing: directory not found', 3);
+    const sep = opcoes.separator || ';';
+    const linhas = [];
+    for (const item of fs.readdirSync(pasta, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (item.isDirectory()) {
+            if (opcoes['files-only']) continue;
+            linhas.push(item.name + '/');
+            continue;
+        }
+        if (opcoes['dirs-only']) continue;
+        if (opcoes.include.length && !opcoes.include.some(p => casa(p, item.name, item.name))) continue;
+        const tamanho = fs.statSync(path.join(pasta, item.name)).size;
+        linhas.push(opcoes.format === 'ps' ? item.name + sep + tamanho : item.name);
+    }
+    if (linhas.length) process.stdout.write(linhas.join('\\n') + '\\n');
+    process.exit(0);
+}
+if (op === 'copyto') {
+    const origem = local(caminhos[0]);
+    const destino = local(caminhos[1]);
+    if (!fs.existsSync(origem)) sair('ERROR : ' + caminhos[0] + ': object not found', 3);
+    fs.mkdirSync(path.dirname(destino), { recursive: true });
+    fs.copyFileSync(origem, destino);
+    process.exit(0);
+}
+if (op === 'copy') {
+    const origem = local(caminhos[0]);
+    const destino = local(caminhos[1]);
+    if (!fs.existsSync(origem)) sair('ERROR : : error reading source root directory: directory not found', 3);
+    fs.mkdirSync(destino, { recursive: true });
+    fs.cpSync(origem, destino, { recursive: true });
+    process.exit(0);
+}
+if (op === 'mkdir') { fs.mkdirSync(local(caminhos[0]), { recursive: true }); process.exit(0); }
+sair('rclone falso: comando não previsto: ' + args.join(' '), 1);
+`;
 
 // Node falso do pacote de teste: faz o papel da backup-cli (criar, verificar, restaurar) e
 // anota cada chamada, com as pastas e a presença do TEST_MODE.
@@ -315,6 +412,31 @@ ${corpo.trim()}
         fs.writeFileSync(path.join(pasta, 'rclone'), `#!/usr/bin/env bash\n[[ \${1:-} == version ]] && { echo 'rclone v${versao}'; echo '- os/version: ubuntu'; exit 0; }\nexit 1\n`, { mode: 0o755 });
         return `${pasta}:${bin}:${process.env.PATH}`;
     }
+    // rclone falso para a restauração (sem a cifra, que é o que só o rclone de verdade
+    // testa): o remoto iclass-cripto: é a pasta <pastaDrive>, sem cifra nenhuma. Faz o que o
+    // restaurar-do-drive.sh usa (lsf, copyto, copy, version) e anota cada chamada no registro.
+    // SIM_RCLONE_FALHA: um pedaço dos argumentos; a chamada que o tiver falha com a mensagem
+    // de SIM_RCLONE_MENSAGEM. Devolve o PATH para o "env".
+    function rcloneLocal(pastaDrive) {
+        const pasta = path.join(topo, 'bin-rclone-local');
+        fs.mkdirSync(pasta, { recursive: true });
+        fs.mkdirSync(pastaDrive, { recursive: true });
+        fs.writeFileSync(path.join(pasta, 'rclone'), `#!${process.execPath}\n${RCLONE_LOCAL.replace('@DRIVE@', JSON.stringify(pastaDrive))}`, { mode: 0o755 });
+        return `${pasta}:${bin}:${process.env.PATH}`;
+    }
+    // Roda um script com a trava do instalar/atualizar/restaurar já pega por outro processo
+    // (o flock segura a trava enquanto o script roda).
+    function rodarComTrava(script, args = [], { input = '', env = {} } = {}) {
+        const trava = path.join(raiz, 'run/lock/iclass-atualizar.lock');
+        fs.mkdirSync(path.dirname(trava), { recursive: true });
+        const resultado = spawnSync('flock', ['-n', trava, 'bash', path.join(PASTA_SCRIPTS, script), ...args], {
+            env: ambiente(env),
+            input,
+            encoding: 'utf8',
+            timeout: 120000,
+        });
+        return { codigo: resultado.status, saida: resultado.stdout || '', erro: resultado.stderr || '', tudo: `${resultado.stdout || ''}${resultado.stderr || ''}` };
+    }
     function log() {
         return fs.readFileSync(registro, 'utf8').split('\n').filter(Boolean);
     }
@@ -324,7 +446,7 @@ ${corpo.trim()}
     function apagar() {
         fs.rmSync(topo, { recursive: true, force: true });
     }
-    return { topo, raiz, bin, estado, registro, ambiente, rodar, conversar, rcloneGoogleFalso, rcloneDeVersao, log, limparLog, apagar };
+    return { topo, raiz, bin, estado, registro, ambiente, rodar, rodarComTrava, conversar, rcloneGoogleFalso, rcloneDeVersao, rcloneLocal, log, limparLog, apagar };
 }
 
 function caminhoDoRclone() {

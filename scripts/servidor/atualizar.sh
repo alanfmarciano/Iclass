@@ -12,14 +12,14 @@
 #     comum.sh NOVO) e prepara a pasta deles ao lado da de agora. Até aqui o IClass continua
 #     ligado: pacote ou scripts com problema são recusados sem desligar nada;
 #  4. desliga o IClass e faz o backup antes (backup-cli criar --dados da versão atual, em
-#     /var/lib/iclass/dados/backups), anotado em /opt/iclass/programa/ultima-atualizacao.txt;
+#     /var/lib/iclass/app/dados/backups), anotado em /opt/iclass/programa/ultima-atualizacao.txt;
 #  5. troca a versão no versao-atual.txt (a de antes vai para o versao-anterior.txt), a pasta
 #     dos scripts (/opt/iclass/scripts) e as unidades do systemd;
 #  6. liga o IClass e espera o /api/health responder "ok" com a versão nova (até 3 min, ou
 #     até 15 min enquanto ele atualiza os dados);
 #  7. se não responder, VOLTA SOZINHO: desliga, põe de volta a versão, os scripts e as
 #     unidades de antes, restaura o backup do passo 4 com a backup-cli da versão de antes (o
-#     que a versão nova gravou vai para /var/lib/iclass/dados/quarentena, nada é apagado) e
+#     que a versão nova gravou vai para /var/lib/iclass/app/dados/quarentena, nada é apagado) e
 #     liga de novo.
 #  Uma falha entre desligar e ligar a versão nova (disco cheio, por exemplo) também põe tudo
 #  de volta na versão de antes e liga o IClass de novo; os dados nem foram mexidos, porque a
@@ -275,10 +275,9 @@ case $(iclass_comparar_versoes "$NOVA" "$ATUAL") in
     -1) iclass_falhar "O pacote é da versão $NOVA, mais antiga que a instalada ($ATUAL). O atualizar.sh só passa para versões mais novas." ;;
 esac
 
-# Uma atualização por vez (a trava fica em /run/lock e some quando o servidor reinicia).
-mkdir -p -- "$(dirname -- "$TRAVA_ATUALIZACAO")"
-exec 9> "$TRAVA_ATUALIZACAO"
-flock -n 9 || iclass_falhar 'Já há uma atualização rodando neste servidor. Espere ela terminar.'
+# Uma instalação, atualização ou restauração por vez (a trava fica em /run/lock e some quando
+# o servidor reinicia).
+iclass_travar
 trap ao_sair EXIT
 
 iclass_dizer "Atualizando o IClass de $ATUAL para $NOVA."
@@ -302,7 +301,7 @@ FASE=parado
 systemctl stop "$ICLASS_SERVICO"
 if [[ ! -d $DADOS/backups ]]; then
     # A pasta de dados é do IClass: criada como ele.
-    runuser -u "$ICLASS_USUARIO" -- mkdir -p -- "$DADOS/backups"
+    iclass_como "$ICLASS_USUARIO" mkdir -p -- "$DADOS/backups"
 fi
 if ! SAIDA_BACKUP=$(iclass_node "$ATUAL" backend/scripts/backup-cli.js criar --dados --destino "$DADOS/backups" 2>&1); then
     printf '%s\n' "$SAIDA_BACKUP"

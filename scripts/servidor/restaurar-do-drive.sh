@@ -18,12 +18,15 @@
 #     (--mesmo-com-prova passa por cima); pede RESTAURAR digitado (--sim pula a pergunta),
 #     desliga o IClass e chama a restauração do próprio IClass: backend/scripts/backup-cli.js
 #     restaurar, a mesma do launcher (launcher.js restaurar), com o serviço parado. O banco e
-#     as pastas de agora vão para /var/lib/iclass/dados/quarentena (nada é apagado);
+#     as pastas de agora vão para /var/lib/iclass/app/dados/quarentena (nada é apagado);
 #  4. traz do Drive os arquivos enviados (uploads) e os trabalhos dos alunos (entregas) que
 #     faltam aqui, sem trocar nenhum que já existe (--sem-arquivos pula). A cópia roda como o
 #     usuário iclass (a pasta de dados é dele); um arquivo que não copiou não para os outros;
 #  5. liga o IClass, espera ele responder e tira a pausa da cópia para o Drive.
 # Qualquer falha depois de desligar o IClass liga ele de novo e diz o que ficou feito.
+# Uma instalação, atualização ou restauração por vez (a trava do atualizar.sh, em /run/lock);
+# só o --listar roda junto com elas. A pasta de trabalho e o conferencia.json ficam na pasta
+# do iclass-backup e são criados e gravados por ele, nunca pelo root.
 # --so-arquivos faz só o passo 4, com o IClass ligado (para completar uma restauração em que
 # a conexão caiu no meio dos arquivos): não mexe no banco.
 # Códigos de saída: 0 deu certo; 1 falhou, foi cancelado ou parte dos arquivos não veio (a
@@ -84,6 +87,9 @@ iclass_preparar "${ARGUMENTOS[@]}"
 iclass_exigir_falsos systemctl chown runuser curl
 iclass_ler_env
 umask 0027
+if [[ $LISTAR != 1 ]]; then
+    iclass_travar
+fi
 
 iclass_drive_configurado || iclass_falhar 'O backup no Google Drive não está configurado neste servidor. Num servidor novo, rode antes: sudo /opt/iclass/scripts/configurar-drive.sh --senha-anotada'
 VERSAO=$(iclass_ler_versao "$PONTEIRO")
@@ -116,7 +122,7 @@ ao_sair() {
 # Backups do Drive: "carimbo nome tamanho", do mais antigo para o mais novo.
 listar_backups() {
     local lista nome tamanho carimbo
-    lista=$(iclass_rclone lsf --files-only --include '*.zip' --format ps --separator ';' "$ICLASS_REMOTO_CRIPTO:backups") \
+    lista=$(iclass_rclone_sem_segredos lsf --files-only --include '*.zip' --format ps --separator ';' "$ICLASS_REMOTO_CRIPTO:backups") \
         || iclass_falhar 'Não deu para ler a lista de backups do Google Drive. Confira a conexão do servidor (e, se o Google recusou o acesso, rode configurar-drive.sh --religar).'
     while IFS=';' read -r nome tamanho; do
         [[ -n $nome ]] || continue
@@ -134,11 +140,18 @@ tamanho_legivel() {
     fi
 }
 
+# conferencia.json: gravado pelo iclass-backup (a pasta é dele; o setgid dela põe o arquivo
+# no grupo iclass, e o IClass lê).
 gravar_conferencia() {
     local resultado=$1 restaurado=$2
-    iclass_gravar_atomico "$DRIVE_DIR/conferencia.json" 0640 < <(printf '{\n  "formato": 1,\n  "em": %s,\n  "arquivo": %s,\n  "resultado": %s,\n  "restaurado": %s\n}\n' \
+    iclass_gravar_como "$ICLASS_USUARIO_BACKUP" "$DRIVE_DIR/conferencia.json" 0640 < <(printf '{\n  "formato": 1,\n  "em": %s,\n  "arquivo": %s,\n  "resultado": %s,\n  "restaurado": %s\n}\n' \
         "$(iclass_json_texto "$(iclass_agora_utc)")" "$(iclass_json_texto "$NOME")" "$(iclass_json_texto "$resultado")" "$restaurado")
-    chown "$ICLASS_USUARIO_BACKUP:$ICLASS_USUARIO" "$DRIVE_DIR/conferencia.json"
+}
+
+# Pasta de trabalho vazia, criada pelo iclass-backup na pasta dele (rm -r nunca segue link).
+nova_pasta_de_trabalho() {
+    rm -rf -- "$TRABALHO"
+    iclass_pasta_do_usuario "$TRABALHO" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO" 2750
 }
 
 # Copia de <origem> (a pasta de trabalho, do iclass-backup) para <destino> (na pasta de dados
@@ -150,7 +163,7 @@ copiar_o_que_falta() {
     local origem=$1 destino=$2 resultado novos falhas
     [[ -d $origem ]] || return 0
     # shellcheck disable=SC2016 # o $1 e o "$@" são do bash de dentro
-    resultado=$(runuser -u "$ICLASS_USUARIO" -- bash -c 'source "$1"; shift; iclass_copiar_o_que_falta "$@"' iclass-copia "$AQUI/comum.sh" "$origem" "$destino") || resultado='0 1'
+    resultado=$(iclass_como "$ICLASS_USUARIO" bash -c 'source "$1"; shift; iclass_copiar_o_que_falta "$@"' iclass-copia "$AQUI/comum.sh" "$origem" "$destino") || resultado='0 1'
     read -r novos falhas <<< "$resultado"
     [[ $novos =~ ^[0-9]+$ && $falhas =~ ^[0-9]+$ ]] || { novos=0; falhas=1; }
     iclass_dizer "  $(basename -- "$destino"): $novos arquivo(s) trazido(s) do Drive."
@@ -170,7 +183,7 @@ trazer_arquivos() {
             iclass_dizer "  $pasta: nada no Drive."
             continue
         fi
-        if ! iclass_rclone copy "$ICLASS_REMOTO_CRIPTO:arquivos/$pasta" "$TRABALHO/arquivos/$pasta"; then
+        if ! iclass_rclone_sem_segredos copy "$ICLASS_REMOTO_CRIPTO:arquivos/$pasta" "$TRABALHO/arquivos/$pasta"; then
             ARQUIVOS_FALHARAM=1
             iclass_aviso "não deu para trazer $pasta do Drive (conexão?). Para tentar de novo sem mexer no banco: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos"
             continue
@@ -181,9 +194,8 @@ trazer_arquivos() {
 ARQUIVOS_FALHARAM=0
 
 if [[ $SO_ARQUIVOS == 1 ]]; then
-    rm -rf -- "$TRABALHO"
-    iclass_pasta "$TRABALHO" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO" 0750
     trap ao_sair EXIT
+    nova_pasta_de_trabalho
     trazer_arquivos
     [[ $ARQUIVOS_FALHARAM == 0 ]] || exit 1
     iclass_titulo 'Pronto'
@@ -219,27 +231,27 @@ else
 fi
 iclass_dizer "Backup escolhido: $NOME ($(iclass_data_do_carimbo "$(iclass_carimbo_backup "$NOME")"), $(tamanho_legivel "$TAMANHO"))."
 
-rm -rf -- "$TRABALHO"
-iclass_pasta "$TRABALHO" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO" 0750
 trap ao_sair EXIT
+nova_pasta_de_trabalho
 
 iclass_titulo 'Baixando e decifrando'
-iclass_rclone copyto "$ICLASS_REMOTO_CRIPTO:backups/$NOME" "$TRABALHO/$NOME" \
+iclass_rclone_sem_segredos copyto "$ICLASS_REMOTO_CRIPTO:backups/$NOME" "$TRABALHO/$NOME" \
     || iclass_falhar 'Não deu para baixar ou decifrar o backup do Google Drive (conexão, ou a senha da cifra não é a destes backups). Nada mudou.'
-SOMA_NO_DRIVE=$(iclass_rclone lsf --files-only --include "/$NOME.sha256" "$ICLASS_REMOTO_CRIPTO:backups") || SOMA_NO_DRIVE=''
+SOMA_NO_DRIVE=$(iclass_rclone_sem_segredos lsf --files-only --include "/$NOME.sha256" "$ICLASS_REMOTO_CRIPTO:backups") || SOMA_NO_DRIVE=''
 if grep -qxF "$NOME.sha256" <<< "$SOMA_NO_DRIVE"; then
-    iclass_rclone copyto "$ICLASS_REMOTO_CRIPTO:backups/$NOME.sha256" "$TRABALHO/$NOME.sha256" \
+    iclass_rclone_sem_segredos copyto "$ICLASS_REMOTO_CRIPTO:backups/$NOME.sha256" "$TRABALHO/$NOME.sha256" \
         || iclass_falhar 'Não deu para baixar a soma de verificação (.sha256) do backup. Nada mudou.'
 fi
-# O rclone baixou como iclass-backup (grupo iclass-backup); a backup-cli roda como iclass.
-chown "$ICLASS_USUARIO_BACKUP:$ICLASS_USUARIO" "$TRABALHO/$NOME"
-chmod 0640 "$TRABALHO/$NOME"
+# O rclone baixou como iclass-backup; a backup-cli roda como iclass e lê pelo grupo iclass
+# (o setgid da pasta). Modo acertado pelo próprio iclass-backup, sem seguir link.
+iclass_arquivo_do_usuario "$TRABALHO/$NOME" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO" 0640
 
 iclass_titulo 'Conferindo'
 if [[ -f $TRABALHO/$NOME.sha256 ]]; then
-    ESPERADO=''
-    { read -r ESPERADO _ || [[ -n $ESPERADO ]]; } < "$TRABALHO/$NOME.sha256"
-    ATUAL=$(sha256sum -- "$TRABALHO/$NOME")
+    # Lidos pelo iclass-backup (a pasta é dele): o root não abre o que está nela.
+    ESPERADO=$(iclass_como "$ICLASS_USUARIO_BACKUP" head -c 300 -- "$TRABALHO/$NOME.sha256") || ESPERADO=''
+    ESPERADO=${ESPERADO%%[[:space:]]*}
+    ATUAL=$(iclass_como "$ICLASS_USUARIO_BACKUP" sha256sum -- "$TRABALHO/$NOME") || ATUAL=''
     ATUAL=${ATUAL%% *}
     if [[ ${ESPERADO,,} != "$ATUAL" ]]; then
         gravar_conferencia falhou false
@@ -275,7 +287,7 @@ if [[ $MESMO_COM_PROVA == 0 ]]; then
     fi
 fi
 iclass_dizer "O IClass vai ficar com os dados do backup $NOME."
-iclass_dizer 'Os dados de agora vão para /var/lib/iclass/dados/quarentena (nada é apagado). Todos vão precisar entrar de novo.'
+iclass_dizer 'Os dados de agora vão para /var/lib/iclass/app/dados/quarentena (nada é apagado). Todos vão precisar entrar de novo.'
 if [[ $SEM_PERGUNTA != 1 ]]; then
     RESPOSTA=''
     read -r -p 'Para restaurar, digite RESTAURAR e Enter (qualquer outra coisa cancela): ' RESPOSTA || RESPOSTA=''

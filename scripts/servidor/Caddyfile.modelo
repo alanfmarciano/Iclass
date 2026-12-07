@@ -27,6 +27,10 @@
 	respond @controle 404
 
 	reverse_proxy 127.0.0.1:@PORTA@ {
+		# O Caddy põe o X-Forwarded-For, o X-Forwarded-Proto e o X-Forwarded-Host certos.
+		# Estes dois, que o visitante pode mandar com qualquer valor, não chegam ao IClass.
+		header_up -X-Real-IP
+		header_up -Forwarded
 		transport http {
 			# Conexão parada com o IClass fecha em 2 min, antes do IClass fechar a dele
 			# (130 s no modo servidor): o Caddy nunca manda um pedido por uma conexão que o
@@ -35,12 +39,14 @@
 		}
 	}
 
-	# A linha "-Server" (tira o cabeçalho Server) faz o Caddy aplicar este bloco na hora
+	# As linhas que tiram cabeçalhos ("-Server") fazem o Caddy aplicar este bloco na hora
 	# de responder, por cima do que vem do IClass.
 	header {
 		# O navegador passa a usar só https neste domínio por 1 ano (sem subdomínios: o
 		# domínio da escola pode ter outros sites).
 		Strict-Transport-Security "max-age=31536000"
+		# Sem dizer a quem visita que programas o servidor usa.
 		-Server
+		-X-Powered-By
 	}
 }
