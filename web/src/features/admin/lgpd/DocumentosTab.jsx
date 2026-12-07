@@ -293,7 +293,11 @@ export function DocumentosTab() {
               <Button variant="secondary" onClick={() => refreshPreview()} loading={busy === 'preview'} disabled={!!busy && busy !== 'preview'}>Atualizar prévia</Button>
             </div>
             <UnknownPlaceholders names={preview?.unknownPlaceholders} />
-            <div className="max-h-[36rem] overflow-y-auto rounded-md border border-border p-4">
+            {/* Caixa que rola por dentro (fase 4, B8; G5-S3b, ENG-16, scrollable-region-focusable):
+                recebe o foco pelo Tab (as setas rolam o texto sem mouse) e tem nome, para o leitor
+                de tela dizer o que é. */}
+            <div className="max-h-[36rem] overflow-y-auto rounded-md border border-border p-4"
+              tabIndex={0} role="region" aria-label={`Prévia do texto: ${doc.label}`}>
               <div className="prose-iclass break-words text-sm" data-testid="legal-preview" dangerouslySetInnerHTML={{ __html: previewHtml }} />
             </div>
           </CardBody>
@@ -377,8 +381,9 @@ export function DocumentosTab() {
         {version && (
           <div className="space-y-2">
             <p className="text-sm text-muted">Publicada em {fmtDocDate(version.document.publishedAt, true)}{version.document.publishedBy ? ` por ${version.document.publishedBy}` : ''}.</p>
-            <div className="max-h-[60vh] overflow-y-auto rounded-md border border-border p-4">
-              <div className="prose-iclass break-words text-sm" dangerouslySetInnerHTML={{ __html: legalMarkdownToHtml(version.preview?.markdown || '') }} />
+            <div className="max-h-[60vh] overflow-y-auto rounded-md border border-border p-4"
+              tabIndex={0} role="region" aria-label={`Texto da versão ${version.document.version}: ${doc.label}`}>
+              <div className="prose-iclass break-words text-sm" data-testid="legal-version-text" dangerouslySetInnerHTML={{ __html: legalMarkdownToHtml(version.preview?.markdown || '') }} />
             </div>
           </div>
         )}

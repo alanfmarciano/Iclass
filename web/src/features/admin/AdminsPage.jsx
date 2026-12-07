@@ -11,9 +11,29 @@ import { useApi } from '../../hooks/useApi'
 import { useAuth } from '../../context/AuthProvider'
 import { useToast } from '../../context/ToastProvider'
 import { api } from '../../lib/api'
+import { normalizeSearch } from '../../lib/textSearch'
 import { LoginProtectionBadge, UNLOCK_LOGIN_HINT } from './loginProtection'
 import { ADMIN_PERMISSIONS, accountRoleId, canAccessAdminPermission, permissionLabel, roleLabelOf, roleScopeOf } from '../../lib/adminPermissions'
 import { PageContainer } from '../../components/layout/PageContainer'
+
+// Nome da linha de uma conta para os botões dela (DataTable getRowLabel): o nome da pessoa;
+// sem nome, o e-mail; se o nome se repete na lista (comparado pela regra da busca,
+// normalizeSearch: sem acento nem maiúscula), o e-mail vai junto, para o leitor de tela não
+// ler dois "Ações de Prof" iguais.
+export function accountRowLabeler(accounts) {
+  const nameOf = (account) => (typeof account?.name === 'string' ? account.name.trim() : '')
+  const seen = new Map()
+  for (const account of accounts || []) {
+    const key = normalizeSearch(nameOf(account))
+    if (key) seen.set(key, (seen.get(key) || 0) + 1)
+  }
+  return (account) => {
+    const name = nameOf(account)
+    const email = typeof account?.email === 'string' ? account.email.trim() : ''
+    if (!name) return email
+    return email && seen.get(normalizeSearch(name)) > 1 ? `${name} (${email})` : name
+  }
+}
 
 export default function AdminsPage() {
   const nav = useNavigate()
@@ -48,6 +68,8 @@ export default function AdminsPage() {
   }), [rows])
 
   const open = (emailAddr) => nav('/admins/' + encodeURIComponent(emailAddr))
+  // Nome de cada linha para os botões dela (fase 4, B8; ACS-21): "Ações de Ana Souza".
+  const rowLabel = useMemo(() => accountRowLabeler(rows), [rows])
 
   const columns = [
     // Selo do atraso e "Liberar login" sob o nome, na primeira coluna (H5b): a 375 px a
@@ -97,6 +119,7 @@ export default function AdminsPage() {
       <PageState loading={loading} error={error} onRetry={refetch}>
         <DataTable columns={columns} rows={rows.map((a, i) => ({ id: a.email || i, ...a }))}
           searchKeys={['name', 'email']} rowActions={(r) => open(r.email)} onRowClick={(r) => open(r.email)}
+          getRowLabel={rowLabel}
           emptyTitle="Nenhuma conta" />
       </PageState>
     </PageContainer>

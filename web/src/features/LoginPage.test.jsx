@@ -536,3 +536,91 @@ describe('[UC-PRIMEIROUSO-002] instalação nova: a tela de entrada leva ao prim
     expect(screen.getByRole('button', { name: /Entrar como aluno/ })).toBeInTheDocument()
   })
 })
+
+// Fase 4, B8 (G2-S6b; ACS-11 e ACS-14, contrato C-PRIMITIVOS): a tela de entrada tem um h1 só,
+// o título do formulário, que aparece em toda largura (antes o h1 era a frase do lado
+// esquerdo, que some no celular, e o título do formulário era h2); os modos do topo
+// (Aluno/Instrutor e Entrar/Cadastro/Senha) são grupos com nome pelo SegmentedControl, com
+// aria-pressed no escolhido (antes eram botões sem estado).
+describe('[UC-PRIMITIVO-011] Entrar: um h1 e modos com estado', () => {
+  const group = (name) => screen.getByRole('group', { name })
+  const pressed = (container) => within(container).getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true').map((button) => button.textContent)
+
+  afterEach(() => { window.history.replaceState(null, '', '/') })
+
+  it('o título do formulário é o único h1; a frase de abertura não é título', () => {
+    renderLogin()
+    const titles = screen.getAllByRole('heading', { level: 1 })
+    expect(titles.map((title) => title.textContent)).toEqual(['Acesse sua conta'])
+    expect(screen.queryByRole('heading', { level: 2, name: 'Acesse sua conta' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: /Conhecimento em movimento/ })).toBeNull()
+    expect(screen.getByText(/Conhecimento em movimento/).tagName).toBe('P')
+  })
+
+  it('perfil e acesso do aluno são grupos com nome e só a opção escolhida tem aria-pressed', async () => {
+    const user = userEvent.setup()
+    renderLogin()
+    const profile = group('Perfil')
+    expect(within(profile).getByRole('button', { name: 'Aluno' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(profile).getByRole('button', { name: 'Instrutor' })).toHaveAttribute('aria-pressed', 'false')
+    expect(pressed(profile)).toEqual(['Aluno'])
+    const actions = group('Acesso do aluno')
+    expect(within(actions).getAllByRole('button').map((button) => button.textContent)).toEqual(['Entrar', 'Cadastro', 'Senha'])
+    expect(pressed(actions)).toEqual(['Entrar'])
+    // "Senha" sozinho não diz o que faz: a descrição explica (title, lida pelo leitor de tela).
+    expect(within(actions).getByRole('button', { name: 'Senha' })).toHaveAccessibleDescription('Esqueci a senha: pedir uma nova ao professor')
+    // Nenhum botão do grupo envia o formulário.
+    for (const button of within(actions).getAllByRole('button')) expect(button).toHaveAttribute('type', 'button')
+
+    await user.click(within(actions).getByRole('button', { name: 'Cadastro' }))
+    expect(pressed(group('Acesso do aluno'))).toEqual(['Cadastro'])
+    expect(screen.getByLabelText('Nome completo')).toBeInTheDocument()
+
+    await user.click(within(profile).getByRole('button', { name: 'Instrutor' }))
+    expect(pressed(group('Perfil'))).toEqual(['Instrutor'])
+    expect(screen.queryByRole('group', { name: 'Acesso do aluno' })).toBeNull()
+    expect(screen.getByRole('button', { name: /Entrar como instrutor/ })).toBeInTheDocument()
+    await waitFor(() => expect(connectionCalls()).toBeGreaterThan(0))
+
+    // De volta ao aluno, o formulário recomeça no "Entrar" (como antes).
+    await user.click(within(group('Perfil')).getByRole('button', { name: 'Aluno' }))
+    expect(pressed(group('Perfil'))).toEqual(['Aluno'])
+    expect(pressed(group('Acesso do aluno'))).toEqual(['Entrar'])
+    expect(screen.getByRole('button', { name: /Entrar como aluno/ })).toBeInTheDocument()
+  })
+
+  it('só pelo teclado: Tab chega aos modos e Enter ou Espaço trocam, sem enviar o formulário', async () => {
+    const user = userEvent.setup()
+    renderLogin()
+    const profileButton = (name) => within(group('Perfil')).getByRole('button', { name })
+    profileButton('Aluno').focus()
+    await user.tab()
+    expect(profileButton('Instrutor')).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(profileButton('Instrutor')).toHaveAttribute('aria-pressed', 'true')
+    await user.tab({ shift: true })
+    expect(profileButton('Aluno')).toHaveFocus()
+    await user.keyboard(' ')
+    expect(profileButton('Aluno')).toHaveAttribute('aria-pressed', 'true')
+    // Depois do perfil, o Tab segue pelo grupo do aluno: Entrar, Cadastro, Senha.
+    await user.tab()
+    await user.tab()
+    const actionButton = (name) => within(group('Acesso do aluno')).getByRole('button', { name })
+    expect(actionButton('Entrar')).toHaveFocus()
+    await user.tab()
+    await user.tab()
+    expect(actionButton('Senha')).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(actionButton('Senha')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Solicitar nova senha/ })).toBeInTheDocument()
+    expect(mocks.loginStudent).not.toHaveBeenCalled()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('aberta com ?mode=admin, a tela já mostra Instrutor escolhido', () => {
+    window.history.replaceState(null, '', '/login?mode=admin')
+    renderLogin()
+    expect(pressed(group('Perfil'))).toEqual(['Instrutor'])
+    expect(screen.queryByRole('group', { name: 'Acesso do aluno' })).toBeNull()
+  })
+})

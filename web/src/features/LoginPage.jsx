@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, ExternalLink, GraduationCap, KeyRound, Layers3, LogIn, MonitorX, RefreshCw, ShieldCheck, Sparkles, User, UserPlus, Wifi } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
+import { SegmentedControl } from '../components/ui/SegmentedControl'
 import { ThemeToggle } from '../components/ui/ThemeToggle'
 import { useAuth } from '../context/AuthProvider'
 import { useToast } from '../context/ToastProvider'
@@ -24,6 +25,17 @@ function LegalLink({ path, courseId, children }) {
   return <a href={legalHref(path, courseId)} target="_blank" rel="noopener noreferrer" className="font-medium text-text underline">{children}</a>
 }
 const LOCAL_QUICK_KEY = 'iclass-local-quick-token'
+// Opções dos dois grupos do topo do formulário (SegmentedControl). O texto visível continua o
+// de antes; a descrição do "Senha" vira a dica do mouse (title) e a descrição do botão.
+const PROFILE_OPTIONS = [
+  { value: 'student', label: 'Aluno' },
+  { value: 'admin', label: 'Instrutor' },
+]
+const STUDENT_ACTION_OPTIONS = [
+  { value: 'login', label: 'Entrar' },
+  { value: 'register', label: 'Cadastro' },
+  { value: 'recover', label: 'Senha', description: 'Esqueci a senha: pedir uma nova ao professor' },
+]
 export const RECOVER_SENT_TEXT = 'Pedido enviado. Avise o professor: ele vai gerar uma senha temporária para você. No próximo acesso, entre com ela e escolha uma senha nova.'
 export default function LoginPage() {
   const [mode, setMode] = useState(() => {
@@ -305,9 +317,11 @@ export default function LoginPage() {
           <div className="mb-9 inline-flex items-center gap-2 rounded-full border border-border bg-surface-glass px-3.5 py-2 text-xs font-medium text-muted backdrop-blur-xl">
             <Sparkles size={14} className="text-primary" /> Aprendizagem que flui com você
           </div>
-          <h1 className="max-w-xl text-5xl font-semibold leading-[1.04] tracking-[-0.055em] text-text xl:text-6xl">
+          {/* Frase de abertura, não título (fase 4, B8; ACS-11): o h1 da tela é o "Acesse sua
+              conta" do formulário, o único que aparece em toda largura (este lado some no celular). */}
+          <p className="max-w-xl text-5xl font-semibold leading-[1.04] tracking-[-0.055em] text-text xl:text-6xl">
             Conhecimento em movimento. <span className="text-primary">Resultados reais.</span>
-          </h1>
+          </p>
           <p className="mt-6 max-w-xl text-lg leading-8 text-muted">
             {bWelcome || 'Um ambiente claro e conectado para transformar aulas, conteúdos e progresso em uma jornada de aprendizagem única.'}
           </p>
@@ -343,7 +357,7 @@ export default function LoginPage() {
           </div>
           <div className="mb-6">
             <p className="text-2xs font-semibold uppercase tracking-[.18em] text-primary">Bem-vindo de volta</p>
-            <h2 className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-text">Acesse sua conta</h2>
+            <h1 className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-text">Acesse sua conta</h1>
             <p className="mt-2 text-sm text-muted">Escolha seu perfil e continue de onde parou.</p>
           </div>
 
@@ -362,16 +376,18 @@ export default function LoginPage() {
           )}
 
           <div className="glass-panel rounded-[24px] p-5 shadow-lg sm:p-7">
-            <div className="flex rounded-xl border border-border bg-surface-2 p-1 text-sm">
-              <button onClick={() => { setMode('student'); setStudentAction('login') }} className={`flex-1 rounded-lg py-2.5 font-semibold ${mode === 'student' ? 'bg-surface text-text shadow-sm' : 'text-text hover:text-text'}`}>Aluno</button>
-              <button onClick={() => { setMode('admin'); refreshConnection() }} className={`flex-1 rounded-lg py-2.5 font-semibold ${mode === 'admin' ? 'bg-surface text-text shadow-sm' : 'text-text hover:text-text'}`}>Instrutor</button>
-            </div>
+            {/* Perfil e, no aluno, o que fazer (fase 4, B8; ACS-14, contrato C-PRIMITIVOS): grupos
+                com nome e o botão escolhido com aria-pressed, para o leitor de tela dizer qual
+                está ativo (antes eram botões sem estado). */}
+            <SegmentedControl label="Perfil" fullWidth value={mode} options={PROFILE_OPTIONS}
+              onChange={(next) => {
+                setMode(next)
+                if (next === 'student') setStudentAction('login')
+                else refreshConnection()
+              }} />
             {mode === 'student' && (
-              <div className="mt-3 flex rounded-xl bg-surface-2 p-1 text-xs">
-                <button type="button" onClick={() => setStudentAction('login')} className={`flex-1 rounded-lg py-2 font-semibold ${studentAction === 'login' ? 'bg-surface text-text shadow-sm' : 'text-text hover:text-text'}`}>Entrar</button>
-                <button type="button" onClick={() => setStudentAction('register')} className={`flex-1 rounded-lg py-2 font-semibold ${studentAction === 'register' ? 'bg-surface text-text shadow-sm' : 'text-text hover:text-text'}`}>Cadastro</button>
-                <button type="button" onClick={() => setStudentAction('recover')} className={`flex-1 rounded-lg py-2 font-semibold ${studentAction === 'recover' ? 'bg-surface text-text shadow-sm' : 'text-text hover:text-text'}`}>Senha</button>
-              </div>
+              <SegmentedControl label="Acesso do aluno" size="sm" fullWidth className="mt-3" value={studentAction}
+                options={STUDENT_ACTION_OPTIONS} onChange={setStudentAction} />
             )}
             {mode === 'admin' && adminRefusal && (
               <div role="alert" data-testid="admin-access-refused" className="mt-4 flex items-start gap-2.5 rounded-lg border border-danger bg-danger-soft px-4 py-3 text-sm text-text">

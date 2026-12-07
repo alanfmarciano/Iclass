@@ -9,6 +9,11 @@ import { useApi } from '../../hooks/useApi'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { pageTitleFor } from '../../components/layout/adminNav'
 
+// Nome da linha para os botões dela (DataTable): o nome da escola.
+export function schoolRowLabel(school) {
+  return typeof school?.name === 'string' ? school.name.trim() : ''
+}
+
 export default function EscolasPage() {
   const nav = useNavigate()
   const { data: schools, loading, error, refetch } = useApi('/api/admin/schools')
@@ -39,8 +44,11 @@ export default function EscolasPage() {
         <Button icon={Plus} onClick={() => nav('/escolas/novo')}>Nova escola</Button>
       </PageHeader>
       <PageState loading={loading} error={error} onRetry={refetch}>
+        {/* getRowLabel (fase 4, B8; ACS-21): "Ações de <escola>" e "Abrir <escola>" no lugar
+            de "Ações da linha N"; escola sem nome fica com a posição. */}
         <DataTable columns={columns} rows={(schools || []).map((s, i) => ({ id: s.id || i, ...s }))}
           searchKeys={['name']} rowActions={(r) => open(r.id)} onRowClick={(r) => open(r.id)}
+          getRowLabel={schoolRowLabel}
           emptyTitle="Nenhuma escola" emptyDesc="Crie a primeira instituição." />
       </PageState>
     </PageContainer>
