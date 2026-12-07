@@ -10,7 +10,6 @@ import { api } from '../lib/api'
 import { passwordHint } from '../lib/passwordPolicy'
 import { useBranding } from '../context/BrandingProvider'
 import { InsecureConnectionNotice } from '../components/ui/InsecureConnectionNotice'
-import { DemoModeNotice } from '../components/ui/DemoModeNotice'
 import { adminAccessRefusalText, CERTIFICATE_GUIDE_PATH, LOCAL_ONLY_TEXT, secureAdminLoginUrl } from '../lib/adminAccess'
 import { useConnectionInfo } from '../hooks/useConnectionInfo'
 import { DOCUMENTS_CHANGED_MESSAGE, MINOR_GUARDIAN_MESSAGE, guardianComplete, isMinorBirthDate, todayIso } from '../lib/legalAcceptance'
@@ -348,7 +347,6 @@ export default function LoginPage() {
             <p className="mt-2 text-sm text-muted">Escolha seu perfil e continue de onde parou.</p>
           </div>
 
-          {demoEnabled && <DemoModeNotice className="mb-4" />}
           {(demoEnabled || localQuickToken) && (
             <div className="mb-4">
               <p className="mb-2 text-2xs font-semibold uppercase tracking-[.14em] text-subtle">{localQuickToken ? 'Acesso rápido local' : 'Acesso rápido de demonstração'}</p>

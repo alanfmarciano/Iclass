@@ -2,26 +2,31 @@
 // fora da sala", 06/12). O modo demonstração (TEST_MODE=1: senhas "teste", /api/test/seed,
 // login rápido) roda no mesmo computador que o IClass de verdade, e a opção [6] do
 // ligarIclassV3.bat até usa a mesma porta. Duas travas:
-// - o boot do servidor (startServer) recusa ligar em TEST_MODE sem uma pasta de dados
-//   própria (ICLASS_DATA_DIR) ou com qualquer uma das três pastas (dados, conteúdo, cursos
-//   arquivados) igual, dentro ou em volta de uma pasta de verdade: as do iclass-pastas.json
-//   do pacote ou, sem ele, as padrão da instalação pelo git (data, content e
-//   cursos_arquivados na pasta do programa). Sai com o código 2 antes de abrir a porta e de
-//   ler o banco, sem escrever nada (nem o crash.log, que ficaria na pasta de verdade);
-// - com o servidor da demonstração ligado, o destino externo do backup fica preso a
+// - em TEST_MODE, o servidor não liga sem uma pasta de dados própria (ICLASS_DATA_DIR) ou
+//   com qualquer uma das três pastas (dados, conteúdo, cursos arquivados) igual, dentro ou
+//   em volta de uma pasta de verdade: as do iclass-pastas.json do pacote ou, sem ele, as
+//   padrão da instalação pelo git (data, content e cursos_arquivados na pasta do
+//   programa). Sai com o código 2 antes de abrir a porta e de ler o banco, sem criar nem
+//   escrever nada na pasta de verdade (nem o crash.log). Quem confere: a primeira linha do
+//   server.js (guardDemoLoad, antes do database.js, que cria a pasta e abre o banco ao ser
+//   carregado), o startServer (guardDemoBoot), o supervisor (antes do log, do pid e da
+//   saída dele) e a backup-cli (utils/backupCliFolders.js, que sai com o 1 dela);
+// - com a demonstração ligada, o destino externo do backup fica preso a
 //   <ICLASS_DATA_DIR>/destino-externo-demonstracao: um destino gravado no banco fora dessa
 //   pasta (um banco de verdade copiado para a demonstração) é ignorado em todo lugar
 //   (settings.backupSettings), a tela só aceita pasta dentro dela (backupStore.
-//   checkDestination, sem nem olhar a pasta pedida) e a sugestão é ela, nunca o
-//   backup_path.txt do launcher (backupStore.launcherPathSuggestion). O backup local, as
-//   pastas de trabalho da restauração e a limpeza já ficam nas pastas da demonstração
-//   (runtimePaths), então nada do que a demonstração faz lê ou altera os dados, o pendrive
-//   ou os backups de verdade.
+//   checkDestination, antes de olhar a pasta pedida), um atalho dentro dela que leva para
+//   fora (IClass-<computador> trocada por um atalho para o pendrive) faz o destino não
+//   valer, e a sugestão é ela, nunca o backup_path.txt do launcher (backupStore.
+//   launcherPathSuggestion). O backup local, as pastas de trabalho da restauração e a
+//   limpeza já ficam nas pastas da demonstração (runtimePaths), então nada do que a
+//   demonstração faz lê ou altera os dados, o pendrive ou os backups de verdade.
 // A trava do destino liga junto com o boot (guardDemoBoot): vale para todo servidor de
 // verdade em TEST_MODE (a demonstração do launcher e do .bat, a e2e, o start-demo das
-// conferências e os testes que sobem o servidor). Os testes que só montam o createApp em
-// TEST_MODE continuam com a regra de produção do destino externo (pendrive de mentira numa
-// pasta temporária), que é o que eles conferem.
+// conferências e os testes que sobem o servidor) e para a backup-cli em TEST_MODE. Os
+// testes que só montam o createApp em TEST_MODE continuam com a regra de produção do
+// destino externo (pendrive de mentira numa pasta temporária), que é o que eles conferem;
+// deles, só a pasta de dados é conferida ao carregar o server.js.
 const fs = require('fs');
 const path = require('path');
 const runtimePaths = require('../runtimePaths.js');
@@ -84,15 +89,16 @@ function currentFolders() {
 }
 
 // Motivo (texto para o console) para não ligar a demonstração, ou null. Fora do TEST_MODE,
-// sempre null.
-function demoBootRefusal({ env = process.env, projectRoot = runtimePaths.PROJECT_ROOT, folders = currentFolders(), platform = process.platform } = {}) {
+// sempre null. keys: quais pastas da demonstração conferir (todas, ou só a de dados no
+// carregamento do server.js).
+function demoBootRefusal({ env = process.env, projectRoot = runtimePaths.PROJECT_ROOT, folders = currentFolders(), platform = process.platform, keys = FOLDER_KEYS } = {}) {
     if (!isDemoMode(env)) return null;
     const real = productionFolders({ projectRoot });
     const origem = (folders && folders.origem) || {};
     if (origem.DATA_DIR !== 'variavel') {
         return `⛔ O modo demonstração (TEST_MODE=1) só liga com uma pasta de dados própria, informada em ICLASS_DATA_DIR. Sem ela, a demonstração abriria os dados de verdade da escola (${real.DATA_DIR}). Nada foi alterado. Ligue a demonstração pelo menu do IClass, que prepara as pastas dela.`;
     }
-    for (const key of FOLDER_KEYS) {
+    for (const key of keys) {
         const demo = comparablePath(folders[key], platform);
         for (const realKey of FOLDER_KEYS) {
             const truth = comparablePath(real[realKey], platform);
@@ -124,6 +130,22 @@ function guardDemoBoot({ env = process.env, projectRoot = runtimePaths.PROJECT_R
     return true;
 }
 
+// Conferência ao carregar o server.js (a primeira linha dele, antes do database.js, que cria
+// a pasta de dados e abre o banco ao ser carregado). Como "node backend/server.js" (o .bat,
+// o supervisor do launcher, o start-demo), é a conferência do boot inteira. Carregado por
+// outro (a e2e e os testes que chamam o startServer ou montam o createApp), só a pasta de
+// dados: em TEST_MODE, sem ICLASS_DATA_DIR ou com ela na pasta de verdade, sai com o código
+// 2 antes de o banco de verdade ser criado ou aberto; a trava do destino não liga aqui (o
+// startServer confere o resto e liga).
+function guardDemoLoad({ main = false, env = process.env, projectRoot = runtimePaths.PROJECT_ROOT, folders = currentFolders(), exit = code => process.exit(code), log = console } = {}) {
+    if (main) return guardDemoBoot({ env, projectRoot, folders, exit, log });
+    const refusal = demoBootRefusal({ env, projectRoot, folders, keys: ['DATA_DIR'] });
+    if (!refusal) return true;
+    log.error(refusal);
+    exit(EXIT_CONFIG);
+    return false;
+}
+
 function demoConfined() {
     return confinedDataDir !== null;
 }
@@ -145,12 +167,57 @@ function insideDemoDestination(target) {
     return isInside(comparablePath(value), realRoot);
 }
 
+// Atalho (link simbólico ou junção) dentro do destino escolhido que leva para fora dele: a
+// gravação, a retenção, a limpeza e o espelho das entregas acontecem em
+// <destino>/IClass-<computador>/..., e um atalho ali (IClass-<computador> ou uma pasta do
+// espelho trocada por um atalho para o pendrive) levaria tudo isso para fora da pasta da
+// demonstração. Confere a árvore toda a cada uso (na demonstração ela é pequena: os
+// backups dela e o espelho das entregas de mentira); passou de LINK_SCAN_MAX_ENTRIES, não
+// vale. Um atalho cujo caminho real fica dentro da pasta não leva para fora e vale (no
+// Windows, a listagem de pastas também marca como atalho outros pontos de nova análise,
+// como um arquivo do OneDrive guardado só na nuvem). Pasta que ainda não existe: nada
+// dentro dela (o IClass a cria como pasta de verdade).
+const LINK_SCAN_MAX_ENTRIES = 5000;
+
+function linkFree(dir, platform = process.platform) {
+    let stat;
+    try { stat = fs.lstatSync(dir); } catch (e) { return true; }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    const root = comparablePath(dir, platform);
+    let seen = 0;
+    const walk = current => {
+        let entries;
+        try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch (e) { return false; }
+        for (const entry of entries) {
+            seen += 1;
+            if (seen > LINK_SCAN_MAX_ENTRIES) return false;
+            const full = path.join(current, entry.name);
+            if (entry.isSymbolicLink()) {
+                let real;
+                try { real = fs.realpathSync.native(full); } catch (e) { return false; }
+                if (!isInside(comparablePath(real, platform), root)) return false;
+            } else if (entry.isDirectory() && !walk(full)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    return walk(dir);
+}
+
+// Destino que serve à demonstração: dentro da pasta de destino dela pelo caminho real e
+// sem atalho dentro dele que leve para fora.
+function usableDemoDestination(target) {
+    return insideDemoDestination(target) && linkFree(path.resolve(target.trim()));
+}
+
 // Destino externo que vale: fora da demonstração, o que veio; na demonstração, só um
-// dentro da pasta de destino dela ('' no resto: o destino gravado é ignorado, nunca usado).
+// dentro da pasta de destino dela e sem atalho para fora ('' no resto: o destino gravado é
+// ignorado, nunca usado).
 function confineDestination(destino) {
     const value = typeof destino === 'string' ? destino : '';
     if (!confinedDataDir || !value) return value;
-    return insideDemoDestination(value) ? value : '';
+    return usableDemoDestination(value) ? value : '';
 }
 
 // Sugestão de destino na demonstração: a pasta dela, criada aqui para o "Salvar" da tela
@@ -163,7 +230,7 @@ function demoDestinationSuggestion() {
 }
 
 function demoDestinationMessage() {
-    return `Na demonstração, o backup externo fica só na pasta da demonstração (${demoDestinationRoot()}): use a pasta sugerida. O pendrive e os backups de verdade da escola não são usados.`;
+    return `Na demonstração, o backup externo fica só na pasta da demonstração (${demoDestinationRoot()}), sem atalhos para outras pastas dentro dela: use a pasta sugerida. O pendrive e os backups de verdade da escola não são usados.`;
 }
 
 module.exports = {
@@ -177,7 +244,10 @@ module.exports = {
     demoDestinationRoot,
     demoDestinationSuggestion,
     guardDemoBoot,
+    guardDemoLoad,
     insideDemoDestination,
     isDemoMode,
+    linkFree,
     productionFolders,
+    usableDemoDestination,
 };

@@ -24,11 +24,16 @@
 // O servidor recebe ICLASS_SUPERVISED=1 e, a cada início, quantos reinícios houve
 // (ICLASS_SUPERVISOR_RESTARTS), como o anterior saiu (ICLASS_SUPERVISOR_LAST_EXIT) e
 // quantas quedas fatais houve nos últimos 10 min (ICLASS_SUPERVISOR_RECENT_FATALS).
+// Demonstração (TEST_MODE=1, fase 4, D0b) sem ICLASS_DATA_DIR ou sobre os dados de verdade:
+// o servidor recusaria ligar, mas o log, o pid e a saída do supervisor iriam para a pasta
+// de dados de verdade (e o pid de um IClass de verdade ligado seria apagado). O supervisor
+// confere antes de gravar qualquer coisa e sai com 2, sem subir o servidor.
 const { fork } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const runtimePaths = require('./runtimePaths.js');
 const { crashLogPath } = require('./utils/errorLog.js');
+const { demoBootRefusal } = require('./utils/demoIsolation.js');
 
 const SERVER_SCRIPT = path.join(__dirname, 'server.js');
 const EXIT = Object.freeze({ OK: 0, ERROR: 1, CONFIG: 2, DB_CORRUPT: 3, RESTART: 75 });
@@ -268,6 +273,11 @@ function createSupervisor({ serverScript = SERVER_SCRIPT, env = process.env, exe
     }
 
     function run() {
+        const refusal = demoBootRefusal({ env });
+        if (refusal) {
+            process.stderr.write(`[${timestamp()}] ${refusal}\n`);
+            return process.exit(EXIT.CONFIG);
+        }
         // Título da janela própria que o launcher abre (A16): "Servidor do IClass", para o
         // professor reconhecer a janela que não deve fechar. Só no Windows, onde o título é
         // o da janela do console: no Linux o process.title reescreve a linha de comando do

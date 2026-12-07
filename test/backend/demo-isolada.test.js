@@ -6,16 +6,19 @@
 // e a restauração nessa pasta. Aqui:
 // - o boot recusa TEST_MODE sem ICLASS_DATA_DIR ou com qualquer pasta da demonstração igual,
 //   dentro ou em volta de uma pasta de verdade (UC-DEMO-001 com as regras; UC-DEMO-002 com o
-//   servidor de verdade pelos dois caminhos de boot, numa pasta "de verdade" temporária);
+//   servidor de verdade pelos dois caminhos de boot e pelo supervisor, numa pasta "de
+//   verdade" temporária, com e sem banco: nada é criado nem alterado nela);
 // - o servidor da demonstração ligado não lê nem altera o pendrive de verdade: backup,
 //   lista, prévia e restauração, "Trazer arquivos" e a limpeza ficam na pasta da
-//   demonstração (UC-DEMO-003, servidor de verdade; UC-DEMO-005, as peças por dentro).
+//   demonstração, também com um atalho para o pendrive dentro da pasta de destino dela
+//   (UC-DEMO-003, servidor de verdade; UC-DEMO-005, as peças por dentro);
+// - a backup-cli em TEST_MODE segue as mesmas regras (UC-DEMO-006).
 // Tudo em pastas temporárias: nenhum teste sobe o servidor sem ICLASS_DATA_DIR (ele cairia na
 // pasta data/ do repositório, que no computador do Alan é a de verdade).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -34,6 +37,8 @@ const proc = require('./fixtures/server-process.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SERVER = path.join(ROOT, 'backend', 'server.js');
+const SUPERVISOR = path.join(ROOT, 'backend', 'supervisor.js');
+const CLI = path.join(ROOT, 'backend', 'scripts', 'backup-cli.js');
 const SERVER_CHILD = path.join(__dirname, 'fixtures', 'server-main-child.js');
 const FAKE_ROOT_PRELOAD = path.join(__dirname, 'fixtures', 'demo-raiz-falsa.js');
 
@@ -156,48 +161,90 @@ test('[UC-DEMO-001] boot da demonstração: sem ICLASS_DATA_DIR ou com uma pasta
     assert.deepEqual(calls.exit, [2]);
     assert.equal(demoIsolation.demoConfined(), false);
 
-    // O server.js confere antes de tudo: como "node backend/server.js" (o .bat e o
-    // supervisor do launcher), antes de carregar o banco; pelo startServer (a e2e), antes
-    // dos tratadores, do build e da porta.
+    // Ao carregar o server.js por outro (a e2e e os testes: require e startServer ou
+    // createApp), só a pasta de dados: o database.js cria a pasta e abre o banco ao ser
+    // carregado. Com ela na pasta de verdade (ou sem ICLASS_DATA_DIR), sai com 2 sem ligar a
+    // trava; com só o conteúdo de verdade, passa (o startServer recusa antes de tocar nele).
+    const loads = { exit: [], error: [], log: [] };
+    const loadLog = { error: text => loads.error.push(text), log: text => loads.log.push(text) };
+    const loadExit = code => loads.exit.push(code);
+    assert.equal(demoIsolation.guardDemoLoad({ env: DEMO_ENV, projectRoot, folders: demo(real.DATA_DIR, path.join(base, 'd', 'c'), path.join(base, 'd', 'a')), exit: loadExit, log: loadLog }), false);
+    assert.equal(demoIsolation.guardDemoLoad({ env: DEMO_ENV, projectRoot, folders: demo(real.DATA_DIR, real.CONTENT_DIR, real.ARCHIVE_DIR, 'arquivo'), exit: loadExit, log: loadLog }), false);
+    assert.deepEqual(loads.exit, [2, 2]);
+    assert.match(loads.error[0], /pasta de dados da demonstração \(.+\) é a própria pasta de dados de verdade/);
+    assert.match(loads.error[1], /só liga com uma pasta de dados própria, informada em ICLASS_DATA_DIR/);
+    assert.equal(demoIsolation.guardDemoLoad({ env: DEMO_ENV, projectRoot, folders: demo(path.join(base, 'd', 'dados'), real.CONTENT_DIR, real.ARCHIVE_DIR), exit: loadExit, log: loadLog }), true);
+    assert.equal(demoIsolation.guardDemoLoad({ env: {}, projectRoot, folders: demo(real.DATA_DIR, real.CONTENT_DIR, real.ARCHIVE_DIR, 'arquivo'), exit: loadExit, log: loadLog }), true);
+    assert.deepEqual(loads.exit, [2, 2]);
+    assert.deepEqual(loads.log, []);
+    assert.equal(demoIsolation.demoConfined(), false);
+    // Como "node backend/server.js" (main), a conferência do boot inteira (as três pastas).
+    assert.equal(demoIsolation.guardDemoLoad({ main: true, env: DEMO_ENV, projectRoot, folders: demo(path.join(base, 'd', 'dados'), real.CONTENT_DIR, path.join(base, 'd', 'a')), exit: loadExit, log: loadLog }), false);
+    assert.deepEqual(loads.exit, [2, 2, 2]);
+    assert.match(loads.error[2], /pasta de conteúdo da demonstração \(.+\) é a própria pasta de conteúdo de verdade/);
+    assert.equal(demoIsolation.demoConfined(), false);
+
+    // O server.js confere antes de tudo, na primeira linha, antes de carregar o banco (como
+    // "node backend/server.js": o .bat e o supervisor do launcher; carregado por outro: a e2e e
+    // os testes); o startServer confere as três pastas antes dos tratadores, do build e da
+    // porta.
     const source = fs.readFileSync(SERVER, 'utf8');
-    const mainGuard = source.indexOf("if (require.main === module) require('./utils/demoIsolation.js').guardDemoBoot();");
-    assert.ok(mainGuard >= 0 && mainGuard < source.indexOf("require('./database.js')"), 'a conferência vem antes de carregar o banco');
-    assert.equal(source.slice(0, mainGuard).split('\n').filter(line => line.trim() && !line.trim().startsWith('//')).length, 0, 'nada roda antes da conferência');
+    const loadGuard = source.indexOf("require('./utils/demoIsolation.js').guardDemoLoad({ main: require.main === module });");
+    assert.ok(loadGuard >= 0 && loadGuard < source.indexOf("require('./database.js')"), 'a conferência vem antes de carregar o banco');
+    assert.equal(source.slice(0, loadGuard).split('\n').filter(line => line.trim() && !line.trim().startsWith('//')).length, 0, 'nada roda antes da conferência');
     const start = source.slice(source.indexOf('async function startServer('));
     assert.match(start, /^async function startServer\([^)]*\) \{\n {4}if \(!guardDemoBoot\(\)\) return null;\n {4}installProcessHandlers\(\);/);
+    // O supervisor confere antes de gravar o pid e o log (que iriam para a pasta de verdade).
+    const supervisor = fs.readFileSync(SUPERVISOR, 'utf8');
+    const run = supervisor.slice(supervisor.indexOf('    function run() {'));
+    assert.match(run, /^ {4}function run\(\) \{\n {8}const refusal = demoBootRefusal\(\{ env \}\);\n {8}if \(refusal\) \{\n.*\n {12}return process\.exit\(EXIT\.CONFIG\);\n {8}\}/);
+    const check = run.indexOf('demoBootRefusal');
+    assert.ok(check < run.indexOf('writePid()') && check < run.indexOf('say(') && check < run.indexOf('start()'), 'a conferência vem antes do pid, do log e do servidor');
 });
 
-test('[UC-DEMO-002] servidor de verdade em TEST_MODE sobre a pasta de dados de verdade: sai com o código 2 e o motivo, sem abrir a porta e sem mudar nada na pasta (node backend/server.js e startServer)', { timeout: 120000 }, async () => {
-    const { base, projectRoot, real } = packageInstall('pacote-boot');
-    // "Dados de verdade" de mentira: um banco e um backup que não podem mudar.
-    fs.writeFileSync(path.join(real.DATA_DIR, 'database.db'), 'banco de verdade da escola');
-    mkdirs(path.join(real.DATA_DIR, 'backups'));
-    fs.writeFileSync(path.join(real.DATA_DIR, 'backups', `automatico_dados_${stamp(Date.now() - 3600000)}.zip`), 'PK backup de verdade');
-    const before = snapshot(base);
-    const env = (port, extra = {}) => proc.processEnv(real.DATA_DIR, port, {
-        ICLASS_CONTENT_DIR: path.join(base, 'demo', 'conteudo'),
-        ICLASS_ARCHIVE_DIR: path.join(base, 'demo', 'arquivados'),
-        ICLASS_TEST_RAIZ_FALSA: projectRoot,
-        ...extra,
-    });
-    for (const script of [SERVER, SERVER_CHILD]) {
-        const port = await proc.freePort();
-        const child = spawn(process.execPath, ['-r', FAKE_ROOT_PRELOAD, script], { env: env(port), stdio: ['ignore', 'pipe', 'pipe'] });
-        proc.running.add(child);
-        let output = '';
-        child.stdout.on('data', chunk => { output += chunk; });
-        child.stderr.on('data', chunk => { output += chunk; });
-        // Sem a conferência, o servidor ligaria: depois de 30 s, encerra e o teste reprova.
-        const timer = setTimeout(() => child.kill('SIGKILL'), 30000);
-        const exited = await new Promise(resolve => child.once('exit', (code, signal) => { clearTimeout(timer); proc.running.delete(child); resolve({ code, signal }); }));
-        assert.equal(exited.code, 2, `${path.basename(script)}: ${output}`);
-        assert.match(output, /O modo demonstração \(TEST_MODE=1\) não liga sobre os dados de verdade da escola/, output);
-        assert.ok(output.includes(real.DATA_DIR), output);
-        assert.doesNotMatch(output, /Carregando os dados|porta .* já respondendo/, 'a porta não abriu');
-        // A porta não ficou aberta e nada mudou na pasta de verdade (nem crash.log, nem runtime).
-        await assert.rejects(proc.call(`http://127.0.0.1:${port}`, '/api/health'));
-        assert.deepEqual(snapshot(base), before, `${path.basename(script)} mexeu na pasta de verdade`);
+test('[UC-DEMO-002] servidor de verdade em TEST_MODE sobre a pasta de dados de verdade: sai com o código 2 e o motivo, sem abrir a porta e sem criar nem mudar nada na pasta (node backend/server.js, startServer e o supervisor; com e sem banco)', { timeout: 180000 }, async () => {
+    // "Dados de verdade" de mentira: uma instalação com banco e backup que não podem mudar, e
+    // uma que ainda não tem nem a pasta de dados (o database.js, ao ser carregado, criaria a
+    // pasta e um banco vazio; o supervisor, o log, o pid e a saída dele).
+    const withData = packageInstall('pacote-boot');
+    fs.writeFileSync(path.join(withData.real.DATA_DIR, 'database.db'), 'banco de verdade da escola');
+    mkdirs(path.join(withData.real.DATA_DIR, 'backups'));
+    fs.writeFileSync(path.join(withData.real.DATA_DIR, 'backups', `automatico_dados_${stamp(Date.now() - 3600000)}.zip`), 'PK backup de verdade');
+    const empty = packageInstall('pacote-sem-dados');
+    fs.rmSync(empty.real.DATA_DIR, { recursive: true, force: true });
+    for (const { base, projectRoot, real } of [withData, empty]) {
+        const before = snapshot(base);
+        // A pasta do programa de mentira vale também no servidor que o supervisor sobe
+        // (NODE_OPTIONS passa a pré-carga ao processo filho).
+        const env = port => proc.processEnv(real.DATA_DIR, port, {
+            ICLASS_CONTENT_DIR: path.join(base, 'demo', 'conteudo'),
+            ICLASS_ARCHIVE_DIR: path.join(base, 'demo', 'arquivados'),
+            ICLASS_TEST_RAIZ_FALSA: projectRoot,
+            NODE_OPTIONS: `${process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''}--require ${JSON.stringify(FAKE_ROOT_PRELOAD)}`,
+        });
+        for (const script of [SERVER, SERVER_CHILD, SUPERVISOR]) {
+            const label = `${path.basename(base)}/${path.basename(script)}`;
+            const port = await proc.freePort();
+            const child = spawn(process.execPath, [script], { env: env(port), stdio: ['ignore', 'pipe', 'pipe'] });
+            proc.running.add(child);
+            let output = '';
+            child.stdout.on('data', chunk => { output += chunk; });
+            child.stderr.on('data', chunk => { output += chunk; });
+            // Sem a conferência, o servidor ligaria: depois de 30 s, encerra e o teste reprova.
+            const timer = setTimeout(() => child.kill('SIGKILL'), 30000);
+            const exited = await new Promise(resolve => child.once('exit', (code, signal) => { clearTimeout(timer); proc.running.delete(child); resolve({ code, signal }); }));
+            assert.equal(exited.code, 2, `${label}: ${output}`);
+            assert.match(output, /O modo demonstração \(TEST_MODE=1\) não liga sobre os dados de verdade da escola/, output);
+            assert.match(output, /Nada foi alterado/, output);
+            assert.ok(output.includes(real.DATA_DIR), output);
+            assert.doesNotMatch(output, /Carregando os dados|porta .* já respondendo|Supervisor do IClass iniciado/, `${label}: a porta não abriu e o servidor não subiu`);
+            // A porta não ficou aberta e nada mudou na pasta de verdade (nem banco novo, nem
+            // crash.log, nem logs/ e runtime/ do supervisor).
+            await assert.rejects(proc.call(`http://127.0.0.1:${port}`, '/api/health'));
+            assert.deepEqual(snapshot(base), before, `${label} mexeu na pasta de verdade`);
+        }
     }
+    assert.equal(fs.existsSync(empty.real.DATA_DIR), false, 'a pasta de dados de verdade continua sem existir');
 });
 
 test('[UC-DEMO-003] servidor da demonstração ligado não lê nem altera o pendrive de verdade: destino gravado no banco ignorado, sugestão e destino só na pasta da demonstração, backup, lista, prévia, restauração, "Trazer arquivos" e limpeza sem tocar nele', { timeout: 240000 }, async () => {
@@ -237,9 +284,13 @@ db.init().then(async () => { db.memory.config.settings = { ...(db.memory.config.
     await proc.waitForHealth(server.base, { exited: server.exited, timeoutMs: 60000 });
     assert.match(server.output(), /Modo demonstração: dados em .*data-demo\. Backup, destino externo e restauração ficam nas pastas da demonstração/);
     assert.equal((await proc.call(server.base, '/api/test/seed', { method: 'POST', body: {} })).status, 200);
-    const login = await proc.call(server.base, '/api/session/admin-login', { method: 'POST', body: { email: 'admin@teste.local', password: 'teste' } });
-    assert.equal(login.status, 200, JSON.stringify(login.body));
-    const headers = { 'x-admin-session': login.body.sessionToken };
+    const headers = {};
+    const signIn = async () => {
+        const login = await proc.call(server.base, '/api/session/admin-login', { method: 'POST', body: { email: 'admin@teste.local', password: 'teste' } });
+        assert.equal(login.status, 200, JSON.stringify(login.body));
+        headers['x-admin-session'] = login.body.sessionToken;
+    };
+    await signIn();
     const api = (pathname, options = {}) => proc.call(server.base, pathname, { ...options, headers: { ...headers, ...(options.headers || {}) } });
     const demoRoot = path.join(dataDir, demoIsolation.DEMO_DESTINATION_FOLDER);
 
@@ -306,11 +357,135 @@ db.init().then(async () => { db.memory.config.settings = { ...(db.memory.config.
     assert.equal(demoPreview.status, 200, JSON.stringify(demoPreview.body));
     const restored = await api('/api/admin/backup/restore', { method: 'POST', body: { token: demoPreview.body.token, confirm: 'RESTAURAR' } });
     assert.equal(restored.status, 200, JSON.stringify(restored.body));
+    // A restauração encerra as sessões: entra de novo. O destino escolhido continua (a
+    // restauração nunca troca o destino externo).
+    await signIn();
+    assert.equal((await api('/api/admin/backup/status')).body.configurado, true);
+
+    // Atalho dentro da pasta de destino da demonstração que leva ao pendrive de verdade: a
+    // pasta deste computador (IClass-<computador>, onde a gravação, a retenção e a limpeza
+    // acontecem) ou só a do espelho das entregas. O destino deixa de valer (status sem
+    // destino, backup só no local) e a tela recusa a pasta; o pendrive não muda.
+    const demoHostDir = chosen.body.pasta;
+    const aside = `${demoHostDir}-de-lado`;
+    fs.renameSync(demoHostDir, aside);
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    let linked = true;
+    try { fs.symlinkSync(hostDir, demoHostDir, linkType); } catch (e) { linked = false; }
+    if (linked) {
+        const demoMirror = path.join(demoHostDir, 'entregas');
+        for (const attack of ['pasta do computador', 'espelho das entregas']) {
+            if (attack === 'espelho das entregas') {
+                fs.unlinkSync(demoHostDir);
+                fs.renameSync(aside, demoHostDir);
+                if (fs.existsSync(demoMirror)) fs.renameSync(demoMirror, `${demoMirror}-de-lado`);
+                fs.symlinkSync(path.join(hostDir, 'entregas'), demoMirror, linkType);
+            }
+            const linkedStatus = await api('/api/admin/backup/status');
+            assert.equal(linkedStatus.body.configurado, false, `${attack}: ${JSON.stringify(linkedStatus.body)}`);
+            const linkedBackup = await api('/api/admin/backup/server', { method: 'POST', body: {} });
+            assert.equal(linkedBackup.status, 200, JSON.stringify(linkedBackup.body));
+            assert.equal(linkedBackup.body.externo, null, `${attack}: ${JSON.stringify(linkedBackup.body)}`);
+            const linkedList = await api('/api/admin/backup/list');
+            assert.deepEqual(linkedList.body.itens.filter(item => item.local === 'externo'), [], attack);
+            const relinked = await api('/api/admin/backup/config', { method: 'POST', body: { destino: config.body.sugestao } });
+            assert.equal(relinked.status, 400, `${attack}: ${JSON.stringify(relinked.body)}`);
+            assert.match(relinked.body.error, /sem atalhos para outras pastas dentro dela/);
+            assert.deepEqual(snapshot(pendrive), before, `${attack}: a demonstração mexeu no pendrive de verdade`);
+        }
+        // Sem o atalho, a pasta da demonstração volta a valer.
+        fs.unlinkSync(demoMirror);
+        const again = await api('/api/admin/backup/server', { method: 'POST', body: {} });
+        assert.ok(again.body.externo, JSON.stringify(again.body));
+    } else {
+        fs.renameSync(aside, demoHostDir);
+    }
 
     // No fim, o pendrive de verdade está como estava: os 22 backups, a sobra e as entregas.
     assert.deepEqual(snapshot(pendrive), before, 'a demonstração mexeu no pendrive de verdade');
     server.child.kill('SIGTERM');
     assert.equal((await server.exited).code, 0, server.output());
+});
+
+test('[UC-DEMO-006] backup-cli em TEST_MODE: sem pasta própria recusa sem mexer em nada; com ela, o destino de verdade gravado no banco é ignorado no criar, no listar e no restaurar --ultimo, e o criar --destino só aceita a pasta da demonstração', { timeout: 240000 }, async () => {
+    const store = require('../../backend/utils/backupStore.js');
+    const run = (args, env) => {
+        const result = spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
+        return { status: result.status, out: `${result.stdout || ''}${result.stderr || ''}` };
+    };
+
+    // Sem pasta própria (a pasta de dados de verdade de uma instalação de mentira): recusa
+    // (código 1, "nada mudou") antes de abrir o banco ou gravar qualquer coisa.
+    const { base, projectRoot, real } = packageInstall('pacote-cli');
+    fs.writeFileSync(path.join(real.DATA_DIR, 'database.db'), 'banco de verdade da escola');
+    const realBefore = snapshot(base);
+    const refusedEnv = proc.processEnv(real.DATA_DIR, await proc.freePort(), {
+        ICLASS_CONTENT_DIR: path.join(base, 'demo', 'conteudo'),
+        ICLASS_ARCHIVE_DIR: path.join(base, 'demo', 'arquivados'),
+        ICLASS_TEST_RAIZ_FALSA: projectRoot,
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''}--require ${JSON.stringify(FAKE_ROOT_PRELOAD)}`,
+    });
+    for (const args of [['criar'], ['listar'], ['restaurar', '--ultimo', '--sim']]) {
+        const refused = run(args, refusedEnv);
+        assert.equal(refused.status, 1, `${args.join(' ')}: ${refused.out}`);
+        assert.match(refused.out, /O modo demonstração \(TEST_MODE=1\) não liga sobre os dados de verdade da escola/);
+        assert.deepEqual(snapshot(base), realBefore, `${args.join(' ')} mexeu na pasta de verdade`);
+    }
+
+    // A demonstração com um banco de verdade copiado, que traz o pendrive de verdade como
+    // destino externo.
+    const dataDir = path.join(tempRoot, 'cli', 'data-demo');
+    const pendrive = path.join(tempRoot, 'pendrive-cli');
+    const hostDir = path.join(pendrive, store.hostFolderName());
+    mkdirs(hostDir);
+    const env = proc.processEnv(dataDir, await proc.freePort());
+    const databaseModule = JSON.stringify(require.resolve('../../backend/database.js'));
+    execFileSync(process.execPath, ['-e', `const db = require(${databaseModule});
+db.init().then(async () => { db.memory.config.settings = { ...(db.memory.config.settings || {}), backup: { destino: ${JSON.stringify(pendrive)}, guardarExterno: 5 } }; await db.save(); await db.close(); process.exit(0); })
+.catch(err => { console.error(err); process.exit(1); });`], { env, encoding: 'utf8' });
+    // Um backup de verdade no pendrive, feito pela backup-cli do IClass de verdade (sem
+    // TEST_MODE) a partir do mesmo banco.
+    const production = run(['criar', '--dados'], { ...env, TEST_MODE: '' });
+    assert.equal(production.status, 0, production.out);
+    assert.equal(fs.readdirSync(hostDir).filter(name => name.endsWith('.zip')).length, 1, production.out);
+    const before = snapshot(pendrive);
+
+    // criar: só na pasta da demonstração, nada no pendrive.
+    const made = run(['criar', '--dados'], env);
+    assert.equal(made.status, 0, made.out);
+    assert.match(made.out, /🧪 Modo demonstração: dados em /);
+    const madeFile = (made.out.match(/Backup criado: (.+\.zip) \(/) || [])[1];
+    assert.ok(madeFile && madeFile.startsWith(path.join(dataDir, 'backups')), made.out);
+    assert.deepEqual(snapshot(pendrive), before, 'o criar da demonstração mexeu no pendrive de verdade');
+
+    // listar: só os backups da pasta da demonstração; o pendrive nem aparece.
+    const listed = run(['listar'], env);
+    assert.equal(listed.status, 0, listed.out);
+    assert.match(listed.out, /Backups neste computador/);
+    assert.equal(listed.out.includes(pendrive), false, listed.out);
+
+    // criar --destino: o pendrive (e a pasta de dados da demonstração fora da pasta de destino
+    // dela) é recusado; a pasta de destino da demonstração passa.
+    for (const destino of [pendrive, hostDir, dataDir]) {
+        const refused = run(['criar', '--dados', '--destino', destino], env);
+        assert.equal(refused.status, 1, `${destino}: ${refused.out}`);
+        assert.match(refused.out, /Na demonstração, o backup externo fica só na pasta da demonstração/);
+    }
+    const demoRoot = path.join(dataDir, demoIsolation.DEMO_DESTINATION_FOLDER);
+    const chosen = run(['criar', '--dados', '--destino', demoRoot], env);
+    assert.equal(chosen.status, 0, chosen.out);
+    assert.equal(fs.readdirSync(demoRoot).filter(name => name.endsWith('.zip')).length, 1, chosen.out);
+
+    // Um backup de verdade mais novo no pendrive: o restaurar --ultimo da demonstração pega o
+    // mais novo da pasta dela, nunca o do pendrive.
+    const newer = run(['criar', '--dados'], { ...env, TEST_MODE: '' });
+    assert.equal(newer.status, 0, newer.out);
+    const pendriveBefore = snapshot(pendrive);
+    const restored = run(['restaurar', '--ultimo', '--sim'], env);
+    assert.equal(restored.status, 0, restored.out);
+    const restoredFile = (restored.out.match(/Arquivo: (.+\.zip)/) || [])[1];
+    assert.equal(restoredFile, madeFile, restored.out);
+    assert.deepEqual(snapshot(pendrive), pendriveBefore, 'o restaurar da demonstração mexeu no pendrive de verdade');
 });
 
 // As peças por dentro, neste processo (por último: a trava fica ligada até o fim do arquivo).
@@ -325,11 +500,17 @@ test('[UC-DEMO-005] trava do destino externo da demonstração: antes do boot va
     mkdirs(pendrive, fakeRoot);
     fs.writeFileSync(path.join(fakeRoot, 'backup_path.txt'), `﻿"${pendrive}"\r\n`);
     const before = snapshot(pendrive);
+    // A sugestão lê o backup_path.txt da pasta do programa: aqui, a de mentira.
+    const suggestionFrom = root => {
+        const original = runtimePaths.PROJECT_ROOT;
+        runtimePaths.PROJECT_ROOT = root;
+        try { return store.launcherPathSuggestion(); } finally { runtimePaths.PROJECT_ROOT = original; }
+    };
 
     // Antes da conferência do boot (createApp dos testes): a regra de produção.
     assert.equal(demoIsolation.demoConfined(), false);
     assert.equal(settingsUtil.backupSettings({ backup: { destino: pendrive } }).destino, pendrive);
-    assert.equal(store.launcherPathSuggestion({ projectRoot: fakeRoot }), pendrive);
+    assert.equal(suggestionFrom(fakeRoot), pendrive);
     assert.equal(demoIsolation.confineDestination(pendrive), pendrive);
     assert.equal(demoIsolation.demoDestinationSuggestion(), '');
 
@@ -359,7 +540,7 @@ test('[UC-DEMO-005] trava do destino externo da demonstração: antes do boot va
     assert.equal(demoIsolation.insideDemoDestination('relativo/destino-externo-demonstracao'), false);
 
     // A sugestão é a pasta da demonstração (criada), e o backup_path.txt nem é lido.
-    assert.equal(store.launcherPathSuggestion({ projectRoot: fakeRoot }), demoRoot);
+    assert.equal(suggestionFrom(fakeRoot), demoRoot);
     assert.ok(fs.statSync(demoRoot).isDirectory());
     // Atalho dentro da pasta da demonstração que leva ao pendrive: vale como o pendrive.
     const link = path.join(demoRoot, 'atalho-pendrive');
@@ -368,7 +549,27 @@ test('[UC-DEMO-005] trava do destino externo da demonstração: antes do boot va
     if (linked) {
         assert.equal(settingsUtil.backupSettings({ backup: { destino: link } }).destino, '');
         await assert.rejects(store.checkDestination(link), { status: 400, field: 'destino', message: /Na demonstração/ });
+        // E um atalho em qualquer ponto dentro da pasta faz a pasta inteira não valer (a
+        // gravação, a retenção e o espelho acontecem nas subpastas dela).
+        assert.equal(demoIsolation.linkFree(demoRoot), false);
+        assert.equal(settingsUtil.backupSettings({ backup: { destino: demoRoot } }).destino, '');
+        await assert.rejects(store.checkDestination(demoRoot), { status: 400, field: 'destino', message: /sem atalhos para outras pastas dentro dela/ });
+        fs.unlinkSync(link);
+        // Um atalho que fica dentro da pasta não leva para fora: vale. Um atalho quebrado, não.
+        mkdirs(path.join(demoRoot, 'pasta-de-dentro'));
+        fs.symlinkSync(path.join(demoRoot, 'pasta-de-dentro'), path.join(demoRoot, 'atalho-de-dentro'), process.platform === 'win32' ? 'junction' : 'dir');
+        assert.equal(demoIsolation.linkFree(demoRoot), true);
+        fs.symlinkSync(path.join(tempRoot, 'nao-existe'), path.join(demoRoot, 'atalho-quebrado'), process.platform === 'win32' ? 'junction' : 'dir');
+        assert.equal(demoIsolation.linkFree(demoRoot), false);
+        for (const name of ['atalho-de-dentro', 'atalho-quebrado']) fs.unlinkSync(path.join(demoRoot, name));
+        fs.rmdirSync(path.join(demoRoot, 'pasta-de-dentro'));
+        // A própria pasta trocada por um atalho, mesmo para dentro da demonstração, não vale.
+        fs.symlinkSync(demoRoot, path.join(path.dirname(demoRoot), 'atalho-para-o-destino'), process.platform === 'win32' ? 'junction' : 'dir');
+        assert.equal(demoIsolation.linkFree(path.join(path.dirname(demoRoot), 'atalho-para-o-destino')), false);
+        fs.unlinkSync(path.join(path.dirname(demoRoot), 'atalho-para-o-destino'));
     }
+    assert.equal(demoIsolation.linkFree(demoRoot), true);
+    assert.equal(demoIsolation.linkFree(path.join(demoRoot, 'ainda-nao-existe')), true);
 
     // A tela: o pendrive e as pastas da demonstração fora da pasta de destino são recusados
     // antes de olhar a pasta; a pasta da demonstração passa (a regra "fora da pasta do

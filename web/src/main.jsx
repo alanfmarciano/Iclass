@@ -7,6 +7,7 @@ import { ThemeProvider } from './context/ThemeProvider'
 import { ToastProvider } from './context/ToastProvider'
 import { AuthProvider } from './context/AuthProvider'
 import { ServerConnectionBanner } from './components/layout/ServerConnectionBanner'
+import { DemoLoginNotice } from './components/layout/DemoLoginNotice'
 import { BrandingProvider } from './context/BrandingProvider'
 import { PreferencesProvider } from './context/PreferencesProvider'
 import './index.css'
@@ -18,6 +19,8 @@ function Root() {
       <AuthProvider>
         {/* Faixa "sem conexão / servidor reiniciando" (frente do H3), em todas as telas. */}
         <ServerConnectionBanner />
+        {/* Aviso do modo demonstração no alto da tela de login (fase 4, D0b). */}
+        <DemoLoginNotice />
         <BrandingProvider>
           {/* Os avisos ficam por fora das preferências: a gravação recusada aparece na tela (H9b). */}
           <ToastProvider>

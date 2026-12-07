@@ -36,8 +36,8 @@ db.init().then(async () => { const result = await (async () => { ${body} })(); a
     return JSON.parse(output.slice(output.lastIndexOf('@@') + 2));
 }
 
-function runCli(dataDir, port, args) {
-    const result = spawnSync(process.execPath, [cli, ...args], { env: envFor(dataDir, port), encoding: 'utf8', input: '' });
+function runCli(dataDir, port, args, extraEnv = {}) {
+    const result = spawnSync(process.execPath, [cli, ...args], { env: { ...envFor(dataDir, port), ...extraEnv }, encoding: 'utf8', input: '' });
     return { code: result.status, stdout: result.stdout, stderr: result.stderr, output: `${result.stdout}\n${result.stderr}` };
 }
 
@@ -239,7 +239,10 @@ test('[UC-BACKUP-004] criar sem --destino grava na pasta deste computador no des
     try {
         withDatabase(dataDir, `db.memory.config.settings = { ...(db.memory.config.settings || {}), backup: { destino: ${JSON.stringify(pendrive)}, guardarExterno: 14 } };`);
         const port = await proc.freePort();
-        const created = runCli(dataDir, port, ['criar', '--dados']);
+        // A CLI como na escola, sem TEST_MODE: em TEST_MODE ela é a da demonstração, que
+        // ignora o pendrive (fase 4, D0b; demo-isolada.test.js, UC-DEMO-006).
+        const school = { TEST_MODE: '' };
+        const created = runCli(dataDir, port, ['criar', '--dados'], school);
         assert.equal(created.code, 0, created.output);
         const store = require('../../backend/utils/backupStore.js');
         const external = store.externalDir(pendrive);
@@ -248,9 +251,9 @@ test('[UC-BACKUP-004] criar sem --destino grava na pasta deste computador no des
         assert.ok(fs.existsSync(path.join(external, `${zip}.sha256`)));
         assert.deepEqual(zipsIn(dataDir), [], 'sem --destino e com o destino acessível, o backup vai para o pendrive');
 
-        const local = runCli(dataDir, port, ['criar', '--dados', '--destino', path.join(dataDir, 'backups')]);
+        const local = runCli(dataDir, port, ['criar', '--dados', '--destino', path.join(dataDir, 'backups')], school);
         assert.equal(local.code, 0, local.output);
-        const listed = runCli(dataDir, port, ['listar']);
+        const listed = runCli(dataDir, port, ['listar'], school);
         assert.equal(listed.code, 0, listed.output);
         assert.match(listed.stdout, /Backups neste computador/);
         assert.match(listed.stdout, new RegExp(`Backups no destino externo, em ${external.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
@@ -258,11 +261,11 @@ test('[UC-BACKUP-004] criar sem --destino grava na pasta deste computador no des
 
         // Pendrive desconectado: criar cai em data/backups e listar avisa.
         fs.rmSync(pendrive, { recursive: true, force: true });
-        const fallback = runCli(dataDir, port, ['criar', '--dados']);
+        const fallback = runCli(dataDir, port, ['criar', '--dados'], school);
         assert.equal(fallback.code, 0, fallback.output);
         assert.match(fallback.stdout, /não está acessível/);
         assert.equal(zipsIn(dataDir).length, 2);
-        assert.match(runCli(dataDir, port, ['listar']).stdout, /não está acessível agora/);
+        assert.match(runCli(dataDir, port, ['listar'], school).stdout, /não está acessível agora/);
     } finally {
         fs.rmSync(pendrive, { recursive: true, force: true });
     }

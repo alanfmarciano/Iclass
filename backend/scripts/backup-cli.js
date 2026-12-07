@@ -42,6 +42,8 @@ const dbFile = require('../utils/dbFile.js');
 const store = require('../utils/backupStore.js');
 const schemaMigrations = require('../utils/schemaMigrations.js');
 const { isFullAdmin } = require('../utils/adminRoles.js');
+// Destino externo e pastas de backup, com a trava da demonstração (TEST_MODE, D0b).
+const { backupFolders, chosenFolderRefusal, guardDemoCli } = require('../utils/backupCliFolders.js');
 
 const EXIT = { OK: 0, FAILED: 1, SERVER_RUNNING: 2 };
 const DATA_DIR = runtimePaths.DATA_DIR;
@@ -145,41 +147,6 @@ async function listBackups(dir = BACKUPS_DIR) {
     return items.sort((a, b) => (Date.parse(b.geradoEm) || b.mtimeMs) - (Date.parse(a.geradoEm) || a.mtimeMs));
 }
 
-// Destino externo configurado na tela Sistema (settings.backup.destino), lido do banco
-// parado só para leitura; sem banco legível, o do estado.json (último externo gravado).
-async function configuredDestination() {
-    if (fs.existsSync(DB_FILE)) {
-        let connection = null;
-        try {
-            connection = await dbFile.openDatabaseFile(DB_FILE, { readOnly: true });
-            const row = await dbFile.getOn(connection, "SELECT value FROM config WHERE key = 'app_config'");
-            const config = row && row.value ? JSON.parse(row.value) : null;
-            const destino = config && config.settings && config.settings.backup && typeof config.settings.backup.destino === 'string' ? config.settings.backup.destino.trim() : '';
-            if (destino) return destino;
-        } catch (e) {
-            // Banco ilegível: cai no estado.json.
-        } finally {
-            if (connection) await dbFile.closeDatabaseFile(connection).catch(() => {});
-        }
-    }
-    const state = store.readState();
-    return state.externo && typeof state.externo.destino === 'string' ? state.externo.destino : '';
-}
-
-// Pastas onde os backups ficam: data/backups e a pasta deste computador no destino
-// externo (quando configurado e acessível agora).
-async function backupFolders() {
-    const folders = [{ label: 'neste computador', dir: BACKUPS_DIR, local: 'servidor' }];
-    const destino = await configuredDestination();
-    if (destino) {
-        const dir = store.externalDir(destino);
-        let accessible = false;
-        try { accessible = fs.statSync(destino).isDirectory(); } catch (e) { accessible = false; }
-        folders.push({ label: 'no destino externo', dir, local: 'externo', destino, accessible });
-    }
-    return folders;
-}
-
 async function commandList() {
     const folders = await backupFolders();
     for (const folder of folders) {
@@ -231,6 +198,8 @@ async function commandCreate(options) {
     // pendrive); sem destino ou com ele desconectado, data/backups.
     let dir = options.destino ? path.resolve(options.destino) : BACKUPS_DIR;
     const managed = !options.destino;
+    const refused = managed ? '' : chosenFolderRefusal(dir);
+    if (refused) throw new CliError(refused);
     if (undoPending()) say(`${INTERRUPTED_RESTORE_NOTE} Este backup sai com os dados como estão agora, pela metade; prefira ligar e desligar o IClass uma vez antes.`);
     if (!options.destino) {
         const external = (await backupFolders()).find(folder => folder.local === 'externo');
@@ -785,6 +754,8 @@ async function main(argv = process.argv.slice(2)) {
         process.exit(EXIT.OK);
     }
     const options = parseOptions(rest);
+    // Demonstração (TEST_MODE) sem pasta própria ou sobre os dados de verdade: recusa, nada muda.
+    if (command && !guardDemoCli()) return EXIT.FAILED;
     try {
         if (command === 'listar') return await commandList();
         if (command === 'criar') return await commandCreate(options);

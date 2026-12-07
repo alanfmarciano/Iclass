@@ -1,5 +1,5 @@
 // Demonstração (TEST_MODE) sem pasta própria ou sobre os dados de verdade: recusa antes de carregar o banco (D0b).
-if (require.main === module) require('./utils/demoIsolation.js').guardDemoBoot();
+require('./utils/demoIsolation.js').guardDemoLoad({ main: require.main === module });
 const childProcess = require('child_process');
 const express = require('express');
 const cors = require('cors');
