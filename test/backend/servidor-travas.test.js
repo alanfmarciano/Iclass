@@ -189,7 +189,10 @@ test('[UC-SERVIDOR-057] backup-drive.sh: trava 0600 com a hora do começo; ocupa
         let r = s.rodar('backup-drive.sh', [], { umask: '022' });
         assert.equal(r.codigo, 0, r.tudo);
         assert.equal(modo(srv.travaDrive), '0600');
-        const hora = Number(ler(srv.travaDrive).trim());
+        // A hora do começo e de onde veio a cópia ("mao": no terminal; o timer anota "horario").
+        const anotada = /^(\d+) mao\n$/.exec(ler(srv.travaDrive));
+        assert.ok(anotada, ler(srv.travaDrive));
+        const hora = Number(anotada[1]);
         assert.ok(hora >= antes && hora <= antes + 60, `hora anotada: ${hora}`);
         assert.equal(srv.estadoDrive().situacao, 'nao-configurado');
 
@@ -214,7 +217,9 @@ test('[UC-SERVIDOR-057] backup-drive.sh: trava 0600 com a hora do começo; ocupa
         const estado = srv.estadoDrive();
         assert.equal(estado.situacao, 'falhou');
         assert.equal(estado.etapa, 'trava');
-        assert.equal(estado.mensagem, `A cópia para o Google Drive não rodou: outra cópia começou em ${quando} e não terminou (mais de 8 horas). Ela está presa (sem conexão com o Google, ou parada no meio) e segura a vez das outras. Fora do horário de aula, pare a cópia presa com: sudo systemctl stop iclass-backup-drive.service e sudo pkill -u iclass-backup (ou reinicie o servidor: sudo reboot). Depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh`);
+        // Sem "pkill -u iclass-backup" (pararia também o rclone de uma restauração): o
+        // --destravar para só quem segura a trava.
+        assert.equal(estado.mensagem, `A cópia para o Google Drive não rodou: outra cópia começou em ${quando} e não terminou (mais de 8 horas). Ela está presa (sem conexão com o Google, ou parada no meio) e segura a vez das outras. Pare a cópia presa com: sudo /opt/iclass/scripts/backup-drive.sh --destravar (ele mostra o que vai parar e pede confirmação). Depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh`);
         assert.match(r.erro, /^ERRO: A cópia para o Google Drive não rodou: outra cópia começou em /m);
         assert.equal(ler(srv.travaDrive).trim(), String(inicio), 'a hora de quem está com a trava fica como estava');
         await segura.liberar();
@@ -237,6 +242,162 @@ test('[UC-SERVIDOR-057] backup-drive.sh: trava 0600 com a hora do começo; ocupa
         assert.equal(ler(alvo), 'NAO-MEXER\n');
     } finally {
         if (segura) await segura.liberar();
+        s.apagar();
+    }
+});
+
+const dataUtc = segundos => {
+    const d = new Date(segundos * 1000);
+    const dois = n => String(n).padStart(2, '0');
+    return `${dois(d.getUTCDate())}/${dois(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${dois(d.getUTCHours())}:${dois(d.getUTCMinutes())} UTC`;
+};
+const agora = () => Math.floor(Date.now() / 1000);
+
+test('[UC-SERVIDOR-057] backup-drive.sh: trava ocupada sem hora que sirva (vazia, estragada, no futuro) conta de agora; a rodada à mão tem 48 horas antes de virar presa', { skip: NO_WINDOWS }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    let segura = null;
+    try {
+        let r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        const estadoAntes = ler(path.join(srv.pastaDrive, 'estado.json'));
+
+        // Vazia (a trava de uma versão antiga, que a abria apagando), estragada ou no futuro
+        // (relógio corrigido para trás): a hora de agora fica anotada, e esta cópia não faz nada.
+        for (const conteudo of ['', 'abc\n', `${agora() + 30 * 86400}\n`]) {
+            fs.writeFileSync(srv.travaDrive, conteudo);
+            segura = await segurarTrava(srv.travaDrive);
+            const antes = agora();
+            r = s.rodar('backup-drive.sh');
+            assert.equal(r.codigo, 0, r.tudo);
+            assert.match(r.saida, /^Outra cópia para o Drive já está rodando \(sem a hora do começo: conta a partir de agora, \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} UTC\); esta não faz nada\.$/m);
+            const anotada = /^(\d+) desconhecida\n$/.exec(ler(srv.travaDrive));
+            assert.ok(anotada, JSON.stringify(ler(srv.travaDrive)));
+            assert.ok(Number(anotada[1]) >= antes && Number(anotada[1]) <= antes + 60, anotada[1]);
+            assert.equal(ler(path.join(srv.pastaDrive, 'estado.json')), estadoAntes, 'o estado não muda');
+            await segura.liberar();
+        }
+
+        // 8 horas depois de anotada: presa (nunca silêncio para sempre).
+        fs.writeFileSync(srv.travaDrive, `${agora() - 9 * 3600} desconhecida\n`);
+        segura = await segurarTrava(srv.travaDrive);
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.equal(srv.estadoDrive().etapa, 'trava');
+        assert.match(srv.estadoDrive().mensagem, /^A cópia para o Google Drive não rodou: outra cópia começou em .* \(mais de 8 horas\)\. .*--destravar/);
+        await segura.liberar();
+        const estadoPresa = ler(path.join(srv.pastaDrive, 'estado.json'));
+
+        // Rodada à mão (o primeiro envio grande, no terminal) há 9 horas: ainda não está presa.
+        const inicioMao = agora() - 9 * 3600;
+        fs.writeFileSync(srv.travaDrive, `${inicioMao} mao\n`);
+        segura = await segurarTrava(srv.travaDrive);
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(r.saida, new RegExp(`^Outra cópia para o Drive, rodada à mão, já está rodando \\(começou em ${dataUtc(inicioMao)}\\); esta não faz nada\\.$`, 'm'));
+        assert.equal(ler(path.join(srv.pastaDrive, 'estado.json')), estadoPresa, 'o estado não muda');
+        assert.equal(ler(srv.travaDrive), `${inicioMao} mao\n`, 'a hora de quem está com a trava fica');
+        await segura.liberar();
+
+        // Rodada à mão há 49 horas: presa, com o aviso de deixar terminar se ainda estiver
+        // copiando no terminal, e o --destravar (nunca o pkill).
+        const inicioVelho = agora() - 49 * 3600;
+        fs.writeFileSync(srv.travaDrive, `${inicioVelho} mao\n`);
+        segura = await segurarTrava(srv.travaDrive);
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 1, r.tudo);
+        const estado = srv.estadoDrive();
+        assert.equal(estado.situacao, 'falhou');
+        assert.equal(estado.etapa, 'trava');
+        assert.equal(estado.mensagem, `A cópia para o Google Drive não rodou: uma cópia rodada à mão (configurar-drive.sh ou backup-drive.sh, no terminal) começou em ${dataUtc(inicioVelho)} e não terminou (mais de 48 horas). Se ela ainda está copiando no terminal de quem a rodou, deixe terminar: as cópias do horário voltam sozinhas depois dela. Se não está, ela ficou presa e segura a vez das outras: pare a cópia presa com sudo /opt/iclass/scripts/backup-drive.sh --destravar (ele mostra o que vai parar e pede confirmação) e depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh`);
+        assert.doesNotMatch(`${r.tudo}${estado.mensagem}`, /pkill/);
+        await segura.liberar();
+
+        // A do horário (a unidade do systemd põe o INVOCATION_ID) anota "horario"; presa com 9 horas.
+        r = s.rodar('backup-drive.sh', [], { env: { INVOCATION_ID: 'a1b2c3' } });
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(ler(srv.travaDrive), /^\d+ horario\n$/);
+        fs.writeFileSync(srv.travaDrive, `${agora() - 9 * 3600} horario\n`);
+        segura = await segurarTrava(srv.travaDrive);
+        r = s.rodar('backup-drive.sh', [], { env: { INVOCATION_ID: 'd4e5f6' } });
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(srv.estadoDrive().mensagem, /^A cópia para o Google Drive não rodou: outra cópia começou em .* \(mais de 8 horas\)\. Ela está presa/);
+    } finally {
+        if (segura) await segura.liberar();
+        s.apagar();
+    }
+});
+
+// Um processo que segura a trava do Drive como a cópia (o descritor 8 fica aberto no sleep,
+// como no rclone que herda o 8). ignorarTerm: um que só sai com KILL.
+function copiaQueSegura(trava, conteudo, { ignorarTerm = false } = {}) {
+    const roteiro = `${ignorarTerm ? 'trap "" TERM; ' : ''}exec 8<> "$1"; flock 8; printf '%s' "$2" > "$1"; exec sleep 60`;
+    const filho = spawn('bash', ['-c', roteiro, 'copia', trava, conteudo], { stdio: 'ignore' });
+    const saiu = new Promise(resolve => filho.on('exit', (codigo, sinal) => resolve(sinal || codigo)));
+    return { filho, saiu, vivo: () => filho.exitCode === null && filho.signalCode === null };
+}
+
+test('[UC-SERVIDOR-057] backup-drive.sh --destravar: mostra e para só quem segura a trava (nunca outro processo do iclass-backup), pede PARAR, e a cópia seguinte roda', { skip: NO_WINDOWS }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    const outros = [];
+    try {
+        // Sem trava, ou com ela livre: nada a fazer.
+        fs.rmSync(srv.travaDrive, { force: true });
+        let r = s.rodar('backup-drive.sh', ['--destravar']);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(r.saida, /Nenhuma cópia para o Google Drive está rodando \(ainda não há trava\)\. Nada a fazer\./);
+        fs.writeFileSync(srv.travaDrive, '');
+        r = s.rodar('backup-drive.sh', ['--destravar']);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(r.saida, /A trava da cópia para o Google Drive está livre: nenhuma cópia está rodando\. Nada a fazer\./);
+        assert.equal(r.codigo, 0);
+        // Opções que não andam juntas.
+        assert.equal(s.rodar('backup-drive.sh', ['--destravar', '--retomar']).codigo, 2);
+
+        // Uma cópia rodada à mão, presa há 50 horas, e outro processo do mesmo usuário (o rclone
+        // de uma restauração, por exemplo) que não está com a trava.
+        const inicio = agora() - 50 * 3600;
+        const presa = copiaQueSegura(srv.travaDrive, `${inicio} mao\n`);
+        await esperarQue(() => !livre(srv.travaDrive), 'a cópia presa não pegou a trava');
+        const outro = spawn('sleep', ['60'], { stdio: 'ignore' });
+        outros.push(outro);
+
+        // Sem PARAR: cancela e não para nada.
+        r = s.rodar('backup-drive.sh', ['--destravar'], { input: 'nao\n' });
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.saida, new RegExp(`A cópia que segura a trava foi rodada à mão \\(no terminal\\) e começou em ${dataUtc(inicio)}\\. Se ela ainda está copiando no terminal de alguém, cancele aqui e deixe terminar\\.`));
+        assert.match(r.saida, new RegExp(`^ *${presa.filho.pid} +\\S+ sleep 60$`, 'm'), 'mostra o processo que segura a trava');
+        assert.doesNotMatch(r.saida, new RegExp(`^ *${outro.pid} `, 'm'), 'e só ele');
+        assert.match(r.saida, /Cancelado\. Nada foi parado\./);
+        assert.ok(presa.vivo());
+        assert.equal(livre(srv.travaDrive), false);
+
+        // Com PARAR: para a unidade e só quem segura a trava; a trava solta.
+        s.limparLog();
+        r = s.rodar('backup-drive.sh', ['--destravar'], { input: 'PARAR\n' });
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(r.saida, /Pronto: a cópia presa parou e a trava está livre\. Copie de novo agora: sudo \/opt\/iclass\/scripts\/backup-drive\.sh/);
+        assert.equal(await presa.saiu, 'SIGTERM');
+        assert.ok(livre(srv.travaDrive));
+        assert.ok(s.log().includes('systemctl stop iclass-backup-drive.service'), s.log().join('\n'));
+        assert.equal(outro.exitCode, null, 'o outro processo do mesmo usuário continua');
+        assert.equal(outro.signalCode, null);
+
+        // A seguinte roda normal.
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(ler(srv.travaDrive), /^\d+ mao\n$/);
+
+        // Uma que não sai com TERM leva KILL depois de 10 segundos (--sim: sem perguntar).
+        const teimosa = copiaQueSegura(srv.travaDrive, `${agora() - 9 * 3600} horario\n`, { ignorarTerm: true });
+        await esperarQue(() => !livre(srv.travaDrive), 'a cópia teimosa não pegou a trava');
+        r = s.rodar('backup-drive.sh', ['--destravar', '--sim']);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.equal(await teimosa.saiu, 'SIGKILL');
+        assert.ok(livre(srv.travaDrive));
+    } finally {
+        outros.forEach(filho => { try { filho.kill('SIGKILL'); } catch { /* já saiu */ } });
         s.apagar();
     }
 });

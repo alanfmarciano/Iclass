@@ -30,7 +30,7 @@ readonly ICLASS_PATH_PADRAO=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/s
 readonly ICLASS_RCLONE_MINIMO=1.56.0
 # O que vai desta pasta para /opt/iclass/scripts (as unidades do systemd chamam de lá) e as
 # unidades que vão para /etc/systemd/system.
-readonly -a ICLASS_ARQUIVOS_SCRIPTS=(comum.sh instalar.sh atualizar.sh configurar-drive.sh backup-drive.sh restaurar-do-drive.sh copia-fora-da-nuvem.sh iclass-iniciar.sh)
+readonly -a ICLASS_ARQUIVOS_SCRIPTS=(comum.sh nomes.sh instalar.sh atualizar.sh configurar-drive.sh backup-drive.sh restaurar-do-drive.sh copia-fora-da-nuvem.sh iclass-iniciar.sh)
 readonly -a ICLASS_ARQUIVOS_MODELOS=(iclass.service iclass-backup-drive.service iclass-backup-drive.timer Caddyfile.modelo iclass.env.modelo LEIAME.md)
 readonly -a ICLASS_UNIDADES=(iclass.service iclass-backup-drive.service iclass-backup-drive.timer)
 
@@ -750,28 +750,6 @@ iclass_rclone() {
     fi
 }
 
-# Filtro para a saída do rclone que vai para a tela ou para o journal: esconde o valor de
-# token, segredo do cliente e senha em todos os jeitos que o rclone mostra:
-#   - as linhas da configuração, "chave = valor" (rclone 1.60) ou "- chave: valor" e
-#     "chave: valor" (outras versões);
-#   - os pares "access_token": "..." e refresh_token=... de uma mensagem de erro;
-#   - o pedido 'rclone authorize "drive" "<base64>"' do modo sem navegador, cujo base64 leva
-#     o ID e a chave do cliente (aqui a autorização vai pelo túnel do SSH);
-#   - e, onde quer que apareçam, os formatos conhecidos do Google: base64 de JSON ou JWT
-#     (eyJ..., com todas as partes do JWT), chave de cliente (GOCSPX-...), token de acesso
-#     (ya29....) e de renovação (1//...).
-iclass_sem_segredos() {
-    sed -u -E \
-        -e 's/^([[:space:]]*(-[[:space:]]*)?"?(client_secret|token|password|password2)"?[[:space:]]*[:=]).*/\1 (guardado, não mostrado)/' \
-        -e 's/("(access_token|refresh_token|client_secret|id_token)"[[:space:]]*:[[:space:]]*")[^"]*/\1(omitido)/g' \
-        -e 's/\b((access_token|refresh_token|client_secret|id_token)=)[^&"[:space:]]+/\1(omitido)/g' \
-        -e 's/(rclone[[:space:]]+authorize[[:space:]]+"?[A-Za-z0-9_-]+"?)[[:space:]].*/\1 (omitido: a autorização vai pelo túnel do SSH, docs\/SERVIDOR.md, passo 8)/' \
-        -e 's/eyJ[A-Za-z0-9+\/_=-]{16,}(\.[A-Za-z0-9+\/_=-]*)*/(omitido)/g' \
-        -e 's/GOCSPX-[A-Za-z0-9_-]+/(omitido)/g' \
-        -e 's/ya29\.[A-Za-z0-9._-]+/(omitido)/g' \
-        -e 's/\b1\/\/[A-Za-z0-9._-]{8,}/(omitido)/g'
-}
-
 # iclass_rclone com a saída de erro passando pelo filtro de segredos (a saída normal fica
 # como está, para quem lê a lista). Devolve o código do rclone.
 iclass_rclone_sem_segredos() {
@@ -807,90 +785,8 @@ iclass_drive_configurado() {
     [[ -f $RCLONE_CONF ]] && grep -q "^\[$ICLASS_REMOTO_CRIPTO\]" "$RCLONE_CONF"
 }
 
-# Carimbo do nome de um backup do IClass (<origem>[_<variante>]_<carimbo>.zip), para
-# ordenar do mais antigo para o mais novo; vazio se o nome não for de backup.
-iclass_carimbo_backup() {
-    local nome=$1
-    if [[ $nome =~ _([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z)\.zip$ ]]; then
-        printf '%s' "${BASH_REMATCH[1]}"
-    fi
-}
-
-# --- nomes que vêm de fora ---------------------------------------------------------------
-#
-# Os nomes da pasta dos backups (que é do IClass, que fica na internet) e os da pasta do Drive
-# (que quem tem a senha da cifra pode encher) não são de confiança. Um nome assim nunca vai
-# para um comando como opção e nunca vai cru para a tela: um caractere de controle no meio
-# (ESC, ou o CSI de 8 bits) vira um comando do terminal de quem lê (apaga a linha, muda o
-# título da janela, finge outra mensagem).
-
-# Nome de backup que pode ir para um comando ou para a tela: só letras, números, ponto, hífen e
-# sublinhado (nada que comece com "-"), terminado em .zip, com o carimbo do IClass.
-readonly ICLASS_PADRAO_NOME_BACKUP='^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$'
-
-iclass_nome_de_backup() {
-    [[ $1 =~ $ICLASS_PADRAO_NOME_BACKUP && -n $(iclass_carimbo_backup "$1") ]]
-}
-
-# Um texto de fora para a tela: tudo o que não é letra sem acento, número, espaço, ponto,
-# hífen ou sublinhado vira "?" (byte a byte: nada de caractere de controle, nem de sequência do
-# terminal); no máximo <limite> caracteres (padrão 120), com "..." quando corta.
-iclass_para_mostrar() {
-    local texto=$1 limite=${2:-120}
-    texto=$(printf '%s' "$texto" | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?'; printf x)
-    texto=${texto%x}
-    if (( ${#texto} > limite )); then
-        texto="${texto:0:limite}..."
-    fi
-    printf '%s' "$texto"
-}
-
-# Vários nomes de fora para a tela, entre aspas e separados por vírgula (no máximo <limite>
-# caracteres no total, padrão 300).
-iclass_nomes_para_mostrar() {
-    local limite=${1:-300} nome lista=''
-    shift
-    for nome in "$@"; do
-        lista+=${lista:+, }\"$(iclass_para_mostrar "$nome" 80)\"
-    done
-    if (( ${#lista} > limite )); then
-        lista="${lista:0:limite}..."
-    fi
-    printf '%s' "$lista"
-}
-
-# O backup mais novo de <pasta>, pelo carimbo do nome (nunca pela data do arquivo no disco),
-# entre os nomes de backup do IClass que são arquivos de verdade (nada de link) e com o
-# carimbo até amanhã (um backup "do futuro" foi plantado por alguém, ou o relógio está errado).
-# Define BACKUP_MAIS_NOVO (vazio quando não há nenhum) e FORA_DO_PADRAO (os .zip que ficaram de
-# fora, com o nome como está: para mostrar, iclass_nomes_para_mostrar).
-iclass_backup_mais_novo() {
-    local pasta=$1 caminho nome carimbo limite
-    BACKUP_MAIS_NOVO=''
-    FORA_DO_PADRAO=()
-    limite=$(date -u -d '+1 day' +%Y-%m-%dT%H-%M-%S-999Z)
-    for caminho in "$pasta"/*.zip; do
-        [[ -e $caminho || -L $caminho ]] || continue
-        nome=${caminho##*/}
-        if ! iclass_nome_de_backup "$nome" || [[ -L $caminho || ! -f $caminho ]]; then
-            FORA_DO_PADRAO+=("$nome")
-            continue
-        fi
-        carimbo=$(iclass_carimbo_backup "$nome")
-        if [[ ! $carimbo < $limite ]]; then
-            FORA_DO_PADRAO+=("$nome")
-            continue
-        fi
-        if [[ -z $BACKUP_MAIS_NOVO || $carimbo > $(iclass_carimbo_backup "$BACKUP_MAIS_NOVO") ]]; then
-            BACKUP_MAIS_NOVO=$nome
-        fi
-    done
-}
-
-# Data legível de um carimbo (2026-12-06T21-30-00-000Z -> 06/12/2026 21:30 UTC).
-iclass_data_do_carimbo() {
-    local c=$1
-    if [[ $c =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2})-([0-9]{2}) ]]; then
-        printf '%s/%s/%s %s:%s UTC' "${BASH_REMATCH[3]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}"
-    fi
-}
+# Nomes de backup e textos que vêm de fora (iclass_carimbo_backup, iclass_nome_de_backup,
+# iclass_para_mostrar, iclass_backup_mais_novo, iclass_sem_controle, iclass_sem_segredos...):
+# nomes.sh, ao lado.
+# shellcheck source=nomes.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/nomes.sh"

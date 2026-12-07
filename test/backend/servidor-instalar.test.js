@@ -133,7 +133,7 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         assert.deepEqual(fs.readdirSync(path.join(raiz, 'opt/iclass/programa')).sort(), ['3.2.0', 'versao-atual.txt']);
 
         // Scripts e unidades: cópias iguais às do repositório.
-        ['instalar.sh', 'atualizar.sh', 'backup-drive.sh', 'configurar-drive.sh', 'restaurar-do-drive.sh', 'iclass-iniciar.sh', 'comum.sh'].forEach(nome => {
+        ['instalar.sh', 'atualizar.sh', 'backup-drive.sh', 'configurar-drive.sh', 'restaurar-do-drive.sh', 'iclass-iniciar.sh', 'comum.sh', 'nomes.sh'].forEach(nome => {
             const copia = path.join(raiz, 'opt/iclass/scripts', nome);
             assert.equal(ler(copia), ler(path.join(sim.PASTA_SCRIPTS, nome)), nome);
             assert.equal(modo(copia), '0755', nome);

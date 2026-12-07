@@ -27,14 +27,17 @@
 # caracteres que o terminal entende como comando. Por isso:
 #   - o backup é escolhido pelo NOME (o carimbo de data e hora que o IClass põe nele), só entre
 #     nomes de letras, números, ponto, hífen e sublinhado, e com o carimbo no passado; a data
-#     do arquivo no disco não conta (comum.sh, iclass_backup_mais_novo);
+#     do arquivo no disco não conta (nomes.sh, iclass_backup_mais_novo);
 #   - o que fica de fora aparece na tela só com letras, números e "?" no lugar do resto;
 #   - o backup escolhido é conferido antes de entrar na cópia: a soma .sha256 ao lado dele
 #     (calculada aqui) e a conferência do próprio IClass (backup-cli verificar);
 #   - quem lê a pasta de dados e monta o arquivo é o usuário iclass (o tar roda como ele, com os
 #     nomes depois de "--"): um link plantado só leva ao que o próprio iclass já lê;
 #   - o arquivo é gravado (e cifrado) por quem rodou o sudo, na pasta dele (o root não escreve
-#     lá).
+#     lá). A pasta do destino (e cada pasta acima dela) só pode ser mudada por quem rodou o sudo
+#     ou pelo root (escrita do grupo ou dos outros só com o "sticky", como no /tmp): numa pasta
+#     em que outro usuário escreve, ele trocaria o provisório por um link no meio da cópia, e a
+#     gravação iria parar em outro arquivo. O caminho usado é o de verdade (sem link no meio).
 # Uma instalação, atualização, restauração ou cópia por vez (a trava do atualizar.sh).
 # Códigos de saída: 0 pronto; 1 falhou ou foi interrompido (a mensagem diz o que fazer; a
 # cópia de antes fica como estava); 2 uso errado.
@@ -91,6 +94,32 @@ if [[ -z $DESTINO ]]; then
     if [[ $CIFRAR == 1 ]]; then DESTINO=$DESTINO.gpg; fi
 fi
 [[ $DESTINO == /* ]] || iclass_falhar 2 "--destino precisa do caminho inteiro (começando com /)."
+[[ -n ${DESTINO##*/} && ${DESTINO##*/} != . && ${DESTINO##*/} != .. ]] || iclass_falhar 2 '--destino precisa terminar com o nome do arquivo (por exemplo /home/alan/iclass-fora-da-nuvem.tgz).'
+
+# A pasta <pasta> e todas acima dela só podem ser mudadas por quem rodou o sudo ou pelo root:
+# dono um dos dois, e sem escrita do grupo nem dos outros (a não ser com o "sticky", em que
+# ninguém mexe no que é dos outros, como o /tmp).
+pasta_so_do_dono() {
+    local pasta=$1 dono modo
+    while :; do
+        read -r dono modo < <(stat -c '%U %a' -- "$pasta") || return 1
+        if [[ $dono != root && $dono != "$DONO" ]] && ! [[ $SIMULAR == 1 && $dono == "$(id -un)" ]]; then
+            return 1
+        fi
+        if (( (8#$modo & 8#022) != 0 && (8#$modo & 8#1000) == 0 )); then
+            return 1
+        fi
+        [[ $pasta != / ]] || return 0
+        pasta=$(dirname -- "$pasta")
+    done
+}
+PASTA_DESTINO=$(realpath -e -- "$(dirname -- "$DESTINO")" 2> /dev/null) || PASTA_DESTINO=''
+if [[ -z $PASTA_DESTINO || ! -d $PASTA_DESTINO ]]; then
+    iclass_falhar "Não achei a pasta de $DESTINO (ela existe?). Nada foi copiado."
+fi
+pasta_so_do_dono "$PASTA_DESTINO" \
+    || iclass_falhar "A pasta $PASTA_DESTINO não serve para a cópia: outro usuário do servidor pode mudar o que há nela (ou numa pasta acima dela). Grave numa pasta só sua, por exemplo a padrão (rode sem o --destino). Nada foi copiado."
+DESTINO=$PASTA_DESTINO/${DESTINO##*/}
 if [[ $CIFRAR == 1 ]]; then
     command -v gpg > /dev/null || iclass_falhar 'Falta o gpg, o programa que cifra a cópia. Instale com: sudo apt install gnupg (o instalar.sh já instala) e rode de novo.'
 fi
@@ -127,9 +156,12 @@ ao_sair() {
     exit "$codigo"
 }
 trap ao_sair EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+armar_sinais() {
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+}
+armar_sinais
 
 # gpg como quem rodou o sudo, com a pasta provisória (GPG_CASA), sem guardar a senha
 # (--no-symkey-cache) e lendo a senha pelo descritor 3, que quem chama liga a um cano.
@@ -199,7 +231,9 @@ if [[ -f $SOMA && ! -L $SOMA ]]; then
 else
     iclass_aviso 'este backup não tem a soma .sha256 ao lado; a conferência do IClass abaixo continua valendo.'
 fi
-if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js verificar "$DADOS/backups/$NOME"; then
+# O resumo da conferência mostra textos de dentro do ZIP (o nome do computador, a versão), que
+# um IClass invadido escolhe: sem caracteres de controle (nomes.sh).
+if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js verificar "$DADOS/backups/$NOME" 2>&1 | iclass_sem_controle; then
     iclass_falhar "A conferência do IClass recusou o backup $NOME (mensagem acima). Escolha outro com --arquivo <nome.zip>. Nada foi copiado."
 fi
 
@@ -269,8 +303,17 @@ if ! grep -qxF -- "backups/$NOME" <<< "$LISTA"; then
     iclass_falhar "A cópia montada não abriu na conferência (ou não tem o backup $NOME). A cópia de antes ($DESTINO), se havia, ficou como estava. Rode de novo; se repetir, veja o espaço livre com: df -h"
 fi
 iclass_dizer 'A cópia abre e tem o backup: confere.'
-iclass_como "$DONO" mv -f -T -- "$PROVISORIO" "$DESTINO" || iclass_falhar "Não deu para pôr a cópia no lugar de $DESTINO. A cópia de antes, se havia, ficou como estava."
-PROVISORIO=''
+# A troca e o "já trocou" andam juntos: um Ctrl+C bem nesta hora fica sem efeito (a cópia nova,
+# já conferida, entra no lugar e o script termina normal), em vez de dizer "nada foi trocado"
+# com a cópia nova já no lugar.
+trap '' INT TERM HUP
+TROCOU=0
+if iclass_como "$DONO" mv -f -T -- "$PROVISORIO" "$DESTINO"; then
+    TROCOU=1
+    PROVISORIO=''
+fi
+armar_sinais
+[[ $TROCOU == 1 ]] || iclass_falhar "Não deu para pôr a cópia no lugar de $DESTINO. A cópia de antes, se havia, ficou como estava."
 
 TAMANHO=$(stat -c %s -- "$DESTINO" 2> /dev/null) || TAMANHO=0
 if (( TAMANHO >= 1048576 )); then TAMANHO_TEXTO="$(( (TAMANHO + 524288) / 1048576 )) MB"

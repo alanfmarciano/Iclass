@@ -271,7 +271,10 @@ case $script in
         echo "Backup criado: $destino/$nome (1 KB)."
         echo 'Soma de verificação (SHA-256): 00'
         exit 0 ;;
-      verificar) echo 'Backup íntegro: conferido.'; exit 0 ;;
+      verificar)
+        # O resumo que o teste quiser (saida-verificar, com os bytes como estão), e o código.
+        if [[ -f \${ICLASS_SIM_ESTADO:-/nao}/saida-verificar ]]; then cat "$ICLASS_SIM_ESTADO/saida-verificar"; fi
+        echo 'Backup íntegro: conferido.'; exit 0 ;;
       restaurar) echo 'Backup restaurado.'; exit 0 ;;
     esac ;;
 esac

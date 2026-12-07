@@ -36,16 +36,16 @@ test('[UC-SERVIDOR-054] shellcheck sem nenhum aviso em todos os scripts do servi
 
 test('[UC-SERVIDOR-054] cada script: bash -n, cabeçalho, set -euo pipefail, LF e o bit de execução certo', { skip: NO_WINDOWS }, () => {
     const lista = scriptsSh();
-    assert.deepEqual(lista, ['atualizar.sh', 'backup-drive.sh', 'comum.sh', 'configurar-drive.sh', 'copia-fora-da-nuvem.sh', 'iclass-iniciar.sh', 'instalar.sh', 'restaurar-do-drive.sh']);
+    assert.deepEqual(lista, ['atualizar.sh', 'backup-drive.sh', 'comum.sh', 'configurar-drive.sh', 'copia-fora-da-nuvem.sh', 'iclass-iniciar.sh', 'instalar.sh', 'nomes.sh', 'restaurar-do-drive.sh']);
     lista.forEach(nome => {
         const texto = ler(nome);
         const sintaxe = spawnSync('bash', ['-n', path.join(PASTA, nome)], { encoding: 'utf8' });
         assert.equal(sintaxe.status, 0, `${nome}: ${sintaxe.stderr}`);
         const modo = fs.statSync(path.join(PASTA, nome)).mode & 0o777;
-        if (nome === 'comum.sh') {
-            // Carregado com "source" pelos outros: não roda sozinho.
+        if (nome === 'comum.sh' || nome === 'nomes.sh') {
+            // Carregados com "source" (o nomes.sh pelo comum.sh): não rodam sozinhos.
             assert.match(texto, /^# shellcheck shell=bash\n/, nome);
-            assert.match(texto, /^shopt -s inherit_errexit$/m, nome);
+            if (nome === 'comum.sh') assert.match(texto, /^shopt -s inherit_errexit$/m, nome);
             assert.equal(modo & 0o111, 0, `${nome} não é executável`);
         } else {
             assert.match(texto, /^#!\/usr\/bin\/env bash\n/, nome);
@@ -56,6 +56,14 @@ test('[UC-SERVIDOR-054] cada script: bash -n, cabeçalho, set -euo pipefail, LF 
     fs.readdirSync(PASTA).forEach(nome => {
         assert.equal(fs.readFileSync(path.join(PASTA, nome)).includes(0x0d), false, `${nome} tem CRLF: o bash do servidor quebra com \\r`);
     });
+});
+
+test('[UC-SERVIDOR-054] nenhum script do servidor passa de 800 linhas (a R8 também para os .sh: o comum.sh carrega o nomes.sh)', { skip: NO_WINDOWS }, () => {
+    scriptsSh().forEach(nome => {
+        const linhas = ler(nome).split('\n').length - 1;
+        assert.ok(linhas <= 800, `${nome} tem ${linhas} linhas (máximo 800)`);
+    });
+    assert.match(ler('comum.sh'), /^source "\$\(dirname -- "\$\{BASH_SOURCE\[0\]\}"\)\/nomes\.sh"$/m);
 });
 
 test('[UC-SERVIDOR-054] o comum.sh lista todo arquivo da pasta (o instalar.sh copia tudo para /opt/iclass/scripts)', { skip: NO_WINDOWS }, () => {

@@ -227,3 +227,89 @@ test('[UC-SERVIDOR-056] docs/SERVIDOR.md: a cópia do mês é a cifrada, com a s
     const tabela = /## O que guardar fora do Drive \(e onde\)\n([^]*?)\n## /.exec(doc)[1];
     assert.match(tabela, /^\| Senha do pendrive \(a da cópia fora da nuvem, `--cifrar`\) \| papel em lugar trancado \(longe do pendrive\) \*\*e\*\* gerenciador de senhas fora da conta Google \|/m);
 });
+
+test('[UC-SERVIDOR-056] copia-fora-da-nuvem.sh: Ctrl+C bem na hora da troca não diz "nada foi trocado" com a cópia nova já no lugar', { skip: NO_WINDOWS }, async () => {
+    const srv = await servidorComBackup();
+    const { s } = srv;
+    try {
+        let r = srv.copiar(['--destino', srv.destino]);
+        assert.equal(r.codigo, 0, r.tudo);
+        // Um arquivo novo desde a cópia de antes: a nova é diferente.
+        fs.writeFileSync(path.join(srv.dados, 'uploads/turma/nova.png'), 'FOTO-NOVA\n');
+        // Um mv que troca de verdade e depois demora (a janela entre a troca e o "já trocou").
+        const pastaMv = path.join(s.topo, 'mv-lento');
+        fs.mkdirSync(pastaMv);
+        const mvDeVerdade = spawnSync('bash', ['-c', 'command -v mv'], { encoding: 'utf8' }).stdout.trim();
+        fs.writeFileSync(path.join(pastaMv, 'mv'), `#!/usr/bin/env bash\n${JSON.stringify(mvDeVerdade)} "$@"; c=$?\nif [[ $c == 0 && \${!#} == *.tgz ]]; then echo mv-da-copia >> "$ICLASS_SIM_LOG"; sleep 2; fi\nexit $c\n`, { mode: 0o755 });
+        s.limparLog();
+        r = await s.rodarEInterromper('copia-fora-da-nuvem.sh', ['--destino', srv.destino], { env: { PATH: `${pastaMv}:${s.bin}:${process.env.PATH}` }, quando: /^mv-da-copia$/, sinal: 'SIGINT', esperarDepois: 200 });
+        assert.ok(r.mandou, r.tudo);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.doesNotMatch(r.tudo, /Interrompido|Nada foi trocado/);
+        assert.match(r.saida, /== Pronto\nCópia gravada em /);
+        assert.deepEqual(listar(srv.destino), [...CONTEUDO_COMPLETO, 'uploads/turma/nova.png'].sort(), 'a cópia nova está no lugar');
+        assert.deepEqual(fs.readdirSync(srv.saida), ['iclass-fora-da-nuvem.tgz']);
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-056] copia-fora-da-nuvem.sh --destino: só numa pasta que só quem rodou o sudo (ou o root) muda; um link no caminho vira o caminho de verdade', { skip: NO_WINDOWS }, async () => {
+    const srv = await servidorComBackup();
+    const { s } = srv;
+    try {
+        const recusa = /ERRO: A pasta \S+ não serve para a cópia: outro usuário do servidor pode mudar o que há nela \(ou numa pasta acima dela\)\. Grave numa pasta só sua, por exemplo a padrão \(rode sem o --destino\)\. Nada foi copiado\./;
+        // Pasta em que todos escrevem (sem o sticky): outro usuário trocaria o provisório por um link.
+        const aberta = path.join(s.topo, 'aberta');
+        fs.mkdirSync(aberta);
+        fs.chmodSync(aberta, 0o777);
+        let r = srv.copiar(['--destino', path.join(aberta, 'c.tgz')]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, recusa);
+        assert.deepEqual(fs.readdirSync(aberta), []);
+        // Uma pasta boa debaixo de uma aberta: quem escreve na de cima troca a de baixo.
+        const debaixo = path.join(aberta, 'minha');
+        fs.mkdirSync(debaixo, { mode: 0o700 });
+        r = srv.copiar(['--destino', path.join(debaixo, 'c.tgz')]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, recusa);
+        assert.deepEqual(fs.readdirSync(debaixo), []);
+        // Escrita do grupo, também não.
+        const doGrupo = path.join(s.topo, 'do-grupo');
+        fs.mkdirSync(doGrupo);
+        fs.chmodSync(doGrupo, 0o770);
+        r = srv.copiar(['--destino', path.join(doGrupo, 'c.tgz')]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, recusa);
+        // Pasta de outro usuário (como root, dá para mudar o dono).
+        if (process.getuid && process.getuid() === 0) {
+            const deOutro = path.join(s.topo, 'de-outro');
+            fs.mkdirSync(deOutro, { mode: 0o755 });
+            fs.chownSync(deOutro, 65534, 65534);
+            r = srv.copiar(['--destino', path.join(deOutro, 'c.tgz')]);
+            assert.equal(r.codigo, 1, r.tudo);
+            assert.match(r.erro, recusa);
+            assert.deepEqual(fs.readdirSync(deOutro), []);
+        }
+        // Com o sticky (como o /tmp), cada um só mexe no que é seu: serve.
+        const comSticky = path.join(s.topo, 'com-sticky');
+        fs.mkdirSync(comSticky);
+        fs.chmodSync(comSticky, 0o1777);
+        r = srv.copiar(['--destino', path.join(comSticky, 'c.tgz')]);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.deepEqual(listar(path.join(comSticky, 'c.tgz')), CONTEUDO_COMPLETO);
+        // Pasta que não existe.
+        r = srv.copiar(['--destino', path.join(s.topo, 'nao-existe', 'c.tgz')]);
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.match(r.erro, /ERRO: Não achei a pasta de \S+nao-existe\/c\.tgz \(ela existe\?\)\. Nada foi copiado\./);
+        // Um link no caminho: a cópia vai para o caminho de verdade, que é o conferido.
+        const atalho = path.join(s.topo, 'atalho');
+        fs.symlinkSync(srv.saida, atalho);
+        r = srv.copiar(['--destino', path.join(atalho, 'pelo-atalho.tgz')]);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.ok(r.saida.includes(`Cópia gravada em ${path.join(fs.realpathSync(srv.saida), 'pelo-atalho.tgz')} (`), r.saida);
+        assert.deepEqual(listar(path.join(srv.saida, 'pelo-atalho.tgz')), CONTEUDO_COMPLETO);
+    } finally {
+        s.apagar();
+    }
+});

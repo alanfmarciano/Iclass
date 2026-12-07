@@ -58,6 +58,8 @@ test('[UC-SERVIDOR-059] docs/SERVIDOR.md: a lista de conferência do dia da inst
         /`systemctl list-timers iclass-backup-drive\.timer` mostra o próximo horário da cópia \(04:30 ou 16:30\)/,
         /`sudo systemctl start iclass-backup-drive\.service`.*`Result=success`/,
         /`sudo ls -l \/var\/lib\/iclass\/backup-drive\/\.trava` mostra `-rw-------` e o dono `iclass-backup`/,
+        /`sudo cat \/var\/lib\/iclass\/backup-drive\/\.trava` mostra um número e a palavra `horario`/,
+        /`sudo \/opt\/iclass\/scripts\/backup-drive\.sh --destravar` diz `A trava da cópia para o Google Drive está livre`/,
         /`sudo journalctl -u iclass-backup-drive\.service --since yesterday \| grep -c 'Cópia feita'`/,
         /`sudo logrotate -d \/etc\/logrotate\.d\/iclass` termina sem `error`/,
         /`sudo logrotate -f \/etc\/logrotate\.d\/iclass`.*`\.log\.1`/,
@@ -68,7 +70,8 @@ test('[UC-SERVIDOR-059] docs/SERVIDOR.md: a lista de conferência do dia da inst
         /`ssh -o PubkeyAuthentication=no root@203\.0\.113\.10` responde `Permission denied \(publickey\)`/,
         /`sudo ls -l \/run\/iclass-admin` mostra a trava `atualizar\.lock` como `-rw------- root root`/,
         /`sudo \/opt\/iclass\/scripts\/restaurar-do-drive\.sh --so-conferir` passa/,
-        /`--cifrar`.*`--output \/dev\/null --decrypt ~\/iclass-fora-da-nuvem\.tgz\.gpg`/,
+        // A linha do gpg inteira, pronta para copiar (nada de montar o comando juntando partes).
+        /`--cifrar`.*`gpg --pinentry-mode loopback --no-symkey-cache --output \/dev\/null --decrypt ~\/iclass-fora-da-nuvem\.tgz\.gpg`.*`decryption failed: Bad session key`/,
     ].forEach(padrao => assert.match(tudo, padrao));
 });
 
@@ -117,4 +120,28 @@ test('[UC-SERVIDOR-059] o LEIAME dos scripts e os casos de uso apontam para a li
     ['docs/SERVIDOR.md', 'scripts/servidor/LEIAME.md', 'docs/qualidade/casos-de-uso/servidor.md'].forEach(arquivo => {
         assert.equal(ler(arquivo).includes('Conferência depois de instalar'), false, arquivo);
     });
+});
+
+test('[UC-SERVIDOR-057] a cópia presa no guia e no LEIAME: o item 4 de "Se o servidor cair" com o --destravar, os códigos de saída e a tela Sistema só na parte N10', () => {
+    const guia = ler('docs/SERVIDOR.md');
+    const item4 = /\n4\. \*\*A cópia para o Drive falhou\*\*([^]*?)\n5\. \*\*/.exec(guia)[1];
+    assert.match(item4, /"A cópia para o Google Drive não rodou: outra cópia começou em \.\.\. e não terminou".*`"etapa": "trava"`/);
+    assert.match(item4, /ainda está copiando no terminal, deixe terminar/);
+    assert.match(item4, /```bash\n {5}sudo \/opt\/iclass\/scripts\/backup-drive\.sh --destravar\n {5}```/);
+    assert.match(item4, /digitar `PARAR`/);
+    assert.doesNotMatch(guia, /pkill/);
+    // O --destravar existe no script, com a confirmação que o guia diz.
+    const script = ler('scripts/servidor/backup-drive.sh');
+    assert.match(script, /--destravar\) DESTRAVAR=1/);
+    assert.match(script, /digite PARAR e Enter/);
+
+    const leiame = ler('scripts/servidor/LEIAME.md');
+    // A tela Sistema ainda não lê o estado.json (parte N10): nada de prometer que já mostra.
+    assert.doesNotMatch(leiame, /a tela Sistema mostra/i);
+    assert.match(leiame.slice(leiame.indexOf('## As travas')), /a tela Sistema vai mostrar o `estado\.json` na parte N10/);
+    assert.doesNotMatch(script, /tela Sistema do\s+# IClass lê/);
+    // Os códigos de saída do backup-drive.sh com a trava ocupada (0) e presa (1).
+    const codigos = /Códigos de saída do `backup-drive\.sh`: ([^\n]*)/.exec(leiame)[1];
+    assert.match(codigos, /^0 copiou .*outra cópia está rodando dentro do prazo.*; 1 a cópia falhou \(ou outra cópia está presa, etapa `trava`/);
+    assert.match(codigos, /--destravar/);
 });

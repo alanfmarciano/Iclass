@@ -149,7 +149,7 @@ ao_sair() {
 }
 
 # Backups do Drive em BACKUPS: "carimbo nome tamanho", do mais antigo para o mais novo. Só
-# nomes de backup do IClass (comum.sh, iclass_nome_de_backup): quem tem a senha da cifra pode
+# nomes de backup do IClass (nomes.sh, iclass_nome_de_backup): quem tem a senha da cifra pode
 # pôr no Drive um arquivo com qualquer nome, e um nome com caractere de controle viraria um
 # comando do terminal de quem lê a lista. Os .zip que ficam de fora vão para FORA_DO_PADRAO.
 listar_backups() {
@@ -317,7 +317,9 @@ if [[ -f $TRABALHO/$NOME.sha256 ]]; then
 else
     iclass_aviso 'este backup não tem a soma .sha256 no Drive; a conferência do IClass abaixo continua valendo.'
 fi
-if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js verificar "$TRABALHO/$NOME"; then
+# O resumo da conferência mostra textos de dentro do ZIP (o nome do computador, a versão): sem
+# caracteres de controle (nomes.sh).
+if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js verificar "$TRABALHO/$NOME" 2>&1 | iclass_sem_controle; then
     gravar_conferencia falhou false
     iclass_falhar "A conferência do IClass recusou o backup $NOME (mensagem acima). Tente outro backup (--listar). Nada mudou."
 fi

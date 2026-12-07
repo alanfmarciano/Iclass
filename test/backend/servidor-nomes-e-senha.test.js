@@ -157,6 +157,89 @@ test('[UC-SERVIDOR-058] backup-drive.sh: o "backup mais novo" (tela e estado.jso
     }
 });
 
+test('[UC-SERVIDOR-058] iclass_sem_segredos: o que vem do rclone chega à tela sem caractere de controle (C0, DEL, C1), com os acentos e sem esperar o fim', { skip: NO_WINDOWS }, () => {
+    const roteiro = 'source "$1"; iclass_sem_segredos';
+    const filtrar = entrada => spawnSync('bash', ['-c', roteiro, 'filtro', path.join(sim.PASTA_SCRIPTS, 'comum.sh')], { input: entrada, env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
+    const r = filtrar(Buffer.from(`ERROR : ${ESC}]0;PWN\x07foto.png: open /x/${ESC}[2J\rmeio${CSI_C1}8m\x7ffim: permission denied\taqui ação ě refresh_token=1//SEGREDO-DO-TESTE\n`));
+    assert.equal(r.status, 0, String(r.stderr));
+    const saida = r.stdout.toString('utf8');
+    assert.equal(saida, 'ERROR : ?]0;PWN?foto.png: open /x/?[2J?meio?8m?fim: permission denied\taqui ação ě refresh_token=(omitido)\n');
+    assert.doesNotMatch(saida.replace(/\t/g, ''), CONTROLE);
+    // Linha a linha (sed -u): o link da autorização do Google aparece enquanto o rclone espera.
+    const vivo = spawnSync('bash', ['-c', `{ echo 'NOTICE: abra o link'; sleep 3; echo fim; } | (${roteiro}) | { IFS= read -r linha; printf '%s %s\\n' "$SECONDS" "$linha"; cat > /dev/null; }`, 'filtro', path.join(sim.PASTA_SCRIPTS, 'comum.sh')], { encoding: 'utf8', env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
+    assert.match(vivo.stdout, /^[01] NOTICE: abra o link$/m, vivo.stdout + vivo.stderr);
+});
+
+test('[UC-SERVIDOR-058] backup-drive.sh: erro do rclone com o nome de um arquivo do IClass (que pode trazer ESC, BEL ou CSI) chega ao terminal e ao estado sem caractere de controle', { skip: NO_WINDOWS }, async () => {
+    assert.ok(sim.rcloneDisponivel(), 'falta o rclone neste computador (apt install rclone): é ele que faz a cifra dos backups');
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    try {
+        backup(path.join(srv.dados, 'backups'), `automatico_dados_${carimbo(0.2)}.zip`);
+        const c = await s.conversar('configurar-drive.sh', [], {
+            env: { ICLASS_DRIVE_TESTE_PASTA: srv.drive },
+            respostas: [
+                { quando: /(?:)/, responder: () => `${CLIENTE_ID}\n${CLIENTE_SEGREDO}\n` },
+                { quando: SENHA_NA_SAIDA, responder: achou => `${achou[1].split('-')[5]}\n` },
+            ],
+        });
+        assert.equal(c.codigo, 0, c.tudo);
+        // O rclone recusa um upload plantado com sequências do terminal no nome: o começo da
+        // linha vem codificado pelo rclone (␛, ␇), mas o texto do erro do sistema vem cru.
+        const pasta = path.join(s.topo, 'bin-erro');
+        fs.mkdirSync(pasta);
+        const real = sim.caminhoDoRclone();
+        const nome = `${ESC}]0;PWN\x07${ESC}[2J\r${CSI_C1}8mfoto.png`;
+        // A mensagem vai num arquivo (com os bytes de controle de verdade) que o rclone falso mostra.
+        const mensagem = path.join(s.topo, 'mensagem-do-rclone');
+        fs.writeFileSync(mensagem, `2026/12/07 04:30:01 ERROR : ␛]0;PWN␇foto.png: Failed to copy: failed to open source object: open /var/lib/iclass/app/dados/uploads/${nome}: permission denied\n`);
+        fs.writeFileSync(path.join(pasta, 'rclone'), [
+            '#!/usr/bin/env bash',
+            'for a in "$@"; do if [[ $a == copy ]]; then',
+            `  cat ${JSON.stringify(mensagem)} >&2; exit 1`,
+            'fi; done',
+            `exec ${JSON.stringify(real)} "$@"`,
+            '',
+        ].join('\n'), { mode: 0o755 });
+        const r = s.rodar('backup-drive.sh', [], { env: { PATH: `${pasta}:${s.bin}:${process.env.PATH}` } });
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.doesNotMatch(r.tudo, CONTROLE, JSON.stringify(r.tudo));
+        assert.ok(r.erro.includes('open /var/lib/iclass/app/dados/uploads/?]0;PWN??[2J??8mfoto.png: permission denied'), r.erro);
+        const estado = JSON.parse(ler(path.join(s.raiz, 'var/lib/iclass/backup-drive/estado.json')));
+        assert.equal(estado.situacao, 'falhou');
+        assert.doesNotMatch(estado.mensagem, CONTROLE);
+        assert.match(estado.mensagem, /^A cópia para o Google Drive falhou: .*permission denied\. Veja o resto com: sudo journalctl -u iclass-backup-drive -n 50$/);
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-058] o resumo da conferência do IClass (backup-cli verificar), com textos de dentro do ZIP, chega à tela sem caractere de controle: cópia do pendrive e restauração', { skip: NO_WINDOWS }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    try {
+        const BOM = 'automatico_dados_2026-12-05T03-00-00-000Z.zip';
+        backup(path.join(srv.dados, 'backups'), BOM);
+        // O nome do computador e a versão vêm do manifesto do ZIP, que um IClass invadido escolhe.
+        fs.writeFileSync(path.join(s.estado, 'saida-verificar'), `Computador: ${ESC}]0;PWN\x07PC-DA-ESCOLA${ESC}[2J\rVersão: 3.2.0${CSI_C1}8m\n`);
+        const esperado = 'Computador: ?]0;PWN?PC-DA-ESCOLA?[2J?Versão: 3.2.0?8m';
+        let r = s.rodar('copia-fora-da-nuvem.sh', ['--destino', path.join(s.topo, 'copia.tgz')]);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.doesNotMatch(r.tudo, CONTROLE, JSON.stringify(r.tudo));
+        assert.ok(r.tudo.includes(esperado), r.tudo);
+        assert.match(r.tudo, /Backup íntegro: conferido\./);
+
+        fs.writeFileSync(path.join(s.raiz, 'etc/iclass/rclone/rclone.conf'), '[iclass-drive]\ntype = alias\nremote = /nao-usado\n\n[iclass-cripto]\ntype = crypt\nremote = iclass-drive:IClass-backup\npassword = falsa\n', { mode: 0o600 });
+        backup(path.join(srv.drive, 'backups'), BOM);
+        r = s.rodar('restaurar-do-drive.sh', ['--so-conferir'], { env: { PATH: s.rcloneLocal(srv.drive), SIM_TOKEN: TOKEN } });
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.doesNotMatch(r.tudo, CONTROLE, JSON.stringify(r.tudo));
+        assert.ok(r.tudo.includes(esperado), r.tudo);
+    } finally {
+        s.apagar();
+    }
+});
+
 // --- o procedimento de emergência do guia, como está escrito -------------------------------
 
 // Os blocos ```bash de uma seção do guia, na ordem.

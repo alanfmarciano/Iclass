@@ -463,6 +463,13 @@ Comece pelo mais simples:
    - "O Google recusou o cliente OAuth do backup": a chave secreta do cliente foi trocada, ou o cliente foi apagado no Google Cloud. Confira o cliente (passo 7; se for preciso, gere uma chave secreta nova), entre com o túnel e rode `sudo /opt/iclass/scripts/configurar-drive.sh --religar --novo-cliente`. Ele pede o ID e a chave de novo; a senha da cifra continua a mesma.
    - "O Google Drive está sem espaço": libere espaço na conta, ou diminua o prazo dos backups.
    - "Por segurança, não foi para o Google Drive": veja "Se o servidor foi invadido".
+   - "A cópia para o Google Drive não rodou: outra cópia começou em ... e não terminou" (ou "uma cópia rodada à mão ... não terminou"), com `"etapa": "trava"`: uma cópia anterior ficou presa (sem conexão com o Google, ou parada no meio) e segura a vez das outras. Se foi você quem rodou uma cópia à mão (o `configurar-drive.sh` ou o `backup-drive.sh`) e ela ainda está copiando no terminal, deixe terminar: o primeiro envio de muitos arquivos pode levar horas. Senão, solte a trava com:
+
+     ```bash
+     sudo /opt/iclass/scripts/backup-drive.sh --destravar
+     ```
+
+     Ele mostra o que vai parar (só a cópia presa), pede para digitar `PARAR` e confere que a trava soltou. Depois copie de novo: `sudo /opt/iclass/scripts/backup-drive.sh`.
    - `"situacao": "pausado"` ("A cópia para o Google Drive está pausada desde ..."): é um servidor novo esperando os dados de antes. Veja "Cópia pausada" em "Como o backup funciona".
 5. **O servidor sumiu, foi apagado ou invadido.** Os dados estão no backup cifrado do Drive (e na cópia do pendrive):
    1. Se houve invasão, faça antes o que diz "Se o servidor foi invadido", logo abaixo.
@@ -593,7 +600,8 @@ Uma lista para o dia da instalação (e para cada servidor novo, inclusive depoi
 - [ ] `systemctl list-timers iclass-backup-drive.timer` mostra o próximo horário da cópia (04:30 ou 16:30).
 - [ ] Depois do passo 8, `sudo systemctl start iclass-backup-drive.service` termina sem erro (pode levar alguns minutos) e `systemctl show -p Result iclass-backup-drive.service` mostra `Result=success`.
 - [ ] `sudo -u iclass-backup cat /var/lib/iclass/backup-drive/estado.json` mostra `"situacao": "ok"`, e a pasta `IClass-backup` do Drive tem nomes embaralhados.
-- [ ] `sudo ls -l /var/lib/iclass/backup-drive/.trava` mostra `-rw-------` e o dono `iclass-backup` (a trava da cópia, só dele).
+- [ ] `sudo ls -l /var/lib/iclass/backup-drive/.trava` mostra `-rw-------` e o dono `iclass-backup` (a trava da cópia, só dele), e `sudo cat /var/lib/iclass/backup-drive/.trava` mostra um número e a palavra `horario` (a cópia do item de cima foi reconhecida como a do horário, que tem prazo de 8 horas; a rodada à mão anota `mao`).
+- [ ] Com nenhuma cópia rodando, `sudo /opt/iclass/scripts/backup-drive.sh --destravar` diz `A trava da cópia para o Google Drive está livre` (é o comando que solta uma cópia presa: veja o item 4 de "Se o servidor cair").
 - [ ] No dia seguinte, `sudo journalctl -u iclass-backup-drive.service --since yesterday | grep -c 'Cópia feita'` mostra pelo menos `2` (as cópias das 04:30 e das 16:30 rodaram sozinhas).
 - [ ] Uma semana depois, o `estado.json` continua `"ok"`. Assim fica conferido que a autorização do Google não venceu com 7 dias (passo 7, item 4).
 
@@ -630,4 +638,4 @@ Uma lista para o dia da instalação (e para cada servidor novo, inclusive depoi
 - [ ] O **Restaurar backup** da tela Sistema funciona no servidor: faça um backup pela tela Sistema e restaure esse mesmo backup. O IClass reinicia sozinho e volta com os mesmos dados.
 - [ ] `sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-conferir` passa.
 - [ ] O ensaio completo (acima) foi feito pelo menos uma vez.
-- [ ] A primeira cópia fora da nuvem foi feita com `--cifrar` e abre com a senha do pendrive: antes de apagar a cópia da sua pasta (passo 3), rode a linha do `gpg` de "Para usar a cópia do pendrive" com `--output /dev/null --decrypt ~/iclass-fora-da-nuvem.tgz.gpg`, que só confere, sem gravar nada. O pendrive está trancado.
+- [ ] A primeira cópia fora da nuvem foi feita com `--cifrar` e abre com a senha do pendrive: antes de apagar a cópia da sua pasta (passo 3), rode `gpg --pinentry-mode loopback --no-symkey-cache --output /dev/null --decrypt ~/iclass-fora-da-nuvem.tgz.gpg` (só confere, sem gravar nada). Com a senha do pendrive, ele termina sem erro; com outra, diz `decryption failed: Bad session key`. O pendrive está trancado.
