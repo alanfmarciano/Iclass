@@ -1,30 +1,28 @@
 node_modules/
 web/node_modules/
 web/dist/
-data/crash.log
 *.log
 .DS_Store
 
-# Dados operacionais e pessoais
-data/database.db
-data/database.db-*
-data/uploads/
-data/alunos/
-data/lixeira/
-data/backups/
-# Chave e certificados da conexão segura (H6c): nunca no repositório
-data/tls/
-data-demo/tls/
-data/*.db
-data/*.db-*
+# Dados da escola: lista de permissão (fase 4, D0a). O repositório é público, e na
+# instalação pelo git a pasta de dados fica dentro dele: banco, trabalhos dos alunos
+# (data/entregas), alunos, uploads, backups, registros, data/runtime, a chave da conexão
+# segura (data/tls) e a senha temporária do administrador (data/bootstrap-admin.txt).
+# Tudo dentro de data/ e data-demo/ fica fora do git, também as pastas que o IClass criar
+# depois. Só volta o que for versionado de propósito, com '!' logo abaixo e na lista
+# PERMITIDOS de test/backend/gitignore-dados.test.js, que confere com 'git check-ignore'
+# cada pasta do runtimePaths. Nunca use 'git add -f' nessas pastas.
+/data/*
+!/data/notas_simulacao.csv
+/data-demo/*
 
 # Backups, arquivos arquivados e configuracao local
 backups/
 cursos_arquivados/
 backup_path.txt
 
-# Ambiente de demonstracao (recriado do zero pela opcao 6 do ligarIclassV3.bat)
-data-demo/
+# Ambiente de demonstracao (recriado do zero pela opcao 6 do ligarIclassV3.bat; a pasta
+# data-demo/ está na lista de permissão lá em cima)
 content-demo/
 cursos_arquivados-demo/
 
