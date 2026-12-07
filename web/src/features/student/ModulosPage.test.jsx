@@ -295,6 +295,9 @@ describe('[UC-LEITOR-002] Módulos do aluno · apostila no modo leitor', () => {
     expect(aviso).not.toHaveAttribute('style')
     expect(aviso).not.toHaveAttribute('class')
 
+    // Os ouvintes de beforeprint entram nos efeitos do commit (readerEffectsDone, acima):
+    // sem esperar, com a máquina ocupada a folha ficava vazia (instável no GitHub, J0).
+    await readerEffectsDone()
     act(() => { window.dispatchEvent(new Event('beforeprint')) })
     const sheet = screen.getByTestId('folha-impressao')
     expect(sheet.querySelector('.tabela-rolagem > table')).not.toBeNull()
