@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify'
 import { currentPreviewToken } from './previewSession'
 import { highlightCodeBlocks } from './codeHighlight'
 import { findBlockMath, findInlineMath, formulaHtml, mathStartIndex } from './mathSubset'
+import { ROTULO_IMAGEM_SEM_DESCRICAO, isDecorativeImage } from './contentA11y'
 // Estilos do conteúdo das apostilas (fase 4, AG2; contrato C-G3-6 em arquivo próprio): as
 // listas com marcador, a tabela com rolagem própria e a regra de impressão vêm junto com
 // quem gera o HTML, para o index.css não virar disputa.
@@ -258,6 +259,48 @@ function addHeadingIds(root) {
   })
 }
 
+// Imagem sem descrição no leitor (fase 4, A4a; CRIT-09, contrato C-CONTEUDO): a imagem sem
+// alt (ou com alt vazio) que não tem a marca de decorativa ganha alt 'Imagem sem
+// descrição'. Antes ela ficava com alt vazio, que o leitor de tela pula: o aluno que não
+// enxerga nem sabia que havia uma imagem ali. A imagem marcada como decorativa (alt vazio
+// com role="presentation", role="none" ou aria-hidden="true"; isDecorativeImage, no
+// contentA11y.js, que explica a marca) continua calada. A que tem aria-label já tem nome: o
+// alt fica igual a ele (alt vazio com aria-label é imagem que se diz decorativa e tem nome ao
+// mesmo tempo, e cada leitor de tela entende de um jeito). Só no modo leitor: o modo padrão
+// é o que o Editor transforma de volta em Markdown, e o texto do rótulo iria para a apostila.
+function labelImagesWithoutAlt(root) {
+  root.querySelectorAll('img').forEach((img) => {
+    if ((img.getAttribute('alt') || '').trim()) return
+    const label = (img.getAttribute('aria-label') || '').trim()
+    if (isDecorativeImage(img)) img.setAttribute('alt', '')
+    else img.setAttribute('alt', label || ROTULO_IMAGEM_SEM_DESCRICAO)
+  })
+}
+
+// Vídeo e áudio no leitor (fase 4, A4a; CRIT-09, contrato C-CONTEUDO): src e poster de
+// <video>, src de <audio> e src de <source> e <track> passam pelo mesmo resolveContentUrl
+// das imagens: o caminho relativo da apostila ('uploads/aula.mp4', 'imagens/capa.png') vira
+// o endereço do IClass, o arquivo interno ganha o acesso de quem lê (o navegador não manda
+// o cabeçalho da sessão no pedido do vídeo nem no da legenda) e endereço com programa sai.
+// O <track> (legenda) continua: o DOMPurify aceita track, kind, srclang, label e default.
+// Vídeo e áudio ganham controls: sem os botões do navegador, quem usa teclado ou leitor de
+// tela não tem como tocar (a importação já faz o mesmo, materialConverter.js). Só no modo
+// leitor, pelo mesmo motivo da imagem: o modo padrão volta ao Markdown pelo Editor, e o
+// acesso de quem edita iria para o texto salvo.
+const MEDIA_URL_ATTRS = { video: ['src', 'poster'], audio: ['src'], source: ['src'], track: ['src'] }
+
+function resolveMediaSources(root) {
+  root.querySelectorAll('video, audio, source, track').forEach((el) => {
+    for (const name of MEDIA_URL_ATTRS[el.localName] || []) {
+      if (!el.hasAttribute(name)) continue
+      const url = resolveContentUrl(el.getAttribute(name))
+      if (url) el.setAttribute(name, url)
+      else el.removeAttribute(name)
+    }
+  })
+  root.querySelectorAll('video, audio').forEach((media) => media.setAttribute('controls', ''))
+}
+
 function limitLeitorAttributes(root) {
   root.querySelectorAll('[style]').forEach((el) => el.removeAttribute('style'))
   root.querySelectorAll('[class]').forEach((el) => {
@@ -299,6 +342,8 @@ function cleanGeneratedHtml(html, { leitor = false, tables = true } = {}) {
   if (leitor) {
     limitLeitorAttributes(root)
     limitMathAttributes(root)
+    labelImagesWithoutAlt(root)
+    resolveMediaSources(root)
     markAvisos(root)
     // Bloco de código e fórmula em destaque largos rolam por dentro; com tabindex, o
     // teclado também rola (regra scrollable-region-focusable do axe).
@@ -470,7 +515,8 @@ const leitorMarked = new Marked({ gfm: true, breaks: false }, { extensions: MATH
 // leitor: true (fase 4, AG2 e AG3; contrato C-G3-1) é o modo do leitor do aluno e da
 // folha de impressão: além do padrão, <pre tabindex="0">, sem atributo style, só as
 // classes da lista do modo leitor, id 'sec-<slug>' nos títulos h1 a h4, o realce tk-* nos
-// blocos de código com linguagem (AG6), as fórmulas em MathML e os avisos > [!NOTE] (AG7).
+// blocos de código com linguagem (AG6), as fórmulas em MathML e os avisos > [!NOTE] (AG7),
+// 'Imagem sem descrição' e os endereços de vídeo, áudio e legenda resolvidos (A4a).
 // A tabela com rolagem própria (tabela-rolagem) vale
 // em todos os modos que não são de questão; a questão (question/choice) não muda.
 export function markdownToHtml(markdownText, { question = false, choice = false, leitor = false } = {}) {

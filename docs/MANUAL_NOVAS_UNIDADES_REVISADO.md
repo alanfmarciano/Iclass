@@ -841,7 +841,7 @@ A apostila é Markdown comum (o do GitHub). Tudo desta seção vale no **leitor 
 - **Títulos**: `#` é o título da apostila (um só); `##` e `###` são as seções. Com 3 ou mais seções, o leitor mostra o sumário "Nesta unidade".
 - **Listas** com `-` ou `1.`, e listas de conferência com `- [ ]` e `- [x]`.
 - **Tabelas** no formato do GitHub (`| A | B |` e `|---|---|`). Tabela larga rola dentro da própria caixa no celular. Tabela com célula mesclada vai em HTML (`<table>` com `colspan` ou `rowspan`).
-- **Imagens**: `![descrição da imagem](imagens/arquivo.svg)`. Escreva sempre a descrição: é o que o leitor de tela lê para o aluno que não enxerga a imagem.
+- **Imagens**: `![descrição da imagem](imagens/arquivo.svg)`. Escreva sempre a descrição: é o que o leitor de tela lê para o aluno que não enxerga a imagem. A imagem que é só enfeite leva a marca de decorativa (seção 20, "Acessibilidade da apostila").
 - **Mostrar e esconder**: `<details><summary>Ver resposta</summary>`, uma linha em branco, o texto (com Markdown) e `</details>` depois de outra linha em branco.
 - **Outros**: `~~riscado~~`, `<sub>`, `<sup>`, `<kbd>Ctrl</kbd>` e `<mark>destaque</mark>`.
 - **O que não entra**: o HTML da apostila perde `style` e `class` (o visual é o do IClass), e `<script>`, `<iframe>`, `<style>` e `<svg>` escritos no meio do texto saem (o desenho SVG vai como arquivo de imagem). Diagrama escrito como código (Mermaid) não é desenhado: mande o diagrama como imagem (SVG ou PNG).
@@ -1025,8 +1025,25 @@ Prefira a apostila em `.md`. O que acontece com um `.html` de apostila depende d
 - Formatos: `.svg` (preferido para diagramas), `.png`, `.jpg`, `.gif` e `.webp`. Prefira imagens leves (até uns 500 KB cada): a apostila abre pela rede da sala, em todos os celulares ao mesmo tempo.
 - Nome do arquivo em minúsculas, sem acento e sem espaço (use hífen): `modelo-osi.svg`. Escreva o nome no Markdown exatamente como está no disco.
 - Imagem da internet (`https://...`) não aparece numa sala sem internet: ponha o arquivo na pasta.
-- Toda imagem tem descrição (`![descrição](...)`).
+- Toda imagem tem descrição (`![descrição](...)`), ou a marca de decorativa quando é só enfeite (abaixo).
 - Vídeo (`.mp4` ou `.webm`) vai em `anexos/` e aparece na Biblioteca do módulo. Ele conta no tamanho máximo da importação (seção 17, regra 11): prefira vídeos curtos e comprimidos.
+
+### Acessibilidade da apostila
+
+O aluno que não enxerga lê a apostila com um leitor de tela (o programa que lê a tela em voz alta), e o que não ouve depende da legenda dos vídeos. Para os dois, a apostila precisa de:
+
+- **Descrição em toda imagem que passa informação**, dizendo o que a imagem mostra: `![Gráfico das vendas de 2024, subindo de janeiro a junho](imagens/vendas.svg)`. O nome do arquivo não é descrição (`IMG_2031.jpg`, `foto1.png` e `Screenshot 2024-01-01` não são descrição). No leitor do aluno, a imagem que veio sem descrição é lida como "Imagem sem descrição": o aluno fica sabendo que há uma imagem, mas não o que ela mostra.
+- **Marca de decorativa na imagem que é só enfeite** (borda, fundo, ícone repetido ao lado do texto). Escreva essa imagem em HTML, com a descrição vazia (`alt=""`) e `role="presentation"`; `role="none"` e `aria-hidden="true"` valem o mesmo. O leitor de tela pula a imagem marcada. A descrição vazia sozinha não basta: `![](imagens/foto.png)` e `<img src="imagens/foto.png" alt="">` são tratadas como imagem sem descrição, porque o IClass não tem como saber se a descrição foi esquecida.
+
+```markdown
+<img src="imagens/borda.svg" alt="" role="presentation">
+```
+
+- **Títulos sem pular nível**: depois de um `##` vem outro `##` ou um `###`, nunca um `####` direto. Quem usa leitor de tela anda pela apostila de título em título, e o nível que falta parece uma parte perdida.
+- **Tabela com cabeçalho**: a primeira linha tem os nomes das colunas. Na tabela do Markdown ela já é o cabeçalho (não a deixe vazia); na tabela em HTML, os nomes vão em `<th>`. Só a tabela usada para arrumar a página, sem dados, leva `role="presentation"` e fica sem cabeçalho.
+- **Legenda no vídeo com fala** que vai dentro do texto da apostila (`<video>`): um arquivo de legenda `.vtt` num `<track src="..." kind="captions" srclang="pt" label="Português">` dentro do `<video>`.
+
+O IClass confere esses pontos em cada apostila: o relatório da importação vai mostrar o que faltou, com a linha do texto, quando a tela de importação chegar (seção 16).
 
 ### Apostila guardada na pasta `content/` do IClass (curso de demonstração)
 
@@ -1071,7 +1088,7 @@ O IClass serve esse arquivo em `/imagens/futec/cap2/modelo-osi.svg`. As imagens 
 - [ ] Incluí glossário.
 - [ ] Cada bloco de código tem a linguagem depois das crases (seção 18).
 - [ ] Fórmulas entre `$`; dinheiro como `R$ 10,00` ou com `\$` (seção 18).
-- [ ] Cada imagem tem descrição e está na pasta `imagens/`.
+- [ ] Cada imagem tem descrição (ou a marca de decorativa, seção 20) e está na pasta `imagens/`.
 
 ## Avaliação
 - [ ] Criei o arquivo da avaliação e guardei em `_professor/`.

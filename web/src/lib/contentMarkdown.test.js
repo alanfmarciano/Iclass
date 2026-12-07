@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { headingSlug, htmlToMarkdown, markdownToHtml, shiftHeadingLevels, stripFileAccess } from './contentMarkdown'
+import { headingSlug, htmlToMarkdown, markdownToHtml, roundTripSafe, shiftHeadingLevels, stripFileAccess } from './contentMarkdown'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -691,5 +691,127 @@ describe('[UC-CONTEUDO-004] conteudo.css: fórmula em destaque rola por dentro e
     expect(css).toMatch(/\.prose-iclass math\[display='block'\] \{[^}]*max-width: 100%;[^}]*overflow-x: auto/)
     const print = css.slice(css.indexOf('@media print'))
     expect(print).toMatch(/\.prose-iclass math\[display='block'\] \{ overflow: visible; \}/)
+  })
+})
+
+// Imagem sem descrição e vídeo no leitor do aluno (fase 4, A4a; CRIT-09, G2-S11 do desenho,
+// contrato C-CONTEUDO).
+describe('[UC-LEITOR-006] modo leitor: "Imagem sem descrição" e a imagem decorativa', () => {
+  const doc = (html) => new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').body.firstElementChild
+  const alts = (html) => Array.from(doc(html).querySelectorAll('img')).map((img) => img.getAttribute('alt'))
+  const TEXTO = [
+    '# Imagens',
+    '',
+    '![](imagens/markdown.png)',
+    '',
+    'HTML: <img src="imagens/sem-alt.png"> <img src="imagens/vazio.png" alt=""> <img src="imagens/espaco.png" alt="   ">',
+    '',
+    'Decorativas: <img src="imagens/borda.svg" alt="" role="presentation"> <img src="imagens/fundo.png" role="none"> <img src="imagens/icone.png" alt=" " aria-hidden="true">',
+    '',
+    '![Mapa do Brasil](imagens/mapa.png) e <img src="imagens/logo.png" alt="Logo da escola" role="presentation"> <img src="imagens/nome.png" aria-label="Quadro de horários">',
+  ].join('\n')
+
+  it('a imagem sem alt ou com alt vazio ganha alt "Imagem sem descrição"; a marcada como decorativa fica com alt vazio', () => {
+    expect(alts(markdownToHtml(TEXTO, { leitor: true }))).toEqual([
+      'Imagem sem descrição', 'Imagem sem descrição', 'Imagem sem descrição', 'Imagem sem descrição',
+      '', '', '',
+      'Mapa do Brasil', 'Logo da escola', 'Quadro de horários',
+    ])
+    // A imagem com aria-label já tem nome: o alt fica igual a ele, e não o rótulo.
+    expect(doc(markdownToHtml(TEXTO, { leitor: true })).querySelector('img[aria-label]').getAttribute('aria-label')).toBe('Quadro de horários')
+    // A marca de decorativa continua no HTML (o leitor de tela pula a imagem).
+    const leitor = doc(markdownToHtml(TEXTO, { leitor: true }))
+    expect(leitor.querySelector('img[src="/imagens/borda.svg"]').getAttribute('role')).toBe('presentation')
+    expect(leitor.querySelector('img[src="/imagens/icone.png"]').getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('o modo padrão (Editor, ajuda, tarefas) e a questão de prova não mudam: alt vazio, e o Markdown salvo não ganha o rótulo', () => {
+    // (O DOMPurify já tira o espaço das pontas do alt.)
+    expect(alts(markdownToHtml(TEXTO))).toEqual(['', '', '', '', '', '', '', 'Mapa do Brasil', 'Logo da escola', ''])
+    expect(alts(markdownToHtml('![](imagens/q.png)', { question: true }))).toEqual([''])
+    const root = doc(markdownToHtml('Texto.\n\n![](imagens/markdown.png)\n'))
+    const markdown = htmlToMarkdown(root)
+    expect(markdown).toContain('![](/imagens/markdown.png)')
+    expect(markdown).not.toContain('Imagem sem descrição')
+    // A imagem decorativa volta do Editor visual como HTML, com a marca (o Markdown não a tem).
+    const decorativa = htmlToMarkdown(doc(markdownToHtml('<img src="imagens/borda.svg" alt="" role="presentation">')))
+    expect(decorativa).toMatch(/<img [^>]*role="presentation"/)
+    expect(alts(markdownToHtml(decorativa, { leitor: true }))).toEqual([''])
+    // A apostila com imagem sem descrição continua segura para o editor visual.
+    expect(roundTripSafe('Texto.\n\n![](imagens/markdown.png)\n\n<img src="imagens/borda.svg" alt="" role="presentation">\n')).toEqual({ seguro: true, motivos: [] })
+  })
+
+  it('a contagem de parágrafos das anotações (p, li, blockquote) e o texto são os do modo padrão', () => {
+    const texto = `${TEXTO}\n\n- item ![](imagens/item.png)\n\n> citação ![](imagens/citacao.png)\n\n<video src="videos/aula.mp4"><track src="videos/aula.vtt" kind="captions"></video>\n`
+    const trechos = (html) => Array.from(doc(html).querySelectorAll('p, li, blockquote')).map((node) => node.textContent.replace(/\s+/g, ' ').trim())
+    expect(trechos(markdownToHtml(texto, { leitor: true }))).toEqual(trechos(markdownToHtml(texto)))
+    expect(doc(markdownToHtml(texto, { leitor: true })).textContent).toBe(doc(markdownToHtml(texto)).textContent)
+  })
+})
+
+describe('[UC-LEITOR-006] modo leitor: vídeo, áudio e legenda com o endereço resolvido como o das imagens', () => {
+  const doc = (html) => new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').body.firstElementChild
+  const VIDEO = [
+    'Antes do vídeo.',
+    '',
+    '<video src="uploads/aula.mp4" poster="imagens/capa.png" width="640">',
+    '<source src="./uploads/aula.webm" type="video/webm">',
+    '<source src="videos/aula.ogv" type="video/ogg">',
+    '<track src="/uploads/aula.vtt" kind="captions" srclang="pt" label="Português" default>',
+    '<track src="content/imagens/legendas/aula-en.vtt" kind="subtitles" srclang="en" label="English">',
+    '</video>',
+    '',
+    'No meio da linha: <audio src="uploads/podcast.mp3"><source src="https://exemplo.org/podcast.ogg" type="audio/ogg"></audio>',
+    '',
+    '<video src="javascript:alert(1)" poster="data:text/html;base64,PHNjcmlwdD4="><track src="vbscript:x" kind="captions"></video>',
+  ].join('\n')
+
+  function withSession(fn) {
+    localStorage.setItem('iclass-v3-auth', JSON.stringify({ sessionToken: 'sessao do aluno' }))
+    try { return fn() } finally { localStorage.removeItem('iclass-v3-auth') }
+  }
+
+  it('src e poster de <video>, src de <audio>, <source> e <track> viram o endereço do IClass com o acesso de quem lê', () => {
+    const root = withSession(() => doc(markdownToHtml(VIDEO, { leitor: true })))
+    const [video, audio, perigoso] = root.querySelectorAll('video, audio')
+    const access = 'access=sessao%20do%20aluno'
+    expect(video.getAttribute('src')).toBe(`/uploads/aula.mp4?${access}`)
+    expect(video.getAttribute('poster')).toBe(`/imagens/capa.png?${access}`)
+    expect(Array.from(video.querySelectorAll('source')).map((el) => el.getAttribute('src'))).toEqual([`/uploads/aula.webm?${access}`, '/videos/aula.ogv'])
+    const tracks = Array.from(video.querySelectorAll('track'))
+    expect(tracks.map((el) => el.getAttribute('src'))).toEqual([`/uploads/aula.vtt?${access}`, `/imagens/legendas/aula-en.vtt?${access}`])
+    // O <track> passa pelo DOMPurify inteiro (tipo, idioma, rótulo e a legenda ligada).
+    expect(tracks[0].getAttribute('kind')).toBe('captions')
+    expect(tracks[0].getAttribute('srclang')).toBe('pt')
+    expect(tracks[0].getAttribute('label')).toBe('Português')
+    expect(tracks[0].hasAttribute('default')).toBe(true)
+    expect(tracks[1].getAttribute('kind')).toBe('subtitles')
+    expect(video.getAttribute('width')).toBe('640')
+    expect(audio.getAttribute('src')).toBe(`/uploads/podcast.mp3?${access}`)
+    expect(audio.querySelector('source').getAttribute('src')).toBe('https://exemplo.org/podcast.ogg')
+    // Vídeo e áudio ganham os botões do navegador (teclado e leitor de tela).
+    expect(video.hasAttribute('controls')).toBe(true)
+    expect(audio.hasAttribute('controls')).toBe(true)
+    // Endereço com programa sai do atributo.
+    expect(perigoso.hasAttribute('src')).toBe(false)
+    expect(perigoso.hasAttribute('poster')).toBe(false)
+    expect(perigoso.querySelector('track').hasAttribute('src')).toBe(false)
+  })
+
+  it('a sessão antiga gravada no endereço sai e entra a de quem lê; sem sessão, o endereço fica sem acesso', () => {
+    const antigo = '<video src="/uploads/aula.mp4?access=sessao-antiga"><track src="/uploads/aula.vtt?access=sessao-antiga" kind="captions"></video>'
+    const root = withSession(() => doc(markdownToHtml(antigo, { leitor: true })))
+    expect(root.querySelector('video').getAttribute('src')).toBe('/uploads/aula.mp4?access=sessao%20do%20aluno')
+    expect(root.querySelector('track').getAttribute('src')).toBe('/uploads/aula.vtt?access=sessao%20do%20aluno')
+    const semSessao = doc(markdownToHtml(antigo, { leitor: true }))
+    expect(semSessao.querySelector('video').getAttribute('src')).toBe('/uploads/aula.mp4')
+  })
+
+  it('o modo padrão (o que o Editor salva) não resolve nem põe a sessão no vídeo', () => {
+    const html = withSession(() => markdownToHtml(VIDEO))
+    expect(html).not.toContain('access=')
+    const root = doc(html)
+    expect(root.querySelector('video').getAttribute('src')).toBe('uploads/aula.mp4')
+    expect(root.querySelector('track').getAttribute('src')).toBe('/uploads/aula.vtt')
   })
 })
