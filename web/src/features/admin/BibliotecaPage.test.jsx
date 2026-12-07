@@ -7,13 +7,17 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   auth: { accountRole: 'admin' },
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+  announce: vi.fn(),
+  library: [],
+  rules: null,
 }))
 vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
+vi.mock('../../lib/announce', async (importOriginal) => ({ ...(await importOriginal()), announce: mocks.announce }))
 vi.mock('../../context/ToastProvider', () => ({ useToast: () => mocks.toast }))
 vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
 vi.mock('../../hooks/useAdminWorkspace', () => ({ useAdminWorkspace: () => ({ courseId: 'DES', courseName: 'Técnico em TI', className: '1DES' }) }))
 
-import BibliotecaPage, { libraryDeleteConfirmation } from './BibliotecaPage'
+import BibliotecaPage, { libraryDeleteConfirmation, libraryUploadHint, libraryUploadRules } from './BibliotecaPage'
 
 // Itens como o GET /api/admin/library devolve para a turma 1DES: os do curso inteiro (sem
 // studentClass), os só da turma e a cópia da turma de um item do curso (sourceLibraryId).
@@ -26,14 +30,25 @@ const LIBRARY = [
   { id: 'lib_6', courseId: 'DES', studentClass: '1DES', sourceLibraryId: 'lib_9', kind: 'file', type: 'pdf', name: 'Apostila ajustada', tags: [], filename: 'a.pdf', url: '/uploads/a.pdf' },
 ]
 
+// Regras do envio como o GET /api/admin/library/upload-rules devolve no padrão de Sistema >
+// Configurações (50 MB, todos os tipos, inclusive "outros": o seletor aceita qualquer arquivo).
+const DEFAULT_RULES = { success: true, maxSizeMb: 50, maxBytes: 50 * 1024 * 1024, allowedTypes: ['pdf', 'image', 'video', 'doc', 'sheet', 'zip', 'other'], accept: '' }
+
 beforeEach(() => {
   window.scrollTo = vi.fn()
   mocks.auth = { accountRole: 'admin' }
   Object.values(mocks.toast).forEach((fn) => fn.mockReset())
+  mocks.announce.mockReset()
+  mocks.library = LIBRARY
+  mocks.rules = DEFAULT_RULES
   mocks.get.mockReset()
   mocks.post.mockReset()
   mocks.get.mockImplementation(async (url) => {
-    if (url.startsWith('/api/admin/library')) return LIBRARY
+    if (url === '/api/admin/library/upload-rules') {
+      if (mocks.rules instanceof Error) throw mocks.rules
+      return mocks.rules
+    }
+    if (url.startsWith('/api/admin/library?')) return mocks.library
     if (url === '/api/admin/course-summaries') return [{ id: 'DES', classes: [{ name: '1DES' }, { name: '2DES' }] }]
     return { structure: [] }
   })
@@ -81,7 +96,7 @@ describe('[UC-CONFIRMACAO-001] Biblioteca do professor: confirmações no diálo
     const first = screen.getByRole('dialog', { name: 'Excluir em todas as turmas?' })
     expect(first).toHaveTextContent('A exclusão será aplicada em: 1DES, 2DES.')
     // A10: no curso inteiro o arquivo também vai para a Lixeira, e o diálogo diz.
-    expect(first).toHaveTextContent('O arquivo vai para a Lixeira: dá para recuperá-lo em Sistema > Lixeira')
+    expect(first).toHaveTextContent('O arquivo vai para a Lixeira (Sistema > Lixeira), mas o item não volta à biblioteca')
     expect(mocks.post).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(within(first).getByRole('button', { name: 'Excluir' })) })
     expect(mocks.post).toHaveBeenCalledWith('/api/admin/library/delete', { id: 'lib_1', courseId: 'DES', studentClass: '1DES', scope: 'course' })
@@ -137,7 +152,10 @@ describe('[UC-CONFIRMACAO-201] Biblioteca do professor: excluir só nesta turma 
     fireEvent.click(within(cardOf('Lista da turma')).getByRole('button', { name: 'Excluir Lista da turma' }))
 
     let dialog = screen.getByRole('dialog', { name: 'Excluir “Lista da turma” desta turma?' })
-    expect(dialog).toHaveTextContent('O material sai da biblioteca da turma 1DES. O arquivo vai para a Lixeira: dá para recuperá-lo em Sistema > Lixeira e depois adicioná-lo de novo à biblioteca.')
+    // Recuperar da Lixeira devolve só o arquivo (os links das apostilas voltam a abrir); o
+    // item da biblioteca não volta, e o texto não promete o que a tela não faz.
+    expect(dialog).toHaveTextContent('O material sai da biblioteca da turma 1DES. O arquivo vai para a Lixeira (Sistema > Lixeira), mas o item não volta à biblioteca: recuperar o arquivo de lá só faz voltar a abrir os links das apostilas para ele. Para tê-lo aqui de novo, envie o arquivo outra vez.')
+    expect(dialog).not.toHaveTextContent('adicioná-lo de novo à biblioteca')
     expect(mocks.post).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -154,13 +172,13 @@ describe('[UC-CONFIRMACAO-201] Biblioteca do professor: excluir só nesta turma 
     confirmSpy.mockRestore()
   })
 
-  it('professor sem "Executar manutenção" lê que o administrador recupera o arquivo na Lixeira', async () => {
+  it('professor sem "Executar manutenção" lê que só o administrador abre a Lixeira', async () => {
     mocks.auth = { accountRole: 'professor' }
     render(<BibliotecaPage />)
     await screen.findByText('Lista da turma')
     fireEvent.click(within(cardOf('Lista da turma')).getByRole('button', { name: 'Excluir Lista da turma' }))
     expect(screen.getByRole('dialog', { name: 'Excluir “Lista da turma” desta turma?' }))
-      .toHaveTextContent('O arquivo vai para a Lixeira: o administrador pode recuperá-lo em Sistema > Lixeira, e depois é só adicioná-lo de novo à biblioteca.')
+      .toHaveTextContent('O arquivo vai para a Lixeira (Sistema > Lixeira, que só o administrador abre), mas o item não volta à biblioteca: recuperar o arquivo de lá só faz voltar a abrir os links das apostilas para ele. Para tê-lo aqui de novo, envie o arquivo outra vez.')
     expect(mocks.post).not.toHaveBeenCalled()
   })
 
@@ -300,11 +318,12 @@ describe('[UC-MATERIAL-202] Biblioteca do professor: arquivo pelo FileDrop', () 
     const { container } = render(<BibliotecaPage />)
     await screen.findByText('Lógica de programação')
     const input = container.querySelector('input[type="file"]')
-    mocks.post.mockRejectedValueOnce(Object.assign(new Error('Arquivo excede o limite de 50 MB.'), { status: 400 }))
-    await user.upload(input, fileOf('video.mp4', { size: 60 * 1024 * 1024, type: 'video/mp4' }))
+    // O tipo bloqueado (.exe) só o servidor conhece: o seletor aceita e o envio é recusado.
+    mocks.post.mockRejectedValueOnce(Object.assign(new Error('Erro no upload: tipo de arquivo não permitido.'), { status: 400 }))
+    await user.upload(input, fileOf('programa.exe', { type: 'application/x-msdownload' }))
     await user.click(screen.getByRole('button', { name: 'Adicionar à biblioteca' }))
     const zone = screen.getByRole('group', { name: 'Arquivo' })
-    await waitFor(() => expect(container.querySelector('#lib-file-erro')).toHaveTextContent('Arquivo excede o limite de 50 MB.'))
+    await waitFor(() => expect(container.querySelector('#lib-file-erro')).toHaveTextContent('Erro no upload: tipo de arquivo não permitido.'))
     const choose = within(zone).getByRole('button', { name: 'Escolher arquivo' })
     await waitFor(() => expect(choose).toHaveFocus())
     expect(choose.getAttribute('aria-describedby')).toContain('lib-file-erro')
@@ -336,5 +355,248 @@ describe('[UC-MATERIAL-202] Biblioteca do professor: arquivo pelo FileDrop', () 
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'))
     // O arquivo continua escolhido para tentar de novo.
     expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('aula.pdf')
+  })
+
+  // Ajuste 1 do A10: o segundo "Adicionar" sem arquivo não fazia nada (o erro era o mesmo,
+  // a tela não renderizava de novo e o foco ficava em "Adicionar", sem nada anunciado).
+  it('cada "Adicionar" sem arquivo leva o foco de volta ao "Escolher arquivo" e anuncia o erro', async () => {
+    const user = userEvent.setup()
+    render(<BibliotecaPage />)
+    await screen.findByText('Lógica de programação')
+    const choose = within(screen.getByRole('group', { name: 'Arquivo' })).getByRole('button', { name: 'Escolher arquivo' })
+    const adicionar = screen.getByRole('button', { name: 'Adicionar à biblioteca' })
+    for (const vez of [1, 2, 3]) {
+      adicionar.focus()
+      await user.keyboard('{Enter}')
+      expect(choose, `vez ${vez}`).toHaveFocus()
+      expect(mocks.announce).toHaveBeenCalledTimes(vez)
+      expect(mocks.announce).toHaveBeenLastCalledWith('Escolha um arquivo.', { politeness: 'assertive' })
+    }
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+  })
+})
+
+// Fase 4, A10, ajuste 1 (UXI-14, contrato C6 do G4): o título e a URL do link faltando ou a
+// URL sem http(s) davam só um aviso solto ("Informe título e URL"), e a recusa do servidor
+// também; nenhum campo ficava marcado. Na edição, a URL sem http(s) era ignorada pelo
+// servidor e a tela dizia "Material atualizado".
+describe('[UC-MATERIAL-203] Biblioteca do professor: erro do link no próprio campo', () => {
+  it('link vazio ou com URL sem http(s): erro em cada campo, foco no primeiro, sem aviso solto e sem envio', async () => {
+    const user = userEvent.setup()
+    render(<BibliotecaPage />)
+    await screen.findByText('Lógica de programação')
+    await user.click(screen.getByRole('button', { name: 'Link / Vídeo' }))
+    const adicionar = screen.getByRole('button', { name: 'Adicionar à biblioteca' })
+    await user.click(adicionar)
+    const urlField = screen.getByLabelText('URL (site ou vídeo)')
+    const titulo = screen.getByLabelText('Título')
+    expect(urlField).toHaveAttribute('aria-invalid', 'true')
+    expect(urlField).toHaveAccessibleDescription('Informe a URL do site ou do vídeo.')
+    expect(titulo).toHaveAttribute('aria-invalid', 'true')
+    expect(titulo).toHaveAccessibleDescription('Informe o título.')
+    // A URL vem antes do Título na tela: o foco vai para ela.
+    expect(urlField).toHaveFocus()
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    // Digitar tira o erro daquele campo.
+    await user.type(titulo, 'Vídeo da aula')
+    expect(titulo).toHaveAttribute('aria-invalid', 'false')
+    await user.type(urlField, 'youtube.com/aula')
+    await user.click(adicionar)
+    expect(urlField).toHaveAccessibleDescription('A URL deve começar com http:// ou https://.')
+    expect(urlField).toHaveFocus()
+    expect(titulo).toHaveAttribute('aria-invalid', 'false')
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    // A recusa do servidor com o campo (field) também fica no campo.
+    mocks.post.mockRejectedValueOnce(Object.assign(new Error('Título e URL são obrigatórios.'), { status: 400, data: { error: 'Título e URL são obrigatórios.', field: 'title' } }))
+    await user.clear(urlField)
+    await user.type(urlField, ' https://youtube.com/aula ')
+    await user.click(adicionar)
+    await waitFor(() => expect(titulo).toHaveAccessibleDescription('Título e URL são obrigatórios.'))
+    await waitFor(() => expect(titulo).toHaveFocus())
+    expect(mocks.post).toHaveBeenCalledWith('/api/admin/library/link', expect.objectContaining({ title: 'Vídeo da aula', url: 'https://youtube.com/aula', scope: 'class' }))
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+
+    // Erro que não é de campo continua no aviso geral.
+    mocks.post.mockRejectedValueOnce(Object.assign(new Error('Contexto de turma não autorizado.'), { status: 403, data: { error: 'Contexto de turma não autorizado.' } }))
+    await user.click(adicionar)
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Contexto de turma não autorizado.'))
+  })
+
+  it('na edição: link com URL sem http(s) e material sem nome não são enviados', async () => {
+    const user = userEvent.setup()
+    render(<BibliotecaPage />)
+    await screen.findByText('Site da turma')
+    await user.click(screen.getByRole('button', { name: 'Editar Site da turma' }))
+    const urlField = screen.getByLabelText('URL (site ou vídeo)')
+    await user.clear(urlField)
+    await user.type(urlField, 'turma.local')
+    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+    expect(urlField).toHaveAttribute('aria-invalid', 'true')
+    expect(urlField).toHaveAccessibleDescription('A URL deve começar com http:// ou https://.')
+    expect(urlField).toHaveFocus()
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar edição' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Lógica de programação' }))
+    const nome = screen.getByLabelText('Nome')
+    await user.clear(nome)
+    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }))
+    expect(nome).toHaveAccessibleDescription('Informe o nome.')
+    expect(nome).toHaveFocus()
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+  })
+})
+
+// Fase 4, A10, ajuste 1 (UXI-14, "regras invisíveis"): o seletor não dizia o limite nem os
+// tipos de Sistema > Configurações (o professor não lê as configurações), e o arquivo grande
+// só era recusado depois de enviado inteiro, com "arquivo maior que o limite de envio.", sem
+// o número.
+describe('[UC-MATERIAL-204] Biblioteca do professor: limite e tipos do envio à vista e conferidos antes de enviar', () => {
+  function fileOf(name, { size = 10, type = 'application/pdf' } = {}) {
+    const file = new File(['x'], name, { type })
+    Object.defineProperty(file, 'size', { value: size })
+    return file
+  }
+  const dropOn = (zone, file) => fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [file], items: [] } })
+
+  it('padrão: o seletor diz os tipos e "até 50 MB"; o arquivo maior é recusado sem enviar', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<BibliotecaPage />)
+    await screen.findByText('Lógica de programação')
+    const zone = screen.getByRole('group', { name: 'Arquivo' })
+    await waitFor(() => expect(zone).toHaveAccessibleDescription('PDF, imagem, vídeo, documento, planilha, ZIP ou outros tipos de arquivo, até 50 MB por arquivo.'))
+    expect(container.querySelector('input[type="file"]')).not.toHaveAttribute('accept')
+    dropOn(zone, fileOf('aula-gravada.mp4', { size: 60 * 1024 * 1024, type: 'video/mp4' }))
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('“aula-gravada.mp4” tem 60 MB; o limite é 50 MB.')
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Adicionar à biblioteca' }))
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('Sistema com 5 MB e só PDF e imagem: o seletor só oferece esses tipos e recusa o resto antes de enviar', async () => {
+    mocks.rules = { success: true, maxSizeMb: 5, maxBytes: 5 * 1024 * 1024, allowedTypes: ['pdf', 'image'], accept: '.pdf,.jpg,.jpeg,.png,.gif,.webp,.svg' }
+    const user = userEvent.setup({ applyAccept: false })
+    const { container } = render(<BibliotecaPage />)
+    await screen.findByText('Lógica de programação')
+    const zone = screen.getByRole('group', { name: 'Arquivo' })
+    await waitFor(() => expect(zone).toHaveAccessibleDescription('PDF ou imagem, até 5 MB por arquivo.'))
+    const input = container.querySelector('input[type="file"]')
+    expect(input).toHaveAttribute('accept', '.pdf,.jpg,.jpeg,.png,.gif,.webp,.svg')
+    // O erro de antes ("Escolha um arquivo.") não esconde o motivo da recusa nova.
+    await user.click(screen.getByRole('button', { name: 'Adicionar à biblioteca' }))
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('Escolha um arquivo.')
+    await user.upload(input, fileOf('notas.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }))
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('“notas.docx” não é de um tipo aceito')
+    await user.click(screen.getByRole('button', { name: 'Adicionar à biblioteca' }))
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('Escolha um arquivo.')
+    dropOn(zone, fileOf('planilha.xlsx', { type: '' }))
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('“planilha.xlsx” não é de um tipo aceito')
+    await user.upload(input, fileOf('slides.pdf', { size: 6 * 1024 * 1024 }))
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('“slides.pdf” tem 6 MB; o limite é 5 MB.')
+    await user.upload(input, fileOf('resumo.pdf', { size: 4 * 1024 * 1024 }))
+    expect(container.querySelector('#lib-file-erro')).toBeNull()
+    expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('resumo.pdf')
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('sem as regras (consulta falhou), o servidor confere no envio e o texto diz isso', async () => {
+    mocks.rules = Object.assign(new Error('Sem conexão.'), { status: 0 })
+    const { container } = render(<BibliotecaPage />)
+    await screen.findByText('Lógica de programação')
+    expect(screen.getByRole('group', { name: 'Arquivo' })).toHaveAccessibleDescription('PDF, imagem, vídeo, documento, planilha ou ZIP. O tipo e o tamanho são conferidos no envio.')
+    expect(container.querySelector('input[type="file"]')).not.toHaveAttribute('accept')
+  })
+
+  it('o texto e as regras saem da resposta do servidor', () => {
+    expect(libraryUploadRules(null)).toBeNull()
+    expect(libraryUploadRules([])).toBeNull()
+    expect(libraryUploadRules({ maxSizeMb: 0, maxBytes: 0 })).toBeNull()
+    expect(libraryUploadRules({ maxSizeMb: 20, maxBytes: 20 * 1024 * 1024, allowedTypes: ['zip', 'estranho'], accept: '.zip,.rar,.7z' }))
+      .toEqual({ maxSizeMb: 20, maxBytes: 20 * 1024 * 1024, allowedTypes: ['zip'], accept: '.zip,.rar,.7z' })
+    expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 20, maxBytes: 1, allowedTypes: ['zip'] }))).toBe('ZIP, até 20 MB por arquivo.')
+    expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 1.5, maxBytes: 1, allowedTypes: ['image', 'video'] }))).toBe('Imagem ou vídeo, até 1,5 MB por arquivo.')
+    expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 50, maxBytes: 1, allowedTypes: [] }))).toBe('Nenhum tipo de arquivo está liberado para envio em Sistema > Configurações.')
+  })
+})
+
+// Fase 4, A10, ajuste 1 (critério "uso só pelo teclado"): depois de confirmar "Excluir", o
+// botão sumia com o cartão e o foco ia parar no body (o Modal tentava devolvê-lo ao botão
+// removido).
+describe('[UC-CONFIRMACAO-202] Biblioteca do professor: depois de excluir, o foco vai para o material vizinho', () => {
+  beforeEach(() => {
+    mocks.library = [...LIBRARY]
+    mocks.post.mockImplementation(async (url, body) => {
+      if (url === '/api/admin/library/delete') mocks.library = mocks.library.filter((item) => item.id !== body.id)
+      return { success: true }
+    })
+  })
+
+  async function excluir(user, nome) {
+    const botao = screen.getByRole('button', { name: `Excluir ${nome}` })
+    botao.focus()
+    await user.keyboard('{Enter}')
+    const dialog = screen.getByRole('dialog', { name: `Excluir “${nome}” desta turma?` })
+    await user.click(within(dialog).getByRole('button', { name: 'Excluir' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(nome)).not.toBeInTheDocument())
+  }
+
+  it('vai para o "Editar" do seguinte e, no último, para o do anterior', async () => {
+    const user = userEvent.setup()
+    render(<BibliotecaPage />)
+    await screen.findByText('Lista da turma')
+    await excluir(user, 'Lista da turma')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Editar Site da turma' })).toHaveFocus())
+    expect(document.activeElement).not.toBe(document.body)
+
+    await excluir(user, 'Apostila ajustada')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Editar Site da turma' })).toHaveFocus())
+  })
+
+  it('sem nenhum material na lista, o foco vai para a busca; com a busca filtrando, o vizinho é o da lista filtrada', async () => {
+    const user = userEvent.setup()
+    mocks.library = [LIBRARY[0], LIBRARY[4]]
+    render(<BibliotecaPage />)
+    await screen.findByText('Site da turma')
+    // Com a busca, a lista mostra só "Site da turma": o vizinho escondido não conta.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Buscar na biblioteca' }), { target: { value: 'site' } })
+    await excluir(user, 'Site da turma')
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Buscar na biblioteca' })).toHaveFocus())
+  })
+
+  it('também depois da segunda confirmação (material usado em apostila)', async () => {
+    mocks.post.mockImplementation(async (url, body) => {
+      if (url === '/api/admin/library/delete' && !body.force) throw Object.assign(new Error('Material em uso.'), { status: 409, data: { usedIn: ['Apostila 2'] } })
+      mocks.library = mocks.library.filter((item) => item.id !== body.id)
+      return { success: true }
+    })
+    const user = userEvent.setup()
+    render(<BibliotecaPage />)
+    await screen.findByText('Cabeamento estruturado')
+    screen.getByRole('button', { name: 'Excluir Cabeamento estruturado' }).focus()
+    await user.keyboard('{Enter}')
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Excluir' }))
+    const second = await screen.findByRole('dialog', { name: 'Excluir material usado em apostilas?' })
+    await user.click(within(second).getByRole('button', { name: 'Excluir mesmo assim' }))
+    await waitFor(() => expect(screen.queryByText('Cabeamento estruturado')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Editar Introdução à Computação' })).toHaveFocus())
+  })
+
+  it('Cancelar devolve o foco ao "Excluir" do próprio material', async () => {
+    const user = userEvent.setup()
+    render(<BibliotecaPage />)
+    await screen.findByText('Lista da turma')
+    const botao = screen.getByRole('button', { name: 'Excluir Lista da turma' })
+    botao.focus()
+    await user.keyboard('{Enter}')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(botao).toHaveFocus()
+    expect(mocks.post).not.toHaveBeenCalled()
   })
 })

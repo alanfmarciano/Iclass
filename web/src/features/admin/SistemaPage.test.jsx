@@ -442,7 +442,8 @@ describe('Sistema · restaurar backup (prévia com token, H4a)', () => {
     expect(screen.getByRole('button', { name: 'Conferir backup' })).toBeDisabled()
     await user.upload(container.querySelector('input[type="file"]'), new File(['{}'], 'backup.json', { type: 'application/json' }))
     await user.click(screen.getByRole('button', { name: 'Conferir backup' }))
-    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Backup inválido: aluno sem e-mail na posição 3 (students).'))
+    // Fase 4, A10 ajuste 1 (contrato C6 do G4): a recusa do arquivo fica no seletor, não num aviso solto.
+    await waitFor(() => expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('Backup inválido: aluno sem e-mail na posição 3 (students).'))
     expect(screen.queryByRole('dialog', { name: 'Conferir antes de restaurar' })).not.toBeInTheDocument()
     expect(mocks.post.mock.calls.some(([url]) => url === '/api/admin/backup/restore')).toBe(false)
   })

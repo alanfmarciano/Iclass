@@ -5,7 +5,7 @@
 // histórico. Baixar um backup pede a senha do administrador de novo; restaurar passa pela
 // prévia (RestorePreview). O professor com "Executar manutenção" vê a situação e faz o
 // backup no servidor; baixar, restaurar e o destino são do administrador (SEG-X1).
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Clock3, Database, Download, HardDriveUpload, RotateCcw, Save, Upload, Usb } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../../components/ui/Card'
 import { Badge } from '../../../components/ui/Badge'
@@ -17,6 +17,8 @@ import { useApi } from '../../../hooks/useApi'
 import { api, downloadFile } from '../../../lib/api'
 import { useToast } from '../../../context/ToastProvider'
 import { RestorePreview } from './RestorePreview'
+import { announce } from '../../../lib/announce'
+import { focusFirstError } from '../../../lib/formErrors'
 
 export const BACKUP_ACTION_LABEL = {
   backup_restored: 'Restauração concluída',
@@ -52,6 +54,8 @@ const GB = 1024 * MB
 // backend/routes/adminRecovery.js). O FileDrop recusa antes de enviar; o servidor confere de novo.
 export const RESTORE_FILE_MAX_BYTES = 8 * GB
 export const RESTORE_FILE_ACCEPT = '.json,.zip'
+// O que foi solto traz arquivo (e não só texto arrastado)?
+const isFileDrag = (event) => { const types = event?.dataTransfer?.types; return !types || Array.from(types).includes('Files') }
 export function formatBackupBytes(bytes) {
   const value = Math.max(0, Number(bytes) || 0)
   const decimal = (n) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
@@ -365,6 +369,15 @@ export function BackupCard({ isAdmin }) {
   const list = useApi(isAdmin ? '/api/admin/backup/list' : null, [isAdmin])
   const history = useApi(isAdmin ? '/api/admin/backup/history' : null, [isAdmin])
   const [file, setFile] = useState(null)
+  // Recusa do arquivo enviado para conferir (400: assinatura, tipo, tamanho, arquivo que não
+  // é backup): fica no FileDrop, ligada ao "Escolher arquivo", que recebe o foco (contrato C6
+  // do G4: erro de campo no campo). A cada recusa o número sobe, para o foco voltar mesmo
+  // com a mesma mensagem. Prévia vencida, backup em andamento e falha do servidor continuam
+  // no aviso geral.
+  const [fileError, setFileError] = useState('')
+  const [fileErrorSeq, setFileErrorSeq] = useState(0)
+  const restoreBoxRef = useRef(null)
+  const focusFilePending = useRef(false)
   const [checking, setChecking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [serverBusy, setServerBusy] = useState(false)
@@ -405,14 +418,31 @@ export function BackupCard({ isAdmin }) {
       await downloadFile(`${target.path}${target.path.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(ticket)}`, target.fallback)
     } catch (e) { toast.error(e.message) } finally { history.refetch(true) }
   }
+  function showFileError(message) {
+    setFileError(message)
+    focusFilePending.current = true
+    setFileErrorSeq((n) => n + 1)
+    // O FileDrop não anuncia o erro que vem de fora.
+    announce(message, { politeness: 'assertive' })
+  }
+  useEffect(() => {
+    if (!focusFilePending.current || checking) return
+    focusFilePending.current = false
+    focusFirstError(restoreBoxRef, { file: fileError })
+  }, [fileErrorSeq, checking, fileError])
+  function chooseFile(files) {
+    setFile(files[0] || null)
+    setFileError('')
+  }
   async function check() {
-    if (!file) return toast.error('Escolha o arquivo de backup')
+    if (!file) return showFileError('Escolha o arquivo de backup.')
     const fd = new FormData(); fd.append('file', file)
     setChecking(true)
     try {
       setPreview(await api.post('/api/admin/backup/restore/preview', fd, { timeoutMs: 0 }))
     } catch (e) {
-      toast.error(e.message)
+      if (e.status === 400 || e.status === 413) showFileError(e.message)
+      else toast.error(e.message)
       history.refetch(true)
     } finally { setChecking(false) }
   }
@@ -427,6 +457,7 @@ export function BackupCard({ isAdmin }) {
   }
   function clearFile() {
     setFile(null)
+    setFileError('')
   }
   async function restore({ replaceAccounts }) {
     if (!preview?.token) return
@@ -465,15 +496,20 @@ export function BackupCard({ isAdmin }) {
         {!isAdmin && <p className="text-xs text-muted">Baixar, restaurar e escolher o destino externo é exclusivo do administrador, porque o backup traz os dados de todos os alunos e as senhas protegidas das contas.</p>}
         {isAdmin && <DestinationForm onSaved={refreshAll} />}
         {isAdmin && <StoredBackups list={list.data} checking={checking} onDownload={askStoredDownload} onRestore={checkStored} />}
-        {isAdmin && <div className="p-4 rounded-lg border border-danger/40 bg-danger-soft space-y-3">
+        {isAdmin && <div ref={restoreBoxRef} className="p-4 rounded-lg border border-danger/40 bg-danger-soft space-y-3">
           <p className="text-sm font-semibold text-text">Restaurar de um arquivo</p>
           <p className="text-xs text-muted">Substitui TODOS os dados atuais. Antes de mudar qualquer coisa, o IClass confere o arquivo e mostra o que ele traz ao lado do que há hoje. Um backup de segurança é criado automaticamente antes. As contas de acesso (administradores e professores) continuam as de hoje, a menos que você marque a opção na conferência. Numa instalação nova (troca de computador), marque a opção para trazer os professores do backup.</p>
           <p className="text-xs text-muted">{NETWORK_KEPT_NOTE}</p>
           {/* Seletor de arquivo único do painel (FileDrop, contrato C5 do G4: UXI-14): botão de
               verdade, arrastar e soltar, tipo e tamanho conferidos antes de enviar. */}
-          <FileDrop id="backup-arquivo" label="Arquivo de backup" description="Arquivo .zip ou .json de um backup do IClass, até 8 GB."
-            accept={RESTORE_FILE_ACCEPT} maxBytes={RESTORE_FILE_MAX_BYTES} value={file ? [file] : []}
-            onFiles={(files) => setFile(files[0] || null)} disabled={checking || busy} />
+          {/* Nova escolha ou arquivo solto: a recusa de antes sai antes de o FileDrop conferir o
+              arquivo, senão ela escondia o motivo da recusa nova. */}
+          <div data-field="file" onChangeCapture={() => setFileError('')}
+            onDropCapture={(event) => { if (isFileDrag(event)) setFileError('') }}>
+            <FileDrop id="backup-arquivo" label="Arquivo de backup" description="Arquivo .zip ou .json de um backup do IClass, até 8 GB."
+              accept={RESTORE_FILE_ACCEPT} maxBytes={RESTORE_FILE_MAX_BYTES} value={file ? [file] : []}
+              onFiles={chooseFile} error={fileError} disabled={checking || busy} />
+          </div>
           <Button variant="destructive" icon={Upload} loading={checking} disabled={!file} onClick={check}>Conferir backup</Button>
         </div>}
         {isAdmin && <BackupHistory entries={history.data?.entries} />}

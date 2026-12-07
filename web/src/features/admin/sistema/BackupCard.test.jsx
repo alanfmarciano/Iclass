@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   downloadFile: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+  announce: vi.fn(),
 }))
 
 vi.mock('../../../hooks/useApi', () => ({
@@ -20,6 +21,7 @@ vi.mock('../../../hooks/useApi', () => ({
 }))
 vi.mock('../../../lib/api', () => ({ api: { post: mocks.post }, downloadFile: mocks.downloadFile }))
 vi.mock('../../../context/ToastProvider', () => ({ useToast: () => mocks.toast }))
+vi.mock('../../../lib/announce', async (importOriginal) => ({ ...(await importOriginal()), announce: mocks.announce }))
 
 function status(extra = {}) {
   return {
@@ -275,7 +277,9 @@ describe('[UC-MATERIAL-202] BackupCard: arquivo para restaurar pelo FileDrop', (
     expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('backup.zip')
     expect(conferir).toBeEnabled()
     await user.click(conferir)
-    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('A assinatura do arquivo não corresponde ao formato informado.'))
+    // Ajuste 1: a recusa do arquivo fica no seletor (contrato C6), não num aviso solto.
+    await waitFor(() => expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('A assinatura do arquivo não corresponde ao formato informado.'))
+    expect(mocks.toast.error).not.toHaveBeenCalled()
     const [url, form, options] = mocks.post.mock.calls[0]
     expect(url).toBe('/api/admin/backup/restore/preview')
     expect(form.get('file')).toBe(backup)
@@ -283,7 +287,45 @@ describe('[UC-MATERIAL-202] BackupCard: arquivo para restaurar pelo FileDrop', (
 
     await user.click(screen.getByRole('button', { name: 'Remover backup.zip' }))
     expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    expect(container.querySelector('#backup-arquivo-erro')).toBeNull()
     expect(conferir).toBeDisabled()
     expect(choose).toHaveFocus()
+  })
+
+  // Ajuste 1 do A10 (contrato C6 do G4): a recusa do arquivo na conferência (assinatura,
+  // arquivo que não é backup, mais de 8 GB) ia para um aviso solto; agora fica no seletor,
+  // com o foco em "Escolher arquivo" a cada recusa. O que não é do arquivo (backup em
+  // andamento, falha do servidor) continua no aviso geral.
+  it('recusa do arquivo fica no seletor com o foco nele; outra recusa no aviso geral', async () => {
+    const recusa = 'Backup inválido: o manifesto iclass-backup.json está ilegível.'
+    mocks.post.mockRejectedValue(Object.assign(new Error(recusa), { status: 400, data: { error: recusa } }))
+    const user = userEvent.setup()
+    const { container } = render(<BackupCard isAdmin />)
+    const zone = screen.getByRole('group', { name: 'Arquivo de backup' })
+    const choose = within(zone).getByRole('button', { name: 'Escolher arquivo' })
+    const input = container.querySelector('input[type="file"]')
+    await user.upload(input, fileOf('backup-antigo.zip', { size: 4096, type: 'application/x-zip-compressed' }))
+    const conferir = screen.getByRole('button', { name: 'Conferir backup' })
+    for (const vez of [1, 2]) {
+      conferir.focus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(choose, `vez ${vez}`).toHaveFocus())
+      expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent(recusa)
+      expect(choose.getAttribute('aria-describedby')).toContain('backup-arquivo-erro')
+      expect(mocks.announce).toHaveBeenLastCalledWith(recusa, { politeness: 'assertive' })
+    }
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+    // O arquivo recusado continua escolhido (para o professor ver qual foi); escolher outro tira o erro.
+    expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('backup-antigo.zip')
+    // Soltar um arquivo de outro tipo: a recusa de antes não esconde o motivo da nova.
+    dropOn(zone, fileOf('anotacoes.txt', { type: 'text/plain' }))
+    expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('“anotacoes.txt” não é de um tipo aceito (aceitos: .json, .zip).')
+    await user.upload(input, fileOf('backup-novo.zip', { size: 4096, type: 'application/zip' }))
+    expect(container.querySelector('#backup-arquivo-erro')).toBeNull()
+
+    mocks.post.mockRejectedValueOnce(Object.assign(new Error('Um backup está em andamento. Tente de novo em instantes.'), { status: 409 }))
+    await user.click(screen.getByRole('button', { name: 'Conferir backup' }))
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Um backup está em andamento. Tente de novo em instantes.'))
+    expect(container.querySelector('#backup-arquivo-erro')).toBeNull()
   })
 })

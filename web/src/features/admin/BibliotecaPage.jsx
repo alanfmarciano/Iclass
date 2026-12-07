@@ -22,6 +22,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { matchesSearch } from '../../lib/textSearch'
 import { PageContainer } from '../../components/layout/PageContainer'
+import { fieldErrorsFrom, focusFirstError, hasFieldErrors } from '../../lib/formErrors'
 
 const ICON = { image: ImageIcon, pdf: FileText, video: Film, link: Globe, zip: FileArchive, doc: FileText, sheet: FileText, other: File }
 function human(b) { if (!b) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i = 0, n = b; while (n >= 1024 && i < 3) { n /= 1024; i++ } return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${u[i]}` }
@@ -33,18 +34,20 @@ function human(b) { if (!b) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i 
 // - na cópia que a turma tem de um material do curso (sourceLibraryId, criada ao editar só
 //   nesta turma), sai a cópia e a turma volta a ver o material como está no curso;
 // - no material só desta turma (e em "Todas as turmas do curso"), o arquivo vai para a
-//   Lixeira de arquivos (Sistema > Lixeira), de onde volta só o arquivo: o item da
-//   biblioteca precisa ser adicionado de novo. Link não tem arquivo e não vai para a Lixeira.
-// A Lixeira é de quem tem "Executar manutenção" (system.manage); quem não tem lê que o
-// administrador recupera.
+//   Lixeira de arquivos (Sistema > Lixeira). Recuperar de lá devolve só o arquivo ao lugar
+//   dele (data/uploads, storage.restoreTrash): os links das apostilas para ele voltam a
+//   abrir, mas o item da biblioteca não volta, e não há tela que ponha um arquivo do
+//   servidor de volta na biblioteca; para tê-lo aqui de novo, envia-se o arquivo outra vez.
+//   Link não tem arquivo e não vai para a Lixeira.
+// A Lixeira é de quem tem "Executar manutenção" (system.manage); quem não tem lê que só o
+// administrador a abre.
 const TRASH_PLACE = 'Sistema > Lixeira'
 
 export function libraryTrashNote(entry, { canRestore = false } = {}) {
   if (entry?.kind === 'link') return 'Link não vai para a Lixeira: para tê-lo de volta, adicione-o de novo.'
   if (!entry?.filename) return 'O material sai da biblioteca.'
-  return canRestore
-    ? `O arquivo vai para a Lixeira: dá para recuperá-lo em ${TRASH_PLACE} e depois adicioná-lo de novo à biblioteca.`
-    : `O arquivo vai para a Lixeira: o administrador pode recuperá-lo em ${TRASH_PLACE}, e depois é só adicioná-lo de novo à biblioteca.`
+  const where = canRestore ? `a Lixeira (${TRASH_PLACE})` : `a Lixeira (${TRASH_PLACE}, que só o administrador abre)`
+  return `O arquivo vai para ${where}, mas o item não volta à biblioteca: recuperar o arquivo de lá só faz voltar a abrir os links das apostilas para ele. Para tê-lo aqui de novo, envie o arquivo outra vez.`
 }
 
 // { title, message, confirmLabel, tone } do ConfirmDialog da exclusão.
@@ -65,6 +68,40 @@ export function libraryDeleteConfirmation(entry, { scope, className = '', classe
   return { ...base, title, message: `${what} sai da biblioteca da turma ${className}. ${libraryTrashNote(entry, { canRestore })}` }
 }
 
+// Tipos de arquivo da Biblioteca (settings.upload.allowedTypes), no texto do seletor.
+const UPLOAD_TYPE_LABELS = { pdf: 'PDF', image: 'imagem', video: 'vídeo', doc: 'documento', sheet: 'planilha', zip: 'ZIP', other: 'outros tipos de arquivo' }
+const UPLOAD_HINT_FALLBACK = 'PDF, imagem, vídeo, documento, planilha ou ZIP. O tipo e o tamanho são conferidos no envio.'
+
+// Regras do envio que o servidor mandou (GET /api/admin/library/upload-rules), ou null
+// enquanto não chegam (ou se a consulta falhar: aí o servidor confere só no envio).
+export function libraryUploadRules(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const maxBytes = Number(data.maxBytes)
+  const maxSizeMb = Number(data.maxSizeMb)
+  if (!(maxBytes > 0) || !(maxSizeMb > 0)) return null
+  const allowedTypes = Array.isArray(data.allowedTypes) ? data.allowedTypes.filter((type) => UPLOAD_TYPE_LABELS[type]) : []
+  return { maxBytes, maxSizeMb, allowedTypes, accept: typeof data.accept === 'string' ? data.accept : '' }
+}
+
+// Texto do seletor: os tipos liberados e o limite de Sistema > Configurações (UXI-14: a
+// regra à vista antes de escolher, não só depois de enviar o arquivo inteiro).
+export function libraryUploadHint(rules) {
+  if (!rules) return UPLOAD_HINT_FALLBACK
+  const labels = rules.allowedTypes.map((type) => UPLOAD_TYPE_LABELS[type])
+  if (!labels.length) return 'Nenhum tipo de arquivo está liberado para envio em Sistema > Configurações.'
+  const list = labels.length > 1 ? `${labels.slice(0, -1).join(', ')} ou ${labels.at(-1)}` : labels[0]
+  return `${list.charAt(0).toUpperCase()}${list.slice(1)}, até ${String(rules.maxSizeMb).replace('.', ',')} MB por arquivo.`
+}
+
+// Campos do formulário que podem ter erro (o nome do erro é o data-field do controle).
+const FORM_FIELDS = ['file', 'name', 'url']
+
+// O que foi solto traz arquivo (e não só texto arrastado)?
+function isFileDrag(event) {
+  const types = event?.dataTransfer?.types
+  return !types || Array.from(types).includes('Files')
+}
+
 export default function BibliotecaPage() {
   const { courseId, courseName, className } = useAdminWorkspace()
   const auth = useAuth()?.auth
@@ -72,6 +109,8 @@ export default function BibliotecaPage() {
   const { data: struct } = useApi(courseId ? `/api/admin/courses/${courseId}/structure?studentClass=${encodeURIComponent(className)}` : null, [courseId, className])
   const { data: summaries } = useApi('/api/admin/course-summaries')
   const { data: list, loading, error, refetch } = useApi(courseId && className ? `/api/admin/library?courseId=${encodeURIComponent(courseId)}&studentClass=${encodeURIComponent(className)}` : null, [courseId, className])
+  const { data: rulesData } = useApi(courseId ? '/api/admin/library/upload-rules' : null, [courseId])
+  const uploadRules = useMemo(() => libraryUploadRules(rulesData), [rulesData])
   const toast = useToast()
 
   const modules = useMemo(() => ((struct?.structure) || []).map((m) => ({ id: m.id, name: m.name || m.id })), [struct])
@@ -81,9 +120,13 @@ export default function BibliotecaPage() {
   const [kind, setKind] = useState('file')
   const [moduleId, setModuleId] = useState('')
   const [file, setFile] = useState(null)
-  // Erro do arquivo (nenhum escolhido, ou o servidor recusou o envio): fica no FileDrop,
-  // ligado ao botão "Escolher arquivo" (contrato C6 do G4: erro de campo no campo).
-  const [fileError, setFileError] = useState('')
+  // Erros dos campos { file, name, url } (contrato C6 do G4: erro de campo no campo, com
+  // aria-invalid e aria-describedby; toast só para o erro geral). O do arquivo fica no
+  // FileDrop, ligado ao botão "Escolher arquivo"; o do Nome/Título e o da URL, no Input.
+  const [errors, setErrors] = useState({})
+  // A cada erro mostrado o número sobe, para o foco voltar ao campo mesmo quando o erro é o
+  // mesmo da vez anterior (segundo "Adicionar" sem arquivo).
+  const [errorSeq, setErrorSeq] = useState(0)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [tags, setTags] = useState('')
@@ -95,10 +138,12 @@ export default function BibliotecaPage() {
   const [scope, setScope] = useState('class')
   // Confirmação aberta (ConfirmDialog no lugar do confirm do navegador): { title, message, confirmLabel, tone, run }.
   const [pendingConfirm, setPendingConfirm] = useState(null)
-  const fileDropRef = useRef(null)
-  // Foco no "Escolher arquivo" depois de um erro do arquivo; espera o envio terminar, porque
-  // o botão fica desligado enquanto envia.
-  const focusFilePending = useRef(false)
+  const formRef = useRef(null)
+  // Foco no primeiro campo com erro; espera o envio terminar, porque o "Escolher arquivo"
+  // fica desligado enquanto envia.
+  const focusErrorPending = useRef(false)
+  // Depois de excluir: { goneId, nextId } até a lista voltar sem o material.
+  const focusAfterRemove = useRef(null)
 
   const affectedClasses = useMemo(() => {
     const course = (summaries || []).find((item) => String(item.id) === String(courseId))
@@ -111,12 +156,32 @@ export default function BibliotecaPage() {
       .filter((e) => matchesSearch([e.name, e.tags], q))
   }, [list, courseId, q])
 
-  function reset() { setEditingId(null); setKind('file'); setFile(null); setFileError(''); setName(''); setUrl(''); setTags(''); setDesc(''); setModuleId(''); setScope('class') }
+  function reset() { setEditingId(null); setKind('file'); setFile(null); setErrors({}); setName(''); setUrl(''); setTags(''); setDesc(''); setModuleId(''); setScope('class') }
+
+  function clearError(field) {
+    setErrors((current) => (current[field] ? { ...current, [field]: '' } : current))
+  }
+
+  function showErrors(next) {
+    setErrors(next)
+    focusErrorPending.current = true
+    setErrorSeq((n) => n + 1)
+    // O FileDrop não anuncia o erro que vem de fora (o do Input tem role=alert).
+    if (next.file) announce(next.file, { politeness: 'assertive' })
+  }
+
+  // Depois que o envio termina e o diálogo (do "Todas as turmas") fecha: o Modal devolve o
+  // foco a quem o abriu, e o campo com erro vem depois.
+  useEffect(() => {
+    if (!focusErrorPending.current || busy || pendingConfirm) return
+    focusErrorPending.current = false
+    focusFirstError(formRef, errors)
+  }, [errorSeq, busy, errors, pendingConfirm])
 
   // A edição começa só pelo botão "Editar <nome>" do cartão (o cartão não é clicável: A10,
   // regra do B12). O foco vai para o Nome, no formulário lá no alto.
   function startEdit(e) {
-    setEditingId(e.id); setKind(e.kind || 'file'); setName(e.name || ''); setFile(null); setFileError('')
+    setEditingId(e.id); setKind(e.kind || 'file'); setName(e.name || ''); setFile(null); setErrors({})
     setTags((e.tags || []).join(', ')); setDesc(e.description || ''); setModuleId(e.moduleId || ''); setUrl(e.url || '')
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo({ top: 0, behavior: 'smooth' })
     document.getElementById('lib-name')?.focus({ preventScroll: true })
@@ -135,21 +200,13 @@ export default function BibliotecaPage() {
     const next = files[0] || null
     setName((current) => (!current || (file && current === file.name) ? (next ? next.name : '') : current))
     setFile(next)
-    setFileError('')
+    clearError('file')
   }
 
-  function fileProblem(message) {
-    setFileError(message)
-    focusFilePending.current = true
+  function chooseKind(next) {
+    setKind(next)
+    setErrors({})
   }
-
-  useEffect(() => {
-    if (!focusFilePending.current || busy) return
-    const button = fileDropRef.current?.querySelector('button')
-    if (!button || button.disabled) return
-    focusFilePending.current = false
-    button.focus()
-  }, [busy, fileError])
 
   const classesText = () => affectedClasses.join(', ') || 'todas as turmas do curso'
 
@@ -162,12 +219,20 @@ export default function BibliotecaPage() {
     setPendingConfirm((now) => (now === current ? null : now))
   }
 
-  // Confere o que falta antes de perguntar ou de enviar.
+  // Confere o que falta antes de perguntar ou de enviar; o erro fica no campo e o foco vai
+  // para o primeiro campo com erro. As regras do link são as de POST /api/admin/library/link
+  // (a edição também: o update ignorava a URL sem http(s) e dizia "Material atualizado").
   function validate() {
-    if (editingId) return true
-    if (kind === 'file' && !file) { fileProblem('Escolha um arquivo.'); return false }
-    if (kind === 'link' && (!name || !url)) { toast.error('Informe título e URL'); return false }
-    return true
+    const problems = {}
+    if (!editingId && kind === 'file' && !file) problems.file = 'Escolha um arquivo.'
+    if (kind === 'link') {
+      if (!url.trim()) problems.url = 'Informe a URL do site ou do vídeo.'
+      else if (!/^https?:\/\//i.test(url.trim())) problems.url = 'A URL deve começar com http:// ou https://.'
+      if (!name.trim()) problems.name = 'Informe o título.'
+    } else if (editingId && !name.trim()) problems.name = 'Informe o nome.'
+    if (!hasFieldErrors(problems)) return true
+    showErrors(problems)
+    return false
   }
 
   // Alteração no curso inteiro pede confirmação antes (vale para todas as turmas).
@@ -186,7 +251,7 @@ export default function BibliotecaPage() {
     try {
       const context = { courseId, studentClass: className, scope }
       if (editingId) {
-        await api.post('/api/admin/library/update', { id: editingId, name, description: desc, tags, moduleId, ...context, ...(kind === 'link' ? { url } : {}) })
+        await api.post('/api/admin/library/update', { id: editingId, name, description: desc, tags, moduleId, ...context, ...(kind === 'link' ? { url: url.trim() } : {}) })
         toast.success('Material atualizado')
       } else if (kind === 'file') {
         const fd = new FormData()
@@ -197,14 +262,17 @@ export default function BibliotecaPage() {
         await api.post('/api/admin/library/upload', fd)
         toast.success('Material adicionado')
       } else {
-        await api.post('/api/admin/library/link', { title: name, url, description: desc, tags, moduleId, ...context })
+        await api.post('/api/admin/library/link', { title: name, url: url.trim(), description: desc, tags, moduleId, ...context })
         toast.success('Material adicionado')
       }
       reset(); refetch()
     } catch (e) {
       // Envio recusado pelo servidor (tamanho, tipo, arquivo inválido): o erro é do arquivo e
-      // fica no seletor; o foco vai para "Escolher arquivo", que tem o erro na descrição.
-      if (uploading && e.status === 400) fileProblem(e.message)
+      // fica no seletor; o foco vai para "Escolher arquivo", que tem o erro na descrição. O
+      // link recusado diz o campo (field: title ou url). O resto vai para o aviso geral.
+      const fields = uploading && e.status === 400 ? { file: e.message } : fieldErrorsFrom(e, { campos: { title: 'name' } })
+      const problems = Object.fromEntries(Object.entries(fields).filter(([field]) => FORM_FIELDS.includes(field)))
+      if (hasFieldErrors(problems)) showErrors(problems)
       else toast.error(e.message)
     } finally { setBusy(false) }
   }
@@ -220,12 +288,33 @@ export default function BibliotecaPage() {
   // para onde vai o arquivo (a Lixeira).
   function remove(e) {
     const confirmation = libraryDeleteConfirmation(e, { scope, className, classesText: classesText(), canRestore })
-    setPendingConfirm({ ...confirmation, run: () => removeNow(e) })
+    const index = rows.findIndex((row) => row.id === e.id)
+    const neighbor = index >= 0 ? rows[index + 1] || rows[index - 1] : null
+    setPendingConfirm({ ...confirmation, run: () => removeNow(e, neighbor ? neighbor.id : null) })
   }
 
-  async function removeNow(e) {
+  // O botão "Excluir" some com o cartão, e o foco ia parar no body: depois de excluir, o
+  // foco vai para o "Editar" do material seguinte (ou do anterior; sem nenhum, para a
+  // busca), quando o diálogo já fechou e a lista voltou sem o material.
+  function removed(e, nextId) {
+    toast.success('Removido')
+    if (editingId === e.id) reset()
+    focusAfterRemove.current = { goneId: e.id, nextId }
+    refetch()
+  }
+
+  useEffect(() => {
+    const target = focusAfterRemove.current
+    if (!target || pendingConfirm || loading) return
+    focusAfterRemove.current = null
+    const stillThere = (list || []).some((item) => item.id === target.goneId)
+    const button = document.getElementById(`lib-editar-${stillThere ? target.goneId : target.nextId}`)
+    ;(button || document.getElementById('lib-busca'))?.focus()
+  }, [list, loading, pendingConfirm])
+
+  async function removeNow(e, nextId) {
     const context = { courseId, studentClass: className, scope }
-    try { await api.post('/api/admin/library/delete', { id: e.id, ...context }); toast.success('Removido'); if (editingId === e.id) reset(); refetch() }
+    try { await api.post('/api/admin/library/delete', { id: e.id, ...context }); removed(e, nextId) }
     catch (err) {
       if (err.status === 409) {
         const usados = (err.data && err.data.usedIn) || []
@@ -236,7 +325,7 @@ export default function BibliotecaPage() {
           confirmLabel: 'Excluir mesmo assim',
           tone: 'danger',
           run: async () => {
-            try { await api.post('/api/admin/library/delete', { id: e.id, force: true, ...context }); toast.success('Removido'); if (editingId === e.id) reset(); refetch() } catch (e2) { toast.error(e2.message) }
+            try { await api.post('/api/admin/library/delete', { id: e.id, force: true, ...context }); removed(e, nextId) } catch (e2) { toast.error(e2.message) }
           },
         })
       } else toast.error(err.message)
@@ -249,6 +338,8 @@ export default function BibliotecaPage() {
     <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Biblioteca de Materiais" subtitle={`Apostilas, links e vídeos por matéria · ${courseName} · ${className}`} />
 
+      {/* formRef: onde o focusFirstError procura o campo com erro (o Card não repassa ref). */}
+      <div ref={formRef}>
       <Card className="p-4 space-y-3">
         <div className="flex items-center justify-between">
           <p className="text-sm font-semibold text-text">{editingId ? 'Editar material' : 'Novo material'}</p>
@@ -256,18 +347,23 @@ export default function BibliotecaPage() {
         </div>
         {!editingId && (
           <div className="flex gap-2">
-            <Button size="sm" variant={kind === 'file' ? 'primary' : 'secondary'} icon={Upload} onClick={() => setKind('file')}>Arquivo</Button>
-            <Button size="sm" variant={kind === 'link' ? 'primary' : 'secondary'} icon={Globe} onClick={() => setKind('link')}>Link / Vídeo</Button>
+            <Button size="sm" variant={kind === 'file' ? 'primary' : 'secondary'} icon={Upload} onClick={() => chooseKind('file')}>Arquivo</Button>
+            <Button size="sm" variant={kind === 'link' ? 'primary' : 'secondary'} icon={Globe} onClick={() => chooseKind('link')}>Link / Vídeo</Button>
           </div>
         )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Seletor de arquivo único do painel (FileDrop, contrato C5 do G4: UXI-14): botão de
               verdade, arrastar e soltar, o nome e o tamanho do escolhido. O tipo e o tamanho
-              máximo são os das configurações do sistema, conferidos pelo servidor no envio. */}
+              máximo são os de Sistema > Configurações (GET /api/admin/library/upload-rules),
+              à vista e conferidos antes de enviar; o servidor confere de novo no envio. */}
           {!editingId && kind === 'file' && (
-            <div ref={fileDropRef} className="sm:col-span-2">
-              <FileDrop id="lib-file" label="Arquivo" description="PDF, imagem, vídeo, documento, planilha ou ZIP. O tipo e o tamanho são conferidos no envio."
-                value={file ? [file] : []} onFiles={chooseFile} error={fileError} disabled={busy} />
+            // Nova escolha ou arquivo solto: o erro de antes sai antes de o FileDrop conferir o
+            // arquivo, senão ele escondia o motivo da recusa nova (tipo, tamanho).
+            <div data-field="file" className="sm:col-span-2" onChangeCapture={() => clearError('file')}
+              onDropCapture={(event) => { if (isFileDrag(event)) clearError('file') }}>
+              <FileDrop id="lib-file" label="Arquivo" description={libraryUploadHint(uploadRules)}
+                accept={uploadRules?.accept || undefined} maxBytes={uploadRules?.maxBytes}
+                value={file ? [file] : []} onFiles={chooseFile} error={errors.file} disabled={busy} />
             </div>
           )}
           <Select label="Matéria (módulo)" value={moduleId} onChange={(e) => setModuleId(e.target.value)}>
@@ -275,9 +371,11 @@ export default function BibliotecaPage() {
             {modules.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </Select>
           {kind === 'link' && (
-            <Input id="lib-url" label="URL (site ou vídeo)" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
+            <Input id="lib-url" data-field="url" type="url" label="URL (site ou vídeo)" value={url} error={errors.url}
+              onChange={(e) => { setUrl(e.target.value); clearError('url') }} placeholder="https://…" />
           )}
-          <Input id="lib-name" label={kind === 'link' ? 'Título' : 'Nome'} value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome do material" />
+          <Input id="lib-name" data-field="name" label={kind === 'link' ? 'Título' : 'Nome'} value={name} error={errors.name}
+            onChange={(e) => { setName(e.target.value); clearError('name') }} placeholder="Nome do material" />
           <Input id="lib-tags" label="Tags (vírgula)" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="ex.: redes, aula 3" />
         </div>
         <Input id="lib-desc" label="Descrição (opcional)" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Do que se trata" />
@@ -288,10 +386,11 @@ export default function BibliotecaPage() {
         {editingId && <p className="text-xs text-subtle">Na edição você altera nome, matéria, tags, descrição e (para link) a URL. Para trocar um arquivo, exclua e crie de novo.</p>}
         <div className="flex justify-end"><Button icon={editingId ? Save : (kind === 'file' ? Upload : Link2)} loading={busy} onClick={submit}>{editingId ? 'Salvar alterações' : 'Adicionar à biblioteca'}</Button></div>
       </Card>
+      </div>
 
       <div className="relative max-w-sm">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nome ou tag…" aria-label="Buscar na biblioteca" className="w-full h-9 pl-9 pr-3 rounded-md bg-surface border border-border text-text text-sm" />
+        <input id="lib-busca" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nome ou tag…" aria-label="Buscar na biblioteca" className="w-full h-9 pl-9 pr-3 rounded-md bg-surface border border-border text-text text-sm" />
       </div>
 
       <PageState loading={loading} error={error} onRetry={refetch}>

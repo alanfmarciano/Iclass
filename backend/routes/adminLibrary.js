@@ -8,6 +8,7 @@
 // uploadDir).
 //
 // GET    /api/admin/library
+// GET    /api/admin/library/upload-rules
 // POST   /api/admin/library/upload
 // POST   /api/admin/library/link
 // POST   /api/admin/library/update
@@ -32,15 +33,35 @@ const { courseClasses: contentCourseClasses } = require('../utils/classContent.j
 const { recordAcademicAudit } = require('../utils/academicAudit.js');
 
 // ===================== BIBLIOTECA DE MATERIAIS =====================
+// Extensões de cada tipo de arquivo da Biblioteca; o que não está aqui é 'other'. São as
+// mesmas de settingsUtil.extCategory, que confere o tipo no envio (o teste
+// biblioteca-regras-envio.test.js reprova se as duas listas se separarem).
+const LIBRARY_TYPE_EXTENSIONS = Object.freeze({
+    image: Object.freeze(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg']),
+    pdf: Object.freeze(['.pdf']),
+    video: Object.freeze(['.mp4', '.webm', '.mov', '.avi', '.mkv']),
+    zip: Object.freeze(['.zip', '.rar', '.7z']),
+    doc: Object.freeze(['.doc', '.docx', '.odt']),
+    sheet: Object.freeze(['.xls', '.xlsx', '.csv']),
+});
+
 function _libFileType(ext) {
     ext = String(ext || '').toLowerCase();
-    if (['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext)) return 'image';
-    if (ext === '.pdf') return 'pdf';
-    if (['.mp4', '.webm', '.mov', '.avi', '.mkv'].includes(ext)) return 'video';
-    if (['.zip', '.rar', '.7z'].includes(ext)) return 'zip';
-    if (['.doc', '.docx', '.odt'].includes(ext)) return 'doc';
-    if (['.xls', '.xlsx', '.csv'].includes(ext)) return 'sheet';
-    return 'other';
+    return Object.keys(LIBRARY_TYPE_EXTENSIONS).find(type => LIBRARY_TYPE_EXTENSIONS[type].includes(ext)) || 'other';
+}
+
+// Regras do envio de arquivo da Biblioteca (fase 4, A10; UXI-14), para a tela mostrar o
+// limite e os tipos antes de o professor escolher o arquivo e conferi-los antes de enviar:
+// são os de Sistema > Configurações (settings.upload), que o professor não lê (o GET
+// /api/admin/settings pede system.manage). O envio continua conferido aqui no servidor.
+// accept vai para o seletor de arquivo: vazio quando 'other' (qualquer tipo) está liberado.
+function libraryUploadRules() {
+    const upload = settingsUtil.getSettings().upload || {};
+    const maxSizeMb = Number(upload.maxSizeMb) || 50;
+    const known = new Set([...Object.keys(LIBRARY_TYPE_EXTENSIONS), 'other']);
+    const allowedTypes = (Array.isArray(upload.allowedTypes) ? upload.allowedTypes : []).filter(type => known.has(type));
+    const accept = allowedTypes.includes('other') ? '' : allowedTypes.flatMap(type => LIBRARY_TYPE_EXTENSIONS[type] || []).join(',');
+    return { maxSizeMb, maxBytes: maxSizeMb * 1024 * 1024, allowedTypes, accept };
 }
 
 // Rastreabilidade: onde um material esta sendo usado (varre apostilas .md por filename/url).
@@ -93,6 +114,10 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
         });
     });
 
+    router.get('/api/admin/library/upload-rules', (req, res) => {
+        validateAdmin(req, res, () => res.json({ success: true, ...libraryUploadRules() }));
+    });
+
     router.post('/api/admin/library/upload', (req, res) => {
         validateAdmin(req, res, (config, matchedAdmin) => {
             uploadForRequest().single('file')(req, res, guarded(req, res, (err) => {
@@ -142,8 +167,9 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
             const requestedClass = String(req.body.studentClass || '').trim();
             const requestedScope = req.body.scope === 'class' ? 'class' : 'course';
             if (!adminCanAccessCourse(matchedAdmin, courseId) || (requestedScope === 'class' && !adminCanAccessClass(matchedAdmin, requestedClass, courseId))) return res.status(403).json({ error: 'Contexto de turma não autorizado.' });
-            if (!title || !url) return res.status(400).json({ error: 'Título e URL são obrigatórios.' });
-            if (!/^https?:\/\//i.test(String(url))) return res.status(400).json({ error: 'A URL deve começar com http:// ou https://' });
+            // field: o campo do erro, para a tela mostrá-lo no próprio campo (contrato C6 do G4).
+            if (!title || !url) return res.status(400).json({ error: 'Título e URL são obrigatórios.', field: title ? 'url' : 'title' });
+            if (!/^https?:\/\//i.test(String(url))) return res.status(400).json({ error: 'A URL deve começar com http:// ou https://', field: 'url' });
             const isVideo = /youtube\.com|youtu\.be|vimeo\.com|\.mp4(\?|$)/i.test(url);
             let tg = [];
             try { tg = tags ? (Array.isArray(tags) ? tags : String(tags).split(',').map(t => t.trim()).filter(Boolean)) : []; } catch (e) {}
@@ -256,4 +282,4 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
     return router;
 }
 
-module.exports = { createAdminLibraryRouter };
+module.exports = { createAdminLibraryRouter, LIBRARY_TYPE_EXTENSIONS, libraryUploadRules };
