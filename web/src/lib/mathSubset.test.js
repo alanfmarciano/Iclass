@@ -310,7 +310,29 @@ describe('[UC-CONTEUDO-201] cifrão de dinheiro: sigla de moeda colada no $ nunc
 
   it('currencySignBefore: a sigla de moeda colada no fim do texto, ou vazio', () => {
     expect(['=10*2 R', '10 * 3R', 'a1*b1=R', 'x*2=US', '1 = 5,20 BRL', 'kit A', 'C'].map(currencySignBefore)).toEqual(['R', 'R', 'R', 'US', 'BRL', 'A', 'C'])
-    expect(['60 Hz', '4,7 kΩ', 'IR', 'x', 'V = I \\cdot R2', '', 'SOMA'].map(currencySignBefore)).toEqual(['', '', '', '', '', '', ''])
+    expect(['60 Hz', '4,7 kΩ', 'IR', 'x', 'V = I \\cdot R2', '', 'SOMA', 'T = 25 °C', 'T = 25 ºC'].map(currencySignBefore)).toEqual(['', '', '', '', '', '', '', '', ''])
+  })
+
+  // Ajuste 1 da revisão: a exceção do trecho só da sigla vale só para a letra solta ('$R$' é
+  // a resistência, '$A$' o ponto); '$US$' e '$BRL$' voltam a ser texto, como antes do Atx.
+  it("o trecho só da sigla de duas ou mais letras ('$US$', '$BRL$') é dinheiro: texto, também no leitor", () => {
+    for (const src of ['$US$', '$BRL$', '$USD$', '$Kz$']) {
+      expect(findInlineMath(src, ' '), src).toBeNull()
+      const leitor = parse(markdownToHtml(`Preço ${src} 10.`, { leitor: true }))
+      expect(leitor.querySelector('math, code.formula'), src).toBeNull()
+      expect(leitor.textContent).toContain(`Preço ${src} 10.`)
+    }
+    for (const src of ['$R$', '$A$', '$C$']) expect(findInlineMath(src, ' ').tex).toBe(src.slice(1, -1))
+  })
+
+  it("o '°C' do grau Celsius não é o C$ do dólar canadense: '$T = 25 °C$' é fórmula", () => {
+    for (const src of ['$T = 25 °C$', '$\\Delta T = 10 °C$', '$T = 25 ºC$']) {
+      expect(findInlineMath(src, ' ').tex, src).toBe(src.slice(1, -1))
+      expect(ambiguousDollarSpans(`A temperatura é ${src}.`)).toEqual([])
+    }
+    expect(parse(markdownToHtml('A temperatura é $T = 25 °C$.', { leitor: true })).querySelector('math')).not.toBeNull()
+    // O C$ colado em outra coisa continua dinheiro.
+    expect(findInlineMath('$x*2 = C$', ' ')).toBeNull()
   })
 })
 

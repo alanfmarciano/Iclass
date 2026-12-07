@@ -21,14 +21,16 @@
 // - cifrão de dinheiro (subetapa Atx da fase 4, no lugar das heurísticas de preço, câmbio e
 //   planilha do AG7): o '$' colado numa sigla de moeda (R$, US$, A$, C$, Kz$, BRL$... a
 //   lista CURRENCY_SIGNS; a sigla é a letra ou as letras logo antes do '$', depois de algo
-//   que não é letra, como em "=R$", "3R$" ou " US$") nunca abre nem fecha fórmula. Só duas
-//   exceções, as duas sem dúvida: o trecho que é só a sigla ("a resistência $R$", "o ponto
-//   $A$") e o trecho com cara de LaTeX, com comando de barra, ^ ou _ ("$V = I \cdot R$",
-//   "$x^2 + R$", "$R_1 + R$"). Assim "$x*2=R$", "$10 * 3R$" e "$= 5 + 5 = R$" são texto, e
-//   a fórmula que termina em R, A ou C sem comando se escreve com ele: "$V = I \cdot R$",
-//   "$\frac{U}{R}$", "$2 \cdot R$" (ou com a letra entre chaves: "$2{R}$"). O cifrão que
-//   fica em dúvida, a importação avisa (ambiguousDollarSpans: 'cifrão ambíguo', escreva
-//   \$). A unidade de medida não é moeda: "$60 Hz$", "$4,7 kΩ$", "$10 cm$" são fórmula;
+//   que não é letra nem o '°' do grau, como em "=R$", "3R$" ou " US$") nunca abre nem fecha
+//   fórmula. Só duas exceções, as duas sem dúvida: o trecho que é só a letra ("a resistência
+//   $R$", "o ponto $A$"; "$US$" e "$BRL$" são texto) e o trecho com cara de LaTeX, com comando
+//   de barra, ^ ou _ ("$V = I \cdot R$", "$x^2 + R$", "$R_1 + R$"). O "°C" do grau Celsius
+//   não é o C$ do dólar canadense ("$T = 25 °C$" é fórmula). Assim "$x*2=R$", "$10 * 3R$" e
+//   "$= 5 + 5 = R$" são texto, e a fórmula que termina em R, A ou C sem comando se escreve
+//   com ele: "$V = I \cdot R$", "$\frac{U}{R}$", "$2 \cdot R$" (ou com a letra entre chaves:
+//   "$2{R}$"). O cifrão que fica em dúvida, a importação avisa (ambiguousDollarSpans:
+//   'cifrão ambíguo', escreva \$). A unidade de medida não é moeda: "$60 Hz$", "$4,7 kΩ$",
+//   "$10 cm$" são fórmula;
 // - '$' colado em letra nunca abre, nem o segundo cifrão de um '$$' ("R$$5" é o "R$5"
 //   com um cifrão a mais);
 // - depois de um sinal de conta de planilha (= + - * / ^ & ; : ! < >), o '$' seguido de
@@ -66,9 +68,9 @@ const LETTER_RE = /\p{L}/u
 const NOT_FORMULA_START = ')]},.;:!?/%'
 // Sigla de moeda colada no '$': a letra ou as letras (uma a três) logo antes dele, depois de
 // algo que não é letra ("=R$", "*US$", " R$", "= Kz$", "5,20R$", "3R$"), se for uma das
-// siglas de CURRENCY_SIGNS. Unidade de medida ("Hz", "kW", "mA", "kΩ", "cm") e grandeza
-// que não é moeda (V, I, U, P...) ficam de fora.
-const CURRENCY_TOKEN_END_RE = /(^|[^\p{L}_\\])(\p{L}{1,3})$/u
+// siglas de CURRENCY_SIGNS. Unidade de medida ("Hz", "kW", "mA", "kΩ", "cm", o "°C" do grau)
+// e grandeza que não é moeda (V, I, U, P...) ficam de fora.
+const CURRENCY_TOKEN_END_RE = /(^|[^\p{L}_\\°])(\p{L}{1,3})$/u
 const CURRENCY_SIGNS = new Set([
   'R', 'US', 'A', 'C', 'AU', 'CA', 'NZ', 'HK', 'SG', 'NT', 'MX', 'Mex', 'RD', 'Bs', 'Kz', 'KZ', 'kr', 'KR',
   'USD', 'BRL', 'EUR', 'AUD', 'CAD', 'NZD', 'HKD', 'SGD', 'MXN', 'ARS', 'CLP', 'COP', 'UYU',
@@ -98,10 +100,10 @@ export function currencySignBefore(text) {
 }
 
 // O '$' de fechar depois de `tex` é de dinheiro: colado numa sigla de moeda, sem ser o trecho
-// só da sigla ("$R$") e sem cara de LaTeX ("$V = I \cdot R$").
+// só da letra ("$R$", "$A$"; o "$US$" é dinheiro) e sem cara de LaTeX ("$V = I \cdot R$").
 function closesOnCurrency(tex) {
   const sign = currencySignBefore(tex)
-  return !!sign && tex.trim() !== sign && !TEX_EVIDENCE_RE.test(tex)
+  return !!sign && !(sign.length === 1 && tex.trim() === sign) && !TEX_EVIDENCE_RE.test(tex)
 }
 
 function canClose(src, index, width) {

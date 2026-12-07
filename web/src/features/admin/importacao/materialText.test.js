@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { ambiguousDollarNote, decodeText, firstHeading, markdownPassages } from './materialText'
 import { convertHtml } from './materialConverter'
+import { planUnitPackage, sourceFromMap } from './ucPackagePlan'
 
 const enc = (value) => new TextEncoder().encode(value)
 // UTF-8 relido como Latin-1 (montado aqui, para o arquivo não cair na varredura de
@@ -96,6 +97,72 @@ describe('[UC-PACOTE-201] acentos trocados só em parte: corrigidos trecho a tre
   })
 })
 
+// Ajuste 1 da revisão: o código escrito em HTML no .md, a cerca dentro de item de lista e de
+// citação, o bloco HTML e a tabela que explica a troca dão no .md o mesmo que no HTML.
+describe('[UC-PACOTE-201] .md igual ao HTML: código em HTML escrito, cerca em lista, bloco HTML e tabela que explica a troca', () => {
+  const b = broken('ação')
+  const colado = 'Parágrafo colado com acentos trocados.'
+  // O mesmo material em .md e em HTML, com um parágrafo colado trocado (que volta certo nos
+  // dois) e o trecho que precisa ficar como está.
+  const both = (mdBody, htmlBody, keep) => {
+    const fromMd = fix(md(mdBody, broken(colado)))
+    const fromHtml = html(`${htmlBody}<p>${broken(colado)}</p>`)
+    expect(fromMd.text, mdBody).toContain(keep)
+    expect(fromMd.text).toContain(`\n${colado}\n`)
+    expect(fromMd).toMatchObject({ repaired: true, mixed: true })
+    expect(fromHtml.markdown, htmlBody).toContain(keep)
+    expect(fromHtml.markdown).toContain(colado)
+  }
+
+  it('o <code>, <kbd>, <samp> e <pre> escritos em HTML no .md ficam como estão, como no HTML (antes o .md os corrigia)', () => {
+    both(`Use <code>${b}</code> no exemplo.`, `<p>Use <code>${b}</code> no exemplo.</p>`, b)
+    both(`Tecle <kbd>${b}</kbd> agora.`, `<p>Tecle <kbd>${b}</kbd> agora.</p>`, b)
+    both(`A saída é <samp>${b}</samp> na tela.`, `<p>A saída é <samp>${b}</samp> na tela.</p>`, b)
+    both(`<pre><code>print("${b}")</code></pre>`, `<pre><code>print("${b}")</code></pre>`, `print("${b}")`)
+    both(`<pre>\nlinha("${b}")\n\nmais("${b}")\n</pre>`, `<pre>linha("${b}")\n\nmais("${b}")</pre>`, `mais("${b}")`)
+    both(`<table><tr><td colspan="2"><code>${b}</code></td></tr></table>`, `<table><tr><td colspan="2"><code>${b}</code></td></tr></table>`, b)
+    // Só o código em HTML com acentos trocados: nada muda.
+    expect(fix(md(`Tecle <kbd>${b}</kbd> agora.`))).toMatchObject({ text: md(`Tecle <kbd>${b}</kbd> agora.`), repaired: false, mixed: true })
+  })
+
+  it("a cerca de código dentro de item de lista ('10.' e a cerca com quatro espaços) e de citação fica como está", () => {
+    both(`10. Passo:\n\n    \`\`\`\n    print("${b}")\n    \`\`\``, `<ol start="10"><li><p>Passo:</p><pre><code>print("${b}")</code></pre></li></ol>`, `print("${b}")`)
+    both(`- Passo:\n\n  ~~~\n  print("${b}")\n  ~~~`, `<ul><li><p>Passo:</p><pre><code>print("${b}")</code></pre></li></ul>`, `print("${b}")`)
+    both(`> \`\`\`\n> print("${b}")\n> \`\`\``, `<blockquote><pre><code>print("${b}")</code></pre></blockquote>`, `print("${b}")`)
+  })
+
+  it('muitos exemplos trocados no código não fazem a apostila certa parecer toda trocada: o código fica, no .md e no HTML', () => {
+    const exemplos = Array.from({ length: 12 }, (_, index) => `Exemplo ${index + 1}: <code>${b}</code> e \`${broken('função')}\`.`).join('\n\n')
+    both(`${exemplos}\n\n<pre><code>print("${b}")</code></pre>`, `${Array.from({ length: 12 }, (_, index) => `<p>Exemplo ${index + 1}: <code>${b}</code> e <code>${broken('função')}</code>.</p>`).join('')}<pre><code>print("${b}")</code></pre>`, `Exemplo 12: `)
+    const fromMd = fix(md(exemplos, broken(colado)))
+    expect(fromMd.text).toContain(`Exemplo 12: <code>${b}</code> e \`${broken('função')}\`.`)
+    expect(fromMd.text).not.toContain('<code>ação</code>')
+  })
+
+  it('a tabela que explica a troca (a célula corrigida fica igual à outra da linha) fica como está, no .md e no HTML', () => {
+    const tabela = `| Aparece como | Deveria ser |\n| --- | --- |\n| ${broken('é')} | é |\n| ${broken('ção')} | **ção** |`
+    expect(fix(md(tabela))).toMatchObject({ text: md(tabela), repaired: false, mixed: true })
+    const htmlTabela = html(`<table><tr><th>Aparece como</th><th>Deveria ser</th></tr><tr><td>${broken('é')}</td><td>é</td></tr><tr><td>${broken('ção')}</td><td><b>ção</b></td></tr></table>`)
+    expect(htmlTabela.markdown).toContain(`| ${broken('é')} | é |`)
+    expect(htmlTabela.markdown).toContain(`| ${broken('ção')} |`)
+    expect(htmlTabela.avisos.map((item) => item.codigo)).toContain('codificacao_mista')
+    // A mesma tabela escrita em HTML dentro do .md.
+    const tabelaHtml = `<table>\n<tr><td>${broken('é')}</td><td>é</td></tr>\n</table>`
+    expect(fix(md(tabelaHtml)).text).toBe(md(tabelaHtml))
+    // A célula trocada sem par na linha volta certa (no .md e no HTML).
+    expect(fix(md(`| Item | Nota |\n| --- | --- |\n| A | ${broken('Descrição trocada')} |`)).text).toContain('\n| A | Descrição trocada |\n')
+    expect(html(`<table><tr><th>Item</th><th>Nota</th></tr><tr><td>A</td><td>${broken('Descrição trocada')}</td></tr></table>`).markdown).toContain('| A | Descrição trocada |')
+  })
+
+  it('o bloco HTML do .md é dividido nas tags de bloco, como no HTML: a célula trocada volta certa e a certa fica', () => {
+    const bloco = (cell) => `<table>\n<tr><td>Está certa e é ótima</td><td>${cell}</td></tr>\n</table>`
+    expect(fix(md(bloco(broken('Esta descrição está trocada')))).text).toBe(md(bloco('Esta descrição está trocada')))
+    const parts = markdownPassages('<div>\n<p>Um</p><p>Dois <b>três</b></p>\n</div>\n\nFim.\n')
+    expect(parts.map((part) => part.text).join('')).toBe('<div>\n<p>Um</p><p>Dois <b>três</b></p>\n</div>\n\nFim.\n')
+    expect(parts.filter((part) => part.kind === 'passage' && part.text.trim()).map((part) => [part.text.trim(), !!part.html])).toEqual([['Um', true], ['Dois <b>três</b>', true], ['Fim.', false]])
+  })
+})
+
 describe('[UC-PACOTE-201] trechos do Markdown (markdownPassages)', () => {
   it('juntos, os trechos dão o texto inteiro; parágrafo, título, item e célula são trechos separados', () => {
     const texto = '# Título\n\nParágrafo de\nduas linhas.\n\n- item 1\n- item 2\n  continua\n\n| A | B |\n| --- | --- |\n| 1 | dois \\| três |\n\n```js\nx = 1\n```\n\n> Citação\n>\n> outra\n'
@@ -133,6 +200,15 @@ describe('[UC-PACOTE-201] título da apostila (firstHeading)', () => {
     expect(firstHeading(`# a${' '.repeat(200000)}#${' '.repeat(200000)}`)).toBe('a')
     expect(performance.now() - inicio).toBeLessThan(500)
   })
+
+  it("título com milhares de '[', '<' ou crases também não trava (só o começo passa pela limpeza)", () => {
+    const inicio = performance.now()
+    expect(firstHeading(`# ${'['.repeat(40000)}`)).toBe('['.repeat(2000))
+    expect(firstHeading(`# ${'<'.repeat(40000)}`)).toBe('<'.repeat(2000))
+    expect(firstHeading(`# ${'`'.repeat(20000)}${'a'.repeat(20000)}`)).toBe('`'.repeat(2000))
+    expect(performance.now() - inicio).toBeLessThan(1000)
+    expect(firstHeading('# [Redes](SA1/a.md) com `ping`   e   **IPv4**')).toBe('Redes com ping e IPv4')
+  })
 })
 
 describe("[UC-PACOTE-201] conversor avisa 'cifrão ambíguo' (trecho entre cifrões que parece dinheiro)", () => {
@@ -154,6 +230,36 @@ describe("[UC-PACOTE-201] conversor avisa 'cifrão ambíguo' (trecho entre cifr�
     const result = html('<p>A potência $P = V \\cdot I$, $x^2$ e $60 Hz$; a resistência $R$.</p><p>Custa R$ 10 e US$ 5.</p><p><code>echo $HOME R$</code> e <code>$a*2=R$</code></p><pre><code>total = $x*2=R$</code></pre>')
     expect(cifrao(result)).toBeUndefined()
     expect(ambiguousDollarNote('Texto com R$ 10.\n\n```\n$x*2=R$\n```\n\n    $y*3=R$\n')).toBe('')
+  })
+
+  it("o parágrafo que só começa com uma tag ('<mark>Nota</mark>: ...') é avisado; o bloco HTML, que o leitor não lê como fórmula, não", () => {
+    expect(ambiguousDollarNote('<mark>Nota</mark>: total $x*2=R$ 40.\n')).toContain('"$x*2=R$" (fica como texto)')
+    expect(cifrao(convertHtml({ html: '<p><mark>Nota</mark>: total $x*2=R$ 40.</p>', caminho: 'a.html' })).mensagem).toContain('"$x*2=R$" (fica como texto)')
+    expect(ambiguousDollarNote('<div>\nTotal $x*2=R$ 40.\n</div>\n')).toBe('')
+    expect(ambiguousDollarNote('<table><tr><td>$x*2=R$</td></tr></table>\n')).toBe('')
+  })
+
+  it("com dois '*' soltos nos trechos que ficam texto, o aviso diz que eles podem virar itálico (escreva \\*)", () => {
+    expect(ambiguousDollarNote('Totais: $x*2=R$ e $y*3=R$.\n')).toContain('O * solto nesses trechos pode virar itálico no leitor (e sumir): escreva \\*.')
+    expect(ambiguousDollarNote('Total: $x*2=R$ 40.\n')).not.toContain('itálico')
+    expect(ambiguousDollarNote('Totais: $x\\*2=R$ e $y\\*3=R$.\n')).not.toContain('itálico')
+  })
+
+  it('a importação avisa também na apostila .md (antes só na HTML), uma vez por apostila', async () => {
+    const enc8 = (value) => new TextEncoder().encode(value)
+    const ficha = '# Ficha\n\n| Campo | Valor |\n|---|---|\n| Unidade Curricular | Redes Locais |\n| Sigla | RDX |\n'
+    const plan = await planUnitPackage(sourceFromMap({
+      'RDX/FICHA_UC_RDX.md': enc8(ficha),
+      'RDX/SA1_Cabos/apostila.md': enc8('# Cabos\n\nTotais: $x*2=R$ e $y*3=R$.\n\nA lei de Ohm: $V = I \\cdot R$.\n'),
+      'RDX/SA2_Redes/apostila.html': enc8('<h1>Redes</h1><p>Conta $a*2=R$ 9.</p>'),
+      'RDX/SA3_Fibra/apostila.md': enc8('# Fibra\n\nCusta R$ 10 e $x^2$.\n'),
+    }), { now: 0, paginaWeb: false })
+    const avisos = plan.report.avisos.filter((item) => item.codigo === 'cifrao_ambiguo')
+    expect(avisos.map((item) => item.caminho).sort()).toEqual(['SA1_Cabos/apostila.md', 'SA2_Redes/apostila.html'])
+    const md1 = avisos.find((item) => item.caminho.endsWith('.md'))
+    expect(md1).toMatchObject({ nivel: 'aviso', mensagem: expect.stringContaining('SA1_Cabos/apostila.md: Cifrão ambíguo') })
+    expect(md1.mensagem).toContain('"$x*2=R$" (fica como texto); "$y*3=R$" (fica como texto)')
+    expect(md1.mensagem).toContain('escreva \\*')
   })
 
   it('a .md dá o mesmo aviso (item de lista e célula); a lista para em cinco trechos', () => {

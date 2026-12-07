@@ -47,7 +47,7 @@ import { bytesOf } from './sha256.js'
 import { isSystemPath } from './zipReader.js'
 import { DEFAULT_PROFILE } from './perfis/index.js'
 import { unitHref } from '../../student/unitLinks.js'
-import { URL_SCHEME, baseName, clip, codeOf, compareNames, decodeText, dirName, firstHeading, foldName, formatCount, foldWithMap, htmlTitle, humanize, humanizeFileName, isPlainObject, joinRelative, lookupKey, moduleName, rewriteMarkdownReferences, shortPath, slugSegment, splitTarget, stemOf, uniqueName } from './materialText.js'
+import { URL_SCHEME, ambiguousDollarNote, baseName, clip, codeOf, compareNames, decodeText, dirName, firstHeading, foldName, formatCount, foldWithMap, htmlTitle, humanize, humanizeFileName, isPlainObject, joinRelative, lookupKey, moduleName, rewriteMarkdownReferences, shortPath, slugSegment, splitTarget, stemOf, uniqueName } from './materialText.js'
 import { LAYOUTS, checkFolderManifest, chooseFicha, commonRoot, fichaNameMatcher, fileRoles, firstInteger, validateProfile } from './unitFolder.js'
 import { leaveOut, warn } from './unitReport.js'
 import { assemblePackageFiles } from './unitPackageFiles.js'
@@ -610,6 +610,9 @@ export async function planUnitPackage(source, options = {}) {
         note('link_fora', `${from}|${file.caminho}`, `"${shortPath(from)}" aponta para "${shortPath(file.caminho)}", que não entra no curso; o link virou só texto.`, 'info')
         return { drop: true }
       })
+      // Cifrão ambíguo na apostila .md (a HTML já é avisada pelo conversor, materialConverter.js).
+      const cifrao = MARKDOWN_EXTENSIONS.has(extensionOf(from)) ? ambiguousDollarNote(markdown) : ''
+      if (cifrao) warn(report, 'cifrao_ambiguo', `${shortPath(from)}: ${cifrao}`, { caminho: from })
       if (/<\s*(script|iframe|object|embed|form)\b|\son[a-z]+\s*=/i.test(markdown)) {
         warn(report, 'conteudo_ativo', `"${shortPath(from)}" tem script, iframe, formulário ou evento (on...) no meio do texto; o leitor tira isso ao mostrar a apostila.`, { caminho: from, nivel: 'info' })
       }

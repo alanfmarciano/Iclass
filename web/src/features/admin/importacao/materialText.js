@@ -8,6 +8,9 @@ import { PACKAGE_IMAGE_EXTENSIONS, extensionOf } from './zipWriter.js'
 import { bytesOf } from './sha256.js'
 import { compareOrdinal, compareText, normalizeSearch } from '../../../lib/textSearch.js'
 import { ambiguousDollarSpans } from '../../../lib/mathSubset.js'
+import { markdownPassages, splitCode } from './markdownPassages.js'
+
+export { markdownPassages } from './markdownPassages.js'
 
 const IMAGE_EXTENSIONS = new Set(PACKAGE_IMAGE_EXTENSIONS)
 
@@ -213,27 +216,30 @@ const PASSAGE_PIECE = new RegExp(`(${QUOTED_PIECE_SOURCE})|${MOJIBAKE_PIECE_SOUR
 // Trecho que fala da própria troca de acentos.
 const ENCODING_TALK = /utf-?8|latin-?1|iso-?8859|windows-?1252|cp-?1252|codifica|encoding|charset|mojibake|acentos? (?:trocad|errad|estranh|quebrad)|caracteres? (?:trocad|errad|estranh|quebrad)/
 const INLINE_CODE = /`[^`\n]*`/g
+// O texto sem o código (`código` e o HTML escrito <code>, <kbd>, <samp> e <pre>, splitCode):
+// cada pedaço de código vira `mark`.
+const withoutCode = (text, mark = ' ') => splitCode(text).map((part, index) => (index % 2 ? mark : part)).join('')
 
 // Um trecho (parágrafo, título, célula, item de lista) com acentos trocados para corrigir:
 // tem um trecho trocado sem dúvida fora do código e fora das aspas. A palavra ou a frase
 // trocada num parágrafo certo também conta (é corrigida só ela, repairPassage). Fica como
 // está só o trecho que explica a troca: fala de codificação (UTF-8, Latin-1, 'acentos
 // trocados'...) E tem também acento certo. O parágrafo todo trocado que cita a codificação
-// não tem acento certo e é corrigido.
+// não tem acento certo e é corrigido. O código é o `código` e o HTML escrito <code>, <kbd>,
+// <samp> e <pre>, como no conversor de HTML (materialAccents.js).
 export function isSwappedPassage(text) {
-  const plain = String(text).replace(INLINE_CODE, ' ').replace(QUOTED_PIECE, ' ')
+  const plain = withoutCode(String(text)).replace(QUOTED_PIECE, ' ')
   if (!pieceCounts(plain).clear) return false
   return !(ENCODING_TALK.test(normalizeSearch(plain)) && genuineAccents(plain) > 0)
 }
 
-// Os trechos trocados de um trecho voltam certos, fora do código (`...`) e do exemplo entre
-// aspas; até três voltas (o texto que passou duas vezes pela troca). O trecho ambíguo
-// ('IRMÃ' e as aspas) só volta com { ambiguous: true }: quem chama já sabe que o trecho
-// inteiro está trocado.
+// Os trechos trocados de um trecho voltam certos, fora do código e do exemplo entre aspas;
+// até três voltas (o texto que passou duas vezes pela troca). O trecho ambíguo ('IRMÃ' e as
+// aspas) só volta com { ambiguous: true }: quem chama já sabe que o trecho inteiro está trocado.
 export function repairPassage(text, { ambiguous = false } = {}) {
   let current = String(text)
   for (let round = 0; round < 3; round += 1) {
-    const next = current.split(/(`[^`\n]*`)/).map((part, index) => (index % 2
+    const next = splitCode(current).map((part, index) => (index % 2
       ? part
       : part.replace(PASSAGE_PIECE, (piece, quoted, offset) => {
         if (quoted) return piece
@@ -246,114 +252,33 @@ export function repairPassage(text, { ambiguous = false } = {}) {
   return current
 }
 
-// Trechos de um texto em Markdown, com o texto original de cada um (juntos, dão o texto
-// inteiro): { text, kind: 'passage' | 'code' | 'sep' }. Cada parágrafo, título, item de lista
-// e célula de tabela é um trecho, como os blocos do HTML (p, h1, li, td) no conversor
-// (materialAccents.js): o mesmo material dá o mesmo resultado em .md e em HTML. O bloco de
-// código (``` ou ~~~) é 'code'; linha em branco, a linha separadora da tabela e as barras
-// entre as células são 'sep'.
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/
-const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
-const HEADING_MARKER = /^#{1,6}(?:[ \t]|$)/
-
-// A linha sem o recuo e sem os '>' da citação (sem expressão regular: linha com milhares de
-// espaços custa tempo linear).
-function lineStart(body) {
-  let index = 0
-  while (index < body.length && (body[index] === ' ' || body[index] === '\t' || body[index] === '>')) index += 1
-  return body.slice(index)
+// Célula de tabela que, corrigida, fica igual a outra célula da mesma linha ('| <trocado> | é |'):
+// é o exemplo de quem explica a troca, como o exemplo entre aspas, e fica como está. `others`
+// são os textos das outras células da linha (a comparação ignora crase, '*', '_' e tags, que
+// o HTML não tem no texto). Vale no .md e no HTML (materialAccents.js).
+const cellText = (value) => String(value).replace(/<[^<>]*>|[`*_]/g, '').trim()
+export function isExampleCell(repaired, others) {
+  const value = cellText(repaired)
+  return !!value && others.some((other) => cellText(other) === value)
 }
 
-// Linha separadora do cabeçalho de uma tabela ('| :--- | ---: |').
-function isTableSeparator(body) {
-  if (!body.includes('|') || !body.includes('-')) return false
-  const cells = body.trim().replace(/^\|/, '').replace(/\|$/, '').split('|')
-  return cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
-}
-
-function closesFence(body, fence) {
-  const match = FENCE_OPEN.exec(body)
-  return !!match && match[1][0] === fence.char && match[1].length >= fence.length && !body.slice(match[0].length).trim()
-}
-
-export function markdownPassages(markdown) {
-  const lines = String(markdown ?? '').split(/(?<=\n)/)
-  const bodies = lines.map((line) => line.replace(/\r?\n$/, ''))
-  const out = []
-  let passage = ''
-  const push = (text, kind) => {
-    if (!text) return
-    const last = out[out.length - 1]
-    if (last && last.kind === kind && kind !== 'passage') last.text += text
-    else out.push({ text, kind })
-  }
-  const flush = () => { push(passage, 'passage'); passage = '' }
-  // Linhas de tabela: o cabeçalho (a linha antes da separadora) e as linhas com '|' seguidas
-  // depois dela, até a linha em branco.
-  const tableRows = new Set()
-  let fence = null
-  let inTable = false
-  bodies.forEach((body, index) => {
-    if (fence) { if (closesFence(body, fence)) fence = null; return }
-    const fenceMatch = FENCE_OPEN.exec(body)
-    if (fenceMatch) { fence = { char: fenceMatch[1][0], length: fenceMatch[1].length }; inTable = false; return }
-    if (inTable && body.trim() && body.includes('|')) { tableRows.add(index); return }
-    inTable = false
-    if (index > 0 && bodies[index - 1].includes('|') && isTableSeparator(body)) {
-      tableRows.add(index - 1)
-      tableRows.add(index)
-      inTable = true
-    }
-  })
-  fence = null
-  let inList = false
-  lines.forEach((line, index) => {
-    const body = bodies[index]
-    if (fence) {
-      push(line, 'code')
-      if (closesFence(body, fence)) fence = null
-      return
-    }
-    const fenceMatch = FENCE_OPEN.exec(body)
-    if (fenceMatch) {
-      flush()
-      fence = { char: fenceMatch[1][0], length: fenceMatch[1].length }
-      push(line, 'code')
-      return
-    }
-    const start = lineStart(body)
-    if (!start) { flush(); push(line, 'sep'); return }
-    // Código recuado (quatro espaços ou tab) fora de parágrafo e de lista.
-    if (!passage && !inList && /^(?: {4}|\t)/.test(body)) { push(line, 'code'); return }
-    if (tableRows.has(index)) {
-      flush()
-      if (isTableSeparator(body)) { push(line, 'sep'); return }
-      // Cada célula é um trecho; a barra escrita com '\' fica dentro da célula.
-      line.split(/((?<!\\)\||\r?\n$)/).forEach((part, position) => push(part, position % 2 ? 'sep' : 'passage'))
-      return
-    }
-    if (HEADING_MARKER.test(start)) { flush(); inList = false; push(line, 'passage'); return }
-    if (LIST_MARKER.test(start)) { flush(); inList = true } else if (!passage && !/^[ \t]/.test(body)) inList = false
-    passage += line
-  })
-  flush()
-  return out
-}
-
-// O texto de um Markdown fora do código (bloco e `código` na linha).
+// O texto de um Markdown fora do código (bloco, `código` na linha e o HTML escrito <code>,
+// <kbd>, <samp> e <pre>).
 function textOutsideCode(text) {
-  return markdownPassages(text).filter((part) => part.kind !== 'code').map((part) => part.text.replace(INLINE_CODE, ' ')).join('')
+  return markdownPassages(text).filter((part) => part.kind !== 'code').map((part) => withoutCode(part.text)).join('')
 }
 
 // Cifrão ambíguo (subetapa Atx da fase 4): os trechos entre cifrões de um Markdown que
-// parecem dinheiro (ambiguousDollarSpans do mathSubset.js), fora do código e do HTML escrito
-// (a tabela em <table>, que o leitor não lê como fórmula). Devolve o texto do aviso para o
+// parecem dinheiro (ambiguousDollarSpans do mathSubset.js), fora do código e dos blocos HTML
+// (a tabela em <table>, que o leitor não lê como fórmula; o parágrafo que só começa com uma
+// tag, como '<mark>Nota</mark>: ...', é parágrafo e conta). Devolve o texto do aviso para o
 // relatório da importação, ou '' quando não há nenhum. O trecho aparece sem as barras que o
-// Markdown pôs ('\*' volta a '*'), como o professor o vê no leitor.
+// Markdown pôs ('\*' volta a '*'), como o professor o vê no leitor. No .md escrito à mão, o
+// '*' solto num trecho que fica como texto pode virar itálico no leitor: o aviso diz também.
 export function ambiguousDollarNote(markdown, { max = 5 } = {}) {
   const found = []
   for (const part of markdownPassages(markdown)) {
-    if (part.kind !== 'passage' || /^\s*<[a-zA-Z]/.test(part.text)) continue
+    if (part.kind !== 'passage' || part.html) continue
     const spans = ambiguousDollarSpans(part.text.replace(INLINE_CODE, '`'), { max: 20 - found.length })
     found.push(...spans)
     if (found.length >= 20) break
@@ -364,16 +289,29 @@ export function ambiguousDollarNote(markdown, { max = 5 } = {}) {
     return `"${shown}" (${formula ? 'vira fórmula' : 'fica como texto'})`
   })
   const more = found.length > max ? `; e mais ${found.length - max}` : ''
-  return `Cifrão ambíguo, trecho entre dois $ que parece dinheiro: ${list.join('; ')}${more}. Confira no leitor: se o $ for de dinheiro, escreva \\$ (o cifrão escrito nunca abre fórmula); se for fórmula, escreva com comando, como "$V = I \\cdot R$", ou com a letra entre chaves, como "$2{R}$".`
+  // Dois ou mais '*' sem '\' nos trechos que ficam texto: o Markdown pode juntá-los em itálico.
+  const stars = found.filter(({ formula }) => !formula).reduce((sum, { trecho }) => sum + (trecho.match(/(?:^|[^\\])\*/g) || []).length, 0)
+  const star = stars > 1 ? ' O * solto nesses trechos pode virar itálico no leitor (e sumir): escreva \\*.' : ''
+  return `Cifrão ambíguo, trecho entre dois $ que parece dinheiro: ${list.join('; ')}${more}. Confira no leitor: se o $ for de dinheiro, escreva \\$ (o cifrão escrito nunca abre fórmula); se for fórmula, escreva com comando, como "$V = I \\cdot R$", ou com a letra entre chaves, como "$2{R}$".${star}`
 }
 
 // Texto (Markdown) com acentos certos e alguns trechos trocados: cada trecho (parágrafo,
-// título, item de lista, célula) é decidido sozinho (isSwappedPassage); o bloco de código
-// (``` ou ~~~) fica como está.
+// título, item de lista, célula) é decidido sozinho (isSwappedPassage); o código fica como
+// está, e a célula que explica a troca (isExampleCell) também.
 function repairMixedText(text) {
-  return markdownPassages(text)
-    .map((part) => (part.kind === 'passage' && isSwappedPassage(part.text) ? repairPassage(part.text, { ambiguous: true }) : part.text))
-    .join('')
+  const parts = markdownPassages(text)
+  const cells = new Map()
+  parts.forEach((part) => {
+    if (part.kind !== 'passage' || part.row === undefined) return
+    if (!cells.has(part.row)) cells.set(part.row, [])
+    cells.get(part.row).push(part)
+  })
+  return parts.map((part) => {
+    if (part.kind !== 'passage' || !isSwappedPassage(part.text)) return part.text
+    const fixed = repairPassage(part.text, { ambiguous: true })
+    const others = part.row === undefined ? [] : cells.get(part.row).filter((cell) => cell !== part).map((cell) => cell.text)
+    return isExampleCell(fixed, others) ? part.text : fixed
+  }).join('')
 }
 
 // O trecho de volta aos bytes e relido como UTF-8; null quando não dá.
@@ -401,7 +339,7 @@ function repairPieces(text) {
 // Devolve { text, encoding: 'utf-8'|'utf-16le'|'utf-16be'|'windows-1252', repaired, suspect?, mixed? }.
 // Com { repair: false }, o texto volta como está (o conversor de HTML desfaz a troca trecho a
 // trecho, fora dos exemplos de código). Texto com mais acentos certos que trechos trocados
-// (isMixedMojibake) é corrigido trecho a trecho (parágrafo, título, item de lista, célula):
+// fora do código (isMixedMojibake) é corrigido trecho a trecho (parágrafo, título, item de lista, célula):
 // a palavra ou a frase trocada volta certa (isSwappedPassage); o que explica a troca, o
 // exemplo entre aspas e o código ficam como estão, com mixed: true quando sobrou algum
 // trecho assim. Texto só com o trecho ambíguo ('IRMÃ' e as aspas) fica como está, com
@@ -422,9 +360,12 @@ export function decodeText(data, { repair = true, checkMixed = true, ambiguous =
   if (!repair || !HAS_MOJIBAKE.test(text)) return { text, encoding: 'utf-8', repaired: false }
   // Fora do código, nenhum trecho trocado sem dúvida (só o ambíguo, que pode ser texto certo,
   // ou só o exemplo de código): fica como está, como no conversor de HTML.
-  if (!ambiguous && !hasClearMojibake(textOutsideCode(text))) return { text, encoding: 'utf-8', repaired: false, mixed: true }
-  // Texto no resto certo: só os trechos com acentos trocados são corrigidos.
-  if (checkMixed && isMixedMojibake(text)) {
+  const outside = textOutsideCode(text)
+  if (!ambiguous && !hasClearMojibake(outside)) return { text, encoding: 'utf-8', repaired: false, mixed: true }
+  // Texto no resto certo: só os trechos com acentos trocados são corrigidos. A conta é feita
+  // fora do código, como no conversor de HTML: muitos exemplos trocados no código não fazem a
+  // apostila parecer toda trocada (nem corrigem o código).
+  if (checkMixed && isMixedMojibake(outside)) {
     const fixed = repairMixedText(text)
     return { text: fixed, encoding: 'utf-8', repaired: fixed !== text, ...(HAS_MOJIBAKE.test(fixed) ? { mixed: true } : {}) }
   }
@@ -526,6 +467,8 @@ function headingText(line) {
   return text || null
 }
 
+const HEADING_MAX_CHARS = 2000
+
 export function firstHeading(markdown) {
   let fence = null
   for (const line of String(markdown || '').split(/\r?\n/)) {
@@ -538,7 +481,11 @@ export function firstHeading(markdown) {
     if (fence) continue
     const heading = headingText(line)
     if (heading) {
-      const title = cleanInline(heading)
+      // Só o começo de um título enorme (com os espaços seguidos já juntados, como no fim de
+      // cleanInline) passa pela limpeza: cleanInline tem expressões que levam tempo quadrático
+      // num título com milhares de '[', '<' ou crases. O título do pacote tem até 200 caracteres.
+      const short = heading.replace(/\s+/g, ' ').slice(0, HEADING_MAX_CHARS)
+      const title = cleanInline(short)
       if (title) return title
     }
   }
