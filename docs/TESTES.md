@@ -38,7 +38,7 @@ O `check:bundle` (`web/scripts/check-bundle-size.mjs`) falha com o JavaScript da
 Os mesmos testes podem ser acionados sem IA pela opção **Central de Testes e Qualidade** do `ligarIclassV3.bat` ou diretamente pelo `VALIDAR_ICLASS.bat`.
 
 ```bash
-npm run test:setup              # prepara dependências e Chromium (uma vez)
+npm run test:setup              # prepara dependências e o Chromium completo (uma vez)
 npm run test:quick              # documentação, backend, frontend e orçamento do pacote, sem navegador
 npm run test:module -- provas   # somente provas
 npm run test:module -- admins   # administradores e permissões
@@ -51,6 +51,8 @@ npm run test:full               # validação completa
 ```
 
 Cada execução grava `test-results/ultimo-relatorio.html` e `test-results/resumo.json`. Ausência do Chromium é classificada como ambiente bloqueado, não como falha do produto.
+
+Navegador dos testes E2E (fase 4, J0): o `playwright.config.js` roda o Chromium completo no modo headless novo (`use.channel: 'chromium'`), o mesmo navegador dos alunos, com leitor de PDF. O `npm run test:setup` (Windows e Linux) e os jobs `e2e` e `acessibilidade` do `ci.yml` baixam só ele (`npx playwright install chromium --no-shell`). O `chromium-headless-shell`, que o Playwright usa sem o canal, não tem leitor de PDF (o PDF vira download): os casos que dependem dele (`leitor-materiais.spec.js` e o caso dos quadros de fora do `acessibilidade-helper.spec.js`) reprovam logo no começo dizendo o motivo (`test/e2e/support/navegador.js`). Numa config própria com `launchOptions.executablePath`, aponte para o Chromium completo.
 
 `npm run check` é a barreira antes de considerar qualquer tarefa "pronta".
 
