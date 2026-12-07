@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { BookOpen, ChevronRight, LogOut, Menu } from 'lucide-react'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { Badge } from '../ui/Badge'
@@ -9,7 +10,50 @@ import { adminMessageCount, setMessageCount, useMessageCountScope } from '../../
 import { accountRoleLabel, isFullAdmin } from '../../lib/adminPermissions'
 import { cn } from '../../lib/cn'
 
-export function Topbar({ onMenu, breadcrumb }) {
+// Trilha do topo (fase 4, B2; D4 do G4, UXI-13): lista numa <nav aria-label="Trilha">, com o
+// grupo do menu como texto, a tela-mãe como link (Alunos da turma na ficha do aluno) e a tela
+// aberta por último, com aria-current="page" (sem link: ela já está aberta). items vem do
+// breadcrumbFor do adminNav.js; aceita também o formato antigo (lista de textos). Sem itens,
+// nada aparece (nunca o nome do produto). className: as classes da <nav> (a casca decide em
+// que largura a trilha aparece).
+// Largura (B2, ajuste 1): entre 1024 e 1279 px, com o menu lateral fixo e o botão da turma, a
+// trilha de três itens ficava cortada até não dar para ler ("Insti… > Contas d… > Nova c…").
+// Agora cada item aparece conforme a distância até a tela aberta (crumbVisibilityClass): a
+// tela aberta e a de cima dela (a tela-mãe, ou o grupo do menu) sempre; o item antes deles (o
+// grupo de uma página filha) a partir de 1280 px; os mais distantes (o grupo e a tela
+// Resultados na "Prova corrigida") a partir de 1536 px. O nome inteiro de cada item fica no
+// title, para o que ainda encolher (fonte maior, outro tipo de letra).
+export function crumbVisibilityClass(distanceFromCurrent) {
+  if (distanceFromCurrent <= 1) return 'flex'
+  return distanceFromCurrent === 2 ? 'hidden xl:flex' : 'hidden 2xl:flex'
+}
+export function AdminBreadcrumb({ items, className }) {
+  const crumbs = (Array.isArray(items) ? items : []).map((item) => (typeof item === 'string' ? { text: item } : item)).filter((item) => item && item.text)
+  if (!crumbs.length) return null
+  return (
+    <nav aria-label="Trilha" className={className}>
+      <ol className="flex min-w-0 items-center gap-1.5">
+        {crumbs.map((crumb, i) => {
+          const last = i === crumbs.length - 1
+          return (
+            <li key={`${i}-${crumb.text}`} className={cn('min-w-0 items-center gap-1.5', crumbVisibilityClass(crumbs.length - 1 - i), last ? 'shrink' : 'shrink-[2]')}>
+              {last
+                ? <span aria-current="page" title={crumb.text} className="truncate font-semibold text-text">{crumb.text}</span>
+                : crumb.to
+                  ? <Link to={crumb.to} title={crumb.text} className="truncate rounded-md underline-offset-4 transition-colors hover:text-text hover:underline">{crumb.text}</Link>
+                  : <span title={crumb.text} className="truncate">{crumb.text}</span>}
+              {!last && <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-subtle" />}
+            </li>
+          )
+        })}
+      </ol>
+    </nav>
+  )
+}
+
+// menuButtonProps (fase 4, B1; ACS-18): aria-expanded e aria-controls do botão Menu, vindos do
+// useShellMenu da casca.
+export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
   const { auth, logout, clearActiveWorkspace } = useAuth()
   const workspace = auth.activeWorkspace
   const openNotification = useAdminNotificationOpener()
@@ -18,18 +62,13 @@ export function Topbar({ onMenu, breadcrumb }) {
 
   return (
     <header className="glass-panel z-20 flex h-[72px] shrink-0 items-center gap-2 border-x-0 border-t-0 px-4 md:px-7">
-      <button onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text md:hidden" aria-label="Menu"><Menu size={21} /></button>
+      <button type="button" onClick={onMenu} {...(menuButtonProps || {})} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text md:hidden" aria-label="Menu"><Menu size={21} aria-hidden="true" /></button>
       {/* A trilha e o botão da turma encolhem (texto com "...") quando a fonte da raiz cresce
           (F2b, rodada 2): com a letra em rem, a 1024 px e a fonte em 125% os botões da direita
-          passavam da borda e a página rolava para o lado. */}
-      <nav aria-label="Trilha" className="hidden min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted sm:flex">
-        {breadcrumb.map((b, i) => (
-          <span key={i} className="flex min-w-0 items-center gap-1.5">
-            <span className={cn('truncate', i === breadcrumb.length - 1 && 'font-semibold text-text')}>{b}</span>
-            {i < breadcrumb.length - 1 && <ChevronRight size={13} className="shrink-0 text-subtle" />}
-          </span>
-        ))}
-      </nav>
+          passavam da borda e a página rolava para o lado. Abaixo de 1024 px a trilha fica
+          escondida e só o h1 diz onde se está (D4 do G4; B2, ajuste 1): ali ela ficava
+          ilegível ("I > C. > Assistente…"). Os botões de ícone não encolhem (shrink-0). */}
+      <AdminBreadcrumb items={breadcrumb} className="hidden min-w-0 text-[0.8125rem] text-muted lg:flex" />
       <div className="flex-1" />
       {auth.role === 'admin' && courseLabel && (
         <button
@@ -38,7 +77,8 @@ export function Topbar({ onMenu, breadcrumb }) {
           title="Trocar curso ou turma"
         >
           <BookOpen size={15} className="shrink-0" />
-          <span className="max-w-[11.25rem] truncate">{courseLabel}</span>
+          {/* Entre 1024 e 1279 px, um pouco mais estreito, para a trilha caber (B2, ajuste 1). */}
+          <span className="max-w-[11.25rem] truncate lg:max-w-[10rem] xl:max-w-[11.25rem]">{courseLabel}</span>
         </button>
       )}
       <NotificationBell
@@ -48,9 +88,11 @@ export function Topbar({ onMenu, breadcrumb }) {
         // Contador de Mensagens no menu (Sidebar): lido do sino (lib/messageCounter.js).
         onData={(data) => setMessageCount(adminMessageCount(data))}
       />
-      <ThemeToggle />
-      {/* Selo do papel com o rótulo do servidor (Professor, Secretaria, Coordenação...). */}
-      <Badge className="hidden lg:inline-flex" tone={isFullAdmin(auth) ? 'neutral' : 'info'}>
+      <span className="flex shrink-0"><ThemeToggle /></span>
+      {/* Selo do papel com o rótulo do servidor (Professor, Secretaria, Coordenação...). A
+          partir de 1280 px: entre 1024 e 1279 o espaço fica para a trilha (B2, ajuste 1); o
+          papel continua no menu da conta (avatar). */}
+      <Badge className="hidden xl:inline-flex" tone={isFullAdmin(auth) ? 'neutral' : 'info'}>
         {accountRoleLabel(auth)}
       </Badge>
       {/* Avatar com as iniciais do nome e o menu Minha conta · Sair (UXI-07). */}
@@ -62,7 +104,7 @@ export function Topbar({ onMenu, breadcrumb }) {
         buttonClassName="grid h-10 w-10 place-items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         avatarClassName="grid h-10 w-10 place-items-center rounded-xl bg-primary text-sm font-semibold text-primary-fg shadow-[0_8px_22px_var(--primary-glow)]"
       />
-      <button onClick={logout} className="grid h-10 w-10 place-items-center rounded-lg text-muted transition-all duration-300 hover:bg-danger-soft hover:text-danger" aria-label="Sair"><LogOut size={17} /></button>
+      <button onClick={logout} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted transition-all duration-300 hover:bg-danger-soft hover:text-danger" aria-label="Sair"><LogOut size={17} /></button>
     </header>
   )
 }

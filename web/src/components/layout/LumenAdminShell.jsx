@@ -4,7 +4,7 @@ import { BookOpen } from 'lucide-react'
 import { useAuth } from '../../context/AuthProvider'
 import { useBranding } from '../../context/BrandingProvider'
 import { AdminCourseGate } from '../../features/admin/AdminCourseGate'
-import { getAdminNavGroups } from './Sidebar'
+import { adminNavGroups } from './adminNav'
 import { ADMIN_PERMISSIONS, accountRoleLabel, canAccessAdminPermission } from '../../lib/adminPermissions'
 import { LumenShell } from './LumenShell'
 import { NotificationBell } from '../ui/NotificationBell'
@@ -36,7 +36,9 @@ export function LumenAdminShell() {
 
   return (
     <LumenShell
-      navGroups={getAdminNavGroups(auth, enrollments.data?.pendingCount || 0, newMessages)}
+      // Os mesmos grupos do visual padrão (adminNav.js, fase 4, B2): dentro da turma, o menu
+      // completo também traz o grupo Instituição.
+      navGroups={adminNavGroups(auth, { pendingEnrollments: enrollments.data?.pendingCount || 0, newMessages })}
       brandName={brandName}
       logo={logo}
       conceptLabel={courseLabel || 'Ambiente da instituição'}

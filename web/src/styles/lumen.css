@@ -116,7 +116,8 @@
   box-shadow: 0 16px 40px color-mix(in srgb, var(--lumen-ink) 10%, transparent);
 }
 
-[data-interface='lumen'] .app-enter { animation: lumen-enter .62s var(--lumen-ease) both; }
+/* 'backwards': sem transform depois do fim (fase 4, B1; ACS-08; ver o .app-enter no index.css). */
+[data-interface='lumen'] .app-enter { animation: lumen-enter .62s var(--lumen-ease) backwards; }
 
 @keyframes lumen-enter {
   from { opacity: 0; transform: translateY(14px); }

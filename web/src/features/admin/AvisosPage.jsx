@@ -19,6 +19,7 @@ import { matchesSearch } from '../../lib/textSearch'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { groupOptionLabel, useClassGroupOptions } from './useClassGroupOptions'
 import { PageContainer } from '../../components/layout/PageContainer'
+import { pageTitleFor } from '../../components/layout/adminNav'
 
 function when(ts) { try { return new Date(ts).toLocaleString('pt-BR') } catch { return '' } }
 
@@ -138,7 +139,8 @@ export default function AvisosPage() {
 
   return (
     <PageContainer size="leitura" className="space-y-6">
-      <PageHeader title="Avisos & Comunicados" subtitle={`${canPublish ? 'Comunique alunos e turmas' : 'Avisos da turma (só consulta)'} · ${courseName || activeCourseId} · ${activeClassName}`} />
+      {/* O nome do menu é o h1 (fase 4, B2; UXI-13): antes "Avisos & Comunicados". */}
+      <PageHeader title={pageTitleFor('/avisos')} subtitle={`${canPublish ? 'Comunique alunos e turmas' : 'Avisos da turma (só consulta)'} · ${courseName || activeCourseId} · ${activeClassName}`} />
 
       {canPublish && <Card className="p-4 space-y-3">
         <div className="flex items-center justify-between">

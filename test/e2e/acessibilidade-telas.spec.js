@@ -662,7 +662,7 @@ async function entrarComoAdministrador(browser) {
     await page.getByRole('button', { name: 'Administrador', exact: true }).click();
     await expect(page).toHaveURL(/\/$/, { timeout: 15000 });
     // A escolha de curso e turma aparece depois que a lista de cursos chega.
-    const escolha = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const escolha = page.getByRole('heading', { name: 'Escolher curso e turma' });
     const menu = page.getByRole('link', { name: 'Provas', exact: true });
     await expect(escolha.or(menu)).toBeVisible({ timeout: 15000 });
     if (await escolha.isVisible().catch(() => false)) {

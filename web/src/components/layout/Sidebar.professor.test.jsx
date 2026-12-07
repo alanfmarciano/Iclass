@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { getAdminNavGroups } from './Sidebar'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Sidebar, getAdminNavGroups } from './Sidebar'
+import { INSTITUTION_GROUP_STORAGE_KEY } from './adminNav'
 import { ADMIN_PERMISSIONS, ADMIN_PATH_PERMISSIONS } from '../../lib/adminPermissions'
 import { INSTITUTION_PATHS } from '../../features/admin/AdminCourseGate'
 import baseline from '../../../../test/backend/fixtures/professor-permissoes-281029f.json'
@@ -91,5 +95,93 @@ describe('[UC-RELATORIO-001] menu Relatórios (fase 3, B14 / P4-S10)', () => {
 
   it('não aparece para o Professor auxiliar (sem reports.view)', () => {
     expect(menuPaths({ accountRole: 'monitor', effectivePermissions: ['page.dashboard', 'page.monitor', 'page.students'], activeWorkspace: { courseId: 'curso', className: '1A' } })).not.toContain('/relatorios')
+  })
+})
+
+// Menu lateral de verdade (fase 4, B2 = G4-S1; UXI-13, D3 do G4): dentro da turma, o grupo
+// "Instituição" aparece recolhível, com o estado guardado no navegador.
+const sessao = vi.hoisted(() => ({ auth: null }))
+vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: sessao.auth }) }))
+vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ branding: { displayName: 'Escola Aurora' } }) }))
+vi.mock('../../hooks/useApi', () => ({ useApi: () => ({ data: null, loading: false, error: null, refetch: () => {} }) }))
+
+const NA_TURMA = { activeWorkspace: { courseId: 'TDS', courseName: 'Técnico em TI', className: '1A' } }
+
+function renderMenu(auth, path = '/') {
+  sessao.auth = auth
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="*" element={<Sidebar open onNavigate={() => {}} />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+describe('[UC-NAV-003] menu lateral · grupo Instituição recolhível dentro da turma', () => {
+  beforeEach(() => { window.localStorage.clear() })
+  afterEach(() => { cleanup(); sessao.auth = null; vi.restoreAllMocks() })
+
+  it('começa fechado; o botão diz o estado e abre os links (Escolas, Contas de acesso, Sistema)', async () => {
+    const user = userEvent.setup()
+    renderMenu({ accountRole: 'admin', ...NA_TURMA })
+    const botao = screen.getByRole('button', { name: 'Instituição' })
+    expect(botao).toHaveAttribute('aria-expanded', 'false')
+    const lista = document.getElementById(botao.getAttribute('aria-controls'))
+    expect(lista).not.toBeNull()
+    expect(lista).not.toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Contas de acesso' })).toBeNull()
+    // As telas da turma continuam à vista, com os nomes novos.
+    expect(screen.getByRole('link', { name: 'Alunos da turma' })).toHaveAttribute('href', '/alunos')
+    expect(screen.getByRole('link', { name: 'Materiais e liberação' })).toBeInTheDocument()
+    await user.click(botao)
+    expect(botao).toHaveAttribute('aria-expanded', 'true')
+    const links = within(lista).getAllByRole('link').map((link) => link.textContent)
+    expect(links).toEqual(['Cursos e turmas', 'Diretório de alunos', 'Cadastros encerrados', 'Escolas', 'Identidade visual', 'Contas de acesso', 'Sistema', 'Auditoria', 'Privacidade (LGPD)'])
+    expect(window.localStorage.getItem(INSTITUTION_GROUP_STORAGE_KEY)).toBe('1')
+    await user.click(botao)
+    expect(botao).toHaveAttribute('aria-expanded', 'false')
+    expect(window.localStorage.getItem(INSTITUTION_GROUP_STORAGE_KEY)).toBe('0')
+  })
+
+  it('pelo teclado: Enter no botão abre e o Tab segue para os links do grupo', async () => {
+    const user = userEvent.setup()
+    renderMenu({ accountRole: 'admin', ...NA_TURMA })
+    const botao = screen.getByRole('button', { name: 'Instituição' })
+    botao.focus()
+    await user.keyboard('{Enter}')
+    expect(botao).toHaveAttribute('aria-expanded', 'true')
+    await user.tab()
+    expect(screen.getByRole('link', { name: 'Cursos e turmas' })).toHaveFocus()
+  })
+
+  it('lembra o grupo aberto e abre sozinho quando a tela aberta é dele (aria-current no item)', () => {
+    window.localStorage.setItem(INSTITUTION_GROUP_STORAGE_KEY, '1')
+    renderMenu({ accountRole: 'admin', ...NA_TURMA })
+    expect(screen.getByRole('button', { name: 'Instituição' })).toHaveAttribute('aria-expanded', 'true')
+    cleanup()
+    window.localStorage.clear()
+    renderMenu({ accountRole: 'admin', ...NA_TURMA }, '/escolas/esc_1')
+    expect(screen.getByRole('button', { name: 'Instituição' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('link', { name: 'Escolas' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('sem armazenamento no navegador (modo privado), o grupo funciona do mesmo jeito', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('bloqueado') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('bloqueado') })
+    const user = userEvent.setup()
+    renderMenu({ accountRole: 'admin', ...NA_TURMA })
+    const botao = screen.getByRole('button', { name: 'Instituição' })
+    await user.click(botao)
+    expect(botao).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('link', { name: 'Sistema' })).toBeVisible()
+  })
+
+  it('no ambiente da instituição o menu não recolhe nada e o portão se chama "Escolher curso e turma"', () => {
+    renderMenu({ accountRole: 'admin', activeWorkspace: null })
+    expect(screen.queryByRole('button', { name: 'Instituição' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Escolher curso e turma' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'Contas de acesso' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Diretório de alunos' })).toHaveAttribute('href', '/diretorio')
   })
 })

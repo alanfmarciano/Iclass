@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { api } from '../lib/api'
 import { useAuth } from './AuthProvider'
 import { useTheme } from './ThemeProvider'
+import { setBrandName } from '../lib/pageTitle'
 
 const INTERFACE_PRESETS = new Set(['premium', 'lumen'])
 const normalizeInterfacePreset = (value) => INTERFACE_PRESETS.has(value) ? value : 'premium'
@@ -70,7 +71,7 @@ export function BrandingProvider({ children }) {
     if (!branding) {
       ['--primary', '--primary-hover', '--primary-fg', '--primary-soft', '--primary-glow', '--secondary', '--secondary-fg', '--success', '--warning', '--danger', '--info'].forEach((property) => root.style.removeProperty(property))
       document.querySelector("link[rel='icon'][data-branding-managed='true']")?.remove()
-      document.title = 'IClass'
+      setBrandName('')
       return
     }
     const primary = branding.primaryColor || '#ef4444'
@@ -89,7 +90,10 @@ export function BrandingProvider({ children }) {
     optionalTokens.forEach(([property, value]) => value ? root.style.setProperty(property, value) : root.style.removeProperty(property))
     if (branding.secondaryColor) root.style.setProperty('--secondary-fg', readableFg(branding.secondaryColor))
     else root.style.removeProperty('--secondary-fg')
-    document.title = branding.displayName || 'IClass'
+    // Título da aba (fase 4, B1; contrato C-PAGETITLE, ACS-11): só o nome da escola. Quem
+    // escreve a aba é o lib/pageTitle.js ("Página · Escola"): escrever o document.title aqui
+    // apagava o título da tela aberta a cada carga da marca.
+    setBrandName(branding.displayName || '')
     let favicon = document.querySelector("link[rel='icon'][data-branding-managed='true']")
     if (branding.faviconUrl) {
       if (!favicon) { favicon = document.createElement('link'); favicon.rel = 'icon'; favicon.dataset.brandingManaged = 'true'; document.head.appendChild(favicon) }

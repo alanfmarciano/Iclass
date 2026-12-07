@@ -65,7 +65,7 @@ async function loginProfessor(page) {
     await page.getByLabel('Senha').fill('teste');
     await page.getByRole('button', { name: /Entrar como instrutor/ }).click();
     await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:3132\/$/, { timeout: 15000 });
-    const gate = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const gate = page.getByRole('heading', { name: 'Escolher curso e turma' });
     await expect(gate.or(page.getByRole('link', { name: 'Provas', exact: true }))).toBeVisible({ timeout: 15000 });
     if (await gate.isVisible().catch(() => false)) {
         await page.getByRole('button', { name: /Entrar em .+, turma 1DES$/ }).first().click();

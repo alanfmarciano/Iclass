@@ -39,7 +39,7 @@ async function entrar(page) {
     await page.goto('/login');
     await page.waitForLoadState('networkidle');
     await page.getByRole('button', { name: 'Administrador', exact: true }).first().click();
-    const escolha = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const escolha = page.getByRole('heading', { name: 'Escolher curso e turma' });
     const dashboard = page.getByRole('heading', { name: 'Dashboard' });
     await expect(escolha.or(dashboard)).toBeVisible({ timeout: 15000 });
     if (await escolha.isVisible().catch(() => false)) {
@@ -49,7 +49,7 @@ async function entrar(page) {
 }
 
 // Mede a raiz da página aberta. Espera a raiz do tamanho certo com o título: logo depois de
-// carregar, o portão "Selecione o curso e a turma" (padrao) pode aparecer um instante enquanto
+// carregar, o portão "Escolher curso e turma" (padrao) pode aparecer um instante enquanto
 // a turma escolhida é restaurada. Se a página tiver outro tamanho, a espera estoura aqui.
 async function medir(page, rota, tamanho) {
     await page.goto(rota);

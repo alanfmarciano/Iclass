@@ -56,7 +56,7 @@ for (const preset of PRESETS) {
         await setBranding(page, preset, theme);
         await stabilizeVisuals(page);
 
-        await expect(page.getByRole('heading', { name: 'Selecione o curso e a turma', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Escolher curso e turma', exact: true })).toBeVisible();
         await expect(page).toHaveScreenshot(`admin-course-gate-${preset}-${theme}-${viewportName}.png`, { fullPage: true });
 
         await page.getByRole('button', { name: /Entrar em .+, turma/ }).first().click();
