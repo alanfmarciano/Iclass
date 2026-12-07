@@ -4,7 +4,8 @@
 // referência. O que se confere aqui:
 //  - playwright.config.js: snapshotPathTemplate sem a plataforma, terminando em -linux; a
 //    imagem que falta reprova sem ser gravada (updateSnapshots 'none'); no Windows a
-//    comparação de imagem não roda (ignoreSnapshots);
+//    comparação de imagem não roda (ignoreSnapshots); o navegador é o Chromium completo
+//    (use.channel 'chromium', com leitor de PDF), o mesmo que gera e compara as referências;
 //  - nenhuma imagem de referência de outra plataforma em test/e2e;
 //  - test/run-module.js: no Windows os casos do navegador (módulo layout e o completo) rodam
 //    com --ignore-snapshots e avisam no terminal e no relatório, também quando reprovam; os
@@ -247,6 +248,11 @@ test('[UC-CI-002] playwright.config.js guarda as referências só do Linux e nã
     assert.equal(config.ignoreSnapshots, false, 'no Linux a imagem é comparada');
     assert.equal(configNaPlataforma('win32').ignoreSnapshots, true, 'no Windows a imagem não é comparada');
     assert.equal(configNaPlataforma('darwin').ignoreSnapshots, false);
+    // Navegador (fase 4, J0): o Chromium completo no modo headless novo, com leitor de PDF, em
+    // toda plataforma. Sem o canal o Playwright usaria o chromium-headless-shell, e as
+    // referências do visual.yml e os casos do PDF mudariam de navegador sem ninguém ver.
+    assert.equal(config.use.channel, 'chromium', "use.channel 'chromium': o Chromium completo, não o headless shell sem leitor de PDF");
+    assert.equal(configNaPlataforma('win32').use.channel, 'chromium');
 
     // Onde o Playwright procura cada imagem do visual-layout: pasta de hoje, sufixo -linux.
     const spec = lerTexto(path.join(E2E_DIR, 'visual-layout.spec.js'));

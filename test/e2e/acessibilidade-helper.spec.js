@@ -12,6 +12,7 @@ const {
     desligarNeutralizacao,
     LIMITE_INCOMPLETO_CONTRASTE,
 } = require('./support/acessibilidade');
+const { exigirLeitorDePdf } = require('./support/navegador');
 
 // Dívida de contraste do /login no tema claro, medida com o fundo neutralizado em 30/11/2026
 // (texto "subtle" sobre os cartões de vidro e o selo verde): era 8 a 1280 px e 1 a 375 px,
@@ -541,12 +542,20 @@ const TELA_COM_QUADROS_DE_FORA = `<!doctype html>
 </main></body></html>`;
 
 test('[UC-ACESSIBILIDADE-001] auditarTela roda só as regras de conteúdo nos iframes e deixa o visor de PDF e o quadro que não carregou de fora, com o motivo', async ({ page }) => {
+    // Sem o leitor de PDF (chromium-headless-shell) o quadro do PDF vira download e não há
+    // visor para deixar de fora: reprova aqui, dizendo por quê, e não no tempo esgotado abaixo.
+    await exigirLeitorDePdf(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.route('http://material.teste/**', route => route.fulfill({ status: 200, contentType: 'application/pdf', body: PDF_DE_TESTE }));
     await page.setContent(TELA_COM_QUADROS_DE_FORA);
     await expect(page.frameLocator('#simulador').locator('#sem-alt')).toBeAttached();
-    // O quadro do vídeo cai na página de erro do navegador; o do PDF abre o visor.
-    await expect.poll(() => page.frames().map(quadro => quadro.url()).filter(url => url.startsWith('chrome-error:') || url.endsWith('.pdf')).length).toBeGreaterThanOrEqual(2);
+    // O quadro do vídeo cai na página de erro do navegador; o do PDF abre o visor. Um de cada:
+    // com o visor, o PDF já dá dois quadros terminados em .pdf (o do iframe e o de dentro do
+    // visor), e só contar não esperava o quadro do vídeo.
+    await expect.poll(() => {
+        const enderecos = page.frames().map(quadro => quadro.url());
+        return { erro: enderecos.some(url => url.startsWith('chrome-error:')), pdf: enderecos.some(url => url.endsWith('.pdf')) };
+    }).toEqual({ erro: true, pdf: true });
 
     const resultado = await auditarTela(page, 'Tela com quadros de fora');
     const detalhe = descreverResultado(resultado);

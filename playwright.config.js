@@ -29,6 +29,15 @@ module.exports = defineConfig({
     updateSnapshots: 'none',
     ignoreSnapshots: process.platform === 'win32',
     use: {
+        // Chromium completo no modo headless novo, o mesmo navegador dos alunos e do professor
+        // (fase 4, J0). Sem o canal, o Playwright roda sem interface no chromium-headless-shell,
+        // que não tem leitor de PDF (navigator.pdfViewerEnabled false): o PDF no iframe e na aba
+        // nova vira download, e os casos do PDF (leitor-materiais, acessibilidade-helper)
+        // reprovavam no GitHub e no Windows. O `npx playwright install chromium` baixa este
+        // navegador; o ci.yml usa --no-shell porque o headless shell não é usado. As referências
+        // -linux do visual.yml também saem dele: trocar o canal pede gerar as imagens de novo.
+        // Conferido por test/backend/visual-config.test.js.
+        channel: 'chromium',
         baseURL: 'http://127.0.0.1:3132',
         locale: 'pt-BR',
         timezoneId: 'America/Sao_Paulo',

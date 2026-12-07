@@ -13,6 +13,8 @@
 //    todo `node <arquivo>` existe ou só roda quando hashFiles(<arquivo>) acha o arquivo;
 //  - o e2e com todos os specs menos visual-layout e acessibilidade-telas (a linha de shell é
 //    aplicada aqui à pasta test/e2e de verdade);
+//  - o e2e e a acessibilidade instalam só o Chromium completo (--no-shell): o playwright.config.js
+//    roda o canal 'chromium', com leitor de PDF, e o headless shell não é usado;
 //  - o piso do Node (engines do package.json) e o Node do pacote (scripts/release/binarios.json)
 //    na matriz do servidor; a pré-carga de rotas executadas (AG24) no servidor (22);
 //  - permissions contents: read só no topo; actions oficiais fixadas pelo SHA de 40
@@ -176,6 +178,13 @@ function problemasDoWorkflow(texto, ctx) {
     exige('windows', 'npm run test:backend');
     exige('carga', 'node test/load/sala-cheia.js --volume');
     exige('pacote', 'npm run release');
+    // Navegador (fase 4, J0): só o Chromium completo, que o playwright.config.js usa
+    // (use.channel 'chromium', com leitor de PDF); o headless shell, sem leitor, não é baixado.
+    for (const id of ['e2e', 'acessibilidade']) {
+        if (!jobs[id]) continue;
+        const instalar = comandosDe(jobs[id]).flatMap(run => run.split('\n')).map(l => l.trim()).filter(l => l.startsWith('npx playwright install'));
+        if (JSON.stringify(instalar) !== JSON.stringify(['npx playwright install --with-deps chromium --no-shell'])) problemas.push(`job ${id} precisa instalar só o Chromium completo com "npx playwright install --with-deps chromium --no-shell" (achei ${JSON.stringify(instalar)})`);
+    }
     if (jobs.interface) {
         const ordem = ['npm run test:web', 'npm run build', 'npm run check:bundle'].map(c => comandosDe(jobs.interface).findIndex(r => r.trim() === c));
         if (ordem.some(i => i < 0) || ordem[0] > ordem[1] || ordem[1] > ordem[2]) problemas.push('job interface fora da ordem test:web, build, check:bundle');
@@ -376,6 +385,8 @@ test('[UC-CI-001] cada regra do ci.yml reprova uma versão estragada do próprio
         ['obrigatório na agenda', t => t.replace(/(  interface:\n    name: interface\n)    if: github\.event_name != 'schedule'\n/, '$1'), /obrigatório interface precisa de if/],
         ['obrigatório que não reprova', t => t.replace('      - name: Testes da interface\n', '      - name: Testes da interface\n        continue-on-error: true\n'), /obrigatório interface tem continue-on-error/],
         ['informativo sem aviso', t => t.replace(/      - name: Aviso da auditoria\n        if: [^\n]+\n        run: [^\n]+\n/, ''), /falta o ::warning:: quando o passo auditoria falha/],
+        ['e2e baixando o headless shell', t => t.replace('npx playwright install --with-deps chromium --no-shell', 'npx playwright install --with-deps chromium'), /job e2e precisa instalar só o Chromium completo/],
+        ['acessibilidade só com o headless shell', t => { const i = t.lastIndexOf('chromium --no-shell'); return `${t.slice(0, i)}chromium --only-shell${t.slice(i + 'chromium --no-shell'.length)}`; }, /job acessibilidade precisa instalar só o Chromium completo/],
         ['e2e com o visual', t => t.split("'/(visual-layout|acessibilidade-telas)\\.spec\\.js$'").join("'/acessibilidade-telas\\.spec\\.js$'"), /o e2e roda visual-layout\.spec\.js/],
         ['e2e sem o helper de acessibilidade', t => t.split("'/(visual-layout|acessibilidade-telas)\\.spec\\.js$'").join("'/(visual-layout|acessibilidade-[a-z]+)\\.spec\\.js$'"), /deixa de fora acessibilidade-helper\.spec\.js/],
         ['script que não existe', t => t.replace('run: npm run check:bundle', 'run: npm run check:pacote'), /npm run check:pacote não existe/],

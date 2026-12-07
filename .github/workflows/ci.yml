@@ -165,8 +165,10 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.versao }}
+      # Só o Chromium completo (use.channel 'chromium' do playwright.config.js, com leitor de
+      # PDF); o headless shell, que não tem, não é usado.
       - name: Chromium do Playwright
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium --no-shell
       # Todos os specs menos o visual-layout (referência -linux vem do visual.yml, K7) e a
       # varredura acessibilidade-telas (job próprio, abaixo). No CI o playwright.config.js
       # liga forbidOnly e 1 nova tentativa.
@@ -222,7 +224,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.versao }}
       - name: Chromium do Playwright
         if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium --no-shell
       # Informativo até a trilha D apertar a dívida (D2: entra na proteção do main depois).
       - name: Varredura de acessibilidade de todas as telas
         id: varredura

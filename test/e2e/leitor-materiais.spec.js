@@ -9,13 +9,21 @@
 //   ?preview=1), "Baixar" e a planilha vêm como anexo; o link de fora abre em nova aba;
 // - os links entram no Tab com nome, nada rola para o lado e o axe não acha violação no
 //   cartão nos temas claro e escuro.
+// O caso do PDF precisa do leitor de PDF do navegador (o Chromium completo do
+// playwright.config.js): sem ele reprova logo no começo, dizendo por quê.
 const { test, expect } = require('@playwright/test');
 const { auditarTemas, esperarSemViolacoes } = require('./support/acessibilidade');
+const { exigirLeitorDePdf } = require('./support/navegador');
 
 const COURSE = 'curso_legacy_01';
 const UNIT = 'Apostila_FECOP_5';
 const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
+// O que este spec envia à Biblioteca do curso. O /api/test/seed refaz só os itens seed_lib_*:
+// o resto fica no servidor de teste, que é o mesmo da nova tentativa (retries do CI) e dos
+// specs seguintes. Por isso o spec apaga os seus antes de cada caso (sobra de uma tentativa
+// que caiu no meio) e no fim.
+const MATERIAIS_DO_SPEC = ['SA5 roteiro em PDF', 'Planilha de contas', 'PDF de outro módulo'];
 
 async function professorToken(request) {
     const res = await request.post('/api/session/admin-login', { data: { email: 'professor@teste.local', password: 'teste' } });
@@ -39,6 +47,17 @@ async function enviarMaterial(request, token, { arquivo, mimeType, buffer, nome,
     return (await res.json()).entry;
 }
 
+async function apagarMateriaisDoSpec(request) {
+    const token = await professorToken(request);
+    const res = await request.get(`/api/admin/library?courseId=${COURSE}`, { headers: { 'x-admin-session': token } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    const sobras = (await res.json()).filter(item => MATERIAIS_DO_SPEC.includes(item.name) && !String(item.id).startsWith('seed_lib_'));
+    for (const item of sobras) {
+        const apagar = await request.post('/api/admin/library/delete', { headers: { 'x-admin-session': token }, data: { id: item.id, courseId: COURSE, scope: 'course' } });
+        expect(apagar.ok(), await apagar.text()).toBeTruthy();
+    }
+}
+
 // Login pelo formulário: o acesso rápido refaz a semente.
 async function entrarComoAluno(browser) {
     const context = await browser.newContext(MOBILE);
@@ -53,6 +72,11 @@ async function entrarComoAluno(browser) {
 
 test.beforeEach(async ({ request }) => {
     await request.post('/api/test/seed');
+    await apagarMateriaisDoSpec(request);
+});
+
+test.afterEach(async ({ request }) => {
+    await apagarMateriaisDoSpec(request);
 });
 
 test('[UC-PACOTE-006] "Materiais deste módulo": só a Biblioteca do módulo, PDF em nova aba, baixar, teclado e axe a 375 px', async ({ browser, request }) => {
@@ -64,6 +88,7 @@ test('[UC-PACOTE-006] "Materiais deste módulo": só a Biblioteca do módulo, PD
 
     const { context, page } = await entrarComoAluno(browser);
     try {
+        await exigirLeitorDePdf(page);
         await page.goto(`/aluno/modulos?unidade=${UNIT}`);
         await expect(page.locator('article.prose-iclass')).toBeVisible({ timeout: 15000 });
         const cartao = page.getByTestId('materiais-do-modulo');

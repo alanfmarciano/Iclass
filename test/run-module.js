@@ -217,7 +217,9 @@ function runSetup() {
   const steps = [
     ['Dependencias do servidor', NPM, ['install']],
     ['Dependencias da interface', NPM, ['--prefix', 'web', 'install']],
-    ['Navegador automatizado Chromium', NODE, [playwrightCli(), 'install', 'chromium']],
+    // Apenas o Chromium completo (use.channel 'chromium' do playwright.config.js, com leitor
+    // de PDF, o mesmo que browserAvailable procura); o headless shell nao e usado.
+    ['Navegador automatizado Chromium', NODE, [playwrightCli(), 'install', 'chromium', '--no-shell']],
   ];
   for (const [label, command, args] of steps) {
     console.log(`\n=== ${label} ===`);
