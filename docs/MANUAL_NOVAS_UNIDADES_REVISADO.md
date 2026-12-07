@@ -6,7 +6,9 @@
 > - **Seções 16 a 21**: o formato para o IClass (como entregar). Quem só entrega material pronto pode começar pela seção 16.
 > - **Seções 22 a 29**: listas de conferência, pedidos prontos para uma IA e o resumo.
 >
-> Quem entrega a apostila como uma página HTML com partes interativas (exercício que confere a resposta, simulador, animação) segue também o [guia do material web](./GUIA_MATERIAL_WEB.md).
+> Quem entrega a apostila como página HTML com visual próprio ou partes interativas (exercício que confere a resposta, simulador, animação) segue também o [guia do material web](./GUIA_MATERIAL_WEB.md) (veja a seção 19).
+>
+> Este manual e o guia do material web ficam na pasta `docs` do código do IClass (não vêm no pacote instalado na escola). Para passar a quem prepara o material, mande os dois arquivos juntos.
 
 ### Termos usados neste manual
 
@@ -707,17 +709,21 @@ Há dois caminhos. Nos dois, a apostila é escrita no Markdown da seção 18.
 
 ### Material feito fora do IClass (equipe de conteúdo, gerador de material, IA)
 
-Entregue a **pasta da unidade** (seção 17), ou o ZIP dela. Quem importa é o administrador, ou o professor que tem a permissão **Gerenciar cursos**, no painel do IClass. Na importação:
+Entregue a **pasta da unidade** (seção 17), ou o ZIP dela. Quem importa é o administrador, ou o professor que tem a permissão **Gerenciar cursos**, no painel do IClass.
+
+> **Situação nesta versão:** a tela que importa a pasta da unidade ainda está sendo feita e chega numa próxima atualização do IClass, em **Cursos e turmas**. O IClass já sabe ler a pasta do jeito das seções 17 a 21, e essa tela vai seguir essas regras: a pasta pode ser preparada desde já. Hoje o botão **Importar curso** de **Cursos e turmas** só aceita o pacote exportado de outro IClass (**Exportar curso**), não a pasta da unidade.
+
+Na importação:
 
 - cada pasta de módulo vira um módulo do curso e a ficha vira a disciplina (nome, sigla, carga horária);
 - cada apostila vira uma unidade de leitura do aluno;
 - PDFs, planilhas e anexos vão para a Biblioteca do módulo, onde o aluno baixa;
 - a versão do professor e o material da equipe ficam guardados e escondidos dos alunos (por enquanto a Biblioteca não mostra os arquivos escondidos nem para a equipe: guarde a pasta original);
-- a apostila HTML com partes interativas abre como foi feita, numa área protegida (seção 19).
+- a apostila HTML com programa, visual próprio (`<style>` ou folha de estilo) ou partes interativas abre como foi feita, numa área protegida, e é o que o aluno vê primeiro (seção 19).
 
-A importação gera um relatório do que entrou e do que ficou de fora, com os avisos (nome fora do padrão, imagem que falta, link quebrado). Ela é tudo ou nada: se algo der errado, nada é gravado. Depois de importar, o professor confere com **Ver como aluno** e libera as apostilas para a turma em **Materiais e liberação**.
+A importação gera um relatório do que entrou e do que ficou de fora, com os avisos (nome fora do padrão, imagem que falta, link quebrado, arquivo grande demais). Ela é tudo ou nada: se algo der errado, nada é gravado. Depois de importar, o professor confere com **Ver como aluno** e libera as apostilas para a turma em **Materiais e liberação**.
 
-Quem entrega a pasta **não** escolhe nomes internos: o IClass cria sozinho o nome de cada apostila (como `Apostila_LOGP_SA1_1`), o índice do curso e os dados do portal do aluno. Não existe comando para gerar dados nem índice HTML para atualizar.
+Quem entrega a pasta **não** escolhe nomes internos: o IClass cria sozinho o nome de cada apostila (como `Apostila_LOGP_SA1_1_mxcmarg8`, em que o fim é uma etiqueta que muda a cada importação), o índice do curso e os dados do portal do aluno. Não existe comando para gerar dados nem índice HTML para atualizar.
 
 ### Material escrito no próprio IClass
 
@@ -762,14 +768,19 @@ minha-unidade/                  a pasta (ou o ZIP dela) que vai para o IClass
 
 1. **Pastas de módulo**: o prefixo do perfil seguido do número. No perfil padrão: `SA1`, `SA01`, `sa-1`, `SA1_Algoritmos` ou `Situação de Aprendizagem 1`. O que vem depois do número é o título do módulo (`SA1 · Algoritmos`). Maiúsculas, acentos, `_`, `-`, `.` e espaço não fazem diferença.
 2. **Ficha** (opcional): `FICHA_UC_<SIGLA>.md` na raiz, só uma por pasta (veja o exemplo abaixo). Sem ficha, a importação usa o nome da pasta e avisa.
-3. **Apostila**: um `.md` por unidade de leitura, com o título no primeiro `# Título`. Várias apostilas na mesma pasta de módulo viram várias unidades, na ordem do nome do arquivo. A mesma apostila em outro formato conta uma vez só: com `apostila.md`, `apostila_autocontido.html` e `apostila.pdf`, o texto é o do `.md` e o PDF vai para a Biblioteca; um `apostila.html` com partes interativas vira a página web da mesma unidade (seção 19). Prefira sempre o `.md`; só com `.html`, veja a seção 19.
+3. **Apostila**: um `.md` por unidade de leitura, com o título no primeiro `# Título`. Várias apostilas na mesma pasta de módulo viram várias unidades, na ordem do nome do arquivo. A mesma apostila em outro formato conta uma vez só: mesmo nome com outra extensão, nome terminado em `_autocontido`, `_standalone`, `_offline`, `_aluno` ou `_principal`, ou um HTML com o mesmo título do `.md`. O texto da unidade é o do `.md` e o PDF vai para a Biblioteca do módulo. O HTML depende do que tem dentro (seção 19):
+   - **com programa, estilo próprio ou partes interativas** (`<script>`, `<style>`, folha de estilo, campo, botão...), ele vira a **página web** da unidade, e **é ela que o aluno abre primeiro**; o texto do `.md` fica no botão **Versão em texto**. Com `apostila.md`, `apostila_autocontido.html` (com `<style>`, como quase todo HTML autocontido) e `apostila.pdf`, o aluno abre primeiro o `apostila_autocontido.html`, como foi feito. Entre dois HTML assim, vale o de nome sem sufixo (`apostila.html` antes de `apostila_autocontido.html`);
+   - **sem nada disso** (só texto, tabelas e imagens), ele fica de fora, e vale o `.md`.
+
+   Para o aluno abrir direto o texto do `.md` no leitor do IClass (com o tema, o tamanho da letra e as anotações dele), entregue o `.md` e o PDF sem a versão HTML com estilo. Só com `.html`, veja a seção 19.
 4. **Imagens e links**: caminhos relativos à apostila (`imagens/fluxograma.svg`, `anexos/lista-de-exercicios.pdf`). Nome com espaço vai entre `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila cita fica de fora. O link para outra apostila da pasta vira o endereço dela no leitor do aluno.
-5. **Anexos**: PDF, planilha (`.xlsx`, `.csv`), documento (`.docx`, `.odt`) e apresentação (`.pptx`) vão para a Biblioteca do módulo, para o aluno baixar. Tipos que o IClass não mostra direto (`.py`, `.ino`...) vão dentro de um ZIP.
+5. **Anexos**: PDF, planilha (`.xlsx`, `.csv`), documento (`.docx`, `.odt`), apresentação (`.pptx`) e vídeo (`.mp4`, `.webm`) vão para a Biblioteca do módulo, para o aluno baixar. Tipos que o IClass não mostra direto (`.py`, `.ino`, `.mp3`...) vão dentro de um ZIP.
 6. **Professor e equipe**: tudo dentro de `_professor/` ou com nome terminado em `_professor` (`apostila_professor.md`) fica escondido dos alunos. Material de apoio pelo nome (`rubrica`, `gabarito`, `plano de aula`, `plano de ensino`, `critérios de avaliação`, no começo ou no fim do nome) também: nunca vira unidade e vai escondido para a Biblioteca do módulo. O relatório lista esses arquivos em "Só para a equipe".
-7. **Página com programa**: a apostila HTML interativa e o simulador (`simuladores/<nome>/index.html`) abrem como foram feitos, numa área protegida (seção 19).
-8. **Fica de fora**: programas (`.exe`, `.bat`, `.jar`...), `README`, `LEIAME`, `CHANGELOG` e `checklist`. Estilo, programa e fonte de uma página HTML (`.css`, `.js`, numa pasta comum como `assets/`) só vão dentro da página web que os usa.
+7. **Página web**: a apostila HTML com programa, estilo próprio ou partes interativas e o simulador (`simuladores/<nome>/index.html`) abrem como foram feitos, numa área protegida (seção 19).
+8. **Fica de fora**: programas (`.exe`, `.bat`, `.jar`...) e os arquivos `.md` ou `.html` chamados `README`, `LEIAME`, `LEIA-ME`, `CHANGELOG`, `checklist`, `LICENSE` ou `licença` (só o nome inteiro: `Checklist_SA1.md` vira apostila; ponha-o em `_professor/`). Com outra extensão, como `LEIAME.txt` ou `README.pdf`, o arquivo vai para a Biblioteca como qualquer anexo, e o aluno vê. Estilo, programa e fonte de uma página HTML (`.css`, `.js`, numa pasta comum como `assets/`) só vão dentro da página web que os usa.
 9. **Manifesto** (opcional): `manifesto.json` com `{"arquivos": [{"caminho": "...", "sha256": "..."}]}` ou um `SHA256SUMS` no formato do `sha256sum`. Arquivo diferente ou faltando vira aviso.
 10. **Nada recusa a pasta**: nome fora do padrão, ficha faltando ou link quebrado viram avisos no relatório. Só é recusada a pasta sem nada para os alunos (sem apostila, PDF, planilha ou documento).
+11. **Tamanho**: o que a importação leva para o IClass tem no máximo 200 MB e 5.000 arquivos, e cada arquivo no máximo 200 MB (a página web conta com tudo o que ela usa). O que passa disso fica de fora, com aviso no relatório; a página web grande demais fica de fora, e a unidade dela fica só com o texto. Vídeo e som pesam: prefira vídeos curtos e comprimidos e deixe de fora o que não é material do aluno.
 
 A pasta da unidade pode vir dentro de outras (`Pacote/LOGP/...` num ZIP): o IClass desce até a pasta que tem a ficha ou as pastas de módulo.
 
@@ -828,7 +839,8 @@ A apostila é Markdown comum (o do GitHub). Tudo desta seção vale no **leitor 
 - **Imagens**: `![descrição da imagem](imagens/arquivo.svg)`. Escreva sempre a descrição: é o que o leitor de tela lê para o aluno que não enxerga a imagem.
 - **Mostrar e esconder**: `<details><summary>Ver resposta</summary>`, uma linha em branco, o texto (com Markdown) e `</details>` depois de outra linha em branco.
 - **Outros**: `~~riscado~~`, `<sub>`, `<sup>`, `<kbd>Ctrl</kbd>` e `<mark>destaque</mark>`.
-- **O que não entra**: o HTML da apostila perde `style` e `class` (o visual é o do IClass), e `<script>`, `<iframe>`, `<style>` e `<svg>` escritos no meio do texto saem (o desenho SVG vai como arquivo de imagem). Nota de rodapé (`[^1]`) não é aceita: aparece como texto. Diagrama escrito como código (Mermaid) não é desenhado: mande o diagrama como imagem (SVG ou PNG).
+- **O que não entra**: o HTML da apostila perde `style` e `class` (o visual é o do IClass), e `<script>`, `<iframe>`, `<style>` e `<svg>` escritos no meio do texto saem (o desenho SVG vai como arquivo de imagem). Diagrama escrito como código (Mermaid) não é desenhado: mande o diagrama como imagem (SVG ou PNG).
+- **Nota de rodapé** (`[^1]`) não existe no IClass: não use. A nota com frase aparece como texto comum, com o `[^1]` à vista; a nota com uma palavra só ou com um endereço (`[^1]: https://...`), sozinha no parágrafo, é pior: o `[^1]` do texto vira um link e o texto da nota some. Marque a chamada com `(1)` e escreva as notas numa lista numerada no fim da apostila, numa seção `## Notas` ou `## Fontes` (o endereço escrito na lista vira link).
 
 ### Blocos de código
 
@@ -900,24 +912,39 @@ $$
 ```
 
 - A fórmula não atravessa parágrafo, não tem crase dentro e tem no máximo 2.000 caracteres.
-- O IClass entende um subconjunto do LaTeX (tabela abaixo). O que ele não entende (`\begin{...}`, `&`, `\\`, um comando que não está na tabela) aparece como o LaTeX escrito, em letra de código, para o professor ver e corrigir. Para uma fórmula mais complexa, use uma imagem.
+- O IClass entende o LaTeX da tabela abaixo, e só ele. O que ele não entende (`\begin{...}`, `&`, `\\`, um comando que não está na tabela) aparece como o LaTeX escrito, em letra de código, para o professor ver e corrigir. Para uma fórmula mais complexa (matriz, sistema de equações, fórmula alinhada), use uma imagem.
+- **Fórmula que termina numa letra maiúscula solta**, depois de espaço ou parêntese (`= F$`, `\cdot I$`), pode ser lida como preço em moeda (como em `de 5 para R$`) e ficar como texto, com os cifrões à vista e sem aviso nenhum. Isso acontece, por exemplo, quando ela tem uma palavra (duas letras minúsculas seguidas, também dentro de `\text{}` ou `\mathrm{}`), quando não tem sinal de conta (`=`, `+`, `-`, `\cdot`...) ou quando vem um número logo depois do último `$`. Para não depender disso, ponha a última letra entre chaves (`$\text{força} = {F}$`) ou escreva a fórmula de modo que ela não termine na letra solta (`$F = \text{força}$`). Os exemplos estão na tabela "Fórmula ou texto".
 
 ### Comandos aceitos nas fórmulas
 
 | O que | Escreva | Exemplo |
 |---|---|---|
-| Potência e índice | `x^2`, `x_1`, `a_{n+1}` | `$x^2 + y^2$`, `$H_2O$` |
-| Fração | `\frac{a}{b}`, `\dfrac{a}{b}`, `\tfrac{a}{b}` | `$\frac{1}{2}$` |
+| Potência, índice e linha | `x^2`, `x_1`, `a_{n+1}`, `f'(x)` | `$x^2 + y^2$`, `$H_2O$`, `$f'(x) = 2x$` |
+| Fração | `\frac{a}{b}`, `\dfrac{a}{b}`, `\tfrac{a}{b}`, `\cfrac{a}{b}` | `$\frac{1}{2}$` |
 | Raiz | `\sqrt{x}`, `\sqrt[3]{x}` | `$\sqrt{2}$`, `$\sqrt[3]{8} = 2$` |
-| Letras gregas | `\alpha`, `\beta`, `\pi`, `\theta`, `\Delta`, `\Omega` | `$2\pi r$`, `$\Delta t$` |
-| Sinais | `\cdot`, `\times`, `\div`, `\pm`, `\le`, `\ge`, `\neq`, `\approx`, `\infty`, `\to` | `$a \cdot b$`, `$x \le 10$`, `$x \to \infty$` |
-| Somatório, produtório, integral e limite | `\sum_{i=1}^{n}`, `\prod_{i=1}^{n}`, `\int_0^1`, `\lim_{x \to 0}` | `$\sum_{i=1}^{n} x_i$`, `$\int_0^1 x\,dx$`, `$\lim_{x \to 0} f(x)$` |
-| Funções | `\sin`, `\cos`, `\tan`, `\log`, `\ln`, `\exp` | `$\sin(x)$`, `$\log_2 8 = 3$` |
-| Texto dentro da fórmula | `\text{tempo}`, `\mathrm{kg}`, `\operatorname{mdc}` | `$v = \frac{\text{distância}}{\text{tempo}}$` |
-| Conjuntos | `\mathbb{R}`, `\mathbb{N}`, `\mathbb{Z}`, `\in` | `$x \in \mathbb{R}$` |
-| Parênteses que crescem | `\left( x \right)` | `$\left( \frac{a}{b} \right)$` |
-| Acentos | `\bar{x}`, `\overline{x}`, `\vec{v}`, `\hat{y}` | `$\vec{v}$`, `$\bar{x}$` |
-| Espaços | `a \, b`, `a \; b`, `a \quad b` | `$a \quad b$` |
+| Letras gregas minúsculas | `\alpha`, `\beta`, `\gamma`, `\delta`, `\epsilon`, `\varepsilon`, `\zeta`, `\eta`, `\theta`, `\vartheta`, `\iota`, `\kappa`, `\lambda`, `\mu`, `\nu`, `\xi`, `\pi`, `\varpi`, `\rho`, `\varrho`, `\sigma`, `\varsigma`, `\tau`, `\upsilon`, `\phi`, `\varphi`, `\chi`, `\psi`, `\omega` | `$2\pi r$`, `$\lambda = \frac{v}{f}$`, `$\sigma^2$` |
+| Letras gregas maiúsculas | `\Gamma`, `\Delta`, `\Theta`, `\Lambda`, `\Xi`, `\Pi`, `\Sigma`, `\Upsilon`, `\Phi`, `\Psi`, `\Omega` | `$\Delta t$`, `$R = 10\,\Omega$` |
+| Contas | `\cdot`, `\times`, `\div`, `\pm`, `\mp`, `\ast`, `\star`, `\circ`, `\bullet`, `\oplus`, `\otimes` | `$a \cdot b$`, `$x = 2 \pm 1$` |
+| Comparação | `\le`, `\leq`, `\ge`, `\geq`, `\neq`, `\ne`, `\approx`, `\equiv`, `\sim`, `\simeq`, `\cong`, `\propto`, `\ll`, `\gg`, `\lt`, `\gt` | `$x \le 10$`, `$\pi \approx 3,14$` |
+| Setas | `\to`, `\rightarrow`, `\leftarrow`, `\leftrightarrow`, `\Rightarrow`, `\Leftarrow`, `\Leftrightarrow`, `\implies`, `\iff`, `\mapsto`, `\uparrow`, `\downarrow` | `$x \to \infty$`, `$a > b \Rightarrow b < a$` |
+| Conjuntos e lógica | `\in`, `\notin`, `\ni`, `\subset`, `\subseteq`, `\supset`, `\supseteq`, `\cup`, `\cap`, `\setminus`, `\emptyset`, `\varnothing`, `\forall`, `\exists`, `\neg`, `\lnot`, `\land`, `\wedge`, `\lor`, `\vee` | `$x \in A \cup B$`, `$\forall x \in \mathbb{N}$` |
+| Conjuntos de números | `\mathbb{N}`, `\mathbb{Z}`, `\mathbb{Q}`, `\mathbb{R}`, `\mathbb{C}`, `\mathbb{P}`, `\mathbb{H}` | `$x \in \mathbb{R}$` |
+| Outros símbolos | `\infty`, `\partial`, `\nabla`, `\ell`, `\hbar`, `\degree`, `\prime`, `\angle`, `\triangle`, `\perp`, `\parallel`, `\therefore`, `\because` | `$90^\circ$`, `$\frac{\partial f}{\partial x}$` |
+| Reticências e barras | `\ldots`, `\dots`, `\cdots`, `\vdots`, `\ddots`, `\colon`, `\mid`, `\vert`, `\Vert` | `$1, 2, \ldots, n$`, `$a_1 + \cdots + a_n$` |
+| Delimitadores | `\langle`, `\rangle`, `\lfloor`, `\rfloor`, `\lceil`, `\rceil`, `\lbrace`, `\rbrace` | `$\lfloor x \rfloor$` |
+| Parênteses que crescem | `\left( x \right)`, `\left[ x \right]`, `\left\{ x \right\}`, `\left\langle x \right\rangle`, `\left. x \right)` | `$\left( \frac{a}{b} \right)$` |
+| Somatório e afins (limites embaixo e em cima) | `\sum_{i=1}^{n}`, `\prod_{i=1}^{n}`, `\coprod`, `\bigcup`, `\bigcap` | `$\sum_{i=1}^{n} x_i$` |
+| Integrais (limites ao lado) | `\int_0^1`, `\iint`, `\iiint`, `\oint` | `$\int_0^1 x\,dx$` |
+| Limite, máximo e afins | `\lim_{x \to 0}`, `\max`, `\min`, `\sup`, `\inf`, `\det`, `\gcd` | `$\lim_{x \to 0} f(x)$`, `$\max(a, b)$` |
+| Funções | `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, `\sinh`, `\cosh`, `\tanh`, `\coth`, `\log`, `\ln`, `\lg`, `\exp`, `\arg`, `\deg`, `\dim`, `\ker`, `\hom`, `\mod`, `\Pr` | `$\sin(x)$`, `$\log_2 8 = 3$` |
+| Texto dentro da fórmula | `\text{tempo}`, `\textrm{tempo}`, `\textnormal{tempo}`, `\mbox{tempo}`, `\textit{tempo}`, `\textbf{tempo}`, `\mathrm{kg}`, `\mathit{x}`, `\operatorname{mdc}` | `$v = \frac{\text{distância}}{\text{tempo}}$` |
+| Acentos | `\bar{x}`, `\overline{x}`, `\vec{v}`, `\hat{y}`, `\widehat{xy}`, `\tilde{x}`, `\widetilde{xy}`, `\dot{x}`, `\ddot{x}` | `$\vec{v}$`, `$\bar{x}$` |
+| Espaços | `a \, b`, `a \: b`, `a \> b`, `a \; b`, `a\ b`, `a~b`, `a \quad b`, `a \qquad b`, `a \enspace b`, `a \thinspace b`; para tirar espaço, `a \! b` e `a \negthinspace b` | `$a \quad b$` |
+
+- **Símbolos escritos com barra**: `\{`, `\}`, `\%`, `\$`, `\#`, `\&`, `\_` e `\|` (barra dupla).
+- `\textit` e `\textbf` mostram o texto sem itálico e sem negrito. `\mathbb` só vale com as letras N, Z, Q, R, C, P e H.
+- `\displaystyle`, `\textstyle`, `\limits` e `\nolimits` podem ficar na fórmula, mas não mudam nada.
+- Os parênteses que crescem aceitam `(`, `)`, `[`, `]`, `|`, `/`, `<`, `>`, `.` (nada), `\{`, `\}`, `\|`, `\langle`, `\rangle`, `\lfloor`, `\rfloor`, `\lceil`, `\rceil`, `\lbrace`, `\rbrace`, `\vert`, `\Vert`, `\uparrow` e `\downarrow` (`\left| x \right|`).
 
 ### Cifrão de dinheiro
 
@@ -944,6 +971,12 @@ Na dúvida, escreva `\$`.
 | `Custa de $5 a $10.` | texto, com os dois cifrões |
 | `Paguei \$5 e depois \$10.` | texto: "Paguei $5 e depois $10." |
 | `` Na planilha: `=$A$1*2`. `` | código: o cifrão fica dentro do código |
+| `Força: $\text{força} = F$.` | texto, com os cifrões: a fórmula termina na letra solta e tem palavra |
+| `Tensão: $\text{tensão} = R \cdot I$.` | texto, com os cifrões: a fórmula termina na letra solta e tem palavra |
+| `Força: $\text{força} = {F}$.` | fórmula, na linha do texto (a última letra entre chaves) |
+| `Tensão: $\text{tensão} = R \cdot {I}$.` | fórmula, na linha do texto (a última letra entre chaves) |
+| `Força: $F = \text{força}$.` | fórmula, na linha do texto |
+| `Peso: $\text{peso} = m \cdot g$.` | fórmula, na linha do texto (termina em letra minúscula) |
 
 ### Avisos
 
@@ -970,10 +1003,12 @@ Uma citação (`>`) que começa com o tipo do aviso entre `[!` e `]`, sozinho na
 
 ## 19. Apostila em HTML e páginas interativas
 
-- **Texto**: prefira a apostila em `.md`. Com o `.md` e o `.html` na mesma pasta, o texto é o do `.md`; se o `.html` tiver partes interativas, ele vira a página web da mesma unidade.
-- **HTML simples** (só texto, tabelas e imagens): o IClass converte para Markdown na importação. Saem programa, estilo próprio (`<style>`, `style=`, `class=`), formulário e o menu de navegação da página (Índice, Anterior, Próxima); o relatório lista o que mudou.
-- **HTML com partes interativas** (exercício que confere a resposta, simulador, animação): a página é guardada **como foi feita** e o aluno a abre numa área protegida do leitor, sem internet e sem acesso aos dados do IClass, com o texto convertido como **Versão em texto**. As regras dessa página (tudo offline, caminhos relativos, o que não funciona na área protegida, como avisar o progresso do aluno e a lista de conferência) estão no [guia do material web](./GUIA_MATERIAL_WEB.md).
-- **Simulador**: uma pasta `simuladores/<nome>/` com um `index.html`, dentro da pasta do módulo. Ele vira uma unidade própria do módulo.
+Prefira a apostila em `.md`. O que acontece com um `.html` de apostila depende do que ele tem dentro:
+
+- **Página web**: o HTML que tem qualquer um destes: `<script>`, `<style>`, `<link rel="stylesheet">`, `<input>`, `<select>`, `<textarea>`, `<button>`, `<canvas>`, `<iframe>`, `<audio>`, `<video>`, um evento como `onclick=` ou as marcas `data-iclass-secao=` e `data-iclass-atividade=`. Basta um deles: até o HTML que só tem o `<style>` do visual vira página web. A página é guardada **como foi feita** e **é ela que o aluno abre primeiro**, numa área protegida do leitor, sem internet e sem acesso aos dados do IClass. O texto (o do `.md`, quando há, ou o do HTML convertido) fica no botão **Versão em texto**, e é ele que serve à busca, à impressão e às anotações. As regras dessa página (tudo offline, caminhos relativos, o que não funciona na área protegida, como avisar o progresso do aluno e a lista de conferência) estão no [guia do material web](./GUIA_MATERIAL_WEB.md).
+- **HTML sem nada disso** (só texto, tabelas e imagens, mesmo com `style=` e `class=` nos elementos): sozinho na pasta, ele é convertido para Markdown na importação e o aluno o lê no leitor do IClass, com o visual do IClass. Saem `style=`, `class=` e o menu de navegação da página (Índice, Anterior, Próxima); a caixa com uma classe de nota, dica, importante, atenção ou cuidado vira aviso; o relatório lista o que mudou. Ao lado do `.md` da mesma apostila, ele fica de fora e vale o `.md`.
+- **Leitor do IClass ou página web**: o aluno abre a apostila direto no leitor do IClass (com o tema, o tamanho da letra e as anotações dele) quando ela não tem página web; com página web, o texto fica um clique adiante, em **Versão em texto**. Para o aluno abrir direto o texto, entregue o `.md` e o PDF sem um HTML com estilo ou programa ao lado (o `apostila_autocontido.html` costuma ter `<style>`).
+- **Simulador**: uma pasta `simuladores/<nome>/` com um `index.html`, dentro da pasta do módulo. Ele vira uma unidade própria do módulo, como página web, com uma versão em texto curta que diz o que ele é.
 
 ---
 
@@ -986,6 +1021,7 @@ Uma citação (`>`) que começa com o tipo do aviso entre `[!` e `]`, sozinho na
 - Nome do arquivo em minúsculas, sem acento e sem espaço (use hífen): `modelo-osi.svg`. Escreva o nome no Markdown exatamente como está no disco.
 - Imagem da internet (`https://...`) não aparece numa sala sem internet: ponha o arquivo na pasta.
 - Toda imagem tem descrição (`![descrição](...)`).
+- Vídeo (`.mp4` ou `.webm`) vai em `anexos/` e aparece na Biblioteca do módulo. Ele conta no tamanho máximo da importação (seção 17, regra 11): prefira vídeos curtos e comprimidos.
 
 ### Apostila guardada na pasta `content/` do IClass (curso de demonstração)
 

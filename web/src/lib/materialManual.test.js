@@ -5,18 +5,26 @@
 // leitor do aluno e da importação. Uma regra que mudar no código (linguagem nova no realce,
 // tipo de aviso, regra do cifrão, destino de um arquivo da pasta) reprova aqui até o manual
 // ser acertado, e um exemplo do manual que deixar de funcionar também.
-// [UC-CONTEUDO-007] linguagens dos blocos de código, comandos e exemplos de fórmula, cifrão
-//   de dinheiro, avisos, a árvore e a ficha da pasta da unidade, e os links do manual.
+// [UC-CONTEUDO-007] linguagens dos blocos de código, comandos e exemplos de fórmula (com a
+//   trava do '$' de moeda), cifrão de dinheiro, avisos, nota de rodapé, a árvore e a ficha da
+//   pasta da unidade, quando o HTML vira página web, as versões da apostila, o que fica de
+//   fora, os anexos, o tamanho máximo, o nome da apostila, a situação da tela de importação
+//   e os links do manual.
+// As tabelas do realce (LANGUAGES do codeHighlight.js) e das fórmulas (mathSubset.js) não
+// são exportadas: este teste lê os dois arquivos como texto e confere cada nome lido no
+// próprio código (languageFamily, texToMathml), sem mudar o leitor.
 import { describe, expect, it } from 'vitest'
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AVISOS, markdownToHtml } from './contentMarkdown'
-import { HIGHLIGHT_MAX_CHARS, LANGUAGES, languageFamily, languageLabel } from './codeHighlight'
+import { HIGHLIGHT_MAX_CHARS, languageFamily, languageLabel } from './codeHighlight'
 import { MATH_MAX_CHARS, texToMathml } from './mathSubset'
 import { planUnitPackage, sourceFromMap } from '../features/admin/importacao/ucPackagePlan'
 import { sha256Hex } from '../features/admin/importacao/sha256'
 import { openZip } from '../features/admin/importacao/zipReader'
+import { COURSE_PACKAGE_LIMITS } from '../features/admin/importacao/zipWriter'
+import { isRichHtml } from '../features/admin/importacao/unitPaginasWeb'
 
 const here = nodePath.dirname(fileURLToPath(import.meta.url))
 const REPO = nodePath.resolve(here, '../../..')
@@ -79,6 +87,37 @@ function render(markdown) {
   return new DOMParser().parseFromString(`<main>${markdownToHtml(markdown, { leitor: true })}</main>`, 'text/html').body.firstElementChild
 }
 
+// As linguagens de LANGUAGES (codeHighlight.js), lidas do arquivo. Cada nome lido passa pelo
+// languageFamily (um nome que não está na tabela dá ''), então o recorte não inventa nome; e
+// a comparação com o manual reprova o nome que faltar.
+function highlightLanguages() {
+  const source = nodeFs.readFileSync(nodePath.join(here, 'codeHighlight.js'), 'utf8').replace(/\r\n/g, '\n')
+  const block = /^(?:export )?const LANGUAGES = (?:Object\.freeze\()?\{\n([\s\S]*?)\n\}\)?$/m.exec(source)
+  expect(block, 'a tabela LANGUAGES do codeHighlight.js').not.toBeNull()
+  const names = [...block[1].matchAll(/(?:'([^']+)'|([A-Za-z0-9_$]+))\s*:\s*\[/g)].map((match) => match[1] ?? match[2])
+  for (const name of names) expect(languageFamily(name), name).not.toBe('')
+  expect(names.length).toBeGreaterThan(50)
+  return names
+}
+
+// Os comandos que o conversor de fórmulas entende: as palavras do mathSubset.js (tabelas e
+// nomes tratados no parseCommand) que viram MathML sozinhas ou com argumento, os sinais
+// depois da barra (\, \{ ...) e as letras do \mathbb. Comentário e nome interno do arquivo
+// não viram MathML e ficam de fora sozinhos.
+function supportedMath() {
+  const source = nodeFs.readFileSync(nodePath.join(here, 'mathSubset.js'), 'utf8')
+  const forms = (name) => [`\\${name}`, `\\${name} x`, `\\${name}{x}`, `\\${name}{x}{y}`, `\\${name}{R}`, `\\${name}( x \\right)`]
+  const words = [...new Set(source.match(/[A-Za-z]+/g))].filter((name) => forms(name).some((tex) => texToMathml(tex) !== null))
+  const ascii = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index)).filter((char) => !/[A-Za-z]/.test(char))
+  const symbols = ascii.filter((char) => texToMathml(`a\\${char}b`) !== null)
+  const doubleStruck = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter((letter) => texToMathml(`\\mathbb{${letter}}`) !== null)
+  const delimiters = [
+    ...ascii.filter((char) => char !== '\\' && texToMathml(`\\left${char} x \\right)`) !== null),
+    ...[...ascii, ...words].filter((name) => texToMathml(`\\left\\${name} x \\right)`) !== null).map((name) => `\\${name}`),
+  ]
+  return { words, symbols, doubleStruck, delimiters }
+}
+
 describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o IClass', () => {
   it('aponta o guia do material web e o LEIAME da pasta de unidade; todo link relativo existe', () => {
     expect(MANUAL).toContain('](./GUIA_MATERIAL_WEB.md)')
@@ -115,7 +154,7 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
         expect(code.getAttribute('class'), alias).toBe(`language-${alias}`)
       }
     }
-    expect([...documented].sort()).toEqual(Object.keys(LANGUAGES).sort())
+    expect([...documented].sort()).toEqual(highlightLanguages().sort())
     expect(new Set(documented).size).toBe(documented.length)
 
     // "Maiúsculas não fazem diferença", outra linguagem e bloco sem linguagem.
@@ -140,6 +179,27 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
     }
     expect(examples).toBeGreaterThan(10)
     expect(section('### Fórmulas')).toContain(`${MATH_MAX_CHARS.toLocaleString('pt-BR')} caracteres`)
+  })
+
+  it('a tabela de comandos tem todo comando que o conversor entende ("só ele": o resto vira código)', () => {
+    const text = `${section('### Fórmulas')}\n${section('### Comandos aceitos nas fórmulas')}`
+    expect(text).toContain('O IClass entende o LaTeX da tabela abaixo, e só ele.')
+    const { words, symbols, doubleStruck, delimiters } = supportedMath()
+    expect(words.length).toBeGreaterThan(150)
+    for (const name of words) expect(text, `\\${name} falta no manual`).toMatch(new RegExp(`\\\\${name}(?![A-Za-z])`))
+    for (const char of symbols) expect(text, `\\${char} falta no manual`).toContain(`\\${char}`)
+    for (const letter of doubleStruck) expect(text, `\\mathbb{${letter}} falta no manual`).toContain(`\\mathbb{${letter}}`)
+    const mathbb = /`\\mathbb` só vale com as letras ([A-Z, e]+)\./.exec(text)
+    expect(mathbb, 'a frase das letras do \\mathbb').not.toBeNull()
+    expect(mathbb[1].match(/[A-Z]/g).sort()).toEqual(doubleStruck)
+    // Os delimitadores dos parênteses que crescem: a lista do manual é a do conversor.
+    const line = text.split('\n').find((item) => item.startsWith('- Os parênteses que crescem aceitam'))
+    const listed = codeSpans(line).filter((span) => !span.includes(' '))
+    expect([...listed].sort()).toEqual([...new Set(delimiters)].sort())
+    for (const example of codeSpans(line).filter((span) => span.includes(' '))) expect(texToMathml(example), example).not.toBeNull()
+    // Os que ficam na fórmula sem mudar nada e o que o manual diz que não entende.
+    for (const tex of ['\\displaystyle x', '\\textstyle x', '\\sum\\limits_{i=1}^{n} x', '\\int\\nolimits_0^1 x']) expect(texToMathml(tex), tex).not.toBeNull()
+    for (const tex of ['\\begin{matrix} a \\end{matrix}', 'a & b', 'a \\\\ b', '\\mathbb{A}', '\\comandoinventado']) expect(texToMathml(tex), tex).toBeNull()
   })
 
   it('os exemplos de fórmula e de cifrão dão o que o manual diz', () => {
@@ -169,6 +229,14 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
         seen.add('texto')
         expect([!!math, !!formula, root.querySelector('code')], markdown).toEqual([false, false, null])
         expect(root.textContent, markdown).toContain('$')
+        // A fórmula que caiu na trava do '$' de moeda: com a última letra entre chaves, como
+        // o manual manda, ela vira fórmula.
+        if (/termina na letra solta/.test(result)) {
+          seen.add('trava')
+          const braced = markdown.replace(/(\s)(\p{Lu})\$/u, (_, space, letter) => `${space}{${letter}}$`)
+          expect(braced, markdown).not.toBe(markdown)
+          expect(render(braced).querySelector('math'), braced).not.toBeNull()
+        }
         // O texto entre aspas é o que o aluno lê ('\$' perde a barra).
         const quoted = /"([^"]+)"/.exec(result)
         if (quoted) expect(root.textContent.trim(), markdown).toBe(quoted[1])
@@ -176,7 +244,31 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
         throw new Error(`Resultado que o teste não conhece: "${result}"`)
       }
     }
-    expect([...seen].sort()).toEqual(['código', 'destaque', 'fórmula', 'latex', 'texto'])
+    expect([...seen].sort()).toEqual(['código', 'destaque', 'fórmula', 'latex', 'texto', 'trava'])
+    // A trava do '$' de moeda está explicada na seção das fórmulas, com as duas saídas.
+    const rule = section('### Fórmulas').split('\n').find((line) => line.startsWith('- **Fórmula que termina numa letra maiúscula solta**'))
+    expect(rule).toBeTruthy()
+    for (const markdown of codeSpans(rule).filter((span) => /^\$.+\$$/.test(span))) {
+      expect(render(`Exemplo: ${markdown}.`).querySelector('math'), markdown).not.toBeNull()
+    }
+  })
+
+  it('nota de rodapé: o manual avisa o que acontece e mostra o jeito que funciona', () => {
+    const line = section('### O básico').split('\n').find((item) => item.startsWith('- **Nota de rodapé**'))
+    expect(line).toMatch(/não existe no IClass: não use/)
+    // A nota com frase fica como texto comum, com o [^1] à vista.
+    expect(render('Texto[^1].\n\n[^1]: Uma frase da nota.').textContent).toContain('[^1]: Uma frase da nota.')
+    // Com uma palavra ou um endereço, o [^1] vira link e o texto da nota some.
+    for (const note of ['Wikipedia', 'https://exemplo.org/pagina']) {
+      const root = render(`Texto[^1].\n\n[^1]: ${note}`)
+      expect(root.querySelector('a')?.textContent, note).toBe('^1')
+      expect(root.textContent, note).not.toContain(note.replace('https://', ''))
+    }
+    // O jeito do manual: (1) no texto e a lista numerada no fim, numa seção de notas.
+    expect(codeSpans(line)).toEqual(expect.arrayContaining(['(1)', '## Notas', '## Fontes']))
+    const root = render('# Apostila\n\nTexto (1).\n\n## Notas\n\n1. https://exemplo.org/pagina\n')
+    expect(root.textContent).toContain('Texto (1).')
+    expect(root.querySelector('ol > li > a[href="https://exemplo.org/pagina"]')).not.toBeNull()
   })
 
   it('o cifrão de dinheiro escrito como a seção ensina nunca vira fórmula', () => {
@@ -327,5 +419,196 @@ describe('[UC-CONTEUDO-007] a pasta da unidade do manual é importada como o man
     const pageUnit = curso.structure.flatMap((module) => module.units).find((unit) => unit.files.length)
     const zip = plan.files.find((file) => file.caminho === `midia/uploads/${pageUnit.files[0].path.slice('/uploads/'.length)}`)
     expect((await openZip(new Blob([zip.data]))).files.map((file) => file.path).sort()).toEqual(['app.js', 'index.html'])
+
+    // O nome que o IClass dá à apostila (seção 16): o do exemplo, com a etiqueta do fim que
+    // muda a cada importação (a hora da montagem).
+    const example = /\(como `(Apostila_[A-Za-z0-9_]+)`, em que o fim é uma etiqueta que muda a cada importação\)/.exec(section('## 16. Como o material entra no IClass'))
+    expect(example, 'o exemplo do nome da apostila na seção 16').not.toBeNull()
+    const tag = example[1].split('_').pop()
+    expect(curso.structure[0].units[0].apostilaKey).toBe(example[1].replace(new RegExp(`${tag}$`), (0).toString(36)))
+    const again = await planUnitPackage(sourceFromMap(map, { name: 'minha-unidade.zip' }), { now: parseInt(tag, 36) })
+    expect(again.manifest.curso.structure[0].units[0].apostilaKey).toBe(example[1])
+  })
+})
+
+// Uma pasta de unidade montada com o que as seções 16, 17 e 19 dizem, passada pelo
+// planejador da importação com o perfil padrão.
+const page = (title, body = '', head = '') => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head>`
+  + `<body><h1>${title}</h1><p>Texto da apostila para o aluno ler com calma, com exemplos e explicação.</p>${body}</body></html>`
+const VOID_TAGS = new Set(['input', 'link'])
+// O trecho de HTML com a marca que o manual cita ('<style>', 'onclick=', 'data-iclass-secao=').
+function markerHtml(marker) {
+  if (marker.endsWith('=')) return `<p ${marker}"s1">Parte da página.</p>`
+  const tag = /^<([a-z]+)/.exec(marker)[1]
+  return VOID_TAGS.has(tag) ? marker : `${marker}</${tag}>`
+}
+const PDF = enc('%PDF-1.4\n%\n')
+const MP4 = new Uint8Array([0, 0, 0, 0x18, ...enc('ftypmp42'), 0, 0, 0, 0])
+const WEBM = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4])
+const FICHA = enc('# Ficha\n\n| Campo | Valor |\n|---|---|\n| Unidade curricular | Unidade de teste |\n| Sigla | TST |\n')
+
+function lineOf(text, start) {
+  const line = text.split('\n').find((item) => item.trimStart().startsWith(start))
+  expect(line, `o manual não tem a linha que começa com "${start}"`).toBeTruthy()
+  return line
+}
+
+async function planFolder(files, options = {}) {
+  const map = { 'Unidade/FICHA_UC_TST.md': FICHA }
+  for (const [path, data] of Object.entries(files)) map[`Unidade/${path}`] = typeof data === 'string' ? enc(data) : data
+  const plan = await planUnitPackage(sourceFromMap(map, { name: 'unidade.zip' }), { now: 0, ...options })
+  const units = (folder) => plan.manifest.curso.structure.find((module) => module.id === `TST_${folder.split('_')[0]}`)?.units || []
+  const content = (unit) => new TextDecoder().decode(plan.files.find((file) => file.caminho === `conteudo/${unit.apostilaKey}.md`).data)
+  const library = (path) => plan.report.biblioteca.find((item) => item.origem === path)
+  const left = (path) => plan.report.foraDoPacote.some((item) => item.caminho === path)
+  const warnings = (codigo) => plan.report.avisos.filter((item) => item.codigo === codigo)
+  return { plan, units, content, library, left, warnings }
+}
+
+describe('[UC-CONTEUDO-007] o HTML, as versões, o que fica de fora e o tamanho são como o manual diz', () => {
+  it('seção 19: o HTML com qualquer marca da lista vira página web; o HTML só com style= e class= é convertido', async () => {
+    const s19 = section('## 19. Apostila em HTML e páginas interativas')
+    const markers = codeSpans(lineOf(s19, '- **Página web**').split('Basta um deles')[0])
+    expect(markers).toEqual(expect.arrayContaining(['<script>', '<style>', '<link rel="stylesheet">', '<button>', 'onclick=', 'data-iclass-secao=']))
+    const plain = [...new Set(codeSpans(lineOf(s19, '- **HTML sem nada disso**')).filter((span) => span.endsWith('=')))]
+    expect(plain).toEqual(['style=', 'class='])
+    // A lista do manual é a da regra do IClass (isRichHtml), nas duas direções: cada marca de
+    // HTML comum que faz a página web está na lista, e nenhuma da lista deixa de fazer.
+    const candidates = ['<script>', '<style>', '<link rel="stylesheet">', '<link rel="icon">', '<input>', '<select>', '<textarea>', '<button>',
+      '<canvas>', '<iframe>', '<audio>', '<video>', '<object>', '<embed>', '<form>', '<svg>', '<details>', '<table>', '<img>', '<noscript>',
+      '<template>', '<math>', 'onclick=', 'onload=', 'oninput=', 'style=', 'class=', 'id=', 'data-iclass-secao=', 'data-iclass-atividade=', 'data-tema=']
+    for (const candidate of candidates) {
+      const rich = isRichHtml(page('Teste', markerHtml(candidate)))
+      if (/^on[a-z]+=$/.test(candidate)) expect(rich, candidate).toBe(true)
+      else expect(markers.includes(candidate), `${candidate}: ${rich ? 'faz' : 'não faz'} página web`).toBe(rich)
+    }
+    expect(isRichHtml(page('Teste', markerHtml('style=') + markerHtml('class=')))).toBe(false)
+    const files = {}
+    markers.forEach((marker, index) => { files[`SA${index + 1}_Marca/apostila.html`] = page(`Página ${index + 1}`, markerHtml(marker)) })
+    const plainFolder = `SA${markers.length + 1}_Simples`
+    files[`${plainFolder}/apostila.html`] = page('Apostila simples', `<p ${plain.map((attribute) => `${attribute}"destaque"`).join(' ')}>Texto com visual nos elementos.</p>`)
+    const { units, content } = await planFolder(files)
+    markers.forEach((marker, index) => {
+      const [unit] = units(`SA${index + 1}_Marca`)
+      expect(unit?.files[0], marker).toMatchObject({ type: 'pagina-web', entrada: 'apostila.html' })
+    })
+    const [simple] = units(plainFolder)
+    expect(simple.files).toEqual([])
+    expect(content(simple)).toContain('Texto com visual nos elementos.')
+    expect(content(simple)).not.toMatch(/style=|class=/)
+  })
+
+  it('seção 17, regra 3: as versões da mesma apostila contam uma vez; o HTML com estilo vira a página web que o aluno abre primeiro', async () => {
+    const rule = lineOf(section('### Regras da pasta'), '3. **Apostila**')
+    const suffixes = codeSpans(rule).filter((span) => /^_[a-z]+$/.test(span))
+    expect(suffixes).toEqual(['_autocontido', '_standalone', '_offline', '_aluno', '_principal'])
+    const example = lineOf(section('### Regras da pasta'), '- **com programa, estilo próprio ou partes interativas**')
+    expect(example).toContain('Com `apostila.md`, `apostila_autocontido.html` (com `<style>`, como quase todo HTML autocontido) e `apostila.pdf`, o aluno abre primeiro o `apostila_autocontido.html`')
+    expect(example).toContain('vale o de nome sem sufixo (`apostila.html` antes de `apostila_autocontido.html`)')
+    const styled = (title) => page(title, '', '<style>h1 { color: #333 }</style>')
+    const files = {
+      'SA1_Exemplo/apostila.md': '# Apostila do exemplo\n\nTexto do Markdown.\n',
+      'SA1_Exemplo/apostila_autocontido.html': styled('Apostila do exemplo'),
+      'SA1_Exemplo/apostila.pdf': PDF,
+      'SA2_Dois/apostila.md': '# Apostila dois\n\nTexto do Markdown.\n',
+      'SA2_Dois/apostila.html': page('Apostila dois', '<script>window.passo = 1</script>'),
+      'SA2_Dois/apostila_autocontido.html': styled('Apostila dois'),
+      'SA3_Simples/apostila.md': '# Apostila três\n\nTexto do Markdown.\n',
+      'SA3_Simples/apostila.html': page('Apostila três'),
+      'SA4_Titulo/aula.md': '# Redes locais\n\nTexto do Markdown.\n',
+      'SA4_Titulo/material-web.html': page('Redes locais'),
+    }
+    suffixes.forEach((suffix, index) => {
+      files[`SA${5 + index}_Sufixo/aula.md`] = `# Aula ${index}\n\nTexto.\n`
+      files[`SA${5 + index}_Sufixo/aula${suffix}.html`] = page(`Outro título ${index}`)
+    })
+    const { units, content, library, left } = await planFolder(files)
+    const [first] = units('SA1_Exemplo')
+    expect(units('SA1_Exemplo')).toHaveLength(1)
+    expect(first.files[0]).toMatchObject({ type: 'pagina-web', entrada: 'apostila_autocontido.html' })
+    expect(content(first)).toContain('Texto do Markdown.')
+    expect(library('SA1_Exemplo/apostila.pdf')).toMatchObject({ escondido: false, modulo: 'TST_SA1' })
+    expect(units('SA2_Dois')[0].files[0]).toMatchObject({ type: 'pagina-web', entrada: 'apostila.html' })
+    expect(units('SA3_Simples')).toHaveLength(1)
+    expect(units('SA3_Simples')[0].files).toEqual([])
+    expect(left('SA3_Simples/apostila.html')).toBe(true)
+    expect(units('SA4_Titulo')).toHaveLength(1)
+    expect(left('SA4_Titulo/material-web.html')).toBe(true)
+    suffixes.forEach((suffix, index) => {
+      expect(units(`SA${5 + index}_Sufixo`), suffix).toHaveLength(1)
+      expect(left(`SA${5 + index}_Sufixo/aula${suffix}.html`), suffix).toBe(true)
+    })
+  })
+
+  it('seção 17, regras 5 e 8: anexos, vídeo e o que fica de fora pelo nome', async () => {
+    const rules = section('### Regras da pasta')
+    const attachments = lineOf(rules, '5. **Anexos**')
+    expect(codeSpans(attachments)).toEqual(expect.arrayContaining(['.mp4', '.webm', '.py', '.mp3']))
+    const out = lineOf(rules, '8. **Fica de fora**')
+    const names = codeSpans(out).filter((span) => /^[^./]+$/.test(span))
+    expect(names).toEqual(['README', 'LEIAME', 'LEIA-ME', 'CHANGELOG', 'checklist', 'LICENSE', 'licença'])
+    const exactOnly = codeSpans(out).find((span) => /^Checklist_/.test(span))
+    const visible = codeSpans(out).filter((span) => /^[A-Z]+\.(txt|pdf)$/.test(span))
+    expect(visible).toEqual(['LEIAME.txt', 'README.pdf'])
+    const files = {
+      'SA1_Anexos/apostila.md': '# Apostila\n\nTexto.\n',
+      'SA1_Anexos/anexos/aula.mp4': MP4,
+      'SA1_Anexos/anexos/aula.webm': WEBM,
+      'SA1_Anexos/anexos/programa.py': 'print("oi")\n',
+      'SA1_Anexos/anexos/som.mp3': enc('ID3 som'),
+      [`SA1_Anexos/${exactOnly}`]: '# Lista de conferência\n\n- [ ] Item.\n',
+      'SA1_Anexos/LEIAME.txt': 'Leia antes.\n',
+      'SA1_Anexos/README.pdf': PDF,
+    }
+    names.forEach((name) => { files[`SA1_Anexos/${name}.md`] = `# ${name}\n\nTexto.\n`; files[`SA1_Anexos/${name}.html`] = page(name) })
+    const { units, library, left } = await planFolder(files)
+    expect(library('SA1_Anexos/anexos/aula.mp4')).toMatchObject({ escondido: false, compactado: false })
+    expect(library('SA1_Anexos/anexos/aula.webm')).toMatchObject({ escondido: false, compactado: false })
+    expect(library('SA1_Anexos/anexos/programa.py')).toMatchObject({ escondido: false, compactado: true })
+    expect(library('SA1_Anexos/anexos/som.mp3')).toMatchObject({ escondido: false, compactado: true })
+    for (const name of names) {
+      expect(left(`SA1_Anexos/${name}.md`), name).toBe(true)
+      expect(left(`SA1_Anexos/${name}.html`), name).toBe(true)
+    }
+    expect(units('SA1_Anexos').map((unit) => unit.name)).toEqual(['Apostila', 'Lista de conferência'])
+    for (const name of visible) expect(library(`SA1_Anexos/${name}`), name).toMatchObject({ escondido: false, modulo: 'TST_SA1' })
+  })
+
+  it('seção 17, regra 11: o tamanho máximo do manual é o da importação, e o que passa fica de fora com aviso', async () => {
+    const MB = 1024 * 1024
+    const rule = lineOf(section('### Regras da pasta'), '11. **Tamanho**')
+    expect(rule).toContain(`no máximo ${COURSE_PACKAGE_LIMITS.maxBytes / MB} MB e ${COURSE_PACKAGE_LIMITS.maxEntries.toLocaleString('pt-BR')} arquivos`)
+    expect(rule).toContain(`cada arquivo no máximo ${COURSE_PACKAGE_LIMITS.maxEntryBytes / MB} MB`)
+    // Com limites pequenos: o anexo grande e a página web grande ficam de fora, com aviso, e a
+    // unidade da página fica só com o texto.
+    const big = enc(`%PDF-1.4\n${'x'.repeat(6000)}`)
+    const bigPage = page('Página pesada', '', `<style>${'p { color: #333 }\n'.repeat(400)}</style>`)
+    const one = await planFolder({ 'SA1_Grande/apostila.md': '# Apostila\n\nTexto.\n', 'SA1_Grande/anexos/grande.pdf': big, 'SA2_Pagina/apostila.html': bigPage }, { limits: { maxEntryBytes: 4000 } })
+    expect(one.left('SA1_Grande/anexos/grande.pdf')).toBe(true)
+    expect(one.warnings('grande_demais')).toHaveLength(1)
+    expect(one.units('SA2_Pagina')[0].files).toEqual([])
+    expect(one.content(one.units('SA2_Pagina')[0])).toContain('Texto da apostila para o aluno ler')
+    expect(one.warnings('pagina_web_grande')).toHaveLength(1)
+    const total = await planFolder({ 'SA1_Grande/apostila.md': '# Apostila\n\nTexto.\n', 'SA1_Grande/anexos/grande.pdf': big }, { limits: { maxBytes: MB + 3000 } })
+    expect(total.left('SA1_Grande/anexos/grande.pdf')).toBe(true)
+    expect(total.warnings('limite_pacote')).toHaveLength(1)
+  })
+
+  it('seção 16: diz que a tela de importação da pasta ainda não está no painel enquanto nenhuma tela usa o planejador', () => {
+    const SRC = nodePath.join(REPO, 'web', 'src')
+    const IMPORTACAO = nodePath.join(SRC, 'features', 'admin', 'importacao')
+    const screens = []
+    const walk = (dir) => {
+      for (const entry of nodeFs.readdirSync(dir, { withFileTypes: true })) {
+        const full = nodePath.join(dir, entry.name)
+        if (entry.isDirectory()) { if (full !== IMPORTACAO) walk(full); continue }
+        if (!/\.(jsx?|mjs)$/.test(entry.name) || /\.test\.(jsx?|mjs)$/.test(entry.name)) continue
+        if (/ucPackagePlan/.test(nodeFs.readFileSync(full, 'utf8'))) screens.push(nodePath.relative(REPO, full))
+      }
+    }
+    walk(SRC)
+    const note = 'a tela que importa a pasta da unidade ainda está sendo feita'
+    // Quando a tela chegar (A5), este teste reprova até o aviso sair do manual.
+    expect(section('## 16. Como o material entra no IClass').includes(note), `telas que usam o planejador: ${screens.join(', ') || 'nenhuma'}`).toBe(screens.length === 0)
   })
 })
