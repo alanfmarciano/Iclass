@@ -300,4 +300,43 @@ describe('[UC-CASCA-021] visual Lumen · "Mais" marcado quando a tela aberta est
     renderShell(naTurma, 0, '/minha-conta')
     expect(mais()).not.toHaveClass('is-active')
   })
+
+  // O portal do aluno usa a mesma casca (StudentShell no visual Lumen): a marca vale ali também
+  // (B5, ajuste 1: a mudança chegou ao aluno sem teste nem aviso). Os itens abaixo seguem o
+  // menu do StudentShell.jsx (os 4 primeiros vão para a barra de baixo).
+  it('portal do aluno: em Atividades, Caderno ou Dúvidas (fora dos 4 atalhos) o "Mais" fica marcado, sem aria-current; em Provas e na Busca, não', () => {
+    const Icone = () => null
+    const menuDoAluno = [{ label: 'Sua jornada', items: [
+      { to: '/aluno', icon: Icone, text: 'Início', end: true },
+      { to: '/aluno/modulos', icon: Icone, text: 'Módulos' },
+      { to: '/aluno/biblioteca', icon: Icone, text: 'Biblioteca' },
+      { to: '/aluno/provas', icon: Icone, text: 'Provas' },
+      { to: '/aluno/atividades', icon: Icone, text: 'Atividades' },
+      { to: '/aluno/caderno', icon: Icone, text: 'Caderno' },
+      { to: '/aluno/duvidas', icon: Icone, text: 'Dúvidas' },
+      { to: '/aluno/avisos', icon: Icone, text: 'Avisos' },
+    ] }]
+    const busca = { to: '/aluno/busca', label: 'Buscar', text: 'Busca', icon: Icone }
+    const renderAluno = (pathname) => render(
+      <MemoryRouter initialEntries={[pathname]}>
+        <LumenShell navGroups={menuDoAluno} pathname={pathname} conceptLabel="Portal do Aluno" searchAction={busca} onLogout={() => {}}><p>conteúdo</p></LumenShell>
+      </MemoryRouter>,
+    )
+    const barra = () => screen.getByRole('navigation', { name: 'Navegação móvel' })
+    for (const tela of ['/aluno/atividades', '/aluno/caderno', '/aluno/duvidas']) {
+      renderAluno(tela)
+      expect(mais()).toHaveClass('is-active')
+      expect(mais()).not.toHaveAttribute('aria-current')
+      expect(within(barra()).queryByRole('link', { current: 'page' })).not.toBeInTheDocument()
+      cleanup()
+    }
+    renderAluno('/aluno/provas')
+    expect(mais()).not.toHaveClass('is-active')
+    expect(within(barra()).getByRole('link', { current: 'page' })).toHaveTextContent('Provas')
+    cleanup()
+    // A Busca fica fora do menu (lupa do topo): nada na barra de baixo aparece como atual.
+    renderAluno('/aluno/busca')
+    expect(mais()).not.toHaveClass('is-active')
+    expect(within(barra()).queryByRole('link', { current: 'page' })).not.toBeInTheDocument()
+  })
 })

@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AccountMenu, accountInitials } from './AccountMenu'
+import { closeFloatingMenus } from '../../lib/floatingMenus'
 
 // Avatar do topo do painel (fase 3, B1; UXI-07): iniciais do nome (antes, do e-mail:
 // "professor@escola" virava "PE") e um menu com Minha conta e Sair.
@@ -77,5 +78,31 @@ describe('[UC-CONTA-001] menu da conta em tela estreita', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+// Fase 4, B5 ajuste 1 (lib/floatingMenus.js): a paleta Ctrl+K abre por cima e pede aos menus
+// suspensos do topo que fechem. Antes o menu ficava aberto atrás da paleta e na tela seguinte.
+describe('[UC-BUSCA-005] menu da conta fecha quando a paleta Ctrl+K abre por cima', () => {
+  it('fecha com o pedido; o foco que estava num item volta ao avatar; com o foco no avatar, ele fica ali', async () => {
+    const user = userEvent.setup()
+    renderMenu()
+    const button = screen.getByRole('button', { name: 'Menu da conta: Maria da Silva Souza' })
+    await user.click(button)
+    screen.getByRole('menuitem', { name: 'Sair' }).focus()
+    act(() => { closeFloatingMenus() })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(button).toHaveFocus()
+    await user.click(button)
+    expect(button).toHaveFocus()
+    act(() => { closeFloatingMenus() })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveFocus()
+    // Fechado, o pedido não mexe em nada (nem no foco de outro lugar).
+    const fora = screen.getByRole('button', { name: 'fora' })
+    fora.focus()
+    act(() => { closeFloatingMenus() })
+    expect(fora).toHaveFocus()
   })
 })

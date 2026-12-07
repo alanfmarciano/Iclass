@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Outlet, Route, RouterProvider, Routes, createMemoryRouter, useBlocker, useLocation, useNavigate } from 'react-router-dom'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   COUNT_ANNOUNCE_DELAY_MS,
   CommandPalette,
@@ -16,6 +16,8 @@ import {
 } from './CommandPalette'
 import { adminNavGroups } from './adminNav'
 import { Modal } from '../ui/Modal'
+import { NotificationBell } from '../ui/NotificationBell'
+import { AccountMenu } from './AccountMenu'
 import { ANNOUNCE_DELAY_MS } from '../../lib/announce'
 
 // Paleta Ctrl+K do painel (fase 4, B5 = G4-S3; UXI-13, decisão D6 e contrato C15 do G4). Antes
@@ -26,7 +28,9 @@ const ADMIN = { role: 'admin', accountRole: 'admin', activeWorkspace: NA_TURMA }
 const PROFESSOR = { role: 'admin', accountRole: 'professor', additionalPermissions: [], activeWorkspace: NA_TURMA }
 
 // Uma casca mínima: o atalho e a caixa da paleta, a lupa, a tela aberta e campos da página.
-function Casca({ groups, withModal = false }) {
+// withMenus: os menus suspensos do topo de verdade (menu da conta e sino, sem consultar o
+// servidor: endpoint vazio).
+function Casca({ groups, withModal = false, withMenus = false }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const palette = useCommandPalette({ pathname })
@@ -38,18 +42,24 @@ function Casca({ groups, withModal = false }) {
       <input aria-label="Campo com atalho próprio" data-ctrl-k="local" />
       <div data-ctrl-k="local"><textarea aria-label="Texto do editor" /></div>
       <button type="button" {...palette.triggerProps}><span aria-hidden="true">lupa</span></button>
+      {withMenus && (
+        <>
+          <NotificationBell endpoint={null} />
+          <AccountMenu name="Ana Administradora" email="ana@escola.local" detail="Administrador" onLogout={() => {}} />
+        </>
+      )}
       <Modal open={withModal} onClose={() => {}} title="Janela da página"><button type="button">Dentro da janela</button></Modal>
       <CommandPalette open={palette.open} onClose={palette.closePalette} groups={groups} />
     </>
   )
 }
 
-function renderPalette({ auth = ADMIN, path = '/chamada', withModal = false } = {}) {
+function renderPalette({ auth = ADMIN, path = '/chamada', withModal = false, withMenus = false } = {}) {
   const user = userEvent.setup()
   const view = render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="*" element={<Casca groups={adminNavGroups(auth)} withModal={withModal} />} />
+        <Route path="*" element={<Casca groups={adminNavGroups(auth)} withModal={withModal} withMenus={withMenus} />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -188,30 +198,63 @@ describe('[UC-BUSCA-004] paleta Ctrl+K: combobox com os destinos do menu (UXI-13
     expect(lupa).not.toHaveFocus()
   })
 
-  it('sem resultado: a lista some, aria-expanded fica false e a contagem é lida quando para de digitar', async () => {
-    const { user } = renderPalette()
-    await user.keyboard('{Control>}k{/Control}')
-    await user.type(campo(), 'chamada')
-    await waitFor(() => expect(anuncio()).toBe('1 tela encontrada'), { timeout: COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS + 1000 })
-    await user.type(campo(), 'xyz')
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(campo()).toHaveAttribute('aria-expanded', 'false')
-    expect(campo()).not.toHaveAttribute('aria-controls')
-    expect(campo()).not.toHaveAttribute('aria-activedescendant')
-    expect(screen.getByText('Nenhuma tela com esse nome. Confira a palavra ou procure no menu.')).toBeInTheDocument()
-    await waitFor(() => expect(anuncio()).toBe('Nenhuma tela encontrada'), { timeout: COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS + 1000 })
-    // Enter sem resultado não faz nada.
-    await user.keyboard('{Enter}')
-    expect(dialog()).toBeInTheDocument()
-    await user.clear(campo())
-    await waitFor(() => expect(anuncio()).toBe(`${opcoes().length} telas encontradas`), { timeout: COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS + 1000 })
+  // As esperas do anúncio passam no relógio falso (regra do A23: teste sem pausa de verdade),
+  // com fireEvent no lugar do userEvent. avancar(ms): o tempo anda e o React aplica o que mudou.
+  const avancar = (ms) => act(() => { vi.advanceTimersByTime(ms) })
+
+  it('sem resultado: a lista some, aria-expanded fica false e a contagem é lida quando para de digitar', () => {
+    vi.useFakeTimers()
+    try {
+      renderPalette()
+      fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK', ctrlKey: true })
+      // Digitando "chamada" letra a letra (100 ms entre elas), nada é lido.
+      let texto = ''
+      for (const letra of 'chamada') {
+        texto += letra
+        fireEvent.change(campo(), { target: { value: texto } })
+        avancar(100)
+      }
+      expect(anuncio()).toBe('')
+      avancar(COUNT_ANNOUNCE_DELAY_MS - 100 - 1)
+      expect(anuncio()).toBe('')
+      // Parou de digitar: a contagem vem (pelo anunciador único).
+      avancar(1 + ANNOUNCE_DELAY_MS)
+      expect(anuncio()).toBe('1 tela encontrada')
+      fireEvent.change(campo(), { target: { value: 'chamadaxyz' } })
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+      expect(campo()).toHaveAttribute('aria-expanded', 'false')
+      expect(campo()).not.toHaveAttribute('aria-controls')
+      expect(campo()).not.toHaveAttribute('aria-activedescendant')
+      expect(screen.getByText('Nenhuma tela com esse nome. Confira a palavra ou procure no menu.')).toBeInTheDocument()
+      avancar(COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS)
+      expect(anuncio()).toBe('Nenhuma tela encontrada')
+      // Enter sem resultado não faz nada.
+      fireEvent.keyDown(campo(), { key: 'Enter', code: 'Enter' })
+      expect(dialog()).toBeInTheDocument()
+      fireEvent.change(campo(), { target: { value: '' } })
+      avancar(COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS)
+      expect(anuncio()).toBe(`${opcoes().length} telas encontradas`)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('abrir não anuncia nada além da caixa (a contagem só depois de digitar)', async () => {
-    const { user } = renderPalette()
-    await user.keyboard('{Control>}k{/Control}')
-    await new Promise((resolve) => setTimeout(resolve, COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS + 50))
-    expect(anuncio()).toBe('')
+  it('abrir não anuncia nada além da caixa (a contagem só depois de digitar)', () => {
+    vi.useFakeTimers()
+    try {
+      renderPalette()
+      fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK', ctrlKey: true })
+      expect(dialog()).toBeInTheDocument()
+      // Passado o tempo da contagem e o do anunciador, nada foi lido.
+      avancar(COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS + 50)
+      expect(anuncio()).toBe('')
+      // O mesmo relógio lê a contagem logo que se digita (o silêncio acima não é por falta de tempo).
+      fireEvent.change(campo(), { target: { value: 'chamada' } })
+      avancar(COUNT_ANNOUNCE_DELAY_MS + ANNOUNCE_DELAY_MS)
+      expect(anuncio()).toBe('1 tela encontrada')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('Tab e Shift+Tab ficam dentro da caixa (campo e Fechar); o Fechar fecha e devolve o foco', async () => {
@@ -380,6 +423,57 @@ describe('[UC-BUSCA-005] Ctrl+K global, menos no campo que marca data-ctrl-k="lo
     const dentro = screen.getByRole('button', { name: 'Dentro da janela' })
     ctrlK(dentro)
     expect(dialog()).not.toBeInTheDocument()
+  })
+
+  // B5, ajuste 1: com o menu da conta aberto, o Ctrl+K abria a paleta por cima, o Esc da
+  // paleta não chegava ao menu, e ele ficava aberto atrás dela (e na tela nova, depois de
+  // escolher uma: o topo não desmonta). O mesmo com a lista do sino.
+  it('com o menu da conta ou a lista do sino aberta, o Ctrl+K fecha o menu e abre a paleta; o Esc devolve o foco ao botão do menu, que continua fechado', async () => {
+    const { user } = renderPalette({ withMenus: true })
+    const avatar = screen.getByRole('button', { name: 'Menu da conta: Ana Administradora' })
+    await user.click(avatar)
+    expect(screen.getByRole('menu', { name: 'Sua conta' })).toBeInTheDocument()
+    await user.keyboard('{Control>}k{/Control}')
+    expect(dialog()).toBeInTheDocument()
+    expect(campo()).toHaveFocus()
+    expect(screen.queryByRole('menu', { name: 'Sua conta' })).not.toBeInTheDocument()
+    expect(avatar).toHaveAttribute('aria-expanded', 'false')
+    await user.keyboard('{Escape}')
+    expect(dialog()).not.toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: 'Sua conta' })).not.toBeInTheDocument()
+    expect(avatar).toHaveFocus()
+
+    // Foco num item do menu: ele some com o menu, e o foco volta ao avatar ao fechar a paleta.
+    await user.click(avatar)
+    screen.getByRole('menuitem', { name: 'Minha conta' }).focus()
+    await user.keyboard('{Control>}k{/Control}')
+    expect(screen.queryByRole('menu', { name: 'Sua conta' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(avatar).toHaveFocus()
+
+    // A lista do sino: fecha ao abrir a paleta e não volta na tela escolhida.
+    const sino = screen.getByRole('button', { name: 'Notificações' })
+    await user.click(sino)
+    expect(screen.getByRole('dialog', { name: 'Notificações' })).toBeInTheDocument()
+    await user.keyboard('{Control>}k{/Control}')
+    expect(screen.queryByRole('dialog', { name: 'Notificações' })).not.toBeInTheDocument()
+    expect(sino).toHaveAttribute('aria-expanded', 'false')
+    await user.type(campo(), 'avisos')
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('tela')).toHaveTextContent('/avisos')
+    expect(screen.queryByRole('dialog', { name: 'Notificações' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: 'Sua conta' })).not.toBeInTheDocument()
+  })
+
+  it('a lupa também fecha o menu suspenso que estiver aberto (pelo clique fora) e abre a paleta', async () => {
+    const { user } = renderPalette({ withMenus: true })
+    const avatar = screen.getByRole('button', { name: 'Menu da conta: Ana Administradora' })
+    await user.click(avatar)
+    await user.click(screen.getByRole('button', { name: 'Ir para uma tela' }))
+    expect(dialog()).toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: 'Sua conta' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Ir para uma tela' })).toHaveFocus()
   })
 
   it('tecla segurada (repeat) não abre e fecha sem parar', () => {

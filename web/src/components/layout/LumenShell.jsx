@@ -91,7 +91,8 @@ export function LumenShell({
   // A tela aberta só está no menu completo (Chamada, Avisos... fora dos 4 atalhos da barra de
   // baixo): o "Mais" fica marcado como o item atual, só no visual (o botão não ganha
   // aria-current; o link da tela no menu completo é que tem). Antes nenhum item da barra
-  // aparecia como atual nessas telas (pendência da J0, fase 4, B5).
+  // aparecia como atual nessas telas (pendência da J0, fase 4, B5). Vale para o painel e para
+  // o portal do aluno, que usa esta casca no Lumen (Atividades, Caderno, Dúvidas...).
   const activeOnlyInMenu = !!activeItem && !primaryItems.includes(activeItem)
   const onSearchPage = !!(searchAction && pathname === searchAction.to)
   const activeLabel = onSearchPage ? searchAction.text : activeItem?.text

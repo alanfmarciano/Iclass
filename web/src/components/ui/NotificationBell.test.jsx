@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotificationBell } from './NotificationBell'
 import { requestNotificationsRefresh } from '../../lib/messageCounter'
+import { closeFloatingMenus } from '../../lib/floatingMenus'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
@@ -141,5 +142,29 @@ describe('Sino de notificações', () => {
     await waitFor(() => expect(mocks.get.mock.calls.length).toBe(before + 1))
     await waitFor(() => expect(onData).toHaveBeenCalledTimes(2))
     expect(onData.mock.calls[1][0].items[0].type).toBe('mensagem')
+  })
+})
+
+// Fase 4, B5 ajuste 1 (lib/floatingMenus.js): a paleta Ctrl+K abre por cima e pede aos menus
+// suspensos do topo que fechem. Antes a lista ficava aberta atrás da paleta e na tela seguinte.
+describe('[UC-BUSCA-005] lista do sino fecha quando a paleta Ctrl+K abre por cima', () => {
+  it('fecha com o pedido e o foco que estava dentro da lista volta ao sino', async () => {
+    render(<MemoryRouter><NotificationBell endpoint="/api/student/notifications" seenEndpoint="/api/student/notifications/seen" /></MemoryRouter>)
+    const sino = await screen.findByRole('button', { name: 'Notificações: 2 novas' })
+    fireEvent.click(sino)
+    const lista = screen.getByRole('dialog', { name: 'Notificações' })
+    screen.getByRole('button', { name: /Marcar como lidas/ }).focus()
+    expect(lista).toContainElement(document.activeElement)
+    act(() => { closeFloatingMenus() })
+    expect(screen.queryByRole('dialog', { name: 'Notificações' })).toBeNull()
+    expect(sino).toHaveAttribute('aria-expanded', 'false')
+    expect(sino).toHaveFocus()
+    // Com o foco fora da lista (no próprio sino ou em outro lugar), o foco não muda.
+    fireEvent.click(sino)
+    document.body.focus()
+    const antes = document.activeElement
+    act(() => { closeFloatingMenus() })
+    expect(screen.queryByRole('dialog', { name: 'Notificações' })).toBeNull()
+    expect(document.activeElement).toBe(antes)
   })
 })

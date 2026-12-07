@@ -6,6 +6,7 @@ import { announce } from '../../lib/announce'
 import { plural } from '../../lib/plural'
 import { matchesSearch, normalizeSearch, searchTerms } from '../../lib/textSearch'
 import { cn } from '../../lib/cn'
+import { closeFloatingMenus } from '../../lib/floatingMenus'
 
 // Paleta Ctrl+K do painel (fase 4, B5 = G4-S3; UXI-13, decisão D6 e contrato C15 do G4).
 //
@@ -24,7 +25,12 @@ import { cn } from '../../lib/cn'
 //   paleta deixa a tecla para ele. A tecla que a tela já tratou (preventDefault) também fica
 //   com ela. Com Alt (o AltGr do Windows manda Ctrl+Alt) ou Shift, não é o atalho. Com outra
 //   janela aberta por cima (diálogo, menu "Todos os módulos" do Lumen), o atalho não abre a
-//   paleta: a janela de cima é que manda no teclado. Aberta, Ctrl+K de novo fecha;
+//   paleta: a janela de cima é que manda no teclado. Aberta, Ctrl+K de novo fecha. Os menus
+//   suspensos do topo (menu da conta, lista do sino) não seguram o atalho: abrir a paleta os
+//   fecha (lib/floatingMenus.js), e o foco que estava dentro deles volta ao botão de cada um
+//   (é para lá que a paleta o devolve ao fechar). Exceção: o Endereço da sala (/endereco) é
+//   tela cheia fora do AppShell (projetada para a turma): ali não há paleta nem lupa, e o
+//   Ctrl+K fica com o navegador;
 // - combobox ARIA (padrão da WAI-ARIA "combobox com listbox"): o foco fica no campo, a
 //   opção ativa vem por aria-activedescendant e aria-selected, a lista tem role="listbox".
 //   A primeira opção já vem ativa (Enter abre o melhor resultado). Setas dão a volta na
@@ -163,6 +169,9 @@ export function useCommandPalette({ pathname = '', enabled = true } = {}) {
   useEffect(() => { openRef.current = open }, [open])
 
   const openPalette = useCallback(() => {
+    // Fecha antes os menus suspensos do topo: o foco que estava num item deles já volta ao
+    // botão do menu, e é esse botão que a paleta guarda para devolver o foco.
+    closeFloatingMenus()
     const active = typeof document !== 'undefined' ? document.activeElement : null
     returnFocusRef.current = active && active !== document.body && active !== document.documentElement ? active : null
     restoreRef.current = true

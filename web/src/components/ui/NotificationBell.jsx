@@ -5,6 +5,7 @@ import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { usePolling } from '../../hooks/usePolling'
 import { NOTIFICATIONS_REFRESH_EVENT } from '../../lib/messageCounter'
+import { onCloseFloatingMenus } from '../../lib/floatingMenus'
 
 const TONE = {
   aviso: 'bg-info-soft text-info',
@@ -64,6 +65,7 @@ export function NotificationBell({ endpoint, seenEndpoint, seenDisabledText = ''
   const [open, setOpen] = useState(false)
   const [shift, setShift] = useState(0)
   const rootRef = useRef(null)
+  const buttonRef = useRef(null)
   const navigate = useNavigate()
 
   // Consulta periódica pelo usePolling (uma por vez, pausa com a aba oculta, recuo com o
@@ -104,9 +106,16 @@ export function NotificationBell({ endpoint, seenEndpoint, seenDisabledText = ''
     if (!open) return undefined
     const onDown = (event) => { if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false) }
     const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+    // A paleta Ctrl+K abriu por cima (fase 4, B5 ajuste 1; lib/floatingMenus.js): a lista fecha.
+    // Com o foco dentro dela, ele volta antes ao sino, para a paleta devolvê-lo ali ao fechar.
+    const stopListening = onCloseFloatingMenus(() => {
+      const active = document.activeElement
+      if (active && active !== buttonRef.current && rootRef.current?.contains(active)) buttonRef.current?.focus()
+      setOpen(false)
+    })
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+    return () => { stopListening(); document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
   }, [open])
 
   useLayoutEffect(() => {
@@ -158,6 +167,7 @@ export function NotificationBell({ endpoint, seenEndpoint, seenDisabledText = ''
   return (
     <div ref={rootRef} className={cn('relative', className)}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-label={label}

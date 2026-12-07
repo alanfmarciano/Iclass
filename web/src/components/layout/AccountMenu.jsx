@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { LogOut, UserRound } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { onCloseFloatingMenus } from '../../lib/floatingMenus'
 
 // Palavras que não entram nas iniciais ("Maria da Silva" -> "MS").
 const NAME_CONNECTORS = new Set(['da', 'das', 'de', 'do', 'dos', 'e'])
@@ -20,7 +21,8 @@ export function accountInitials(name = '', email = '', fallback = 'IC') {
 }
 
 // Avatar do topo do painel com menu (UXI-07): Minha conta e Sair. Fecha com Esc, com um
-// toque fora e ao escolher um item; os itens têm 44 px de altura (celular).
+// toque fora, ao escolher um item e quando a paleta Ctrl+K abre por cima (B5); os itens têm
+// 44 px de altura (celular).
 // - name, email, detail (rótulo do papel): o que o menu mostra no cabeçalho;
 // - accountPath: o caminho de Minha conta; onLogout: o Sair;
 // - buttonClassName, avatarClassName: o visual de cada layout (clássico ou lumen);
@@ -54,10 +56,17 @@ export function AccountMenu({ name = '', email = '', detail = '', accountPath = 
     const onPointerDown = (event) => {
       if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
     }
+    // A paleta Ctrl+K abriu por cima (fase 4, B5 ajuste 1; lib/floatingMenus.js): fecha. Com o
+    // foco num item do menu, ele volta antes ao avatar, para a paleta devolvê-lo ali ao fechar.
+    const stopListening = onCloseFloatingMenus(() => {
+      if (menuRef.current?.contains(document.activeElement)) buttonRef.current?.focus()
+      setOpen(false)
+    })
     window.addEventListener('keydown', onKeyDown)
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('touchstart', onPointerDown, { passive: true })
     return () => {
+      stopListening()
       window.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('touchstart', onPointerDown)

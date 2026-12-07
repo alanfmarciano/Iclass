@@ -2,8 +2,8 @@
 // não havia atalho: o professor achava a tela só pelo menu de dois níveis (e, dentro da turma,
 // o grupo "Instituição" recolhido). Aqui a medida é a do navegador: Ctrl+K e Cmd+K, o combobox
 // com a lista, o Enter que abre a tela com o foco no título, o Esc que devolve o foco, o campo
-// com data-ctrl-k="local", a lupa do topo no celular sem rolagem lateral, os dois temas no axe
-// (helper único, K2) e o visual Lumen.
+// com data-ctrl-k="local", os menus suspensos do topo que fecham com a paleta, a lupa do topo
+// no celular sem rolagem lateral, os dois temas no axe (helper único, K2) e o visual Lumen.
 const { test, expect } = require('@playwright/test');
 const { auditarTela, esperarSemViolacoes } = require('./support/acessibilidade');
 
@@ -139,6 +139,54 @@ test('[UC-BUSCA-007] campo com data-ctrl-k="local" fica com o Ctrl+K; num campo 
         await expect(caixa(page)).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(page.locator('#campo-comum')).toBeFocused();
+    } finally {
+        await contexto.close();
+    }
+});
+
+// B5, ajuste 1: com o menu da conta aberto, o Ctrl+K abria a paleta por cima e o menu ficava
+// aberto atrás dela (o Esc da paleta não chegava a ele), e também na tela escolhida.
+test('[UC-BUSCA-007] menu da conta e lista do sino abertos: o Ctrl+K os fecha, o Esc volta ao botão e a tela nova abre sem eles', async ({ browser }) => {
+    const contexto = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'pt-BR' });
+    const page = await contexto.newPage();
+    try {
+        await entrar(page);
+        const avatar = page.getByRole('button', { name: /^Menu da conta/ });
+        const menuDaConta = page.getByRole('menu', { name: 'Sua conta' });
+        await avatar.click();
+        await expect(menuDaConta).toBeVisible();
+        // Nem por um instante a paleta e o menu aparecem juntos (o fechamento vai na mesma
+        // renderização da caixa que abre).
+        await page.evaluate(() => {
+            window.__paletaEMenuJuntos = 0;
+            const observador = new MutationObserver(() => {
+                if (document.querySelector('[data-paleta-telas]') && document.querySelector('[role="menu"]')) window.__paletaEMenuJuntos += 1;
+            });
+            observador.observe(document.body, { childList: true, subtree: true });
+            window.__pararObservador = () => observador.disconnect();
+        });
+        await page.keyboard.press('Control+K');
+        await expect(caixa(page)).toBeVisible();
+        await expect(menuDaConta).toHaveCount(0);
+        expect(await page.evaluate(() => { window.__pararObservador(); return window.__paletaEMenuJuntos; })).toBe(0);
+        await page.keyboard.press('Escape');
+        await expect(caixa(page)).toHaveCount(0);
+        await expect(menuDaConta).toHaveCount(0);
+        await expect(avatar).toBeFocused();
+        await expect(avatar).toHaveAttribute('aria-expanded', 'false');
+
+        const sino = page.getByRole('button', { name: /^Notificações/ });
+        const listaDoSino = page.getByRole('dialog', { name: 'Notificações' });
+        await sino.click();
+        await expect(listaDoSino).toBeVisible();
+        await page.keyboard.press('Control+K');
+        await expect(listaDoSino).toHaveCount(0);
+        await page.keyboard.type('avisos');
+        await page.keyboard.press('Enter');
+        await expect(page).toHaveURL(/\/avisos$/);
+        await expect(page.getByRole('heading', { name: 'Avisos', level: 1 })).toBeFocused({ timeout: 15000 });
+        await expect(listaDoSino).toHaveCount(0);
+        await expect(menuDaConta).toHaveCount(0);
     } finally {
         await contexto.close();
     }
