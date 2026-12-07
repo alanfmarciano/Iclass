@@ -33,7 +33,8 @@ const MONITOR = { accountRole: 'monitor', effectivePermissions: ['page.dashboard
 
 async function openMenu() {
   render(<MemoryRouter><AlunosPage /></MemoryRouter>)
-  await userEvent.click(screen.getByRole('button', { name: 'Ações' }))
+  // Fase 4, B7: o botão de ações tem o nome da linha (sem getRowLabel na tela, a posição).
+  await userEvent.click(screen.getByRole('button', { name: 'Ações da linha 1' }))
   return within(screen.getByRole('dialog'))
 }
 

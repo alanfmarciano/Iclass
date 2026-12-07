@@ -7,6 +7,9 @@ const WD = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
 
 function pad(n) { return String(n).padStart(2, '0') }
 
+// Calendário de presença da ficha do aluno no painel. O dia de hoje (anel na cor da escola)
+// tem aria-current="date" e "hoje" no texto escondido (fase 4, B7; ACS-22): o anel sozinho
+// não dizia nada ao leitor de tela.
 export function MonthCalendar({ email }) {
   const now = new Date()
   const [cur, setCur] = useState(new Date(now.getFullYear(), now.getMonth(), 1))
@@ -57,7 +60,7 @@ export function MonthCalendar({ email }) {
       </div>
       <div className="grid grid-cols-7 gap-1.5">
         {cells.map((c, i) => c === null ? <div key={i} /> : (
-          <div key={i} title={c.naoLetivo ? 'Acesso em dia não letivo: não conta na frequência' : undefined} className={`aspect-square grid place-items-center text-xs rounded-md ${c.today ? 'ring-2 ring-primary ' : ''}${c.present ? 'bg-success-soft text-success' : c.naoLetivo ? 'border border-dashed border-border text-subtle' : c.weekend || c.future ? 'text-subtle' : 'bg-surface-2 text-muted'}`}>{c.d}</div>
+          <div key={i} title={c.naoLetivo ? 'Acesso em dia não letivo: não conta na frequência' : undefined} aria-current={c.today ? 'date' : undefined} className={`aspect-square grid place-items-center text-xs rounded-md ${c.today ? 'ring-2 ring-primary ' : ''}${c.present ? 'bg-success-soft text-success' : c.naoLetivo ? 'border border-dashed border-border text-subtle' : c.weekend || c.future ? 'text-subtle' : 'bg-surface-2 text-muted'}`}>{c.d}{c.today && <span className="sr-only"> (hoje)</span>}</div>
         ))}
       </div>
       <div className="flex gap-4 mt-3 text-2xs text-subtle">

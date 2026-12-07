@@ -70,7 +70,8 @@ describe('[UC-AUTH-002] selo de login com atraso e "Liberar login"', () => {
     expect(screen.getAllByText(/^Login em espera até /)).toHaveLength(1)
 
     // A linha sem atraso não oferece "Liberar login".
-    const rows = screen.getAllByRole('button', { name: 'Ações' })
+    // Fase 4, B7: cada botão de ações tem o nome da linha (sem getRowLabel, a posição).
+    const rows = screen.getAllByRole('button', { name: /^Ações da linha \d+$/ })
     await user.click(rows[1])
     expect(screen.queryByRole('button', { name: /Liberar login/ })).toBeNull()
     await user.keyboard('{Escape}')

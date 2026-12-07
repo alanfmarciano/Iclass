@@ -1,4 +1,5 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MonthCalendar } from './MonthCalendar'
 
@@ -34,5 +35,37 @@ describe('Calendário de presença da ficha do aluno', () => {
     render(<MonthCalendar email="ana@x.local" />)
     expect(await screen.findByText('2', { selector: 'div.bg-success-soft' })).toBeInTheDocument()
     expect(screen.queryByText('Dia não letivo (não conta)')).not.toBeInTheDocument()
+  })
+})
+
+// Fase 4, B7 (ACS-22; contrato C-PRIMITIVOS do G2): o dia de hoje era só um anel na cor da
+// escola; o leitor de tela não sabia qual dia era hoje (sonda: aria-current 0).
+describe('[UC-PRIMITIVO-009] Calendário de presença: o dia de hoje com aria-current', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('só o dia de hoje tem aria-current="date" e o texto "hoje" escondido', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 24, 10))
+    mocks.get.mockResolvedValue({ month: '2026-11', days: { '2026-11-24': 'chamada' } })
+    const { container } = render(<MonthCalendar email="ana@x.local" />)
+    expect(await screen.findByText('24', { selector: 'div.bg-success-soft' })).toBeInTheDocument()
+    const atuais = container.querySelectorAll('[aria-current]')
+    expect(atuais).toHaveLength(1)
+    expect(atuais[0]).toHaveAttribute('aria-current', 'date')
+    expect(atuais[0]).toHaveTextContent('24 (hoje)')
+    expect(within(atuais[0]).getByText('(hoje)', { exact: false })).toHaveClass('sr-only')
+    // O anel na cor da escola continua.
+    expect(atuais[0]).toHaveClass('ring-2', 'ring-primary')
+  })
+
+  it('noutro mês nenhum dia é marcado como hoje', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 24, 10))
+    mocks.get.mockResolvedValue({ month: '2026-11', days: {} })
+    const { container } = render(<MonthCalendar email="ana@x.local" />)
+    await screen.findByText('24', { selector: 'div' })
+    await userEvent.click(screen.getByRole('button', { name: 'Próximo mês' }))
+    expect(await screen.findByText('dezembro 2026')).toBeInTheDocument()
+    expect(container.querySelectorAll('[aria-current]')).toHaveLength(0)
   })
 })

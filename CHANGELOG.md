@@ -4,7 +4,12 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
-Nada ainda: o que ficar pronto depois da 3.1.0 aparece aqui.
+### Menu, casca e formulários do painel
+- Abas do painel (ficha do aluno, cadastro do Diretório, Privacidade e Tarefas): o leitor de tela diz que é um grupo de abas e qual está aberta. Pelo teclado, o Tab para só na aba aberta e as setas para os lados (e Home e End) trocam de aba. (ACS-14)
+- Tabelas do painel (Alunos, Diretório, Escolas, Administradores e Resultados): o cabeçalho diz ao leitor de tela por qual coluna a lista está ordenada e em que sentido, e a seta da coluna mostra o sentido; a coluna que não ordena não tem mais um botão que não fazia nada. O botão de ações de cada linha diz de qual linha é ("Ações da linha 3"; as telas passam a dizer o nome, como "Ações de Ana Souza", nas próximas etapas), e quem usa só o teclado abre a linha pelo botão "Abrir", que aparece quando o Tab chega na primeira coluna. (ACS-14, ACS-21, ACS-10, ACS-04)
+- Lista vazia: a frase "Nenhum..." deixou de ser lida como um título de seção. (ACS-10)
+- Gráfico "Evolução das notas" (Provas do aluno e ficha do aluno no painel): o leitor de tela lê um resumo ("de 6,0 a 9,0 em 3 provas; última 9,0") e uma tabela com cada nota. (ACS-22)
+- Calendário: o dia de hoje é anunciado como hoje. No painel, para quem pode editar o calendário, o número do dia é um botão (Tab e Enter abrem o evento novo daquele dia), e o "+2 eventos" de um dia cheio virou botão que mostra os outros eventos na própria célula ("Mostrar menos" esconde de novo). O calendário de frequência da ficha do aluno também anuncia o dia de hoje. (ACS-22, ACS-04)
 
 ## 3.1.0 · 01/12/2026
 
