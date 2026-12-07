@@ -154,10 +154,14 @@ export default function InicioPage() {
   const firstName = (displayName || name || 'aluno').split(' ')[0]
   // Hoje é dia sem aula para a turma (feriado, recesso): o servidor marca o item com hoje.
   const semAulaHoje = (data.calendar || []).find((item) => item.eventType === NON_SCHOOL_EVENT_TYPE && item.hoje)
-  // A unidade em andamento (continueItem do painel: a última aberta ou, sem nenhuma, a primeira
-  // liberada) pelo endereço do leitor (?unidade=, C16 / P5-S2); sem unidade, a lista. Vale para
-  // "Continuar aprendendo" (fase 4, A3; UXA-11: antes ia para a lista) e "Continue de onde parou".
+  // A unidade em andamento (continueItem do painel: só unidade liberada agora; a última aberta
+  // se não foi concluída, senão a próxima pendente) pelo endereço do leitor (?unidade=, C16 /
+  // P5-S2); sem unidade, a lista. Vale para "Continuar aprendendo" (fase 4, A3; UXA-11: antes ia
+  // para a lista) e "Continue de onde parou", que diz o que ela é (motivo do painel; o servidor
+  // de antes não manda motivo e mandava sempre a última aberta).
   const continueHref = data.continueItem?.key ? unitHref(data.continueItem.key) : '/aluno/modulos'
+  const continueMotivo = data.continueItem?.motivo
+  const continueLabel = continueMotivo === 'proxima' ? 'Sua próxima unidade' : continueMotivo === 'revisar' ? 'Para revisar' : 'Seu último conteúdo'
 
   return (
     <div className="mx-auto max-w-[1320px] space-y-5">
@@ -192,8 +196,8 @@ export default function InicioPage() {
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(290px,.75fr)]">
           <div className="space-y-4">
             <Card>
-              <div className="flex items-center justify-between border-b border-border px-5 py-4"><h2 className="font-semibold text-text">Continue de onde parou</h2><span className="text-xs text-muted">Seu último conteúdo</span></div>
-              <button type="button" onClick={() => nav(continueHref)} className="group flex w-full items-center gap-4 p-5 text-left transition-all duration-300 hover:bg-surface-2/40">
+              <div className="flex items-center justify-between border-b border-border px-5 py-4"><h2 className="font-semibold text-text">Continue de onde parou</h2><span id="inicio-continue-motivo" className="text-xs text-muted">{continueLabel}</span></div>
+              <button type="button" onClick={() => nav(continueHref)} aria-describedby="inicio-continue-motivo" className="group flex w-full items-center gap-4 p-5 text-left transition-all duration-300 hover:bg-surface-2/40">
                 <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary transition-transform duration-300 group-hover:scale-105"><BookOpen size={21} /></span>
                 <span className="min-w-0 flex-1"><strong className="block truncate text-sm text-text">{data.continueItem?.title || 'Acesse seus módulos'}</strong><span className="mt-1 block truncate text-xs text-muted">{data.continueItem?.moduleName || 'Continue avançando no curso'}</span></span>
                 <span className="grid h-9 w-9 place-items-center rounded-full border border-border text-subtle transition-all duration-300 group-hover:border-primary/30 group-hover:bg-primary-soft group-hover:text-primary"><ArrowRight size={15} /></span>

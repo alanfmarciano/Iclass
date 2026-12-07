@@ -149,6 +149,30 @@ function notificationsSeenAtFor(student, cls) {
     return Math.max(contextual, Number(student?.notificationsSeenAt || 0));
 }
 
+// Unidade em andamento do painel do aluno (continueItem: "Continuar aprendendo" e "Continue de
+// onde parou" da Início abrem o leitor nela; fase 4, A3, UXA-11). Só vale unidade liberada
+// para o aluno agora (released[chave] === true, a mesma liberação que o leitor confere): a
+// unidade que o professor bloqueou de novo depois de aberta levava ao aviso "não está
+// liberada". Ordem: a última aberta, se ainda não foi concluída; senão a próxima liberada e
+// não concluída depois dela na ordem do curso (dando a volta; sem nenhuma aberta, desde o
+// começo); com tudo concluído, a última aberta, ou a primeira liberada para revisar; nenhuma
+// liberada, null (a Início abre a lista). unitInfo segue a ordem da estrutura. motivo:
+// 'ultima' (a última aberta), 'proxima' ou 'revisar', para a Início dizer o que é.
+function continueUnit({ unitInfo, released, completed, lastKey }) {
+    const keys = [...unitInfo.keys()];
+    const open = key => released[key] === true;
+    const pending = key => open(key) && !completed[key];
+    const item = (key, motivo) => ({ ...unitInfo.get(key), motivo });
+    const last = lastKey && unitInfo.has(lastKey) ? lastKey : '';
+    if (last && pending(last)) return item(last, 'ultima');
+    const start = last ? keys.indexOf(last) + 1 : 0;
+    const next = keys.slice(start).concat(keys.slice(0, start)).find(pending);
+    if (next) return item(next, 'proxima');
+    if (last && open(last)) return item(last, 'ultima');
+    const first = keys.find(open);
+    return first ? item(first, 'revisar') : null;
+}
+
 function createStudentContentRouter() {
     const router = express.Router();
 
@@ -424,7 +448,7 @@ function createStudentContentRouter() {
         const lastAccess = (db.memory.moduleAccess || [])
             .filter(item => item.studentEmail === email && (!courseId || !item.courseId || item.courseId === courseId))
             .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))[0];
-        const continueItem = lastAccess && unitInfo.get(lastAccess.key) ? unitInfo.get(lastAccess.key) : (availableUnits.map(key => unitInfo.get(key)).find(Boolean) || null);
+        const continueItem = continueUnit({ unitInfo, released, completed, lastKey: lastAccess ? lastAccess.key : '' });
 
         const classNames = new Set([className].filter(Boolean));
         const courseIds = new Set([courseId].filter(Boolean));

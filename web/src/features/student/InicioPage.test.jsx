@@ -265,4 +265,29 @@ describe('[UC-LEITOR-201] Início do aluno · Continuar aprendendo e Meus módul
     expect(navigate).toHaveBeenLastCalledWith('/aluno/modulos')
     expect(navigate).toHaveBeenCalledTimes(4)
   })
+
+  // A unidade do painel é só unidade liberada (a última aberta e bloqueada de novo levava ao
+  // aviso "não está liberada"; test/backend/inicio-unidade-em-andamento.test.js) e pode ser a
+  // próxima pendente em vez da última aberta: o cartão diz qual é, também para o leitor de
+  // tela (descrição do botão). Sem motivo (servidor de antes), "Seu último conteúdo".
+  it('o "Continue de onde parou" diz se é a última unidade aberta, a próxima ou uma para revisar', () => {
+    mocks.assignments = { serverNow: Date.now(), timezone: 'America/Sao_Paulo', assignments: [] }
+    const casos = [
+      [{ key: 'Apostila_U5', title: 'Unidade 5', moduleName: 'Módulo 2', motivo: 'proxima' }, 'Sua próxima unidade'],
+      [{ key: 'Apostila_U4', title: 'Unidade 4', moduleName: 'Módulo 2', motivo: 'ultima' }, 'Seu último conteúdo'],
+      [{ key: 'Apostila_U2', title: 'Unidade 2', moduleName: 'Módulo 1', motivo: 'revisar' }, 'Para revisar'],
+      [{ key: 'Apostila_U1', title: 'Unidade 1', moduleName: 'Módulo 1' }, 'Seu último conteúdo'],
+    ]
+    for (const [continueItem, rotulo] of casos) {
+      cleanup()
+      navigate.mockClear()
+      mocks.dashboard = { courseName: 'Desenvolvimento', modules: [], announcements: [], calendar: [], continueItem }
+      render(<MemoryRouter><InicioPage /></MemoryRouter>)
+      const botao = screen.getByRole('button', { name: new RegExp(`${continueItem.title}\\s*${continueItem.moduleName}`) })
+      expect(botao).toHaveAccessibleDescription(rotulo)
+      fireEvent.click(screen.getByRole('button', { name: /Continuar aprendendo/ }))
+      fireEvent.click(botao)
+      expect(navigate.mock.calls).toEqual([[unitHref(continueItem.key)], [unitHref(continueItem.key)]])
+    }
+  })
 })

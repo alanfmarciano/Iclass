@@ -6,7 +6,7 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ### Leitor, material de fora, editor e ficha do aluno
 
-- Início do aluno: "Continuar aprendendo" abre a unidade em que o aluno parou (a mesma do "Continue de onde parou"; antes abria só a lista de módulos). Cada cartão de "Meus módulos" abre a lista de Módulos já no módulo escolhido, com o título dele em foco para quem usa o teclado ou o leitor de tela; abrir uma unidade e voltar pelo navegador volta ao mesmo módulo.
+- Início do aluno: "Continuar aprendendo" abre a unidade em que o aluno parou (a mesma do "Continue de onde parou"; antes abria só a lista de módulos). Só entra unidade liberada para a turma: se o professor bloqueou de novo a última unidade aberta, ou se ela já foi concluída, vai para a próxima liberada que falta estudar, e o cartão diz se é "Seu último conteúdo", "Sua próxima unidade" ou, com tudo concluído, "Para revisar" (antes podia levar ao aviso "A unidade do link não está liberada"). Cada cartão de "Meus módulos" abre a lista de Módulos já no módulo escolhido, com o título dele em foco para quem usa o teclado ou o leitor de tela; abrir uma unidade e voltar pelo navegador volta ao mesmo módulo.
 
 ## 3.1.0 · 01/12/2026
 

@@ -28,6 +28,11 @@ const REPORT_NEW_FIELDS = ['etapas', 'mediaFinal', 'recuperacaoFinal', 'situacao
 // (encerramento: a situação do encerramento da turma, null na turma que nunca foi
 // encerrada; conferido abaixo).
 const GRADEBOOK_NEW_FIELDS = ['etapas', 'mencoes', 'avisos', 'resumo', 'encerramento'];
+// O Início do portal mudou de propósito só na unidade em andamento (fase 4, A3; UXA-11):
+// continueItem passa a ser só unidade liberada e não concluída (com motivo), e não mais a
+// primeira liberada. Não é nota; o resto do portal continua igual e o continueItem é
+// conferido à parte, no último teste.
+const PORTAL_CHANGED_FIELDS = ['continueItem'];
 
 let now;
 test.before(() => {
@@ -51,6 +56,8 @@ test('[UC-NOTAS-005] sem critérios: boletim, quadro, CSV, XLSX, ficha, Dashboar
             assert.deepEqual({ ...after, body: without(after.body, REPORT_NEW_FIELDS) }, before, key);
         } else if ((key === 'quadro' || key === 'quadroProfessor') && after.status === 200) {
             assert.deepEqual({ ...after, body: without(after.body, GRADEBOOK_NEW_FIELDS) }, before, key);
+        } else if (key.startsWith('portal_') && after.status === 200) {
+            assert.deepEqual({ ...after, body: without(after.body, PORTAL_CHANGED_FIELDS) }, { ...before, body: without(before.body, PORTAL_CHANGED_FIELDS) }, key);
         } else {
             // CSV e XLSX byte a byte (linhas), ficha, visão geral e portal sem campo novo.
             assert.deepEqual(after, before, key);
@@ -84,4 +91,12 @@ test('[UC-NOTAS-005] sem critérios: os campos novos do boletim e do quadro vêm
     // As médias de antes, conferidas pelo número (o fixture as guarda).
     assert.equal(now.boletim_ana.body.overallAverage, BEFORE.boletim_ana.body.overallAverage);
     assert.ok(now.boletim_ana.body.overallAverage !== null);
+});
+
+test('[UC-LEITOR-201] Início do portal: a unidade em andamento é a liberada e não concluída (fase 4, A3)', () => {
+    // A Ana concluiu Ap_1 e Ap_2 e nunca abriu nenhuma: antes ia para Ap_1 (a primeira
+    // liberada, já concluída); agora para Ap_3. A Bia não concluiu nada: Ap_1, como antes.
+    assert.equal(BEFORE.portal_ana.body.continueItem.key, 'Ap_1');
+    assert.deepEqual(now.portal_ana.body.continueItem, { key: 'Ap_3', title: 'Prova 3', moduleName: 'Banco', motivo: 'proxima' });
+    assert.deepEqual(now.portal_bia.body.continueItem, { ...BEFORE.portal_bia.body.continueItem, motivo: 'proxima' });
 });

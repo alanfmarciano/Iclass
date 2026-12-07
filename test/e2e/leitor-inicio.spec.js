@@ -4,8 +4,12 @@
 // - cada cartão de "Meus módulos" abre a lista de Módulos já no módulo (#modulo-<id>), com
 //   o cartão à vista e o foco no título; abrir uma unidade e usar o voltar do navegador
 //   volta ao mesmo módulo; axe sem violação na lista, no tema claro e no escuro.
+// - a unidade aberta e bloqueada de novo pelo professor sai do painel: "Continuar
+//   aprendendo" abre outra unidade liberada, sem o aviso "não está liberada" (antes o botão
+//   levava ao aviso).
 // Não grava nada além do registro de acesso às unidades abertas (o mesmo de qualquer
-// leitura): nenhum arquivo é anexado à semente.
+// leitura) e da liberação que o último teste tira e devolve no fim: nenhum arquivo é anexado
+// à semente.
 const { test, expect } = require('@playwright/test');
 const { auditarTemas, esperarSemViolacoes } = require('./support/acessibilidade');
 
@@ -90,6 +94,47 @@ test('[UC-LEITOR-201] Início no celular: "Continuar aprendendo" abre a unidade 
             esperarSemViolacoes(resultado);
         }
     } finally {
+        await context.close();
+    }
+});
+
+async function liberar(request, itemKey, released) {
+    const login = await request.post('/api/session/admin-login', { data: { email: 'admin@teste.local', password: 'teste' } });
+    expect(login.ok(), `login do administrador: ${login.status()}`).toBe(true);
+    const headers = { 'x-admin-session': (await login.json()).sessionToken };
+    const resposta = await request.post('/api/admin/release-item', { headers, data: { studentClass: '1DES', courseId: 'curso_legacy_01', itemKey, released } });
+    expect(resposta.status(), await resposta.text()).toBe(200);
+}
+
+test('[UC-LEITOR-201] unidade aberta e bloqueada de novo: "Continuar aprendendo" abre outra liberada, sem o aviso', async ({ browser, request }) => {
+    test.setTimeout(120000);
+    const UNIDADE = `Apostila_${MODULO}_1`;
+    const { context, page } = await entrarComoAluno(browser);
+    let bloqueada = false;
+    try {
+        // O aluno abre a unidade: ela vira a unidade em andamento.
+        await Promise.all([
+            page.waitForResponse((r) => r.url().includes('/api/student/track-access') && r.ok()),
+            page.goto(`/aluno/modulos?unidade=${UNIDADE}`),
+        ]);
+        await expect(page.locator('article.prose-iclass')).toBeVisible({ timeout: 15000 });
+        expect((await abrirInicio(page)).continueItem.key).toBe(UNIDADE);
+
+        // O professor bloqueia de novo (Materiais da turma).
+        await liberar(request, UNIDADE, false);
+        bloqueada = true;
+        const painel = await abrirInicio(page);
+        const chave = painel.continueItem && painel.continueItem.key;
+        expect(chave, JSON.stringify(painel.continueItem)).toBeTruthy();
+        expect(chave).not.toBe(UNIDADE);
+        await page.getByRole('button', { name: 'Continuar aprendendo' }).click();
+        await expect(page).toHaveURL(new RegExp(`/aluno/modulos\\?unidade=${chave}$`));
+        await expect(page.locator('article.prose-iclass')).toBeVisible({ timeout: 15000 });
+        await expect(page.getByRole('button', { name: 'Voltar aos módulos' })).toBeVisible();
+        await expect(page.getByText('A unidade do link não está liberada')).toHaveCount(0);
+        await semRolagemLateral(page);
+    } finally {
+        if (bloqueada) await liberar(request, UNIDADE, true);
         await context.close();
     }
 });
