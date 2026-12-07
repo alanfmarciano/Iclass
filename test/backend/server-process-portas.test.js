@@ -49,10 +49,13 @@ test('a porta do servidor de teste fica fora da faixa que o sistema entrega sozi
     ports.forEach(port => assert.equal(fs.readFileSync(path.join(portDir, String(port)), 'utf8'), String(process.pid)));
 });
 
-test('dois processos de teste nunca recebem a mesma porta, e a reserva sai com o processo', async () => {
+test('dois processos de teste nunca recebem a mesma porta, e a reserva sai com o processo', async (t) => {
     const mine = [];
     for (let i = 0; i < 50; i += 1) mine.push(await proc.freePort());
     const other = reserveElsewhere(50);
+    // Asserção que reprova não deixa o outro processo esperando o stdin: sem isto o arquivo, e
+    // com ele a suíte do servidor, ficava preso até o tempo do job acabar.
+    t.after(() => { if (other.child.exitCode === null && other.child.signalCode === null) other.child.kill(); });
     const theirs = await other.ports;
     assert.equal(theirs.length, 50);
     assert.deepEqual(theirs.filter(port => mine.includes(port)), [], 'nenhuma porta repetida entre os processos');
