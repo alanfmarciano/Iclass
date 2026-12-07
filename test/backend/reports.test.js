@@ -26,6 +26,15 @@ const { getReleasedItemsForClass } = require('../../backend/middlewares.js');
 const settingsUtil = require('../../backend/utils/settings.js');
 const { createApp } = require('../../backend/server.js');
 
+// Data N dias depois de hoje (N negativo: antes) no relógio da escola. O seed de
+// demonstração e o "só a data inicial" contam a partir de hoje: com datas fixas de 2026 os
+// casos venciam (o seed saía do período em 23/01/2027 e o período passava de 400 dias em
+// 14/02/2027).
+function diasDeHoje(dias) {
+    const [ano, mes, dia] = settingsUtil.today().split('-').map(Number);
+    return new Date(Date.UTC(ano, mes - 1, dia + dias)).toISOString().slice(0, 10);
+}
+
 const COURSE = 'curso_rel';
 const OTHER_COURSE = 'curso_outro';
 const SCHOOL = 'escola_rel';
@@ -295,8 +304,16 @@ test('[UC-RELATORIO-001] filtros validados em português: curso obrigatório, tu
     const month = await as('admin', `/api/admin/reports/frequencia-turma?${base}`);
     assert.equal(month.body.relatorio.filtros.from, `${hoje.slice(0, 7)}-01`);
     assert.ok(month.body.relatorio.filtros.to.startsWith(hoje.slice(0, 7)));
-    const onlyFrom = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=2026-01-10`);
-    assert.equal(onlyFrom.body.relatorio.filtros.to, hoje >= '2026-01-10' ? hoje : '2026-01-31');
+    // Só a data inicial: até hoje; se ela é depois de hoje, até o fim do mês dela.
+    const onlyFrom = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=${diasDeHoje(-30)}`);
+    assert.equal(onlyFrom.status, 200, JSON.stringify(onlyFrom.body));
+    assert.equal(onlyFrom.body.relatorio.filtros.to, hoje);
+    const [ano, mes] = hoje.split('-').map(Number);
+    const futura = new Date(Date.UTC(ano, mes + 1, 10)).toISOString().slice(0, 10);
+    const fimDoMes = new Date(Date.UTC(ano, mes + 2, 0)).toISOString().slice(0, 10);
+    const onlyFutureFrom = await as('admin', `/api/admin/reports/frequencia-turma?${base}&from=${futura}`);
+    assert.equal(onlyFutureFrom.status, 200, JSON.stringify(onlyFutureFrom.body));
+    assert.deepEqual([onlyFutureFrom.body.relatorio.filtros.from, onlyFutureFrom.body.relatorio.filtros.to], [futura, fimDoMes]);
 });
 
 test('[UC-RELATORIO-001] escopo: o professor só tira relatório das turmas dele; a Secretaria só das escolas dela; a Coordenação lê e baixa', async () => {
@@ -1009,7 +1026,7 @@ test('[UC-RELATORIO-001] cada relatório da primeira leva roda com o seed de dem
     const token = login.token || login.sessionToken;
     assert.ok(token, 'login do administrador do seed');
     const { courseId, className } = seeded.body.exam;
-    const query = `courseId=${courseId}&studentClass=${encodeURIComponent(className)}&from=2026-01-01&to=2026-12-31`;
+    const query = `courseId=${courseId}&studentClass=${encodeURIComponent(className)}&from=${diasDeHoje(-90)}&to=${diasDeHoje(90)}`;
     // 'Responsáveis a avisar' (B20, registrado por utils/guardianNotice.js) e 'Entregas
     // pendentes' (C23, utils/assignmentReports.js, com as tarefas do seed) rodam igual.
     for (const id of [...FIRST_WAVE_IDS, 'responsaveis-a-avisar', 'entregas-pendentes']) {
