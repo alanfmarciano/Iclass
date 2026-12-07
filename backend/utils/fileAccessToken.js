@@ -34,25 +34,47 @@
 //   testes): pedido com o cabeçalho de sessão válido recebe o cookie do tipo quando a
 //   sessão mudou (dois alunos em seguida no computador da sala: o primeiro pedido da
 //   segunda troca o cookie) ou quando falta menos da metade do prazo; com folga, nenhum
-//   Set-Cookie. Pedido com o cabeçalho de sessão inválida: o cookie do tipo é apagado
-//   (Max-Age=0). Pedido sem cabeçalho de sessão: nada (nem conferência, nem Set-Cookie).
-//   Resposta que leva Set-Cookie sai com Cache-Control no-store (nenhum cache guarda o
-//   cookie de um para servir a outro).
+//   Set-Cookie daquele tipo. Pedido com o cabeçalho de sessão inválida: o cookie do tipo é
+//   apagado (Max-Age=0). Pedido sem cabeçalho de sessão: nada (nem conferência, nem
+//   Set-Cookie). As conferências precisam responder na hora: função async é recusada ao
+//   criar o middleware, e a que devolver Promise vira erro (onError), sem apagar nada.
+//
+// - NAVEGADOR COMPARTILHADO (computador da sala): um cookie por tipo, e sem marcador o do
+//   professor vale antes do do aluno. Para nada de uma conta passar para a outra, o pedido
+//   com a sessão de aluno válida, sem a do professor e sem a da prévia, apaga na mesma
+//   resposta os cookies de professor e da prévia (o professor esqueceu de sair e o aluno
+//   entrou: a partir do primeiro pedido do aluno, só a credencial dele vai nos arquivos); o
+//   pedido com a sessão de professor válida, sem a de aluno, apaga o de aluno. O da prévia
+//   não apaga o do professor (a aba do painel continua aberta ao lado). O N4b também apaga
+//   os outros tipos no login e no Sair.
+//
+// - NO-STORE: a resposta que leva Set-Cookie (entregar ou apagar) sai com Cache-Control
+//   private, no-store (nenhum cache guarda o cookie de um para servir a outro). A regra é
+//   aplicada na hora em que os cabeçalhos saem (res.writeHead), então vale também quando a
+//   rota troca o Cache-Control depois do middleware.
 //
 // - MEMÓRIA DAS ENTREGAS: com o Path só de arquivo, o pedido da API não traz o cookie, e o
 //   servidor não vê o que o navegador guarda. Por isso o middleware lembra, por sessão
 //   (HMAC da credencial com outra chave aleatória do processo, nunca a credencial), até
 //   quando vale o último cookie que entregou; é por ela que sabe se falta menos da metade
-//   do prazo e se a sessão mudou (sessão que ele ainda não entregou = sessão nova). No
-//   download de /uploads ou /imagens com o cabeçalho, o próprio cookie do pedido vale
-//   mais que a memória. Ao apagar o cookie de um tipo (sessão inválida), o servidor não
-//   sabe de que sessão era o cookie daquele navegador: esquece todas as entregas do tipo,
-//   e a próxima sessão válida dele recebe de novo (errar para o lado de entregar). A
-//   memória tem limite (a entrega mais antiga sai primeiro) e some ao reiniciar, junto
-//   com a chave. Limite conhecido: se o navegador perder o cookie sem a sessão mudar
-//   (apagado à mão, ou outro IClass no mesmo endereço com outra porta gravou o seu, já
-//   que o cookie não separa portas), ele volta na renovação da metade do prazo (até
-//   15 min) ou no próximo download com o cabeçalho.
+//   do prazo e se a sessão mudou (sessão que ele ainda não entregou = sessão nova). A
+//   entrega só entra na memória quando a resposta com o Set-Cookie termina de sair
+//   ('finish'): pedido cancelado antes (o usePolling que desiste, F5, troca de tela, rede
+//   do celular caindo) não conta, e o próximo pedido entrega de novo. No download de
+//   /uploads ou /imagens com o cabeçalho, o próprio cookie do pedido vale mais que a
+//   memória (e a acerta). Ao apagar o cookie de um tipo, o servidor esquece a sessão
+//   daquele pedido e as sessões dos cookies que o pedido mostra (só nos arquivos). Se a
+//   sessão inválida do pedido era uma que ele entregou (a aba esquecida de outra conta do
+//   mesmo tipo, no mesmo navegador, cuja sessão acabou), o Max-Age=0 pode ter tirado o
+//   cookie da conta que está em uso: esquece as entregas do tipo, uma vez só (a sessão
+//   sai da memória), e a próxima sessão válida recebe de novo. Cabeçalho de sessão lixo
+//   (que ele nunca entregou) não esquece nada além dele. A memória tem limite (a entrega
+//   mais antiga sai primeiro) e some ao reiniciar, junto com a chave. Limite conhecido:
+//   se o navegador perder o cookie sem o servidor ver (apagado à mão, outro IClass no
+//   mesmo endereço em outra porta, a rede que caiu depois de a resposta sair, ou o cookie
+//   apagado por outra conta aberta ao mesmo tempo em outra aba), ele volta no próximo
+//   download com o cabeçalho ou na renovação da metade do prazo (até 15 min). O N4b faz a
+//   tela pedir um arquivo com o cabeçalho quando uma imagem falhar.
 //
 // - AS CREDENCIAIS (fileAccessCredentials): só num caminho de /uploads ou /imagens, os
 //   cookies abertos na ordem de uso. Sem marcador, a ordem de hoje: professor, aluno e, por
@@ -274,6 +296,10 @@ function createDeliveryMemory(limit) {
     const keyOf = (tipo, credencial) => crypto.createHmac('sha256', MEMORY_KEY)
         .update(`${tipo}|${credencial}`, 'utf8')
         .digest('base64url');
+    const current = (tipo, key) => {
+        const entry = entries.get(key);
+        return entry && entry.geracao === generation[tipo] ? entry : null;
+    };
     const keep = limit - Math.max(1, Math.floor(limit / 10));
     const prune = agora => {
         for (const [key, entry] of entries) {
@@ -288,14 +314,28 @@ function createDeliveryMemory(limit) {
     return {
         // Até quando vale o último cookie entregue a esta sessão, ou null.
         expiry(tipo, credencial) {
-            const entry = entries.get(keyOf(tipo, credencial));
-            return entry && entry.geracao === generation[tipo] ? entry.expiraEm : null;
+            const entry = current(tipo, keyOf(tipo, credencial));
+            return entry ? entry.expiraEm : null;
         },
-        remember(tipo, credencial, expiraEm, agora) {
+        // Geração do tipo agora: a entrega guarda a do momento em que decidiu mandar o cookie.
+        generation(tipo) {
+            return generation[tipo];
+        },
+        // geracao: a do momento da decisão. Se o tipo foi esquecido enquanto a resposta saía
+        // (um pedido com sessão encerrada no meio apagou o cookie do tipo), a entrega não
+        // conta, e o próximo pedido entrega de novo.
+        remember(tipo, credencial, expiraEm, agora, geracao = generation[tipo]) {
+            if (geracao !== generation[tipo]) return;
             const key = keyOf(tipo, credencial);
             entries.delete(key); // volta para o fim da fila
             if (entries.size >= limit) prune(agora);
             entries.set(key, { tipo, expiraEm, geracao: generation[tipo] });
+        },
+        // Esquece esta sessão. true quando ela estava na memória (este servidor entregou o
+        // cookie dela, vencido ou não, antes ou depois de o tipo ser esquecido), false para
+        // uma sessão que ele nunca entregou.
+        forget(tipo, credencial) {
+            return entries.delete(keyOf(tipo, credencial));
         },
         forgetType(tipo) {
             generation[tipo] += 1;
@@ -435,8 +475,8 @@ function fileAccessCredentials(req, options = {}) {
 
 // Até quando vale o cookie desta sessão que o navegador tem, ou null. No download de
 // /uploads ou /imagens com o cabeçalho, o navegador manda o cookie: ele vale mais que a
-// memória (e a acerta). Fora dos arquivos (a API, a apostila .md), o pedido não traz cookie
-// nenhum do IClass, e vale a memória das entregas.
+// memória e a acerta já (o navegador mostrou que o tem). Fora dos arquivos (a API, a
+// apostila .md), o pedido não traz cookie nenhum do IClass, e vale a memória das entregas.
 function deliveredExpiry(req, tipo, credencial, settings, state) {
     const caminho = requestPath(req);
     if (!isFileAccessPath(caminho)) return settings.memory.expiry(tipo, credencial);
@@ -444,42 +484,100 @@ function deliveredExpiry(req, tipo, credencial, settings, state) {
     for (const value of cookies[FILE_ACCESS_COOKIES[tipo]] || []) {
         const opened = openFileAccess(value, { agora: state.agora, tipo, caminho });
         if (opened && opened.credencial === credencial) {
-            state.pending.push([tipo, credencial, opened.expiraEm]);
+            settings.memory.remember(tipo, credencial, opened.expiraEm, state.agora);
             return opened.expiraEm;
         }
     }
     return null;
 }
 
-// Set-Cookie de um tipo para este pedido: nenhum (sem cabeçalho de sessão, ou o navegador
-// já tem o cookie desta sessão com folga), os dois que entregam o cookie ou os dois que o
-// apagam. A entrega só entra na memória depois que o Set-Cookie foi posto na resposta.
-function cookieLinesForType(req, tipo, settings, state) {
-    const raw = sessionHeader(req, FILE_ACCESS_HEADERS[tipo]);
-    if (raw === null) return [];
+// As sessões dos cookies do tipo que o pedido mostra (só em /uploads e /imagens, onde o
+// navegador manda o cookie) saem da memória: o Max-Age=0 vai tirá-los do navegador.
+function forgetShownCookies(req, tipo, settings, state) {
+    const caminho = requestPath(req);
+    if (!isFileAccessPath(caminho)) return;
+    const cookies = parseCookies(cookieHeader(req), { nomes: [FILE_ACCESS_COOKIES[tipo]] });
+    for (const value of cookies[FILE_ACCESS_COOKIES[tipo]] || []) {
+        const opened = openFileAccess(value, { agora: state.agora, tipo, caminho });
+        if (opened) settings.memory.forget(tipo, opened.credencial);
+    }
+}
+
+function secureFor(req, settings, state) {
     if (state.secure === null) state.secure = !!settings.isSecure(req);
-    const { agora, secure } = state;
-    const check = isPlausibleCredential(raw) ? settings.checks[tipo](raw, agora) : null;
+    return state.secure;
+}
+
+// Os dois Set-Cookie que apagam o cookie do tipo neste navegador (e a memória acertada).
+function clearLinesFor(req, tipo, settings, state) {
+    forgetShownCookies(req, tipo, settings, state);
+    return fileAccessClearCookie(tipo, { secure: secureFor(req, settings, state) });
+}
+
+function isThenable(value) {
+    return !!value && (typeof value === 'object' || typeof value === 'function') && typeof value.then === 'function';
+}
+
+// A conferência de hoje do tipo, que precisa responder na hora ({ ok }). Uma Promise não é
+// tratada como sessão inválida (o cookie seria apagado a cada pedido, em silêncio): é erro
+// de quem montou o middleware, e vai para o onError.
+function runCheck(settings, tipo, raw, agora) {
+    const result = settings.checks[tipo](raw, agora);
+    if (isThenable(result)) {
+        try { result.then(undefined, () => {}); } catch (ignored) { /* só para não sobrar rejeição sem tratamento */ }
+        throw new TypeError(`${CHECK_NAMES[tipo]} devolveu uma Promise: a conferência do cookie de arquivo precisa responder na hora (função síncrona).`);
+    }
+    return result;
+}
+
+// Situação de um tipo neste pedido ('sem' cabeçalho, sessão 'valida' ou 'invalida') e os
+// Set-Cookie dele: nenhum (sem cabeçalho, ou o navegador já tem o cookie desta sessão
+// com folga), os dois que entregam o cookie ou os dois que o apagam. A entrega vai para
+// state.pending e só entra na memória quando a resposta termina de sair.
+function evaluateType(req, tipo, settings, state) {
+    const raw = sessionHeader(req, FILE_ACCESS_HEADERS[tipo]);
+    if (raw === null) return { status: 'sem', lines: [] };
+    const { agora } = state;
+    const plausible = isPlausibleCredential(raw);
+    const check = plausible ? runCheck(settings, tipo, raw, agora) : null;
     if (!check || check.ok !== true) {
-        // O Max-Age=0 tira do navegador o cookie do tipo, seja de que sessão for (outra aba
-        // com outra conta do mesmo tipo): esquece as entregas do tipo, e a próxima sessão
-        // válida dele recebe o cookie de novo.
-        settings.memory.forgetType(tipo);
-        return fileAccessClearCookie(tipo, { secure });
+        // A sessão do pedido sai da memória. Se era uma que este servidor entregou (a aba
+        // esquecida de outra conta do mesmo tipo, no mesmo navegador, cuja sessão acabou),
+        // o Max-Age=0 pode tirar o cookie da conta em uso: esquece as entregas do tipo, e a
+        // próxima sessão válida recebe de novo. Como a sessão sai da memória, isso acontece
+        // uma vez só por sessão; cabeçalho lixo (nunca entregue) não esquece mais nada.
+        if (plausible && settings.memory.forget(tipo, raw)) settings.memory.forgetType(tipo);
+        return { status: 'invalida', lines: clearLinesFor(req, tipo, settings, state) };
     }
     const expiraEm = deliveredExpiry(req, tipo, raw, settings, state);
-    if (expiraEm !== null && expiraEm - agora >= settings.prazoMs / 2) return [];
+    if (expiraEm !== null && expiraEm - agora >= settings.prazoMs / 2) return { status: 'valida', lines: [] };
     const token = sealFileAccess(raw, { escopo: FILE_ACCESS_SCOPE_ALL, tipo, agora, prazoMs: settings.prazoMs });
-    state.pending.push([tipo, raw, agora + settings.prazoMs]);
-    return fileAccessSetCookie(tipo, token, { secure, maxAgeSeconds: Math.floor(settings.prazoMs / 1000) });
+    const lines = fileAccessSetCookie(tipo, token, { secure: secureFor(req, settings, state), maxAgeSeconds: Math.floor(settings.prazoMs / 1000) });
+    state.pending.push({ tipo, credencial: raw, expiraEm: agora + settings.prazoMs, geracao: settings.memory.generation(tipo) });
+    return { status: 'valida', lines };
+}
+
+// Navegador compartilhado: o pedido mostra qual conta usa este navegador agora. Aluno
+// (sessão de aluno válida, sem a do professor e sem a da prévia): saem os cookies de
+// professor e da prévia (o professor esqueceu de sair e o aluno entrou). Professor (sessão
+// de professor válida, sem a de aluno): sai o de aluno. O pedido da prévia não tira o do
+// professor (a aba do painel continua aberta ao lado).
+function typesToClear(situation) {
+    const out = [];
+    if (situation.aluno === 'valida' && situation.professor === 'sem' && situation.previa === 'sem') out.push('professor', 'previa');
+    if (situation.professor === 'valida' && situation.aluno === 'sem') out.push('aluno');
+    return out;
+}
+
+function hasNoStore(value) {
+    const text = Array.isArray(value) ? value.join(', ') : (value === undefined || value === null ? '' : String(value));
+    return /(?:^|[\s,])no-store(?:$|[\s,;])/i.test(text);
 }
 
 // Resposta com o cookie: nenhum cache (um proxy ou CDN na frente do modo servidor) guarda
 // para servir a outra pessoa. Quem já pôs no-store fica como está.
 function ensureNoStore(res) {
-    const current = res.getHeader('Cache-Control');
-    const text = Array.isArray(current) ? current.join(', ') : (current === undefined ? '' : String(current));
-    if (!/(?:^|[\s,])no-store(?:$|[\s,;])/i.test(text)) res.setHeader('Cache-Control', 'private, no-store');
+    if (!hasNoStore(res.getHeader('Cache-Control'))) res.setHeader('Cache-Control', 'private, no-store');
 }
 
 // Põe as linhas na resposta; true quando pôs.
@@ -496,18 +594,130 @@ function appendSetCookie(res, lines) {
     return true;
 }
 
+// As nossas linhas continuam no Set-Cookie da resposta? (a rota pode ter trocado o cabeçalho)
+function hasLines(res, lines) {
+    const current = res.getHeader('Set-Cookie');
+    const list = current === undefined ? [] : (Array.isArray(current) ? current.map(String) : [String(current)]);
+    return lines.every(line => list.includes(line));
+}
+
+// Cabeçalhos passados ao próprio res.writeHead(status[, motivo][, cabeçalhos]), como objeto
+// ou lista plana [nome, valor, ...]: o Node os aplica por cima dos da resposta.
+function writeHeadHeadersIndex(args) {
+    if (typeof args[1] === 'string') return 2;
+    return args[2] !== undefined && args[2] !== null ? 2 : 1;
+}
+
+function writeHeadHeaders(args, index) {
+    const given = args[index];
+    if (!given || typeof given !== 'object') return null;
+    if (Array.isArray(given) && given.length % 2 !== 0) return null; // o Node recusa
+    return given;
+}
+
+function headerNames(headers) {
+    if (Array.isArray(headers)) return headers.filter((item, index) => index % 2 === 0).map(name => String(name).toLowerCase());
+    return Object.keys(headers).map(name => name.toLowerCase());
+}
+
+function headerValue(headers, wanted) {
+    if (Array.isArray(headers)) {
+        const values = [];
+        for (let index = 0; index < headers.length; index += 2) {
+            if (String(headers[index]).toLowerCase() === wanted) values.push(headers[index + 1]);
+        }
+        return values.length ? values : undefined;
+    }
+    const key = Object.keys(headers).find(name => name.toLowerCase() === wanted);
+    return key === undefined ? undefined : headers[key];
+}
+
+function withoutHeader(headers, wanted) {
+    if (Array.isArray(headers)) {
+        const out = [];
+        for (let index = 0; index < headers.length; index += 2) {
+            if (String(headers[index]).toLowerCase() !== wanted) out.push(headers[index], headers[index + 1]);
+        }
+        return out;
+    }
+    const out = {};
+    for (const key of Object.keys(headers)) if (key.toLowerCase() !== wanted) out[key] = headers[key];
+    return out;
+}
+
+// Logo antes de os cabeçalhos saírem (res.writeHead, também o implícito do primeiro write
+// ou end): confere se o Set-Cookie do cookie de arquivo continua na resposta e, se
+// continua, garante o no-store, mesmo que a rota tenha trocado o Cache-Control depois do
+// middleware ou passe outro ao próprio writeHead. outcome.sent diz se os cabeçalhos
+// saíram com as nossas linhas; outcome.guarded, se deu para conferir.
+function guardHeaders(res, lines, report) {
+    const outcome = { guarded: false, sent: false };
+    const original = res.writeHead;
+    if (typeof original !== 'function') return outcome;
+    outcome.guarded = true;
+    let done = false;
+    res.writeHead = function writeHeadWithFileAccessCookie(...args) {
+        if (done) return original.apply(this, args);
+        done = true;
+        try {
+            const index = writeHeadHeadersIndex(args);
+            const given = writeHeadHeaders(args, index);
+            const names = given ? headerNames(given) : [];
+            // Set-Cookie passado ao writeHead troca o da resposta: as nossas linhas não saem.
+            outcome.sent = !names.includes('set-cookie') && hasLines(this, lines);
+            if (outcome.sent) {
+                const givenCache = names.includes('cache-control') ? headerValue(given, 'cache-control') : undefined;
+                if (!hasNoStore(givenCache === undefined ? this.getHeader('Cache-Control') : givenCache)) {
+                    this.setHeader('Cache-Control', 'private, no-store');
+                    if (givenCache !== undefined) args[index] = withoutHeader(given, 'cache-control');
+                }
+            }
+        } catch (error) {
+            report(error);
+        }
+        return original.apply(this, args);
+    };
+    return outcome;
+}
+
+// As entregas deste pedido entram na memória só quando a resposta com o Set-Cookie termina
+// de sair ('finish'). Pedido cancelado antes (o cliente fechou a conexão) só tem 'close':
+// nada entra, e o próximo pedido entrega de novo.
+function rememberWhenSent(res, outcome, settings, state, report) {
+    if (!state.pending.length || typeof res.once !== 'function') return;
+    res.once('finish', () => {
+        if (outcome.guarded && !outcome.sent) return;
+        try {
+            for (const item of state.pending) {
+                settings.memory.remember(item.tipo, item.credencial, item.expiraEm, state.agora, item.geracao);
+            }
+        } catch (error) {
+            report(error);
+        }
+    });
+}
+
+// Função async ou geradora não responde { ok } na hora.
+function isAsyncLike(fn) {
+    const tag = Object.prototype.toString.call(fn);
+    return tag === '[object AsyncFunction]' || tag === '[object AsyncGeneratorFunction]' || tag === '[object GeneratorFunction]';
+}
+
 // deps: as conferências de hoje (checkAdminSessionToken, checkStudentSessionToken e
-// checkPreviewToken, com a assinatura (token, agora) => { ok }), obrigatórias; e, só para
-// os testes ou para quem liga: isSecure(req) (padrão: fileAccessCookieSecure), relogio()
-// (padrão: Date.now), prazoMs (padrão: 30 min; de 1 s a 24 h), maxEntregas (sessões
-// lembradas; padrão 10000) e onError(error, req) (um erro aqui nunca derruba o pedido: o
-// cookie é só para os arquivos). Cada middleware tem a sua memória das entregas.
+// checkPreviewToken, síncronas, com a assinatura (token, agora) => { ok }), obrigatórias;
+// e, só para os testes ou para quem liga: isSecure(req) (padrão: fileAccessCookieSecure),
+// relogio() (padrão: Date.now), prazoMs (padrão: 30 min; de 1 s a 24 h), maxEntregas
+// (sessões lembradas; padrão 10000) e onError(error, req) (um erro aqui nunca derruba o
+// pedido: o cookie é só para os arquivos). Cada middleware tem a sua memória das entregas.
 function createFileAccessCookieMiddleware(deps = {}) {
     const source = deps && typeof deps === 'object' ? deps : {};
     const checks = {};
     for (const tipo of FILE_ACCESS_TYPES) {
         const fn = source[CHECK_NAMES[tipo]];
         if (typeof fn !== 'function') throw new TypeError(`createFileAccessCookieMiddleware precisa de ${CHECK_NAMES[tipo]}.`);
+        if (isAsyncLike(fn)) {
+            throw new TypeError(`createFileAccessCookieMiddleware: ${CHECK_NAMES[tipo]} precisa responder { ok } na hora (função comum); função async ou geradora não serve.`);
+        }
         checks[tipo] = fn;
     }
     const prazoMs = source.prazoMs === undefined ? FILE_ACCESS_TTL_MS : source.prazoMs;
@@ -526,27 +736,46 @@ function createFileAccessCookieMiddleware(deps = {}) {
         if (!onError) return;
         try { onError(error, req); } catch (ignored) { /* o registro do erro também não derruba o pedido */ }
     };
-    return function fileAccessCookies(req, res, next) {
-        const lines = [];
-        let state = null;
+    const handle = (req, res) => {
+        let state;
+        try {
+            state = { agora: Math.floor(Number(settings.relogio())), secure: null, pending: [] };
+        } catch (error) {
+            report(error, req);
+            return;
+        }
+        const situation = Object.create(null);
+        const linesByType = Object.create(null);
         for (const tipo of FILE_ACCESS_TYPES) {
             try {
-                if (!state) state = { agora: Math.floor(Number(settings.relogio())), secure: null, pending: [] };
-                lines.push(...cookieLinesForType(req, tipo, settings, state));
+                const result = evaluateType(req, tipo, settings, state);
+                situation[tipo] = result.status;
+                linesByType[tipo] = result.lines;
             } catch (error) {
-                report(error, req); // um tipo com defeito não tira o cookie dos outros
+                situation[tipo] = 'erro'; // um tipo com defeito não tira o cookie dos outros
+                linesByType[tipo] = [];
+                report(error, req);
+            }
+        }
+        for (const tipo of typesToClear(situation)) {
+            try {
+                linesByType[tipo] = clearLinesFor(req, tipo, settings, state);
+            } catch (error) {
+                report(error, req);
             }
         }
         try {
+            const lines = FILE_ACCESS_TYPES.flatMap(tipo => linesByType[tipo]);
             // Sem as linhas na resposta, nada entra na memória: o próximo pedido entrega.
-            if (appendSetCookie(res, lines) || !lines.length) {
-                for (const [tipo, credencial, expiraEm] of (state ? state.pending : [])) {
-                    settings.memory.remember(tipo, credencial, expiraEm, state.agora);
-                }
-            }
+            if (!appendSetCookie(res, lines)) return;
+            const outcome = guardHeaders(res, lines, error => report(error, req));
+            rememberWhenSent(res, outcome, settings, state, error => report(error, req));
         } catch (error) {
             report(error, req);
         }
+    };
+    return function fileAccessCookies(req, res, next) {
+        handle(req, res);
         return next();
     };
 }
