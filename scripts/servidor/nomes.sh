@@ -14,19 +14,21 @@
 
 # Carimbo do nome de um backup do IClass (<origem>[_<variante>]_<carimbo>.zip), para
 # ordenar do mais antigo para o mais novo; vazio se o nome não for de backup.
+readonly ICLASS_PADRAO_CARIMBO='_([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z)\.zip$'
 iclass_carimbo_backup() {
     local nome=$1
-    if [[ $nome =~ _([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z)\.zip$ ]]; then
+    if [[ $nome =~ $ICLASS_PADRAO_CARIMBO ]]; then
         printf '%s' "${BASH_REMATCH[1]}"
     fi
 }
 
 # Nome de backup que pode ir para um comando ou para a tela: só letras, números, ponto, hífen e
-# sublinhado (nada que comece com "-"), terminado em .zip, com o carimbo do IClass.
+# sublinhado (nada que comece com "-"), terminado em .zip, com o carimbo do IClass. Sem chamar
+# outro processo: a pasta pode ter milhares de nomes plantados.
 readonly ICLASS_PADRAO_NOME_BACKUP='^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$'
 
 iclass_nome_de_backup() {
-    [[ $1 =~ $ICLASS_PADRAO_NOME_BACKUP && -n $(iclass_carimbo_backup "$1") ]]
+    [[ $1 =~ $ICLASS_PADRAO_NOME_BACKUP && $1 =~ $ICLASS_PADRAO_CARIMBO ]]
 }
 
 # Um texto de fora para a tela: tudo o que não é letra sem acento, número, espaço, ponto,
@@ -43,12 +45,14 @@ iclass_para_mostrar() {
 }
 
 # Vários nomes de fora para a tela, entre aspas e separados por vírgula (no máximo <limite>
-# caracteres no total, padrão 300).
+# caracteres no total, padrão 300). Para no limite: com milhares de nomes plantados, o resto
+# nem é olhado.
 iclass_nomes_para_mostrar() {
     local limite=${1:-300} nome lista=''
     shift
     for nome in "$@"; do
         lista+=${lista:+, }\"$(iclass_para_mostrar "$nome" 80)\"
+        (( ${#lista} <= limite )) || break
     done
     if (( ${#lista} > limite )); then
         lista="${lista:0:limite}..."
@@ -62,7 +66,7 @@ iclass_nomes_para_mostrar() {
 # Define BACKUP_MAIS_NOVO (vazio quando não há nenhum) e FORA_DO_PADRAO (os .zip que ficaram de
 # fora, com o nome como está: para mostrar, iclass_nomes_para_mostrar).
 iclass_backup_mais_novo() {
-    local pasta=$1 caminho nome carimbo limite
+    local pasta=$1 caminho nome carimbo limite mais_novo=''
     BACKUP_MAIS_NOVO=''
     FORA_DO_PADRAO=()
     limite=$(date -u -d '+1 day' +%Y-%m-%dT%H-%M-%S-999Z)
@@ -73,13 +77,15 @@ iclass_backup_mais_novo() {
             FORA_DO_PADRAO+=("$nome")
             continue
         fi
-        carimbo=$(iclass_carimbo_backup "$nome")
+        # O carimbo, do teste do nome logo acima (sem outro processo).
+        carimbo=${BASH_REMATCH[1]}
         if [[ ! $carimbo < $limite ]]; then
             FORA_DO_PADRAO+=("$nome")
             continue
         fi
-        if [[ -z $BACKUP_MAIS_NOVO || $carimbo > $(iclass_carimbo_backup "$BACKUP_MAIS_NOVO") ]]; then
+        if [[ -z $BACKUP_MAIS_NOVO || $carimbo > $mais_novo ]]; then
             BACKUP_MAIS_NOVO=$nome
+            mais_novo=$carimbo
         fi
     done
 }
@@ -99,6 +105,17 @@ iclass_data_do_carimbo() {
 iclass_sem_controle() {
     LC_ALL=C sed -u -e 's/[\x01-\x08\x0b-\x1f\x7f]/?/g' -e 's/\xc2[\x80-\x9f]/?/g'
 }
+
+# O mesmo filtro para a saída de um passo do IClass que não pode ser cortado no meio (a
+# restauração do banco), sem Ctrl+C, TERM nem a conexão do SSH que cai (como o tee do
+# registro): parado, o filtro fecharia o cano, e o passo (que roda numa sessão à parte e não
+# recebe o Ctrl+C) morreria ao escrever nele. Por um processo à parte, para o passo continuar
+# no script (e o código de saída dele valer):
+#   iclass_node ... > >(iclass_sem_controle_sem_sinais 9>&-) 2>&1; wait $!
+iclass_sem_controle_sem_sinais() (
+    trap '' INT TERM HUP
+    iclass_sem_controle
+)
 
 # Filtro para a saída do rclone que vai para a tela ou para o journal: esconde o valor de
 # token, segredo do cliente e senha em todos os jeitos que o rclone mostra:

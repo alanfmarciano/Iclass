@@ -43,8 +43,10 @@
 # de TRAVA_LIMITE_HORAS_A_MAO (a rodada à mão), ela ficou presa (sem conexão, parada no meio):
 # isso vira falha no estado.json, com o jeito de destravar (--destravar), e nunca fica em
 # silêncio. Trava ocupada sem uma hora que sirva (vazia, de uma versão antiga; estragada; ou no
-# futuro, com o relógio corrigido para trás): a hora de agora fica anotada nela, e o prazo
-# conta daí.
+# futuro, com o relógio corrigido para trás): a hora de agora fica anotada nela ("desconhecida"),
+# e o prazo conta daí. Antes de dar a trava como presa ou sem hora, a cópia olha de novo duas
+# vezes, com 1 segundo entre elas: a cópia que acabou de pegar a trava grava a hora dela logo
+# depois (até lá, a trava tem a hora da anterior, que terminou bem).
 #
 #   sudo /opt/iclass/scripts/backup-drive.sh --destravar [--sim]
 # para a cópia presa: mostra os processos que seguram a trava (o script e o rclone dele), pede
@@ -72,6 +74,8 @@ readonly MINIMO_RECENTES=3
 # pode levar horas, e o Google aceita só uns poucos arquivos novos por segundo).
 readonly TRAVA_LIMITE_HORAS=8
 readonly TRAVA_LIMITE_HORAS_A_MAO=48
+# Segundos até olhar a trava ocupada de novo (duas vezes) antes de dizer que está presa.
+readonly TRAVA_OLHAR_DE_NOVO=1
 # De onde veio esta cópia: o systemd põe o INVOCATION_ID em toda unidade (o timer, ou o
 # "systemctl start"); no terminal (sudo) ele não existe.
 if [[ -n ${INVOCATION_ID:-} ]]; then ORIGEM=horario; else ORIGEM=mao; fi
@@ -150,9 +154,11 @@ destravar() {
     if [[ ${#pids[@]} -eq 0 ]]; then
         iclass_falhar "A trava da cópia ($trava) está ocupada, mas não achei o processo do $usuario que a segura. Reinicie o servidor (sudo reboot, fora do horário de aula) e confira com: sudo journalctl -u iclass-backup-drive -n 50"
     fi
-    if [[ $desde =~ ^[0-9]{9,11}$ ]]; then
+    if [[ $desde =~ ^[1-9][0-9]{8,10}$ ]]; then
         if [[ $origem == mao ]]; then
             iclass_dizer "A cópia que segura a trava foi rodada à mão (no terminal) e começou em $(date -u -d "@$desde" '+%d/%m/%Y %H:%M UTC'). Se ela ainda está copiando no terminal de alguém, cancele aqui e deixe terminar."
+        elif [[ $origem == desconhecida ]]; then
+            iclass_dizer "A cópia que segura a trava não anotou a hora do começo; ela foi vista rodando desde $(date -u -d "@$desde" '+%d/%m/%Y %H:%M UTC')."
         else
             iclass_dizer "A cópia que segura a trava começou em $(date -u -d "@$desde" '+%d/%m/%Y %H:%M UTC')."
         fi
@@ -289,12 +295,38 @@ umask 0077
 exec 8<> "$TRAVA"
 umask "$MASCARA"
 chmod 0600 -- "$TRAVA" 2> /dev/null || iclass_aviso "não deu para deixar a trava $TRAVA só para o iclass-backup (0600)."
-if ! flock -n 8; then
-    AGORA=$(date -u +%s)
+# A trava ocupada só conta como presa (ou sem hora) depois de olhar de novo, um pouco depois:
+# a cópia que acabou de pegar a trava ainda não gravou a hora dela (a trava tem a hora da
+# anterior, que terminou bem), e o --destravar pega a trava por um instante para ver se está
+# livre. Nos dois casos, logo depois a trava tem uma hora nova ou está livre.
+hora_da_trava_serve() {
+    [[ $DESDE =~ ^[1-9][0-9]{8,10}$ ]] && (( DESDE <= AGORA + 300 ))
+}
+PEGOU=0
+for VEZ in 1 2 3; do
+    if flock -n 8; then PEGOU=1; break; fi
+    printf -v AGORA '%(%s)T' -1
     DESDE=''
     DE_ONDE=''
     read -r DESDE DE_ONDE < "$TRAVA" || true
-    if [[ ! $DESDE =~ ^[0-9]{9,11}$ ]] || (( DESDE > AGORA + 300 )); then
+    LIMITE=$TRAVA_LIMITE_HORAS
+    if [[ $DE_ONDE == mao ]]; then LIMITE=$TRAVA_LIMITE_HORAS_A_MAO; fi
+    if hora_da_trava_serve && (( AGORA - DESDE <= LIMITE * 3600 )); then
+        QUANDO=$(date -u -d "@$DESDE" '+%d/%m/%Y %H:%M UTC')
+        if [[ $DE_ONDE == mao ]]; then
+            iclass_dizer "Outra cópia para o Drive, rodada à mão, já está rodando (começou em $QUANDO); esta não faz nada."
+        elif [[ $DE_ONDE == desconhecida ]]; then
+            iclass_dizer "Outra cópia para o Drive já está rodando (sem a hora do começo; vista rodando desde $QUANDO); esta não faz nada."
+        else
+            iclass_dizer "Outra cópia para o Drive já está rodando (começou em $QUANDO); esta não faz nada."
+        fi
+        TERMINOU=1
+        exit 0
+    fi
+    if (( VEZ < 3 )); then sleep "$TRAVA_OLHAR_DE_NOVO"; fi
+done
+if [[ $PEGOU == 0 ]]; then
+    if ! hora_da_trava_serve; then
         # Sem uma hora que sirva: conta de agora (anotada na trava, para a próxima cópia).
         printf '%s desconhecida\n' "$AGORA" > "$TRAVA" || true
         iclass_dizer "Outra cópia para o Drive já está rodando (sem a hora do começo: conta a partir de agora, $(date -u -d "@$AGORA" '+%d/%m/%Y %H:%M UTC')); esta não faz nada."
@@ -302,27 +334,19 @@ if ! flock -n 8; then
         exit 0
     fi
     QUANDO=$(date -u -d "@$DESDE" '+%d/%m/%Y %H:%M UTC')
-    LIMITE=$TRAVA_LIMITE_HORAS
-    if [[ $DE_ONDE == mao ]]; then LIMITE=$TRAVA_LIMITE_HORAS_A_MAO; fi
-    if (( AGORA - DESDE <= LIMITE * 3600 )); then
-        if [[ $DE_ONDE == mao ]]; then
-            iclass_dizer "Outra cópia para o Drive, rodada à mão, já está rodando (começou em $QUANDO); esta não faz nada."
-        else
-            iclass_dizer "Outra cópia para o Drive já está rodando (começou em $QUANDO); esta não faz nada."
-        fi
-        TERMINOU=1
-        exit 0
-    fi
     ETAPA=trava
     if [[ $DE_ONDE == mao ]]; then
         MENSAGEM_FALHA="A cópia para o Google Drive não rodou: uma cópia rodada à mão (configurar-drive.sh ou backup-drive.sh, no terminal) começou em $QUANDO e não terminou (mais de $LIMITE horas). Se ela ainda está copiando no terminal de quem a rodou, deixe terminar: as cópias do horário voltam sozinhas depois dela. Se não está, ela ficou presa e segura a vez das outras: pare a cópia presa com sudo /opt/iclass/scripts/backup-drive.sh --destravar (ele mostra o que vai parar e pede confirmação) e depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh"
+    elif [[ $DE_ONDE == desconhecida ]]; then
+        MENSAGEM_FALHA="A cópia para o Google Drive não rodou: outra cópia está rodando sem terminar desde pelo menos $QUANDO (mais de $LIMITE horas; a hora do começo dela não ficou anotada). Ela está presa (sem conexão com o Google, ou parada no meio) e segura a vez das outras. Pare a cópia presa com: sudo /opt/iclass/scripts/backup-drive.sh --destravar (ele mostra o que vai parar e pede confirmação). Depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh"
     else
         MENSAGEM_FALHA="A cópia para o Google Drive não rodou: outra cópia começou em $QUANDO e não terminou (mais de $LIMITE horas). Ela está presa (sem conexão com o Google, ou parada no meio) e segura a vez das outras. Pare a cópia presa com: sudo /opt/iclass/scripts/backup-drive.sh --destravar (ele mostra o que vai parar e pede confirmação). Depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh"
     fi
     exit 1
 fi
-# A hora em que esta cópia começou e de onde veio, para quem achar a trava ocupada.
-printf '%s %s\n' "$(date -u +%s)" "$ORIGEM" > "$TRAVA" || { MENSAGEM_FALHA="Não deu para gravar em $TRAVA (disco cheio?)."; ETAPA=trava; exit 1; }
+# A hora em que esta cópia começou e de onde veio, para quem achar a trava ocupada. Logo depois
+# de pegar a trava, sem chamar outro programa (o printf do próprio bash).
+printf '%(%s)T %s\n' -1 "$ORIGEM" > "$TRAVA" || { MENSAGEM_FALHA="Não deu para gravar em $TRAVA (disco cheio?)."; ETAPA=trava; exit 1; }
 
 if ! iclass_drive_configurado; then
     gravar_estado nao-configurado 'O backup no Google Drive ainda não foi ligado. Rode: sudo /opt/iclass/scripts/configurar-drive.sh'

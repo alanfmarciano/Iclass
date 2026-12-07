@@ -264,7 +264,8 @@ test('[UC-SERVIDOR-057] backup-drive.sh: trava ocupada sem hora que sirva (vazia
 
         // Vazia (a trava de uma versão antiga, que a abria apagando), estragada ou no futuro
         // (relógio corrigido para trás): a hora de agora fica anotada, e esta cópia não faz nada.
-        for (const conteudo of ['', 'abc\n', `${agora() + 30 * 86400}\n`]) {
+        // Com zero na frente ("0912345678"), a conta do bash erraria a base: também não serve.
+        for (const conteudo of ['', 'abc\n', `${agora() + 30 * 86400}\n`, '0912345678 horario\n']) {
             fs.writeFileSync(srv.travaDrive, conteudo);
             segura = await segurarTrava(srv.travaDrive);
             const antes = agora();
@@ -278,13 +279,25 @@ test('[UC-SERVIDOR-057] backup-drive.sh: trava ocupada sem hora que sirva (vazia
             await segura.liberar();
         }
 
+        // Com a hora anotada assim, a mensagem diz que é a hora em que a cópia foi vista
+        // rodando, não a do começo.
+        const vista = agora() - 3600;
+        fs.writeFileSync(srv.travaDrive, `${vista} desconhecida\n`);
+        segura = await segurarTrava(srv.travaDrive);
+        r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(r.saida, new RegExp(`^Outra cópia para o Drive já está rodando \\(sem a hora do começo; vista rodando desde ${dataUtc(vista)}\\); esta não faz nada\\.$`, 'm'));
+        assert.doesNotMatch(r.saida, /começou em/);
+        await segura.liberar();
+
         // 8 horas depois de anotada: presa (nunca silêncio para sempre).
-        fs.writeFileSync(srv.travaDrive, `${agora() - 9 * 3600} desconhecida\n`);
+        const anotadaHa9 = agora() - 9 * 3600;
+        fs.writeFileSync(srv.travaDrive, `${anotadaHa9} desconhecida\n`);
         segura = await segurarTrava(srv.travaDrive);
         r = s.rodar('backup-drive.sh');
         assert.equal(r.codigo, 1, r.tudo);
         assert.equal(srv.estadoDrive().etapa, 'trava');
-        assert.match(srv.estadoDrive().mensagem, /^A cópia para o Google Drive não rodou: outra cópia começou em .* \(mais de 8 horas\)\. .*--destravar/);
+        assert.equal(srv.estadoDrive().mensagem, `A cópia para o Google Drive não rodou: outra cópia está rodando sem terminar desde pelo menos ${dataUtc(anotadaHa9)} (mais de 8 horas; a hora do começo dela não ficou anotada). Ela está presa (sem conexão com o Google, ou parada no meio) e segura a vez das outras. Pare a cópia presa com: sudo /opt/iclass/scripts/backup-drive.sh --destravar (ele mostra o que vai parar e pede confirmação). Depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh`);
         await segura.liberar();
         const estadoPresa = ler(path.join(srv.pastaDrive, 'estado.json'));
 
@@ -324,6 +337,81 @@ test('[UC-SERVIDOR-057] backup-drive.sh: trava ocupada sem hora que sirva (vazia
         assert.match(srv.estadoDrive().mensagem, /^A cópia para o Google Drive não rodou: outra cópia começou em .* \(mais de 8 horas\)\. Ela está presa/);
     } finally {
         if (segura) await segura.liberar();
+        s.apagar();
+    }
+});
+
+// Corrida: um processo pega a trava com a hora que sobrou da cópia anterior (que terminou bem)
+// e só faz a parte dele ("escrever": grava a hora nova, como a cópia que acabou de começar;
+// "soltar": solta, como o --destravar que olha se a trava está livre) quando a cópia que achou a
+// trava ocupada olha de novo. O "sleep" falso, no PATH só da cópia, avisa a hora em que ela
+// espera para olhar de novo; sem essa espera, a cópia lia a hora velha e dava a outra por presa.
+function quemAcabouDePegar(trava, velha, aviso, depois) {
+    const roteiro = [
+        'exec 8<> "$1"; flock 8; printf "%s" "$2" > "$1"; : > "$3.pegou"',
+        'while [ ! -e "$3" ]; do sleep 0.05; done',
+        'if [ "$4" = soltar ]; then exit 0; fi',
+        'printf "%s horario\\n" "$(date -u +%s)" > "$1"; exec sleep 60',
+    ].join('\n');
+    const filho = spawn('bash', ['-c', roteiro, 'pegou', trava, velha, aviso, depois], { stdio: 'ignore' });
+    const saiu = new Promise(resolve => filho.on('exit', (codigo, sinal) => resolve(sinal || codigo)));
+    return { filho, saiu, matar: () => { try { filho.kill('SIGKILL'); } catch { /* já saiu */ } } };
+}
+
+function sleepQueAvisa(pasta, aviso) {
+    const real = spawnSync('bash', ['-c', 'command -v sleep'], { encoding: 'utf8' }).stdout.trim();
+    fs.mkdirSync(pasta, { recursive: true });
+    fs.writeFileSync(path.join(pasta, 'sleep'), `#!/usr/bin/env bash\n: > '${aviso}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+}
+
+test('[UC-SERVIDOR-057] backup-drive.sh: a trava com a hora da cópia anterior não vira "presa" quando outra cópia acabou de pegar a trava (ou o --destravar olhou por um instante)', { skip: NO_WINDOWS }, async () => {
+    const srv = await servidorInstalado();
+    const { s } = srv;
+    const pastaSleep = path.join(s.topo, 'bin-sleep');
+    const aviso = path.join(s.topo, 'olhou-de-novo');
+    sleepQueAvisa(pastaSleep, aviso);
+    const env = { INVOCATION_ID: 'c0ffee', PATH: `${pastaSleep}:${s.bin}:${process.env.PATH}` };
+    let outra = null;
+    try {
+        let r = s.rodar('backup-drive.sh');
+        assert.equal(r.codigo, 0, r.tudo);
+        const estadoAntes = ler(path.join(srv.pastaDrive, 'estado.json'));
+        const ontem = `${agora() - 24 * 3600} horario\n`;
+
+        // A cópia de ontem terminou bem e deixou a hora dela; a de agora pegou a trava e ainda
+        // vai gravar a hora dela. Quem chega nessa hora não faz nada, sem alarme falso.
+        for (const velha of [ontem, '']) {
+            fs.rmSync(aviso, { force: true });
+            fs.rmSync(`${aviso}.pegou`, { force: true });
+            outra = quemAcabouDePegar(srv.travaDrive, velha, aviso, 'escrever');
+            await esperarQue(() => fs.existsSync(`${aviso}.pegou`), 'a outra cópia não pegou a trava');
+            r = s.rodar('backup-drive.sh', [], { env });
+            assert.equal(r.codigo, 0, r.tudo);
+            assert.match(r.saida, /^Outra cópia para o Drive já está rodando \(começou em \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} UTC\); esta não faz nada\.$/m);
+            assert.doesNotMatch(r.tudo, /presa|não terminou|desconhecida|sem a hora/);
+            assert.equal(ler(path.join(srv.pastaDrive, 'estado.json')), estadoAntes, 'o estado não muda');
+            assert.match(ler(srv.travaDrive), /^\d+ horario\n$/, 'a hora de quem está com a trava fica');
+            outra.matar();
+            await outra.saiu;
+            outra = null;
+        }
+
+        // O --destravar pegou a trava por um instante (para ver se ela está livre): esta cópia
+        // espera, pega a trava e copia.
+        fs.rmSync(aviso, { force: true });
+        fs.rmSync(`${aviso}.pegou`, { force: true });
+        outra = quemAcabouDePegar(srv.travaDrive, ontem, aviso, 'soltar');
+        await esperarQue(() => fs.existsSync(`${aviso}.pegou`), 'o --destravar não pegou a trava');
+        r = s.rodar('backup-drive.sh', [], { env });
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.equal(await outra.saiu, 0);
+        outra = null;
+        assert.doesNotMatch(r.tudo, /presa|não terminou|já está rodando/);
+        assert.equal(srv.estadoDrive().situacao, 'nao-configurado');
+        assert.match(ler(srv.travaDrive), /^\d+ horario\n$/);
+        assert.notEqual(ler(srv.travaDrive), ontem, 'a hora nova é desta cópia');
+    } finally {
+        if (outra) outra.matar();
         s.apagar();
     }
 });

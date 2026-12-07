@@ -362,7 +362,13 @@ fi
 iclass_adiar_sinais
 PARADO=1
 systemctl stop "$ICLASS_SERVICO"
-if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js restaurar "$TRABALHO/$NOME" --sim; then
+# O resumo da restauração repete os textos de dentro do ZIP (o nome do computador, a versão):
+# vai para a tela e para o registro pelo filtro de controle (nomes.sh), que espera o passo
+# terminar mesmo com Ctrl+C. O script espera o filtro, para a ordem das mensagens ficar certa.
+CODIGO_RESTAURAR=0
+iclass_node "$VERSAO" backend/scripts/backup-cli.js restaurar "$TRABALHO/$NOME" --sim > >(iclass_sem_controle_sem_sinais 9>&-) 2>&1 || CODIGO_RESTAURAR=$?
+wait "$!" 2> /dev/null || true
+if [[ $CODIGO_RESTAURAR != 0 ]]; then
     PARADO=0
     iclass_ligar start || true
     gravar_conferencia falhou false

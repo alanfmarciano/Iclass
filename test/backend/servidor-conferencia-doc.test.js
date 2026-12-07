@@ -60,6 +60,9 @@ test('[UC-SERVIDOR-059] docs/SERVIDOR.md: a lista de conferência do dia da inst
         /`sudo ls -l \/var\/lib\/iclass\/backup-drive\/\.trava` mostra `-rw-------` e o dono `iclass-backup`/,
         /`sudo cat \/var\/lib\/iclass\/backup-drive\/\.trava` mostra um número e a palavra `horario`/,
         /`sudo \/opt\/iclass\/scripts\/backup-drive\.sh --destravar` diz `A trava da cópia para o Google Drive está livre`/,
+        // O --destravar contra uma cópia do horário de verdade (o /proc no espaço da unidade),
+        // sem parar nada.
+        /`sudo systemctl start --no-block iclass-backup-drive\.service`.*`sudo \/opt\/iclass\/scripts\/backup-drive\.sh --destravar`.*Responda `nao` \(Enter\): ele diz `Cancelado\. Nada foi parado\.`/,
         /`sudo journalctl -u iclass-backup-drive\.service --since yesterday \| grep -c 'Cópia feita'`/,
         /`sudo logrotate -d \/etc\/logrotate\.d\/iclass` termina sem `error`/,
         /`sudo logrotate -f \/etc\/logrotate\.d\/iclass`.*`\.log\.1`/,
@@ -142,6 +145,9 @@ test('[UC-SERVIDOR-057] a cópia presa no guia e no LEIAME: o item 4 de "Se o se
     assert.doesNotMatch(script, /tela Sistema do\s+# IClass lê/);
     // Os códigos de saída do backup-drive.sh com a trava ocupada (0) e presa (1).
     const codigos = /Códigos de saída do `backup-drive\.sh`: ([^\n]*)/.exec(leiame)[1];
+    // Fora da lista dos campos do estado.json (num parágrafo dele, depois dela).
+    assert.match(leiame, /\n- Horários em UTC \(ISO 8601\)\.\n\nCódigos de saída do `backup-drive\.sh`: /);
+    assert.ok(script.includes("iclass_dizer 'Cancelado. Nada foi parado.'"), 'a resposta que a lista de conferência espera');
     assert.match(codigos, /^0 copiou .*outra cópia está rodando dentro do prazo.*; 1 a cópia falhou \(ou outra cópia está presa, etapa `trava`/);
     assert.match(codigos, /--destravar/);
 });

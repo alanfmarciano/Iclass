@@ -39,8 +39,9 @@
 #     em que outro usuário escreve, ele trocaria o provisório por um link no meio da cópia, e a
 #     gravação iria parar em outro arquivo. O caminho usado é o de verdade (sem link no meio).
 # Uma instalação, atualização, restauração ou cópia por vez (a trava do atualizar.sh).
-# Códigos de saída: 0 pronto; 1 falhou ou foi interrompido (a mensagem diz o que fazer; a
-# cópia de antes fica como estava); 2 uso errado.
+# Códigos de saída: 0 pronto (a cópia nova, conferida, está no lugar); 1 falhou ou foi
+# interrompido antes da troca (a mensagem diz o que fazer; a cópia de antes fica como estava);
+# 2 uso errado. Um Ctrl+C depois da troca não muda nada: só faltam as mensagens do fim.
 set -euo pipefail
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -87,7 +88,9 @@ iclass_ler_env
 DONO=${SUDO_USER:-}
 if [[ -z $DONO || $DONO == root ]]; then DONO=root; fi
 [[ $DONO =~ ^[a-z_][a-z0-9_-]*$ ]] || iclass_falhar 2 "Usuário inesperado ($(iclass_para_mostrar "$DONO")). Rode com sudo, do seu usuário."
+DESTINO_PADRAO=0
 if [[ -z $DESTINO ]]; then
+    DESTINO_PADRAO=1
     CASA=$(getent passwd "$DONO" | cut -d: -f6) || CASA=''
     [[ -n $CASA ]] || iclass_falhar "Não achei a pasta do usuário $DONO. Diga onde gravar com --destino /caminho/$NOME_PADRAO."
     DESTINO=$RAIZ$CASA/$NOME_PADRAO
@@ -117,8 +120,12 @@ PASTA_DESTINO=$(realpath -e -- "$(dirname -- "$DESTINO")" 2> /dev/null) || PASTA
 if [[ -z $PASTA_DESTINO || ! -d $PASTA_DESTINO ]]; then
     iclass_falhar "Não achei a pasta de $DESTINO (ela existe?). Nada foi copiado."
 fi
-pasta_so_do_dono "$PASTA_DESTINO" \
-    || iclass_falhar "A pasta $PASTA_DESTINO não serve para a cópia: outro usuário do servidor pode mudar o que há nela (ou numa pasta acima dela). Grave numa pasta só sua, por exemplo a padrão (rode sem o --destino). Nada foi copiado."
+if ! pasta_so_do_dono "$PASTA_DESTINO"; then
+    if [[ $DESTINO_PADRAO == 1 ]]; then
+        iclass_falhar "A sua pasta ($PASTA_DESTINO) não serve para a cópia: outro usuário do servidor pode mudar o que há nela (ou numa pasta acima dela). Tire a escrita do grupo e dos outros com: sudo chmod go-w $PASTA_DESTINO e rode de novo (ou grave numa pasta só sua com --destino /caminho/$NOME_PADRAO). Nada foi copiado."
+    fi
+    iclass_falhar "A pasta $PASTA_DESTINO não serve para a cópia: outro usuário do servidor pode mudar o que há nela (ou numa pasta acima dela). Grave numa pasta só sua, por exemplo a padrão (rode sem o --destino). Nada foi copiado."
+fi
 DESTINO=$PASTA_DESTINO/${DESTINO##*/}
 if [[ $CIFRAR == 1 ]]; then
     command -v gpg > /dev/null || iclass_falhar 'Falta o gpg, o programa que cifra a cópia. Instale com: sudo apt install gnupg (o instalar.sh já instala) e rode de novo.'
@@ -133,9 +140,11 @@ iclass_travar
 # --- saída: nada pela metade ---------------------------------------------------------------
 
 # O provisório (a cópia sendo montada) e a pasta provisória do gpg; vazios quando não há.
+# TROCOU=1: a cópia nova, já conferida, tomou o lugar da de antes.
 PROVISORIO=''
 GPG_CASA=''
 SENHA=''
+TROCOU=0
 
 ao_sair() {
     local codigo=$?
@@ -149,7 +158,14 @@ ao_sair() {
         iclass_como "$DONO" gpgconf --homedir "$GPG_CASA" --kill gpg-agent > /dev/null 2>&1 || true
         iclass_como "$DONO" rm -rf -- "$GPG_CASA" || true
     fi
-    if iclass_foi_interrompido "$codigo"; then
+    if [[ $TROCOU == 1 ]]; then
+        # Depois da troca só faltam as mensagens: a cópia está pronta (código 0), mesmo que
+        # elas não tenham chegado à tela.
+        if [[ $codigo != 0 ]]; then
+            printf '\nA cópia nova, já conferida, está em %s.\n' "$DESTINO" >&2 || true
+            codigo=0
+        fi
+    elif iclass_foi_interrompido "$codigo"; then
         printf '\nInterrompido. Nada foi trocado: a cópia de antes (%s), se havia, ficou como estava.\n' "$DESTINO" >&2
         codigo=1
     fi
@@ -303,16 +319,14 @@ if ! grep -qxF -- "backups/$NOME" <<< "$LISTA"; then
     iclass_falhar "A cópia montada não abriu na conferência (ou não tem o backup $NOME). A cópia de antes ($DESTINO), se havia, ficou como estava. Rode de novo; se repetir, veja o espaço livre com: df -h"
 fi
 iclass_dizer 'A cópia abre e tem o backup: confere.'
-# A troca e o "já trocou" andam juntos: um Ctrl+C bem nesta hora fica sem efeito (a cópia nova,
-# já conferida, entra no lugar e o script termina normal), em vez de dizer "nada foi trocado"
-# com a cópia nova já no lugar.
+# A troca e o "já trocou" andam juntos, e daqui até o fim (só as mensagens) nenhum Ctrl+C, TERM
+# ou conexão do SSH que cai para o script: a cópia nova, já conferida, entra no lugar e o script
+# termina normal, em vez de dizer "nada foi trocado" com a cópia nova já no lugar.
 trap '' INT TERM HUP
-TROCOU=0
 if iclass_como "$DONO" mv -f -T -- "$PROVISORIO" "$DESTINO"; then
     TROCOU=1
     PROVISORIO=''
 fi
-armar_sinais
 [[ $TROCOU == 1 ]] || iclass_falhar "Não deu para pôr a cópia no lugar de $DESTINO. A cópia de antes, se havia, ficou como estava."
 
 TAMANHO=$(stat -c %s -- "$DESTINO" 2> /dev/null) || TAMANHO=0

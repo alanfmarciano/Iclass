@@ -170,6 +170,37 @@ test('[UC-SERVIDOR-058] iclass_sem_segredos: o que vem do rclone chega à tela s
     assert.match(vivo.stdout, /^[01] NOTICE: abra o link$/m, vivo.stdout + vivo.stderr);
 });
 
+test('[UC-SERVIDOR-058] milhares de .zip plantados na pasta dos backups não deixam a cópia lenta: a escolha do mais novo não abre um processo por nome, e o aviso para no limite', { skip: NO_WINDOWS }, () => {
+    const topo = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'iclass-muitos-'));
+    try {
+        const pasta = path.join(topo, 'backups');
+        fs.mkdirSync(pasta);
+        for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(pasta, `plantado-${String(i).padStart(4, '0')}.zip`), '');
+        fs.writeFileSync(path.join(pasta, 'automatico_dados_2026-12-05T03-00-00-000Z.zip'), 'ZIP');
+        fs.writeFileSync(path.join(pasta, 'manual_dados_2026-12-04T03-00-00-000Z.zip'), 'ZIP');
+        // Um tr que conta as vezes que é chamado (o iclass_para_mostrar chama um por nome).
+        const pastaTr = path.join(topo, 'bin');
+        fs.mkdirSync(pastaTr);
+        const contagem = path.join(topo, 'tr-chamado');
+        const trDeVerdade = spawnSync('bash', ['-c', 'command -v tr'], { encoding: 'utf8' }).stdout.trim();
+        fs.writeFileSync(path.join(pastaTr, 'tr'), `#!/usr/bin/env bash\necho >> '${contagem}'\nexec '${trDeVerdade}' "$@"\n`, { mode: 0o755 });
+        const roteiro = 'source "$1"; SECONDS=0; iclass_backup_mais_novo "$2"; printf "%s %s %s\\n" "$BACKUP_MAIS_NOVO" "${#FORA_DO_PADRAO[@]}" "$SECONDS"; iclass_nomes_para_mostrar 300 "${FORA_DO_PADRAO[@]}"';
+        const r = spawnSync('bash', ['-c', roteiro, 'muitos', path.join(sim.PASTA_SCRIPTS, 'nomes.sh'), pasta], { encoding: 'utf8', env: { PATH: `${pastaTr}:${process.env.PATH}`, LANG: 'C.UTF-8' }, timeout: 60000 });
+        assert.equal(r.status, 0, r.stderr);
+        const [linha, lista] = r.stdout.split('\n');
+        const [maisNovo, fora, segundos] = linha.split(' ');
+        assert.equal(maisNovo, 'automatico_dados_2026-12-05T03-00-00-000Z.zip');
+        assert.equal(fora, '3000');
+        assert.ok(Number(segundos) <= 5, `${segundos} s para escolher entre 3000 nomes`);
+        assert.ok(lista.startsWith('"plantado-0000.zip", "plantado-0001.zip", '), lista);
+        assert.ok(lista.endsWith('...') && lista.length === 303, lista);
+        const chamadas = fs.readFileSync(contagem, 'utf8').length;
+        assert.ok(chamadas <= 30, `o tr foi chamado ${chamadas} vezes: o aviso devia parar no limite de 300 caracteres`);
+    } finally {
+        fs.rmSync(topo, { recursive: true, force: true });
+    }
+});
+
 test('[UC-SERVIDOR-058] backup-drive.sh: erro do rclone com o nome de um arquivo do IClass (que pode trazer ESC, BEL ou CSI) chega ao terminal e ao estado sem caractere de controle', { skip: NO_WINDOWS }, async () => {
     assert.ok(sim.rcloneDisponivel(), 'falta o rclone neste computador (apt install rclone): é ele que faz a cifra dos backups');
     const srv = await servidorInstalado();
@@ -235,6 +266,21 @@ test('[UC-SERVIDOR-058] o resumo da conferência do IClass (backup-cli verificar
         assert.equal(r.codigo, 0, r.tudo);
         assert.doesNotMatch(r.tudo, CONTROLE, JSON.stringify(r.tudo));
         assert.ok(r.tudo.includes(esperado), r.tudo);
+
+        // A restauração de verdade (backup-cli restaurar) repete o resumo: na tela e no
+        // registro /var/log/iclass/restaurar-do-drive.log, também sem caractere de controle, e
+        // na ordem (o resumo antes do "Ligando").
+        fs.writeFileSync(path.join(s.estado, 'saida-restaurar'), `Restaurando o backup feito no computador ${ESC}]0;PWN\x07PC-DA-ESCOLA${ESC}[2J${ESC}[1A\r (versão 3.2.0${CSI_C1}8m)
+`);
+        const restaurado = 'Restaurando o backup feito no computador ?]0;PWN?PC-DA-ESCOLA?[2J?[1A? (versão 3.2.0?8m)';
+        r = s.rodar('restaurar-do-drive.sh', ['--ultimo', '--sim', '--sem-arquivos', '--mesmo-com-prova'], { env: { PATH: s.rcloneLocal(srv.drive), SIM_TOKEN: TOKEN } });
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.doesNotMatch(r.tudo, CONTROLE, JSON.stringify(r.tudo));
+        assert.ok(r.saida.includes(`${restaurado}\nBackup restaurado.\n`), r.saida);
+        assert.ok(r.saida.indexOf('Backup restaurado.') < r.saida.indexOf('Ligando'), r.saida);
+        const registro = ler(path.join(s.raiz, 'var/log/iclass/restaurar-do-drive.log'));
+        assert.doesNotMatch(registro, CONTROLE, JSON.stringify(registro));
+        assert.ok(registro.includes(restaurado), registro);
     } finally {
         s.apagar();
     }

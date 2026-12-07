@@ -498,6 +498,9 @@ test('[UC-SERVIDOR-053] restaurar-do-drive.sh: Ctrl+C (SIGINT no grupo) espera a
         assert.equal(r.mandou, true);
         assert.equal(r.codigo, 1, `${r.sinal} ${r.tudo}`);
         assert.match(r.erro, /o banco do backup foi restaurado, mas a restauração foi interrompida depois disso \(Ctrl\+C\)\. O IClass foi ligado de novo, já com os dados do backup\./);
+        // O resumo que o passo do IClass mostra depois do Ctrl+C chega à tela: o filtro de
+        // controle por onde ele passa não parou com o Ctrl+C.
+        assert.match(r.saida, /^Backup restaurado\.$/m);
         assert.doesNotMatch(r.tudo, /Nada mudou/);
         let log = s.log();
         const terminou = log.indexOf('restaurar-terminou');

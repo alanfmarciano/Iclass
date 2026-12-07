@@ -254,6 +254,33 @@ test('[UC-SERVIDOR-056] copia-fora-da-nuvem.sh: Ctrl+C bem na hora da troca não
     }
 });
 
+test('[UC-SERVIDOR-056] copia-fora-da-nuvem.sh: Ctrl+C depois da troca (nas mensagens do fim) não diz "nada foi trocado" nem sai com 1: a cópia nova está pronta', { skip: NO_WINDOWS }, async () => {
+    const srv = await servidorComBackup();
+    const { s } = srv;
+    try {
+        let r = srv.copiar(['--destino', srv.destino]);
+        assert.equal(r.codigo, 0, r.tudo);
+        fs.writeFileSync(path.join(srv.dados, 'uploads/turma/nova.png'), 'FOTO-NOVA\n');
+        // Um stat que demora só no tamanho da cópia, que o script lê logo depois da troca.
+        const pastaStat = path.join(s.topo, 'stat-lento');
+        fs.mkdirSync(pastaStat);
+        const statDeVerdade = spawnSync('bash', ['-c', 'command -v stat'], { encoding: 'utf8' }).stdout.trim();
+        fs.writeFileSync(path.join(pastaStat, 'stat'), `#!/usr/bin/env bash\nif [[ \${1:-} == -c && \${2:-} == %s && \${!#} == *.tgz ]]; then echo stat-do-tamanho >> "$ICLASS_SIM_LOG"; sleep 2; fi\nexec ${JSON.stringify(statDeVerdade)} "$@"\n`, { mode: 0o755 });
+        for (const sinal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+            s.limparLog();
+            r = await s.rodarEInterromper('copia-fora-da-nuvem.sh', ['--destino', srv.destino], { env: { PATH: `${pastaStat}:${s.bin}:${process.env.PATH}` }, quando: /^stat-do-tamanho$/, sinal, esperarDepois: 200 });
+            assert.ok(r.mandou, r.tudo);
+            assert.equal(r.codigo, 0, `${sinal}: ${r.tudo}`);
+            assert.doesNotMatch(r.tudo, /Interrompido|Nada foi trocado|ficou como estava/);
+            assert.match(r.saida, /== Pronto\nCópia gravada em /);
+            assert.deepEqual(listar(srv.destino), [...CONTEUDO_COMPLETO, 'uploads/turma/nova.png'].sort(), 'a cópia nova está no lugar');
+            assert.deepEqual(fs.readdirSync(srv.saida), ['iclass-fora-da-nuvem.tgz']);
+        }
+    } finally {
+        s.apagar();
+    }
+});
+
 test('[UC-SERVIDOR-056] copia-fora-da-nuvem.sh --destino: só numa pasta que só quem rodou o sudo (ou o root) muda; um link no caminho vira o caminho de verdade', { skip: NO_WINDOWS }, async () => {
     const srv = await servidorComBackup();
     const { s } = srv;
@@ -298,6 +325,20 @@ test('[UC-SERVIDOR-056] copia-fora-da-nuvem.sh --destino: só numa pasta que só
         r = srv.copiar(['--destino', path.join(comSticky, 'c.tgz')]);
         assert.equal(r.codigo, 0, r.tudo);
         assert.deepEqual(listar(path.join(comSticky, 'c.tgz')), CONTEUDO_COMPLETO);
+        // Sem --destino, a pasta da pessoa com escrita do grupo: a mensagem não manda rodar
+        // "sem o --destino" (foi o que ela fez), e sim tirar a escrita do grupo.
+        fs.appendFileSync(path.join(s.estado, 'passwd'), 'alan:x:1000:1000:Alan:/home/alan:/bin/bash\n');
+        const casa = path.join(s.raiz, 'home/alan');
+        fs.mkdirSync(casa, { recursive: true });
+        fs.chmodSync(casa, 0o775);
+        r = srv.copiar([], { env: { SUDO_USER: 'alan' } });
+        assert.equal(r.codigo, 1, r.tudo);
+        assert.ok(r.erro.includes(`ERRO: A sua pasta (${fs.realpathSync(casa)}) não serve para a cópia: outro usuário do servidor pode mudar o que há nela (ou numa pasta acima dela). Tire a escrita do grupo e dos outros com: sudo chmod go-w ${fs.realpathSync(casa)} e rode de novo (ou grave numa pasta só sua com --destino /caminho/iclass-fora-da-nuvem.tgz). Nada foi copiado.`), r.erro);
+        assert.doesNotMatch(r.tudo, /rode sem o --destino/);
+        assert.deepEqual(fs.readdirSync(casa), []);
+        fs.chmodSync(casa, 0o750);
+        r = srv.copiar([], { env: { SUDO_USER: 'alan' } });
+        assert.equal(r.codigo, 0, r.tudo);
         // Pasta que não existe.
         r = srv.copiar(['--destino', path.join(s.topo, 'nao-existe', 'c.tgz')]);
         assert.equal(r.codigo, 1, r.tudo);

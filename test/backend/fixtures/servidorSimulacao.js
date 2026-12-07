@@ -261,6 +261,9 @@ case $script in
       sleep "$(cat "\$ICLASS_SIM_ESTADO/demora-restaurar")"
       echo 'restaurar-terminou' >> "\${ICLASS_SIM_LOG:-/dev/null}"
     fi
+    # O resumo da restauração que o teste quiser (saida-restaurar, com os bytes como estão),
+    # como o da backup-cli de verdade, que repete o nome do computador e a versão do manifesto.
+    if [[ $cmd == restaurar && -f \${ICLASS_SIM_ESTADO:-/nao}/saida-restaurar ]]; then cat "$ICLASS_SIM_ESTADO/saida-restaurar"; fi
     case $cmd in
       criar)
         [[ -f \${ICLASS_SIM_ESTADO:-/nao}/falhar-backup ]] && { echo 'Banco de dados não encontrado.' >&2; exit 1; }
