@@ -19,6 +19,8 @@ import { fmtGrade } from '../../lib/grades'
 import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { classTimeExtraFeedback, resolveMonitorTimer, rowStartedAttempt, rowTimerLabel } from './monitorTimer'
+import { MonitorTimerCard } from './MonitorTimerCard'
+import { useMonitorLockAnnouncer } from './monitorLockAnnouncer'
 import { attemptCountLabel, deliveryLabel, deliveryTone } from './attemptDelivery'
 import { MonitorRowMenu } from './MonitorRowMenu'
 import { liveCorrectionDraft } from './examTools'
@@ -546,7 +548,6 @@ export default function MonitorPage() {
     ? Math.ceil((waitingStartsAt - clockNow) / 1000)
     : null
   const monitorTimer = resolveMonitorTimer({ config: selectedConfig, rows, now: clockNow, rowsSyncedAt })
-  const examHasStarted = monitorTimer.started
   const examRemaining = monitorTimer.remaining
   const applicationPrepared = selectedConfig.status === 'prepared'
   const applicationFinished = selectedConfig.status === 'finished'
@@ -643,6 +644,7 @@ export default function MonitorPage() {
   const monitorKey = className && examKey ? `${courseId}\u0000${className}\u0000${examKey}\u0000${applicationId}` : ''
   const monitorKeyRef = useRef(monitorKey)
   monitorKeyRef.current = monitorKey
+  const noteLocks = useMonitorLockAnnouncer()
   async function poll(requestOptions) {
     if (!className || !examKey) return true
     const requestKey = monitorKey
@@ -659,7 +661,10 @@ export default function MonitorPage() {
       ])
       // Resposta da turma, prova ou aplicação anterior (trocadas durante a consulta): descarta.
       if (monitorKeyRef.current !== requestKey) return true
-      setRows(Array.isArray(r) ? r : (r.monitorList || []))
+      const list = Array.isArray(r) ? r : (r.monitorList || [])
+      setRows(list)
+      // Trava nova desde a consulta anterior: um anúncio só (C1, ACS-12).
+      noteLocks(requestKey, list)
       setReportGroups(reports.groups || [])
       setReportTotal(Number(reports.totalOpen || 0))
       setRowsSyncedAt(Date.now())
@@ -1375,27 +1380,7 @@ export default function MonitorPage() {
                 )}
               </div>
               <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="rounded-lg border border-border bg-surface-2 px-4 py-3 min-w-[190px]" aria-live="polite">
-                  <p className="text-2xs font-semibold uppercase text-muted">{applicationFinished ? 'Aplicação' : monitorTimer.collective ? (examHasStarted ? 'Tempo restante' : 'Duração da prova') : (examHasStarted ? 'Menor tempo restante' : 'Duração por aluno')}</p>
-                  <div className="mt-1 flex items-center gap-2">
-                    <Clock size={17} className={applicationFinished ? 'text-info' : examRemaining != null && examRemaining <= 300 && examHasStarted ? 'text-danger' : 'text-primary'} />
-                    <span className={`font-mono text-xl font-bold tabular-nums ${applicationFinished ? 'text-info' : examRemaining != null && examRemaining <= 300 && examHasStarted ? 'text-danger' : 'text-text'}`}>
-                      {applicationFinished ? 'Encerrada' : selectedConfig.timerEnabled === false ? 'Desativado' : fmt(examRemaining)}
-                    </span>
-                  </div>
-                  {applicationFinished && (
-                    <p className="mt-1 text-2xs text-subtle">Cronômetros parados no encerramento</p>
-                  )}
-                  {!applicationFinished && selectedConfig.timerEnabled !== false && (
-                    <p className="mt-1 text-2xs text-subtle">
-                      {monitorTimer.collective
-                        ? (examHasStarted ? 'Cronômetro coletivo da turma' : 'Inicia após a sala de espera')
-                        : (examHasStarted
-                            ? `${monitorTimer.activeCount} ${monitorTimer.activeCount === 1 ? 'cronômetro individual em andamento' : 'cronômetros individuais em andamento'}`
-                            : 'Começa quando cada aluno confirmar o início')}
-                    </p>
-                  )}
-                </div>
+                <MonitorTimerCard finished={applicationFinished} timer={monitorTimer} timerEnabled={selectedConfig.timerEnabled !== false} format={fmt} />
                 <ApplicationTokenPanel applicationId={applicationId} requiresToken={!!selectedConfig.requiresToken} closed={applicationFinished || selectedConfig.status === 'cancelled'} legacyToken={selectedConfig.accessToken || ''} tokenIssuedAt={tokenIssuedAt} />
               </div>
             </div>

@@ -1,33 +1,229 @@
-import { createContext, useContext, useState, useCallback } from 'react'
+import { createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, AlertTriangle, Info, X } from 'lucide-react'
+
+// Avisos rápidos da tela (toasts). Contrato C8 do G1 (fase 4, C1; ACS-12, WCAG 2.2.1 e 4.1.3):
+// - toast.error: o texto vai num role="alert" (lido na hora pelo leitor de tela), o aviso não
+//   some sozinho (só pelo botão Fechar) e ficam no máximo TOAST_MAX_PER_KIND erros na tela:
+//   o quarto tira o mais antigo. Antes o erro ia para a mesma região educada dos outros e
+//   sumia em 7 s, às vezes antes de ser lido;
+// - success, warning e info: região visível aria-live="polite" (o anunciador único,
+//   lib/announce.js, é para o que não aparece na tela; os toasts mantêm as regiões deles),
+//   somem em TOAST_DURATION_MS, com o relógio parado enquanto o mouse está em cima dos avisos
+//   ou o foco está dentro deles; também no máximo TOAST_MAX_PER_KIND;
+// - o mesmo aviso repetido (mesmo tipo e texto) não empilha: sai o de antes e entra o novo,
+//   que o leitor de tela lê de novo; erro sem texto vira TOAST_ERROR_FALLBACK, e aviso sem
+//   texto dos outros tipos não aparece;
+// - a pilha fica acima da faixa "Prova disponível" do aluno (--exam-banner-space), no celular
+//   e no computador;
+// - fechar um aviso com o foco nele leva o foco ao aviso vizinho ou, sem outro aviso, de volta
+//   para onde estava antes de entrar nos avisos.
+// A API não muda: const toast = useToast(); toast.success|error|warning|info(mensagem). O
+// objeto toast é o mesmo entre as renderizações (pode entrar em dependência de efeito). A
+// mais: cada chamada devolve o número do aviso (null quando nada aparece) e
+// toast.dismiss(número) fecha o aviso, para o erro que deixou de valer não ficar na tela.
+export const TOAST_DURATION_MS = 4000
+export const TOAST_MAX_PER_KIND = 3
+export const TOAST_ERROR_FALLBACK = 'Não foi possível concluir a ação.'
+
+const TOAST_BOTTOM = 'calc(1rem + var(--exam-banner-space, 0px))'
+const TYPES = ['success', 'error', 'warning', 'info']
 const ToastCtx = createContext()
 const ICONS = { success: CheckCircle2, error: XCircle, warning: AlertTriangle, info: Info }
 // Classes estáticas (o Tailwind não compila classes montadas dinamicamente).
 const ICON_COLOR = { success: 'text-success', error: 'text-danger', warning: 'text-warning', info: 'text-info' }
+
+function normalizeMessage(message) {
+  if (isValidElement(message)) return message
+  if (message instanceof Error) return normalizeMessage(message.message)
+  if (typeof message === 'number' && Number.isFinite(message)) return String(message)
+  return typeof message === 'string' ? message.trim() : ''
+}
+
+function ToastItem({ toast, onClose }) {
+  const Icon = ICONS[toast.type] || Info
+  const isError = toast.type === 'error'
+  return (
+    <div className={`flex items-center gap-3 rounded-lg border bg-surface py-2 pl-4 pr-2 shadow-lg sm:min-w-[260px] ${isError ? 'border-danger/45' : 'border-border'}`} data-toast={toast.type}>
+      <Icon size={20} className={ICON_COLOR[toast.type] || 'text-info'} aria-hidden="true" />
+      {/* No erro, só o texto é o alerta: o leitor de tela não lê o botão junto. */}
+      <div className="min-w-0 flex-1 break-words py-1 text-sm text-text" role={isError ? 'alert' : undefined}>{toast.msg}</div>
+      <button
+        type="button"
+        onClick={() => onClose(toast.id)}
+        aria-label={isError ? 'Fechar aviso de erro' : 'Fechar aviso'}
+        data-toast-fechar={toast.id}
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-subtle hover:bg-surface-2 hover:text-text"
+      >
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
-  const remove = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), [])
-  const push = useCallback((type, msg) => {
-    const id = Date.now() + Math.random()
-    setToasts((t) => [...t, { id, type, msg }])
-    setTimeout(() => remove(id), type === 'error' ? 7000 : 4000)
+  // Cópia da lista fora do estado: push e remove decidem com a lista atual, sem efeito
+  // colateral dentro do setState (o StrictMode chama o atualizador duas vezes).
+  const listRef = useRef([])
+  const seqRef = useRef(0)
+  // Relógio de cada aviso que some sozinho: id → { handle, remaining, startedAt }.
+  const timersRef = useRef(new Map())
+  const pauseRef = useRef({ hovered: false, focused: false, paused: false })
+  const regionRef = useRef(null)
+  const returnFocusRef = useRef(null)
+  const focusAfterRef = useRef(null)
+
+  const commit = useCallback((next) => {
+    listRef.current = next
+    setToasts(next)
+  }, [])
+
+  const clearTimer = useCallback((id) => {
+    const timer = timersRef.current.get(id)
+    if (timer?.handle) clearTimeout(timer.handle)
+    timersRef.current.delete(id)
+  }, [])
+
+  const remove = useCallback((id) => {
+    clearTimer(id)
+    if (listRef.current.some((t) => t.id === id)) commit(listRef.current.filter((t) => t.id !== id))
+  }, [clearTimer, commit])
+
+  const runTimer = useCallback((id, timer) => {
+    timer.startedAt = Date.now()
+    timer.handle = setTimeout(() => remove(id), timer.remaining)
   }, [remove])
-  const toast = { success: (m) => push('success', m), error: (m) => push('error', m), warning: (m) => push('warning', m), info: (m) => push('info', m) }
+
+  // Mouse em cima ou foco dentro: para o relógio de todos (guardando o que falta); saiu: segue.
+  const syncPause = useCallback(() => {
+    const state = pauseRef.current
+    const paused = state.hovered || state.focused
+    if (paused === state.paused) return
+    state.paused = paused
+    const now = Date.now()
+    timersRef.current.forEach((timer, id) => {
+      if (!paused) {
+        if (!timer.handle) runTimer(id, timer)
+        return
+      }
+      if (!timer.handle) return
+      clearTimeout(timer.handle)
+      timer.handle = null
+      timer.remaining = Math.max(0, timer.remaining - (now - timer.startedAt))
+    })
+  }, [runTimer])
+
+  const push = useCallback((type, raw) => {
+    const kind = TYPES.includes(type) ? type : 'info'
+    const isError = kind === 'error'
+    let msg = normalizeMessage(raw)
+    if (msg === '') {
+      if (!isError) return null
+      msg = TOAST_ERROR_FALLBACK
+    }
+    const replaced = listRef.current.filter((t) => t.type === kind && t.msg === msg)
+    const id = ++seqRef.current
+    let next = [...listRef.current.filter((t) => !replaced.includes(t)), { id, type: kind, msg }]
+    const sameKind = next.filter((t) => (t.type === 'error') === isError)
+    const overflow = sameKind.slice(0, Math.max(0, sameKind.length - TOAST_MAX_PER_KIND))
+    next = next.filter((t) => !overflow.includes(t))
+    replaced.concat(overflow).forEach((t) => clearTimer(t.id))
+    commit(next)
+    if (isError) return id
+    const timer = { handle: null, remaining: TOAST_DURATION_MS, startedAt: 0 }
+    timersRef.current.set(id, timer)
+    if (!pauseRef.current.paused) runTimer(id, timer)
+    return id
+  }, [clearTimer, commit, runTimer])
+
+  const close = useCallback((id) => {
+    const region = regionRef.current
+    if (region && region.contains(document.activeElement)) {
+      const buttons = Array.from(region.querySelectorAll('[data-toast-fechar]'))
+      const index = buttons.findIndex((button) => button.getAttribute('data-toast-fechar') === String(id))
+      focusAfterRef.current = buttons[index + 1] || buttons[index - 1] || returnFocusRef.current
+    }
+    remove(id)
+  }, [remove])
+
+  // Depois de cada mudança da lista: foco pedido pelo Fechar e o estado de pausa conferido
+  // (o botão que tinha o foco pode ter saído da tela sem o evento de saída do foco).
+  useEffect(() => {
+    const target = focusAfterRef.current
+    focusAfterRef.current = null
+    if (target && target.isConnected && typeof target.focus === 'function') target.focus()
+    if (target && target === returnFocusRef.current) returnFocusRef.current = null
+    const state = pauseRef.current
+    const region = regionRef.current
+    if (state.focused && !(region && region.contains(document.activeElement))) state.focused = false
+    if (!toasts.length) state.hovered = false
+    syncPause()
+  }, [toasts, syncPause])
+
+  useEffect(() => {
+    const timers = timersRef.current
+    return () => {
+      timers.forEach((timer) => { if (timer.handle) clearTimeout(timer.handle) })
+      timers.clear()
+    }
+  }, [])
+
+  const toast = useMemo(() => ({
+    success: (m) => push('success', m),
+    error: (m) => push('error', m),
+    warning: (m) => push('warning', m),
+    info: (m) => push('info', m),
+    // Fecha um aviso pelo número que o toast.* devolveu: o erro que não some sozinho sai
+    // quando deixou de valer (por exemplo, o reenvio que deu certo depois da falha).
+    dismiss: (id) => remove(id),
+  }), [push, remove])
+
+  const others = toasts.filter((t) => t.type !== 'error')
+  const errors = toasts.filter((t) => t.type === 'error')
+
+  // Para onde o foco volta: o elemento de fora de onde ele veio. Sem relatedTarget (veio do
+  // <body>, ou o botão com o foco acabou de sair da tela) fica o que já estava guardado.
+  const onFocus = (event) => {
+    const from = event.relatedTarget
+    if (from && !event.currentTarget.contains(from)) returnFocusRef.current = from
+    pauseRef.current.focused = true
+    syncPause()
+  }
+  const onBlur = (event) => {
+    const to = event.relatedTarget
+    if (to && event.currentTarget.contains(to)) return
+    // Saiu dos avisos para outro elemento (Tab, clique): não há mais para onde voltar.
+    if (to) returnFocusRef.current = null
+    pauseRef.current.focused = false
+    syncPause()
+  }
+  const setHovered = (hovered) => {
+    pauseRef.current.hovered = hovered
+    syncPause()
+  }
+
   return (
     <ToastCtx.Provider value={toast}>
       {children}
-      {/* Em tela estreita (celular com zoom de 200%) o aviso ocupa a largura da tela, sem sair dela. */}
-      <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-[9999] flex flex-col gap-2" aria-live="polite">
-        {toasts.map((t) => {
-          const Icon = ICONS[t.type]
-          return (
-            <div key={t.id} className="flex items-center gap-3 bg-surface border border-border rounded-lg shadow-lg px-4 py-3 sm:min-w-[260px]">
-              <Icon size={20} className={ICON_COLOR[t.type] || 'text-info'} aria-hidden />
-              <span className="min-w-0 text-sm text-text flex-1 break-words">{t.msg}</span>
-              <button onClick={() => remove(t.id)} aria-label="Fechar" className="text-subtle hover:text-text"><X size={16} /></button>
-            </div>
-          )
-        })}
+      {/* Em tela estreita (celular com zoom de 200%) o aviso ocupa a largura da tela, sem sair
+          dela. As duas listas existem sempre (vazias não ocupam espaço): a região educada
+          precisa estar na página antes do texto entrar para o leitor de tela ler. */}
+      <div
+        ref={regionRef}
+        className="fixed left-4 right-4 z-[9999] flex flex-col sm:left-auto"
+        style={{ bottom: TOAST_BOTTOM }}
+        data-toasts=""
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={onFocus}
+        onBlur={onBlur}
+      >
+        <div className="flex flex-col gap-2" aria-live="polite" data-toast-regiao="avisos">
+          {others.map((t) => <ToastItem key={t.id} toast={t} onClose={close} />)}
+        </div>
+        <div className={`flex flex-col gap-2 ${others.length && errors.length ? 'mt-2' : ''}`} data-toast-regiao="erros">
+          {errors.map((t) => <ToastItem key={t.id} toast={t} onClose={close} />)}
+        </div>
       </div>
     </ToastCtx.Provider>
   )

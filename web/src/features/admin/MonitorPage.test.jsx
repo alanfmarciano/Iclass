@@ -1118,3 +1118,64 @@ describe('[UC-PROVA-007] MonitorPage · sorteio por aluno', () => {
       .toBe('cada aluno recebe 2 questões da montagem (2 de 4 questões fáceis).')
   })
 })
+
+// Fase 4, C1 (ACS-12, D6 do G1): o relógio do Monitor muda a cada segundo e saiu da região
+// viva; o leitor de tela do professor ouve a trava nova de um aluno, uma vez por consulta.
+describe('[UC-VIVO-002] MonitorPage · relógio fora de região viva e anúncio de travas novas', () => {
+  const startsAt = Date.parse('2026-10-18T10:00:00Z')
+  const runningApplications = applications.map((item) => (item.id !== 'app-antiga' ? item : { ...item, startsAt, durationMinutes: 60, timerEnabled: true }))
+  const ana = { email: 'ana@x.local', name: 'Ana Souza', status: 'focus_locked', focusLocked: true, focusLockedAt: startsAt + 60000, focusLockReason: 'tab_blur', attemptInProgress: true, progress: '1/4', logs: [] }
+  const bruno = { email: 'bruno@x.local', name: 'Bruno Lima', status: 'online', attemptInProgress: true, progress: '2/4', logs: [] }
+  const brunoLocked = { ...bruno, status: 'focus_locked', focusLocked: true, focusLockedAt: startsAt + 120000, focusLockReason: 'fullscreen_exit' }
+  let monitorRows = []
+  const tick = async (ms) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
+  const polite = () => document.querySelector('[data-anunciador="polite"]')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.auth = {}
+    mocks.liveApplications = runningApplications
+    vi.useFakeTimers({ shouldAdvanceTime: false })
+    vi.setSystemTime(startsAt + 5 * 60000)
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/exam-applications?')) return { applications: runningApplications }
+      if (url.startsWith('/api/admin/monitor-status/')) return monitorRows
+      if (url.startsWith('/api/admin/question-reports/')) return { groups: [], totalOpen: 0 }
+      return {}
+    })
+  })
+  afterEach(() => {
+    mocks.liveApplications = null
+    cleanup()
+    vi.useRealTimers()
+  })
+
+  it('o relógio que muda a cada segundo não está dentro de aria-live; a trava antiga não é lida, a nova é lida uma vez', async () => {
+    monitorRows = [ana, bruno]
+    render(
+      <MemoryRouter initialEntries={['/monitor?courseId=C1&className=1DES&examKey=Avaliacao_Antiga&applicationId=app-antiga']}>
+        <Routes><Route path="/monitor" element={<MonitorPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    await tick(100)
+    expect(screen.getByText('Ana Souza')).toBeTruthy()
+    const clock = screen.getByText('Tempo restante').parentElement
+    expect(clock.closest('[aria-live], [role="status"], [role="alert"], [role="timer"]')).toBeNull()
+    expect(clock.querySelector('[aria-live]')).toBeNull()
+    const before = within(clock).getByText(/^\d+:\d{2}$/).textContent
+    await tick(1000)
+    expect(within(clock).getByText(/^\d+:\d{2}$/).textContent).not.toBe(before)
+    // Abrir o Monitor com a Ana já travada não lê a trava antiga.
+    expect(polite()?.textContent || '').toBe('')
+
+    // Bruno trava entre duas consultas: um anúncio só, com o motivo em português.
+    monitorRows = [ana, brunoLocked]
+    await tick(3100)
+    expect(polite().textContent).toBe('Prova bloqueada: Bruno Lima. Saiu da tela cheia.')
+    // As consultas seguintes com as mesmas travas não repetem o anúncio.
+    await tick(3100)
+    await tick(3100)
+    expect(polite().textContent).toBe('Prova bloqueada: Bruno Lima. Saiu da tela cheia.')
+    expect(mocks.get.mock.calls.filter(([url]) => url.startsWith('/api/admin/monitor-status/')).length).toBeGreaterThanOrEqual(4)
+  })
+})

@@ -127,7 +127,7 @@ test('[UC-LAYOUT-001] celular com prova disponível: com a gaveta do menu aberta
         await page.getByRole('button', { name: 'Entrar como aluno' }).click();
         await expect(page).toHaveURL(/\/aluno/, { timeout: 15000 });
         await page.goto('/aluno/provas');
-        await expect(page.getByRole('status', { name: 'Aviso de prova disponível' })).toBeVisible({ timeout: 15000 });
+        await expect(page.getByRole('complementary', { name: 'Aviso de prova disponível' })).toBeVisible({ timeout: 15000 });
         await page.getByRole('button', { name: 'Menu' }).click();
         const logout = page.getByRole('button', { name: 'Sair' });
         await expect(logout).toBeVisible();

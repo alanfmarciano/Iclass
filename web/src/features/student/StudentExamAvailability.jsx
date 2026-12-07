@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, BellRing, ClipboardList, Clock3, PauseCircle } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthProvider'
 import { useApi } from '../../hooks/useApi'
+import { announce } from '../../lib/announce'
+import { plural } from '../../lib/plural'
 
 const ACTIVE_STATUSES = new Set(['waiting', 'running', 'paused'])
 const STATUS_PRIORITY = { running: 0, waiting: 1, paused: 2 }
@@ -14,14 +16,67 @@ function formatCountdown(seconds) {
   return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
 }
 
-export function ExamAvailabilityPopup({ application, count = 1, now = Date.now(), onOpen }) {
-  if (!application) return null
+function applicationTitle(application) {
+  return application.examTitle || String(application.examKey || 'Prova').replace(/_/g, ' ')
+}
+
+// Estado mostrado na faixa: pausada, sala de espera (com os segundos que faltam) ou disponível.
+function availabilityState(application, now) {
   const startsAt = Number(application.startsAt || application.config?.startTime || 0)
   const waitingSeconds = application.status === 'waiting' && startsAt > now
     ? Math.ceil((startsAt - now) / 1000)
     : 0
-  const paused = application.status === 'paused'
-  const waiting = waitingSeconds > 0
+  if (application.status === 'paused') return { phase: 'paused', waitingSeconds: 0 }
+  return waitingSeconds > 0 ? { phase: 'waiting', waitingSeconds } : { phase: 'available', waitingSeconds: 0 }
+}
+
+// Contagem da sala de espera para o leitor de tela, por minuto (fase 4, C1; ACS-12, D6 do
+// G1): '3 minutos' de 2:01 a 3:00 e 'menos de 1 minuto' no último minuto. A contagem por
+// segundo continua na tela, mas fora de região viva: antes a faixa inteira era
+// role="status" e o leitor de tela lia "A prova começa em 02:59", "02:58"... sem parar.
+export function waitingMinutesText(seconds) {
+  const safe = Math.max(0, Math.ceil(Number(seconds) || 0))
+  if (safe <= 60) return 'menos de 1 minuto'
+  return plural(Math.ceil(safe / 60), 'minuto', 'minutos')
+}
+
+// O que o leitor de tela ouve da faixa (pelo anunciador único, lib/announce.js): uma frase
+// quando a faixa aparece, quando o estado muda (sala de espera, disponível, pausada) e, na
+// sala de espera, quando o minuto muda. key muda só nesses casos; null sem aplicação.
+export function availabilityAnnouncement(application, { now = Date.now(), count = 1 } = {}) {
+  if (!application) return null
+  const { phase, waitingSeconds } = availabilityState(application, now)
+  const title = applicationTitle(application)
+  const minutes = phase === 'waiting' ? waitingMinutesText(waitingSeconds) : ''
+  const text = phase === 'paused'
+    ? `Prova pausada: ${title}. O professor pausou a aplicação. Você pode abrir a tela e aguardar a retomada.`
+    : phase === 'waiting'
+      ? `Sala de espera aberta: ${title}. A prova começa em ${minutes}. Entre agora na sala de espera.`
+      : `Prova disponível: ${title}. A aplicação já foi iniciada e está disponível para você.`
+  const others = Math.max(0, (Number(count) || 1) - 1)
+  return {
+    key: `${application.id || title}|${phase}|${minutes}`,
+    text: others > 0 ? `${text} Há mais ${plural(others, 'prova aberta', 'provas abertas')} para você.` : text,
+  }
+}
+
+export function ExamAvailabilityPopup({ application, count = 1, now = Date.now(), onOpen }) {
+  // Anuncia só quando a frase muda de sentido (key), nunca a cada segundo.
+  const announcement = availabilityAnnouncement(application, { now, count })
+  const announcementRef = useRef(announcement)
+  announcementRef.current = announcement
+  const announcementKey = announcement?.key || ''
+  const announcedKeyRef = useRef('')
+  useEffect(() => {
+    if (!announcementKey || announcementKey === announcedKeyRef.current) return
+    announcedKeyRef.current = announcementKey
+    announce(announcementRef.current.text)
+  }, [announcementKey])
+
+  if (!application) return null
+  const { phase, waitingSeconds } = availabilityState(application, now)
+  const paused = phase === 'paused'
+  const waiting = phase === 'waiting'
   const Icon = paused ? PauseCircle : waiting ? Clock3 : BellRing
   const eyebrow = paused ? 'PROVA PAUSADA' : waiting ? 'SALA DE ESPERA ABERTA' : 'PROVA DISPONÍVEL'
   const statusText = paused
@@ -33,11 +88,11 @@ export function ExamAvailabilityPopup({ application, count = 1, now = Date.now()
 
   // Faixa compacta (uma linha) em vez de cartão flutuante: continua sempre visível,
   // mas não cobre o conteúdo — o portal reserva o espaço via --exam-banner-space.
+  // É um marco (aside com nome), não uma região viva: o texto por segundo da sala de espera
+  // fica na tela e o leitor de tela ouve o anúncio por minuto acima (C1, ACS-12).
   return (
     <aside
       className={`fixed inset-x-0 bottom-0 z-[70] border-t bg-surface-raised/95 shadow-[0_-12px_40px_rgba(0,0,0,.28)] backdrop-blur-xl md:inset-x-auto md:bottom-5 md:right-6 md:w-[min(560px,calc(100vw-320px))] md:rounded-xl md:border ${paused ? 'border-warning/55' : 'border-primary/55'}`}
-      role="status"
-      aria-live="polite"
       aria-label="Aviso de prova disponível"
     >
       <div className="flex items-center gap-3 px-4 py-3">
@@ -47,9 +102,9 @@ export function ExamAvailabilityPopup({ application, count = 1, now = Date.now()
         </span>
         <div className="min-w-0 flex-1">
           <p className={`text-xs font-bold uppercase tracking-[.16em] ${paused ? 'text-warning' : 'text-primary'}`}>
-            {eyebrow}{count > 1 && <span className="ml-2 normal-case tracking-normal text-subtle">+{count - 1} {count === 2 ? 'prova' : 'provas'}</span>}
+            {eyebrow}{count > 1 && <span className="ml-2 normal-case tracking-normal text-subtle">+{plural(count - 1, 'prova', 'provas')}</span>}
           </p>
-          <h2 className="truncate text-sm font-bold text-text" title={statusText}>{application.examTitle || String(application.examKey || 'Prova').replace(/_/g, ' ')}</h2>
+          <h2 className="truncate text-sm font-bold text-text" title={statusText}>{applicationTitle(application)}</h2>
           <p className="truncate text-xs text-muted">{statusText}</p>
         </div>
         <button
