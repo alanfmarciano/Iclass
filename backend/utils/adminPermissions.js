@@ -430,6 +430,13 @@ const ADMIN_API_PERMISSION_RULES = Object.freeze([
     { methods: ['GET'], pattern: /^\/setup\/checklist$/, permission: 'page.dashboard' },
     { methods: ['POST'], pattern: /^\/setup\/wizard$/, permission: 'system.manage' },
     { methods: ['POST'], pattern: /^\/setup\/example-course$/, permission: 'course.manage' },
+
+    // ---------------------------------------------------------------- fase 4 — trilha A
+    // Legenda e transcrição de vídeo da Biblioteca (A11; CRIT-09): o PUT e o DELETE que a
+    // regra GET/POST de /library não cobre, com a mesma permissão da Biblioteca. O curso e a
+    // turma do próprio item são conferidos na rota (adminLibrary.js, captionTarget).
+    { methods: ['PUT', 'DELETE'], pattern: /^\/library\/[^/]+\/legenda$/, permission: 'page.editor' },
+    { methods: ['PUT'], pattern: /^\/library\/[^/]+\/transcricao$/, permission: 'page.editor' },
 ]);
 
 // Caminho de /api/admin como o Express 5 o casa com as rotas: sem a query string, sem

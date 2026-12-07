@@ -938,3 +938,28 @@ test('[UC-RESPONSAVEL-003] responsável: contato registrado e comunicado em lote
     assert.equal(lote.details.lote, batch.body.lote);
     assert.equal(lote.details.quantidade, 1);
 });
+
+// ---------------------------------------------------------------- fase 4 — trilha A
+// Legenda e transcrição de vídeo da Biblioteca (A11; CRIT-09): enviar e remover a legenda,
+// gravar e apagar a transcrição ficam na trilha de conteúdo, com o curso, o vídeo e quem
+// fez, sem o texto; ler a transcrição e a recusa não gravam.
+test('[UC-MATERIAL-205] legenda e transcrição de vídeo da biblioteca ficam na trilha; ler e recusar não', async () => {
+    db.memory.library = [{ id: 'lib_aula', kind: 'file', type: 'video', name: 'Aula gravada', filename: 'aula.mp4', url: '/uploads/aula.mp4', courseId: COURSE, studentClass: '', tags: [] }];
+    const srt = '1\n00:00:01,000 --> 00:00:02,000\nBom dia\n';
+    assert.equal((await professor(request(app).put('/api/admin/library/lib_aula/legenda')).send({ nomeArquivo: 'aula.srt', conteudo: 'sem tempo' })).status, 400);
+    assert.equal((await professor(request(app).put('/api/admin/library/lib_aula/legenda')).send({ nomeArquivo: 'aula.srt', conteudo: srt })).status, 200);
+    assert.equal((await professor(request(app).delete('/api/admin/library/lib_aula/legenda'))).status, 200);
+    assert.equal((await professor(request(app).put('/api/admin/library/lib_aula/transcricao')).send({ transcricao: 'Bom dia, turma.' })).status, 200);
+    assert.equal((await professor(request(app).get('/api/admin/library/lib_aula/transcricao'))).status, 200);
+    assert.equal((await professor(request(app).put('/api/admin/library/lib_aula/transcricao')).send({ transcricao: '' })).status, 200);
+    for (const action of ['library_caption_set', 'library_caption_removed', 'library_transcript_set', 'library_transcript_removed']) {
+        assert.equal(entries(action).length, 1, action);
+        const entry = last(action);
+        assert.equal(entry.category, 'content', action);
+        assert.equal(entry.actor, 'prof@cobertura.local', action);
+        assert.equal(entry.courseId, COURSE, action);
+        assert.equal(entry.details.id, 'lib_aula', action);
+        assert.equal(JSON.stringify(entry).includes('Bom dia'), false, `${action}: sem o texto`);
+    }
+    assert.equal(db.memory.auditLogs.length, 4, 'a recusa e a leitura não gravam');
+});

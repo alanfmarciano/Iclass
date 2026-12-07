@@ -260,6 +260,8 @@ A **Biblioteca** guarda os materiais de apoio do curso: arquivos (PDF, slides, p
 
 **Editar** muda o nome, a matéria, as tags, a descrição e a URL do link. Para trocar o arquivo, exclua e envie de novo. A busca acha pelo nome ou pela tag. A Biblioteca vai no backup completo (o **Baixar completo (ZIP)** e a cópia do destino externo), não no backup diário deste computador.
 
+**Legenda e transcrição do vídeo.** No vídeo, o botão **Legenda e transcrição** abre o diálogo. Em **Legenda**, escolha o arquivo .vtt ou .srt (até 512 KB; o .srt é convertido sozinho) e toque em **Enviar legenda**: a legenda aparece ligada no vídeo do aluno, que pode desligá-la no player. O vídeo enviado ao IClass mostra o selo **Sem legenda** até ter a legenda. A fala com tempo errado no arquivo fica de fora, e o aviso diz quantas. **Remover legenda** pergunta antes e não tira o vídeo. O vídeo do YouTube ou do Vimeo usa a legenda do próprio site. Em **Transcrição**, escreva o que é falado no vídeo e toque em **Salvar transcrição**: o aluno abre pelo botão **Ver transcrição**, abaixo do vídeo. Para tirar a transcrição, apague o texto e salve. No vídeo do curso todo, a legenda e a transcrição valem em todas as turmas. Tudo fica na Auditoria.
+
 ## Alunos {#alunos}
 
 **Alunos** lista os alunos da turma aberta no alto, com a busca por nome, e-mail ou matrícula e a situação de cada um (com **online** para quem está com o IClass aberto).

@@ -76,6 +76,8 @@ Toque na **lupa** no alto da tela (ao lado do sino) para procurar uma palavra na
 
 A **Biblioteca** tem os materiais de apoio que o professor publicou: arquivos (PDF, slides) e links de sites e vídeos, separados por matéria. Toque no material para ver em tela cheia. Se a prévia não abrir, use **Abrir em nova aba**.
 
+No vídeo com legenda, a legenda já começa ligada; para desligar, use o botão ou o menu de legendas do player. Se o professor escreveu a transcrição, o botão **Ver transcrição**, abaixo do vídeo, mostra o texto do que é falado.
+
 ## Provas {#provas}
 
 <!-- P3 (A5, A19) e P2 (B9) escrevem aqui: prova com os tipos novos, Minhas notas e pedido de revisão. -->

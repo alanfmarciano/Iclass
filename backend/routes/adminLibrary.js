@@ -13,6 +13,10 @@
 // POST   /api/admin/library/link
 // POST   /api/admin/library/update
 // POST   /api/admin/library/delete
+// GET    /api/admin/library/:id/transcricao       (fase 4, A11: legenda e transcrição
+// PUT    /api/admin/library/:id/transcricao        do vídeo; CRIT-09, G2-S12)
+// PUT    /api/admin/library/:id/legenda
+// DELETE /api/admin/library/:id/legenda
 // ---------------------------------------------------------------------------
 const express = require('express');
 const fs = require('fs');
@@ -31,6 +35,9 @@ const settingsUtil = require('../utils/settings.js');
 const runtimePaths = require('../runtimePaths.js');
 const { courseClasses: contentCourseClasses } = require('../utils/classContent.js');
 const { recordAcademicAudit } = require('../utils/academicAudit.js');
+const { recordAudit } = require('../utils/audit.js');
+const { adminTextField, body, str } = require('../utils/inputSchema.js');
+const captions = require('../utils/captions.js');
 
 // ===================== BIBLIOTECA DE MATERIAIS =====================
 // Extensões de cada tipo de arquivo da Biblioteca; o que não está aqui é 'other'. São as
@@ -96,6 +103,68 @@ function effectiveLibraryEntries(courseId, studentClass) {
     ];
 }
 
+// ===================== LEGENDA E TRANSCRIÇÃO DO VÍDEO =====================
+// Fase 4, A11 (CRIT-09; G2-S12 do desenho). A legenda (.vtt ou .srt, convertida para WebVTT
+// por utils/captions.js) e a transcrição ficam dentro do item (entry.legenda e
+// entry.transcricao, campos opcionais: o item antigo segue como antes). A lista do painel
+// leva só o resumo da legenda e os indicadores temLegenda e temTranscricao (o VTT pode ter
+// 512 KB e a transcrição 100.000 caracteres); a transcrição vem pelo GET dela.
+const CAPTION_SCHEMAS = {
+    legenda: body({
+        nomeArquivo: adminTextField(255, 'nome do arquivo'),
+        // O tamanho (512 KB em bytes) é conferido na rota, com a mensagem da legenda.
+        conteudo: str({ trim: false, nullable: true, label: 'legenda' }),
+    }),
+    transcricao: body({
+        transcricao: str({ trim: false, max: captions.TRANSCRIPT_MAX_CHARS, nullable: true, label: 'transcrição' }),
+    }),
+};
+
+function libraryEntryForScreen(entry) {
+    const { legenda, transcricao, ...rest } = entry;
+    const out = { ...rest, temLegenda: captions.entryHasCaption(entry), temTranscricao: captions.entryHasTranscript(entry) };
+    const summary = captions.captionSummary(entry);
+    if (summary) out.legenda = summary;
+    return out;
+}
+
+// O vídeo do caminho, conferidos o curso e (no item só de uma turma) a turma do próprio
+// item, e não os que o pedido diz. Devolve null depois de responder o erro.
+function captionTarget(req, res, matchedAdmin) {
+    const id = String(req.params.id || '');
+    const entry = (db.memory.library || []).find(item => item && item.id === id && !item.hidden);
+    if (!entry) { res.status(404).json({ error: 'Material não encontrado.' }); return null; }
+    if (!adminCanAccessCourse(matchedAdmin, entry.courseId)
+        || (entry.studentClass && !adminCanAccessClass(matchedAdmin, entry.studentClass, entry.courseId))) {
+        res.status(403).json({ error: 'Este material é de um curso ou turma fora do seu acesso.' });
+        return null;
+    }
+    if (!captions.isVideoEntry(entry)) { res.status(400).json({ error: 'Legenda e transcrição são só para vídeo.' }); return null; }
+    return entry;
+}
+
+// A legenda e a transcrição são do vídeo: no item do curso inteiro valem também nas cópias
+// dele nas turmas (criadas ao editar "Somente esta turma", com o mesmo arquivo). Na cópia
+// de uma turma, ou no item só de uma turma, muda só ele. `same` escolhe as cópias (ao
+// tirar, só as que tinham o mesmo texto do item do curso).
+function captionFamily(entry, same = () => true) {
+    if (entry.studentClass) return [entry];
+    return [entry, ...(db.memory.library || []).filter(item => item && item !== entry && !item.hidden
+        && item.sourceLibraryId === entry.id && item.kind === entry.kind && item.url === entry.url && same(item))];
+}
+
+function recordCaptionAudit(req, matchedAdmin, action, entry, details) {
+    recordAudit(db.memory, {
+        req,
+        actor: matchedAdmin,
+        action,
+        category: 'content',
+        courseId: entry.courseId || undefined,
+        studentClass: entry.studentClass || undefined,
+        details: { id: entry.id, nome: entry.name || '', ...details },
+    });
+}
+
 function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInvalidUpload, uploadDir } = {}) {
     if (typeof uploadForRequest !== 'function' || typeof sendUploadError !== 'function' || typeof rejectInvalidUpload !== 'function' || !uploadDir) {
         throw new Error('Dependências de upload inválidas para adminLibrary.');
@@ -114,7 +183,7 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
                 .filter(entry => accountScopeKind(matchedAdmin) === 'tudo' || allowedCourses.has(entry.courseId))
                 .slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
             const access = encodeURIComponent(String(req.get('x-admin-session') || ''));
-            res.json(list.map(e => ({ ...e, url: e.kind === 'link' ? e.url : `${e.url}${e.url.includes('?') ? '&' : '?'}access=${access}`, usedIn: _libUsage(e) })));
+            res.json(list.map(e => ({ ...libraryEntryForScreen(e), url: e.kind === 'link' ? e.url : `${e.url}${e.url.includes('?') ? '&' : '?'}access=${access}`, usedIn: _libUsage(e) })));
         });
     });
 
@@ -240,7 +309,7 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
             const affectedClasses = scope === 'class' ? [studentClass] : contentCourseClasses(courseId).map(cls => cls.name);
             recordAcademicAudit(req, matchedAdmin, 'content_library_updated', { courseId, className: studentClass, id: e.id, sourceId: original.id, scope }, null, { affectedClasses });
             db.save();
-            res.json({ success: true, entry: e, affectedClasses });
+            res.json({ success: true, entry: libraryEntryForScreen(e), affectedClasses });
         });
     });
 
@@ -280,6 +349,79 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
             recordAcademicAudit(req, matchedAdmin, 'content_library_deleted', { courseId, className: studentClass, id, scope }, null, { affectedClasses });
             db.save();
             res.json({ success: true, removed: 1, affectedClasses });
+        });
+    });
+
+    // Legenda e transcrição do vídeo (fase 4, A11; CRIT-09). A legenda chega como texto
+    // (a tela lê o arquivo .vtt ou .srt): { nomeArquivo, conteudo }.
+    router.put('/api/admin/library/:id/legenda', (req, res) => {
+        validateAdmin(req, res, (config, matchedAdmin) => {
+            if (!CAPTION_SCHEMAS.legenda.check(req, res)) return;
+            const entry = captionTarget(req, res, matchedAdmin);
+            if (!entry) return;
+            if (!captions.isCaptionableEntry(entry)) {
+                return res.status(400).json({ error: 'A legenda vale só para o vídeo enviado ao IClass. No vídeo do YouTube ou do Vimeo, use a legenda do próprio site e escreva aqui a transcrição.' });
+            }
+            const nomeArquivo = captions.cleanCaptionFileName(req.body.nomeArquivo);
+            const result = captions.captionToVtt(req.body.conteudo, { fileName: nomeArquivo });
+            if (!result.ok) return res.status(result.status).json({ error: result.error, field: 'legenda' });
+            const substituiu = captions.entryHasCaption(entry);
+            const legenda = { nomeArquivo, idioma: captions.CAPTION_LANGUAGE, vtt: result.vtt, enviadaEm: Date.now(), trechos: result.trechos };
+            const family = captionFamily(entry);
+            family.forEach(item => { item.legenda = { ...legenda }; item.updatedAt = legenda.enviadaEm; });
+            recordCaptionAudit(req, matchedAdmin, 'library_caption_set', entry, {
+                nomeArquivo, formato: result.formato, trechos: result.trechos, ignoradas: result.ignoradas, substituiu, itens: family.length,
+            });
+            db.save({ only: ['library', 'auditLogs'] });
+            res.json({ success: true, legenda: captions.captionSummary(entry), ignoradas: result.ignoradas, formato: result.formato, itens: family.length });
+        });
+    });
+
+    // Tira só a legenda: o vídeo continua na biblioteca.
+    router.delete('/api/admin/library/:id/legenda', (req, res) => {
+        validateAdmin(req, res, (config, matchedAdmin) => {
+            const entry = captionTarget(req, res, matchedAdmin);
+            if (!entry) return;
+            if (!captions.entryHasCaption(entry)) return res.status(404).json({ error: 'Este vídeo não tem legenda.' });
+            const { vtt, nomeArquivo } = entry.legenda;
+            const family = captionFamily(entry, item => captions.entryHasCaption(item) && item.legenda.vtt === vtt);
+            const now = Date.now();
+            family.forEach(item => { delete item.legenda; item.updatedAt = now; });
+            recordCaptionAudit(req, matchedAdmin, 'library_caption_removed', entry, { nomeArquivo, itens: family.length });
+            db.save({ only: ['library', 'auditLogs'] });
+            res.json({ success: true, itens: family.length });
+        });
+    });
+
+    router.get('/api/admin/library/:id/transcricao', (req, res) => {
+        validateAdmin(req, res, (config, matchedAdmin) => {
+            const entry = captionTarget(req, res, matchedAdmin);
+            if (!entry) return;
+            res.json({ success: true, transcricao: captions.entryHasTranscript(entry) ? entry.transcricao : '' });
+        });
+    });
+
+    // Grava a transcrição (texto vazio tira). Gravar o mesmo texto não muda nada nem entra
+    // na auditoria.
+    router.put('/api/admin/library/:id/transcricao', (req, res) => {
+        validateAdmin(req, res, (config, matchedAdmin) => {
+            if (!CAPTION_SCHEMAS.transcricao.check(req, res)) return;
+            const entry = captionTarget(req, res, matchedAdmin);
+            if (!entry) return;
+            const texto = captions.normalizeTranscript(req.body.transcricao);
+            const antes = captions.entryHasTranscript(entry) ? entry.transcricao : '';
+            if (texto === antes) return res.json({ success: true, temTranscricao: !!texto, itens: 0 });
+            const family = texto ? captionFamily(entry) : captionFamily(entry, item => item.transcricao === antes);
+            const now = Date.now();
+            family.forEach(item => {
+                if (texto) item.transcricao = texto; else delete item.transcricao;
+                item.updatedAt = now;
+            });
+            recordCaptionAudit(req, matchedAdmin, texto ? 'library_transcript_set' : 'library_transcript_removed', entry, {
+                caracteres: texto.length, substituiu: !!antes, itens: family.length,
+            });
+            db.save({ only: ['library', 'auditLogs'] });
+            res.json({ success: true, temTranscricao: !!texto, itens: family.length });
         });
     });
 

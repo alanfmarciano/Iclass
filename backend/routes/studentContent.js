@@ -7,6 +7,7 @@
 // em student.js por createStudentContentRouter().
 //
 // GET    /api/student/library
+// GET    /api/student/library/:id/legenda, /api/student/library/:id/transcricao (fase 4, A11)
 // GET    /api/student/announcements
 // POST   /api/student/announcements/read
 // GET    /api/student/calendar-events
@@ -57,6 +58,7 @@ const {
     studentMap,
 } = require('../utils/studentNotes.js');
 const { visibleLibraryEntries } = require('../utils/studentLibrary.js');
+const captions = require('../utils/captions.js');
 const { previewToken } = require('../utils/previewAccess.js');
 const { assignmentGradeEntries } = require('../utils/assignments.js');
 const groupRules = require('../utils/classGroups.js');
@@ -201,7 +203,47 @@ function createStudentContentRouter() {
             courseId: e.courseId,
             moduleId: e.moduleId || '',
             materia: e.moduleId ? (moduleName[e.courseId + '::' + e.moduleId] || e.moduleId) : 'Geral',
+            // Legenda e transcrição do vídeo (fase 4, A11; CRIT-09): só os indicadores; o
+            // texto vem pelas rotas abaixo, quando o aluno abre o vídeo.
+            temLegenda: captions.entryHasCaption(e),
+            temTranscricao: captions.entryHasTranscript(e),
         })));
+    });
+
+    // Legenda (text/vtt) e transcrição de um vídeo da Biblioteca (fase 4, A11; CRIT-09). O
+    // <track> do vídeo não manda o cabeçalho da sessão: a tela busca a legenda por aqui e a
+    // entrega ao player como Blob URL. Mesma regra da lista: o item precisa estar visível
+    // na turma do aluno (na prévia, a turma da prévia); fora dela, 404.
+    function studentVideoEntry(req, res) {
+        const courseId = String(req.query.courseId || '').trim();
+        const studentClass = String(req.query.studentClass || '').trim();
+        const student = req.studentAccount;
+        const cls = student ? findClassByNameAndCourse(db.memory.classes || [], studentClass, courseId) : null;
+        if (!cls || !studentBelongsToClass(student, cls)) {
+            res.status(403).json({ error: 'Contexto de turma não autorizado.' });
+            return null;
+        }
+        const id = String(req.params.id || '');
+        const entry = visibleLibraryEntries(db.memory.library, courseId, studentClass).find(item => item.id === id);
+        if (!entry) {
+            res.status(404).json({ error: 'Material não encontrado.' });
+            return null;
+        }
+        return entry;
+    }
+
+    router.get('/api/student/library/:id/legenda', validateStudentSession, (req, res) => {
+        const entry = studentVideoEntry(req, res);
+        if (!entry) return;
+        if (!captions.entryHasCaption(entry)) return res.status(404).json({ error: 'Este vídeo não tem legenda.' });
+        res.type('text/vtt; charset=utf-8').send(entry.legenda.vtt);
+    });
+
+    router.get('/api/student/library/:id/transcricao', validateStudentSession, (req, res) => {
+        const entry = studentVideoEntry(req, res);
+        if (!entry) return;
+        if (!captions.entryHasTranscript(entry)) return res.status(404).json({ error: 'Este vídeo não tem transcrição.' });
+        res.json({ transcricao: entry.transcricao });
     });
 
     router.get('/api/student/announcements', validateStudentSession, (req, res) => {

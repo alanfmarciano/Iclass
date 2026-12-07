@@ -496,6 +496,10 @@ function decisions(virtualEmail) {
         'POST /api/student/enrollments/request': 'recusada',
         'POST /api/student/enrollments/cancel': 'recusada',
         'GET /api/student/library': read(`/api/student/library?${Q}`),
+        // Legenda e transcrição de vídeo da Biblioteca (fase 4, A11): só leem. O material
+        // da semente é um PDF (404); a prévia com legenda está em library-captions.test.js.
+        'GET /api/student/library/:id/legenda': read(`/api/student/library/lib_1/legenda?${Q}`, { status: 404 }),
+        'GET /api/student/library/:id/transcricao': read(`/api/student/library/lib_1/transcricao?${Q}`, { status: 404 }),
         'GET /api/student/announcements': read(`/api/student/announcements?${Q}`),
         'POST /api/student/announcements/read': 'recusada',
         'GET /api/student/calendar-events': read(`/api/student/calendar-events?${Q}`),

@@ -64,6 +64,7 @@ const PREVIEW_READ_ROUTES = Object.freeze([
     { method: 'GET', pattern: /^\/api\/student\/account$/i, label: 'Minha conta' },
     { method: 'GET', pattern: /^\/api\/student\/enrollments$/i, label: 'matrículas' },
     { method: 'GET', pattern: /^\/api\/student\/library$/i, label: 'biblioteca' },
+    { method: 'GET', pattern: /^\/api\/student\/library\/[^/]+\/(?:legenda|transcricao)$/i, label: 'legenda e transcrição de vídeo da biblioteca (fase 4, A11)' },
     { method: 'GET', pattern: /^\/api\/student\/announcements$/i, label: 'avisos' },
     { method: 'GET', pattern: /^\/api\/student\/calendar-events$/i, label: 'calendário' },
     { method: 'GET', pattern: /^\/api\/student\/calendar\.ics$/i, label: 'agenda .ics da turma (B3)' },

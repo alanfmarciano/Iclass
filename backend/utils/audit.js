@@ -296,6 +296,13 @@ const ACTION_LABELS = Object.freeze({
     // Certificado no servidor (B16 / P4-S11): o certificado antigo, sem fotografia, ganhou
     // o documento com os dados do dia em que foi pedido.
     certificate_document_generated: 'Documento do certificado antigo gerado',
+
+    // ---------------------------------------------------------------- fase 4 — trilha A
+    // Legenda e transcrição de vídeo da Biblioteca (A11; CRIT-09).
+    library_caption_set: 'Legenda de vídeo da biblioteca enviada',
+    library_caption_removed: 'Legenda de vídeo da biblioteca removida',
+    library_transcript_set: 'Transcrição de vídeo da biblioteca gravada',
+    library_transcript_removed: 'Transcrição de vídeo da biblioteca removida',
 });
 
 // Categoria de uma ação sem category gravada (entradas antigas, ou ação nova que não
@@ -358,6 +365,13 @@ const ACTION_CATEGORIES = Object.freeze({
     setup_checklist_dismissed: 'system',
     setup_checklist_restored: 'system',
     mdns_name_conflict: 'system',
+
+    // ---------------------------------------------------------------- fase 4 — trilha A
+    // Legenda e transcrição de vídeo da Biblioteca (A11): conteúdo, como content_library_*.
+    library_caption_set: 'content',
+    library_caption_removed: 'content',
+    library_transcript_set: 'content',
+    library_transcript_removed: 'content',
 });
 
 const CATEGORY_PREFIXES = [

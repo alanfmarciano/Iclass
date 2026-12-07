@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useRef } from 'react'
-import { FolderOpen, Upload, Search, Copy, Trash2, FileText, Image as ImageIcon, Film, FileArchive, File, Link2, Check, Globe, X, Save, Pencil } from 'lucide-react'
+import { FolderOpen, Upload, Search, Copy, Trash2, FileText, Image as ImageIcon, Film, FileArchive, File, Link2, Check, Globe, X, Save, Pencil, Captions } from 'lucide-react'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import { Button } from '../../components/ui/Button'
@@ -23,6 +23,7 @@ import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { matchesSearch } from '../../lib/textSearch'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { fieldErrorsFrom, focusFirstError, hasFieldErrors } from '../../lib/formErrors'
+import { LegendaVideoDialog, isCaptionableVideo } from './biblioteca/LegendaVideoDialog'
 
 const ICON = { image: ImageIcon, pdf: FileText, video: Film, link: Globe, zip: FileArchive, doc: FileText, sheet: FileText, other: File }
 function human(b) { if (!b) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i = 0, n = b; while (n >= 1024 && i < 3) { n /= 1024; i++ } return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${u[i]}` }
@@ -156,6 +157,10 @@ export default function BibliotecaPage() {
   const focusErrorPending = useRef(false)
   // Depois de excluir: { goneId, nextId } até a lista voltar sem o material.
   const focusAfterRemove = useRef(null)
+  // Vídeo com o diálogo "Legenda e transcrição" aberto (fase 4, A11; CRIT-09): o item vem
+  // sempre da lista, para o diálogo mostrar o estado novo depois de enviar ou remover.
+  const [captionId, setCaptionId] = useState(null)
+  const captionEntry = useMemo(() => (captionId ? (list || []).find((item) => item.id === captionId) || null : null), [list, captionId])
 
   const affectedClasses = useMemo(() => {
     const course = (summaries || []).find((item) => String(item.id) === String(courseId))
@@ -436,9 +441,18 @@ export default function BibliotecaPage() {
                       <p className="font-medium text-text truncate">{e.name}</p>
                       <p className="text-xs text-subtle">{e.kind === 'link' ? (e.type === 'video' ? 'vídeo' : 'link') : e.type}{e.size ? ` · ${human(e.size)}` : ''} · {e.moduleId ? modName[e.moduleId] || e.moduleId : 'Curso todo'}{editingId === e.id ? ' · em edição' : ''}</p>
                       {e.description && <p className="text-sm text-muted mt-1">{e.description}</p>}
+                      {/* Selo do vídeo (A11; CRIT-09): "Sem legenda" no vídeo enviado ao IClass sem
+                          legenda (o de link usa a legenda do próprio site). */}
+                      {e.type === 'video' && (isCaptionableVideo(e) || e.temTranscricao) && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {isCaptionableVideo(e) && (e.temLegenda ? <Badge tone="success">Com legenda</Badge> : <Badge tone="warning">Sem legenda</Badge>)}
+                          {e.temTranscricao && <Badge tone="info">Com transcrição</Badge>}
+                        </div>
+                      )}
                       {(e.tags || []).length > 0 && <div className="flex flex-wrap gap-1 mt-2">{e.tags.map((t, i) => <Badge key={i} tone="neutral">{t}</Badge>)}</div>}
                       <div className="flex flex-wrap gap-2 mt-3">
                         <Button id={`lib-editar-${e.id}`} size="sm" variant="secondary" icon={Pencil} aria-label={`Editar ${e.name}`} onClick={() => startEdit(e)}>Editar</Button>
+                        {e.type === 'video' && <Button size="sm" variant="secondary" icon={Captions} aria-label={`Legenda e transcrição de ${e.name}`} onClick={() => setCaptionId(e.id)}>Legenda e transcrição</Button>}
                         {e.kind !== 'link' && <Button size="sm" variant="secondary" icon={isCopied ? Check : Copy} aria-label={isCopied ? `Copiado: URL de ${e.name}` : `Copiar URL de ${e.name}`} onClick={() => copy(e.url)}>{isCopied ? 'Copiado' : 'Copiar URL'}</Button>}
                         <Button size="sm" variant="ghost" icon={Trash2} className="text-danger" aria-label={`Excluir ${e.name}`} onClick={() => remove(e)}>Excluir</Button>
                       </div>
@@ -451,6 +465,8 @@ export default function BibliotecaPage() {
         )}
       </PageState>
       <ManualCopyModal open={!!manualCopy} text={manualCopy} label="URL do material" onClose={() => setManualCopy('')} />
+      {/* Recarga silenciosa: a lista fica montada atrás do diálogo e o foco volta ao botão. */}
+      <LegendaVideoDialog open={!!captionEntry} entry={captionEntry} onClose={() => setCaptionId(null)} onChanged={() => refetch(true)} />
       <ConfirmDialog open={!!pendingConfirm} onClose={() => setPendingConfirm(null)} onConfirm={runConfirmed}
         title={pendingConfirm?.title} message={pendingConfirm?.message} confirmLabel={pendingConfirm?.confirmLabel} tone={pendingConfirm?.tone} />
     </PageContainer>

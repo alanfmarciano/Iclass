@@ -5,13 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
   auth: { accountRole: 'admin' },
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
   announce: vi.fn(),
   library: [],
   rules: null,
 }))
-vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post } }))
+vi.mock('../../lib/api', () => ({ api: { get: mocks.get, post: mocks.post, put: mocks.put, delete: mocks.del } }))
 vi.mock('../../lib/announce', async (importOriginal) => ({ ...(await importOriginal()), announce: mocks.announce }))
 vi.mock('../../context/ToastProvider', () => ({ useToast: () => mocks.toast }))
 vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
@@ -43,6 +45,8 @@ beforeEach(() => {
   mocks.rules = DEFAULT_RULES
   mocks.get.mockReset()
   mocks.post.mockReset()
+  mocks.put.mockReset()
+  mocks.del.mockReset()
   mocks.get.mockImplementation(async (url) => {
     if (url === '/api/admin/library/upload-rules') {
       if (mocks.rules instanceof Error) throw mocks.rules
@@ -678,5 +682,74 @@ describe('[UC-CONFIRMACAO-202] Biblioteca do professor: depois de excluir, o foc
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(botao).toHaveFocus()
     expect(mocks.post).not.toHaveBeenCalled()
+  })
+})
+
+// Fase 4, A11 (CRIT-09, G2-S12 do desenho): o vídeo enviado ao IClass mostra "Sem legenda"
+// até o professor enviar a legenda; o botão "Legenda e transcrição" abre o diálogo
+// (LegendaVideoDialog.test.jsx cobre o diálogo por dentro).
+describe('[UC-MATERIAL-207] Biblioteca do professor: selo "Sem legenda" e o diálogo da legenda', () => {
+  const VIDEOS = [
+    { id: 'lib_v1', courseId: 'DES', kind: 'file', type: 'video', name: 'Aula gravada', tags: [], filename: 'g.mp4', url: '/uploads/g.mp4' },
+    { id: 'lib_v2', courseId: 'DES', kind: 'file', type: 'video', name: 'Aula legendada', tags: [], filename: 'l.mp4', url: '/uploads/l.mp4', temLegenda: true, temTranscricao: true, legenda: { nomeArquivo: 'l.vtt', trechos: 4 } },
+    LIBRARY[2],
+    LIBRARY[0],
+  ]
+
+  it('o selo de cada vídeo e o botão só nos vídeos (o do YouTube não ganha "Sem legenda")', async () => {
+    mocks.library = VIDEOS
+    render(<BibliotecaPage />)
+    await screen.findByText('Aula gravada')
+    const semLegenda = within(cardOf('Aula gravada'))
+    expect(semLegenda.getByText('Sem legenda')).toBeInTheDocument()
+    expect(semLegenda.queryByText('Com legenda')).not.toBeInTheDocument()
+    const legendada = within(cardOf('Aula legendada'))
+    expect(legendada.getByText('Com legenda')).toBeInTheDocument()
+    expect(legendada.getByText('Com transcrição')).toBeInTheDocument()
+    expect(legendada.queryByText('Sem legenda')).not.toBeInTheDocument()
+    const youtube = within(cardOf('Introdução à Computação'))
+    expect(youtube.queryByText('Sem legenda')).not.toBeInTheDocument()
+    expect(youtube.getByRole('button', { name: 'Legenda e transcrição de Introdução à Computação' })).toBeInTheDocument()
+    expect(within(cardOf('Lógica de programação')).queryByRole('button', { name: /^Legenda e transcrição/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('enviar a legenda pelo diálogo recarrega a lista: o selo vira "Com legenda" e o diálogo mostra o arquivo; fechar volta ao botão', async () => {
+    let library = VIDEOS
+    mocks.get.mockImplementation(async (url) => {
+      if (url === '/api/admin/library/upload-rules') return DEFAULT_RULES
+      if (url.startsWith('/api/admin/library?')) return library
+      if (url === '/api/admin/course-summaries') return [{ id: 'DES', classes: [{ name: '1DES' }] }]
+      return { structure: [] }
+    })
+    mocks.put.mockImplementation(async (url, body) => {
+      library = library.map((item) => (item.id === 'lib_v1' ? { ...item, temLegenda: true, legenda: { nomeArquivo: body.nomeArquivo, trechos: 2 } } : item))
+      return { success: true, ignoradas: 0 }
+    })
+    render(<BibliotecaPage />)
+    await screen.findByText('Aula gravada')
+    const opener = within(cardOf('Aula gravada')).getByRole('button', { name: 'Legenda e transcrição de Aula gravada' })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = screen.getByRole('dialog', { name: 'Legenda e transcrição' })
+    expect(dialog).toHaveTextContent('Este vídeo ainda não tem legenda.')
+
+    const file = new File(['1\n00:00:01,000 --> 00:00:02,000\nOi\n'], 'gravada.srt', { type: '' })
+    fireEvent.change(screen.getByTestId('lib-legenda-arquivo-input'), { target: { files: [file] } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar legenda' }))
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('Legenda enviada.'))
+    expect(mocks.put).toHaveBeenCalledWith('/api/admin/library/lib_v1/legenda', expect.objectContaining({ nomeArquivo: 'gravada.srt' }))
+    // O nome também está no diálogo: o cartão vem pelo id do "Editar".
+    const card = () => document.getElementById('lib-editar-lib_v1').closest('.p-4')
+    await waitFor(() => expect(within(card()).getByText('Com legenda')).toBeInTheDocument())
+    expect(within(card()).queryByText('Sem legenda')).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Legenda: gravada.srt, 2 falas.')
+    expect(within(dialog).getByRole('button', { name: 'Remover legenda' })).toBeInTheDocument()
+
+    // O "Fechar" do rodapé (o X do título também se chama "Fechar").
+    const closeButtons = within(dialog).getAllByRole('button', { name: 'Fechar' })
+    fireEvent.click(closeButtons[closeButtons.length - 1])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
   })
 })

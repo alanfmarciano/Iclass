@@ -718,6 +718,15 @@ const F1C_ROUTERS = [
 // As 47 rotas do student.js de antes da divisão (13 + 7 + 14 + 13; GET e POST de
 // /api/student/progress contam duas vezes).
 const F1C_ROUTE_COUNT = 47;
+// Rotas que as trilhas acrescentam depois da F1c no roteador do domínio (plano, order_notes:
+// rota nova do aluno vai para o arquivo do domínio), cada trilha no seu bloco. Entram na
+// lista do arquivo e na contagem da pilha.
+const F1C_TRACK_ROUTES = {
+    // ---------------------------------------------------------------- fase 4 — trilha A
+    // A11: legenda e transcrição de vídeo da Biblioteca (CRIT-09).
+    'studentContent.js': ['/api/student/library/:id/legenda', '/api/student/library/:id/transcricao'],
+};
+const F1C_TRACK_ROUTE_COUNT = Object.values(F1C_TRACK_ROUTES).flat().length;
 
 test('[UC-DIVISAO-008] rotas extraídas do student.js (F1c): cada rota no roteador do domínio e o student.js só monta roteadores', () => {
     const routesDir = path.join(__dirname, '..', '..', 'backend', 'routes');
@@ -734,13 +743,16 @@ test('[UC-DIVISAO-008] rotas extraídas do student.js (F1c): cada rota no rotead
             assert.equal(studentCode.includes(`'${route}'`), false, `${route} ainda está no student.js`);
             assert.ok(declared.includes(route), `${route} não está em ${file}`);
         });
-        // Nenhuma rota a mais escondida no arquivo do domínio fora da lista.
-        assert.deepEqual([...new Set(declared)].filter(route => !routes.includes(route)), [], `${file} declara rota fora da lista`);
+        // Nenhuma rota a mais escondida no arquivo do domínio fora da lista (a da F1c e a
+        // das trilhas, F1C_TRACK_ROUTES).
+        const trackRoutes = F1C_TRACK_ROUTES[file] || [];
+        trackRoutes.forEach(route => assert.ok(declared.includes(route), `${route} não está em ${file}`));
+        assert.deepEqual([...new Set(declared)].filter(route => !routes.includes(route) && !trackRoutes.includes(route)), [], `${file} declara rota fora da lista`);
         const mod = require(path.join(routesDir, file));
         assert.equal(typeof mod[factory], 'function', `${file} exporta ${factory}`);
     }
     assertDatabaseInTempRoot();
-    assert.equal(declaredCount, F1C_ROUTE_COUNT, 'as rotas do student.js de antes, nem mais nem menos');
+    assert.equal(declaredCount, F1C_ROUTE_COUNT + F1C_TRACK_ROUTE_COUNT, 'as rotas do student.js de antes e as das trilhas, nem mais nem menos');
     // O middleware do fórum (sessão do aluno ou do painel) fica no forum.js, antes das rotas.
     const forumSource = fs.readFileSync(path.join(routesDir, 'forum.js'), 'utf8');
     const forumUse = forumSource.search(/router\.use\(\s*'\/api\/forum'/);
@@ -769,10 +781,10 @@ test('[UC-DIVISAO-008] cada rota dos 4 roteadores está na pilha do student.js u
         else if (layer.handle && Array.isArray(layer.handle.stack)) walk(layer.handle.stack);
     });
     walk(studentRouter.stack);
-    assert.equal(keys.length, F1C_ROUTE_COUNT, `rotas na pilha: ${keys.length}`);
+    assert.equal(keys.length, F1C_ROUTE_COUNT + F1C_TRACK_ROUTE_COUNT, `rotas na pilha: ${keys.length}`);
     const paths = keys.map(key => key.split(' ')[1]);
     for (const [file, , routes] of F1C_ROUTERS) {
-        routes.forEach(route => assert.ok(paths.includes(route), `${route} (${file}) não está montada`));
+        [...routes, ...(F1C_TRACK_ROUTES[file] || [])].forEach(route => assert.ok(paths.includes(route), `${route} (${file}) não está montada`));
     }
     assert.deepEqual(keys.filter((key, index) => keys.indexOf(key) !== index), [], 'rota montada duas vezes');
 });
