@@ -4,16 +4,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminCourseGate, INSTITUTION_PATHS } from './AdminCourseGate'
 import { getAdminNavGroups } from '../../components/layout/Sidebar'
 import { setBrandName } from '../../lib/pageTitle'
+import { NETWORK_MESSAGE } from '../../lib/api'
+import { resetConnectionForTests } from '../../lib/connection'
 
 const mocks = vi.hoisted(() => ({
   setActiveWorkspace: vi.fn(),
   clearActiveWorkspace: vi.fn(),
   navigate: vi.fn(),
   setPref: vi.fn(),
+  refetchCursos: vi.fn(),
   pathname: '/',
   // Turma guardada na conta (auth.activeWorkspace) e a lista de cursos ainda carregando.
   workspace: null,
   carregando: false,
+  // Como a carga da lista de cursos terminou (B3): null = a lista chegou; 'rede' = sem
+  // conexão (o erro do lib/api.js, status 0); 'servidor' = o servidor respondeu com erro;
+  // 'naoLista' = o servidor respondeu, mas não com uma lista.
+  falha: null,
+  // A lista que chega (null = a padrão: curso DES com as turmas 1DES e 2DES).
+  cursos: null,
+  // true: o useApi de verdade, com o lib/api.js de verdade e o fetch do teste.
+  apiReal: false,
 }))
 
 vi.mock('react-router-dom', async () => {
@@ -21,25 +32,34 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useLocation: () => ({ pathname: mocks.pathname }), useNavigate: () => mocks.navigate }
 })
 
-vi.mock('../../hooks/useApi', () => ({
-  useApi: (path) => path.includes('course-summaries')
-    ? mocks.carregando ? { data: null, loading: true, error: null, refetch: vi.fn() } : {
-        data: [{
-          id: 'DES',
-          name: 'Curso Técnico em TI',
-          schoolId: 'school-1',
-          description: 'Desenvolvimento de sistemas',
-          classes: [
-            { name: '1DES', period: 'Manhã', studentCount: 16 },
-            { name: '2DES', period: 'Noite', studentCount: 12 },
-          ],
-        }],
-        loading: false,
-        error: null,
-        refetch: vi.fn(),
-      }
-    : { data: [{ id: 'school-1', name: 'Escola Técnica' }], loading: false, error: null, refetch: vi.fn() },
-}))
+vi.mock('../../hooks/useApi', async () => {
+  const actual = await vi.importActual('../../hooks/useApi')
+  const cursosPadrao = [{
+    id: 'DES',
+    name: 'Curso Técnico em TI',
+    schoolId: 'school-1',
+    description: 'Desenvolvimento de sistemas',
+    classes: [
+      { name: '1DES', period: 'Manhã', studentCount: 16 },
+      { name: '2DES', period: 'Noite', studentCount: 12 },
+    ],
+  }]
+  function cursosFalsos() {
+    if (mocks.carregando) return { data: null, loading: true, error: null, refetch: mocks.refetchCursos }
+    if (mocks.falha === 'rede') return { data: null, loading: false, error: Object.assign(new Error('Sem conexão com o servidor do IClass. Confira a rede e tente de novo.'), { status: 0, network: true }), refetch: mocks.refetchCursos }
+    if (mocks.falha === 'servidor') return { data: null, loading: false, error: Object.assign(new Error('Não foi possível gravar agora. Tente de novo em instantes.'), { status: 503, retryable: true }), refetch: mocks.refetchCursos }
+    if (mocks.falha === 'naoLista') return { data: { error: 'resposta inesperada' }, loading: false, error: null, refetch: mocks.refetchCursos }
+    return { data: mocks.cursos || cursosPadrao, loading: false, error: null, refetch: mocks.refetchCursos }
+  }
+  return {
+    useApi: (path, ...rest) => {
+      if (mocks.apiReal) return actual.useApi(path, ...rest)
+      return path.includes('course-summaries')
+        ? cursosFalsos()
+        : { data: [{ id: 'school-1', name: 'Escola Técnica' }], loading: false, error: null, refetch: vi.fn() }
+    },
+  }
+})
 
 vi.mock('../../context/AuthProvider', () => ({
   useAuth: () => ({
@@ -59,9 +79,16 @@ describe('AdminCourseGate', () => {
     mocks.pathname = '/'
     mocks.workspace = null
     mocks.carregando = false
+    mocks.falha = null
+    mocks.cursos = null
+    mocks.apiReal = false
     sessionStorage.clear()
   })
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetConnectionForTests()
+  })
 
   it('gera exatamente um card navegável para cada turma do curso', () => {
     render(<AdminCourseGate><div>Dashboard</div></AdminCourseGate>)
@@ -170,5 +197,116 @@ describe('AdminCourseGate', () => {
     } finally {
       setBrandName('')
     }
+  })
+
+  // Fase 4, B3 (G4-S4; UXI-08, D20 do G4): com a rede caída ou o servidor reiniciando, a
+  // troca de tela terminava sem a lista de cursos (o portão monta de novo a cada tela, então
+  // a lista começa vazia) e o portão tomava a falha por "a turma sumiu": apagava a turma
+  // escolhida, que não voltava nem depois de recarregar, e o menu passava para o da
+  // instituição. Agora a turma só sai quando a lista chegou e a turma não está nela.
+  describe('[UC-NAV-004] turma escolhida que sobrevive à queda de rede', () => {
+    const turma = { courseId: 'DES', courseName: 'Curso Técnico em TI', schoolId: 'school-1', className: '1DES', period: 'Manhã' }
+
+    it('com a lista carregando e depois sem conexão, a turma fica e a tela pedida aparece no lugar do portão', () => {
+      setBrandName('Escola Aurora')
+      try {
+        mocks.pathname = '/provas'
+        mocks.workspace = turma
+        mocks.carregando = true
+        const { rerender } = render(<AdminCourseGate><h1>Provas</h1></AdminCourseGate>)
+        expect(screen.getByRole('status')).toHaveTextContent('Carregando...')
+        expect(mocks.clearActiveWorkspace).not.toHaveBeenCalled()
+        // A carga termina sem lista (sem conexão): a tela pedida, sem o portão nem o título dele.
+        mocks.carregando = false
+        mocks.falha = 'rede'
+        rerender(<AdminCourseGate><h1>Provas</h1></AdminCourseGate>)
+        expect(screen.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+        expect(screen.queryByRole('heading', { name: 'Escolher curso e turma' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(document.title).toBe('Escola Aurora')
+        expect(mocks.clearActiveWorkspace).not.toHaveBeenCalled()
+        expect(mocks.setActiveWorkspace).not.toHaveBeenCalled()
+      } finally {
+        setBrandName('')
+      }
+    })
+
+    it('erro do servidor ou resposta que não é lista também não apagam a turma', () => {
+      for (const falha of ['servidor', 'naoLista']) {
+        mocks.pathname = '/chamada'
+        mocks.workspace = turma
+        mocks.falha = falha
+        render(<AdminCourseGate><h1>Chamada</h1></AdminCourseGate>)
+        expect(screen.getByRole('heading', { level: 1, name: 'Chamada' })).toBeVisible()
+        expect(screen.queryByRole('heading', { name: 'Escolher curso e turma' })).not.toBeInTheDocument()
+        expect(mocks.clearActiveWorkspace).not.toHaveBeenCalled()
+        cleanup()
+      }
+    })
+
+    it('com a rede de volta, a lista que chega com a turma mantém a turma e acerta o nome guardado', () => {
+      mocks.pathname = '/provas'
+      mocks.workspace = { ...turma, courseName: 'Nome antigo do curso' }
+      render(<AdminCourseGate><h1>Provas</h1></AdminCourseGate>)
+      expect(screen.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+      expect(mocks.clearActiveWorkspace).not.toHaveBeenCalled()
+      expect(mocks.setActiveWorkspace).toHaveBeenCalledWith(turma)
+    })
+
+    it('a lista que chegou sem a turma (turma removida, curso apagado ou nenhum curso) tira a turma e mostra o portão', () => {
+      const semTurma = [
+        [{ id: 'DES', name: 'Curso Técnico em TI', schoolId: 'school-1', classes: [{ name: '2DES', period: 'Noite' }] }],
+        [{ id: 'DES', name: 'Curso Técnico em TI', schoolId: 'school-1', status: 'deleted', classes: [{ name: '1DES', period: 'Manhã' }] }],
+        [],
+      ]
+      for (const cursos of semTurma) {
+        mocks.pathname = '/provas'
+        mocks.workspace = turma
+        mocks.cursos = cursos
+        render(<AdminCourseGate><h1>Provas</h1></AdminCourseGate>)
+        expect(screen.getByRole('heading', { level: 1, name: 'Escolher curso e turma' })).toBeVisible()
+        expect(screen.queryByRole('heading', { name: 'Provas' })).not.toBeInTheDocument()
+        expect(mocks.clearActiveWorkspace).toHaveBeenCalledTimes(1)
+        expect(mocks.clearActiveWorkspace).toHaveBeenCalledWith(false, { force: true })
+        cleanup()
+        mocks.clearActiveWorkspace.mockClear()
+      }
+    })
+
+    it('sem turma guardada e sem conexão, o portão mostra o erro e o "Tentar novamente"', async () => {
+      const user = userEvent.setup()
+      mocks.falha = 'rede'
+      render(<AdminCourseGate><div>Dashboard</div></AdminCourseGate>)
+      expect(screen.getByRole('heading', { level: 1, name: 'Escolher curso e turma' })).toBeVisible()
+      expect(screen.getByText('Não foi possível carregar')).toBeVisible()
+      expect(screen.getByText(NETWORK_MESSAGE)).toBeVisible()
+      await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+      expect(mocks.refetchCursos).toHaveBeenCalledTimes(1)
+      expect(mocks.clearActiveWorkspace).not.toHaveBeenCalled()
+    })
+
+    it('com o useApi e o cliente da API de verdade: a rede caída não apaga a turma, e a volta da rede a mantém', async () => {
+      mocks.apiReal = true
+      mocks.pathname = '/provas'
+      mocks.workspace = turma
+      // Rede caída: o fetch do navegador falha (o lib/api.js troca pela mensagem em português).
+      const semRede = vi.fn(async () => { throw new TypeError('Failed to fetch') })
+      vi.stubGlobal('fetch', semRede)
+      render(<AdminCourseGate><h1>Provas</h1></AdminCourseGate>)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+      expect(semRede).toHaveBeenCalledWith('/api/admin/course-summaries', expect.anything())
+      expect(screen.queryByRole('heading', { name: 'Escolher curso e turma' })).not.toBeInTheDocument()
+      expect(mocks.clearActiveWorkspace).not.toHaveBeenCalled()
+      cleanup()
+      // A rede volta e a pessoa recarrega (ou troca de tela): o portão confere com a lista.
+      const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+      vi.stubGlobal('fetch', vi.fn(async (path) => json(String(path).includes('course-summaries')
+        ? [{ id: 'DES', name: 'Curso Técnico em TI', schoolId: 'school-1', classes: [{ name: '1DES', period: 'Manhã' }] }]
+        : [{ id: 'school-1', name: 'Escola Técnica' }])))
+      render(<AdminCourseGate><h1>Provas</h1></AdminCourseGate>)
+      expect(screen.getByRole('status')).toHaveTextContent('Carregando...')
+      expect(await screen.findByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+      expect(mocks.clearActiveWorkspace).not.toHaveBeenCalled()
+    })
   })
 })

@@ -116,8 +116,18 @@ export function AdminCourseGate({ children }) {
   const [search, setSearch] = useState('')
   const courses = useApi('/api/admin/course-summaries')
   const schools = useApi('/api/admin/schools')
+  // A lista de cursos chegou de fato (fase 4, B3; UXI-08, D20 do G4): o servidor respondeu
+  // com a lista. Só com ela na mão o portão pode dizer que a turma guardada sumiu. Antes,
+  // com a rede caída ou o servidor reiniciando, o useApi terminava sem lista (o portão monta
+  // de novo a cada troca de tela, então a lista começa vazia) e o portão tomava a falha por
+  // "a turma sumiu": apagava a turma escolhida, que não voltava nem depois de recarregar, e
+  // o menu passava para o da instituição. Falha é qualquer fim de carga sem lista (sem
+  // conexão, tempo esgotado, erro do servidor ou resposta que não é lista).
+  const coursesList = Array.isArray(courses.data) ? courses.data : null
+  const listArrived = !courses.loading && !courses.error && coursesList !== null
+  const listFailed = !courses.loading && !listArrived
 
-  const activeCourses = useMemo(() => (courses.data || []).filter(course => !isDeleted(course)), [courses.data])
+  const activeCourses = useMemo(() => (coursesList || []).filter(course => !isDeleted(course)), [coursesList])
   const allItems = useMemo(() => activeCourses.flatMap(course => {
     const classes = Array.isArray(course.classes) ? course.classes : []
     return classes.length ? classes.map(cls => ({ course, cls, key: contextKey(course.id, cls.name) })) : [{ course, cls: null, key: `empty::${course.id}` }]
@@ -125,15 +135,20 @@ export function AdminCourseGate({ children }) {
   const workspace = auth.activeWorkspace
   const activeItem = workspace ? allItems.find(item => item.cls && item.course.id === workspace.courseId && item.cls.name === workspace.className) : null
   const institutionPage = isInstitutionPath(pathname)
+  // Turma guardada que o portão ainda não conferiu: a lista está a caminho ou não veio (B3).
+  // Nesses dois casos a turma fica e o portão não aparece.
+  const workspaceUnchecked = !!workspace && !activeItem && !listArrived
+  const gateVisible = !activeItem && !institutionPage && !workspaceUnchecked
   // Com o portão à vista, a aba diz "Escolher curso e turma · Escola" (a casca, que ainda vê
   // a turma guardada, diria o nome da tela pedida). Só depois que a lista de cursos chega: o
   // portão monta de novo a cada troca de tela (key do AppShell) e, enquanto a lista carrega,
   // ainda não sabe se a turma guardada vale; a aba piscava "Escolher curso e turma" antes do
   // nome de cada tela da turma (B2, ajuste 2). Sem turma guardada, a casca já dá esse título.
-  usePageTitle(!activeItem && !institutionPage && !courses.loading ? GATE_TITLE : '')
+  usePageTitle(gateVisible && !courses.loading ? GATE_TITLE : '')
 
   useEffect(() => {
-    if (!workspace || courses.loading) return
+    // Só com a lista que chegou: carregando ou com falha, a turma guardada fica (B3).
+    if (!workspace || !listArrived) return
     if (!activeItem) clearActiveWorkspace(false, { force: true })
     else {
       const canonical = {
@@ -145,16 +160,23 @@ export function AdminCourseGate({ children }) {
       }
       if (Object.keys(canonical).some(key => String(workspace[key] || '') !== String(canonical[key] || ''))) setActiveWorkspace(canonical)
     }
-  }, [workspace, courses.loading, activeItem, clearActiveWorkspace, setActiveWorkspace])
+  }, [workspace, listArrived, activeItem, clearActiveWorkspace, setActiveWorkspace])
 
   if (activeItem) return children
   if (institutionPage) return children
-  // Turma guardada e a lista de cursos ainda a caminho (o portão monta de novo a cada troca de
-  // tela, pela key do AppShell): "Carregando..." no lugar da página, sem o portão (B2, ajuste
-  // 2). Antes o portão aparecia por um instante a cada tela da turma, e o foco do useRouteFocus
-  // passava pelo h1 "Escolher curso e turma" antes do h1 da tela (o leitor de tela lia os
-  // dois). Se a turma guardada não estiver na lista que chegar, aí sim aparece o portão.
-  if (workspace && courses.loading) return <PageContainer size="padrao"><PageLoading /></PageContainer>
+  if (workspaceUnchecked) {
+    // Lista que não veio (rede caída, servidor reiniciando ou com erro): a tela pedida, com
+    // a turma guardada, o menu da turma e a faixa de conexão da casca (B3). A tela mostra o
+    // erro dela e o "Tentar novamente"; na próxima troca de tela (ou ao recarregar) o portão
+    // confere a turma de novo.
+    if (listFailed) return children
+    // Lista ainda a caminho (o portão monta de novo a cada troca de tela, pela key do
+    // AppShell): "Carregando..." no lugar da página, sem o portão (B2, ajuste 2). Antes o
+    // portão aparecia por um instante a cada tela da turma, e o foco do useRouteFocus passava
+    // pelo h1 "Escolher curso e turma" antes do h1 da tela (o leitor de tela lia os dois). Se
+    // a turma guardada não estiver na lista que chegar, aí sim aparece o portão.
+    return <PageContainer size="padrao"><PageLoading /></PageContainer>
+  }
 
   const schoolMap = new Map((schools.data || []).map(school => [school.id, school.name]))
   const favorites = pref('gate.favorites', [])
