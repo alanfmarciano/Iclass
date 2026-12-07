@@ -14,10 +14,11 @@ const fmtData = (ymd) => {
   return d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
 }
 
+// min-w-0: a célula fica na largura da coluna (B4; ver a grade abaixo).
 function Cell({ children, onClick, className }) {
   const Tag = onClick ? 'button' : 'div'
   return (
-    <Tag onClick={onClick} className={cn('flex flex-col gap-1 bg-surface p-5 text-left transition-colors', onClick && 'cursor-pointer hover:bg-surface-2', className)}>
+    <Tag onClick={onClick} className={cn('flex min-w-0 flex-col gap-1 bg-surface p-5 text-left transition-colors', onClick && 'cursor-pointer hover:bg-surface-2', className)}>
       {children}
     </Tag>
   )
@@ -72,8 +73,11 @@ export function NowBand({ now, onChamada, onProva }) {
     )
   }
 
+  // Três colunas a partir de 1024 px com minmax(0, …) (fase 4, B4 = G4-S2; D9 do G4, UXI-06):
+  // com "1.5fr 1.2fr 1fr" uma coluna crescia com o nome mais comprido (aula, prova) e a faixa
+  // passava da largura da página; agora cada coluna fica na dela e o texto quebra a linha.
   return (
-    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-[1.5fr_1.2fr_1fr]">
+    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-border bg-border lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.2fr)_minmax(0,1fr)]">
       <Cell onClick={aula ? onChamada : undefined}>
         <K>Aula em andamento</K>
         {aula ? (

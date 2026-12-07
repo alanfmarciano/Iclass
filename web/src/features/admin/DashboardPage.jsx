@@ -54,6 +54,13 @@ function Stepper({ value, onChange, min = 1, max = 50 }) {
   )
 }
 
+// Duas colunas (fila e agenda; alunos e disciplinas) a partir de 1280 px, que nunca passam da
+// largura da tela: minmax(0, …) deixa a coluna menor que o texto mais comprido dela (fase 4,
+// B4 = G4-S2; D9 do G4, UXI-06). Entre 1024 e 1279 px, com o menu fixo ao lado, sobram uns
+// 690 px: em duas colunas a fila ficava com 390 px e cortava os títulos ("Chamada de hoje não
+// la…"); ali as seções ficam uma embaixo da outra, como no celular (a fila primeiro).
+const DASHBOARD_SPLIT_COLUMNS = 'xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]'
+
 // Data pelo relógio do computador (não em UTC: às 22 h de Brasília ainda é hoje e a
 // agenda não pode começar amanhã).
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -190,16 +197,20 @@ export default function DashboardPage() {
       </section>
 
       {/* FILA + AGENDA — no mobile a fila vem antes de tudo: o professor no
-          celular quer a pendência, não a tendência. */}
-      <section aria-label="Precisa de você" className={`grid grid-cols-1 items-start gap-4${canCalendar ? ' lg:grid-cols-[1.35fr_1fr]' : ''}`}>
-        <div>
+          celular quer a pendência, não a tendência.
+          Colunas com minmax(0, …) e filhos com min-w-0 (fase 4, B4 = G4-S2; D9 do G4, UXI-06):
+          com "1.35fr 1fr" a coluna crescia até caber o título mais comprido da agenda (o texto
+          com "..." não quebra a linha) e "Próximos 7 dias" saía da tela a 1024, 1280 e 1366 px,
+          com o "Calendário" cortado. Agora a coluna fica na largura dela e o título encolhe. */}
+      <section aria-label="Precisa de você" className={`grid grid-cols-1 items-start gap-4${canCalendar ? ` ${DASHBOARD_SPLIT_COLUMNS}` : ''}`}>
+        <div className="min-w-0">
           <SectionLabel>Precisa de você</SectionLabel>
           <SectionState query={queue} height={180}>
             <ActionQueue items={queue.data || []} onOpen={(item) => nav(item.href)} onSnooze={snooze} />
           </SectionState>
         </div>
         {canCalendar && (
-          <div>
+          <div className="min-w-0">
             <SectionLabel action={<button onClick={() => nav('/calendario')} className="text-xs font-medium text-primary hover:text-primary-hover">Calendário</button>}>
               Próximos 7 dias
             </SectionLabel>
@@ -221,8 +232,8 @@ export default function DashboardPage() {
       </section>
 
       {/* ALUNOS + DISCIPLINAS */}
-      <section aria-label="Alunos que precisam de atenção" className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1.35fr_1fr]">
-        <div>
+      <section aria-label="Alunos que precisam de atenção" className={`grid grid-cols-1 items-start gap-4 ${DASHBOARD_SPLIT_COLUMNS}`}>
+        <div className="min-w-0">
           <SectionLabel action={<Stepper value={riskCount} onChange={(v) => setPref('dashboard.riskCount', v)} />}>
             Alunos que precisam de atenção
           </SectionLabel>
@@ -232,7 +243,7 @@ export default function DashboardPage() {
         </div>
         {/* D5: o recorte por disciplina só aparece com cobertura ≥ 50% dos registros. */}
         {disc?.exibir && disc.itens.length > 0 && (
-          <div>
+          <div className="min-w-0">
             <SectionLabel action={canChamada ? <button onClick={() => nav('/chamada')} className="text-xs font-medium text-primary hover:text-primary-hover">Chamada</button> : null}>
               Frequência por disciplina
             </SectionLabel>

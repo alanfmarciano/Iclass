@@ -7,6 +7,7 @@ import { MemoryRouter, NavLink, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppShell, breadcrumbFor, pageTitleFor } from './AppShell'
 import { AdminBreadcrumb, crumbVisibilityClass } from './Topbar'
+import { SIDEBAR_FIXED_QUERY } from './Sidebar'
 import { PageHeader } from '../ui/PageHeader'
 import { setBrandName } from '../../lib/pageTitle'
 
@@ -16,9 +17,12 @@ vi.mock('../../lib/clientErrors', () => ({ reportClientError: (...args) => { rep
 vi.mock('../../features/admin/AdminCourseGate', () => ({ AdminCourseGate: ({ children }) => children }))
 // A conta da casca (fase 4, B2): a trilha e o título da aba dependem da turma escolhida e do
 // que a conta pode abrir. Por padrão, administrador dentro de uma turma.
-const sessao = vi.hoisted(() => ({ auth: null }))
+// logout: o "Sair" do topo e do menu da conta (B4).
+const sessao = vi.hoisted(() => ({ auth: null, logout: null }))
 const ADMIN_NA_TURMA = { role: 'admin', accountRole: 'admin', activeWorkspace: { courseId: 'TDS', courseName: 'Técnico em TI', className: '1A' } }
-vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: sessao.auth || ADMIN_NA_TURMA }) }))
+vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: sessao.auth || ADMIN_NA_TURMA, logout: sessao.logout || (() => {}), clearActiveWorkspace: () => {} }) }))
+// O menu lateral de verdade (classes de largura, B4) pede os pedidos de matrícula da turma.
+vi.mock('../../hooks/useApi', () => ({ useApi: () => ({ data: null, loading: false, error: null, refetch: () => {} }) }))
 // O topo de mentira tem o botão Menu e a trilha de verdade (AdminBreadcrumb do Topbar.jsx).
 vi.mock('./Topbar', async () => {
   const actual = await vi.importActual('./Topbar')
@@ -37,15 +41,20 @@ vi.mock('./Topbar', async () => {
 vi.mock('../ui/NotificationBell', () => ({ NotificationBell: () => <button type="button">Notificações</button> }))
 vi.mock('../ui/ThemeToggle', () => ({ ThemeToggle: () => <button type="button">Tema</button> }))
 // Menu lateral de mentira com a mesma regra do de verdade (Sidebar.jsx): fechado, fica inerte
-// e escondido do leitor de tela; o id e o painel do foco preso vêm da casca.
-vi.mock('./Sidebar', () => ({
-  Sidebar: ({ open, onNavigate, panelRef }) => (
-    <aside data-testid="sidebar" id="menu-principal" ref={panelRef} data-open={open ? 'true' : 'false'} aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined}>
-      <NavLink to="/sistema" onClick={onNavigate}>Sistema</NavLink>
-      <NavLink to="/" onClick={onNavigate}>Dashboard</NavLink>
-    </aside>
-  ),
-}))
+// e escondido do leitor de tela; o id e o painel do foco preso vêm da casca. A largura do menu
+// fixo (SIDEBAR_FIXED_QUERY) é a de verdade.
+vi.mock('./Sidebar', async () => {
+  const actual = await vi.importActual('./Sidebar')
+  return {
+    ...actual,
+    Sidebar: ({ open, onNavigate, panelRef }) => (
+      <aside data-testid="sidebar" id="menu-principal" ref={panelRef} data-open={open ? 'true' : 'false'} aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined}>
+        <NavLink to="/sistema" onClick={onNavigate}>Sistema</NavLink>
+        <NavLink to="/" onClick={onNavigate}>Dashboard</NavLink>
+      </aside>
+    ),
+  }
+})
 
 function setViewport(desktop) {
   window.matchMedia = vi.fn().mockImplementation((query) => ({ matches: desktop, media: query, addEventListener() {}, removeEventListener() {} }))
@@ -462,5 +471,134 @@ describe('[UC-CASCA-010] animação de entrada sem transform depois do fim (ACS-
         expect(corpo).not.toMatch(/\b(?:both|forwards)\b/)
       }
     }
+  })
+})
+
+// matchMedia de mentira pela largura da janela (fase 4, B4): '(min-width: Npx)' vale quando a
+// janela tem N px ou mais; set(largura) alarga ou estreita a janela e avisa quem ouve.
+function fakeWidth(initial) {
+  let width = initial
+  const lists = new Map()
+  const matchesFor = (query) => {
+    const min = /min-width:\s*(\d+)px/.exec(String(query))
+    return min ? width >= Number(min[1]) : false
+  }
+  window.matchMedia = vi.fn().mockImplementation((query) => {
+    if (!lists.has(query)) {
+      const listeners = new Set()
+      lists.set(query, {
+        listeners,
+        list: {
+          media: query,
+          get matches() { return matchesFor(query) },
+          addEventListener: (type, cb) => { if (type === 'change') listeners.add(cb) },
+          removeEventListener: (type, cb) => { if (type === 'change') listeners.delete(cb) },
+        },
+      })
+    }
+    return lists.get(query).list
+  })
+  return {
+    queries: () => [...lists.keys()],
+    set(next) {
+      width = next
+      act(() => { lists.forEach(({ listeners }, query) => listeners.forEach((cb) => cb({ matches: matchesFor(query) }))) })
+    },
+  }
+}
+
+const classesDe = (el) => String(el.className).split(/\s+/)
+
+// Fase 4, B4 (G4-S2; UXI-06, decisão D7 do G4): o menu lateral do painel ficava fixo a partir
+// de 768 px e tomava 272 px: num tablet sobravam 496 px para a página, e as telas largas rolavam
+// de lado. Agora ele fica fixo só a partir de 1024 px; abaixo disso é a gaveta do botão Menu.
+// A medida no navegador fica em test/e2e/painel-layout.spec.js.
+describe('[UC-LAYOUT-002] AppShell · menu lateral fixo só a partir de 1024 px (UXI-06)', () => {
+  afterEach(cleanup)
+
+  it('a 768 e a 1000 px o menu é a gaveta fechada (inerte), que o botão Menu abre; a 1024 px ele fica fixo', async () => {
+    for (const largura of [768, 1000]) {
+      fakeWidth(largura)
+      const user = userEvent.setup()
+      renderShell()
+      const menu = screen.getByTestId('sidebar')
+      expect(menu, `${largura} px`).toHaveAttribute('data-open', 'false')
+      expect(menu).toHaveAttribute('inert')
+      expect(menu).toHaveAttribute('aria-hidden', 'true')
+      await user.click(screen.getByRole('button', { name: 'Abrir menu' }))
+      expect(menu).toHaveAttribute('data-open', 'true')
+      expect(menu).not.toHaveAttribute('inert')
+      // O fundo escurecido da gaveta vale até 1023 px (some com o menu fixo).
+      const fundo = screen.getByRole('button', { name: 'Fechar menu' })
+      expect(classesDe(fundo)).toContain('lg:hidden')
+      expect(classesDe(fundo)).not.toContain('md:hidden')
+      cleanup()
+    }
+    fakeWidth(1024)
+    renderShell()
+    expect(screen.getByTestId('sidebar')).toHaveAttribute('data-open', 'true')
+    expect(screen.getByTestId('sidebar')).not.toHaveAttribute('inert')
+    expect(screen.queryByRole('button', { name: 'Fechar menu' })).toBeNull()
+  })
+
+  it('a casca pergunta pela largura do menu fixo e acompanha a janela: alargar fixa o menu, estreitar volta à gaveta', () => {
+    expect(SIDEBAR_FIXED_QUERY).toBe('(min-width: 1024px)')
+    const tela = fakeWidth(900)
+    renderShell()
+    expect(tela.queries()).toContain(SIDEBAR_FIXED_QUERY)
+    expect(tela.queries()).not.toContain('(min-width: 768px)')
+    const menu = screen.getByTestId('sidebar')
+    expect(menu).toHaveAttribute('inert')
+    tela.set(1280)
+    expect(menu).toHaveAttribute('data-open', 'true')
+    expect(menu).not.toHaveAttribute('inert')
+    expect(menu).not.toHaveAttribute('aria-hidden')
+    tela.set(800)
+    expect(menu).toHaveAttribute('data-open', 'false')
+    expect(menu).toHaveAttribute('inert')
+  })
+})
+
+// Fase 4, B4 (G4-S2; UXI-06, decisão D8 do G4): a 768 px o topo rolava de lado e empurrava o
+// "Sair" para fora da tela. As classes do Tailwind decidem a largura em que cada peça aparece.
+describe('[UC-LAYOUT-003] topo compacto e menu lateral de verdade com as classes de 1024 px (UXI-06)', () => {
+  afterEach(() => { cleanup(); sessao.auth = null; sessao.logout = null })
+
+  it('menu lateral: fixo na lateral (lg:static) só a partir de 1024 px; abaixo, fora da tela enquanto fechado', async () => {
+    const { Sidebar: SidebarDeVerdade } = await vi.importActual('./Sidebar')
+    render(<MemoryRouter><SidebarDeVerdade open={false} onNavigate={() => {}} /></MemoryRouter>)
+    const menu = document.getElementById('menu-principal')
+    expect(classesDe(menu)).toEqual(expect.arrayContaining(['fixed', 'lg:static', 'lg:translate-x-0', '-translate-x-full']))
+    expect(classesDe(menu)).not.toContain('md:static')
+    expect(classesDe(menu)).not.toContain('md:translate-x-0')
+    expect(menu).toHaveAttribute('inert')
+  })
+
+  it('topo: botão Menu até 1023 px; "Sair" de ícone só a partir de 1024 px e, abaixo, pelo menu da conta; botão da turma com o nome inteiro no title', async () => {
+    const logout = vi.fn()
+    sessao.auth = ADMIN_NA_TURMA
+    sessao.logout = logout
+    const { Topbar: TopbarDeVerdade } = await vi.importActual('./Topbar')
+    const user = userEvent.setup()
+    render(<MemoryRouter><TopbarDeVerdade onMenu={() => {}} breadcrumb={breadcrumbFor('/')} /></MemoryRouter>)
+    const menu = screen.getByRole('button', { name: 'Menu' })
+    expect(classesDe(menu)).toEqual(expect.arrayContaining(['lg:hidden', 'shrink-0']))
+    expect(classesDe(menu)).not.toContain('md:hidden')
+    const sair = screen.getByRole('button', { name: 'Sair' })
+    expect(classesDe(sair)).toEqual(expect.arrayContaining(['hidden', 'lg:grid', 'shrink-0']))
+    expect(classesDe(sair)).not.toContain('grid')
+    // O "Sair" de ícone também sai da sessão (a partir de 1024 px).
+    await user.click(sair)
+    expect(logout).toHaveBeenCalledTimes(1)
+    // Abaixo de 1024 px, o "Sair" fica no menu da conta (avatar), que aparece em toda largura.
+    const conta = screen.getByRole('button', { name: /^Menu da conta/ })
+    expect(classesDe(conta)).not.toContain('hidden')
+    await user.click(conta)
+    await user.click(screen.getByRole('menuitem', { name: 'Sair' }))
+    expect(logout).toHaveBeenCalledTimes(2)
+    // O nome do curso e da turma fica numa linha (com "...") e inteiro no title.
+    const turma = screen.getByTitle('Trocar curso ou turma: Técnico em TI · 1A')
+    expect(turma).toHaveTextContent('Técnico em TI · 1A')
+    expect(classesDe(screen.getByText('Técnico em TI · 1A'))).toContain('truncate')
   })
 })

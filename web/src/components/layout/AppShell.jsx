@@ -1,6 +1,6 @@
 import { Suspense, useRef } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
-import { Sidebar } from './Sidebar'
+import { SIDEBAR_FIXED_QUERY, Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { AdminCourseGate } from '../../features/admin/AdminCourseGate'
 import { useBranding } from '../../context/BrandingProvider'
@@ -8,7 +8,7 @@ import { LumenAdminShell } from './LumenAdminShell'
 import { PageLoading } from '../ui/PageLoading'
 import { InsecureConnectionNotice } from '../ui/InsecureConnectionNotice'
 import { ADMIN_ERROR_DESCRIPTION, AppErrorBoundary } from '../ui/ErrorScreen'
-import { MEDIA_DESKTOP, useMediaQuery } from '../../hooks/useMediaQuery'
+import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { useShellMenu } from '../../hooks/useShellMenu'
 import { MAIN_CONTENT_ID, skipToContent, useRouteFocus } from '../../hooks/useRouteFocus'
 import { usePageTitle } from '../../hooks/usePageTitle'
@@ -39,18 +39,19 @@ export function AppShell() {
 }
 
 // Casca do visual padrão (fase 4, B1 = G2-S5; ACS-11, ACS-18, ACS-X1). O menu lateral fica
-// fixo a partir de 768 px e vira gaveta abaixo disso, acompanhando a janela sem recarregar
-// (useMediaQuery): inerte só a gaveta fechada no celular. Botão Menu com aria-expanded, foco
-// no primeiro link, Esc e foco preso (useShellMenu); link "Ir para o conteúdo" e foco no
+// fixo a partir de 1024 px (SIDEBAR_FIXED_QUERY; B4 = G4-S2, UXI-06: antes, a partir de 768,
+// a página ficava com 496 px num tablet) e vira gaveta abaixo disso, acompanhando a janela
+// sem recarregar (useMediaQuery): inerte só a gaveta fechada. Botão Menu com aria-expanded,
+// foco no primeiro link, Esc e foco preso (useShellMenu); link "Ir para o conteúdo" e foco no
 // título depois de trocar de página (useRouteFocus).
 function PremiumAdminShell({ pathname, auth }) {
-  const isDesktop = useMediaQuery(MEDIA_DESKTOP)
+  const isDesktop = useMediaQuery(SIDEBAR_FIXED_QUERY)
   const menu = useShellMenu({ pathname, isDesktop })
   const mainRef = useRef(null)
   useRouteFocus(pathname, mainRef)
   // Trilha com links (fase 4, B2; D4 do G4): a tela-mãe vira link quando a conta pode abri-la.
   const breadcrumb = breadcrumbFor(pathname, { ...workspaceContext(auth), canOpen: (to) => canAccessAdminPath(auth, to) })
-  // No celular o menu cobre a página: fecha ao escolher um destino (senão os botões da
+  // Como gaveta, o menu cobre a página: fecha ao escolher um destino (senão os botões da
   // página escolhida ficavam atrás dele até tocar no fundo escurecido). O foco segue para o
   // título da página nova (useRouteFocus), não volta ao botão Menu.
   const closeOnNavigate = () => menu.closeMenu({ restoreFocus: false })
@@ -61,7 +62,7 @@ function PremiumAdminShell({ pathname, auth }) {
     <div className="app-canvas h-full flex text-text">
       <a href={`#${MAIN_CONTENT_ID}`} className="skip-link" onClick={skipToContent} {...(menu.open ? { tabIndex: -1, 'aria-hidden': 'true' } : {})}>Ir para o conteúdo</a>
       <Sidebar open={isDesktop || menu.open} panelRef={menu.panelRef} onNavigate={closeOnNavigate} />
-      {menu.open && <button type="button" aria-label="Fechar menu" className="fixed inset-0 z-30 bg-black/55 backdrop-blur-sm md:hidden" onClick={() => menu.closeMenu()} />}
+      {menu.open && <button type="button" aria-label="Fechar menu" className="fixed inset-0 z-30 bg-black/55 backdrop-blur-sm lg:hidden" onClick={() => menu.closeMenu()} />}
       <div className="flex-1 flex flex-col min-w-0" {...behindDrawer}>
         <Topbar onMenu={menu.toggleMenu} menuButtonProps={menu.triggerProps} breadcrumb={breadcrumb} />
         <main id={MAIN_CONTENT_ID} ref={mainRef} tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8 xl:px-10">

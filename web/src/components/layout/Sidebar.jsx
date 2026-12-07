@@ -70,8 +70,15 @@ export function CollapsibleNavGroup({ group, onNavigate }) {
   )
 }
 
-// open: o menu está à vista e usável (fixo na lateral a partir de 768 px, ou a gaveta aberta
-// no celular). Fechado, a gaveta fica fora da tela, inerte e escondida do leitor de tela; a
+// Largura a partir da qual o menu lateral do painel fica fixo (lg do Tailwind; fase 4, B4 =
+// G4-S2, decisão D7 do G4, UXI-06). Antes era a partir de 768 px (md): os 272 px do menu
+// deixavam 496 px para a página num tablet, e as telas largas rolavam de lado. Abaixo de
+// 1024 px o menu é a gaveta do botão Menu. A casca lê esta media query (useMediaQuery) e as
+// classes lg: do <aside>, do fundo escurecido e do botão Menu valem para a mesma largura.
+export const SIDEBAR_FIXED_QUERY = '(min-width: 1024px)'
+
+// open: o menu está à vista e usável (fixo na lateral a partir de 1024 px, ou a gaveta aberta
+// abaixo disso). Fechado, a gaveta fica fora da tela, inerte e escondida do leitor de tela; a
 // casca recalcula a cada mudança de largura (fase 4, B1; ACS-X1: antes o menu ficava inerte
 // depois de alargar a janela). panelRef: o useShellMenu prende o foco aqui com a gaveta aberta.
 export function Sidebar({ open, onNavigate, panelRef = null }) {
@@ -86,7 +93,7 @@ export function Sidebar({ open, onNavigate, panelRef = null }) {
   const visibleGroups = adminNavGroups(auth, { pendingEnrollments: enrollments.data?.pendingCount || 0, newMessages })
 
   return (
-    <aside id={SHELL_MENU_ID} ref={panelRef} aria-label="Menu principal" aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined} className={cn('fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col overflow-hidden border-r border-border bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0', open ? 'translate-x-0' : '-translate-x-full')}>
+    <aside id={SHELL_MENU_ID} ref={panelRef} aria-label="Menu principal" aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined} className={cn('fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col overflow-hidden border-r border-border bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 lg:static lg:translate-x-0', open ? 'translate-x-0' : '-translate-x-full')}>
       <div className="flex h-[72px] items-center gap-3 border-b border-border px-5">
         {logo ? <img src={logo} alt={brandName} className="h-9 max-w-[165px] object-contain" /> : (
           <>

@@ -53,6 +53,11 @@ export function AdminBreadcrumb({ items, className }) {
 
 // menuButtonProps (fase 4, B1; ACS-18): aria-expanded e aria-controls do botão Menu, vindos do
 // useShellMenu da casca.
+// Topo compacto (fase 4, B4 = G4-S2; decisão D8 do G4, UXI-06): abaixo de 1024 px (lg), onde o
+// menu lateral é gaveta, aparecem o botão Menu, o botão da turma (a partir de 640 px), o sino,
+// o tema e o avatar; o "Sair" de ícone fica só a partir de 1024 px, e abaixo disso sai pelo
+// menu da conta (avatar), que sempre tem "Sair". Antes, a 768 px com o menu fixo ao lado, o
+// topo rolava de lado e empurrava o "Sair" para fora da tela.
 export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
   const { auth, logout, clearActiveWorkspace } = useAuth()
   const workspace = auth.activeWorkspace
@@ -62,7 +67,7 @@ export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
 
   return (
     <header className="glass-panel z-20 flex h-[72px] shrink-0 items-center gap-2 border-x-0 border-t-0 px-4 md:px-7">
-      <button type="button" onClick={onMenu} {...(menuButtonProps || {})} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text md:hidden" aria-label="Menu"><Menu size={21} aria-hidden="true" /></button>
+      <button type="button" onClick={onMenu} {...(menuButtonProps || {})} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text lg:hidden" aria-label="Menu"><Menu size={21} aria-hidden="true" /></button>
       {/* A trilha e o botão da turma encolhem (texto com "...") quando a fonte da raiz cresce
           (F2b, rodada 2): com a letra em rem, a 1024 px e a fonte em 125% os botões da direita
           passavam da borda e a página rolava para o lado. Abaixo de 1024 px a trilha fica
@@ -70,13 +75,15 @@ export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
           ilegível ("I > C. > Assistente…"). Os botões de ícone não encolhem (shrink-0). */}
       <AdminBreadcrumb items={breadcrumb} className="hidden min-w-0 text-[0.8125rem] text-muted lg:flex" />
       <div className="flex-1" />
+      {/* Botão da turma: o nome do curso e da turma numa linha só, com "..." quando não cabe;
+          o nome inteiro aparece passando o mouse (B4; D8 do G4). */}
       {auth.role === 'admin' && courseLabel && (
         <button
           onClick={clearActiveWorkspace}
           className="hidden h-10 min-w-0 items-center gap-2 rounded-xl border border-primary/20 bg-primary-soft px-3 text-[0.8125rem] font-semibold text-primary transition-all duration-300 hover:border-primary/40 hover:bg-primary-soft sm:flex"
-          title="Trocar curso ou turma"
+          title={`Trocar curso ou turma: ${courseLabel}`}
         >
-          <BookOpen size={15} className="shrink-0" />
+          <BookOpen size={15} className="shrink-0" aria-hidden="true" />
           {/* Entre 1024 e 1279 px, um pouco mais estreito, para a trilha caber (B2, ajuste 1). */}
           <span className="max-w-[11.25rem] truncate lg:max-w-[10rem] xl:max-w-[11.25rem]">{courseLabel}</span>
         </button>
@@ -104,7 +111,8 @@ export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
         buttonClassName="grid h-10 w-10 place-items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         avatarClassName="grid h-10 w-10 place-items-center rounded-xl bg-primary text-sm font-semibold text-primary-fg shadow-[0_8px_22px_var(--primary-glow)]"
       />
-      <button onClick={logout} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted transition-all duration-300 hover:bg-danger-soft hover:text-danger" aria-label="Sair"><LogOut size={17} /></button>
+      {/* "Sair" de ícone só a partir de 1024 px (B4); abaixo, no menu da conta. */}
+      <button onClick={logout} className="hidden h-10 w-10 shrink-0 place-items-center rounded-lg text-muted transition-all duration-300 hover:bg-danger-soft hover:text-danger lg:grid" aria-label="Sair"><LogOut size={17} aria-hidden="true" /></button>
     </header>
   )
 }

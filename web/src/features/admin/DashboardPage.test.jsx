@@ -176,3 +176,25 @@ describe('[UC-DASH-005] Dashboard em dia não letivo', () => {
     expect(titulos[1]).toMatch(/Reunião de pais/)
   })
 })
+
+// Fase 4, B4 (G4-S2; UXI-06, D9 do G4): com "lg:grid-cols-[1.35fr_1fr]" a coluna da agenda
+// crescia até caber o título mais comprido (texto com "...") e "Próximos 7 dias" passava da
+// tela a 1024, 1280 e 1366 px. As duas linhas de duas colunas usam minmax(0, …), com min-w-0
+// nos filhos, e só a partir de 1280 px (xl): entre 1024 e 1279, com o menu fixo ao lado, a
+// fila em duas colunas cortava os títulos. A medida no navegador fica em painel-layout.spec.js.
+describe('[UC-LAYOUT-004] Dashboard · colunas que não passam da tela', () => {
+  it('fila e agenda, alunos e disciplinas: duas colunas com minmax(0, …) só a partir de 1280 px e filhos com min-w-0', () => {
+    mocks.auth = { accountRole: 'professor' }
+    renderDashboard()
+    for (const nome of ['Precisa de você', 'Alunos que precisam de atenção']) {
+      const secao = screen.getByRole('region', { name: nome })
+      const classes = secao.className.split(/\s+/)
+      expect(classes, nome).toEqual(expect.arrayContaining(['grid', 'grid-cols-1', 'xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]']))
+      expect(classes.some((classe) => /^lg:grid-cols-/.test(classe)), `${nome}: sem duas colunas entre 1024 e 1279 px`).toBe(false)
+      expect(secao.children.length, nome).toBeGreaterThan(0)
+      for (const filho of secao.children) expect(filho.className.split(/\s+/), nome).toContain('min-w-0')
+    }
+    // A agenda (segunda coluna) aparece para quem abre o calendário.
+    expect(screen.getByRole('region', { name: 'Precisa de você' }).children).toHaveLength(2)
+  })
+})
