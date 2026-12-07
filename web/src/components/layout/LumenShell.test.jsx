@@ -224,3 +224,23 @@ describe('[UC-CASCA-014] visual Lumen · menu completo, "Ir para o conteúdo" e 
     expect(screen.getByRole('heading', { level: 1, name: 'Atividades do aluno' })).toHaveFocus()
   })
 })
+
+// Fase 4, B2 (UXI-13): o item do portão passou a se chamar "Escolher curso e turma", o nome
+// do h1. Na barra de baixo do celular, numa coluna de 320 px, o nome pedia três linhas e
+// ficava cortado (o test/e2e/fonte-rem.spec.js mede): ali vai o shortText "Escolher turma".
+// A barra de cima e o menu completo continuam com o nome do menu.
+describe('[UC-NAV-001] visual Lumen · rótulo curto só na barra de baixo', () => {
+  afterEach(() => cleanup())
+
+  it('administrador sem turma: "Escolher turma" embaixo, "Escolher curso e turma" em cima e no menu completo', async () => {
+    const user = userEvent.setup()
+    renderShell({ accountRole: 'admin', activeWorkspace: null }, 0)
+    const bottom = screen.getByRole('navigation', { name: 'Navegação móvel' })
+    const top = screen.getByRole('navigation', { name: 'Navegação principal' })
+    expect(within(bottom).getAllByRole('link')[0]).toHaveTextContent(/^Escolher turma$/)
+    expect(within(bottom).getAllByRole('link')[0]).toHaveAttribute('href', '/')
+    expect(within(top).getAllByRole('link')[0]).toHaveTextContent(/^Escolher curso e turma$/)
+    await user.click(screen.getByRole('button', { name: 'Abrir todos os módulos' }))
+    expect(within(screen.getByRole('dialog', { name: 'Todos os módulos' })).getByRole('link', { name: 'Escolher curso e turma' })).toHaveAttribute('href', '/')
+  })
+})

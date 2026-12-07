@@ -27,7 +27,7 @@ test.afterAll(async ({ request }) => {
 
 // quem: 'Aluno', 'Professor', 'Administrador' (dentro da turma 1DES, o menu do dia a dia:
 // Dashboard, Endereço da sala, Matrículas...) ou 'Administrador sem turma' (o menu da escola:
-// Acesso Cursos, Cursos e turmas, Alunos, Cadastros encerrados...).
+// Escolher curso e turma, Cursos e turmas, Diretório de alunos, Cadastros encerrados...).
 async function entrar(page, quem) {
     await page.goto('/login');
     await page.waitForLoadState('networkidle');
@@ -37,7 +37,7 @@ async function entrar(page, quem) {
         await expect(page.getByRole('link', { name: 'Início', exact: true }).first()).toBeVisible({ timeout: 15000 });
         return;
     }
-    const escolha = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const escolha = page.getByRole('heading', { name: 'Escolher curso e turma' });
     // No Premium do celular o menu fica fechado (gaveta): vale o "Dashboard" da trilha do topo.
     const dashboard = page.getByRole('link', { name: 'Dashboard', exact: true }).or(page.getByRole('heading', { name: 'Dashboard' })).filter({ visible: true }).first();
     await expect(escolha.or(dashboard)).toBeVisible({ timeout: 15000 });

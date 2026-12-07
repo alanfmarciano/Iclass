@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminCourseGate, INSTITUTION_PATHS } from './AdminCourseGate'
 import { getAdminNavGroups } from '../../components/layout/Sidebar'
+import { setBrandName } from '../../lib/pageTitle'
 
 const mocks = vi.hoisted(() => ({
   setActiveWorkspace: vi.fn(),
@@ -92,6 +93,29 @@ describe('AdminCourseGate', () => {
     mocks.pathname = '/lgpd'
     render(<AdminCourseGate><h1>Privacidade (LGPD)</h1></AdminCourseGate>)
     expect(screen.getByRole('heading', { level: 1, name: 'Privacidade (LGPD)' })).toBeVisible()
-    expect(screen.queryByText('Selecione o curso e a turma')).not.toBeInTheDocument()
+    expect(screen.queryByText('Escolher curso e turma')).not.toBeInTheDocument()
+  })
+
+  // Fase 4, B2 (G4-S1; UXI-13): o menu dizia "Acesso Cursos" e a página "Selecione o curso e
+  // a turma". Agora o h1 e a aba têm o nome do item do menu da instituição.
+  it('[UC-NAV-006] o portão se chama "Escolher curso e turma" no h1 e na aba, também numa tela da turma', () => {
+    setBrandName('Escola Aurora')
+    try {
+      render(<AdminCourseGate><div>Dashboard</div></AdminCourseGate>)
+      expect(screen.getByRole('heading', { level: 1, name: 'Escolher curso e turma' })).toBeVisible()
+      expect(document.title).toBe('Escolher curso e turma · Escola Aurora')
+      cleanup()
+      mocks.pathname = '/provas'
+      render(<AdminCourseGate><div>Provas</div></AdminCourseGate>)
+      expect(screen.getByRole('heading', { level: 1, name: 'Escolher curso e turma' })).toBeVisible()
+      expect(screen.queryByText('Provas')).not.toBeInTheDocument()
+      cleanup()
+      // Tela da instituição: a página aparece e o portão não põe o título dele na aba.
+      mocks.pathname = '/escolas'
+      render(<AdminCourseGate><h1>Escolas</h1></AdminCourseGate>)
+      expect(document.title).toBe('Escola Aurora')
+    } finally {
+      setBrandName('')
+    }
   })
 })

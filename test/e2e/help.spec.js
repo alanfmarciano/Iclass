@@ -65,7 +65,7 @@ test('[UC-AJUDA-002] painel mostra versão e "Conectado", a Ajuda no menu, o "?"
   for (const [path, topic, heading] of [['/chamada', 'chamada', 'Chamada'], ['/turmas', 'turmas', 'Cursos e turmas']]) {
     await page.goto(path);
     // Sem curso e turma escolhidos, o painel pede a escolha antes da tela (como no uso real).
-    const gate = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const gate = page.getByRole('heading', { name: 'Escolher curso e turma' });
     const help = page.getByRole('link', { name: 'Ajuda sobre esta tela' });
     await expect(gate.or(help)).toBeVisible({ timeout: 15000 });
     if (await gate.isVisible().catch(() => false)) {

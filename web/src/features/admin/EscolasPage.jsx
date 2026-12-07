@@ -7,6 +7,7 @@ import { PageState } from '../../components/ui/PageState'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useApi } from '../../hooks/useApi'
 import { PageContainer } from '../../components/layout/PageContainer'
+import { pageTitleFor } from '../../components/layout/adminNav'
 
 export default function EscolasPage() {
   const nav = useNavigate()
@@ -33,7 +34,8 @@ export default function EscolasPage() {
 
   return (
     <PageContainer size="padrao" className="space-y-6">
-      <PageHeader title="Escolas / Instituições" subtitle="Dados institucionais. A identidade visual de cada uma é editada em Identidade.">
+      {/* O nome do menu é o h1 (fase 4, B2; UXI-13): antes "Escolas / Instituições". */}
+      <PageHeader title={pageTitleFor('/escolas')} subtitle="Dados institucionais. A identidade visual de cada uma é editada em Identidade visual.">
         <Button icon={Plus} onClick={() => nav('/escolas/novo')}>Nova escola</Button>
       </PageHeader>
       <PageState loading={loading} error={error} onRetry={refetch}>

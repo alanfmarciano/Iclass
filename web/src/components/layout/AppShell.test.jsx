@@ -1,11 +1,12 @@
 import { lazy } from 'react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, NavLink, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AppShell, breadcrumbFor, shellPageTitleFor } from './AppShell'
+import { AppShell, breadcrumbFor, pageTitleFor } from './AppShell'
+import { AdminBreadcrumb } from './Topbar'
 import { PageHeader } from '../ui/PageHeader'
 import { setBrandName } from '../../lib/pageTitle'
 
@@ -13,7 +14,24 @@ vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ interfa
 const reported = vi.hoisted(() => ({ calls: [] }))
 vi.mock('../../lib/clientErrors', () => ({ reportClientError: (...args) => { reported.calls.push(args) } }))
 vi.mock('../../features/admin/AdminCourseGate', () => ({ AdminCourseGate: ({ children }) => children }))
-vi.mock('./Topbar', () => ({ Topbar: ({ onMenu, menuButtonProps }) => <button type="button" onClick={onMenu} {...menuButtonProps}>Abrir menu</button> }))
+// A conta da casca (fase 4, B2): a trilha e o título da aba dependem da turma escolhida e do
+// que a conta pode abrir. Por padrão, administrador dentro de uma turma.
+const sessao = vi.hoisted(() => ({ auth: null }))
+const ADMIN_NA_TURMA = { role: 'admin', accountRole: 'admin', activeWorkspace: { courseId: 'TDS', courseName: 'Técnico em TI', className: '1A' } }
+vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: sessao.auth || ADMIN_NA_TURMA }) }))
+// O topo de mentira tem o botão Menu e a trilha de verdade (AdminBreadcrumb do Topbar.jsx).
+vi.mock('./Topbar', async () => {
+  const actual = await vi.importActual('./Topbar')
+  return {
+    ...actual,
+    Topbar: ({ onMenu, menuButtonProps, breadcrumb }) => (
+      <>
+        <button type="button" onClick={onMenu} {...menuButtonProps}>Abrir menu</button>
+        <actual.AdminBreadcrumb items={breadcrumb} />
+      </>
+    ),
+  }
+})
 // Menu lateral de mentira com a mesma regra do de verdade (Sidebar.jsx): fechado, fica inerte
 // e escondido do leitor de tela; o id e o painel do foco preso vêm da casca.
 vi.mock('./Sidebar', () => ({
@@ -136,19 +154,96 @@ describe('[UC-ERRO-002] AppShell · erro de tela dentro do layout', () => {
 })
 
 // Fase 3, C7 (P1-e): a trilha do topo das telas de Tarefas é "Avaliações > Tarefas", como
-// Provas, Monitor e Resultados; o formulário (nova e editar) herda a da lista.
+// Provas, Monitor e Resultados; o formulário (nova e editar) fica debaixo da lista. Fase 4,
+// B2: a trilha vem do adminNav.js, com a tela-mãe como link e a tela aberta por último.
+const textos = (crumbs) => crumbs.map((crumb) => crumb.text)
 describe('AppShell · trilha do topo', () => {
-  it('Tarefas, Nova tarefa e Editar tarefa mostram Avaliações > Tarefas', () => {
-    expect(breadcrumbFor('/tarefas')).toEqual(['Avaliações', 'Tarefas'])
-    expect(breadcrumbFor('/tarefas/nova')).toEqual(['Avaliações', 'Tarefas'])
-    expect(breadcrumbFor('/tarefas/asg_1_aaaaaa/editar')).toEqual(['Avaliações', 'Tarefas'])
+  it('Tarefas, Nova tarefa e Editar tarefa ficam debaixo de Avaliações > Tarefas', () => {
+    expect(textos(breadcrumbFor('/tarefas'))).toEqual(['Avaliações', 'Tarefas'])
+    expect(textos(breadcrumbFor('/tarefas/nova'))).toEqual(['Avaliações', 'Tarefas', 'Nova tarefa'])
+    expect(textos(breadcrumbFor('/tarefas/asg_1_aaaaaa/editar'))).toEqual(['Avaliações', 'Tarefas', 'Editar tarefa'])
+    expect(breadcrumbFor('/tarefas/nova')[1]).toEqual({ text: 'Tarefas', to: '/tarefas' })
   })
 
-  it('o resto continua como antes', () => {
-    expect(breadcrumbFor('/provas')).toEqual(['Avaliações', 'Provas'])
-    expect(breadcrumbFor('/resultados/abc')).toEqual(['Avaliações', 'Resultados'])
-    expect(breadcrumbFor('/tarefasx')).toEqual(['IClass'])
-    expect(breadcrumbFor('/qualquer')).toEqual(['IClass'])
+  it('o resto continua; endereço que não é tela fica sem trilha (nunca "IClass")', () => {
+    expect(textos(breadcrumbFor('/provas'))).toEqual(['Avaliações', 'Provas'])
+    expect(textos(breadcrumbFor('/resultados/aluno/abc'))).toEqual(['Avaliações', 'Resultados', 'Resultados do aluno'])
+    expect(breadcrumbFor('/tarefasx')).toEqual([])
+    expect(breadcrumbFor('/qualquer')).toEqual([])
+  })
+})
+
+describe('[UC-NAV-005] AppShell · trilha com links e aria-current (UXI-13)', () => {
+  afterEach(() => { cleanup(); sessao.auth = null })
+
+  function renderEm(path, auth = null) {
+    sessao.auth = auth
+    setViewport(true)
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/" element={<p>Página inicial</p>} />
+            <Route path="/alunos" element={<p>Lista da turma</p>} />
+            <Route path="/alunos/:id" element={<p>Ficha</p>} />
+            <Route path="/admins/:email" element={<p>Conta</p>} />
+            <Route path="/provas" element={<p>Provas da turma</p>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('na ficha do aluno: Gestão (texto) > Alunos da turma (link) > Ficha do aluno (atual, sem link)', async () => {
+    const user = userEvent.setup()
+    renderEm('/alunos/al_1')
+    const trilha = screen.getByRole('navigation', { name: 'Trilha' })
+    const itens = within(trilha).getAllByRole('listitem')
+    expect(itens.map((item) => item.textContent)).toEqual(['Gestão', 'Alunos da turma', 'Ficha do aluno'])
+    expect(within(itens[0]).queryByRole('link')).toBeNull()
+    expect(within(trilha).getAllByRole('link')).toHaveLength(1)
+    const mae = within(trilha).getByRole('link', { name: 'Alunos da turma' })
+    expect(mae).toHaveAttribute('href', '/alunos')
+    const atual = within(itens[2]).getByText('Ficha do aluno')
+    expect(atual).toHaveAttribute('aria-current', 'page')
+    expect(within(itens[2]).queryByRole('link')).toBeNull()
+    // O link leva à tela-mãe, e a trilha passa a ter só o grupo e a tela aberta.
+    await user.click(mae)
+    expect(screen.getByText('Lista da turma')).toBeInTheDocument()
+    const nova = screen.getByRole('navigation', { name: 'Trilha' })
+    expect(within(nova).queryAllByRole('link')).toHaveLength(0)
+    expect(within(nova).getByText('Alunos da turma')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('tela-mãe que a conta não abre fica como texto (Contas de acesso para o professor)', () => {
+    renderEm('/admins/novo', { role: 'admin', accountRole: 'professor', additionalPermissions: [], activeWorkspace: ADMIN_NA_TURMA.activeWorkspace })
+    const trilha = screen.getByRole('navigation', { name: 'Trilha' })
+    expect(within(trilha).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Instituição', 'Contas de acesso', 'Nova conta'])
+    expect(within(trilha).queryAllByRole('link')).toHaveLength(0)
+    cleanup()
+    renderEm('/admins/novo')
+    expect(within(screen.getByRole('navigation', { name: 'Trilha' })).getByRole('link', { name: 'Contas de acesso' })).toHaveAttribute('href', '/admins')
+  })
+
+  it('sem turma escolhida, a tela da turma mostra a trilha e o título da aba do portão', () => {
+    setBrandName('Escola Aurora')
+    try {
+      renderEm('/provas', { role: 'admin', accountRole: 'admin', activeWorkspace: null })
+      const trilha = screen.getByRole('navigation', { name: 'Trilha' })
+      expect(within(trilha).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Gestão acadêmica', 'Escolher curso e turma'])
+      expect(document.title).toBe('Escolher curso e turma · Escola Aurora')
+    } finally {
+      setBrandName('')
+    }
+  })
+
+  it('a trilha usa lista e esconde as setas do leitor de tela; sem itens, não desenha nada', () => {
+    const { container } = render(<MemoryRouter><AdminBreadcrumb items={[{ text: 'Avaliações' }, { text: 'Provas', to: '/provas', current: true }]} /></MemoryRouter>)
+    expect(container.querySelector('nav[aria-label="Trilha"] > ol')).not.toBeNull()
+    container.querySelectorAll('svg').forEach((svg) => expect(svg).toHaveAttribute('aria-hidden', 'true'))
+    cleanup()
+    const vazio = render(<MemoryRouter><AdminBreadcrumb items={[]} /></MemoryRouter>)
+    expect(vazio.container).toBeEmptyDOMElement()
   })
 })
 
@@ -273,10 +368,10 @@ describe('[UC-CASCA-009] AppShell · "Ir para o conteúdo", título da aba e foc
     expect(screen.getByRole('heading', { level: 1, name: 'Sistema' })).toHaveFocus()
   })
 
-  it('a tela sem PageHeader fica com o nome da trilha do topo; endereço sem trilha, só a escola', () => {
-    expect(shellPageTitleFor('/alunos')).toBe('Alunos')
-    expect(shellPageTitleFor('/tarefas/nova')).toBe('Tarefas')
-    expect(shellPageTitleFor('/qualquer')).toBe('')
+  it('a tela sem PageHeader fica com o nome dela no menu; endereço sem trilha, só a escola', () => {
+    expect(pageTitleFor('/alunos')).toBe('Alunos da turma')
+    expect(pageTitleFor('/tarefas/nova')).toBe('Nova tarefa')
+    expect(pageTitleFor('/qualquer')).toBe('')
     fakeViewport(true)
     setBrandName('Escola Aurora')
     renderShell()

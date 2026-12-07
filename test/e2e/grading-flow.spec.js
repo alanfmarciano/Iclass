@@ -13,7 +13,7 @@ async function quickLogin(page, button) {
 async function enterWorkspace(page) {
     // Seed + login assíncronos podem passar dos 5s padrão sob carga (ver visual-layout).
     await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:3132\/$/, { timeout: 15000 });
-    const gate = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const gate = page.getByRole('heading', { name: 'Escolher curso e turma' });
     await expect(gate.or(page.getByRole('link', { name: 'Resultados', exact: true }))).toBeVisible({ timeout: 15000 });
     if (await gate.isVisible().catch(() => false)) {
         await page.getByRole('button', { name: /Entrar em .+, turma/ }).first().click();

@@ -12,6 +12,9 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 - Menu do celular (e da tela com zoom grande): o botão diz se o menu está aberto, o foco entra no menu ao abrir e não escapa para a página atrás, e o Esc fecha e volta ao botão.
 - Correção: quem abria o IClass numa janela estreita e depois a alargava ficava com o menu lateral à vista, mas sem responder a clique nem ao teclado, até recarregar a página.
 - Correção: a animação de entrada das telas deixava as janelas e avisos presos ao rodapé limitados à área do conteúdo (o fundo escurecido de uma janela não cobria o menu lateral).
+- Menu com os mesmos nomes das telas: o nome no menu é o título da página e o fim da trilha do topo. "Administradores" virou "Contas de acesso", "Acesso Cursos" e "Selecione o curso e a turma" viraram "Escolher curso e turma", "Avisos & Comunicados" virou "Avisos", "Escolas / Instituições" virou "Escolas", e as duas telas chamadas "Alunos" passam a ser "Alunos da turma" e "Diretório de alunos" (os títulos de Alunos, Diretório, Editor e Biblioteca acompanham numa próxima etapa). No visual Lumen do celular, a barra de baixo mostra "Escolher turma", que cabe no botão.
+- Dentro de uma turma, o menu tem o grupo "Instituição", que abre e fecha: Escolas, Contas de acesso, Sistema e as outras telas da escola ficam a um clique, sem precisar trocar de turma. O IClass lembra se o grupo ficou aberto.
+- A trilha do topo agora aparece em todas as telas (Chamada, Biblioteca, Diretório, ficha do aluno, conta, escola, grupos da turma...) e leva de volta à tela de cima com um clique (na ficha do aluno, "Alunos da turma"). Antes várias telas mostravam só "IClass".
 
 ## 3.1.0 · 01/12/2026
 

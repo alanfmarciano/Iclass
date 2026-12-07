@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { BookOpen, ChevronRight, LogOut, Menu } from 'lucide-react'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { Badge } from '../ui/Badge'
@@ -8,6 +9,36 @@ import { AccountMenu } from './AccountMenu'
 import { adminMessageCount, setMessageCount, useMessageCountScope } from '../../lib/messageCounter'
 import { accountRoleLabel, isFullAdmin } from '../../lib/adminPermissions'
 import { cn } from '../../lib/cn'
+
+// Trilha do topo (fase 4, B2; D4 do G4, UXI-13): lista numa <nav aria-label="Trilha">, com o
+// grupo do menu como texto, a tela-mãe como link (Alunos da turma na ficha do aluno) e a tela
+// aberta por último, com aria-current="page" (sem link: ela já está aberta). items vem do
+// breadcrumbFor do adminNav.js; aceita também o formato antigo (lista de textos). Sem itens,
+// nada aparece (nunca o nome do produto). className: as classes da <nav> (a casca decide em
+// que largura a trilha aparece).
+export function AdminBreadcrumb({ items, className }) {
+  const crumbs = (Array.isArray(items) ? items : []).map((item) => (typeof item === 'string' ? { text: item } : item)).filter((item) => item && item.text)
+  if (!crumbs.length) return null
+  return (
+    <nav aria-label="Trilha" className={className}>
+      <ol className="flex min-w-0 items-center gap-1.5">
+        {crumbs.map((crumb, i) => {
+          const last = i === crumbs.length - 1
+          return (
+            <li key={`${i}-${crumb.text}`} className={cn('flex min-w-0 items-center gap-1.5', last ? 'shrink' : 'shrink-[2]')}>
+              {last
+                ? <span aria-current="page" className="truncate font-semibold text-text">{crumb.text}</span>
+                : crumb.to
+                  ? <Link to={crumb.to} className="truncate rounded-md underline-offset-4 transition-colors hover:text-text hover:underline">{crumb.text}</Link>
+                  : <span className="truncate">{crumb.text}</span>}
+              {!last && <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-subtle" />}
+            </li>
+          )
+        })}
+      </ol>
+    </nav>
+  )
+}
 
 // menuButtonProps (fase 4, B1; ACS-18): aria-expanded e aria-controls do botão Menu, vindos do
 // useShellMenu da casca.
@@ -24,14 +55,7 @@ export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
       {/* A trilha e o botão da turma encolhem (texto com "...") quando a fonte da raiz cresce
           (F2b, rodada 2): com a letra em rem, a 1024 px e a fonte em 125% os botões da direita
           passavam da borda e a página rolava para o lado. */}
-      <nav aria-label="Trilha" className="hidden min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted sm:flex">
-        {breadcrumb.map((b, i) => (
-          <span key={i} className="flex min-w-0 items-center gap-1.5">
-            <span className={cn('truncate', i === breadcrumb.length - 1 && 'font-semibold text-text')}>{b}</span>
-            {i < breadcrumb.length - 1 && <ChevronRight size={13} className="shrink-0 text-subtle" />}
-          </span>
-        ))}
-      </nav>
+      <AdminBreadcrumb items={breadcrumb} className="hidden min-w-0 text-[0.8125rem] text-muted sm:flex" />
       <div className="flex-1" />
       {auth.role === 'admin' && courseLabel && (
         <button

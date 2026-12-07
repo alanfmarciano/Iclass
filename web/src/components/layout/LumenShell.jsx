@@ -219,7 +219,9 @@ export function LumenShell({
             className={({ isActive }) => cn('relative', index === narrowHiddenIndex && 'lumen-bottom-optional', isActive && 'is-active')}
           >
             <item.icon size={19} aria-hidden="true" />
-            <span>{item.text}</span>
+            {/* shortText (adminNav.js, fase 4, B2): "Escolher curso e turma" não cabe em duas
+                linhas da barra estreita de 320 px; aqui fica "Escolher turma". */}
+            <span>{item.shortText || item.text}</span>
             <NavCount item={item} className="lumen-bottom-count" />
           </NavLink>
         ))}

@@ -10,7 +10,7 @@ async function loginQuick(page, profile) {
 async function enterFirstWorkspaceWhenRequired(page) {
   // A escolha de curso e turma aparece depois que a lista de cursos chega: espera ela ou
   // o painel já dentro de uma turma (o menu "Provas") antes de decidir.
-  const gate = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+  const gate = page.getByRole('heading', { name: 'Escolher curso e turma' });
   await expect(gate.or(page.getByRole('link', { name: 'Provas', exact: true }))).toBeVisible({ timeout: 15000 });
   if (await gate.isVisible().catch(() => false)) {
     await page.getByRole('button', { name: /Entrar em .+, turma/ }).first().click();
@@ -23,8 +23,9 @@ test.beforeEach(async ({ request }) => {
 
 test('[UC-ADMIN-001] administrador acessa a gestão de contas', async ({ page }) => {
   await loginQuick(page, 'Administrador');
-  await expect(page.getByRole('link', { name: 'Administradores', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Administradores', exact: true }).click();
+  // O menu diz "Contas de acesso", o mesmo nome do título da tela (fase 4, B2; UXI-13).
+  await expect(page.getByRole('link', { name: 'Contas de acesso', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Contas de acesso', exact: true }).click();
   await expect(page).toHaveURL(/\/admins$/);
   await expect(page.getByRole('heading', { name: 'Contas de acesso', exact: true })).toBeVisible();
 });
@@ -32,7 +33,7 @@ test('[UC-ADMIN-001] administrador acessa a gestão de contas', async ({ page })
 test('[UC-ADMIN-001] professor não vê nem acessa gestão de contas', async ({ page }) => {
   await loginQuick(page, 'Professor');
   await enterFirstWorkspaceWhenRequired(page);
-  await expect(page.getByRole('link', { name: 'Administradores', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Contas de acesso', exact: true })).toHaveCount(0);
 
   const apiStatus = await page.evaluate(async () => {
     const auth = JSON.parse(localStorage.getItem('iclass-v3-auth') || '{}');

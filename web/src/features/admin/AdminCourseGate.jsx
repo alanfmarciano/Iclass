@@ -13,14 +13,20 @@ import { isFullAdmin } from '../../lib/adminPermissions'
 import { PreviewButton } from './PreviewLauncher'
 import { PrimeirosPassosCard } from './dashboard/PrimeirosPassosCard'
 import { PageContainer } from '../../components/layout/PageContainer'
+import { isInstitutionPath, pageTitleFor } from '../../components/layout/adminNav'
+import { usePageTitle } from '../../hooks/usePageTitle'
 
-// Telas do ambiente da instituição: abrem sem curso escolhido. Toda tela nova do grupo
-// Instituição ou Gestão acadêmica da Sidebar entra aqui também (senão o item do menu cai
-// no seletor de curso); o teste AdminCourseGate.test confere as duas listas.
-// A Ajuda (fase 3, A1) e Minha conta (UXI-07, B1) abrem com ou sem curso escolhido: são
-// do painel e da conta, não da turma. Mensagens (fase 3, C14) abre nos dois modos: sem
-// turma, a lista é a de todas as turmas da conta (ou da escola, para o administrador).
-export const INSTITUTION_PATHS = ['/turmas', '/diretorio', '/escolas', '/identidade', '/admins', '/sistema', '/auditoria', '/lgpd', '/encerrados', '/ajuda', '/minha-conta', '/mensagens', '/relatorios']
+// Telas do ambiente da instituição: abrem sem curso escolhido. A lista sai do menu
+// (adminNav.js, fase 4, B2): toda tela do menu da instituição entra sozinha, mais Minha
+// conta (UXI-07). Antes era uma lista à mão que precisava andar junto com o menu (o
+// AdminCourseGate.test confere as duas). A Ajuda (fase 3, A1) abre com ou sem curso
+// escolhido; Mensagens (fase 3, C14) e Relatórios abrem nos dois modos: sem turma, a lista
+// é a de todas as turmas da conta (ou da escola, para o administrador).
+export { INSTITUTION_PATHS } from '../../components/layout/adminNav'
+
+// O nome do portão é o do item do menu da instituição (fase 4, B2; UXI-13): antes o menu
+// dizia "Acesso Cursos" e a página "Selecione o curso e a turma".
+const GATE_TITLE = pageTitleFor('/', { inCourse: false })
 
 function isDeleted(course) {
   return course?.deleted === true || course?.status === 'deleted' || course?.status === 'inactive' || !!course?.deletedAt
@@ -117,6 +123,10 @@ export function AdminCourseGate({ children }) {
   }), [activeCourses])
   const workspace = auth.activeWorkspace
   const activeItem = workspace ? allItems.find(item => item.cls && item.course.id === workspace.courseId && item.cls.name === workspace.className) : null
+  const institutionPage = isInstitutionPath(pathname)
+  // Com o portão à vista, a aba diz "Escolher curso e turma · Escola" (a casca, que ainda vê
+  // a turma guardada, diria o nome da tela pedida).
+  usePageTitle(!activeItem && !institutionPage ? GATE_TITLE : '')
 
   useEffect(() => {
     if (!workspace || courses.loading) return
@@ -134,7 +144,7 @@ export function AdminCourseGate({ children }) {
   }, [workspace, courses.loading, activeItem, clearActiveWorkspace, setActiveWorkspace])
 
   if (activeItem) return children
-  if (INSTITUTION_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`))) return children
+  if (institutionPage) return children
 
   const schoolMap = new Map((schools.data || []).map(school => [school.id, school.name]))
   const favorites = pref('gate.favorites', [])
@@ -211,7 +221,7 @@ export function AdminCourseGate({ children }) {
   return (
     <PageContainer size="padrao" className="space-y-7">
       <div>
-        <h1 className="text-[2rem] font-semibold tracking-[-0.045em] text-text">Selecione o curso e a turma</h1>
+        <h1 className="text-[2rem] font-semibold tracking-[-0.045em] text-text">{GATE_TITLE}</h1>
         <p className="mt-1.5 text-sm text-muted">Escolha o contexto em que você deseja trabalhar.</p>
       </div>
 

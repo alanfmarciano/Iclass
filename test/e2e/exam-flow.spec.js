@@ -54,7 +54,7 @@ async function enterProfessorWorkspace(page) {
     await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:3132\/$/, { timeout: 15000 });
     // A escolha de curso e turma aparece depois que a lista de cursos chega: espera ela
     // ou o menu da turma antes de decidir (olhar uma vez só dependia do tempo do login).
-    const chooseCourse = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const chooseCourse = page.getByRole('heading', { name: 'Escolher curso e turma' });
     const examsLink = page.getByRole('link', { name: 'Provas', exact: true });
     await expect(chooseCourse.or(examsLink)).toBeVisible({ timeout: 15000 });
     if (await chooseCourse.isVisible().catch(() => false)) {
@@ -64,8 +64,9 @@ async function enterProfessorWorkspace(page) {
 }
 
 async function createStudentFromUi(page) {
-    await page.getByRole('link', { name: 'Alunos', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Alunos', exact: true })).toBeVisible();
+    // O menu diz "Alunos da turma" (fase 4, B2; UXI-13); o h1 da tela passa a ser o mesmo no A15.
+    await page.getByRole('link', { name: 'Alunos da turma', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: /^Alunos( da turma)?$/ })).toBeVisible();
     await page.getByRole('button', { name: 'Novo aluno' }).click();
     await page.getByLabel('Nome completo').fill(STUDENT.name);
     await page.getByLabel('E-mail/login').fill(STUDENT.email);

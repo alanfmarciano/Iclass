@@ -88,7 +88,7 @@ test('[UC-CURSO-001] central gerencia heranças por escola e curso sem perder a 
 
     // Um curso com duas turmas gera dois contextos independentes e o card inteiro entra na turma.
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Selecione o curso e a turma', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Escolher curso e turma', exact: true })).toBeVisible();
     const firstClassCards = page.getByRole('button', { name: `Entrar em ${LEGACY_COURSE}, turma 1DES`, exact: true });
     const futureClassCards = page.getByRole('button', { name: `Entrar em ${LEGACY_COURSE}, turma ${FUTURE_CLASS}`, exact: true });
     // Espera os cartões: eles chegam depois do título quando a máquina está carregada.
@@ -110,7 +110,7 @@ test('[UC-CURSO-001] central gerencia heranças por escola e curso sem perder a 
     const professorPage = await professorContext.newPage();
     await professorPage.goto('/login');
     await professorPage.getByRole('button', { name: 'Professor', exact: true }).click();
-    await expect(professorPage.getByRole('heading', { name: 'Selecione o curso e a turma', exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(professorPage.getByRole('heading', { name: 'Escolher curso e turma', exact: true })).toBeVisible({ timeout: 15000 });
     await expect(professorPage.getByRole('heading', { name: LEGACY_COURSE, exact: true })).toBeVisible();
     await expect(professorPage.getByRole('button', { name: `Entrar em ${LEGACY_COURSE}, turma 1DES`, exact: true })).toHaveCount(1);
     await professorPage.goto('/turmas');

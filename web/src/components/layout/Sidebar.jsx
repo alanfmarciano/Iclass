@@ -1,94 +1,73 @@
-import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, MonitorPlay, ClipboardList, BarChart3, Unlock, PenLine, Users, UserCheck, KeyRound, MessagesSquare, Palette, Settings, GraduationCap, Building2, School, LayoutGrid, ClipboardCheck, Megaphone, FolderOpen, CalendarDays, Sparkles, ScrollText, ShieldCheck, QrCode, Archive, CircleHelp, FileUp, Mail, FileBarChart } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
+import { ChevronDown, GraduationCap, Sparkles } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useAuth } from '../../context/AuthProvider'
-import { ADMIN_PERMISSIONS, canAccessAdminPath, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
+import { ADMIN_PERMISSIONS, canAccessAdminPermission } from '../../lib/adminPermissions'
 import { useBranding } from '../../context/BrandingProvider'
 import { useApi } from '../../hooks/useApi'
 import { ConnectionStatus } from './ConnectionStatus'
 import { navBadgeLabel, useMessageCount } from '../../lib/messageCounter'
 import { SHELL_MENU_ID } from '../../hooks/useShellMenu'
+import { INSTITUTION_GROUP_STORAGE_KEY, adminNavGroups } from './adminNav'
 
-// Ajuda (fase 3, A1 / P6-S9, OPS-13): o último grupo dos dois menus, para toda conta do
-// painel (sem permissão própria). /ajuda abre com ou sem curso escolhido
-// (AdminCourseGate INSTITUTION_PATHS).
-const HELP_GROUP = { label: 'Ajuda', items: [
-  { to: '/ajuda', icon: CircleHelp, text: 'Ajuda', always: true },
-] }
+// Os itens do menu, os nomes e a trilha vêm do adminNav.js (fase 4, B2; UXI-13): o nome do
+// menu é o h1 da página e é a trilha. getAdminNavGroups fica aqui com o nome de antes.
+export { getAdminNavGroups } from './adminNav'
 
-const COURSE_GROUPS = [
-  { label: 'Visão geral', items: [
-    { to: '/', icon: LayoutDashboard, text: 'Dashboard', end: true },
-    // Endereço e QR code para projetar no quadro (H6a): abre em tela cheia, sem o menu.
-    { to: '/endereco', icon: QrCode, text: 'Endereço da sala' },
-    // Aprovar matrícula (enrollments.approve): administrador e Secretaria.
-    { to: '/matriculas', icon: UserCheck, text: 'Matrículas' },
-  ] },
-  { label: 'Avaliações', items: [
-    { to: '/provas', icon: ClipboardList, text: 'Provas' },
-    { to: '/monitor', icon: MonitorPlay, text: 'Monitor Online' },
-    // Tarefas com envio de arquivo (fase 3, C7 / P1-e; FUN-01): page.assignments.
-    { to: '/tarefas', icon: FileUp, text: 'Tarefas' },
-    { to: '/resultados', icon: BarChart3, text: 'Resultados' },
-  ] },
-  { label: 'Conteúdo', items: [
-    { to: '/materiais', icon: Unlock, text: 'Materiais & Liberação' },
-    { to: '/editor', icon: PenLine, text: 'Editor de Conteúdo' },
-    { to: '/biblioteca', icon: FolderOpen, text: 'Biblioteca' },
-  ] },
-  { label: 'Gestão', items: [
-    { to: '/alunos', icon: Users, text: 'Alunos' },
-    { to: '/chamada', icon: ClipboardCheck, text: 'Chamada' },
-    { to: '/avisos', icon: Megaphone, text: 'Avisos' },
-    { to: '/calendario', icon: CalendarDays, text: 'Calendário' },
-    { to: '/forum', icon: MessagesSquare, text: 'Fórum & Dúvidas' },
-    // Mensagens particulares com os alunos (fase 3, C14 / P5-S7b; FUN-14): page.messages.
-    // O número é o de conversas com mensagem nova de aluno, lido do sino. O desenho dizia
-    // "em Comunicação", grupo que não existe neste menu: fica em Gestão, ao lado de Avisos
-    // e Fórum, sem mexer na ordem que o professor já conhece.
-    { to: '/mensagens', icon: Mail, text: 'Mensagens' },
-    // Relatórios (fase 3, B14 / P4-S10; FUN-12): reports.view. O desenho dizia "no grupo
-    // Alunos", que não existe neste menu: fica em Gestão, depois de Mensagens, e também no
-    // ambiente da instituição (a Secretaria e a Coordenação trabalham sem turma escolhida).
-    { to: '/relatorios', icon: FileBarChart, text: 'Relatórios' },
-  ] },
-  HELP_GROUP,
-]
+// Grupo "Instituição" recolhível do menu da turma (fase 4, B2; D3 do G4): o estado fica no
+// navegador ('1' aberto, '0' fechado), com try/catch (navegador sem armazenamento, modo
+// privado). Sem nada gravado, começa fechado.
+function readGroupOpen() {
+  try { return window.localStorage.getItem(INSTITUTION_GROUP_STORAGE_KEY) === '1' } catch { return false }
+}
+function writeGroupOpen(open) {
+  try { window.localStorage.setItem(INSTITUTION_GROUP_STORAGE_KEY, open ? '1' : '0') } catch {}
+}
 
-const INSTITUTION_GROUPS = [
-  { label: 'Gestão acadêmica', items: [
-    { to: '/', icon: LayoutGrid, text: 'Acesso Cursos', end: true, always: true },
-    { to: '/turmas', icon: School, text: 'Cursos e turmas' },
-    { to: '/diretorio', icon: Users, text: 'Alunos' },
-    { to: '/encerrados', icon: Archive, text: 'Cadastros encerrados', adminOnly: true },
-    // Mensagens também sem turma escolhida (revisão do C14): "Todas as minhas turmas" e,
-    // para o administrador, "Todas da escola" (AdminCourseGate INSTITUTION_PATHS).
-    { to: '/mensagens', icon: Mail, text: 'Mensagens' },
-    { to: '/relatorios', icon: FileBarChart, text: 'Relatórios' },
-  ] },
-  { label: 'Instituição', items: [
-    { to: '/escolas', icon: Building2, text: 'Escolas' },
-    { to: '/identidade', icon: Palette, text: 'Identidade Visual' },
-    { to: '/admins', icon: KeyRound, text: 'Administradores' },
-    { to: '/sistema', icon: Settings, text: 'Sistema' },
-    { to: '/auditoria', icon: ScrollText, text: 'Auditoria', adminOnly: true },
-    { to: '/lgpd', icon: ShieldCheck, text: 'Privacidade (LGPD)', adminOnly: true },
-  ] },
-  HELP_GROUP,
-]
+function isItemActive(item, pathname) {
+  return item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`)
+}
 
-export function getAdminNavGroups(auth, pendingEnrollments = 0, newMessages = 0) {
-  const baseGroups = auth.activeWorkspace?.courseId && auth.activeWorkspace?.className ? COURSE_GROUPS : INSTITUTION_GROUPS
-  return baseGroups
-    .map((group) => ({ ...group, items: group.items
-      // adminOnly: só o administrador pleno (contrato C2 do P4), além da permissão do caminho.
-      .filter((item) => (!item.adminOnly || isFullAdmin(auth)) && (item.always || canAccessAdminPath(auth, item.to)))
-      .map((item) => {
-        if (item.to === '/matriculas') return { ...item, badge: pendingEnrollments }
-        if (item.to === '/mensagens') return { ...item, badge: newMessages, badgeTone: 'primary' }
-        return item
-      }) }))
-    .filter((group) => group.items.length > 0)
+function NavItem({ item, onNavigate }) {
+  return (
+    <NavLink to={item.to} end={item.end} onClick={onNavigate}
+      className={({ isActive }) => cn('group mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[0.8125rem] transition-all duration-300',
+        isActive ? 'bg-primary-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--primary-soft)]' : 'text-muted hover:bg-surface-2 hover:text-text')}>
+      {({ isActive }) => <><span className={cn('grid h-7 w-7 place-items-center rounded-lg transition-colors', isActive ? 'bg-primary text-primary-fg' : 'text-subtle group-hover:text-text')}><item.icon size={16} /></span><span className="truncate">{item.text}</span>{item.badge > 0 ? <><span aria-hidden="true" className={cn('ml-auto rounded-full px-2 py-0.5 text-xs font-bold', item.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-warning-fg')}>{item.badge > 99 ? '99+' : item.badge}</span><span className="sr-only">{`, ${navBadgeLabel(item)}`}</span></> : isActive && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}</>}
+    </NavLink>
+  )
+}
+
+// O botão do grupo diz se está aberto (aria-expanded) e qual lista controla; fechado, os
+// links ficam fora do Tab e do leitor de tela (hidden). Abrir uma tela do grupo (pelo
+// endereço, pela trilha ou pelo Ctrl+K) abre o grupo, para o item atual ficar à vista.
+export function CollapsibleNavGroup({ group, onNavigate }) {
+  const { pathname } = useLocation()
+  const listId = `menu-grupo-${useId().replace(/:/g, '')}`
+  const activeInside = group.items.some((item) => isItemActive(item, pathname))
+  const [open, setOpen] = useState(() => activeInside || readGroupOpen())
+  useEffect(() => {
+    if (activeInside) setOpen(true)
+  }, [activeInside, pathname])
+  function toggle() {
+    setOpen((current) => {
+      writeGroupOpen(!current)
+      return !current
+    })
+  }
+  return (
+    <div className="mb-6">
+      <button type="button" aria-expanded={open} aria-controls={listId} onClick={toggle}
+        className="mb-2 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-semibold uppercase tracking-[.18em] text-subtle transition-colors hover:bg-surface-2 hover:text-text">
+        <span>{group.label}</span>
+        <ChevronDown size={15} aria-hidden="true" className={cn('shrink-0 transition-transform duration-200', open && 'rotate-180')} />
+      </button>
+      <div id={listId} hidden={!open}>
+        {group.items.map((it) => <NavItem key={it.to} item={it} onNavigate={onNavigate} />)}
+      </div>
+    </div>
+  )
 }
 
 // open: o menu está à vista e usável (fixo na lateral a partir de 768 px, ou a gaveta aberta
@@ -104,7 +83,7 @@ export function Sidebar({ open, onNavigate, panelRef = null }) {
   const enrollmentPath = inCourse && canAccessAdminPermission(auth, ADMIN_PERMISSIONS.ENROLLMENTS_APPROVE) ? `/api/admin/enrollment-requests?courseId=${encodeURIComponent(auth.activeWorkspace.courseId)}&studentClass=${encodeURIComponent(auth.activeWorkspace.className)}` : null
   const enrollments = useApi(enrollmentPath, [auth.activeWorkspace?.courseId, auth.activeWorkspace?.className], { pollMs: 15000 })
   const newMessages = useMessageCount()
-  const visibleGroups = getAdminNavGroups(auth, enrollments.data?.pendingCount || 0, newMessages)
+  const visibleGroups = adminNavGroups(auth, { pendingEnrollments: enrollments.data?.pendingCount || 0, newMessages })
 
   return (
     <aside id={SHELL_MENU_ID} ref={panelRef} aria-label="Menu principal" aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined} className={cn('fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col overflow-hidden border-r border-border bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0', open ? 'translate-x-0' : '-translate-x-full')}>
@@ -120,16 +99,10 @@ export function Sidebar({ open, onNavigate, panelRef = null }) {
         {!inCourse && (
           <div className="mx-1 mb-5 flex items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2.5 text-xs text-muted"><Sparkles size={14} className="text-primary" /><span>Ambiente da instituição</span></div>
         )}
-        {visibleGroups.map((g) => (
+        {visibleGroups.map((g) => g.collapsible ? <CollapsibleNavGroup key={g.label} group={g} onNavigate={onNavigate} /> : (
           <div key={g.label} className="mb-6">
             <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-[.18em] text-subtle">{g.label}</p>
-            {g.items.map((it) => (
-              <NavLink key={it.to} to={it.to} end={it.end} onClick={onNavigate}
-                className={({ isActive }) => cn('group mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[0.8125rem] transition-all duration-300',
-                  isActive ? 'bg-primary-soft font-semibold text-text shadow-[inset_0_0_0_1px_var(--primary-soft)]' : 'text-muted hover:bg-surface-2 hover:text-text')}>
-                {({ isActive }) => <><span className={cn('grid h-7 w-7 place-items-center rounded-lg transition-colors', isActive ? 'bg-primary text-primary-fg' : 'text-subtle group-hover:text-text')}><it.icon size={16} /></span><span className="truncate">{it.text}</span>{it.badge > 0 ? <><span aria-hidden="true" className={cn('ml-auto rounded-full px-2 py-0.5 text-xs font-bold', it.badgeTone === 'primary' ? 'bg-primary text-primary-fg' : 'bg-warning text-warning-fg')}>{it.badge > 99 ? '99+' : it.badge}</span><span className="sr-only">{`, ${navBadgeLabel(it)}`}</span></> : isActive && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}</>}
-              </NavLink>
-            ))}
+            {g.items.map((it) => <NavItem key={it.to} item={it} onNavigate={onNavigate} />)}
           </div>
         ))}
       </nav>

@@ -40,7 +40,7 @@ async function entrar(page, quem) {
         await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 15000 });
         return;
     }
-    const escolha = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    const escolha = page.getByRole('heading', { name: 'Escolher curso e turma' });
     const dashboard = page.getByRole('heading', { name: 'Dashboard', level: 1 });
     await expect(escolha.or(dashboard)).toBeVisible({ timeout: 15000 });
     if (await escolha.isVisible().catch(() => false)) {
@@ -109,7 +109,8 @@ test('[UC-CASCA-017] painel: "Ir para o conteúdo", título da aba por página e
         expect(await page.evaluate(() => !!document.activeElement.closest('#conteudo'))).toBe(true);
 
         // Menu pelo teclado: Enter num link leva o foco ao título da tela nova e a aba muda.
-        for (const [link, titulo, aba] of [['Chamada', 'Chamada', 'Chamada'], ['Provas', 'Provas', 'Provas'], ['Alunos', 'Alunos', 'Alunos']]) {
+        // "Alunos da turma" é o nome do menu e da aba (B2); o h1 da tela fica "Alunos" até o A15.
+        for (const [link, titulo, aba] of [['Chamada', 'Chamada', 'Chamada'], ['Provas', 'Provas', 'Provas'], ['Alunos da turma', /^Alunos( da turma)?$/, 'Alunos da turma']]) {
             await page.locator('#menu-principal').getByRole('link', { name: link, exact: true }).focus();
             await page.keyboard.press('Enter');
             const h1 = page.getByRole('heading', { name: titulo, level: 1 });

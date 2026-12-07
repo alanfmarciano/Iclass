@@ -105,7 +105,7 @@ test('[UC-CORRECAO-001] [UC-LAYOUT-001] professor corrige a dissertativa no celu
         await prof.goto('/login');
         await prof.getByRole('button', { name: 'Professor', exact: true }).first().click();
         await expect(prof).toHaveURL(/^http:\/\/127\.0\.0\.1:3132\/$/, { timeout: 15000 });
-        const gate = prof.getByRole('heading', { name: 'Selecione o curso e a turma' });
+        const gate = prof.getByRole('heading', { name: 'Escolher curso e turma' });
         // Contexto novo: a escolha da turma sempre aparece.
         await expect(gate).toBeVisible({ timeout: 15000 });
         await prof.getByRole('button', { name: /Entrar em .+, turma/ }).first().click();
