@@ -46,6 +46,13 @@ export default function LoginPage() {
   // Pedido de nova senha enviado (UXA-13): a tela diz o próximo passo no lugar do formulário.
   const [recoverSent, setRecoverSent] = useState(false)
   const setStudentAction = (action) => { setRecoverSent(false); setStudentActionState(action) }
+  // Saída do aviso "Pedido enviado" (fase 4, B8): "Fazer outro pedido" volta ao pedido com o
+  // texto digitado (para corrigir um e-mail errado) e "Voltar para o login" ao Entrar. O botão
+  // some com o aviso, então o foco vai para o campo do e-mail em vez de se perder. Antes, clicar
+  // de novo em "Senha" refazia o pedido; o SegmentedControl não repete a opção já escolhida.
+  const [focusEmailAt, setFocusEmailAt] = useState(0)
+  const leaveRecoverSent = (action) => { setStudentAction(action); setFocusEmailAt((count) => count + 1) }
+  useEffect(() => { if (focusEmailAt) document.getElementById('le')?.focus() }, [focusEmailAt])
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
@@ -413,7 +420,8 @@ export default function LoginPage() {
                   <KeyRound aria-hidden="true" size={18} className="mt-0.5 shrink-0 text-primary" />
                   <p>{RECOVER_SENT_TEXT}</p>
                 </div>
-                <Button type="button" size="lg" variant="secondary" icon={LogIn} className="w-full" onClick={() => setStudentAction('login')}>Voltar para o login</Button>
+                <Button type="button" size="lg" variant="secondary" icon={LogIn} className="w-full" onClick={() => leaveRecoverSent('login')}>Voltar para o login</Button>
+                <Button type="button" variant="ghost" icon={KeyRound} className="w-full" onClick={() => leaveRecoverSent('recover')}>Fazer outro pedido</Button>
               </div>
             ) : (
             // Sem altura máxima nem rolagem própria (UXA-13): o cadastro inteiro rola com a

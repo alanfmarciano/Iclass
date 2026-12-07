@@ -617,6 +617,41 @@ describe('[UC-PRIMITIVO-011] Entrar: um h1 e modos com estado', () => {
     expect(mocks.post).not.toHaveBeenCalled()
   })
 
+  // O SegmentedControl não repete a opção já escolhida: antes, clicar de novo em "Senha" depois
+  // do "Pedido enviado" voltava ao pedido. Agora o aviso tem "Fazer outro pedido" (um clique,
+  // com o texto digitado, para corrigir um e-mail errado) e o foco não se perde quando o aviso some.
+  it('depois do "Pedido enviado": "Fazer outro pedido" volta ao pedido com o texto e o foco no campo', async () => {
+    mocks.post.mockResolvedValue({ success: true })
+    const user = userEvent.setup()
+    renderLogin()
+    await user.click(within(group('Acesso do aluno')).getByRole('button', { name: 'Senha' }))
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escla.local')
+    await user.click(screen.getByRole('button', { name: /Solicitar nova senha/ }))
+    const sent = await screen.findByTestId('recover-sent')
+    // "Senha" continua escolhido no aviso.
+    expect(pressed(group('Acesso do aluno'))).toEqual(['Senha'])
+    expect(within(sent).getAllByRole('button').map((button) => button.textContent)).toEqual(['Voltar para o login', 'Fazer outro pedido'])
+
+    await user.click(within(sent).getByRole('button', { name: 'Fazer outro pedido' }))
+    expect(screen.queryByTestId('recover-sent')).toBeNull()
+    expect(pressed(group('Acesso do aluno'))).toEqual(['Senha'])
+    const field = screen.getByLabelText('E-mail ou matrícula')
+    expect(field).toHaveValue('ana@escla.local')
+    await waitFor(() => expect(field).toHaveFocus())
+    await user.clear(field)
+    await user.type(field, 'ana@escola.local')
+    await user.click(screen.getByRole('button', { name: /Solicitar nova senha/ }))
+    await screen.findByTestId('recover-sent')
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+    expect(mocks.post).toHaveBeenLastCalledWith('/api/student/recover', { email: 'ana@escola.local' }, { auth: false })
+
+    // "Voltar para o login" também leva o foco ao campo (o botão some com o aviso).
+    await user.click(screen.getByRole('button', { name: 'Voltar para o login' }))
+    expect(pressed(group('Acesso do aluno'))).toEqual(['Entrar'])
+    await waitFor(() => expect(screen.getByLabelText('E-mail ou matrícula')).toHaveFocus())
+    expect(screen.getByRole('button', { name: /Entrar como aluno/ })).toBeInTheDocument()
+  })
+
   it('aberta com ?mode=admin, a tela já mostra Instrutor escolhido', () => {
     window.history.replaceState(null, '', '/login?mode=admin')
     renderLogin()
