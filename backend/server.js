@@ -26,7 +26,7 @@ const { compressTextResponses } = require('./utils/httpCompression.js');
 const { serveBuildAssets, sendAssetNotFound, setNoStore } = require('./utils/staticAssets.js');
 const serverLifecycle = require('./utils/serverLifecycle.js');
 const { keepAwake } = require('./utils/keepAwake.js');
-const { SYNCED_FOLDER_WARNING } = require('./utils/syncedFolder.js');
+const { syncedFolderWarning } = require('./utils/syncedFolder.js');
 const { createNetworkPolicy, networkHttpsStatus, studentNameUrl, studentsHttpsEnabled } = require('./utils/networkPolicy.js');
 const { consoleLines, createAddressWatcher, networkAddresses, WATCH_INTERVAL_MS: NETWORK_WATCH_INTERVAL_MS } = require('./utils/networkAddresses.js');
 const { createDualServer } = require('./utils/dualListener.js');
@@ -435,9 +435,9 @@ async function prepareServer() {
     // era antes dela (banco, teclas, pastas e cursos arquivados), com o registro na
     // auditoria e no crash.log. Antes de tudo o que lê a memória (sessões, provas).
     await require('./utils/backup.js').recoverInterruptedRestore();
-    // Pasta de dados dentro do OneDrive (H1-c, CONF-05): aviso no console (e no cartão
-    // Armazenamento da tela Sistema).
-    if (db.storageStatus().inSyncedFolder) console.warn(`⚠️ ${SYNCED_FOLDER_WARNING}`);
+    // Pasta de dados dentro do OneDrive, Google Drive ou Dropbox (CONF-05, D0c): aviso no
+    // console, com o nome do serviço (e no cartão Armazenamento da tela Sistema).
+    if (db.storageStatus().inSyncedFolder) console.warn(`⚠️ ${syncedFolderWarning(db.storageStatus().syncedFolderProvider)}`);
     // 2) Quanto tempo o servidor ficou fora do ar: o heartbeat da execução anterior.
     serverLifecycle.loadPreviousRun();
     // 3) Sessões de aluno e de instrutor gravadas em auth_sessions (H3a-2): voltam depois
