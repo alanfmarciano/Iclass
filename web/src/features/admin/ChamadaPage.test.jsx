@@ -991,4 +991,73 @@ describe('Chamada pelo teclado (C8)', () => {
       entries: expect.arrayContaining([expect.objectContaining({ email: 'bia@x.local', observacao: 'chegou com atestado' })]),
     })))
   })
+
+  it('[UC-CHAMADATECLA-113] o aviso de "Todos presente" não cobre o foco (margem de rolagem e espaço no fim) e o Desfazer vem logo depois do botão no Tab', async () => {
+    // Antes: a 375 px a linha em foco ao descer com ↓ ficava atrás do aviso, e o Desfazer
+    // vinha depois da página toda no Tab (83 Tabs com 12 alunos).
+    const user = userEvent.setup()
+    const original = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function retangulo() {
+      if (this.hasAttribute('data-aviso-desfazer')) return { top: window.innerHeight - 114, height: 98, bottom: window.innerHeight - 16, left: 0, right: 0, width: 0, x: 0, y: 0 }
+      return original.call(this)
+    })
+    rotas()
+    const { container } = renderPage()
+    await screen.findAllByRole('radiogroup')
+    const pagina = container.querySelector('[data-page-container]')
+    expect(pagina.style.getPropertyValue('--chamada-aviso')).toBe('')
+    expect(pagina.className).toContain('[&_*]:scroll-mb-[var(--chamada-aviso,0)]')
+    const todos = screen.getByRole('button', { name: 'Todos presente' })
+    await user.click(todos)
+    expect(pagina.style.getPropertyValue('--chamada-aviso')).toBe('122px')
+    expect(container.querySelector('[data-chamada-espaco]')).toHaveStyle({ height: '122px' })
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Desfazer' })).toHaveFocus()
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('switch', { name: 'Atalhos de teclado' })).toHaveFocus()
+    todos.focus()
+    await user.tab()
+    await user.keyboard('{Enter}')
+    expect(screen.queryByText('Todos os alunos foram marcados como presente.')).not.toBeInTheDocument()
+    expect(todos).toHaveFocus()
+    expect(pagina.style.getPropertyValue('--chamada-aviso')).toBe('')
+    expect(container.querySelector('[data-chamada-espaco]')).toBeNull()
+    // Esc no aviso fecha sem desfazer.
+    await user.click(statusDe('ana', 'Falta'))
+    await user.click(todos)
+    await user.tab()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByText('Todos os alunos foram marcados como presente.')).not.toBeInTheDocument()
+    expect(statusDe('ana', 'Presente')).toHaveAttribute('aria-checked', 'true')
+    expect(todos).toHaveFocus()
+  })
+
+  it('[UC-CHAMADATECLA-114] o anexo da justificativa recebe o foco pelo Tab e envia com o curso e a turma; a lista vazia tem nome e diz por quê', async () => {
+    const user = userEvent.setup()
+    rotas()
+    mocks.post.mockImplementation(async (url) => (url === '/api/admin/attendance/justification-upload' ? { file: 'just/ana.pdf', name: 'atestado.pdf' } : { success: true }))
+    renderPage()
+    await screen.findAllByRole('radiogroup')
+    linha('ana').focus()
+    await user.keyboard('j')
+    // Antes, o <input type=file> ficava com display:none: o Tab pulava "Anexar atestado".
+    within(screen.getByRole('group', { name: 'Tipo de justificativa' })).getByRole('button', { name: 'Outro' }).focus()
+    await user.tab()
+    const anexo = screen.getByLabelText('Anexar atestado/documento')
+    expect(anexo).toHaveFocus()
+    expect(anexo).not.toHaveClass('hidden')
+    await user.upload(anexo, new File(['%PDF'], 'atestado.pdf', { type: 'application/pdf' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/justification-upload', expect.any(FormData)))
+    // Com o curso e a turma: sem eles o servidor recusava o professor (403, "Contexto de turma não autorizado").
+    const enviado = mocks.post.mock.calls.find(([url]) => url === '/api/admin/attendance/justification-upload')[1]
+    expect(Object.fromEntries([...enviado.entries()].filter(([k]) => k !== 'file'))).toEqual({ studentEmail: 'ana@x.local', courseId: 'curso1', studentClass: '1DES', scope: 'class' })
+    expect(await screen.findByRole('button', { name: 'Remover anexo' })).toBeInTheDocument()
+
+    // Filtro sem ninguém: o foco que cai na lista ouve o nome e o motivo.
+    await user.click(within(screen.getByRole('group', { name: 'Filtro da lista' })).getByRole('button', { name: 'Atrasados' }))
+    const lista = screen.getByRole('group', { name: 'Alunos da chamada' })
+    expect(lista).toHaveAccessibleDescription(/Nenhum aluno encontrado/)
+  })
 })
+

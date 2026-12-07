@@ -1,9 +1,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import {
   ClipboardCheck, Download, Check, X, Clock, LogOut, FileText, Paperclip, Users,
-  AlertTriangle, Search, PencilLine, TrendingDown, RotateCcw, Loader2, Wifi, UserX, UserCheck, CalendarOff, BookOpen, Printer,
+  AlertTriangle, Search, PencilLine, TrendingDown, Loader2, Wifi, UserX, UserCheck, CalendarOff, BookOpen, Printer,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { PageState } from '../../components/ui/PageState'
@@ -32,6 +31,7 @@ import { announce } from '../../lib/announce'
 import { usePreferences } from '../../context/PreferencesProvider'
 import { CHAMADA_ATALHOS_PREF, atalhosLigados, descreverLinha, efeitoDoAtalho, useChamadaTeclado } from './chamada/useChamadaTeclado'
 import { avisoDoDesfazer, desfazerTodos, marcarTodosNaTurma } from './chamada/marcarTodos'
+import { AvisoDesfazer } from './chamada/AvisoDesfazer'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -160,6 +160,8 @@ export default function ChamadaPage() {
   const [savedAt, setSavedAt] = useState(null)
   const [dirty, setDirty] = useState(false)
   const [undoSnap, setUndoSnap] = useState(null)
+  // Quanto da janela o aviso de desfazer ocupa embaixo: margem de rolagem e espaço no fim (C8).
+  const [avisoEspaco, setAvisoEspaco] = useState(0)
   const [modal, setModal] = useState(null)
   // Dia sem aula no calendário (feriado, recesso, fora do período letivo): o servidor manda
   // as aulas vazias e diz por quê; "mesmo assim" pede a grade de novo (reposição). Com
@@ -295,7 +297,9 @@ export default function ChamadaPage() {
 
   async function uploadJust(email, file) {
     if (!file) return
+    // O servidor confere o curso e a turma: sem eles, o professor recebia 403 (C8, ajuste 2).
     const fd = new FormData(); fd.append('file', file); fd.append('studentEmail', email)
+    fd.append('courseId', activeCourseId || ''); fd.append('studentClass', className || ''); fd.append('scope', 'class')
     try {
       // Pelo cliente da API: só a sessão do instrutor (a senha nunca vai junto), sem prazo
       // e, sem rede, a mensagem em português (fase 2, H9c).
@@ -421,7 +425,7 @@ export default function ChamadaPage() {
   const pct = (n) => (total ? (n / total) * 100 : 0)
 
   return (
-    <PageContainer size="padrao" className="space-y-4">
+    <PageContainer size="padrao" className="space-y-4 [&_*]:scroll-mb-[var(--chamada-aviso,0)]" style={avisoEspaco ? { '--chamada-aviso': `${avisoEspaco}px` } : undefined}>
       <PageHeader title="Chamada" helpTopic="chamada" helpClassName={TOUCH_SQUARE} subtitle={`Presença por aula · ${courseName || activeCourseId} · ${className}${groupId && groupLabel ? ` · ${groupOptionLabel(groupLabel)}` : ''}`}>
         {/* Exportar e o diário do mês são por período: aparecem também em dia sem aula
             (sábado, feriado). O diário aparece também na turma sem alunos (o conteúdo). */}
@@ -591,7 +595,7 @@ export default function ChamadaPage() {
               </div>}
               {/* Lista (só consulta: tudo desabilitado dentro do fieldset) */}
               <fieldset disabled={readOnly} aria-label={readOnly ? 'Chamada (só consulta)' : undefined} className="m-0 min-w-0 border-0 p-0">
-              <div {...teclado.listaProps} className="bg-surface border border-border rounded-xl divide-y divide-border">
+              <div {...teclado.listaProps} role="group" aria-label="Alunos da chamada" aria-describedby={visible.length === 0 ? 'chamada-lista-vazia' : undefined} className="bg-surface border border-border rounded-xl divide-y divide-border">
                 {visible.map((s, idx) => {
                   const u = ui[s.email] || {}
                   const invalid = isInvalid(u)
@@ -700,9 +704,9 @@ export default function ChamadaPage() {
                                     <button type="button" onClick={() => patch(s.email, { just: { ...u.just, arquivo: '', arquivoNome: '' } })} className="text-danger" aria-label="Remover anexo">×</button>
                                   </span>
                                 ) : (
-                                  <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-dashed border-border text-subtle hover:text-text cursor-pointer font-semibold">
+                                  <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-dashed border-border text-subtle hover:text-text cursor-pointer font-semibold focus-within:ring-2 focus-within:ring-focus">
                                     <Paperclip size={13} /> Anexar {EXIGE_DOC.has(u.just?.tipo) ? 'atestado/documento' : 'documento (opcional)'}
-                                    <input type="file" accept=".pdf,image/*" className="hidden" onChange={(e) => uploadJust(s.email, e.target.files?.[0])} />
+                                    <input type="file" accept=".pdf,image/*" className="sr-only" onChange={(e) => { uploadJust(s.email, e.target.files?.[0]); e.target.value = '' }} />
                                   </label>
                                 )}
                                 <span className="inline-flex items-center gap-1.5 text-subtle">
@@ -730,7 +734,7 @@ export default function ChamadaPage() {
                   )
                 })}
                 {visible.length === 0 && (
-                  <div className="p-6"><EmptyState icon={Search} title="Nenhum aluno encontrado" description="Ajuste a busca ou o filtro para ver os alunos." /></div>
+                  <div id="chamada-lista-vazia" className="p-6"><EmptyState icon={Search} title="Nenhum aluno encontrado" description="Ajuste a busca ou o filtro para ver os alunos." /></div>
                 )}
               </div>
               </fieldset>
@@ -803,15 +807,11 @@ export default function ChamadaPage() {
         onChanged={() => setGuardianRefresh((n) => n + 1)}
       />
 
-      {/* Desfazer "Todos presente" (C8): aviso role=status no <body> (a animação de entrada da
-          página prendia o position:fixed nela), sempre montado para o leitor de tela ler o
-          aviso quando ele aparece; no celular com o Lumen, acima da barra de baixo. */}
-      {createPortal(<div role="status">{undoSnap && (
-        <div className="fixed bottom-4 max-[820px]:[[data-interface=lumen]_&]:bottom-28 left-1/2 z-[9990] flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 shadow-lg">
-          <span className="text-sm text-text">Todos os alunos foram marcados como presente.</span>
-          <button type="button" onClick={() => fecharDesfazer(true)} className="text-sm font-bold text-primary inline-flex items-center gap-1.5"><RotateCcw size={14} aria-hidden="true" /> Desfazer</button>
-          <button type="button" onClick={() => fecharDesfazer(false)} className="text-subtle hover:text-text" aria-label="Fechar o aviso"><X size={15} aria-hidden="true" /></button>
-        </div>)}</div>, document.body)}
+      {/* Desfazer "Todos presente" (C8): no rodapé da janela, sem cobrir o que tem o foco e logo
+          depois do botão na ordem do Tab (chamada/AvisoDesfazer.jsx). */}
+      <AvisoDesfazer aberto={!!undoSnap} texto="Todos os alunos foram marcados como presente." ancora="[data-chamada-todos]"
+        onDesfazer={() => fecharDesfazer(true)} onFechar={() => fecharDesfazer(false)} onEspaco={setAvisoEspaco} />
+      {avisoEspaco > 0 && <div aria-hidden="true" data-chamada-espaco="" style={{ height: avisoEspaco }} />}
 
       {/* Concluir (C8): o Modal comum (no <body>, foco dentro e preso, Esc fecha). */}
       <Modal open={!!modal} onClose={() => setModal(null)} title="Concluir chamada?"

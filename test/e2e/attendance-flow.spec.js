@@ -310,3 +310,78 @@ test('[UC-CHAMADATECLA-112] F com o foco em "Saiu cedo" devolve o foco à linha 
     await page.keyboard.press('p');
     await expect(faltaSegunda).toHaveAttribute('aria-checked', 'false');
 });
+
+// O aviso de "Todos presente" não cobre o aluno em foco (fase 4, C8, ajuste 2): a 375 px,
+// descer com ↓ pela lista depois de "Todos presente" deixava a linha em foco atrás do aviso
+// (só o contorno de cima à mostra). O Desfazer vem logo depois do botão no Tab (antes, depois
+// da página toda), e o anexo da justificativa recebe o foco pelo Tab e envia como professor
+// (antes o campo ficava com display:none e o servidor recusava sem o curso e a turma).
+test('[UC-CHAMADATECLA-115] a 375 px o aviso de desfazer não cobre o aluno em foco; Desfazer logo depois do botão; anexo pelo teclado', async ({ page }) => {
+    test.setTimeout(90000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/login');
+    await page.getByRole('button', { name: 'Professor', exact: true }).click();
+    await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:3132\/$/, { timeout: 15000 });
+    const gate = page.getByRole('heading', { name: 'Selecione o curso e a turma' });
+    await expect(gate.or(page.getByRole('link', { name: 'Chamada', exact: true }))).toBeVisible({ timeout: 15000 });
+    if (await gate.isVisible().catch(() => false)) {
+        await page.getByRole('button', { name: /Entrar em .+, turma/ }).first().click();
+    }
+    await expect(page.getByRole('link', { name: 'Chamada', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/chamada');
+    await page.getByLabel('Data').fill('2026-07-15');
+    await expect(page.locator('[data-chamada-linha="0"]')).toBeVisible();
+
+    const todos = page.getByRole('button', { name: 'Todos presente', exact: true });
+    await todos.click();
+    const desfazer = page.getByRole('button', { name: 'Desfazer', exact: true });
+    await expect(desfazer).toBeInViewport();
+    await todos.focus();
+    await page.keyboard.press('Tab');
+    await expect(desfazer).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('switch', { name: 'Atalhos de teclado' })).toBeFocused();
+
+    // Espera a rolagem (suave em algumas interfaces) parar antes de medir.
+    const assentar = () => page.evaluate(() => new Promise((ok) => {
+        let ultimo = null; let iguais = 0;
+        const passo = () => {
+            const agora = document.activeElement.getBoundingClientRect().top;
+            if (agora === ultimo) iguais += 1; else { iguais = 0; ultimo = agora; }
+            if (iguais >= 5) ok(); else requestAnimationFrame(passo);
+        };
+        requestAnimationFrame(passo);
+    }));
+    // O nome e o status do aluno em foco ficam à mostra, fora do aviso.
+    const aMostra = () => page.evaluate(() => {
+        const linha = document.activeElement;
+        const meio = (el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + Math.min(10, r.width / 2), r.top + r.height / 2); };
+        const nome = meio(linha.querySelector('p'));
+        const status = meio(linha.querySelector('[role="radiogroup"]'));
+        return { linha: linha.getAttribute('data-chamada-linha'), nome: !!nome && linha.contains(nome), status: !!status && linha.contains(status) };
+    });
+    await page.locator('[data-chamada-linha="0"]').focus();
+    const total = await page.locator('[data-chamada-linha]').count();
+    expect(total).toBeGreaterThan(5);
+    for (let i = 1; i < total; i += 1) {
+        await page.keyboard.press('ArrowDown');
+        await expect(page.locator(`[data-chamada-linha="${i}"]`)).toBeFocused();
+        await assentar();
+        expect(await aMostra()).toEqual({ linha: String(i), nome: true, status: true });
+    }
+    await expect(desfazer).toBeInViewport();
+
+    // Anexo da justificativa: J no aluno, Tab do último tipo vai para "Anexar atestado/documento".
+    const ultima = page.locator(`[data-chamada-linha="${total - 1}"]`);
+    await page.keyboard.press('j');
+    await ultima.getByRole('group', { name: 'Tipo de justificativa' }).getByRole('button', { name: 'Outro', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    const anexo = ultima.getByLabel('Anexar atestado/documento');
+    await expect(anexo).toBeFocused();
+    const resposta = page.waitForResponse((res) => res.url().includes('/api/admin/attendance/justification-upload'));
+    await anexo.setInputFiles({ name: 'atestado.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n') });
+    expect((await resposta).status()).toBe(200);
+    await expect(ultima.getByRole('button', { name: 'Remover anexo' })).toBeVisible();
+});
