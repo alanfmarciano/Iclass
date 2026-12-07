@@ -4,9 +4,10 @@ import { MonitorStudentCard, StudentQuickActions } from './MonitorStudentCard'
 import { MonitorStudentList } from './MonitorStudentList'
 
 // Fase 4, C2 (G4-S9; D10 do G4: UXI-19, UXI-06): a linha do aluno no Monitor fica enxuta
-// (Ver respostas em ícone, Foco só com a prova travada, o resto no menu), IP e Versão só
-// viram colunas a partir de xl (1280 px) e, abaixo de lg (1024 px), cada aluno é um cartão
-// (com o menu lateral fixo, a tabela não cabia entre 768 e 1023 px).
+// (Ver respostas em ícone e o resto no menu, numa linha só; Liberar junto do "Bloqueado", só
+// com a prova travada), IP e Versão só viram colunas a partir de xl (1280 px) e, abaixo de lg
+// (1024 px), cada aluno é um cartão (com o menu lateral fixo, a tabela não cabia entre 768 e
+// 1023 px).
 const elisa = { email: 'elisa@x.local', name: 'Elisa', status: 'online', ip: '10.0.0.7', progress: '2/4', keystrokeCount: 3, suspiciousCount: 1, logs: [], assignedVersion: 'B' }
 const bruno = { email: 'bruno@x.local', name: 'Bruno', status: 'focus_locked', focusLocked: true, focusLockReason: 'outro_login', ip: '10.0.0.8', progress: '1/4', keystrokeCount: 0, logs: [] }
 const originalMatchMedia = window.matchMedia
@@ -103,7 +104,11 @@ describe('[UC-MONITOR-002] Monitor · linha enxuta, colunas por largura e cartõ
     expect(cards[0]).toHaveAccessibleName('Elisa')
     expect(within(cards[0]).getByText('10.0.0.7')).toBeInTheDocument()
     expect(within(cards[0]).getByText('2/4')).toBeInTheDocument()
-    expect(within(cards[0]).getByRole('button', { name: 'Ver respostas de Elisa' }).className).toContain('h-11')
+    // 44 px no cartão: as medidas vão com "!" porque o h-8 e o px-3 do Button "sm" vêm
+    // depois do h-11 e do px-0 no CSS gerado (o e2e monitor-enxuto mede as caixas).
+    expect(within(cards[0]).getByRole('button', { name: 'Ver respostas de Elisa' }).className.split(' ')).toEqual(expect.arrayContaining(['!h-11', '!w-11', '!px-0']))
+    expect(within(cards[1]).getByRole('button', { name: 'Liberar foco de Bruno' }).className.split(' ')).toContain('!h-11')
+    expect(within(cards[1]).getByRole('button', { name: 'Mais ações de Bruno' }).className.split(' ')).toEqual(expect.arrayContaining(['!h-11', '!w-11']))
     fireEvent.click(within(cards[0]).getByRole('button', { name: 'Atalhos de Elisa: 3, 1 suspeito' }))
     expect(onOpenKeystrokes).toHaveBeenCalledWith(elisa)
     expect(within(cards[1]).getByText('Bloqueado')).toBeInTheDocument()
@@ -121,8 +126,69 @@ describe('[UC-MONITOR-002] Monitor · linha enxuta, colunas por largura e cartõ
     expect(screen.getByText('Nenhum aluno cadastrado nesta turma.')).toBeInTheDocument()
   })
 
-  it('aplicação encerrada: sem Foco; sem permissão de notas: sem Ver respostas; sem itens: sem menu', () => {
-    render(<StudentQuickActions row={bruno} canSeeAnswers={false} finished menuItems={[]} onAnswers={vi.fn()} onUnlock={vi.fn()} />)
+  it('tabela: os botões da linha ficam numa linha só e a coluna Ações não encolhe abaixo deles', () => {
+    renderList(1440)
+    const brunoRow = screen.getAllByRole('row')[2]
+    const cells = within(brunoRow).getAllByRole('cell')
+    const actions = cells[cells.length - 1]
+    expect(actions.className.split(' ')).toContain('w-px')
+    expect(actions.firstElementChild.className.split(' ')).toContain('flex-nowrap')
+    expect(actions.firstElementChild.className.split(' ')).not.toContain('flex-wrap')
+    // O ícone de "Ver respostas" não fica espremido pelo px-3 do Button "sm".
+    expect(within(actions).getByRole('button', { name: 'Ver respostas de Bruno' }).className.split(' ')).toEqual(expect.arrayContaining(['!w-8', '!px-0']))
+  })
+
+  // Liberar tira o botão da tela: o foco (teclado) vai para o menu do mesmo aluno, não para o
+  // começo da página (ajuste 1 do C2; antes caía no <body>).
+  const listProps = (onUnlock, extra = {}) => ({
+    monitorTimer: {}, format: String, keystrokeMode: 'atalhos', keystrokeLegacy: false, canSeeAnswers: true, finished: false,
+    menuItemsFor: () => [{ id: 'tempo', label: 'Ajustar tempo', onSelect: vi.fn() }],
+    onAnswers: vi.fn(), onUnlock, onAssignVersion: vi.fn(), onOpenKeystrokes: vi.fn(), ...extra,
+  })
+  const unlocked = { ...bruno, status: 'online', focusLocked: false }
+
+  for (const [width, layout] of [[1440, 'tabela: o Liberar fica na coluna Foco'], [375, 'cartão']]) {
+    it(`liberar o foco pelo teclado (${layout}): o botão some e o foco vai para o menu do aluno`, () => {
+      setWidth(width)
+      const onUnlock = vi.fn()
+      const { rerender } = render(<MonitorStudentList rows={[elisa, bruno]} {...listProps(onUnlock)} />)
+      const unlock = screen.getByRole('button', { name: 'Liberar foco de Bruno' })
+      expect(unlock).toHaveTextContent('Liberar')
+      if (width === 1440) {
+        const cells = within(screen.getAllByRole('row')[2]).getAllByRole('cell')
+        expect(within(cells[cells.length - 2]).getByText('Bloqueado')).toBeInTheDocument()
+        expect(cells[cells.length - 2]).toContainElement(unlock)
+        expect(within(cells[cells.length - 1]).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Ver respostas de Bruno', 'Mais ações de Bruno'])
+      }
+      unlock.focus()
+      fireEvent.click(unlock)
+      expect(onUnlock).toHaveBeenCalledWith('bruno@x.local')
+      rerender(<MonitorStudentList rows={[elisa, unlocked]} {...listProps(onUnlock)} />)
+      expect(screen.queryByRole('button', { name: 'Liberar foco de Bruno' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Mais ações de Bruno' })).toHaveFocus()
+    })
+  }
+
+  it('liberar o foco e ir para outro lugar antes da resposta: o foco não é puxado de volta', () => {
+    setWidth(1440)
+    const onUnlock = vi.fn()
+    const { rerender } = render(<MonitorStudentList rows={[elisa, bruno]} {...listProps(onUnlock)} />)
+    const unlock = screen.getByRole('button', { name: 'Liberar foco de Bruno' })
+    unlock.focus()
+    fireEvent.click(unlock)
+    const other = screen.getByRole('button', { name: 'Ver respostas de Elisa' })
+    other.focus()
+    rerender(<MonitorStudentList rows={[elisa, unlocked]} {...listProps(onUnlock)} />)
+    expect(other).toHaveFocus()
+  })
+
+  it('aplicação encerrada: a trava aparece sem Liberar; sem permissão de notas: sem Ver respostas; sem itens: sem menu', () => {
+    setWidth(1440)
+    render(<MonitorStudentList rows={[bruno]} {...listProps(vi.fn(), { finished: true })} />)
+    expect(screen.getByText('Bloqueado')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Liberar foco/ })).toBeNull()
+    cleanup()
+    render(<StudentQuickActions row={bruno} canSeeAnswers={false} menuItems={[]} onAnswers={vi.fn()} />)
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 

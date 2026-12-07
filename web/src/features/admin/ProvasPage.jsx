@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, CalendarClock, CheckCircle2, ChevronRight, ClipboardList, Edit3, FileText, LayoutGrid, Library, List, Play, Plus, Printer, RefreshCw, Search, Settings2, Shuffle, Trash2, Unlock, Users, XCircle } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../components/ui/Card'
@@ -187,6 +187,9 @@ export default function ProvasPage() {
   const [examKey, setExamKey] = useState('')
   const [selectedModuleId, setSelectedModuleId] = useState('')
   const [structure, setStructure] = useState([])
+  // Curso da estrutura na tela e o último pedido (o link ?prova= espera a do curso ativo).
+  const [structureCourseId, setStructureCourseId] = useState('')
+  const structureRequestRef = useRef('')
   const [evaluation, setEvaluation] = useState(null)
   const [onlineConfig, setOnlineConfig] = useState(null)
   const [applications, setApplications] = useState([])
@@ -324,12 +327,16 @@ export default function ProvasPage() {
   const drawPool = useDrawPool({ studentClass: className, courseId, examKey, numbers: onlineQuestionNumbers, enabled: perStudentDraw && !!examKey && !!className })
 
   async function loadStructure(nextCourseId) {
+    structureRequestRef.current = nextCourseId || ''
     if (!nextCourseId) {
       setStructure([])
       return
     }
     const r = await api.get(`/api/admin/courses/${encodeURIComponent(nextCourseId)}/structure?studentClass=${encodeURIComponent(activeClassName)}`)
+    // Resposta de um curso que já não é o pedido (o curso trocou no meio): descarta.
+    if (structureRequestRef.current !== nextCourseId) return
     setStructure(r.structure || [])
+    setStructureCourseId(nextCourseId)
   }
 
   async function loadExamState(nextExamKey = examKey) {
@@ -401,7 +408,7 @@ export default function ProvasPage() {
 
   // /provas?prova=<chave> abre a prova (C12 do G4); a URL acompanha a prova aberta. Fica
   // depois dos efeitos acima: o módulo e a prova do link valem sobre a escolha automática.
-  useExamDeepLink({ modules: modulesWithExams, examKey, onOpen: openExamFromBoard, onMissing: () => toast.info('A prova do link não está neste curso.') })
+  useExamDeepLink({ modules: modulesWithExams, examKey, onOpen: openExamFromBoard, onMissing: () => toast.info('A prova do link não está neste curso.'), ready: structureCourseId === activeCourseId })
 
   useEffect(() => {
     if (activeClassName && className !== activeClassName) setClassName(activeClassName)

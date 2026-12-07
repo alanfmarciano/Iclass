@@ -12,11 +12,11 @@ const MODULES = [
 ]
 
 let api = {}
-function Harness({ modules, onOpen = vi.fn(), onMissing = vi.fn() }) {
+function Harness({ modules, onOpen = vi.fn(), onMissing = vi.fn(), ready }) {
   const [examKey, setExamKey] = useState('')
   const location = useLocation()
   const navigate = useNavigate()
-  useExamDeepLink({ modules, examKey, onOpen: (moduleId, key) => { onOpen(moduleId, key); setExamKey(key) }, onMissing })
+  useExamDeepLink({ modules, examKey, onOpen: (moduleId, key) => { onOpen(moduleId, key); setExamKey(key) }, onMissing, ready })
   api = { setExamKey, navigate }
   return <p data-testid="estado">{`${examKey}|${location.search}`}</p>
 }
@@ -68,6 +68,22 @@ describe('[UC-APLICACAO-004] Provas · link direto para a prova (?prova=)', () =
     expect(onOpen).not.toHaveBeenCalled()
     expect(onMissing).toHaveBeenCalledWith('Avaliacao_9')
     expect(estado()).toBe('|')
+  })
+
+  it('curso trocado junto com o link: espera a estrutura do curso novo, sem procurar a prova no antigo', () => {
+    const onOpen = vi.fn()
+    const onMissing = vi.fn()
+    const OUTRO_CURSO = [{ id: 'm9', exams: [{ key: 'Avaliacao_9' }] }]
+    const tela = (modules, ready) => <MemoryRouter initialEntries={['/provas?prova=Avaliacao_9']}><Harness modules={modules} ready={ready} onOpen={onOpen} onMissing={onMissing} /></MemoryRouter>
+    // A estrutura na tela ainda é a do curso antigo (MODULES), que não tem a Avaliacao_9.
+    const { rerender } = render(tela(MODULES, false))
+    expect(onMissing).not.toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(estado()).toBe('|?prova=Avaliacao_9')
+    rerender(tela(OUTRO_CURSO, true))
+    expect(onMissing).not.toHaveBeenCalled()
+    expect(onOpen).toHaveBeenCalledWith('m9', 'Avaliacao_9')
+    expect(estado()).toBe('Avaliacao_9|?prova=Avaliacao_9')
   })
 
   it('sem ?prova= nada abre e a URL fica limpa', () => {

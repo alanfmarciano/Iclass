@@ -438,7 +438,7 @@ export default function MonitorPage() {
   // A marca do gabarito em "Ver questão" (contestações) só para quem corrige a questão ou
   // prepara a prova; o servidor manda a questão sem a correta para o Professor auxiliar.
   const canSeeAnswerKey = canResults || canAccessAdminPermission(auth, ADMIN_PERMISSIONS.PAGE_EXAMS)
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const { courseId: activeCourseId, courseName, className: activeClassName } = useAdminWorkspace()
   const { data: classes, refetch: refetchClasses } = useApi(`/api/admin/classes?courseId=${encodeURIComponent(activeCourseId)}&studentClass=${encodeURIComponent(activeClassName)}`)
@@ -551,6 +551,7 @@ export default function MonitorPage() {
   const examRemaining = monitorTimer.remaining
   const applicationPrepared = selectedConfig.status === 'prepared'
   const applicationFinished = selectedConfig.status === 'finished'
+  const applicationCancelled = selectedConfig.status === 'cancelled'
   // Controles da barra pelo estado da aplicação (C2; D11 do G4): sem aplicação, nenhum.
   const appControls = controlsFor(applicationId ? { ...selectedConfig, startsAt: selectedConfig.startTime, agendaView: scheduleApplication?.agendaView } : null, { now: clockNow })
   const activeExamOptions = useMemo(() => applications
@@ -619,9 +620,12 @@ export default function MonitorPage() {
     if (!selectedClass) return
     const classKey = new URLSearchParams({ studentClass: selectedClass.name, courseId: selectedClass.courseId || courseId }).toString()
     if (applicationsLoadedFor !== classKey) return
-    const selected = activeExamOptions.find((item) => item.application.id === applicationId)
+    // A aplicação escolhida (pelo link ou cancelada agora nesta tela) fica na tela, mesmo
+    // cancelada: antes o Monitor pulava sozinho para outra preparada da turma, com o mesmo
+    // "Iniciar prova e avisar alunos", e a URL seguia com a cancelada (ajuste 1 do C2).
+    const selected = applications.find((item) => item.id === applicationId)
     if (selected) {
-      if (examKey !== selected.key) setExamKey(selected.key)
+      if (examKey !== selected.examKey) setExamKey(selected.examKey || '')
       return
     }
     if (activeExamOptions.length > 0) {
@@ -632,7 +636,7 @@ export default function MonitorPage() {
       setExamKey('')
       setRows([])
     }
-  }, [selectedClass, activeExamOptions, applicationId, examKey, applicationsLoadedFor, courseId])
+  }, [selectedClass, applications, activeExamOptions, applicationId, examKey, applicationsLoadedFor, courseId])
 
   useEffect(() => {
     setWaitMinutes(DEFAULT_WAITING_ROOM_MINUTES)
@@ -1008,6 +1012,8 @@ export default function MonitorPage() {
     setApplicationId(application.id)
     setApplicationChooserOpen(false)
     setApplicationSearch('')
+    // A URL acompanha a aplicação escolhida: recarregar volta a ela, não à do link antigo.
+    setSearchParams({ courseId: application.courseId || nextClass.courseId || activeCourseId, className: application.studentClass, examKey: application.examKey || '', applicationId: application.id }, { replace: true })
   }
 
   function selectCatalogApplication(application) {
@@ -1326,19 +1332,20 @@ export default function MonitorPage() {
         <Card><EmptyState icon={Play} title={!className ? 'Selecione uma turma' : 'Nenhuma prova ativa selecionada'} description={!className ? 'Escolha a turma para ver somente as provas ativas dela.' : 'Prepare uma prova em Provas ou escolha uma avaliação ativa para monitorar.'} /></Card>
       ) : (
         <>
+          {/* Texto à esquerda e cronômetro com token à direita só a partir de xl; abaixo, um embaixo do outro, para o nome longo da prova não empurrar a tela de lado (ajuste 1 do C2: UXI-06). */}
           <Card className={`p-4 ${applicationPrepared ? 'border-warning/55 bg-warning-soft/20' : ''} ${applicationFinished ? 'border-info/45 bg-info-soft/15' : ''}`}>
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-1">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+              <div className="min-w-0 space-y-1 xl:flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={examStatusTone(displayedStatus)} dot>{waitingHasEnded ? 'Prova liberada' : examStatusLabel(displayedStatus)}</Badge>
                   {applicationFinished && <Badge tone="neutral">Somente leitura</Badge>}
                   {selectedConfig.timerEnabled !== false && <Badge tone="info">{monitorTimer.collective ? 'Cronômetro coletivo' : 'Cronômetro por aluno'}</Badge>}
                   <span className="text-xs text-muted">Turma {className}</span>
-                  <span className="text-xs text-muted">{examKey}</span>
+                  <span className="min-w-0 break-all text-xs text-muted">{examKey}</span>
                   {applicationId && <span className="text-xs font-mono text-subtle">{applicationId.slice(0, 12)}</span>}
                 </div>
-                <h2 className="text-lg font-bold text-text">{applicationFinished ? 'Aplicação encerrada — pronta para correção' : applicationPrepared ? 'Aplicação preparada — ainda não iniciada' : 'Aplicação online em acompanhamento'}</h2>
-                <p className="text-sm text-muted">{applicationFinished ? 'A prova não está mais visível para os alunos. Nenhuma resposta pode ser enviada.' : applicationPrepared ? 'A prova ainda não aparece para os alunos. Inicie agora ou abra a sala de espera.' : 'A prova já está visível no portal do aluno enquanto permanecer ativa.'}</p>
+                <h2 className="text-lg font-bold text-text">{applicationFinished ? 'Aplicação encerrada — pronta para correção' : applicationPrepared ? 'Aplicação preparada — ainda não iniciada' : applicationCancelled ? 'Aplicação cancelada' : 'Aplicação online em acompanhamento'}</h2>
+                <p className="text-sm text-muted">{applicationFinished ? 'A prova não está mais visível para os alunos. Nenhuma resposta pode ser enviada.' : applicationPrepared ? 'A prova ainda não aparece para os alunos. Inicie agora ou abra a sala de espera.' : applicationCancelled ? 'A prova não aparece para os alunos e esta aplicação não muda mais. Para acompanhar outra, use “Trocar aplicação”.' : 'A prova já está visível no portal do aluno enquanto permanecer ativa.'}</p>
                 {applicationFinished && (
                   <div className="mt-3 flex items-start gap-2 rounded-lg border border-info/40 bg-info-soft px-3 py-2.5 text-sm text-info" role="status">
                     <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
@@ -1402,7 +1409,7 @@ export default function MonitorPage() {
                   </div>
                 )}
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">
                 <MonitorTimerCard finished={applicationFinished} timer={monitorTimer} timerEnabled={selectedConfig.timerEnabled !== false} format={fmt} />
                 <ApplicationTokenPanel applicationId={applicationId} requiresToken={!!selectedConfig.requiresToken} closed={applicationFinished || selectedConfig.status === 'cancelled'} legacyToken={selectedConfig.accessToken || ''} tokenIssuedAt={tokenIssuedAt} />
               </div>
@@ -1459,7 +1466,7 @@ export default function MonitorPage() {
           </div>
           {err && <p className="text-sm text-danger">Erro ao atualizar: {err.message}</p>}
           {rows.some((r) => r.networkSharedIp) && (
-            <p className="text-xs text-subtle" role="note">A rede da sala mostra o mesmo endereço para todos: o aviso de IP repetido fica desligado nesta prova.</p>
+            <p className="text-xs text-subtle" role="note">Muitos alunos aparecem com o mesmo endereço de rede (roteador da sala ou proxy do servidor): o aviso de IP repetido fica desligado nesta prova.</p>
           )}
           <MonitorStudentList
             rows={rows}

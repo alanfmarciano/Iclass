@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MonitorPage, { classifyKeystroke, drawSentence } from './MonitorPage'
 import { keystrokeLiveEmptyText, keystrokeLiveTitle } from '../../lib/keystrokeModes'
@@ -1048,13 +1048,13 @@ describe('[UC-TENTATIVA-005] MonitorPage · outro aparelho, troca de IP e IP rep
     expect(within(alice).getByText('Mesmo IP de Bruno')).toBeTruthy()
     const bruno = screen.getByText('Mesmo IP de Alice').closest('tr')
     expect(within(bruno).queryByText(/Entrou de outro aparelho/)).toBeNull()
-    expect(screen.queryByText(/A rede da sala mostra o mesmo endereço para todos/)).toBeNull()
+    expect(screen.queryByText(/Muitos alunos aparecem com o mesmo endereço de rede/)).toBeNull()
   })
 
   it('rede com NAT: nenhum "Mesmo IP de" e o aviso de que a rede mostra o mesmo endereço para todos', async () => {
     rowsForTest = ['ana', 'beto', 'caio', 'duda'].map((name) => ({ email: `${name}@x.local`, name, ip: '192.168.0.1', status: 'online', attemptInProgress: true, progress: '0/4', logs: [], sameIpAs: [], networkSharedIp: true }))
     renderMonitor()
-    expect(await screen.findByText(/A rede da sala mostra o mesmo endereço para todos/)).toBeTruthy()
+    expect(await screen.findByText(/Muitos alunos aparecem com o mesmo endereço de rede/)).toBeTruthy()
     expect(screen.queryByText(/Mesmo IP de/)).toBeNull()
   })
 
@@ -1090,7 +1090,7 @@ describe('[UC-TENTATIVA-005] MonitorPage · outro aparelho, troca de IP e IP rep
     rowsForTest = [{ email: 'ana@x.local', name: 'Ana', ip: '10.0.0.2', status: 'online', attemptInProgress: true, progress: '0/4', logs: [] }]
     renderMonitor()
     expect(await screen.findByText('10.0.0.2')).toBeTruthy()
-    expect(screen.queryByText(/Mesmo IP de|Entrou de outro aparelho|Mudou de IP|A rede da sala/)).toBeNull()
+    expect(screen.queryByText(/Mesmo IP de|Entrou de outro aparelho|Mudou de IP|Muitos alunos aparecem com o mesmo endereço/)).toBeNull()
   })
 })
 
@@ -1207,6 +1207,10 @@ describe('[UC-MONITOR-003] MonitorPage · barra por estado e controle só pela a
     </MemoryRouter>,
   )
   const controlCalls = () => mocks.post.mock.calls.filter(([url]) => /\/control$|server-exam-control/.test(url))
+  const monitorStatusCalls = () => mocks.get.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/admin/monitor-status/'))
+  // A aplicação aberta no quadro "Aplicação monitorada" (a faixa "Provas em andamento agora"
+  // lista as outras).
+  const monitoredApplication = () => screen.getByText('Aplicação monitorada').parentElement.querySelector('p')
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1243,8 +1247,64 @@ describe('[UC-MONITOR-003] MonitorPage · barra por estado e controle só pela a
     await waitFor(() => expect(controlCalls()).toHaveLength(1))
     expect(controlCalls()[0]).toEqual(['/api/admin/exam-applications/app-nova/control', { action: 'cancel' }])
     expect(mocks.toast.success).toHaveBeenCalled()
-    // A cancelada sai do Monitor, que passa para a outra aplicação ativa da turma.
+    // A cancelada fica na tela (ajuste 1 do C2): antes o Monitor pulava sozinho para outra
+    // aplicação da turma (na demonstração, outra preparada com o mesmo "Iniciar prova e
+    // avisar alunos") e a URL seguia com a cancelada.
+    await waitFor(() => expect(screen.getByTestId('monitor-action-bar')).toHaveAttribute('data-estado', 'cancelada'))
+    expect(screen.getByRole('heading', { name: 'Aplicação cancelada' })).toBeInTheDocument()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    const after = screen.getByTestId('monitor-action-bar')
+    expect(after).toHaveAttribute('data-estado', 'cancelada')
+    expect(within(after).queryByRole('button', { name: /Iniciar|Pausar|Retomar|Finalizar/ })).toBeNull()
+    expect(monitoredApplication()).toHaveTextContent('Avaliacao_Nova')
+    expect(monitorStatusCalls().every((url) => url.includes('app-nova'))).toBe(true)
+  })
+
+  it('link para uma aplicação cancelada: mostra a cancelada, sem controles, e não abre outra da turma', async () => {
+    mocks.liveApplications = applications.map((item) => (item.id === 'app-nova' ? { ...item, status: 'cancelled' } : item))
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/exam-applications?')) return { applications: mocks.liveApplications }
+      if (url.startsWith('/api/admin/monitor-status/')) return [elisa]
+      if (url.startsWith('/api/admin/question-reports/')) return { groups: [], totalOpen: 0 }
+      return {}
+    })
+    renderMonitor('examKey=Avaliacao_Nova&applicationId=app-nova')
+    const bar = await screen.findByTestId('monitor-action-bar')
+    await waitFor(() => expect(bar).toHaveAttribute('data-estado', 'cancelada'))
+    expect(screen.getByRole('heading', { name: 'Aplicação cancelada' })).toBeInTheDocument()
+    expect(monitoredApplication()).toHaveTextContent('Avaliacao_Nova')
+    expect(monitorStatusCalls().length).toBeGreaterThan(0)
+    expect(monitorStatusCalls().every((url) => url.includes('app-nova'))).toBe(true)
+  })
+
+  it('trocar de aplicação leva a escolha para a URL (recarregar volta a ela, não à do link antigo)', async () => {
+    let location = null
+    function Where() {
+      location = useLocation()
+      return null
+    }
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/exam-applications?courseId=')) return { applications }
+      if (url.startsWith('/api/admin/exam-applications?')) return { applications }
+      if (url.startsWith('/api/admin/monitor-status/')) return [elisa]
+      if (url.startsWith('/api/admin/question-reports/')) return { groups: [], totalOpen: 0 }
+      return {}
+    })
+    render(
+      <MemoryRouter initialEntries={['/monitor?courseId=C1&className=1DES&examKey=Avaliacao_Nova&applicationId=app-nova']}>
+        <Routes><Route path="/monitor" element={<><MonitorPage /><Where /></>} /></Routes>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByTestId('monitor-action-bar')).toHaveAttribute('data-estado', 'preparada'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Trocar aplicação' })) })
+    const chooser = await screen.findByText('Turma 1DES', { selector: 'h3' })
+    const option = within(chooser.closest('section')).getByRole('button', { name: /Avaliacao_Antiga/ })
+    await act(async () => { fireEvent.click(option) })
     await waitFor(() => expect(screen.getByTestId('monitor-action-bar')).toHaveAttribute('data-estado', 'ativa'))
+    const params = new URLSearchParams(location.search)
+    expect(params.get('applicationId')).toBe('app-antiga')
+    expect(params.get('examKey')).toBe('Avaliacao_Antiga')
+    expect(params.get('className')).toBe('1DES')
   })
 
   it('em andamento: Pausar vai pela aplicação, nunca pela rota antiga da turma', async () => {
