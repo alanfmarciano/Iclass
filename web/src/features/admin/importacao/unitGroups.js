@@ -27,13 +27,17 @@
 //   formam um curso.
 import { baseName, foldName, foldWithMap, humanize, shortPath, stemOf } from './materialText.js'
 import { warn } from './unitReport.js'
+import { pluralWord } from '../../../lib/plural.js'
 
 // topLevel: Map(pasta do topo -> arquivos); rootFiles: arquivos soltos na raiz; special:
 // Map(arquivo -> 'ficha'|'manifesto'|'indice'); roles: fileRoles(prepared); isModuleFolder,
 // isApostilaFile (extensão de apostila) e isForStudents (arquivo que o aluno vê sozinho na
 // Biblioteca: não é programa, estilo de página, arquivo de controle, imagem, página HTML
-// nem material do professor ou do simulador). Devolve { moduleGroups,
-// courseGroups } (sem ordenar) ou lança Error com code 'no_units' e o relatório.
+// nem material do professor ou do simulador). Devolve { moduleGroups, courseGroups,
+// leftovers } (sem ordenar) ou lança Error com code 'no_units' e o relatório. leftovers:
+// avisos { codigo, mensagem({ vistos, escondidos }), extra, files } que o plano completa
+// depois de montar a Biblioteca (vistos: para cada arquivo que os alunos veem nela, o nome do
+// módulo, ou '' na Biblioteca do curso; escondidos: quantos foram para ela escondidos).
 export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles, isModuleFolder, isApostilaFile, isForStudents, report }) {
   const { rotulos } = prepared
   const { folderRole, roleOfPath, isProfessorName, isSupportName } = roles
@@ -85,9 +89,12 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
           const subs = [...inner.keys()]
           const withApostila = subs.filter((sub) => inner.get(sub).some((file) => isApostilaIn(file, `${folder}/${sub}`)))
           const left = subs.filter((sub) => !withApostila.includes(sub) && !((withApostila.length || weak) && inner.get(sub).some(isForStudents)))
+          const leftFiles = left.flatMap((sub) => inner.get(sub))
           left.forEach((sub) => inner.delete(sub))
           if (left.length) {
-            notes.push(['pasta_papel_sem_modulo', `Pastas com nome de ${rotulos.modulo} dentro da pasta "${shortPath(folder)}" que não viraram módulo, por não terem apostila${withApostila.length || weak ? ' nem arquivo para baixar (PDF, planilha, documento)' : ''}: ${quoted(left)}. ${papel === 'imagens' ? `As imagens delas que nenhuma apostila cita ficaram de fora, como as outras da pasta "${shortPath(folder)}".` : `O que há nelas foi para a Biblioteca do curso, como os outros anexos da pasta "${shortPath(folder)}".`}`, { caminho: folder, nivel: withApostila.length ? 'aviso' : 'info' }])
+            // A frase de para onde foi o que havia nelas sai depois de montada a Biblioteca
+            // (leftoverDestination): só material do professor não foi para os alunos.
+            notes.push(['pasta_papel_sem_modulo', (destinos) => `Pastas com nome de ${rotulos.modulo} dentro da pasta "${shortPath(folder)}" que não viraram módulo, por não terem apostila${withApostila.length || weak ? ' nem PDF, planilha ou documento para os alunos' : ''}: ${quoted(left)}. ${leftoverDestination(papel, folder, destinos)}`, { caminho: folder, nivel: withApostila.length ? 'aviso' : 'info' }, leftFiles])
           }
         }
       }
@@ -129,15 +136,22 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
   if (!result.moduleGroups.length && !looseApostilas.length) {
     const weak = pass(true)
     if (weak.moduleGroups.length) result = weak
-  } else if (!looseApostilas.length && !result.moduleGroups.some((group) => group.files.some((file) => isApostilaIn(file, group.folder)))) {
+  } else if (result.moduleGroups.length && !result.moduleGroups.some((group) => group.files.some((file) => isApostilaIn(file, group.folder)))) {
     // Módulos sem nenhuma apostila ('SA1' só com PDF) e a apostila numa pasta de anexos do
     // topo ('Materiais/apostila.md'): ela vira módulo também, em vez de arquivo para baixar.
+    // O .md solto na raiz não conta como apostila: com pasta de módulo, ele vai escondido
+    // dos alunos (costuma ser planejamento do professor).
     const papel = pass(false, true)
     if (papel.moduleGroups.length > result.moduleGroups.length) result = papel
   }
   const { moduleGroups, notes } = result
   let { courseGroups } = result
-  notes.forEach(([codigo, mensagem, extra]) => warn(report, codigo, mensagem, extra))
+  // Aviso que depende de onde os arquivos foram parar: o plano o completa depois da Biblioteca.
+  const leftovers = []
+  notes.forEach(([codigo, mensagem, extra, files]) => {
+    if (typeof mensagem === 'function') leftovers.push({ codigo, mensagem, extra, files })
+    else warn(report, codigo, mensagem, extra)
+  })
   if (!moduleGroups.length && looseApostilas.length) {
     moduleGroups.push({ folder: '', files: looseRoot, numero: 1, titulo: '', padrao: false, raiz: true })
     warn(report, 'sem_modulos', `A pasta não tem pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...); as apostilas soltas viraram um módulo só.`)
@@ -153,10 +167,27 @@ export function groupUnitFolders({ topLevel, rootFiles, special, prepared, roles
     courseGroups = []
     warn(report, 'sem_apostila', `A pasta não tem apostila para os alunos (.md ou .html fora das pastas de anexos, imagens e do professor) nem pastas de ${rotulos.moduloPlural} (${prefix}1, ${prefix}2...); os arquivos entraram num módulo só, na Biblioteca dele.`)
   }
-  return { moduleGroups, courseGroups }
+  return { moduleGroups, courseGroups, leftovers }
 }
 
 const quoted = (names) => names.map((name) => `"${shortPath(name)}"`).join(', ')
+
+// Para onde foi o que havia nas pastas de módulo de uma pasta de papel que não viraram módulo
+// (vistos e escondidos: veja groupUnitFolders). Sem nada na Biblioteca dos alunos (só
+// material do professor, imagem que nenhuma apostila cita, página), a frase não diz que foi
+// para lá.
+function leftoverDestination(papel, folder, { vistos, escondidos }) {
+  const pasta = `"${shortPath(folder)}"`
+  const imagens = papel === 'imagens' ? `imagens delas que nenhuma apostila cita ficaram de fora, como as outras da pasta ${pasta}` : ''
+  if (!vistos.length) {
+    const equipe = escondidos ? ' (o que foi guardado na Biblioteca ficou escondido deles, em "Só para a equipe")' : ''
+    return `${imagens ? `As ${imagens}; n` : 'N'}ada delas foi para a Biblioteca dos alunos${equipe}.`
+  }
+  const modulos = [...new Set(vistos.filter(Boolean))]
+  if (!modulos.length && !imagens) return `O que há nelas foi para a Biblioteca do curso, como os outros anexos da pasta ${pasta}.`
+  const lugares = [vistos.includes('') ? 'do curso' : '', modulos.length ? `${pluralWord(modulos.length, 'do módulo', 'dos módulos')} ${quoted(modulos)}` : ''].filter(Boolean).join(' e ')
+  return `O que há nelas para os alunos foi para a Biblioteca ${lugares}${imagens ? `; as ${imagens}` : ''}.`
+}
 
 // Erro da pasta sem nada para os alunos (o plano também usa, depois de montar a Biblioteca).
 // htmlFalhou: apostilas HTML da pasta que não viraram unidade (sem conversor ou a conversão

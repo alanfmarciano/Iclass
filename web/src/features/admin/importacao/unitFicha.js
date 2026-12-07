@@ -46,13 +46,24 @@ function boldOnlyText(line) {
   return cleanInline(match[2]) || null
 }
 
-// Linha só em negrito que se lê como texto, não como título (o objetivo escrito inteiro numa
-// linha em negrito): termina como frase ('.', '!', '?', '…', ';') ou, sem texto antes na
-// seção, tem 10 palavras ou mais. '**Capacidades técnicas**' e '**Objetivo oficial da
-// UC**' continuam títulos.
-function boldReadsAsText(textValue, afterText) {
-  if (/[.!?…;]["'”’)\]]*$/u.test(textValue)) return true
-  return !afterText && textValue.split(/\s+/).filter(Boolean).length >= 10
+// Linha só em negrito, logo no começo da seção do objetivo, que se lê como texto, não como
+// título (o objetivo escrito inteiro numa linha em negrito): termina como frase ('.', '!',
+// '?', '…', ';') ou tem 10 palavras ou mais. '**Capacidades técnicas**' e '**Objetivo
+// oficial da UC**' continuam títulos. Depois de algum texto do objetivo, toda linha só em
+// negrito fecha a seção (uma observação em negrito não é objetivo).
+function boldReadsAsText(textValue) {
+  return /[.!?…;]["'”’)\]]*$/u.test(textValue) || textValue.split(' ').length >= 10
+}
+
+// Linha curta só em negrito que ficou sozinha na seção do objetivo (sem texto antes nem
+// depois): é o objetivo escrito sem ponto ('**Configurar e manter redes de computadores**'),
+// salvo quando parece rótulo: menos de 3 palavras ('**Geral**'), fim em ':' ou em contagem
+// ('**Capacidades técnicas: 13**') ou o começo de um rótulo de capacidade do perfil.
+function boldCanBeObjective(textValue, capacityLabels) {
+  if (textValue.split(' ').filter((word) => /\p{L}/u.test(word)).length < 3) return false
+  if (/:\s*[\d.,]*$/.test(textValue)) return false
+  const folded = foldLabel(textValue)
+  return !capacityLabels.some((label) => folded === label || folded.startsWith(`${label} `))
 }
 
 // Marcadores de item aceitos antes do código de uma capacidade: os do Markdown ('-', '*',
@@ -91,18 +102,28 @@ const VERSION_WORDS = new Set([
 // 'v2', 'ver3', 'versao2', 'rev1', 'revisao4' (a palavra sozinha também, antes do número).
 const VERSION_MARK = /^(?:v|ver|versao|rev|revisao)\d{0,3}$/
 const isVersionWord = (word) => VERSION_WORDS.has(word) || VERSION_MARK.test(word)
+// No título do topo ('Nome - SIGLA'), só a palavra de estado do documento não é sigla
+// ('**Versão 2 - FINAL**', '# Ficha - RASCUNHO'); a de idade e a revisão sem número podem
+// ser a sigla de verdade ('Ficha nova - NOVA', 'Revestimentos - REV').
+const TITLE_VERSION_WORDS = new Set([
+  'final', 'copia', 'copy', 'rascunho', 'revisada', 'revisado', 'atualizada', 'atualizado', 'definitiva', 'definitivo',
+  'corrigida', 'corrigido', 'backup', 'bkp', 'draft', 'versao', 'revisao',
+])
+// O fim de cópia entre parênteses no nome do arquivo: '(1)', '(cópia)', '(copy)'.
+const COPY_MARK = /^(?:\d{1,3}|c[oó]pia|copy)$/iu
 
 // Sigla no resto do nome do arquivo depois do prefixo da ficha ('RDX' de 'FICHA_UC_RDX.md'),
 // sem o fim de cópia ou de versão: o '(1)' do download repetido do Windows, '(cópia)', e
 // as palavras de versão no fim ('RDX_v2', 'RDX-final', 'RDX - Cópia', 'RDX_versao_2').
 // Número sem parênteses e sem marca de versão fica ('INF_101' dá INF101), e a primeira
-// palavra nunca sai (a sigla pode ser 'REV' ou 'NOVA').
+// palavra nunca sai (a sigla pode ser 'REV' ou 'NOVA'). Sem RegExp que volte atrás: o nome
+// de uma entrada de ZIP pode ter dezenas de milhares de caracteres.
 function siglaFromFileName(rest) {
-  let value = String(rest ?? '')
-  for (let round = 0; round < 4; round += 1) {
-    const next = value.replace(/\s*\(\s*(?:\d{1,3}|c[oó]pia|copy)\s*\)\s*$/iu, '')
-    if (next === value) break
-    value = next
+  let value = String(rest ?? '').trimEnd()
+  for (let round = 0; round < 4 && value.endsWith(')'); round += 1) {
+    const open = value.lastIndexOf('(')
+    if (open < 0 || !COPY_MARK.test(value.slice(open + 1, -1).trim())) break
+    value = value.slice(0, open).trimEnd()
   }
   const words = foldName(value.replace(/[()[\]]/g, ' ')).split(' ').filter(Boolean)
   while (words.length > 1) {
@@ -116,16 +137,25 @@ function siglaFromFileName(rest) {
 
 // Sigla num título do topo da ficha no formato 'Nome - SIGLA' (ou '–', '—', ou 'Nome
 // (SIGLA)'): a SIGLA é uma palavra só, em maiúsculas, com letras e números, e pelo menos
-// duas letras; versão não é sigla, nem do lado da SIGLA ('**FICHA DA UNIDADE - V2**',
-// '# Ficha - RASCUNHO') nem do lado do nome ('**Versão 2 - FINAL**', 'Rev. 3 - ABC').
+// duas letras; versão e estado do documento não são sigla ('**FICHA DA UNIDADE - V2**',
+// '**Versão 2 - FINAL**', '# Ficha - RASCUNHO'). O nome pode falar de versão ou de cópia
+// ('# Rev. 3 - ABC', '**Cópia - RDX**'): a SIGLA vale. Sem RegExp que volte atrás sobre o
+// título inteiro (um título com milhares de palavras não pode travar a leitura).
 function siglaFromTitle(value) {
   const clean = cleanInline(value)
-  const match = /^(.*\p{L}.*?)\s+[\u2013\u2014-]\s+(\p{Lu}[\p{Lu}\p{N}]{1,15})$/u.exec(clean)
-    || /^(.*\p{L}.*?)\s*\((\p{Lu}[\p{Lu}\p{N}]{1,15})\)$/u.exec(clean)
-  if (!match) return null
-  const sigla = match[2]
-  if ((sigla.match(/\p{L}/gu) || []).length < 2 || /^(?:V|VER|REV)\d/u.test(sigla) || isVersionWord(foldName(sigla))) return null
-  if (foldName(match[1]).split(' ').every((word) => isVersionWord(word) || /^\d{1,3}$/.test(word))) return null
+  let name = null
+  let sigla = ''
+  if (clean.endsWith(')')) {
+    const open = clean.lastIndexOf('(')
+    if (open > 0) { name = clean.slice(0, open); sigla = clean.slice(open + 1, -1) }
+  } else {
+    const space = clean.lastIndexOf(' ')
+    const dash = space - 1
+    if (dash > 1 && /^[\u2013\u2014-]$/.test(clean[dash]) && clean[dash - 1] === ' ') { name = clean.slice(0, dash - 1); sigla = clean.slice(space + 1) }
+  }
+  if (name === null || !/\p{L}/u.test(name) || !/^\p{Lu}[\p{Lu}\p{N}]{1,15}$/u.test(sigla)) return null
+  const folded = foldName(sigla)
+  if ((sigla.match(/\p{L}/gu) || []).length < 2 || /^(?:v|ver|versao|rev|revisao)\d/.test(folded) || TITLE_VERSION_WORDS.has(folded)) return null
   return codeOf(sigla, 16) || null
 }
 
@@ -142,7 +172,9 @@ function siglaFromTitle(value) {
 //   '| :---- |') e linha só em negrito ('**Objetivo**'). O objetivo é o texto da seção com
 //   um dos títulos do perfil (secoesObjetivo), até o título seguinte: '#' do mesmo nível
 //   ou acima (ou qualquer '#', quando a seção abriu sem '#'), tabela-título, ou linha só
-//   em negrito depois de algum texto do objetivo.
+//   em negrito depois de algum texto do objetivo. O objetivo escrito numa linha só em
+//   negrito vale: a frase (ou 10 palavras ou mais) logo no começo da seção e a linha curta
+//   que fica sozinha nela (boldReadsAsText e boldCanBeObjective).
 // - capacidades e conhecimentos: linhas que começam pelo código de um tipo do perfil
 //   seguido de número ('CT1', 'K1.3', e o código com letras no meio, que começa e termina
 //   em número, como 'EF09MA01' com o código 'EF'), em lista (marcadores do Markdown ou
@@ -260,6 +292,11 @@ export function parseFicha(markdown, prepared, { nomeArquivo = '' } = {}) {
   let inObjective = false
   let objectiveLevel = 0
   let objectiveTitle = ''
+  // Linhas curtas só em negrito no começo da seção do objetivo, ainda sem texto: viram o
+  // objetivo se a seção acabar sem outro texto (boldCanBeObjective, no fim).
+  const objectivePending = []
+  let lastPending = false
+  const capacityLabels = capacityTypes.map((item) => foldLabel(item.rotulo || '')).filter(Boolean)
   let titulo = ''
   let primeiroTitulo = ''
   let tituloSigla = null
@@ -288,6 +325,8 @@ export function parseFicha(markdown, prepared, { nomeArquivo = '' } = {}) {
     const line = lines[index]
     const kind = kinds[index]
     if (kind === 'codigo' || kind === 'separador') continue
+    const afterPending = lastPending
+    if (line.trim()) lastPending = false
     if (kind === 'titulo-tabela') {
       topo = false
       sectionTitle(cellsAt[index][0], 0)
@@ -318,14 +357,27 @@ export function parseFicha(markdown, prepared, { nomeArquivo = '' } = {}) {
         }
       }
     }
-    if (capacity) { topo = false; continue }
-    const bold = kind === 'texto' ? boldOnlyText(line) : null
-    // Dentro do objetivo, a linha só em negrito que se lê como texto é texto do objetivo (e
-    // não é campo da ficha nem título).
-    if (bold && inObjective && boldReadsAsText(bold, objective.length > 0)) {
+    if (capacity) {
+      // A linha curta em negrito logo acima das capacidades é o rótulo delas.
+      if (afterPending) objectivePending.pop()
       topo = false
-      objective.push(bold)
       continue
+    }
+    const bold = kind === 'texto' ? boldOnlyText(line) : null
+    // No começo da seção do objetivo, a linha só em negrito que se lê como texto é o objetivo
+    // (e não é campo da ficha nem título); a curta fica guardada, salvo o título do objetivo
+    // ('**Objetivo da UC**') e o campo da ficha ('**Turma: T1**').
+    if (bold && inObjective && !objective.length) {
+      if (boldReadsAsText(bold)) {
+        topo = false
+        objective.push(bold)
+        continue
+      }
+      const labelled = /^([^:]{1,60}):/.exec(bold)
+      if (!objectiveSections.has(foldLabel(bold)) && !(labelled && fieldsOf(foldLabel(labelled[1])).length)) {
+        objectivePending.push(bold)
+        lastPending = true
+      }
     }
     if (bold) {
       topTitle(bold)
@@ -393,7 +445,9 @@ export function parseFicha(markdown, prepared, { nomeArquivo = '' } = {}) {
     if (found && found.sigla) { sigla = found.sigla; siglaOrigem = 'arquivo' }
   }
   if (!sigla && tituloSigla) { sigla = tituloSigla; siglaOrigem = 'titulo' }
-  // A seção do objetivo sem texto lido: a descrição do curso fica vazia, e o professor sabe.
+  // O objetivo curto em negrito que ficou sozinho na seção; sem ele, a seção sem texto lido
+  // deixa a descrição do curso vazia, e o professor sabe.
+  if (objective !== null && !objective.length) objectivePending.filter((item) => boldCanBeObjective(item, capacityLabels)).forEach((item) => objective.push(item))
   if (objective !== null && !objective.length) {
     avisos.push({ codigo: 'ficha_objetivo_vazio', mensagem: `A ficha tem a seção "${clip(objectiveTitle, 60)}", mas nenhum texto foi lido nela; a descrição do curso ficou vazia. Confira o objetivo depois da importação.` })
   }

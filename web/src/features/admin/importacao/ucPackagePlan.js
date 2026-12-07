@@ -246,7 +246,7 @@ export async function planUnitPackage(source, options = {}) {
     return isContentFile(file) && !IMAGE_EXTENSIONS.has(ext) && !OTHER_IMAGE_EXTENSIONS.has(ext) && !HTML_EXTENSIONS.has(ext)
       && !['professor', 'simulador'].includes(roleOfPath(file.caminho.split('/'), '').role)
   }
-  const { moduleGroups, courseGroups } = groupUnitFolders({
+  const { moduleGroups, courseGroups, leftovers } = groupUnitFolders({
     topLevel, rootFiles, special, prepared, isModuleFolder, isApostilaFile, isForStudents, report,
     roles: { folderRole, roleOfPath, isProfessorName, isSupportName },
   })
@@ -637,10 +637,14 @@ export async function planUnitPackage(source, options = {}) {
     module.units = units
   }
 
-  // Módulo sem unidade (o aviso diz o que entrou nele, também quando a apostila HTML não virou
-  // unidade) e unidade sem nada para os alunos (recusada, como a pasta vazia: unitGroups.js).
-  // Só conta a apostila que virou unidade: a guardada num ZIP escondido não é dos alunos.
+  // Unidade sem nada para os alunos (recusada, como a pasta vazia: unitGroups.js; o relatório
+  // da recusa não fala de módulo criado) e módulo sem unidade (o aviso diz o que entrou nele,
+  // também quando a apostila HTML não virou unidade). Só conta a apostila que virou unidade:
+  // a guardada num ZIP escondido não é dos alunos.
   const forStudents = (module) => library.filter((item) => item.moduleId === module.id && !item.hidden && !item.dropped).length
+  if (!modules.some((module) => module.units.length || forStudents(module)) && !library.some((item) => item.moduleId === '' && !item.hidden)) {
+    throw noUnits(report, rotulos, prepared.profile.modulos.prefixos[0], modules.reduce((sum, module) => sum + module.apostilas.filter((apostila) => apostila.html).length, 0))
+  }
   // O módulo único da pasta sem apostila nenhuma já tem o aviso sem_apostila (unitGroups.js).
   modules.filter((module) => !module.units.length && !(module.group.semApostila && !module.apostilas.length)).forEach((module) => {
     const visible = forStudents(module)
@@ -655,9 +659,14 @@ export async function planUnitPackage(source, options = {}) {
       ? `o módulo entrou só com os arquivos para baixar (${formatCount(visible)} na Biblioteca dele).`
       : 'o módulo ficou vazio para os alunos (só tem o que está escondido deles); confira a pasta.'}`, { caminho: module.group.folder })
   })
-  if (!modules.some((module) => module.units.length || forStudents(module)) && !library.some((item) => item.moduleId === '' && !item.hidden)) {
-    throw noUnits(report, rotulos, prepared.profile.modulos.prefixos[0], modules.reduce((sum, module) => sum + module.apostilas.filter((apostila) => apostila.html).length, 0))
-  }
+  // O que havia nas pastas de módulo que não viraram módulo: onde os alunos o veem, ou se foi
+  // escondido deles (unitGroups.js).
+  const libraryOf = new Map(library.filter((item) => !item.dropped).flatMap((item) => item.members.map((file) => [file, item])))
+  leftovers.forEach(({ codigo, mensagem, extra, files: list }) => {
+    const placedItems = list.map((file) => libraryOf.get(file)).filter(Boolean)
+    const vistos = placedItems.filter((item) => !item.hidden).map((item) => (item.moduleId ? modules.find((module) => module.id === item.moduleId).name : ''))
+    warn(report, codigo, mensagem({ vistos, escondidos: placedItems.length - vistos.length }), extra)
+  })
 
   // Imagens que nenhuma apostila cita ficam de fora (o servidor também não grava mídia sem dono).
   files.forEach((file) => {

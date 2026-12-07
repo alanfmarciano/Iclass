@@ -298,14 +298,57 @@ describe('[UC-PACOTE-010] ficha: nome de cópia, objetivo em negrito, versão no
     // Sem ponto final, mas longo: também é texto.
     const longo = 'Desenvolver capacidades técnicas e socioemocionais para configurar e manter redes de exemplo'
     expect(read(`## Objetivo\n\n**${longo}**\n\n## Capacidades\n`).objective).toBe(longo)
-    // Depois do texto do objetivo, a frase em negrito continua o objetivo e o título curto fecha.
-    expect(read(`## Objetivo\n\nPrimeira parte.\n\n**Segunda parte, em destaque.**\n\n**Análise da turma**\n\nFora.\n`).objective).toBe('Primeira parte. Segunda parte, em destaque.')
+    // Depois do texto do objetivo, toda linha só em negrito fecha a seção, também a frase
+    // (uma observação em negrito não é objetivo).
+    expect(read('## Objetivo\n\nTexto do objetivo.\n\n**Observação: veja as capacidades abaixo.**\n\n**Capacidades técnicas**\n').objective).toBe('Texto do objetivo.')
+    expect(read(`## Objetivo\n\nPrimeira parte.\n\n**Segunda parte, em destaque.**\n\n**Análise da turma**\n\nFora.\n`).objective).toBe('Primeira parte.')
     // A frase em negrito do objetivo não vira campo da ficha, mesmo com "Rótulo: texto".
     const comRotulo = read('## Objetivo\n\n**Curso: formar técnicos de exemplo para redes pequenas.**\n')
     expect(comRotulo.objective).toBe('Curso: formar técnicos de exemplo para redes pequenas.')
     expect(comRotulo.fields.curso).toBeUndefined()
     // Título curto em negrito dentro da seção continua título (a seção seguinte não entra).
     expect(read('## Objetivo\n\nTexto do objetivo.\n\n**Capacidades técnicas**\n\nOutra coisa.\n').objective).toBe('Texto do objetivo.')
+  })
+
+  it('objetivo curto, sem ponto, numa linha só em negrito: vale quando fica sozinho na seção', () => {
+    // Na tabela-título da ficha real e com '#', até o título seguinte ou o fim do arquivo.
+    expect(read('| OBJETIVO OFICIAL DA UC |\n| :---- |\n\n**Configurar e manter redes de computadores**\n\n| CAPACIDADES |\n| :---- |\n', 'FICHA_UC_RDX.md'))
+      .toMatchObject({ objective: 'Configurar e manter redes de computadores', avisos: [] })
+    expect(read('## Objetivo\n\n**Configurar redes locais com segurança**\n\n## Capacidades\n').objective).toBe('Configurar redes locais com segurança')
+    expect(read('**Objetivo**\n\n**Configurar redes locais com segurança**\n').objective).toBe('Configurar redes locais com segurança')
+    // Um rótulo antes dele (título de objetivo do perfil) não entra.
+    expect(read('## Objetivo\n\n**Objetivo da UC**\n\n**Montar redes de exemplo**\n\n## Outra\n').objective).toBe('Montar redes de exemplo')
+    // Com texto depois, a linha curta em negrito é rótulo, não objetivo.
+    expect(read('## Objetivo\n\n**Montar redes de exemplo**\n\nTexto do objetivo.\n\n## Outra\n').objective).toBe('Texto do objetivo.')
+    // Rótulo sozinho (palavra curta, título de seção de capacidades com contagem, ou o rótulo
+    // das capacidades que vêm logo abaixo) não vira objetivo: a seção fica vazia, com aviso.
+    ;[
+      '## Objetivo\n\n**Geral**\n\n## Capacidades\n',
+      '**Objetivo**\n\n**Capacidades técnicas: 13**\n\n| CAPACIDADES |\n| :-- |\n',
+      '**Objetivo**\n\n**Capacidades técnicas de exemplo**\n\n• CT1 — Medir.\n',
+      '## Objetivo\n\n**Turma: T-EX01 da manhã**\n\n## Outra\n',
+    ].forEach((markdown) => {
+      const data = read(markdown, 'FICHA_UC_RDX.md')
+      expect([markdown, data.objective]).toEqual([markdown, ''])
+      expect(data.avisos.map((item) => item.codigo)).toEqual(['ficha_objetivo_vazio'])
+    })
+    expect(read('**Objetivo**\n\n**Capacidades técnicas de exemplo**\n\n• CT1 — Medir.\n').capacidades.map((item) => item.codigo)).toEqual(['CT1'])
+    // Só o rótulo logo acima das capacidades sai: a linha do objetivo antes dele fica.
+    expect(read('**Objetivo**\n\n**Configurar e manter redes**\n\n**Lista de exemplo**\n\n• CT1 — Medir.\n').objective).toBe('Configurar e manter redes')
+  })
+
+  it('nome de arquivo e título compridos não travam a leitura (sem tempo quadrático)', () => {
+    const espacos = ' '.repeat(60000)
+    const inicio = Date.now()
+    // Nome de entrada de ZIP comprido (o ZIP aceita até 65.535 bytes no nome).
+    expect(read('Texto.\n', `FICHA_UC_RDX${espacos}x.md`).sigla).toBe('RDXX')
+    expect(read('Texto.\n', `FICHA_UC_RDX${espacos}(x.md`).sigla).toBe('RDXX')
+    expect(read('Texto.\n', `FICHA_UC_RDX${espacos}(1)${espacos}.md`).sigla).toBe('RDX')
+    // Título do topo com milhares de palavras, com e sem o separador da sigla.
+    expect(read(`**${'a '.repeat(30000)}b**\n`).sigla).toBe(null)
+    expect(read(`# ${'a '.repeat(30000)}- RDX\n`).sigla).toBe('RDX')
+    expect(read(`# ${'a -'.repeat(20000)} RDX\n`).sigla).toBe('RDX')
+    expect(Date.now() - inicio).toBeLessThan(1000)
   })
 
   it('seção do objetivo sem texto lido: aviso, em vez de descrição vazia calada', async () => {
@@ -322,8 +365,8 @@ describe('[UC-PACOTE-010] ficha: nome de cópia, objetivo em negrito, versão no
     expect(plan.report.avisos.find((item) => item.codigo === 'ficha_objetivo_vazio')).toMatchObject({ nivel: 'aviso', caminho: 'FICHA_UC_RDX.md' })
   })
 
-  it('título com versão não dá sigla: "Versão 2 - FINAL", "Ficha - RASCUNHO", "Rev. 3 - ABC"', () => {
-    ;['**Versão 2 - FINAL**', '# Ficha da unidade - RASCUNHO', '# Rev. 3 - ABC', '**Ficha da unidade (FINAL)**', '# Versão final - XPTO', '# Ficha - REVISADA'].forEach((titulo) => {
+  it('título com versão não dá sigla: "Versão 2 - FINAL", "Ficha - RASCUNHO"', () => {
+    ;['**Versão 2 - FINAL**', '**V2 - FINAL**', '# Ficha da unidade - RASCUNHO', '**Ficha da unidade (FINAL)**', '# Ficha - REVISADA', '**Documento - DRAFT**', '# Ficha - VERSAO'].forEach((titulo) => {
       const data = read(`${titulo}\n\nTexto.\n`)
       expect([titulo, data.sigla]).toEqual([titulo, null])
       expect(data.avisos.map((item) => item.codigo)).toEqual(['ficha_sem_sigla'])
@@ -331,6 +374,11 @@ describe('[UC-PACOTE-010] ficha: nome de cópia, objetivo em negrito, versão no
     // O título certo do topo continua valendo, também depois de uma linha de versão.
     expect(read('**Versão 2 - FINAL**\n\n**Redes de Exemplo - RDX**\n')).toMatchObject({ sigla: 'RDX', siglaOrigem: 'titulo' })
     expect(read('# Nova ficha de Redes - RDX\n')).toMatchObject({ sigla: 'RDX', siglaOrigem: 'titulo' })
+    // O nome pode falar de versão ou de cópia; a SIGLA de verdade continua valendo (como antes
+    // do A5p), também a que parece palavra de idade ou de revisão sem número.
+    ;[['# Rev. 3 - ABC', 'ABC'], ['# Versão final - XPTO', 'XPTO'], ['**Cópia - RDX**', 'RDX'], ['**Ficha nova - NOVA**', 'NOVA'], ['# Revestimentos - REV', 'REV']].forEach(([titulo, sigla]) => {
+      expect([titulo, read(`${titulo}\n\nTexto.\n`)]).toMatchObject([titulo, { sigla, siglaOrigem: 'titulo', avisos: [] }])
+    })
   })
 
   it('o relatório mostra o turno que a ficha traz ("Turma / Turno")', async () => {

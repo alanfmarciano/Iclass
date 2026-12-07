@@ -55,8 +55,9 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    o fim de cópia ou de versão não conta: `FICHA_UC_RDX (1).md`, `FICHA_UC_RDX_v2.md`,
    `FICHA_UC_RDX-final.md` e `FICHA_UC_RDX - Cópia.md` também dão RDX); um título no topo
    no formato `**Nome - SIGLA**` (ou `# Nome - SIGLA`; a SIGLA tem ao menos duas letras, e
-   versão não conta, nem como SIGLA, `V2`, `REV3`, `FINAL`, `RASCUNHO`, nem como nome,
-   `**Versão 2 - FINAL**`). Nunca o cabeçalho de uma
+   versão ou estado do documento não é SIGLA: `V2`, `REV3`, `FINAL`, `RASCUNHO`, como em
+   `**Versão 2 - FINAL**`; o nome pode falar de versão ou de cópia, `# Rev. 3 - ABC` e
+   `**Cópia - RDX**` dão ABC e RDX). Nunca o cabeçalho de uma
    tabela (`| Código | Conhecimento |` é a lista de conhecimentos), nem quando ele cai no
    corpo da tabela (tabela sem `| :---- |` ou depois de uma linha de título): tabela com
    código de capacidade ou conhecimento na primeira coluna não tem campo. Uma palavra
@@ -68,9 +69,14 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    só em negrito (`**Objetivo**`); `**Objetivo:** texto` abre o objetivo com o texto da
    própria linha. A seção do objetivo (`Objetivo`, `Objetivos`, `Objetivo geral`,
    `Objetivo oficial da UC`...) vira a descrição do curso e vai até o próximo título; as
-   outras seções (análise da turma, lacunas, estratégias, conferência) não entram. Dentro
-   da seção, a linha só em negrito que se lê como frase (termina em ponto ou tem dez
-   palavras ou mais) é texto do objetivo, não título; a seção sem texto vira aviso.
+   outras seções (análise da turma, lacunas, estratégias, conferência) não entram. Logo no
+   começo da seção, a linha só em negrito que se lê como frase (termina em ponto ou tem dez
+   palavras ou mais) é texto do objetivo, não título; a linha curta só em negrito que fica
+   sozinha na seção também é o objetivo (`**Configurar e manter redes de computadores**`),
+   salvo rótulo: menos de três palavras, fim em `:` ou em contagem (`**Capacidades
+   técnicas: 13**`), começo de um rótulo de capacidade do perfil ou logo acima das
+   capacidades. Depois de algum texto do objetivo, a linha só em negrito fecha a seção. A
+   seção sem texto vira aviso.
    **Capacidades e conhecimentos** são linhas que começam pelo código (`CB1`, `CT1`,
    `CS2`, `K1.2`), em lista ou tabela: marcadores `-`, `*`, `+`, `•`, `◦`, `▪`, `·`, `–`
    ou lista numerada (`1.`, `1)`), com `—`, `–`, `-`, `:` ou `.` entre o código e o
@@ -184,7 +190,8 @@ ao IClass), no formato do [guia do material web](../../../docs/GUIA_MATERIAL_WEB
    basta) vira módulo só com os arquivos dela (e, sem nenhuma pasta, tudo vira um módulo
    só). Um `.md` dentro de `anexos/` vai como arquivo para baixar, não como apostila (com
    aviso no relatório), salvo quando a unidade não tem nenhuma apostila fora das pastas de
-   anexos e de imagens: na pasta do topo (`Materiais/apostila.md`, ou `imagens/apostila.md`,
+   anexos e de imagens (o `.md` solto na raiz não conta: com pasta de SA, ele vai escondido
+   dos alunos): na pasta do topo (`Materiais/apostila.md`, ou `imagens/apostila.md`,
    também ao lado de uma `SA1` só com PDF) a pasta vira o módulo e o `.md`, a unidade; numa
    pasta de SA (`SA1/anexos/apostila.md`) o `.md` vira a unidade dessa SA. O módulo da pasta
    do topo leva o nome da apostila; com várias, o nome da unidade, como as apostilas soltas
