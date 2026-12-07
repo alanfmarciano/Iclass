@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 import { ambiguousDollarNote, decodeText, firstHeading, markdownPassages } from './materialText'
 import { convertHtml } from './materialConverter'
 import { planUnitPackage, sourceFromMap } from './ucPackagePlan'
+import { markdownToHtml } from '../../../lib/contentMarkdown'
 
 const enc = (value) => new TextEncoder().encode(value)
 // UTF-8 relido como Latin-1 (montado aqui, para o arquivo não cair na varredura de
@@ -147,7 +148,7 @@ describe('[UC-PACOTE-201] .md igual ao HTML: código em HTML escrito, cerca em l
     expect(htmlTabela.markdown).toContain(`| ${broken('ção')} |`)
     expect(htmlTabela.avisos.map((item) => item.codigo)).toContain('codificacao_mista')
     // A mesma tabela escrita em HTML dentro do .md.
-    const tabelaHtml = `<table>\n<tr><td>${broken('é')}</td><td>é</td></tr>\n</table>`
+    const tabelaHtml = `<table>\n<tr><td>${broken('é')}</td><td>é</td></tr>\n<tr><td>${broken('ção')}</td><td>ção</td></tr>\n</table>`
     expect(fix(md(tabelaHtml)).text).toBe(md(tabelaHtml))
     // A célula trocada sem par na linha volta certa (no .md e no HTML).
     expect(fix(md(`| Item | Nota |\n| --- | --- |\n| A | ${broken('Descrição trocada')} |`)).text).toContain('\n| A | Descrição trocada |\n')
@@ -160,6 +161,84 @@ describe('[UC-PACOTE-201] .md igual ao HTML: código em HTML escrito, cerca em l
     const parts = markdownPassages('<div>\n<p>Um</p><p>Dois <b>três</b></p>\n</div>\n\nFim.\n')
     expect(parts.map((part) => part.text).join('')).toBe('<div>\n<p>Um</p><p>Dois <b>três</b></p>\n</div>\n\nFim.\n')
     expect(parts.filter((part) => part.kind === 'passage' && part.text.trim()).map((part) => [part.text.trim(), !!part.html])).toEqual([['Um', true], ['Dois <b>três</b>', true], ['Fim.', false]])
+  })
+})
+
+// Ajuste 2 da revisão: a tag escrita como texto numa página HTML, o código que o leitor mostra
+// como código no .md (recuado em item de lista e em citação, com duas crases, em mais de uma
+// linha), a tabela dentro de citação e o nome repetido certo em outra coluna da tabela.
+describe('[UC-PACOTE-201] .md igual ao HTML (ajuste 2): tag escrita como texto, código recuado e de crases, tabela em citação', () => {
+  const b = broken('ação')
+  const colado = 'Parágrafo colado com acentos trocados.'
+  const leitor = (markdown) => markdownToHtml(markdown, { leitor: true })
+  // O mesmo material em .md e em HTML, com um parágrafo colado trocado (que volta certo nos
+  // dois) e o código que precisa ficar como está (o leitor o mostra como código).
+  const both = (mdBody, htmlBody, keep) => {
+    const fromMd = fix(md(mdBody, broken(colado)))
+    const fromHtml = html(`${htmlBody}<p>${broken(colado)}</p>`)
+    expect(fromMd.text, mdBody).toContain(keep)
+    expect(fromMd.text).toContain(`\n${colado}\n`)
+    expect(fromMd).toMatchObject({ repaired: true, mixed: true })
+    expect(leitor(fromMd.text), mdBody).toMatch(/<code>[^<]*print\(|<code>[^<]*Ã/)
+    expect(fromHtml.markdown, htmlBody).toContain(keep)
+    expect(fromHtml.markdown).toContain(colado)
+  }
+
+  it('na página HTML, o texto trocado depois de uma tag escrita como texto (&lt;kbd&gt;) volta certo, como no .md (antes ficava trocado)', () => {
+    const frase = 'Não esqueça da instalação do editor.'
+    for (const tag of ['kbd', 'code', 'pre', 'samp']) {
+      const fromHtml = html(`<p>A tag &lt;${tag}&gt; aparece no texto. ${broken(frase)}</p>`)
+      expect(fromHtml.markdown, tag).toContain(`A tag \\<${tag}\\> aparece no texto. ${frase}`)
+      expect(fromHtml.avisos.map((item) => item.codigo)).not.toContain('codificacao_mista')
+      expect(fix(md(`A tag \`<${tag}>\` aparece no texto. ${broken(frase)}`)).text).toContain(`A tag \`<${tag}>\` aparece no texto. ${frase}`)
+    }
+    // A crase no texto da página HTML é texto (o conversor escreve \`): o trecho entre duas
+    // crases também volta certo.
+    expect(html(`<p>Use a crase: \`${broken('função')}\` vira código no Markdown.</p>`).markdown).toContain('Use a crase: \\`função\\` vira código no Markdown.')
+    // No título, na célula e no texto alternativo também.
+    const varios = html(`<h2>A tag &lt;pre&gt; e a ${broken('instalação')}</h2><table><tr><th>Tag</th><th>Uso</th></tr><tr><td>&lt;kbd&gt;</td><td>&lt;kbd&gt; ${broken('é a tecla')}</td></tr></table><p><img src="figura.png" alt="&lt;code&gt; ${broken('ação')}"></p>`)
+    expect(varios.markdown).toContain('## A tag \\<pre\\> e a instalação')
+    expect(varios.markdown).toContain('| \\<kbd\\> | \\<kbd\\> é a tecla |')
+    expect(varios.markdown).toContain('![\\<code\\> ação](figura.png)')
+  })
+
+  it('no .md, o código que o leitor mostra como código fica como está, como no HTML: recuado em item de lista e em citação, com duas crases e em mais de uma linha (antes o .md o corrigia)', () => {
+    both(`- Passo:\n\n      print("${b}")`, `<ul><li><p>Passo:</p><pre><code>print("${b}")</code></pre></li></ul>`, `print("${b}")`)
+    both(`> Passo:\n>\n>     print("${b}")`, `<blockquote><p>Passo:</p><pre><code>print("${b}")</code></pre></blockquote>`, `print("${b}")`)
+    both(`- A:\n  - B:\n\n  Volta ao A.\n\n      print("${b}")`, `<ul><li>A:<ul><li>B:</li></ul><p>Volta ao A.</p><pre><code>print("${b}")</code></pre></li></ul>`, `print("${b}")`)
+    both(`Use \`\`${b}\`\` no exemplo.`, `<p>Use <code>${b}</code> no exemplo.</p>`, b)
+    both(`Use \`\`a\`${b}\`\` no exemplo.`, `<p>Use <code>a\`${b}</code> no exemplo.</p>`, `a\`${b}`)
+    both(`Use \`print(\n"${b}")\` no exemplo.`, `<p>Use <code>print(\n"${b}")</code> no exemplo.</p>`, `"${b}")`)
+    // O texto do item com quatro espaços (menos que o item mais quatro) continua texto e volta certo.
+    expect(fix(md(`- Passo:\n\n    ${broken('Não esqueça da instalação.')}`)).text).toContain('\n    Não esqueça da instalação.\n')
+  })
+
+  it('a tabela dentro de citação é dividida em células, como no HTML: a linha trocada volta certa e a que explica a troca fica', () => {
+    const linhas = [['A', 'Está certa e é ótima, já é'], ['B', broken('Esta descrição está trocada')], ['C', `${broken('Em UTF-8, ação')} é`]]
+    const tabela = `> | Col | Descrição |\n> | --- | --- |\n${linhas.map(([a, d]) => `> | ${a} | ${d} |`).join('\n')}`
+    const fromMd = fix(md(tabela))
+    expect(fromMd.text).toContain('\n> | B | Esta descrição está trocada |\n')
+    expect(fromMd.text).toContain(`\n> | C | ${broken('Em UTF-8, ação')} é |\n`)
+    const fromHtml = html(`<blockquote><table><tr><th>Col</th><th>Descrição</th></tr>${linhas.map(([a, d]) => `<tr><td>${a}</td><td>${d}</td></tr>`).join('')}</table></blockquote>`)
+    expect(fromHtml.markdown).toContain('> | B | Esta descrição está trocada |')
+    expect(fromHtml.markdown).toContain(`> | C | ${broken('Em UTF-8, ação')} é |`)
+  })
+
+  it("o nome trocado repetido certo em outra coluna ('| José trocado | José |') volta certo, no .md e no HTML; a linha de exemplo fica numa apostila que fala da troca", () => {
+    const nomes = `| Nome | Nome no diário |\n| --- | --- |\n| ${broken('José')} | José |\n| Ana | Ana |`
+    expect(fix(md(nomes))).toMatchObject({ text: md(nomes.replace(broken('José'), 'José')), repaired: true })
+    const htmlNomes = `<table><tr><th>Nome</th><th>Nome no diário</th></tr><tr><td>${broken('José')}</td><td>José</td></tr><tr><td>Ana</td><td>Ana</td></tr></table>`
+    expect(html(htmlNomes).markdown).toContain('| José | José |')
+    // O parágrafo colado todo trocado que cita a codificação não explica a troca: o nome volta
+    // certo também com ele.
+    const colado = broken('Este parágrafo foi colado de um arquivo com a codificação errada: não, ação, função.')
+    expect(fix(md(colado, nomes)).text).toContain('\n| José | José |\n')
+    expect(html(`<p>${colado}</p>${htmlNomes}`).markdown).toContain('| José | José |')
+    // Uma linha de exemplo numa apostila que fala da troca (UTF-8 lido como Latin-1): fica.
+    const fala = 'Quando o arquivo em UTF-8 é aberto como Latin-1, os acentos aparecem trocados.'
+    const exemplo = `| Aparece como | Deveria ser |\n| --- | --- |\n| ${broken('é')} | é |`
+    expect(fix(md(fala, exemplo))).toMatchObject({ text: md(fala, exemplo), repaired: false, mixed: true })
+    expect(html(`<p>${fala}</p><table><tr><th>Aparece como</th><th>Deveria ser</th></tr><tr><td>${broken('é')}</td><td>é</td></tr></table>`).markdown).toContain(`| ${broken('é')} | é |`)
   })
 })
 
@@ -230,6 +309,17 @@ describe("[UC-PACOTE-201] conversor avisa 'cifrão ambíguo' (trecho entre cifr�
     const result = html('<p>A potência $P = V \\cdot I$, $x^2$ e $60 Hz$; a resistência $R$.</p><p>Custa R$ 10 e US$ 5.</p><p><code>echo $HOME R$</code> e <code>$a*2=R$</code></p><pre><code>total = $x*2=R$</code></pre>')
     expect(cifrao(result)).toBeUndefined()
     expect(ambiguousDollarNote('Texto com R$ 10.\n\n```\n$x*2=R$\n```\n\n    $y*3=R$\n')).toBe('')
+  })
+
+  // Ajuste 2 da revisão: antes, só o código de uma crase saía da conta, e o .md avisava o
+  // trecho dentro de <code>, <kbd>, ``...`` e do código recuado em item de lista.
+  it('o trecho dentro de código que o leitor mostra como código não é avisado, no .md e no HTML (<code>, <kbd>, duas crases, código em mais de uma linha e recuado em item de lista ou citação)', () => {
+    for (const texto of ['Use <code>$x*2=R$</code> aqui.\n', 'Tecle <kbd>$x*2=R$</kbd> aqui.\n', 'Use ``$x*2=R$`` aqui.\n', 'Use `total =\n$x*2=R$` aqui.\n', '- Passo:\n\n      total = $x*2=R$\n', '> Passo:\n>\n>     total = $x*2=R$\n']) {
+      expect(ambiguousDollarNote(texto), texto).toBe('')
+    }
+    expect(cifrao(html('<p>Use <code>$x*2=R$</code> e <kbd>$y*2=R$</kbd> aqui.</p>'))).toBeUndefined()
+    // Fora do código, continua avisando.
+    expect(ambiguousDollarNote('Use ``a`` e <kbd>b</kbd>; total $x*2=R$ 40.\n')).toContain('"$x*2=R$" (fica como texto)')
   })
 
   it("o parágrafo que só começa com uma tag ('<mark>Nota</mark>: ...') é avisado; o bloco HTML, que o leitor não lê como fórmula, não", () => {

@@ -9,10 +9,13 @@
 //   é decidido sozinho, como cada trecho do .md (markdownPassages.js); o bloco com acentos
 //   trocados (isSwappedPassage: a palavra, a frase ou o bloco todo) volta certo. O texto que
 //   explica a troca (fala de codificação e tem acento certo), o exemplo entre aspas, a célula
-//   que corrigida fica igual a outra da mesma linha (isExampleCell) e o código ficam como estão.
+//   que corrigida fica igual a outra da mesma linha numa tabela de exemplos (isExampleCell e
+//   keptExampleTables) e o código ficam como estão. O texto de cada nó vai com
+//   { markdown: false }: o DOM já separou o código, e a tag escrita como texto ('A tag
+//   &lt;kbd&gt; mostra uma tecla') ou a crase no texto não são código.
 // - Página só com o trecho ambíguo (a palavra em maiúsculas terminada em 'Ã' e as aspas, que
 //   pode ser texto certo): fica como está, com o aviso de conferir.
-import { decodeText, hasClearMojibake, hasMojibake, isExampleCell, isMixedMojibake, isSwappedPassage, repairPassage } from './materialText.js'
+import { decodeText, explainsSwap, hasClearMojibake, hasMojibake, isExampleCell, isMixedMojibake, isSwappedPassage, keptExampleTables, repairPassage } from './materialText.js'
 
 const SKIPPED = 'script, style, noscript, template'
 const CODE = 'pre, code, kbd, samp'
@@ -47,8 +50,9 @@ export function fixPageAccents(doc, body) {
     if (decoded.text !== value) result.fixed += 1
     return decoded.text
   }
+  const NODE = { ambiguous: true, markdown: false }
   const fixPassage = (value) => {
-    const next = repairPassage(value, { ambiguous: true })
+    const next = repairPassage(value, NODE)
     if (next !== value) result.fixed += 1
     return next
   }
@@ -76,19 +80,27 @@ export function fixPageAccents(doc, body) {
     if (!blocks.has(block)) blocks.set(block, [])
     blocks.get(block).push(node)
   })
+  const swapped = []
+  const examples = new Map() // célula-exemplo -> { table, row }
   blocks.forEach((nodes, block) => {
-    if (!isSwappedPassage(nodes.map((node) => node.data).join(''))) return
-    // A célula que, corrigida, fica igual a outra da mesma linha explica a troca: fica.
+    if (!isSwappedPassage(nodes.map((node) => node.data).join(''), NODE)) return
+    swapped.push(nodes)
+    // A célula que, corrigida, fica igual a outra da mesma linha pode explicar a troca.
     if (CELL.includes(block.localName) && block.parentElement) {
-      const repaired = nodes.map((node) => repairPassage(node.data, { ambiguous: true })).join('')
+      const repaired = nodes.map((node) => repairPassage(node.data, NODE)).join('')
       const others = Array.from(block.parentElement.children).filter((cell) => cell !== block && CELL.includes(cell.localName)).map((cell) => cell.textContent)
-      if (isExampleCell(repaired, others)) return
+      if (isExampleCell(repaired, others)) examples.set(nodes, { table: block.closest('table') || block.parentElement, row: block.parentElement })
     }
+  })
+  const talks = [...blocks.values()].some((nodes) => explainsSwap(nodes.map((node) => node.data).join(''), NODE))
+  const kept = keptExampleTables([...examples.values()], talks)
+  swapped.forEach((nodes) => {
+    if (examples.has(nodes) && kept.has(examples.get(nodes).table)) return
     nodes.forEach((node) => { node.data = fixPassage(node.data) })
   })
   labelled.forEach((el) => ATTRS.forEach((name) => {
     const value = el.getAttribute(name)
-    if (value && isSwappedPassage(value)) el.setAttribute(name, fixPassage(value))
+    if (value && isSwappedPassage(value, NODE)) el.setAttribute(name, fixPassage(value))
   }))
   result.mixed = [...textNodes, ...codeNodes].some((node) => hasMojibake(node.data))
   return result

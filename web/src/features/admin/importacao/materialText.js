@@ -215,31 +215,47 @@ const QUOTED_PIECE = new RegExp(QUOTED_PIECE_SOURCE, 'g')
 const PASSAGE_PIECE = new RegExp(`(${QUOTED_PIECE_SOURCE})|${MOJIBAKE_PIECE_SOURCE}`, 'g')
 // Trecho que fala da própria troca de acentos.
 const ENCODING_TALK = /utf-?8|latin-?1|iso-?8859|windows-?1252|cp-?1252|codifica|encoding|charset|mojibake|acentos? (?:trocad|errad|estranh|quebrad)|caracteres? (?:trocad|errad|estranh|quebrad)/
-const INLINE_CODE = /`[^`\n]*`/g
+// O texto fala da troca de acentos (UTF-8, Latin-1, codificação, 'acentos trocados'...).
+const talksAboutSwap = (text) => ENCODING_TALK.test(normalizeSearch(String(text)))
 // O texto sem o código (`código` e o HTML escrito <code>, <kbd>, <samp> e <pre>, splitCode):
 // cada pedaço de código vira `mark`.
 const withoutCode = (text, mark = ' ') => splitCode(text).map((part, index) => (index % 2 ? mark : part)).join('')
+// Os pedaços de um trecho: com { markdown: false } (o texto de um nó da página HTML, em que o
+// DOM já separou o código), o texto todo é texto: a tag escrita como texto ('A tag &lt;kbd&gt;
+// mostra uma tecla') e a crase não abrem código.
+const pieces = (text, markdown) => (markdown ? splitCode(text) : [text])
 
 // Um trecho (parágrafo, título, célula, item de lista) com acentos trocados para corrigir:
 // tem um trecho trocado sem dúvida fora do código e fora das aspas. A palavra ou a frase
 // trocada num parágrafo certo também conta (é corrigida só ela, repairPassage). Fica como
 // está só o trecho que explica a troca: fala de codificação (UTF-8, Latin-1, 'acentos
 // trocados'...) E tem também acento certo. O parágrafo todo trocado que cita a codificação
-// não tem acento certo e é corrigido. O código é o `código` e o HTML escrito <code>, <kbd>,
-// <samp> e <pre>, como no conversor de HTML (materialAccents.js).
-export function isSwappedPassage(text) {
-  const plain = withoutCode(String(text)).replace(QUOTED_PIECE, ' ')
+// não tem acento certo e é corrigido. No Markdown, o código é o `código` e o HTML escrito
+// <code>, <kbd>, <samp> e <pre>, como no conversor de HTML (materialAccents.js), que passa o
+// texto de cada nó com { markdown: false }.
+const plainText = (text, markdown) => pieces(String(text), markdown).filter((part, index) => index % 2 === 0).join(' ').replace(QUOTED_PIECE, ' ')
+export function isSwappedPassage(text, { markdown = true } = {}) {
+  const plain = plainText(text, markdown)
   if (!pieceCounts(plain).clear) return false
-  return !(ENCODING_TALK.test(normalizeSearch(plain)) && genuineAccents(plain) > 0)
+  return !(talksAboutSwap(plain) && genuineAccents(plain) > 0)
+}
+
+// Um trecho que explica a troca: fala dela (talksAboutSwap) e está escrito certo (tem acento
+// certo, ou não tem nenhum trecho trocado fora das aspas e do código). O parágrafo colado todo
+// trocado que cita 'codificação' não explica nada: ele mesmo é o texto trocado.
+export function explainsSwap(text, { markdown = true } = {}) {
+  const plain = plainText(text, markdown)
+  return talksAboutSwap(plain) && (genuineAccents(plain) > 0 || !pieceCounts(plain).clear)
 }
 
 // Os trechos trocados de um trecho voltam certos, fora do código e do exemplo entre aspas;
 // até três voltas (o texto que passou duas vezes pela troca). O trecho ambíguo ('IRMÃ' e as
 // aspas) só volta com { ambiguous: true }: quem chama já sabe que o trecho inteiro está trocado.
-export function repairPassage(text, { ambiguous = false } = {}) {
+// { markdown: false }: o texto de um nó da página HTML, sem código dentro (isSwappedPassage).
+export function repairPassage(text, { ambiguous = false, markdown = true } = {}) {
   let current = String(text)
   for (let round = 0; round < 3; round += 1) {
-    const next = splitCode(current).map((part, index) => (index % 2
+    const next = pieces(current, markdown).map((part, index) => (index % 2
       ? part
       : part.replace(PASSAGE_PIECE, (piece, quoted, offset) => {
         if (quoted) return piece
@@ -253,13 +269,28 @@ export function repairPassage(text, { ambiguous = false } = {}) {
 }
 
 // Célula de tabela que, corrigida, fica igual a outra célula da mesma linha ('| <trocado> | é |'):
-// é o exemplo de quem explica a troca, como o exemplo entre aspas, e fica como está. `others`
-// são os textos das outras células da linha (a comparação ignora crase, '*', '_' e tags, que
-// o HTML não tem no texto). Vale no .md e no HTML (materialAccents.js).
+// pode ser o exemplo de quem explica a troca, como o exemplo entre aspas. `others` são os
+// textos das outras células da linha (a comparação ignora crase, '*', '_' e tags, que o HTML
+// não tem no texto). Vale no .md e no HTML (materialAccents.js); quem decide se ela fica é
+// keptExampleTables.
 const cellText = (value) => String(value).replace(/<[^<>]*>|[`*_]/g, '').trim()
 export function isExampleCell(repaired, others) {
   const value = cellText(repaired)
   return !!value && others.some((other) => cellText(other) === value)
+}
+
+// As tabelas em que a célula-exemplo (isExampleCell) fica como está: todas, quando a apostila
+// explica a troca (talks: algum trecho dela explainsSwap); senão, só a tabela com duas ou mais
+// linhas assim (a tabela de exemplos, 'Aparece como | Deveria ser'). Uma linha só, numa
+// apostila que não explica a troca ('| José trocado | José |', o nome repetido em outra
+// coluna), é texto trocado e volta certa. `cells` é [{ table, row }] das células-exemplo.
+export function keptExampleTables(cells, talks) {
+  const rows = new Map()
+  cells.forEach(({ table, row }) => {
+    if (!rows.has(table)) rows.set(table, new Set())
+    rows.get(table).add(row)
+  })
+  return new Set([...rows].filter(([, set]) => talks || set.size >= 2).map(([table]) => table))
 }
 
 // O texto de um Markdown fora do código (bloco, `código` na linha e o HTML escrito <code>,
@@ -279,7 +310,7 @@ export function ambiguousDollarNote(markdown, { max = 5 } = {}) {
   const found = []
   for (const part of markdownPassages(markdown)) {
     if (part.kind !== 'passage' || part.html) continue
-    const spans = ambiguousDollarSpans(part.text.replace(INLINE_CODE, '`'), { max: 20 - found.length })
+    const spans = ambiguousDollarSpans(withoutCode(part.text, '`'), { max: 20 - found.length })
     found.push(...spans)
     if (found.length >= 20) break
   }
@@ -297,20 +328,30 @@ export function ambiguousDollarNote(markdown, { max = 5 } = {}) {
 
 // Texto (Markdown) com acentos certos e alguns trechos trocados: cada trecho (parágrafo,
 // título, item de lista, célula) é decidido sozinho (isSwappedPassage); o código fica como
-// está, e a célula que explica a troca (isExampleCell) também.
+// está, e a célula que explica a troca (isExampleCell e keptExampleTables) também.
 function repairMixedText(text) {
   const parts = markdownPassages(text)
+  const talks = parts.some((part) => part.kind === 'passage' && explainsSwap(part.text))
   const cells = new Map()
   parts.forEach((part) => {
     if (part.kind !== 'passage' || part.row === undefined) return
     if (!cells.has(part.row)) cells.set(part.row, [])
     cells.get(part.row).push(part)
   })
-  return parts.map((part) => {
-    if (part.kind !== 'passage' || !isSwappedPassage(part.text)) return part.text
-    const fixed = repairPassage(part.text, { ambiguous: true })
+  const tableOf = (part) => part.table ?? `linha ${part.row}`
+  const fixed = new Map()
+  const examples = new Set()
+  parts.forEach((part) => {
+    if (part.kind !== 'passage' || !isSwappedPassage(part.text)) return
+    const value = repairPassage(part.text, { ambiguous: true })
+    fixed.set(part, value)
     const others = part.row === undefined ? [] : cells.get(part.row).filter((cell) => cell !== part).map((cell) => cell.text)
-    return isExampleCell(fixed, others) ? part.text : fixed
+    if (isExampleCell(value, others)) examples.add(part)
+  })
+  const kept = keptExampleTables([...examples].map((part) => ({ table: tableOf(part), row: part.row })), talks)
+  return parts.map((part) => {
+    if (!fixed.has(part)) return part.text
+    return examples.has(part) && kept.has(tableOf(part)) ? part.text : fixed.get(part)
   }).join('')
 }
 

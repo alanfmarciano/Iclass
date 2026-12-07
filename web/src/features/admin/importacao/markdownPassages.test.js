@@ -27,6 +27,55 @@ describe('[UC-PACOTE-201] código no meio do texto (splitCode)', () => {
   })
 })
 
+// Ajuste 2 da revisão: o código na linha com duas ou mais crases, em mais de uma linha e com a
+// crase escapada, como o leitor (marked) o lê.
+describe('[UC-PACOTE-201] código de crases como no leitor (splitCode, ajuste 2)', () => {
+  it('abre com N crases e fecha na próxima sequência de exatamente N, também em outra linha', () => {
+    expect(splitCode('Use ``a`b`` e `c`.')).toEqual(['Use ', '``a`b``', ' e ', '`c`', '.'])
+    expect(splitCode('Use `print(\nx)` aqui.')).toEqual(['Use ', '`print(\nx)`', ' aqui.'])
+    expect(splitCode('a ``` b `` c ` d ``` e')).toEqual(['a ', '``` b `` c ` d ```', ' e'])
+    // Sequência sem par é texto; a crase e o '<' escapados com '\' também.
+    expect(splitCode('```a``b`')).toEqual(['```a``b`'])
+    expect(splitCode('Escreva \\` sozinho e `a`.')).toEqual(['Escreva \\` sozinho e ', '`a`', '.'])
+    expect(splitCode('Escreva \\``a` aqui.')).toEqual(['Escreva \\`', '`a`', ' aqui.'])
+    expect(splitCode('Use \\<code> e `x`.')).toEqual(['Use \\<code> e ', '`x`', '.'])
+    // O primeiro que aparece ganha: a tag dentro de `código` é código, e a crase dentro de <code>.
+    expect(splitCode('`<kbd>` e <code>`a`</code> fim')).toEqual(['', '`<kbd>`', ' e ', '<code>`a`</code>', ' fim'])
+  })
+
+  it('milhares de sequências de crases sem par, cada uma de um tamanho, em tempo linear', () => {
+    const texto = Array.from({ length: 2000 }, (_, index) => '`'.repeat(2000 - index)).join('a')
+    const inicio = performance.now()
+    expect(splitCode(texto)).toEqual([texto])
+    expect(splitCode(`${'`a'.repeat(100000)}`).join('')).toBe('`a'.repeat(100000))
+    expect(performance.now() - inicio).toBeLessThan(2000)
+  })
+})
+
+// Ajuste 2 da revisão: o código recuado dentro de item de lista e de citação e a tabela dentro de
+// citação, como no leitor.
+describe('[UC-PACOTE-201] código recuado em lista e em citação, tabela em citação (markdownPassages, ajuste 2)', () => {
+  it('o código recuado quatro espaços além do texto do item de lista ou da citação é código', () => {
+    expect(kinds('- Passo:\n\n      print(x)\n\nFim.\n')).toEqual([['passage', '- Passo:'], ['code', 'print(x)'], ['passage', 'Fim.']])
+    expect(kinds('> Passo:\n>\n>     print(x)\n')).toEqual([['passage', '> Passo:'], ['sep', '>'], ['code', '>     print(x)']])
+    expect(kinds('10. Passo:\n\n        print(x)\n')).toEqual([['passage', '10. Passo:'], ['code', 'print(x)']])
+    // Lista dentro de lista: a linha que volta ao item de fora vale para ele.
+    expect(kinds('- A:\n  - B:\n\n  Volta ao A.\n\n      print(x)\n')).toEqual([['passage', '- A:'], ['passage', '- B:'], ['passage', 'Volta ao A.'], ['code', 'print(x)']])
+    // Menos que o item mais quatro é texto do item; dentro do parágrafo, é continuação.
+    expect(kinds('- Passo:\n\n    texto do item\n')).toEqual([['passage', '- Passo:'], ['passage', 'texto do item']])
+    expect(kinds('- Passo:\n      continua\n')).toEqual([['passage', '- Passo:\n      continua']])
+    expect(kinds('> Texto\n>     continua\n')).toEqual([['passage', '> Texto\n>     continua']])
+  })
+
+  it("a tabela dentro de citação tem uma célula por trecho; os '>' ficam de fora; cada tabela tem o seu número", () => {
+    const texto = '> | A | B |\n> | --- | --- |\n> | 1 | 2 |\n\n| C |\n|---|\n| 3 |\n\n<table><tr><td>D</td></tr></table>\n'
+    const parts = markdownPassages(texto)
+    expect(parts.map((part) => part.text).join('')).toBe(texto)
+    expect(parts.filter((part) => part.kind === 'passage' && part.text.trim()).map((part) => [part.text.trim(), part.row, part.table])).toEqual([['A', 1, 1], ['B', 1, 1], ['1', 2, 1], ['2', 2, 1], ['C', 3, 2], ['3', 4, 2], ['D', 5, 3]])
+    expect(parts[0]).toEqual({ text: '> |', kind: 'sep' })
+  })
+})
+
 describe('[UC-PACOTE-201] blocos do Markdown (markdownPassages)', () => {
   it('cerca dentro de item de lista (com o recuo do item) e de citação é código', () => {
     expect(kinds('10. Passo:\n\n    ```\n    x = 1\n    ```\n\nFim.\n')).toEqual([['passage', '10. Passo:'], ['code', '```\n    x = 1\n    ```'], ['passage', 'Fim.']])

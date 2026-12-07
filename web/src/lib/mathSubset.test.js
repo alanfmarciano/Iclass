@@ -303,6 +303,22 @@ describe('[UC-CONTEUDO-201] cifrão de dinheiro: sigla de moeda colada no $ nunc
     })
   }
 
+  // A outra metade da mudança em relação ao AG7 (UC-CONTEUDO-004), registrada no ajuste 2 da
+  // revisão: a trava genérica das siglas (uma a três maiúsculas depois de espaço ou parêntese,
+  // que só deixava fechar com sinal de conta, sem palavra comum e sem preço logo depois) saiu.
+  // A sigla que não é moeda da lista não trava mais o cifrão: esses trechos eram texto e agora
+  // são fórmula (S, B e N também são grandeza ou unidade: entropia, campo, newton).
+  for (const [src, tex] of [
+    ['$x S$', 'x S'],
+    ['$10 B$', '10 B'],
+    ['$x N$', 'x N'],
+    ['$x = ABC$ 10', 'x = ABC'],
+  ]) {
+    it(`${JSON.stringify(src)} era texto e passa a ser fórmula (a sigla não é moeda da lista)`, () => {
+      expect(findInlineMath(src, ' ').tex).toBe(tex)
+    })
+  }
+
   it("'$' depois de letra nunca abre (R$, US$, A$, C$), nem o segundo de um '$$'", () => {
     for (const prev of ['R', 'S', 'A', 'C']) expect(findInlineMath('$x^2$', prev)).toBeNull()
     expect(mathStartIndex('R$ 10, US$ 5, A$ 7 e C$ 9')).toBe(-1)
