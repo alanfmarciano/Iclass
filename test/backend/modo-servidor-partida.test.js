@@ -10,7 +10,11 @@
 // rápido local e o primeiro acesso aceitavam qualquer pedido do loopback (no servidor,
 // qualquer visitante); 'https://localhost', 'https://*.escola.com.br' e a porta 0 viravam
 // endereço público; a recusa repetia o '?token=...' do endereço no registro do sistema; e
-// '/foo.bar', '/data.js' ou a apostila '.md' saíam por http.
+// '/foo.bar', '/data.js' ou a apostila '.md' saíam por http. Na revisão do N1b: o
+// '/api/../index.html' (e '/uploads/../index.html') ainda dava o index.html por http, o
+// endereço público aceitava nome ou IP só de dentro de uma rede (iclass.local, 10.x,
+// localhost.localdomain) e a porta 80, e no Windows o rodapé da recusa só falava do
+// /etc/iclass/iclass.env do servidor.
 //
 // O servidor de verdade num processo filho, atrás de um proxy https, fica em
 // modo-servidor-ponta-a-ponta.test.js.
@@ -105,6 +109,24 @@ test('[UC-SERVIDOR-005] ICLASS_URL_PUBLICA só com o nome de um site de verdade:
         ['https://[2001:db8::1]', /não tem um nome de site válido/],
         ['https://iclass.escola.com.br:0', /tem a porta 0, que não existe\. Tire a porta \(o https usa a 443\) ou escreva a porta certa/],
         ['https://iclass.escola.com.br:0/', /tem a porta 0/],
+        // Revisão do N1b: o localdomain do próprio servidor, nomes e IPs só de dentro de uma
+        // rede (ninguém chega pela internet nem há certificado do Let's Encrypt) e a porta 80.
+        ['https://localhost.localdomain', /aponta para o próprio servidor/],
+        ['https://iclass.local', /é um endereço só de dentro de uma rede \(nome terminado em \.local, \.localdomain, \.lan, \.internal ou \.home\.arpa, ou IP de rede interna.*\), e os alunos de casa não chegam por ele\. Use o endereço do site na internet/],
+        ['https://iclass.localdomain', /só de dentro de uma rede/],
+        ['https://sala3.escola.lan', /só de dentro de uma rede/],
+        ['https://iclass.internal', /só de dentro de uma rede/],
+        ['https://iclass.home.arpa', /só de dentro de uma rede/],
+        ['https://10.0.0.5', /só de dentro de uma rede/],
+        ['https://172.16.0.1', /só de dentro de uma rede/],
+        ['https://172.31.255.254', /só de dentro de uma rede/],
+        ['https://192.168.0.10', /só de dentro de uma rede/],
+        ['https://169.254.1.1', /só de dentro de uma rede/],
+        ['https://100.64.0.1', /só de dentro de uma rede/],
+        ['https://224.0.0.251', /só de dentro de uma rede/],
+        ['https://255.255.255.255', /só de dentro de uma rede/],
+        ['https://iclass.escola.com.br:80', /tem a porta 80, que é a do http \(o https usa a 443\)/],
+        ['https://iclass.escola.com.br:080', /tem a porta 80/],
     ];
     for (const [address, pattern] of refused) {
         const config = serverMode.serverConfig({ ...SERVER_ENV, ICLASS_URL_PUBLICA: address });
@@ -125,6 +147,13 @@ test('[UC-SERVIDOR-005] ICLASS_URL_PUBLICA só com o nome de um site de verdade:
         ['https://escolá.com.br', 'https://xn--escol-1qa.com.br', 'xn--escol-1qa.com.br'],
         ['https://203.0.113.5', 'https://203.0.113.5', '203.0.113.5'],
         ['https://iclass.escola.com.br:65535', 'https://iclass.escola.com.br:65535', 'iclass.escola.com.br:65535'],
+        ['https://iclass.escola.com.br:8080', 'https://iclass.escola.com.br:8080', 'iclass.escola.com.br:8080'],
+        ['https://local.escola.com.br', 'https://local.escola.com.br', 'local.escola.com.br'],
+        ['https://iclass.localizacao.com.br', 'https://iclass.localizacao.com.br', 'iclass.localizacao.com.br'],
+        ['https://172.15.0.1', 'https://172.15.0.1', '172.15.0.1'],
+        ['https://172.32.0.1', 'https://172.32.0.1', '172.32.0.1'],
+        ['https://100.63.0.1', 'https://100.63.0.1', '100.63.0.1'],
+        ['https://iclass.escola.test', 'https://iclass.escola.test', 'iclass.escola.test'],
     ];
     for (const [address, publicUrl, publicHost] of accepted) {
         const config = serverMode.serverConfig({ ...SERVER_ENV, ICLASS_URL_PUBLICA: address });
@@ -153,6 +182,21 @@ test('[UC-SERVIDOR-005] a mensagem da recusa não repete a consulta nem o "#" do
     // Usuário e senha continuam fora da mensagem, também junto com a consulta.
     const withUser = serverMode.bootRefusal({ ...SERVER_ENV, ICLASS_URL_PUBLICA: 'https://alan:senha-secreta@iclass.escola.com.br/?x=1' });
     assert.doesNotMatch(withUser, /alan|senha-secreta|x=1/);
+});
+
+test('[UC-SERVIDOR-005] no Windows (computador da escola), o rodapé da recusa diz onde ficam as variáveis ali; no servidor, o de sempre', () => {
+    const windows = serverMode.bootRefusal({ ICLASS_MODO: 'servidro' }, { platform: 'win32' });
+    assert.match(windows, /^O IClass não foi ligado: a configuração tem um problema\.\n- ICLASS_MODO="servidro" não é um modo do IClass\./);
+    assert.match(windows, /No computador da escola \(Windows\), as variáveis ficam em "Editar as variáveis de ambiente do sistema" \(procure "variáveis de ambiente" no menu Iniciar\): apague ICLASS_MODO ou use ICLASS_MODO=local\./);
+    // O caminho do servidor alugado continua, depois (quem roda o modo servidor no Windows
+    // por engano também sabe onde fica no Linux).
+    assert.ok(windows.indexOf('Windows') < windows.indexOf('/etc/iclass/iclass.env'));
+    for (const platform of ['linux', 'darwin']) {
+        const linux = serverMode.bootRefusal({ ICLASS_MODO: 'servidro' }, { platform });
+        assert.doesNotMatch(linux, /Windows|variáveis de ambiente/, platform);
+        assert.match(linux, /\nCorrija e ligue o IClass de novo\. No servidor alugado, a configuração fica no arquivo \/etc\/iclass\/iclass\.env; depois de corrigir, rode: sudo systemctl restart iclass$/, platform);
+    }
+    assert.equal(serverMode.bootRefusal({}, { platform: 'win32' }), null, 'modo local não é recusado');
 });
 
 // ---- utils/serverStart.js -----------------------------------------------------------------
@@ -330,6 +374,28 @@ test('[UC-SERVIDOR-010] modo servidor por http: GET/HEAD com ponto no nome, apos
             });
             assert.equal(res.status, 302, target);
             assert.equal(new URL(res.location).origin, PUBLIC, target);
+        }
+        // Revisão do N1b: '..' ou '.' depois de /api, /uploads, /imagens ou /assets (cru, %2e,
+        // %2f, '\' ou %5c) não escapa do redirecionamento. Antes, o express.static desfazia o
+        // caminho e '/api/../index.html' e '/uploads/../index.html' davam o index.html por http.
+        const dotted = [
+            '/api/../index.html', '/api/..%2findex.html', '/API/%2E%2E/index.html', '/api/.%2e/index.html', '/api/./../index.html',
+            '/api/x/../../index.html', '/api//../index.html', '/api/..\\index.html', '/api/..%5cindex.html', '/api/health/../../index.html',
+            '/uploads/../index.html', '/uploads/..%2findex.html', '/imagens/../index.html', '/assets/../index.html', '/api/./health', '/api/..',
+        ];
+        for (const target of dotted) {
+            for (const method of ['GET', 'HEAD']) {
+                const res = await new Promise((resolve, reject) => {
+                    http.request({ host: '127.0.0.1', port: server.address().port, path: target, method, agent: false }, response => {
+                        let text = '';
+                        response.on('data', chunk => { text += chunk; });
+                        response.on('end', () => resolve({ status: response.statusCode, location: response.headers.location, text }));
+                    }).on('error', reject).end();
+                });
+                assert.equal(res.status, 302, `${method} ${target}`);
+                assert.equal(new URL(res.location).origin, PUBLIC, `${method} ${target}`);
+                assert.doesNotMatch(res.text, /<html/i, `${method} ${target}: nada do app por http`);
+            }
         }
     } finally {
         await new Promise(resolve => server.close(resolve));

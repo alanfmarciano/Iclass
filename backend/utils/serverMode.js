@@ -16,8 +16,10 @@
 //   origem https ('https://iclass.escola.com.br'; porta explícita vale, a 0 não), sem
 //   caminho, consulta, '#' nem usuário, com o nome de um site de verdade (N1b: nada de
 //   localhost, IP do próprio servidor, '*', caractere fora de letras, números, '.' e '-',
-//   rótulo vazio, ponto no fim nem nome sem ponto). Vira publicUrl (sem barra no fim) e
-//   publicHost. A mensagem da recusa nunca repete usuário, senha, consulta nem '#'.
+//   rótulo vazio, ponto no fim nem nome sem ponto; revisão do N1b: nem nome ou IP só de
+//   dentro de uma rede, como .local, .localdomain, 10.x, 192.168.x e 169.254.x, nem a
+//   porta 80, que é a do http). Vira publicUrl (sem barra no fim) e publicHost. A
+//   mensagem da recusa nunca repete usuário, senha, consulta nem '#'.
 // - ICLASS_HOST: onde o IClass escuta. No servidor, só 127.0.0.1 (padrão) ou ::1: sem
 //   TLS próprio, escutar em outro endereço deixaria o IClass aberto para a internet sem a
 //   conexão segura. No modo local, o de sempre ('0.0.0.0'), ou o valor dado.
@@ -63,6 +65,9 @@ const MDNS_DISABLED_TEXT = 'Desligado no modo servidor: os alunos entram pelo en
 
 const REFUSAL_TITLE = 'O IClass não foi ligado: a configuração tem um problema.';
 const REFUSAL_FOOTER = 'Corrija e ligue o IClass de novo. No servidor alugado, a configuração fica no arquivo /etc/iclass/iclass.env; depois de corrigir, rode: sudo systemctl restart iclass';
+// No Windows (o computador da escola, onde a recusa só vem de um ICLASS_MODO errado), o
+// rodapé diz primeiro onde a variável fica ali; o do servidor alugado continua no fim.
+const REFUSAL_FOOTER_WINDOWS = 'Corrija e ligue o IClass de novo. No computador da escola (Windows), as variáveis ficam em "Editar as variáveis de ambiente do sistema" (procure "variáveis de ambiente" no menu Iniciar): apague ICLASS_MODO ou use ICLASS_MODO=local. No servidor alugado, a configuração fica no arquivo /etc/iclass/iclass.env; depois de corrigir, rode: sudo systemctl restart iclass';
 
 function envText(env, name) {
     const value = env && typeof env === 'object' ? env[name] : undefined;
@@ -79,6 +84,20 @@ function shown(value) {
 const PUBLIC_URL_EXAMPLE = 'https://iclass.escola.com.br';
 // Um rótulo do nome do site: letras, números e hífen no meio, até 63 caracteres.
 const SITE_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// Finais de nome que só existem dentro de uma rede (o mDNS do iclass.local, o localdomain
+// do próprio servidor, a rede de casa ou da empresa): ninguém chega por eles pela
+// internet, e o Let's Encrypt não dá certificado para eles.
+const INTERNAL_NAME_SUFFIXES = Object.freeze(['local', 'localdomain', 'lan', 'internal', 'home.arpa']);
+
+// IPv4 que não é endereço de site na internet: rede interna (10.x, 172.16.x a 172.31.x,
+// 192.168.x), a faixa das operadoras (100.64.x a 100.127.x), link local (169.254.x),
+// multicast, reservado e o 255.255.255.255. (127.x e 0.x são do próprio servidor.)
+function internalIpv4(host) {
+    if (net.isIP(host) !== 4) return false;
+    const [a, b] = host.split('.').map(Number);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+        || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || a >= 224;
+}
 
 // O endereço para a mensagem da recusa: nada quando tem '@' (usuário e senha), e cortado
 // no primeiro '?' ou '#' (a consulta e o fragmento podem levar um código de acesso; fica
@@ -89,16 +108,19 @@ function shownPublicUrl(raw) {
     return `="${shown(cut === -1 ? raw : `${raw.slice(0, cut + 1)}...`)}"`;
 }
 
-// O nome do site é de verdade? 'local' (o próprio servidor: localhost, 127.x, 0.x, ::1),
-// 'nome' (caractere fora de [a-z0-9.-], '*', rótulo vazio, ponto no começo ou no fim, nome
-// sem ponto, hífen na ponta do rótulo, comprido demais) ou null. O URL do Node já deixou
-// o nome em minúsculas, os acentos em xn-- e o IP escrito de outro jeito (2130706433,
-// 0x7f.1) na forma com pontos.
+// O nome do site é de verdade? 'local' (o próprio servidor: localhost,
+// localhost.localdomain, 127.x, 0.x, ::1), 'interno' (só de dentro de uma rede: .local,
+// .localdomain, .lan, .internal, .home.arpa, IP de rede interna, link local, multicast ou
+// reservado), 'nome' (caractere fora de [a-z0-9.-], '*', rótulo vazio, ponto no começo ou
+// no fim, nome sem ponto, hífen na ponta do rótulo, comprido demais) ou null. O URL do
+// Node já deixou o nome em minúsculas, os acentos em xn-- e o IP escrito de outro jeito
+// (2130706433, 0x7f.1) na forma com pontos.
 function publicHostProblem(hostname) {
     const host = String(hostname || '');
     const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
-    if (bare === 'localhost' || bare.endsWith('.localhost') || bare === '::1' || bare === '::') return 'local';
+    if (bare === 'localhost' || bare.endsWith('.localhost') || bare === 'localhost.localdomain' || bare === '::1' || bare === '::') return 'local';
     if (net.isIP(bare) === 4 && /^(127|0)\./.test(bare)) return 'local';
+    if (internalIpv4(bare) || INTERNAL_NAME_SUFFIXES.some(suffix => host.endsWith(`.${suffix}`))) return 'interno';
     if (!/^[a-z0-9.-]+$/.test(host) || host.length > 253) return 'nome';
     const labels = host.split('.');
     return labels.length >= 2 && labels.every(label => SITE_LABEL.test(label)) ? null : 'nome';
@@ -137,9 +159,16 @@ function parsePublicUrl(raw) {
     if (url.port === '0') {
         return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} tem a porta 0, que não existe. Tire a porta (o https usa a 443) ou escreva a porta certa, como https://iclass.escola.com.br:8443` };
     }
+    // A 80 é a do http (o Caddy só a usa para mandar ao https): https nela não abre.
+    if (url.port === '80') {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} tem a porta 80, que é a do http (o https usa a 443). Tire a porta ou escreva a porta certa, como https://iclass.escola.com.br:8443` };
+    }
     const hostProblem = publicHostProblem(url.hostname);
     if (hostProblem === 'local') {
         return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} aponta para o próprio servidor (localhost, 127.x ou 0.0.0.0), e os alunos não chegam por ele. Use o endereço do site que os alunos vão abrir, como ${PUBLIC_URL_EXAMPLE}` };
+    }
+    if (hostProblem === 'interno') {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} é um endereço só de dentro de uma rede (nome terminado em .local, .localdomain, .lan, .internal ou .home.arpa, ou IP de rede interna, como 10.x, 172.16.x a 172.31.x, 192.168.x e 169.254.x), e os alunos de casa não chegam por ele. Use o endereço do site na internet, como ${PUBLIC_URL_EXAMPLE}` };
     }
     if (hostProblem === 'nome') {
         return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} não tem um nome de site válido. Use o nome completo do site, só com letras, números, pontos e hífens (sem "*", sem espaço, sem ponto no começo ou no fim e sem ".."), como ${PUBLIC_URL_EXAMPLE}` };
@@ -228,11 +257,13 @@ function isServerMode() {
 
 // null, ou a mensagem que o boot mostra antes de sair (quem chama imprime e sai com código
 // diferente de zero): modo desconhecido, endereço público faltando ou inválido, host que
-// não é loopback, TEST_MODE=1 no modo servidor.
-function bootRefusal(env = process.env) {
+// não é loopback, TEST_MODE=1 no modo servidor. platform (padrão process.platform) só
+// escolhe o rodapé: no Windows, onde ficam as variáveis ali.
+function bootRefusal(env = process.env, { platform = process.platform } = {}) {
     const { problemas } = serverConfig(env);
     if (!problemas.length) return null;
-    return [REFUSAL_TITLE, ...problemas.map(problema => `- ${problema}`), REFUSAL_FOOTER].join('\n');
+    const footer = platform === 'win32' ? REFUSAL_FOOTER_WINDOWS : REFUSAL_FOOTER;
+    return [REFUSAL_TITLE, ...problemas.map(problema => `- ${problema}`), footer].join('\n');
 }
 
 // No modo servidor, confia nos cabeçalhos X-Forwarded-* só do loopback (o Caddy). No modo

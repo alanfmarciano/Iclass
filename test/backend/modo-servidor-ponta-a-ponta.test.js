@@ -7,7 +7,9 @@
 // em 0.0.0.0 com a CA local, o https na mesma porta e o nome na rede; não recusava a
 // configuração errada (nem o TEST_MODE com as senhas conhecidas); e o createApp não
 // confiava no proxy (o login do professor pelo https do Caddy dava 403, e os registros
-// guardavam 127.0.0.1 no lugar do IP do visitante).
+// guardavam 127.0.0.1 no lugar do IP do visitante). Na revisão do N1b: o vigia de rede de
+// 30 s (que no modo servidor criaria a CA local) é conferido pelos timers da partida, sem
+// esperar os 30 s; e o filho que não sai na recusa é morto no fim (não fica órfão).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
@@ -138,6 +140,21 @@ function externalIpv4() {
     return null;
 }
 
+// Os timers que o servidor registrou ao terminar a partida (linha "@@timers [...]" do
+// fixtures/server-sem-host-child.js).
+async function startedTimers(server) {
+    await proc.waitFor(() => /@@timers \[.*\]/.test(server.output()), { what: 'timers registrados na partida' });
+    return JSON.parse(/@@timers (\[.*\])/.exec(server.output())[1]);
+}
+
+// Espera o filho sair por até `ms`: { code, signal }, ou { code: null, signal: 'sem-sair' }.
+// Não sair (o código de antes, que não recusava) reprova logo, e o finally mata o filho.
+function exitWithin(server, ms) {
+    let timer;
+    const late = new Promise(resolve => { timer = setTimeout(() => resolve({ code: null, signal: 'sem-sair' }), ms); });
+    return Promise.race([server.exited, late]).finally(() => clearTimeout(timer));
+}
+
 test.after(() => {
     proc.killAll();
     temps.forEach(dir => fs.rmSync(dir, { recursive: true, force: true }));
@@ -156,16 +173,21 @@ test('[UC-SERVIDOR-005] servidor de verdade: configuração errada do modo servi
         const dataDir = tempDir('iclass-servidor-recusa-');
         const port = await proc.freePort();
         const server = proc.launch(CHILD, { dataDir, port, env: { ...SERVER_ENV, ...extra } });
-        const exit = await server.exited;
-        const output = server.output();
-        assert.equal(exit.code, 2, `${JSON.stringify(extra)}: ${output}`);
-        assert.match(output, /⛔ O IClass não foi ligado: a configuração tem um problema\./, JSON.stringify(extra));
-        assert.match(output, pattern, JSON.stringify(extra));
-        assert.match(output, /sudo systemctl restart iclass/);
-        assert.doesNotMatch(output, /segredo|porta \d+ já respondendo|Servidor IClass V3 iniciado/, JSON.stringify(extra));
-        assert.equal(await tcpOpens('127.0.0.1', port), false, `${JSON.stringify(extra)}: a porta não abriu`);
-        assert.equal(fs.existsSync(path.join(dataDir, 'tls')), false, 'sem CA local');
-        assert.equal(fs.existsSync(path.join(dataDir, 'runtime', 'control.token')), false, 'sem token da rota de controle');
+        try {
+            const exit = await exitWithin(server, 20000);
+            const output = server.output();
+            assert.equal(exit.code, 2, `${JSON.stringify(extra)}: ${output}`);
+            assert.match(output, /⛔ O IClass não foi ligado: a configuração tem um problema\./, JSON.stringify(extra));
+            assert.match(output, pattern, JSON.stringify(extra));
+            assert.match(output, /sudo systemctl restart iclass/);
+            assert.doesNotMatch(output, /segredo|porta \d+ já respondendo|Servidor IClass V3 iniciado/, JSON.stringify(extra));
+            assert.equal(await tcpOpens('127.0.0.1', port), false, `${JSON.stringify(extra)}: a porta não abriu`);
+            assert.equal(fs.existsSync(path.join(dataDir, 'tls')), false, 'sem CA local');
+            assert.equal(fs.existsSync(path.join(dataDir, 'runtime', 'control.token')), false, 'sem token da rota de controle');
+        } finally {
+            if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGKILL');
+            await server.exited;
+        }
     }
 });
 
@@ -242,6 +264,11 @@ test('[UC-SERVIDOR-007] servidor de verdade atrás de um proxy https: professor 
         if (lan) assert.equal(await tcpOpens(lan, port), false, `não escuta em ${lan}`);
         assert.equal(await tcpOpens('127.0.0.1', port), true);
         assert.doesNotMatch(server.output(), /Nome na rede: .*\(ativo\)/);
+        // Sem o vigia de rede de 30 s: no modo servidor ele criaria a CA local em DATA_DIR/tls
+        // na primeira volta (o teste não espera os 30 s; confere o timer do servidor).
+        const timers = await startedTimers(server);
+        assert.ok(timers.length > 0, JSON.stringify(timers));
+        assert.equal(timers.includes('network-watch'), false, `sem o vigia de rede no modo servidor: ${JSON.stringify(timers)}`);
 
         server.child.kill('SIGTERM');
         const exit = await server.exited;
@@ -301,6 +328,7 @@ test('[UC-SERVIDOR-008] modo local sobe como antes: http e https na mesma porta 
         assert.notEqual(page.status, 302);
         const lan = externalIpv4();
         if (lan) assert.equal(await tcpOpens(lan, port), true, `escuta também em ${lan} (0.0.0.0, como antes)`);
+        assert.ok((await startedTimers(server)).includes('network-watch'), 'o vigia de rede de 30 s continua no modo local');
 
         server.child.kill('SIGTERM');
         const exit = await server.exited;

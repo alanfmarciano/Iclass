@@ -2,7 +2,7 @@
 
 Modo servidor (fase 4, trilha N; decisão do Alan de 06/12/2026, "Eu vou hospedar em uma nuvem"): além da instalação no computador da escola (modo local, que continua igual), o IClass roda num servidor Linux alugado, atrás de um proxy com HTTPS (Caddy nas portas 80 e 443, repassando para `127.0.0.1:3000`), para a sala de aula e para as aulas online. Tudo do modo servidor mora em `backend/utils/serverMode.js`; a política de acesso do painel (`backend/utils/networkPolicy.js`) só chama. Prefixos desta trilha: `UC-SERVIDOR` (modo servidor e scripts do servidor) e `UC-ARQUIVO` (links de arquivo sem a sessão).
 
-Até a J0, o `server.js` ainda não liga o modo servidor (o N1b liga a recusa do boot, o host de escuta, o `applyToApp`, os tempos e o desligamento da CA local e do mDNS): os testes montam o modo servidor pelo ambiente e chamam `applyToApp` no app de teste.
+Desde o N1b, o `server.js` liga o modo servidor (a recusa do boot, o host de escuta, o `applyToApp` no `createApp`, os tempos e o desligamento da CA local, do vigia de rede e do mDNS): casos UC-SERVIDOR-005 a 010 em `servidor-partida.md`. Os testes do N1a (001 a 004) montam o modo servidor pelo ambiente e chamam `applyToApp` no app de teste.
 
 Fase 4, trilha N. Os números de 001 a 049 ficam para o modo servidor dentro do IClass (N1 a N4: `serverMode.js`, política de rede, links de arquivo). De 050 em diante, os scripts do servidor (N8): `scripts/servidor/` e o passo a passo `docs/SERVIDOR.md`.
 
@@ -39,7 +39,7 @@ Modo desconhecido é tratado como servidor (o mais fechado) até o boot recusar.
 - Estado: automatizado
 - Atores: quem instala o servidor
 - Telas: console e registro do sistema (`journalctl -u iclass`)
-- APIs: `bootRefusal(env)` de `backend/utils/serverMode.js` (o `server.js` imprime e sai com código diferente de zero depois da J0, no N1b)
+- APIs: `bootRefusal(env)` de `backend/utils/serverMode.js` (desde o N1b, o `startServer` do `server.js` imprime e sai com o código 2 antes de abrir a porta: UC-SERVIDOR-005)
 - Testes: `modo-servidor-config.test.js`
 
 ### Dado

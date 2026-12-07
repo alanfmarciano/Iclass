@@ -66,11 +66,15 @@
 //   settings.network.adminAccess: 'local' trancaria todos para fora, e 'rede-sem-https'
 //   deixaria a senha passar em http.
 // - Pedido sem cifra (o proxy mandou X-Forwarded-Proto: http, ou alguém no próprio
-//   servidor sem o proxy): todo GET/HEAD fora de /api, /assets, /uploads e /imagens vai
-//   para o endereço público (302, com o mesmo caminho; N1b: também '/foo.bar', '/data.js',
-//   a apostila '.md' e caminho estranho, tudo o que cairia no index.html ou noutro arquivo
-//   do app), e a entrada do aluno e todo pedido de professor recebem o 403 do contrato 9
-//   com httpsUrl = endereço público. O resto segue: o /api/health (monitoramento) responde.
+//   servidor sem o proxy e sem o cabeçalho): todo GET/HEAD fora de /api, /assets, /uploads
+//   e /imagens vai para o endereço público (302, com o mesmo caminho; N1b: também
+//   '/foo.bar', '/data.js', a apostila '.md' e caminho estranho, como '/api/../index.html',
+//   tudo o que cairia no index.html ou noutro arquivo do app), e a entrada do aluno e todo
+//   pedido de professor recebem o 403 do contrato 9 com httpsUrl = endereço público. O
+//   resto segue: o /api/health (monitoramento) responde.
+// - O trust proxy do loopback confia em todo processo do próprio servidor: quem já entrou
+//   no servidor (SSH) pode mandar X-Forwarded-Proto e X-Forwarded-For direto na porta do
+//   IClass. É o limite do desenho (o Caddy fala com o IClass pelo loopback).
 // - As trocas de regra dos testes (createApp({ network })) não valem no modo servidor:
 //   as regras vêm só do serverMode.js.
 // ---------------------------------------------------------------------------
@@ -292,12 +296,23 @@ function looksLikePage(req) {
     return !last.includes('.') || last.endsWith('.html');
 }
 
+// Caminho com um segmento '.' ou '..' (cru, como %2e ou com '\' ou %2f no lugar da barra):
+// o express.static (send) desfaz o caminho e entregaria um arquivo do app
+// ('/api/../index.html', '/uploads/..%2findex.html' viram o index.html).
+function hasDotSegment(pathName) {
+    let decoded = pathName;
+    try { decoded = decodeURIComponent(pathName); } catch (error) { decoded = pathName; }
+    return [pathName, decoded].some(text => text.split(/[\\/]/).some(segment => segment === '.' || segment === '..'));
+}
+
 // Modo servidor por http (N1b): GET/HEAD que não é da API nem dos arquivos (/assets,
 // /uploads, /imagens), seja qual for o nome (com ponto, sem extensão, maiúsculas, barras
-// a mais): vai para o endereço público.
+// a mais), e todo caminho com '.' ou '..' (mesmo começando com /api ou /uploads): vai
+// para o endereço público.
 function isServerModeRedirect(req) {
     if (!isReadMethod(req)) return false;
     const pathName = lowerPath(req);
+    if (hasDotSegment(pathName)) return true;
     if (pathName === '/api' || pathName.startsWith('/api/')) return false;
     return !/^\/(assets|uploads|imagens)(\/|$)/.test(pathName);
 }

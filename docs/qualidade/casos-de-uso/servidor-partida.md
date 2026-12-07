@@ -22,13 +22,16 @@ O IClass liga (`node backend/server.js`, pelo supervisor e pela unidade `iclass.
 - O console mostra "⛔ O IClass não foi ligado: a configuração tem um problema.", um problema por linha dizendo o que fazer, onde corrigir (`/etc/iclass/iclass.env`) e o comando para ligar de novo (`sudo systemctl restart iclass`).
 - `ICLASS_URL_PUBLICA` que aponta para o próprio servidor (`localhost`, `*.localhost`, `127.x`, `0.0.0.0`, `0`, `::1`, também escrito como `2130706433` ou `0x7f.1`): "... aponta para o próprio servidor (localhost, 127.x ou 0.0.0.0), e os alunos não chegam por ele. Use o endereço do site que os alunos vão abrir, como https://iclass.escola.com.br".
 - Nome que não é de site (`*`, `_`, `$`, IPv6, `..`, ponto no começo ou no fim, nome sem ponto como `https://iclass`, hífen na ponta do rótulo, rótulo com mais de 63 letras): "... não tem um nome de site válido. Use o nome completo do site, só com letras, números, pontos e hífens (sem "*", sem espaço, sem ponto no começo ou no fim e sem ".."), como https://iclass.escola.com.br".
-- Porta 0: "... tem a porta 0, que não existe. Tire a porta (o https usa a 443) ou escreva a porta certa, como https://iclass.escola.com.br:8443".
+- `localhost.localdomain` também aponta para o próprio servidor.
+- Endereço só de dentro de uma rede (nome terminado em `.local`, `.localdomain`, `.lan`, `.internal` ou `.home.arpa`; IP de rede interna `10.x`, `172.16.x` a `172.31.x`, `192.168.x`, a faixa das operadoras `100.64.x` a `100.127.x`, link local `169.254.x`, multicast, reservado e `255.255.255.255`): "... é um endereço só de dentro de uma rede (...), e os alunos de casa não chegam por ele. Use o endereço do site na internet, como https://iclass.escola.com.br". Ninguém chega por eles pela internet, e o Let's Encrypt não dá certificado para eles.
+- Porta 0: "... tem a porta 0, que não existe. Tire a porta (o https usa a 443) ou escreva a porta certa, como https://iclass.escola.com.br:8443". Porta 80 (também `:080`): "... tem a porta 80, que é a do http (o https usa a 443). ...".
+- No Windows (o computador da escola, onde a recusa só vem de um `ICLASS_MODO` errado), o rodapé diz antes onde ficam as variáveis ali ("Editar as variáveis de ambiente do sistema", pelo menu Iniciar: apagar `ICLASS_MODO` ou usar `ICLASS_MODO=local`); o caminho do servidor alugado continua no fim.
 - O valor do endereço aparece até o primeiro `?` ou `#`, com a marca `?...` ou `#...` no lugar do resto (a consulta e o fragmento podem levar um código de acesso); com `@` (usuário e senha), o valor não aparece.
 
 ### Então — servidor e persistência
 - O processo sai com o código 2 (configuração): o supervisor não tenta de novo e a unidade do systemd também não (`RestartPreventExitStatus=2`).
 - A porta não chega a abrir, a pasta `tls` (CA local) não é criada e o token da rota de controle (`runtime/control.token`) não é gravado.
-- Continuam valendo os nomes de verdade: com acento (vira `xn--`), com hífen no meio, IP público, porta escolhida (`:8443`, `:65535`).
+- Continuam valendo os nomes de verdade: com acento (vira `xn--`), com hífen no meio, IP público (também `172.15.x`, `172.32.x`, `100.63.x`, fora das faixas internas), nome que só contém "local" no meio (`local.escola.com.br`), porta escolhida (`:8080`, `:8443`, `:65535`).
 
 ### Segurança e bordas
 Modo local e servidor bem configurado não são recusados. Um `ICLASS_MODO` com erro de digitação dá só esse problema.
@@ -51,7 +54,8 @@ O `startServer` abre a porta e liga o nome na rede; o `createApp` monta o app.
 Nada muda na tela.
 
 ### Então — servidor e persistência
-- Modo servidor: escuta sempre no loopback da configuração (`127.0.0.1`, ou `::1` com `ICLASS_HOST=::1`), mesmo que quem chama peça `0.0.0.0`; servidor `http` simples (sem a porta dupla http e https e sem criar a CA local em `DATA_DIR/tls`, nem o aviso de "conexão segura indisponível"), com `keepAliveTimeout` 130000, `headersTimeout` 135000 e `requestTimeout` 3600000; nome na rede desligado com o motivo `modo-servidor`, mesmo com `ICLASS_MDNS=1`; sem o vigia de rede de 30 s (que criaria a CA local).
+- Modo servidor: escuta sempre no loopback da configuração (`127.0.0.1`, ou `::1` com `ICLASS_HOST=::1`), mesmo que quem chama peça `0.0.0.0`; servidor `http` simples (sem a porta dupla http e https e sem criar a CA local em `DATA_DIR/tls`; o `createListener` não avisa que o https não pôde ser preparado, porque nem tenta), com `keepAliveTimeout` 130000, `headersTimeout` 135000 e `requestTimeout` 3600000; nome na rede desligado com o motivo `modo-servidor`, mesmo com `ICLASS_MDNS=1`; sem o vigia de rede de 30 s (que criaria a CA local).
+- A faixa do console (`printBanner`) ainda é a do modo local: mostra "⚠️ Conexão segura indisponível." e o IP da rede com `https://`, que no modo servidor não abre. Trocar pela URL pública é do N3 (endereço público na faixa, no QR e no endereço da sala).
 - O `createApp` liga sozinho o trust proxy do loopback (`app.get('trust proxy') === 'loopback'`): o `X-Forwarded-Proto: https` do proxy de loopback vale como conexão segura.
 - Modo local: o mesmo de antes. Host pedido pelos testes, `ICLASS_HOST` ou `0.0.0.0`; porta dupla com a CA local; tempos padrão do Node; nome na rede pelas regras de antes (`TEST_MODE`, `ICLASS_MDNS=0` e o `node --test` desligam, `ICLASS_MDNS=1` liga, `ICLASS_MDNS_PORT` troca a porta, `ICLASS_TEST_MDNS_SINK` só com `TEST_MODE`); trust proxy desligado.
 - `listenWithRetry`: porta ocupada falha na hora; logo depois de um reinício (`ICLASS_RESTARTED=1` ou reinício do supervisor), tenta de novo até 5 vezes.
@@ -72,11 +76,15 @@ Professor e aluna entram pelo https do proxy; depois tentam pelo http do proxy e
 
 ### Então — interface
 - Pelo https: o professor entra e usa o painel (`whoami`), a conexão aparece segura (`secure: true`, `thisComputer: false`, `tlsAvailable: true`, `httpsUrl` = endereço público), o nome na rede aparece desligado com o motivo `modo-servidor`, e a aluna entra.
-- Pelo http (o proxy mal configurado ou alguém no próprio servidor): o login do professor e o da aluna recebem 403 `https-required` com o endereço público; a sessão aberta pelo https não serve por http; `/sistema`, `/foo.bar` e `/aluno?x=1` vão para o endereço público com o mesmo caminho (302). O `/api/health` responde por http.
+- Pelo http (o proxy mal configurado, ou alguém no próprio servidor que fala direto com a porta do IClass sem mandar `X-Forwarded-Proto: https`): o login do professor e o da aluna recebem 403 `https-required` com o endereço público; a sessão aberta pelo https não serve por http; `/sistema`, `/foo.bar` e `/aluno?x=1` vão para o endereço público com o mesmo caminho (302). O `/api/health` responde por http.
 
 ### Então — servidor e persistência
 - Os registros de entrada (`loginLogs`) guardam o IP do visitante que o proxy mandou (`203.0.113.77`, e `198.51.100.23` com o proxy que acrescenta no fim), nunca o `127.0.0.1` do proxy nem o `6.6.6.6` forjado.
 - A porta do IClass só fala http (aperto de mão TLS recusado), só no loopback (o IP da rede da máquina não abre) e a pasta `tls` não existe. A resposta leva `Keep-Alive: timeout=130`.
+- O servidor sobe sem o vigia de rede de 30 s (o timer `network-watch` não é registrado; o filho do teste diz os timers da partida na linha `@@timers`): no modo servidor ele criaria a CA local em `DATA_DIR/tls` na primeira volta.
+
+### Segurança e bordas
+O trust proxy do loopback confia em todo processo do próprio servidor (é assim que o Caddy fala com o IClass). Quem já entrou no servidor (SSH) e fala direto com a porta do IClass pode mandar `X-Forwarded-Proto: https` e `X-Forwarded-For` à vontade: passa como conexão segura e escolhe o IP que vai para os registros e para o limite por IP (o atraso por conta continua). É o limite do desenho; para fechar, só um socket Unix ou um segredo combinado com o Caddy.
 - O `SIGTERM` desliga com o código 0.
 
 ## UC-SERVIDOR-008 — Modo local sobe como antes
@@ -97,7 +105,7 @@ O IClass liga.
 O banner mostra "Nome na rede: http://iclass.local:<porta> (ativo)".
 
 ### Então — servidor e persistência
-- http e https na mesma porta, com a CA local gravada em `DATA_DIR/tls` (o https confere com essa CA); o nome na rede é anunciado; escuta em todos os endereços (o IP da rede da máquina abre); tempos padrão do Node (`Keep-Alive: timeout=5`).
+- http e https na mesma porta, com a CA local gravada em `DATA_DIR/tls` (o https confere com essa CA); o vigia de rede de 30 s ligado (timer `network-watch`); o nome na rede é anunciado; escuta em todos os endereços (o IP da rede da máquina abre); tempos padrão do Node (`Keep-Alive: timeout=5`).
 - O loopback continua sendo "este computador" e o `X-Forwarded-Proto` não vale; `/foo.bar` não é redirecionado.
 - O `SIGTERM` desliga com o código 0.
 
@@ -138,7 +146,7 @@ O modo servidor e um pedido sem cifra (o proxy mandou `X-Forwarded-Proto: http`,
 O pedido é GET ou HEAD fora de `/api`, `/assets`, `/uploads` e `/imagens`.
 
 ### Então — interface
-302 para o endereço público com o mesmo caminho e consulta, `Cache-Control: no-store`: também nome com ponto (`/foo.bar`, `/favicon.ico`, `/robots.txt`, `/.env`), `/data.js`, a apostila `.md`, `/iclass-ca.crt`, `/iclass-licencas.txt`, a apostila web (`/pagina-web/...`), barra codificada e caminho estranho (`/%2e%2e/x`, `//evil.com/x.js`, `/\evil.com/a.b`), sempre no endereço público. Nomes que só começam parecido (`/APIS`, `/apix`, `/assetsx`, `/uploadsx`, `/imagens.png`) também vão.
+302 para o endereço público com o mesmo caminho e consulta, `Cache-Control: no-store`: também caminho com `.` ou `..` depois de `/api`, `/uploads`, `/imagens` ou `/assets`, cru ou codificado (`/api/../index.html`, `/api/..%2findex.html`, `/API/%2E%2E/index.html`, `/api/..\index.html`, `/uploads/../index.html`, `/api/./health`), que o `express.static` desfaria e entregaria um arquivo do app por http; nome com ponto (`/foo.bar`, `/favicon.ico`, `/robots.txt`, `/.env`), `/data.js`, a apostila `.md`, `/iclass-ca.crt`, `/iclass-licencas.txt`, a apostila web (`/pagina-web/...`), barra codificada e caminho estranho (`/%2e%2e/x`, `//evil.com/x.js`, `/\evil.com/a.b`), sempre no endereço público. Nomes que só começam parecido (`/APIS`, `/apix`, `/assetsx`, `/uploadsx`, `/imagens.png`) também vão.
 
 ### Então — servidor e persistência
 A API (também `/API/...`), os pedaços do app em `/assets` e os arquivos de `/uploads` e `/imagens` seguem como antes (a API do professor e a entrada do aluno recebem o 403 do contrato 9). Pela conexão segura nada é redirecionado; outros métodos (POST) não viram redirecionamento; no modo local nada muda.
