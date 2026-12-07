@@ -9,7 +9,7 @@ import { fmtGradeValue } from '../../lib/grades'
 import { eventDates as calendarEventDates, NON_SCHOOL_EVENT_TYPE } from '../../components/calendar/MonthCalendar'
 import { ASSIGNMENTS_POLL_MS, assignmentsPath, atividadeHref } from './AtividadesPage'
 import { deadlineLine, isToDo, situationTone } from './atividades/atividadeText'
-import { unitHref } from './unitLinks'
+import { moduleHref, unitHref } from './unitLinks'
 
 // Quantas atividades a fazer a Início mostra (as de prazo mais perto; o resto em "Ver todas").
 export const HOME_TODO_LIMIT = 5
@@ -154,6 +154,10 @@ export default function InicioPage() {
   const firstName = (displayName || name || 'aluno').split(' ')[0]
   // Hoje é dia sem aula para a turma (feriado, recesso): o servidor marca o item com hoje.
   const semAulaHoje = (data.calendar || []).find((item) => item.eventType === NON_SCHOOL_EVENT_TYPE && item.hoje)
+  // A unidade em andamento (continueItem do painel: a última aberta ou, sem nenhuma, a primeira
+  // liberada) pelo endereço do leitor (?unidade=, C16 / P5-S2); sem unidade, a lista. Vale para
+  // "Continuar aprendendo" (fase 4, A3; UXA-11: antes ia para a lista) e "Continue de onde parou".
+  const continueHref = data.continueItem?.key ? unitHref(data.continueItem.key) : '/aluno/modulos'
 
   return (
     <div className="mx-auto max-w-[1320px] space-y-5">
@@ -171,7 +175,7 @@ export default function InicioPage() {
         <Card className="relative grid min-h-[210px] items-center gap-6 overflow-hidden p-6 md:grid-cols-[minmax(0,1fr)_auto] md:px-8">
           <span className="ambient-orb pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-primary-soft blur-3xl" aria-hidden />
           <span className="pointer-events-none absolute bottom-0 left-1/3 h-28 w-80 rounded-full bg-info-soft blur-3xl" aria-hidden />
-          <div className="relative z-10"><p className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary-soft px-3 py-1.5 text-xs font-semibold uppercase tracking-[.14em] text-primary"><BookOpen size={12} /> Seu curso atual</p><h2 className="mt-4 text-2xl font-semibold tracking-[-0.035em] text-text md:text-[1.75rem]">{data.courseName || courseId || 'Curso'}</h2><p className="mt-2 text-sm text-muted">Turma {studentClass || '-'} · {data.completedCount || 0} de {data.totalUnits || 0} tópicos concluídos.</p><button type="button" onClick={() => nav('/aluno/modulos')} className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-text transition-colors hover:text-primary">Continuar aprendendo <ArrowRight size={15} /></button></div>
+          <div className="relative z-10"><p className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary-soft px-3 py-1.5 text-xs font-semibold uppercase tracking-[.14em] text-primary"><BookOpen size={12} /> Seu curso atual</p><h2 className="mt-4 text-2xl font-semibold tracking-[-0.035em] text-text md:text-[1.75rem]">{data.courseName || courseId || 'Curso'}</h2><p className="mt-2 text-sm text-muted">Turma {studentClass || '-'} · {data.completedCount || 0} de {data.totalUnits || 0} tópicos concluídos.</p><button type="button" onClick={() => nav(continueHref)} className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-text transition-colors hover:text-primary">Continuar aprendendo <ArrowRight size={15} /></button></div>
           <div className="relative z-10 flex items-center justify-center md:pr-3"><CourseProgress value={data.progress} /></div>
         </Card>
 
@@ -189,8 +193,7 @@ export default function InicioPage() {
           <div className="space-y-4">
             <Card>
               <div className="flex items-center justify-between border-b border-border px-5 py-4"><h2 className="font-semibold text-text">Continue de onde parou</h2><span className="text-xs text-muted">Seu último conteúdo</span></div>
-              {/* Abre direto a unidade (?unidade=, C16 / P5-S2); sem unidade, a lista. */}
-              <button type="button" onClick={() => nav(data.continueItem?.key ? unitHref(data.continueItem.key) : '/aluno/modulos')} className="group flex w-full items-center gap-4 p-5 text-left transition-all duration-300 hover:bg-surface-2/40">
+              <button type="button" onClick={() => nav(continueHref)} className="group flex w-full items-center gap-4 p-5 text-left transition-all duration-300 hover:bg-surface-2/40">
                 <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary transition-transform duration-300 group-hover:scale-105"><BookOpen size={21} /></span>
                 <span className="min-w-0 flex-1"><strong className="block truncate text-sm text-text">{data.continueItem?.title || 'Acesse seus módulos'}</strong><span className="mt-1 block truncate text-xs text-muted">{data.continueItem?.moduleName || 'Continue avançando no curso'}</span></span>
                 <span className="grid h-9 w-9 place-items-center rounded-full border border-border text-subtle transition-all duration-300 group-hover:border-primary/30 group-hover:bg-primary-soft group-hover:text-primary"><ArrowRight size={15} /></span>
@@ -200,8 +203,9 @@ export default function InicioPage() {
             <Card>
               <div className="flex items-center justify-between border-b border-border px-5 py-4"><h2 className="font-semibold text-text">Meus módulos</h2><button type="button" onClick={() => nav('/aluno/modulos')} className="text-xs text-muted hover:text-text">Ver todos</button></div>
               {modules.length === 0 ? <p className="p-5 text-sm text-muted">Nenhum módulo disponível.</p> : <div className="grid grid-cols-1 md:grid-cols-3">
+                {/* Cada cartão abre a lista de Módulos já no módulo dele (#modulo-<id>, fase 4, A3). */}
                 {modules.slice(0, 6).map((module, index) => (
-                  <button key={module.id || index} type="button" onClick={() => nav('/aluno/modulos')} className="border-b border-border p-4 text-left transition last:border-b-0 hover:bg-surface-2/40 md:border-b-0 md:border-r md:last:border-r-0">
+                  <button key={module.id || index} type="button" onClick={() => nav(moduleHref(module.id))} className="border-b border-border p-4 text-left transition last:border-b-0 hover:bg-surface-2/40 md:border-b-0 md:border-r md:last:border-r-0">
                     <div className="flex items-start justify-between gap-2"><span className="grid h-9 w-9 place-items-center rounded-md bg-surface-2 text-primary"><BookOpen size={17} /></span><span className="text-right">{module.noteStatus === 'published' ? <><small className="block text-xs uppercase text-subtle">Nota publicada</small><strong className="text-lg text-text">{fmtGradeValue(module.note)}</strong></> : module.noteStatus === 'review' ? <Badge tone="warning">Nota em revisão</Badge> : <small className="text-subtle">Sem nota</small>}</span></div>
                     <h3 className="mt-4 truncate text-sm font-semibold text-text">{module.name}</h3><p className="mt-1 text-xs text-muted">{module.done} de {module.total} tópicos concluídos</p>
                     <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-2"><div className="progress-reveal h-full rounded-full bg-primary" style={{ width: `${module.progress}%` }} /></div>

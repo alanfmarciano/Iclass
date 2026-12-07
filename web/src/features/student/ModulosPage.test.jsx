@@ -6,7 +6,7 @@ import { clearCourseContentCache } from './useCourseContent'
 import { eagerImagesHtml, printSheetHtml, startsWithTitle } from './ApostilaImpressao'
 import { unitNeighbors } from './leitor/NavegacaoUnidades'
 import { loadReadingPosition, saveReadingPosition } from './leitor/readingPosition'
-import { unitHref } from './unitLinks'
+import { moduleAnchorFromHash, moduleAnchorId, moduleHref, moduleListId, unitHref } from './unitLinks'
 import { sameUnitScreen } from './leitor/NotaDaUnidade'
 import { resetSchoolTimeZoneCache } from '../../components/ui/SaveStatus'
 import { markdownToHtml } from '../../lib/contentMarkdown'
@@ -1363,5 +1363,127 @@ describe('[UC-PACOTE-006] Módulos do aluno · "Materiais deste módulo" no leit
     expect(within(card).queryByText('Desativado na pré-visualização')).toBeNull()
     // Só a leitura do caderno da unidade sai por POST; nenhum registro de acesso.
     expect(mocks.post.mock.calls.map(([url]) => url).filter((url) => url !== '/api/student/notes/get')).toEqual([])
+  })
+})
+
+// Fase 4, A3 (UXA-11; G3-S2 do desenho): os cartões de "Meus módulos" da Início levam a
+// /aluno/modulos#modulo-<id>. Cada módulo da lista tem o id do painel (id, chave ou
+// module_<posição>, codificado), e a lista rola até ele com o foco no título (o React
+// Router não rola até o '#', e a lista ainda não existe quando a página abre).
+describe('[UC-LEITOR-201] Módulos do aluno · #modulo-<id> vindo da Início', () => {
+  const MODULOS_DATA = {
+    Apostila_DES_1: '# Unidade 1\n\nTexto da apostila.',
+    Apostila_DES_4: '# Unidade 4\n\nTexto do módulo 2.',
+    Apostila_DES_5: '# Unidade 5\n\nTexto do módulo 3.',
+    courses: [{ id: 'DES', structure: [
+      { id: 'M1', name: 'SA1 Redes', units: [{ id: '1', name: 'Introdução', apostilaKey: 'Apostila_DES_1' }] },
+      { id: 'Módulo 2', name: 'SA2 Servidores', units: [{ id: '4', name: 'Servidores', apostilaKey: 'Apostila_DES_4' }] },
+      { name: 'SA3 Sem id', units: [{ id: '5', name: 'Sem anexos', apostilaKey: 'Apostila_DES_5' }] },
+    ] }],
+  }
+
+  beforeEach(() => {
+    mocks.released = { Apostila_DES_1: true, Apostila_DES_4: true, Apostila_DES_5: true }
+    const base = mocks.get.getMockImplementation()
+    mocks.get.mockImplementation(async (url, options) => {
+      if (url.startsWith('/api/data.js')) return `const courseData = ${JSON.stringify(MODULOS_DATA)};`
+      return base(url, options)
+    })
+  })
+
+  function HashProbe() {
+    const location = useLocation()
+    return <p data-testid="endereco">{`${location.pathname}${location.search}${location.hash}`}</p>
+  }
+
+  function renderRouter(path) {
+    const router = createMemoryRouter([
+      { path: '/aluno/modulos', element: <><ModulosPage /><HashProbe /></> },
+    ], { initialEntries: [path] })
+    render(<RouterProvider router={router} />)
+    return router
+  }
+
+  function scrolledTo(element) {
+    return Element.prototype.scrollIntoView.mock.contexts.includes(element)
+  }
+
+  it('moduleHref, moduleListId e moduleAnchorFromHash: o mesmo id do painel e da lista, codificado, ida e volta pelo endereço', () => {
+    expect(moduleListId({ id: 'M1', key: 'k' }, 0)).toBe('M1')
+    expect(moduleListId({ key: 'chave' }, 1)).toBe('chave')
+    expect(moduleListId({ name: 'Sem id' }, 2)).toBe('module_2')
+    expect(moduleListId({ id: 7 }, 0)).toBe('7')
+    expect(moduleHref('FUTEC')).toBe('/aluno/modulos#modulo-FUTEC')
+    expect(moduleHref(7)).toBe('/aluno/modulos#modulo-7')
+    expect(moduleHref('')).toBe('/aluno/modulos')
+    expect(moduleHref(undefined)).toBe('/aluno/modulos')
+    for (const id of ['FUTEC', 'Módulo 2', 'a#b', '100%', 'SA 1/2', 'module_0']) {
+      const hash = new URL(`http://iclass.local${moduleHref(id)}`).hash
+      expect(moduleAnchorFromHash(hash), id).toBe(moduleAnchorId(id))
+      expect(moduleAnchorId(id), id).not.toMatch(/\s|#/)
+    }
+    // Digitado sem codificar, o mesmo módulo; '%' solto não quebra.
+    expect(moduleAnchorFromHash('#modulo-Módulo 2')).toBe(moduleAnchorId('Módulo 2'))
+    expect(moduleAnchorFromHash('#modulo-%E0')).toBe('modulo-%25E0')
+    expect(moduleAnchorFromHash('#modulo-')).toBe('')
+    expect(moduleAnchorFromHash('#sec-objetivos')).toBe('')
+    expect(moduleAnchorFromHash('')).toBe('')
+  })
+
+  it('cada módulo tem o id; #modulo-<id> rola até o cartão e põe o foco no título (também com o link sem codificar)', async () => {
+    renderRouter('/aluno/modulos#modulo-M%C3%B3dulo%202')
+    const title = await screen.findByRole('heading', { name: 'SA2 Servidores' })
+    const card = document.getElementById(moduleAnchorId('Módulo 2'))
+    expect(card).toContainElement(title)
+    expect(document.getElementById('modulo-M1')).toHaveTextContent('SA1 Redes')
+    expect(document.getElementById('modulo-module_2')).toHaveTextContent('SA3 Sem id')
+    await waitFor(() => expect(title).toHaveFocus())
+    expect(title).toHaveAttribute('tabindex', '-1')
+    expect(scrolledTo(card)).toBe(true)
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+    // A lista continua a mesma: nenhuma unidade abre e o endereço não muda.
+    expect(screen.getByTestId('endereco')).toHaveTextContent('/aluno/modulos#modulo-M%C3%B3dulo%202')
+    expect(screen.queryByRole('button', { name: 'Voltar aos módulos' })).toBeNull()
+    cleanup()
+    renderRouter('/aluno/modulos#modulo-Módulo 2')
+    const again = await screen.findByRole('heading', { name: 'SA2 Servidores' })
+    await waitFor(() => expect(again).toHaveFocus())
+  })
+
+  it('módulo que não existe mais ou outro #: a lista abre do começo, sem rolar e sem mudar o foco', async () => {
+    renderRouter('/aluno/modulos#modulo-NAO_EXISTE')
+    expect(await screen.findByRole('heading', { name: 'SA1 Redes' })).toBeInTheDocument()
+    await act(async () => {})
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(document.body)
+    cleanup()
+    renderRouter('/aluno/modulos#topo')
+    expect(await screen.findByRole('heading', { name: 'SA1 Redes' })).toBeInTheDocument()
+    await act(async () => {})
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('heading', { level: 2 }).some((heading) => heading.hasAttribute('tabindex'))).toBe(false)
+  })
+
+  it('abrir uma unidade tira o # do endereço; o voltar do navegador volta à lista no módulo de onde o aluno veio', async () => {
+    const router = renderRouter('/aluno/modulos#modulo-M1')
+    const title = await screen.findByRole('heading', { name: 'SA1 Redes' })
+    await waitFor(() => expect(title).toHaveFocus())
+    fireEvent.click(screen.getByTitle('Servidores'))
+    expect(await screen.findByText('Texto do módulo 2.')).toBeInTheDocument()
+    expect(screen.getByTestId('endereco').textContent).toBe('/aluno/modulos?unidade=Apostila_DES_4')
+    Element.prototype.scrollIntoView.mockClear()
+    await act(async () => { await router.navigate(-1) })
+    const back = await screen.findByRole('heading', { name: 'SA1 Redes' })
+    await waitFor(() => expect(back).toHaveFocus())
+    expect(scrolledTo(document.getElementById('modulo-M1'))).toBe(true)
+    // "Voltar aos módulos" (sem o #) abre a lista do começo.
+    fireEvent.click(screen.getByTitle('Servidores'))
+    expect(await screen.findByText('Texto do módulo 2.')).toBeInTheDocument()
+    Element.prototype.scrollIntoView.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar aos módulos' }))
+    expect(await screen.findByRole('heading', { name: 'SA1 Redes' })).toBeInTheDocument()
+    expect(screen.getByTestId('endereco').textContent).toBe('/aluno/modulos')
+    await act(async () => {})
+    expect(scrolledTo(document.getElementById('modulo-M1'))).toBe(false)
   })
 })

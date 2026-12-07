@@ -21,7 +21,8 @@ import { PREVIEW_DISABLED_TEXT } from '../../lib/previewSession'
 import { PreviewDisabledNote } from './PreviewBanner'
 import { ANNOTATION_NOTE_MAX_CHARS, FORUM_TEXT_MAX_CHARS, SHORT_TEXT_COUNTER_FROM } from '../../lib/textLimits'
 import { normalizeUnit, readerModules, unitKey, useCourseContent } from './useCourseContent'
-import { PARAGRAPH_PARAM, SEARCH_PARAM, SECTION_PARAM, UNIT_PARAM, isParagraphId } from './unitLinks'
+import { PARAGRAPH_PARAM, SEARCH_PARAM, SECTION_PARAM, UNIT_PARAM, isParagraphId, moduleAnchorId, moduleListId } from './unitLinks'
+import { useModuleAnchor } from './useModuleAnchor'
 import { MARK_CURRENT_CLASS, firstMarkFrom, markTerm, sectionHeading, unmarkTerm } from './busca/contentText'
 import { ApostilaPrintSheet, useApostilaPrint } from './ApostilaImpressao'
 import { useBranding } from '../../context/BrandingProvider'
@@ -190,6 +191,8 @@ export default function ModulosPage() {
   const readingTarget = openUnit ? { email, courseId, unitKey: openUnit.key } : null
   const pageMode = !!(openUnit && openUnit.paginaWeb && !textMode)
   const showText = !pageMode
+  // #modulo-<id> (fase 4, A3): os cartões da Início rolam a lista até o módulo, com o foco no título.
+  useModuleAnchor(!openUnit && !status.loading && !status.error && content.loaded && modules.length > 0)
 
   async function openReader(unit) {
     openKeyRef.current = unit.key
@@ -747,7 +750,7 @@ export default function ModulosPage() {
         ) : modules.map((mod, mi) => {
           const modProgress = moduleProgress(mod, completed)
           return (
-            <Card key={mod.id || mi}>
+            <Card key={mod.id || mi} id={moduleAnchorId(moduleListId(mod, mi))} className="scroll-mt-4">
               <CardHeader title={mod.title || mod.name || `Módulo ${mi + 1}`} subtitle={`${modProgress.done} de ${modProgress.total} tópicos concluídos`} action={<Badge tone={modProgress.pct === 100 ? 'success' : 'neutral'}>{modProgress.pct}%</Badge>} />
               <CardBody>
                 <div className="mb-4 h-2 rounded-full bg-surface-2 overflow-hidden">

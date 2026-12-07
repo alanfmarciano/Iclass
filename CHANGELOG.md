@@ -4,7 +4,9 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
-Nada ainda: o que ficar pronto depois da 3.1.0 aparece aqui.
+### Leitor, material de fora, editor e ficha do aluno
+
+- Início do aluno: "Continuar aprendendo" abre a unidade em que o aluno parou (a mesma do "Continue de onde parou"; antes abria só a lista de módulos). Cada cartão de "Meus módulos" abre a lista de Módulos já no módulo escolhido, com o título dele em foco para quem usa o teclado ou o leitor de tela; abrir uma unidade e voltar pelo navegador volta ao mesmo módulo.
 
 ## 3.1.0 · 01/12/2026
 

@@ -32,3 +32,34 @@ export function unitHref(key, { busca = '', secao = 0, paragrafo = '' } = {}) {
   if (isParagraphId(paragrafo)) params.set(PARAGRAPH_PARAM, String(paragrafo))
   return `/aluno/modulos?${params.toString()}`
 }
+
+// Fase 4, A3 (UXA-11; G3-S2 do desenho): /aluno/modulos#modulo-<id> abre a lista de Módulos
+// já no módulo (os cartões de "Meus módulos" da Início). O id é o do painel do aluno
+// (GET /api/student/dashboard: id, chave ou module_<posição> da estrutura da turma), o mesmo
+// que a lista de Módulos calcula com moduleListId. Vai codificado (encodeURIComponent) para
+// valer como id do HTML e no endereço quando o id tem espaço, acento ou '#'.
+export const MODULE_ANCHOR_PREFIX = 'modulo-'
+
+export function moduleListId(mod, index) {
+  return String((mod && (mod.id || mod.key)) || `module_${index}`)
+}
+
+export function moduleAnchorId(id) {
+  return `${MODULE_ANCHOR_PREFIX}${encodeURIComponent(String(id))}`
+}
+
+export function moduleHref(id) {
+  if (id === null || id === undefined || id === '') return '/aluno/modulos'
+  return `/aluno/modulos#${moduleAnchorId(id)}`
+}
+
+// Id do cartão que o endereço pede (#modulo-<id>), na forma de moduleAnchorId: o link
+// digitado sem codificar (#modulo-Módulo 1) acha o mesmo módulo. Outro # ou nenhum: ''.
+export function moduleAnchorFromHash(hash) {
+  const raw = String(hash || '').replace(/^#/, '')
+  if (!raw.startsWith(MODULE_ANCHOR_PREFIX) || raw.length === MODULE_ANCHOR_PREFIX.length) return ''
+  const rest = raw.slice(MODULE_ANCHOR_PREFIX.length)
+  let id = rest
+  try { id = decodeURIComponent(rest) } catch { /* '%' solto: vale como veio */ }
+  return moduleAnchorId(id)
+}

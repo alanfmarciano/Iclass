@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import InicioPage from './InicioPage'
+import { moduleHref, unitHref } from './unitLinks'
 
 const mocks = vi.hoisted(() => ({ dashboard: null, calendar: null, assignments: null, groups: null, urls: [] }))
 
@@ -212,5 +213,56 @@ describe('Início do aluno · Frequência', () => {
     expect(card).toHaveTextContent('Ver faltas por disciplina')
     fireEvent.click(card)
     expect(navigate).toHaveBeenCalledWith('/aluno/frequencia')
+  })
+})
+
+// Fase 4, A3 (UXA-11; G3-S2 do desenho): "Continuar aprendendo" ia para a lista de módulos;
+// agora vai para a unidade em andamento (continueItem, a mesma do "Continue de onde parou").
+// Os cartões de "Meus módulos" também iam para a lista do começo; agora abrem a lista já no
+// módulo de cada um (#modulo-<id>, com o id do painel codificado).
+describe('[UC-LEITOR-201] Início do aluno · Continuar aprendendo e Meus módulos', () => {
+  it('"Continuar aprendendo" abre a unidade em andamento pelo endereço do leitor; sem unidade, a lista', () => {
+    mocks.dashboard = { courseName: 'Desenvolvimento', modules: [], announcements: [], calendar: [], continueItem: { key: 'Apostila_DES 2', title: 'Redes', moduleName: 'Módulo 1' } }
+    mocks.assignments = { serverNow: Date.now(), timezone: 'America/Sao_Paulo', assignments: [] }
+    render(<MemoryRouter><InicioPage /></MemoryRouter>)
+    navigate.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /Continuar aprendendo/ }))
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(navigate).toHaveBeenCalledWith(unitHref('Apostila_DES 2'))
+    expect(navigate).toHaveBeenCalledWith('/aluno/modulos?unidade=Apostila_DES+2')
+    // O "Continue de onde parou" leva ao mesmo lugar.
+    fireEvent.click(screen.getByRole('button', { name: /Redes\s*Módulo 1/ }))
+    expect(navigate).toHaveBeenLastCalledWith('/aluno/modulos?unidade=Apostila_DES+2')
+    cleanup()
+    navigate.mockClear()
+    mocks.dashboard = { courseName: 'Desenvolvimento', modules: [], announcements: [], calendar: [], continueItem: null }
+    render(<MemoryRouter><InicioPage /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: /Continuar aprendendo/ }))
+    expect(navigate).toHaveBeenCalledWith('/aluno/modulos')
+  })
+
+  it('cada cartão de "Meus módulos" abre a lista já no módulo (#modulo-<id>); "Ver todos" abre a lista do começo', () => {
+    mocks.dashboard = {
+      courseName: 'Desenvolvimento', announcements: [], calendar: [],
+      modules: [
+        { id: 'FUTEC', name: 'FUTEC — Fund. de TI', done: 1, total: 5, progress: 20, note: null, noteStatus: 'none' },
+        { id: 'Módulo 2', name: 'Servidores', done: 0, total: 2, progress: 0, note: null, noteStatus: 'none' },
+        { id: 'module_2', name: 'Sem id na estrutura', done: 0, total: 1, progress: 0, note: 7, noteStatus: 'published' },
+      ],
+    }
+    mocks.assignments = { serverNow: Date.now(), timezone: 'America/Sao_Paulo', assignments: [] }
+    render(<MemoryRouter><InicioPage /></MemoryRouter>)
+    const card = screen.getByRole('heading', { name: 'Meus módulos' }).closest('.premium-card')
+    navigate.mockClear()
+    fireEvent.click(within(card).getByRole('heading', { name: 'FUTEC — Fund. de TI' }).closest('button'))
+    expect(navigate).toHaveBeenLastCalledWith('/aluno/modulos#modulo-FUTEC')
+    fireEvent.click(within(card).getByRole('heading', { name: 'Servidores' }).closest('button'))
+    expect(navigate).toHaveBeenLastCalledWith('/aluno/modulos#modulo-M%C3%B3dulo%202')
+    expect(navigate).toHaveBeenLastCalledWith(moduleHref('Módulo 2'))
+    fireEvent.click(within(card).getByRole('heading', { name: 'Sem id na estrutura' }).closest('button'))
+    expect(navigate).toHaveBeenLastCalledWith('/aluno/modulos#modulo-module_2')
+    fireEvent.click(within(card).getByRole('button', { name: 'Ver todos' }))
+    expect(navigate).toHaveBeenLastCalledWith('/aluno/modulos')
+    expect(navigate).toHaveBeenCalledTimes(4)
   })
 })
