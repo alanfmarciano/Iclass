@@ -5,8 +5,10 @@
 // dados fica dentro do clone: um 'git add -A' na pasta do professor publicaria o banco, os
 // trabalhos dos alunos (data/entregas), os backups, os registros, data/runtime e a senha
 // temporária do administrador (data/bootstrap-admin.txt). O .gitignore usa lista de
-// permissão: /data/* e /data-demo/* ficam inteiros fora e só volta, com '!', o que está em
-// PERMITIDOS abaixo.
+// permissão: /data/* e /data-demo/* ficam inteiros fora e só voltaria, com '!', o que
+// estivesse em PERMITIDOS abaixo (hoje nada). A pasta de conteúdo padrão (content/) também fica
+// dentro do clone: o que o professor cria ali (apostilas, avaliações com gabarito, imagens)
+// fica fora do git por /content/*, e os exemplos já versionados continuam versionados.
 // [UC-QUALIDADE-001] cada pasta e arquivo do runtimePaths (fora o próprio repositório e a
 //   pasta de conteúdo, versionada de propósito), o bootstrap-admin.txt, os nomes que o código
 //   grava na pasta de dados, as pastas da demonstração e uma pasta nova qualquer estão
@@ -14,6 +16,10 @@
 //   negações do .gitignore são as de PERMITIDOS, e só esses arquivos estão versionados nas
 //   pastas de dados; num clone de mentira com o .gitignore do repositório e todos esses
 //   arquivos criados, 'git add -A' só leva o .gitignore e os PERMITIDOS.
+// [UC-QUALIDADE-002] apostila, avaliação, imagem e pasta novas que o IClass cria na pasta de
+//   conteúdo padrão (content/) ficam fora do git, conferido com 'git check-ignore'; os exemplos
+//   versionados de content/ continuam no índice; num clone de mentira com exemplos versionados,
+//   'git add -A' não leva nada do que o professor criou e continua levando a mudança num exemplo.
 // Sem git (pasta copiada sem o .git) o teste é pulado, menos na integração contínua (CI), onde
 // reprova.
 
@@ -41,13 +47,16 @@ const { demoFolders } = require('../../backend/utils/launcherCore.js');
 
 // Arquivos das pastas de dados versionados de propósito (cada um também com '!' no
 // .gitignore). Acrescentar aqui só arquivo de exemplo, nunca dado de escola nem de aluno.
-const PERMITIDOS = ['data/notas_simulacao.csv'];
+// Vazia desde o D0a: o data/notas_simulacao.csv saiu do repositório (nenhum código o usava e
+// ele trazia uma conta de teste).
+const PERMITIDOS = [];
 
 // Exportações do runtimePaths que não são dados: o próprio repositório e a pasta de conteúdo
-// (content/ traz as apostilas e avaliações de exemplo, versionadas).
+// (content/ traz as apostilas e avaliações de exemplo, versionadas; o que o professor cria lá
+// tem a conferência própria, UC-QUALIDADE-002, no fim deste arquivo).
 const FORA_DA_CONFERENCIA = {
     PROJECT_ROOT: 'é o próprio repositório',
-    CONTENT_DIR: 'content/ é versionado de propósito (apostilas e avaliações de exemplo)',
+    CONTENT_DIR: 'content/ tem exemplos versionados de propósito; o conteúdo novo é conferido no UC-QUALIDADE-002',
 };
 
 // Nomes que o IClass grava na pasta de dados além dos que a varredura do código acha:
@@ -116,11 +125,11 @@ function descrever(regra) {
     return `decide "${regra.padrao}" de ${regra.fonte}${regra.linha ? `:${regra.linha}` : ''}`;
 }
 
-function conferirIgnorados(caminhos) {
+function conferirIgnorados(caminhos, dica = 'lista de permissão em /data/* e /data-demo/*') {
     const mapa = regras(caminhos);
     const escapam = caminhos.filter(caminho => !ignoradoPeloRepositorio(mapa.get(caminho)))
         .map(caminho => `${caminho} (${descrever(mapa.get(caminho))})`);
-    assert.deepEqual(escapam, [], `Estes caminhos de dados iriam para o git num 'git add -A':\n${escapam.join('\n')}\nAcerte o .gitignore (lista de permissão em /data/* e /data-demo/*).`);
+    assert.deepEqual(escapam, [], `Estes caminhos de dados iriam para o git num 'git add -A':\n${escapam.join('\n')}\nAcerte o .gitignore (${dica}).`);
 }
 
 // As três pastas como ficam na instalação pelo git, relativas à raiz: { DATA_DIR: 'data', ... }.
@@ -331,4 +340,85 @@ test('[UC-QUALIDADE-001] git add -A num clone com todos os dados do IClass só l
     const levados = rodarNoClone('ls-files', '-z').split('\0').filter(Boolean).sort();
     assert.deepEqual(levados, ['.gitignore', ...PERMITIDOS].sort(),
         `Um 'git add -A' levaria dados da escola para o git (${arquivos.size} arquivos criados).`);
+});
+
+// Conteúdo criado pelo professor na pasta de conteúdo padrão, com os nomes que o painel usa
+// (adminContent.js: Apostila_<módulo>_<n>.md; a avaliação com o mesmo par; imagens em
+// imagens/<curso>/cap<N>/), mais uma pasta nova qualquer. Os nomes não existem no índice.
+function conteudoDoProfessor(pastaDeConteudo) {
+    return [
+        `${pastaDeConteudo}/Apostila_UNIDADENOVA_1.md`,
+        `${pastaDeConteudo}/Avaliacao_UNIDADENOVA_1.md`,
+        `${pastaDeConteudo}/imagens/cursonovo/cap1/foto-da-aula.png`,
+        `${pastaDeConteudo}/imagens/fecop/cap1/imagem-nova.svg`,
+        `${pastaDeConteudo}/pasta-nova/material.md`,
+        `${pastaDeConteudo}/pasta-nova/`,
+    ];
+}
+
+test('[UC-QUALIDADE-002] apostila, avaliação e imagem novas na pasta de conteúdo padrão ficam fora do git; os exemplos continuam versionados', t => {
+    if (!precisaDeGit(t)) return;
+    const padrao = pastasPadrao();
+    assert.equal(padrao.CONTENT_DIR, 'content');
+
+    const novos = conteudoDoProfessor(padrao.CONTENT_DIR);
+    const r = git(['ls-files', '-z', '--', ...novos]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(String(r.stdout).split('\0').filter(Boolean), [], 'os nomes de conteúdo novo do teste não podem estar versionados');
+    conferirIgnorados(novos, 'regra /content/* para o conteúdo que o professor cria');
+
+    // Os exemplos versionados continuam no índice (o git não aplica o .gitignore a eles) e
+    // nenhuma negação '!' foi usada para isso (a conferência de negações vale para o arquivo todo).
+    const exemplos = git(['ls-files', '-z', '--', `${padrao.CONTENT_DIR}/`]);
+    assert.equal(exemplos.status, 0, exemplos.stderr);
+    const versionados = String(exemplos.stdout).split('\0').filter(Boolean);
+    ['content/Apostila_FECOP_1.md', 'content/Avaliacao_FECOP_1.md', 'content/imagens/.gitkeep'].forEach(caminho => {
+        assert.ok(versionados.includes(caminho), `${caminho} é exemplo versionado e precisa continuar no índice`);
+    });
+    // Para o git, nenhum exemplo versionado está ignorado: o check-ignore com o índice não
+    // devolve nenhum deles.
+    const ignorados = git(['check-ignore', '-z', '--stdin'], { input: versionados.map(c => `${c}\0`).join('') });
+    assert.ok(!ignorados.error && (ignorados.status === 0 || ignorados.status === 1), ignorados.stderr);
+    assert.deepEqual(String(ignorados.stdout).split('\0').filter(Boolean), [], 'exemplo versionado de content/ passou a ser ignorado');
+});
+
+test('[UC-QUALIDADE-002] git add -A num clone com exemplos versionados não leva o conteúdo do professor e continua levando a mudança num exemplo', t => {
+    if (!precisaDeGit(t)) return;
+    const padrao = pastasPadrao();
+    const clone = fs.mkdtempSync(path.join(tempRoot, 'clone-conteudo-'));
+    const semGlobal = ['-c', `core.excludesFile=${path.join(tempRoot, 'sem-exclusao-global')}`, '-c', 'core.autocrlf=false',
+        '-c', 'user.name=Teste', '-c', 'user.email=teste@exemplo.invalid', '-c', 'commit.gpgsign=false'];
+    const rodarNoClone = (...args) => {
+        const r = spawnSync('git', ['-C', clone, ...semGlobal, ...args], { encoding: 'utf8', windowsHide: true });
+        assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.error ? r.error.message : r.stderr}`);
+        return r.stdout;
+    };
+    const escrever = (rel, texto) => {
+        const completo = path.join(clone, ...rel.split('/'));
+        fs.mkdirSync(path.dirname(completo), { recursive: true });
+        fs.writeFileSync(completo, texto);
+    };
+    fs.copyFileSync(path.join(RAIZ, '.gitignore'), path.join(clone, '.gitignore'));
+    rodarNoClone('init', '-q');
+    // Exemplos versionados de propósito, como os de content/ no repositório.
+    const exemplos = [`${padrao.CONTENT_DIR}/Apostila_EXEMPLO_1.md`, `${padrao.CONTENT_DIR}/imagens/exemplo/cap1/figura.svg`];
+    exemplos.forEach(rel => escrever(rel, 'exemplo\n'));
+    rodarNoClone('add', '.gitignore');
+    rodarNoClone('add', '-f', '--', ...exemplos);
+    rodarNoClone('commit', '-q', '-m', 'exemplos');
+
+    // O professor cria e envia conteúdo pela tela.
+    conteudoDoProfessor(padrao.CONTENT_DIR).filter(rel => !rel.endsWith('/')).forEach(rel => {
+        escrever(rel, rel.includes('Avaliacao_') ? '## Gabarito\n1) b\n' : 'material da turma\n');
+    });
+    rodarNoClone('add', '-A');
+    const levados = rodarNoClone('diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    assert.deepEqual(levados, [], `Um 'git add -A' levaria para o git o conteúdo criado pelo professor: ${levados.join(', ')}`);
+    assert.equal(rodarNoClone('status', '--porcelain', '-z'), '', 'o conteúdo do professor não aparece como arquivo novo no git status');
+
+    // O exemplo versionado continua versionado: a mudança nele aparece e entra no git add -A.
+    escrever(exemplos[0], 'exemplo mudado\n');
+    rodarNoClone('add', '-A');
+    const mudados = rodarNoClone('diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    assert.deepEqual(mudados, [exemplos[0]]);
 });
