@@ -36,8 +36,9 @@ const zlib = require('zlib');
 const { UPLOADS_DIR } = require('../runtimePaths.js');
 const { normalizeEvaluationQuestions } = require('./questionModel.js');
 const examVersions = require('./examVersions.js');
-const { createSubmissionFromAttempt } = require('./examGrading.js');
+const { seedSubmission } = require('./seedSubmission.js');
 const { ACTIVE_APPLICATION_STATUSES, applicationToOnlineConfig, createExamApplication, transitionExamApplication } = require('./examApplications.js');
+const { finishApplication } = require('./examFinish.js');
 const { secondCallEmails } = require('./examParticipants.js');
 const examSchedule = require('./examSchedule.js');
 const schoolTime = require('./schoolTime.js');
@@ -325,32 +326,15 @@ const REGULAR_ANSWERS = [
     { 1: 'A', 2: ['A', 'B', 'D'], 3: 'B', 4: { numero: '81' }, 5: { texto: 'IHM' }, 6: { texto: 'Mostra no supervisório o nível do tanque que o CLP mede, atualizado a cada 500 ms.' } },
 ];
 
+// As respostas são as de cima; a nota, os acertos e o que vai para o professor saem do
+// corretor do servidor, pelo seedSubmission (contrato K9, como toda entrega do seed).
 function regularSubmissions({ application, evaluation, students, now }) {
     const start = Date.parse(application.startedAt) || now;
-    return REGULAR_ANSWERS.map((answers, index) => {
-        const student = students[index];
-        const at = start + (25 + index * 3) * 60 * 1000;
-        const submission = createSubmissionFromAttempt({
-            application,
-            onlineConfig: null,
-            state: {
-                studentEmail: student.email,
-                attemptId: `seed_attempt_ircom2_${index + 1}`,
-                attemptNumber: 1,
-                assignedVersion: 'A',
-                studentClass: application.studentClass,
-                courseId: application.courseId,
-            },
-            evaluation,
-            student: { name: student.name, email: student.email, studentClass: application.studentClass, courseId: application.courseId },
-            answers,
-            source: 'student',
-            now: at,
-        });
-        submission.id = `${IDS.submissionPrefix}ircom2_${index + 1}`;
-        submission.answeredCount = Object.keys(answers).length;
-        return submission;
-    });
+    return REGULAR_ANSWERS.map((answers, index) => seedSubmission({ evaluation, application }, students[index], { respostas: answers }, {
+        id: `${IDS.submissionPrefix}ircom2_${index + 1}`,
+        attemptId: `seed_attempt_ircom2_${index + 1}`,
+        now: start + (25 + index * 3) * 60 * 1000,
+    }));
 }
 
 // Tira o que uma execução anterior deixou ligado a aplicações do seed (ids fixos, nunca de
@@ -411,6 +395,30 @@ function scheduledNeedsRefresh(application, now) {
     if (application.status !== 'prepared') return false;
     const agenda = examSchedule.applicationAgenda(application);
     return !agenda || agenda.perdida === true || Number(agenda.abreEm) <= now;
+}
+
+// Seed completo (fase 4, D1; pendência da J0): nenhuma aplicação fica aberta. A que sobrou em
+// sala de espera, em andamento ou pausada (a do e2e que não foi encerrada, como a "Prova E2E
+// fluxo editada" do exam-flow, ou a da demonstração anterior) é encerrada como o professor
+// faz no Monitor com "Salvar e entregar respostas": a resposta de quem estava fazendo vira
+// entrega (nada se perde) e o encerramento fica na Auditoria, pelo 'sistema', com o motivo
+// 'demonstracao'.
+// Vale para toda a pasta da demonstração (o seed só existe em TEST_MODE, que nunca abre a
+// pasta de verdade). As preparadas ficam (o aluno não as vê); as da demonstração são montadas
+// de novo logo depois, sem o que a anterior deixou nelas. Devolve os ids encerrados.
+function closeOpenApplications(memory, { now = Date.now() } = {}) {
+    const open = (memory.examApplications || []).filter(item => item && ACTIVE_APPLICATION_STATUSES.has(item.status));
+    return open.filter(application => {
+        const cls = (memory.classes || []).find(item => item && item.name === application.studentClass
+            && String(item.courseId || '') === String(application.courseId || '')) || null;
+        try {
+            finishApplication(memory, { application, cls, policy: 'submit', actor: 'sistema', reason: 'demonstracao', now });
+            return true;
+        } catch (error) {
+            console.error(`Seed: não foi possível encerrar a aplicação ${application.id}:`, error.message);
+            return false;
+        }
+    }).map(application => application.id);
 }
 
 // ------------------------------------------------------------ entrada
@@ -523,6 +531,8 @@ module.exports = {
     IDS,
     SCHEDULED_EXAM,
     TYPES_EXAM,
+    clearSeedRun,
+    closeOpenApplications,
     demoNetworkPng,
     seedExamDemo,
     typesEvaluationQuestions,

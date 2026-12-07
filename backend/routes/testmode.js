@@ -3,6 +3,8 @@
 // Com { completar: true } (os botões de acesso rápido do login, a cada clique), só semeia o
 // que falta: contas e alunos de teste são conferidos, mas registros seed_* que já existem,
 // a turma (prova ativa, liberações) e as provas de demonstração ficam como a tela deixou.
+// Toda entrega de prova do seed passa pelo seedSubmission (utils/seedSubmission.js, contrato
+// K9 da fase 4): as respostas são montadas e a nota sai do corretor, nunca escrita à mão.
 const express = require('express');
 const router = express.Router();
 const fs = require('fs');
@@ -17,7 +19,8 @@ const { markStudentPresence } = require('../utils/authSessions.js');
 const { modelDocumentId } = require('../utils/legalDocuments.js');
 const { assignStudentId } = require('../utils/studentIdentity.js');
 const { replaceGroupsWithPrefix } = require('../utils/classGroups.js');
-const { seedExamDemo } = require('../utils/demoExamSeed.js');
+const { clearSeedRun, closeOpenApplications, seedExamDemo } = require('../utils/demoExamSeed.js');
+const { seedSubmission } = require('../utils/seedSubmission.js');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const assignments = require('../utils/assignments.js');
@@ -310,26 +313,17 @@ function seedAcademicData() {
     // authSessions, que não grava isso como sessão nem na tabela auth_sessions).
     if (studentIndex < 4) markStudentPresence(db.memory, email, now - studentIndex * 60000);
 
+    // Entregas das provas encerradas (D1, contrato K9): os acertos (2 a 4 de 4) continuam
+    // escolhidos pelo índice; as respostas e a nota saem do corretor do servidor.
     RESULT_EXAMS.forEach((examKey, examIndex) => {
-      const score = 60 + ((studentIndex * 7 + examIndex * 8) % 39);
+      const acertos = Math.max(2, Math.round((60 + ((studentIndex * 7 + examIndex * 8) % 39)) / 25));
       const published = !(examIndex === RESULT_EXAMS.length - 1 && studentIndex % 3 === 0);
-      const correctCount = Math.max(2, Math.round(score / 25));
-      submissions.push({
-        id: `seed_sub_${studentIndex + 1}_${examIndex + 1}`,
-        student: { name, email, studentClass: TEST_CLASS, courseId: TEST_COURSE },
-        examKey, score, correctCount, totalCount: 4,
-        gradedAnswers: Array.from({ length: 4 }, (_, questionIndex) => ({
-          questionNumber: questionIndex + 1,
-          studentChoice: questionIndex < correctCount ? ['A', 'B', 'C', 'D'][questionIndex] : 'A',
-          correctAnswer: ['A', 'B', 'C', 'D'][questionIndex],
-          isCorrect: questionIndex < correctCount
-        })),
-        assignedVersion: examIndex % 2 ? 'B' : 'A', examConfigVersion: 1, type: 'online',
-        gradePublished: published,
-        gradePublishedAt: published ? now - (35 - examIndex * 5) * 86400000 : null,
-        gradePublishedBy: published ? TEST_PROFESSOR.email : null,
-        timestamp: new Date(now - (40 - examIndex * 6 + studentIndex) * 86400000).toISOString()
+      const row = seedSubmission({ examKey, evaluation: db.memory.evaluations[examKey] }, { name, email, studentClass: TEST_CLASS, courseId: TEST_COURSE }, acertos, {
+        id: `seed_sub_${studentIndex + 1}_${examIndex + 1}`, versao: examIndex % 2 ? 'B' : 'A', inicio: studentIndex + examIndex,
+        now: now - (40 - examIndex * 6 + studentIndex) * 86400000,
+        campos: { examConfigVersion: 1, type: 'online', gradePublished: published, gradePublishedAt: published ? now - (35 - examIndex * 5) * 86400000 : null, gradePublishedBy: published ? TEST_PROFESSOR.email : null },
       });
+      if (row) submissions.push(row);
     });
 
     schoolDays.forEach((date, dayIndex) => {
@@ -362,7 +356,7 @@ function seedAcademicData() {
           texto: 'Ausência justificada e registrada para demonstração.', arquivo: '', arquivoNome: '',
         } : null,
         markedBy: TEST_PROFESSOR.email,
-        timestamp: new Date(`${date}T12:00:00`).getTime()
+        timestamp: schoolTime.deadlineFromLocal(date, '12:00') // meio-dia da escola, não do servidor
       });
     });
 
@@ -852,6 +846,8 @@ function seedDemoApplication(cls) {
   // encerrada) fica como o professor deixou.
   if (application && seedOptions.completar) return;
   if (!application || ['finished', 'cancelled'].includes(application.status)) {
+    // O que a demonstração anterior deixou nela (entregas, tentativas, foco) sai junto, como na IRCOM_2 e na agendada.
+    clearSeedRun(db.memory, new Set(db.memory.examApplications.filter(item => item && item.seedDemo === true && item.examKey === ACTIVE_EXAM).map(item => item.id)));
     db.memory.examApplications = db.memory.examApplications.filter(item => !(item && item.seedDemo === true && item.examKey === ACTIVE_EXAM));
     const questions = evaluation.questions.map((question, index) => ({ ...question, examNumber: index + 1, questionText: question.text }));
     application = createExamApplication({
@@ -905,6 +901,8 @@ function runSeed() {
   seedConversations();
   seedAssignments();
   seedDemoContent();
+  // Seed completo: a aplicação que sobrou aberta (e2e, demonstração anterior) é encerrada.
+  if (!seedOptions.completar) closeOpenApplications(db.memory);
   seedDemoApplication(cls);
   // Provas da fase 3 (A24 / P3-S14): a prova dos seis tipos com imagem, tabela e código,
   // a regular encerrada com entregas aguardando correção, a segunda chamada e a agendada.
