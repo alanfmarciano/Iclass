@@ -8,7 +8,7 @@
 // A cópia dos arquivos roda como o usuário iclass: um link plantado na pasta de dados não
 // leva a escrita para outro lugar.
 // Depois o caso do desastre de ponta a ponta, com a backup-cli e o rclone de verdade (a
-// cifra; só ele pula sem o rclone): o
+// cifra; o rclone é exigido, como o unzip): o
 // servidor antigo faz o backup (backup-cli criar) e manda cifrado para o "Drive" (uma pasta);
 // um servidor novo, só com a senha anotada, baixa, decifra, confere (backup-cli verificar) e
 // restaura (backup-cli restaurar), e traz os arquivos enviados e os trabalhos dos alunos.
@@ -22,10 +22,9 @@ const sim = require('./fixtures/servidorSimulacao.js');
 const proc = require('./fixtures/server-process.js');
 
 const NO_WINDOWS = process.platform === 'win32' ? 'scripts bash do servidor Linux: não rodam no Windows' : false;
-// A simulação usa o rclone falso: só o desastre de ponta a ponta (a cifra de verdade) precisa
-// do rclone; o unzip é exigido.
+// A simulação usa o rclone falso; o desastre de ponta a ponta usa a cifra de verdade, e o
+// rclone, como o unzip, é exigido fora do Windows: sem ele o teste falha em vez de pular.
 const PULAR = NO_WINDOWS;
-const PULAR_CIFRA = NO_WINDOWS || (!sim.rcloneDisponivel() && 'rclone não instalado neste computador (só a cifra de verdade precisa dele)');
 const TOKEN = 'cd34'.repeat(16);
 
 const CLIENTE = ['123456789-teste', 'apps', 'googleusercontent', 'com'].join('.') + '\nGOC' + 'SPX-SegredoDoClienteDoTeste123\n';
@@ -422,12 +421,99 @@ test('[UC-SERVIDOR-053] restaurar-do-drive.sh: falha no meio depois de desligar 
         const r = srv.restaurar(['--ultimo', '--sim', '--sem-arquivos']);
         assert.equal(r.codigo, 1, r.tudo);
         assert.match(r.erro, /Job for iclass\.service failed/);
-        assert.match(r.erro, /o banco do backup foi restaurado, mas a restauração parou depois disso \(mensagem acima\)\. O IClass foi ligado de novo\..*--so-arquivos/);
+        assert.match(r.erro, /o banco do backup foi restaurado, mas a restauração parou depois disso \(mensagem acima\)\. O IClass foi ligado de novo, já com os dados do backup\..*--so-arquivos/);
         assert.ok(fs.existsSync(path.join(s.estado, 'systemd', 'iclass.service.ativo')));
         assert.equal(fs.existsSync(path.join(srv.drivePasta, 'restaurar')), false);
         const log = s.log();
         const restaurou = log.findIndex(linha => /backup-cli\.js restaurar /.test(linha));
         assert.ok(restaurou >= 0 && log.filter((linha, i) => i > restaurou && linha === 'systemctl start iclass.service').length === 2, log.join('\n'));
+    } finally {
+        s.apagar();
+    }
+});
+
+// Servidor com um backup no "Drive" falso, pronto para restaurar com o IClass ligado.
+function prontoParaRestaurar(srv) {
+    backupNoDrive(srv, 'automatico_dados_2026-12-05T03-00-00-000Z.zip', 'ZIP-BOM');
+    driveFalso(srv);
+    fs.writeFileSync(path.join(srv.s.estado, 'systemd', 'iclass.service.ativo'), '');
+    // Pausa da cópia para o Drive (servidor novo), que sai quando o banco é restaurado.
+    fs.writeFileSync(path.join(srv.drivePasta, 'pausado'), 'pausada\n');
+    srv.s.limparLog();
+}
+
+const ARGS_RESTAURAR = ['--ultimo', '--sim', '--sem-arquivos', '--mesmo-com-prova'];
+
+test('[UC-SERVIDOR-053] restaurar-do-drive.sh: a conexão do SSH que cai (SIGHUP no grupo) no meio da restauração não para nada; o IClass só liga depois, e a saída fica em /var/log/iclass', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        prontoParaRestaurar(srv);
+        fs.writeFileSync(path.join(s.estado, 'demora-restaurar'), '1');
+        const r = await s.rodarEInterromper('restaurar-do-drive.sh', ARGS_RESTAURAR, {
+            env: { PATH: s.rcloneLocal(srv.drive) },
+            quando: /^restaurar-comecou$/,
+            sinal: 'SIGHUP',
+        });
+        assert.equal(r.mandou, true);
+        assert.equal(r.codigo, 0, `${r.sinal} ${r.tudo}`);
+        assert.match(r.saida, /O IClass está com os dados do backup automatico_dados_2026-12-05T03-00-00-000Z\.zip\./);
+        assert.doesNotMatch(r.tudo, /Nada mudou/);
+        const log = s.log();
+        const terminou = log.indexOf('restaurar-terminou');
+        const parou = log.indexOf('systemctl stop iclass.service');
+        assert.ok(parou >= 0 && terminou > parou, log.join('\n'));
+        assert.equal(log.slice(parou, terminou).includes('systemctl start iclass.service'), false, 'o IClass não liga no meio da restauração');
+        assert.ok(log.indexOf('systemctl start iclass.service', terminou) > terminou);
+        assert.ok(fs.existsSync(path.join(s.estado, 'systemd', 'iclass.service.ativo')));
+        assert.equal(fs.existsSync(path.join(srv.drivePasta, 'pausado')), false, 'a pausa da cópia saiu');
+        assert.match(ler(path.join(s.raiz, 'var/log/iclass/restaurar-do-drive.log')), /O IClass está com os dados do backup/);
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-053] restaurar-do-drive.sh: Ctrl+C (SIGINT no grupo) espera a restauração do banco terminar e diz a verdade; antes do banco, nada muda', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        // 1. Ctrl+C durante a restauração do banco: ela termina, o IClass liga depois, e a
+        // mensagem diz que o banco foi restaurado (nunca "Nada mudou").
+        prontoParaRestaurar(srv);
+        fs.writeFileSync(path.join(s.estado, 'demora-restaurar'), '1');
+        let r = await s.rodarEInterromper('restaurar-do-drive.sh', ARGS_RESTAURAR, {
+            env: { PATH: s.rcloneLocal(srv.drive) },
+            quando: /^restaurar-comecou$/,
+            sinal: 'SIGINT',
+        });
+        assert.equal(r.mandou, true);
+        assert.equal(r.codigo, 1, `${r.sinal} ${r.tudo}`);
+        assert.match(r.erro, /o banco do backup foi restaurado, mas a restauração foi interrompida depois disso \(Ctrl\+C\)\. O IClass foi ligado de novo, já com os dados do backup\./);
+        assert.doesNotMatch(r.tudo, /Nada mudou/);
+        let log = s.log();
+        const terminou = log.indexOf('restaurar-terminou');
+        assert.ok(terminou >= 0 && log.indexOf('systemctl start iclass.service', terminou) > terminou, log.join('\n'));
+        assert.equal(log.slice(0, terminou).includes('systemctl start iclass.service'), false, log.join('\n'));
+        assert.ok(fs.existsSync(path.join(s.estado, 'systemd', 'iclass.service.ativo')));
+        assert.equal(fs.existsSync(path.join(srv.drivePasta, 'pausado')), false);
+        fs.rmSync(path.join(s.estado, 'demora-restaurar'));
+
+        // 2. Ctrl+C enquanto o IClass para (antes da restauração do banco): nada muda, ele é
+        // ligado de novo, e a pausa da cópia continua.
+        prontoParaRestaurar(srv);
+        fs.writeFileSync(path.join(s.estado, 'demora-stop'), '1');
+        r = await s.rodarEInterromper('restaurar-do-drive.sh', ARGS_RESTAURAR, {
+            env: { PATH: s.rcloneLocal(srv.drive) },
+            quando: /^systemctl-stop-esperando$/,
+            sinal: 'SIGINT',
+        });
+        assert.equal(r.codigo, 1, `${r.sinal} ${r.tudo}`);
+        assert.match(r.erro, /a restauração foi interrompida antes de mexer no banco \(Ctrl\+C\)\. Nada mudou, e o IClass foi ligado de novo\./);
+        log = s.log();
+        assert.equal(log.some(linha => /backup-cli\.js restaurar /.test(linha)), false, log.join('\n'));
+        assert.ok(log.includes('systemctl start iclass.service'));
+        assert.ok(fs.existsSync(path.join(srv.drivePasta, 'pausado')), 'sem restaurar, a pausa fica');
+        assert.equal(fs.existsSync(path.join(srv.drivePasta, 'restaurar')), false, 'a pasta de trabalho sai');
     } finally {
         s.apagar();
     }
@@ -461,7 +547,8 @@ async function contar(banco, tabela) {
     }
 }
 
-test('[UC-SERVIDOR-053] desastre de ponta a ponta: backup do servidor antigo cifrado no Drive, servidor novo só com a senha anotada restaura com a backup-cli de verdade', { skip: PULAR_CIFRA, timeout: 300000 }, async () => {
+test('[UC-SERVIDOR-053] desastre de ponta a ponta: backup do servidor antigo cifrado no Drive, servidor novo só com a senha anotada restaura com a backup-cli de verdade', { skip: PULAR, timeout: 300000 }, async () => {
+    assert.ok(sim.rcloneDisponivel(), 'falta o rclone neste computador (apt install rclone): é ele que faz a cifra dos backups');
     const antigo = await servidor();
     let novo = null;
     try {

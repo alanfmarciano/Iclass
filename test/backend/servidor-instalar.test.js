@@ -113,7 +113,9 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
 
         // Usuários de sistema sem shell; o iclass-backup lê os backups pelo grupo iclass.
         assert.ok(log.includes('groupadd --system iclass'));
-        assert.ok(log.some(linha => /^useradd --system --gid iclass --home-dir \/var\/lib\/iclass\/app .*--shell \/usr\/sbin\/nologin .* iclass$/.test(linha)));
+        // HOME numa pasta que não existe: nada que o IClass grave vira código carregado pelo
+        // Node na próxima partida (~/.node_modules).
+        assert.ok(log.some(linha => /^useradd --system --gid iclass --home-dir \/nonexistent --no-create-home .*--shell \/usr\/sbin\/nologin .* iclass$/.test(linha)));
         assert.ok(log.some(linha => /^useradd --system --user-group .*--shell \/usr\/sbin\/nologin .* iclass-backup$/.test(linha)));
         assert.ok(log.includes('usermod -a -G iclass iclass-backup'));
         assert.ok(log.includes('timedatectl set-timezone America/Sao_Paulo'));
@@ -561,14 +563,14 @@ test('[UC-SERVIDOR-050] instalar.sh: uma instalação, atualização ou restaura
         assert.equal(fs.existsSync(path.join(s.raiz, 'opt')), false, 'nada instalado');
         assert.equal(s.log().some(linha => /^(apt-get|useradd|systemctl)/.test(linha)), false);
         // Uma trava que é um link (atalho) é recusada, sem abrir o arquivo do outro lado.
-        const trava = path.join(s.raiz, 'run/lock/iclass-atualizar.lock');
+        const trava = path.join(s.raiz, 'run/iclass-admin/atualizar.lock');
         const alvo = path.join(s.topo, 'arquivo-do-root');
         fs.writeFileSync(alvo, 'NAO-MEXER\n');
         fs.rmSync(trava, { force: true });
         fs.symlinkSync(alvo, trava);
         const link = s.instalar(['--pacote', zip, ...ENDERECO]);
         assert.equal(link.codigo, 1);
-        assert.match(link.erro, /A trava .*iclass-atualizar\.lock é um link \(atalho\)/);
+        assert.match(link.erro, /A trava .*iclass-admin\/atualizar\.lock é um link \(atalho\)/);
         assert.equal(ler(alvo), 'NAO-MEXER\n');
     } finally {
         s.apagar();
@@ -678,6 +680,45 @@ test('[UC-SERVIDOR-050] instalar.sh leva as pastas de dados do jeito antigo (/va
         const parou = log.indexOf('systemctl stop iclass.service');
         assert.ok(parou >= 0, 'o IClass desligado antes de mover');
         assert.ok(log.findIndex((linha, i) => i > parou && /^systemctl (start|restart) iclass\.service$/.test(linha)) > parou, 'e religado com as pastas novas');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-050] instalar.sh: e-mail com "&", chaves ou aspas é recusado (mudaria o Caddyfile); PORT que não é número de porta também', { skip: PULAR }, async () => {
+    const { s, zip } = await simulacaoComPacote();
+    try {
+        const caddyfile = path.join(s.raiz, 'etc/caddy/Caddyfile');
+        const env = path.join(s.raiz, 'etc/iclass/iclass.env');
+        // O "&" de um ${a//b/c} vira o texto trocado no bash 5.2 (Ubuntu 24.04): o Caddyfile
+        // sairia com "a@EMAIL@b@escola.com.br".
+        for (const email of ['a&b@escola.com.br', 'alan@escola.com.br}', 'al"an@escola.com.br', 'alan$HOME@escola.com.br', 'alan@escola']) {
+            const r = s.instalar(['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', email]);
+            assert.equal(r.codigo, 2, `${email}: ${r.tudo}`);
+            assert.match(r.erro, /não parece um e-mail\. Rode de novo com --email voce@exemplo\.com\.br\./, email);
+            assert.equal(fs.existsSync(caddyfile), false, email);
+            assert.equal(fs.existsSync(env), false, email);
+        }
+        // Ponto e "+" são de e-mail comum: passam, e vão iguais para o Caddyfile e o iclass.env.
+        const ok = s.instalar(['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan.marciano+iclass@escola.com.br']);
+        assert.equal(ok.codigo, 0, ok.tudo);
+        assert.match(ler(caddyfile), /^\s*email alan\.marciano\+iclass@escola\.com\.br$/m);
+        assert.match(ler(env), /^ICLASS_EMAIL_AVISOS=alan\.marciano\+iclass@escola\.com\.br$/m);
+        // A porta (PORT do iclass.env, mudada à mão) vai para o Caddyfile: só número de porta.
+        const antes = ler(caddyfile);
+        for (const porta of ['3000 {', 'abc', '70000', '0']) {
+            fs.writeFileSync(env, ler(env).replace(/^PORT=.*$/m, `PORT=${porta}`));
+            s.limparLog();
+            const r = s.instalar(['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan@escola.com.br']);
+            assert.equal(r.codigo, 2, `${porta}: ${r.tudo}`);
+            assert.match(r.erro, /A porta do IClass no .*iclass\.env \(PORT=.*\) não é um número de porta\. Corrija para PORT=3000/, porta);
+            assert.equal(ler(caddyfile), antes, porta);
+            assert.equal(s.log().some(linha => /^systemctl (start|restart|reload) caddy/.test(linha)), false, porta);
+        }
+        fs.writeFileSync(env, ler(env).replace(/^PORT=.*$/m, 'PORT=3100'));
+        const outra = s.instalar(['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan@escola.com.br']);
+        assert.equal(outra.codigo, 0, outra.tudo);
+        assert.match(ler(caddyfile), /reverse_proxy 127\.0\.0\.1:3100 \{/);
     } finally {
         s.apagar();
     }

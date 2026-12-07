@@ -37,7 +37,10 @@ case "$1" in
     # Falha uma vez quando o teste pede (falhar-start), para o "ligar" falhar no meio.
     if [[ $1 == start && -f $E/falhar-start ]]; then rm -f "$E/falhar-start"; echo "Job for $2 failed: falha de teste" >&2; exit 1; fi
     touch "$E/systemd/$2.ativo"; exit 0 ;;
-  stop) rm -f "$E/systemd/$2.ativo"; exit 0 ;;
+  stop)
+    # Demora quando o teste pede (demora-stop, em segundos), para um sinal chegar no meio.
+    if [[ -f $E/demora-stop ]]; then echo 'systemctl-stop-esperando' >> "$ICLASS_SIM_LOG"; sleep "$(cat "$E/demora-stop")"; fi
+    rm -f "$E/systemd/$2.ativo"; exit 0 ;;
   is-active) shift; [[ $1 == --quiet ]] && shift; [[ -f $E/systemd/$1.ativo ]] && exit 0; exit 3 ;;
   is-failed) shift; [[ $1 == --quiet ]] && shift; [[ -f $E/systemd/$1.falhou ]] && exit 0; exit 1 ;;
 esac
@@ -238,10 +241,20 @@ function nodeFalso(versao) {
     return `#!/usr/bin/env bash
 printf 'node[%s] %s | dados=%s test_mode=%s\\n' '${versao}' "$*" "\${ICLASS_DATA_DIR:-}" "\${TEST_MODE-ausente}" >> "\${ICLASS_SIM_LOG:-/dev/null}"
 [[ \${1:-} == --version ]] && { echo v22.23.5; exit 0; }
+# O HOME de cada passo do Node (menos o --version, que o root roda para conferir o pacote), à
+# parte: o registro de cima fica como os testes conferem.
+[[ -n \${ICLASS_SIM_ESTADO:-} ]] && printf '%s\\n' "\${HOME-ausente}" >> "$ICLASS_SIM_ESTADO/node-home"
 script=\${1:-}; shift || true
 case $script in
   */backup-cli.js)
     cmd=\${1:-}; shift || true
+    # Restauração que demora quando o teste pede (demora-restaurar, em segundos), para um
+    # sinal chegar no meio; anota o começo e o fim.
+    if [[ $cmd == restaurar && -f \${ICLASS_SIM_ESTADO:-/nao}/demora-restaurar ]]; then
+      echo 'restaurar-comecou' >> "\${ICLASS_SIM_LOG:-/dev/null}"
+      sleep "$(cat "\$ICLASS_SIM_ESTADO/demora-restaurar")"
+      echo 'restaurar-terminou' >> "\${ICLASS_SIM_LOG:-/dev/null}"
+    fi
     case $cmd in
       criar)
         [[ -f \${ICLASS_SIM_ESTADO:-/nao}/falhar-backup ]] && { echo 'Banco de dados não encontrado.' >&2; exit 1; }
@@ -336,8 +349,10 @@ ${corpo.trim()}
             ...extra,
         };
     }
-    function rodar(script, args = [], { input = '', env = {}, pasta = PASTA_SCRIPTS } = {}) {
-        const resultado = spawnSync('bash', [path.join(pasta, script), ...args], {
+    // umask: roda o script com esta umask (como um root com outra umask no servidor).
+    function rodar(script, args = [], { input = '', env = {}, pasta = PASTA_SCRIPTS, umask = null } = {}) {
+        const comando = umask === null ? [path.join(pasta, script), ...args] : ['-c', `umask ${umask}; exec bash "$0" "$@"`, path.join(pasta, script), ...args];
+        const resultado = spawnSync('bash', comando, {
             env: ambiente(env),
             input,
             encoding: 'utf8',
@@ -348,19 +363,24 @@ ${corpo.trim()}
     // Roda um script que pergunta: cada resposta é escrita quando a saída (as duas, juntas)
     // casa com "quando"; "responder" recebe o resultado do match. Para a senha da cifra, que
     // só se conhece ao ver.
+    // Uma resposta com "sinal" no lugar de "responder" manda o sinal ao grupo inteiro do script
+    // (como o Ctrl+C de um terminal, ou a conexão do SSH que cai): o script roda numa sessão
+    // própria (detached).
     function conversar(script, args = [], { env = {}, respostas = [], pasta = PASTA_SCRIPTS } = {}) {
         return new Promise((resolve, reject) => {
-            const filho = spawn('bash', [path.join(pasta, script), ...args], { env: ambiente(env) });
+            const filho = spawn('bash', [path.join(pasta, script), ...args], { env: ambiente(env), detached: true });
             let tudo = '';
             let proxima = 0;
-            const tempo = setTimeout(() => { filho.kill(); reject(new Error(`${script} não terminou: ${tudo}`)); }, 120000);
+            const tempo = setTimeout(() => { matarGrupo(filho, 'SIGKILL'); reject(new Error(`${script} não terminou: ${tudo}`)); }, 120000);
             const ouvir = pedaco => {
                 tudo += pedaco;
                 while (proxima < respostas.length) {
                     const achou = respostas[proxima].quando.exec(tudo);
                     if (!achou) break;
                     proxima += 1;
-                    filho.stdin.write(respostas[proxima - 1].responder(achou));
+                    const resposta = respostas[proxima - 1];
+                    if (resposta.sinal) matarGrupo(filho, resposta.sinal);
+                    else filho.stdin.write(resposta.responder(achou));
                 }
                 if (proxima >= respostas.length) filho.stdin.end();
             };
@@ -424,10 +444,35 @@ ${corpo.trim()}
         fs.writeFileSync(path.join(pasta, 'rclone'), `#!${process.execPath}\n${RCLONE_LOCAL.replace('@DRIVE@', JSON.stringify(pastaDrive))}`, { mode: 0o755 });
         return `${pasta}:${bin}:${process.env.PATH}`;
     }
+    // Roda um script e manda <sinal> ao grupo inteiro dele (como um terminal: o Ctrl+C, ou a
+    // conexão do SSH que cai) quando uma linha do registro casa com <quando>. Devolve também
+    // as linhas do registro, para conferir a ordem.
+    function rodarEInterromper(script, args = [], { env = {}, quando, sinal, esperarDepois = 0 } = {}) {
+        return new Promise((resolve, reject) => {
+            const filho = spawn('bash', [path.join(PASTA_SCRIPTS, script), ...args], { env: ambiente(env), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+            let saida = '';
+            let erro = '';
+            let mandou = false;
+            filho.stdout.on('data', pedaco => { saida += pedaco; });
+            filho.stderr.on('data', pedaco => { erro += pedaco; });
+            const relogio = setInterval(() => {
+                if (mandou || !log().some(linha => quando.test(linha))) return;
+                mandou = true;
+                setTimeout(() => matarGrupo(filho, sinal), esperarDepois);
+            }, 20);
+            const tempo = setTimeout(() => { clearInterval(relogio); matarGrupo(filho, 'SIGKILL'); reject(new Error(`${script} não terminou: ${saida}${erro}`)); }, 120000);
+            filho.on('error', reject);
+            filho.on('close', (codigo, sinalRecebido) => {
+                clearInterval(relogio);
+                clearTimeout(tempo);
+                resolve({ codigo, sinal: sinalRecebido, mandou, saida, erro, tudo: `${saida}${erro}` });
+            });
+        });
+    }
     // Roda um script com a trava do instalar/atualizar/restaurar já pega por outro processo
     // (o flock segura a trava enquanto o script roda).
     function rodarComTrava(script, args = [], { input = '', env = {} } = {}) {
-        const trava = path.join(raiz, 'run/lock/iclass-atualizar.lock');
+        const trava = path.join(raiz, 'run/iclass-admin/atualizar.lock');
         fs.mkdirSync(path.dirname(trava), { recursive: true });
         const resultado = spawnSync('flock', ['-n', trava, 'bash', path.join(PASTA_SCRIPTS, script), ...args], {
             env: ambiente(env),
@@ -446,7 +491,16 @@ ${corpo.trim()}
     function apagar() {
         fs.rmSync(topo, { recursive: true, force: true });
     }
-    return { topo, raiz, bin, estado, registro, ambiente, rodar, rodarComTrava, conversar, rcloneGoogleFalso, rcloneDeVersao, rcloneLocal, log, limparLog, apagar };
+    return { topo, raiz, bin, estado, registro, ambiente, rodar, rodarComTrava, rodarEInterromper, conversar, rcloneGoogleFalso, rcloneDeVersao, rcloneLocal, log, limparLog, apagar };
+}
+
+// Sinal para o grupo inteiro de um filho criado com detached (o grupo tem o pid dele).
+function matarGrupo(filho, sinal) {
+    try {
+        process.kill(-filho.pid, sinal);
+    } catch {
+        // já terminou
+    }
 }
 
 function caminhoDoRclone() {
@@ -472,6 +526,7 @@ function unzipDisponivel() {
 module.exports = {
     PASTA_SCRIPTS,
     RAIZ_REPO,
+    caminhoDoRclone,
     criarPacote,
     criarSimulacao,
     rcloneDisponivel,

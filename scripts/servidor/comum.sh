@@ -113,9 +113,15 @@ iclass_preparar() {
     REGISTRO_ATUALIZACAO=$PROGRAMA/ultima-atualizacao.txt
     ESTADO_DRIVE=$DRIVE_DIR/estado.json
     PAUSA_DRIVE=$DRIVE_DIR/pausado
-    # Trava do instalar.sh, do atualizar.sh e do restaurar-do-drive.sh em /run/lock (some
-    # quando o servidor reinicia): um por vez.
-    TRAVA_ATUALIZACAO=$RAIZ/run/lock/iclass-atualizar.lock
+    # Trava do instalar.sh, do atualizar.sh e do restaurar-do-drive.sh (um por vez), numa
+    # pasta só do root em /run (some quando o servidor reinicia). Não em /run/lock: lá qualquer
+    # usuário cria arquivos, e um deles poderia pegar a trava primeiro e impedir toda
+    # atualização e restauração.
+    TRAVA_DIR=$RAIZ/run/iclass-admin
+    TRAVA_ATUALIZACAO=$TRAVA_DIR/atualizar.lock
+    # O que o atualizar.sh e o restaurar-do-drive.sh mostram fica também aqui (só do root): se
+    # a conexão do SSH cair no meio, eles continuam, e o resultado fica guardado.
+    REGISTROS_DIR=$RAIZ/var/log/iclass
 }
 
 # Na simulação, cada comando listado precisa ser o falso de ICLASS_SIM_BIN.
@@ -309,13 +315,75 @@ iclass_gravar_como() {
 }
 
 # Uma operação por vez: instalar.sh, atualizar.sh e restaurar-do-drive.sh pegam a mesma
-# trava (/run/lock/iclass-atualizar.lock, some quando o servidor reinicia). Aberta para
-# acrescentar (nunca apaga o conteúdo de nada), e um link no lugar dela é recusado.
+# trava (/run/iclass-admin/atualizar.lock, numa pasta 0700 do root que some quando o servidor
+# reinicia). Aberta para acrescentar (nunca apaga o conteúdo de nada), e um link no lugar
+# dela é recusado.
 iclass_travar() {
-    mkdir -p -- "$(dirname -- "$TRAVA_ATUALIZACAO")"
+    iclass_pasta "$TRAVA_DIR" root root 0700
     [[ ! -L $TRAVA_ATUALIZACAO ]] || iclass_falhar "A trava $TRAVA_ATUALIZACAO é um link (atalho). Apague com: sudo rm $TRAVA_ATUALIZACAO e rode de novo."
     exec 9>> "$TRAVA_ATUALIZACAO"
     flock -n 9 || iclass_falhar 'Já há uma instalação, atualização ou restauração do IClass rodando neste servidor. Espere ela terminar e rode de novo.'
+}
+
+# --- sinais (Ctrl+C, a conexão do SSH que cai) -------------------------------------------
+#
+# Para o atualizar.sh e o restaurar-do-drive.sh, que desligam o IClass no meio:
+#   - HUP (a conexão do SSH caiu, a janela fechou) não para nada: o script continua até o fim,
+#     e o que ele mostra fica também em /var/log/iclass (iclass_registrar_saida);
+#   - INT (Ctrl+C) e TERM param o script com o código 130 ou 143, e o "trap" de saída dele vê
+#     um código diferente de zero e faz a volta certa para a fase em que parou. Um passo do
+#     IClass (iclass_node) roda numa sessão à parte e nunca é cortado no meio: o script para
+#     logo depois dele;
+#   - num trecho crítico (iclass_adiar_sinais ... iclass_atender_sinais), INT e TERM esperam o
+#     trecho terminar.
+ICLASS_SINAL=0
+iclass_sinais() {
+    trap '' HUP
+    trap 'iclass_sinal 130' INT
+    trap 'iclass_sinal 143' TERM
+}
+
+iclass_sinal() {
+    if [[ ${ICLASS_ADIANDO_SINAIS:-0} == 1 ]]; then
+        ICLASS_SINAL=$1
+        return 0
+    fi
+    exit "$1"
+}
+
+iclass_adiar_sinais() {
+    ICLASS_ADIANDO_SINAIS=1
+}
+
+iclass_atender_sinais() {
+    ICLASS_ADIANDO_SINAIS=0
+    if [[ $ICLASS_SINAL != 0 ]]; then
+        exit "$ICLASS_SINAL"
+    fi
+}
+
+# Sem sinal nenhum daqui em diante (a volta de uma atualização, o "trap" de saída).
+iclass_ignorar_sinais() {
+    trap '' HUP INT TERM
+}
+
+# O código de saída veio de um Ctrl+C, de um TERM ou da conexão que caiu?
+iclass_foi_interrompido() {
+    [[ $1 == 129 || $1 == 130 || $1 == 143 ]]
+}
+
+# O que o script mostra (as duas saídas) vai também para /var/log/iclass/<nome>.log, pasta só
+# do root. Pela cópia (tee), a saída do script é um cano que nunca falha: com a janela do SSH
+# fechada, escrever na tela daria erro e pararia o script no meio. Chamar depois de
+# iclass_sinais (o tee herda o HUP ignorado; INT e TERM ele ignora também).
+iclass_registrar_saida() {
+    local nome=$1 arquivo
+    iclass_pasta "$REGISTROS_DIR" root root 0750
+    arquivo=$REGISTROS_DIR/$nome.log
+    [[ ! -L $arquivo ]] || iclass_falhar "O registro $arquivo é um link (atalho). Apague com: sudo rm $arquivo e rode de novo."
+    printf '\n=== %s: %s\n' "$(iclass_agora_utc)" "$nome" >> "$arquivo"
+    exec 2> >(trap '' INT TERM HUP; exec tee -p -a -- "$arquivo" >&2)
+    exec > >(trap '' INT TERM HUP; exec tee -p -a -- "$arquivo")
 }
 
 # Valor de uma opção da linha de comando (--opcao valor): recusa a opção sem valor.
@@ -487,8 +555,16 @@ iclass_instalar_scripts() {
 
 # --- IClass ----------------------------------------------------------------------------
 
+# O HOME do IClass: uma pasta que não existe e que ele não consegue criar. Com o HOME numa
+# pasta em que ele escreve, um arquivo plantado lá (~/.node_modules) seria carregado pelo Node
+# em toda partida: quem invadisse o IClass uma vez ficaria dentro para sempre (o mesmo vale
+# na unidade iclass.service, Environment=HOME).
+readonly ICLASS_HOME=/nonexistent
+
 # Roda um script do IClass (Node do pacote da versão pedida) como o usuário iclass, com a
 # configuração do iclass.env e as pastas de dados desta instalação. Nunca com TEST_MODE.
+# Numa sessão à parte (setsid): um Ctrl+C ou a conexão do SSH que cai não cortam o passo no
+# meio (o Node volta os sinais ao padrão quando liga); o script para logo depois dele.
 #   iclass_node <versão> <script relativo à pasta da versão> [argumentos...]
 iclass_node() {
     local versao=$1 script=$2 pasta chave
@@ -496,7 +572,7 @@ iclass_node() {
     declare -p ICLASS_ENV > /dev/null 2>&1 || iclass_ler_env
     pasta=$PROGRAMA/$versao
     [[ -x $pasta/node/node ]] || iclass_falhar "A versão $versao não está instalada em $pasta."
-    local -a ambiente=("PATH=$ICLASS_PATH_PADRAO" "HOME=$APP_DIR" 'LANG=C.UTF-8')
+    local -a ambiente=("PATH=$ICLASS_PATH_PADRAO" "HOME=$ICLASS_HOME" 'LANG=C.UTF-8')
     for chave in "${!ICLASS_ENV[@]}"; do
         case $chave in
             TEST_MODE|PATH|HOME|ICLASS_DATA_DIR|ICLASS_CONTENT_DIR|ICLASS_ARCHIVE_DIR) ;;
@@ -507,7 +583,7 @@ iclass_node() {
     if [[ $SIMULAR == 1 ]]; then
         ambiente+=("ICLASS_SIM_LOG=${ICLASS_SIM_LOG:-}" "ICLASS_SIM_ESTADO=${ICLASS_SIM_ESTADO:-}")
     fi
-    (cd -- "$pasta" && runuser -u "$ICLASS_USUARIO" -- env -i "${ambiente[@]}" "$pasta/node/node" "$pasta/$script" "$@")
+    (cd -- "$pasta" && setsid -w runuser -u "$ICLASS_USUARIO" -- env -i "${ambiente[@]}" "$pasta/node/node" "$pasta/$script" "$@")
 }
 
 # iclass_ligar start|restart: liga (ou religa) o IClass. Antes, limpa a contagem de quedas

@@ -24,8 +24,13 @@
 #     usuário iclass (a pasta de dados é dele); um arquivo que não copiou não para os outros;
 #  5. liga o IClass, espera ele responder e tira a pausa da cópia para o Drive.
 # Qualquer falha depois de desligar o IClass liga ele de novo e diz o que ficou feito.
-# Uma instalação, atualização ou restauração por vez (a trava do atualizar.sh, em /run/lock);
-# só o --listar roda junto com elas. A pasta de trabalho e o conferencia.json ficam na pasta
+# Se a conexão do SSH cair no meio, a restauração continua sozinha até o fim, e o que ela
+# mostrou fica em /var/log/iclass/restaurar-do-drive.log. Um Ctrl+C entre desligar o IClass e
+# o fim da restauração do banco espera a restauração terminar (um banco restaurado pela metade
+# seria pior); fora desse trecho, para no fim do passo em curso. Nos dois casos, o IClass é
+# ligado de novo e a mensagem diz o que ficou feito.
+# Uma instalação, atualização ou restauração por vez (a trava do atualizar.sh, em
+# /run/iclass-admin); só o --listar roda junto com elas. A pasta de trabalho e o conferencia.json ficam na pasta
 # do iclass-backup e são criados e gravados por ele, nunca pelo root.
 # --so-arquivos faz só o passo 4, com o IClass ligado (para completar uma restauração em que
 # a conexão caiu no meio dos arquivos): não mexe no banco.
@@ -89,6 +94,10 @@ iclass_ler_env
 umask 0027
 if [[ $LISTAR != 1 ]]; then
     iclass_travar
+    # A conexão que cai não para nada, Ctrl+C para num ponto seguro (comum.sh), e o que
+    # aparece na tela fica também em /var/log/iclass/restaurar-do-drive.log.
+    iclass_sinais
+    iclass_registrar_saida restaurar-do-drive
 fi
 
 iclass_drive_configurado || iclass_falhar 'O backup no Google Drive não está configurado neste servidor. Num servidor novo, rode antes: sudo /opt/iclass/scripts/configurar-drive.sh --senha-anotada'
@@ -106,16 +115,33 @@ RESTAUROU=0
 ao_sair() {
     local codigo=$?
     trap - EXIT
+    iclass_ignorar_sinais
+    # Por que parou: a mensagem de um erro (acima) ou uma interrupção (Ctrl+C, TERM).
+    local motivo='parou' depois='parou depois disso (mensagem acima)' antes_do_banco='parou antes de mexer no banco (mensagem acima)'
+    if iclass_foi_interrompido "$codigo"; then
+        motivo='foi interrompida (Ctrl+C)'
+        depois='foi interrompida depois disso (Ctrl+C)'
+        antes_do_banco='foi interrompida antes de mexer no banco (Ctrl+C)'
+        printf '\nInterrompido.\n' >&2
+    fi
     rm -rf -- "$TRABALHO" || true
+    # Com o banco restaurado, a cópia para o Drive volta (ela só acrescenta: o que faltar aqui
+    # não sai do Drive).
+    if [[ $RESTAUROU == 1 ]]; then rm -f -- "$PAUSA_DRIVE" || true; fi
     if [[ $PARADO == 1 ]]; then
         iclass_ligar start > /dev/null 2>&1 || true
         if [[ $RESTAUROU == 1 ]]; then
-            printf 'ERRO: o banco do backup foi restaurado, mas a restauração parou depois disso (mensagem acima). O IClass foi ligado de novo. Se faltarem arquivos enviados ou trabalhos dos alunos, complete com: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos\n' >&2
+            printf 'ERRO: o banco do backup foi restaurado, mas a restauração %s. O IClass foi ligado de novo, já com os dados do backup. Se faltarem arquivos enviados ou trabalhos dos alunos, complete com: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos\n' "$depois" >&2
         else
-            printf 'ERRO: a restauração parou antes de mexer no banco (mensagem acima). Nada mudou, e o IClass foi ligado de novo.\n' >&2
+            printf 'ERRO: a restauração %s. Nada mudou, e o IClass foi ligado de novo.\n' "$antes_do_banco" >&2
         fi
         (( codigo != 0 )) || codigo=1
+    elif iclass_foi_interrompido "$codigo" && [[ $SO_ARQUIVOS == 1 ]]; then
+        printf 'A cópia dos arquivos %s. Parte deles pode já ter vindo (nenhum que existia foi trocado); para completar, rode de novo: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos\n' "$motivo" >&2
+    elif iclass_foi_interrompido "$codigo" && [[ $RESTAUROU != 1 ]]; then
+        printf 'A restauração %s. Nada mudou no IClass.\n' "$motivo" >&2
     fi
+    if iclass_foi_interrompido "$codigo"; then codigo=1; fi
     exit "$codigo"
 }
 
@@ -297,6 +323,10 @@ if [[ $SEM_PERGUNTA != 1 ]]; then
     fi
 fi
 
+# Trecho crítico: de desligar o IClass até o banco restaurado ficar anotado, um Ctrl+C espera
+# (o ao_sair precisa saber se o banco foi restaurado, para dizer a verdade e não ligar o IClass
+# no meio da troca).
+iclass_adiar_sinais
 PARADO=1
 systemctl stop "$ICLASS_SERVICO"
 if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js restaurar "$TRABALHO/$NOME" --sim; then
@@ -306,6 +336,7 @@ if ! iclass_node "$VERSAO" backend/scripts/backup-cli.js restaurar "$TRABALHO/$N
     iclass_falhar 'A restauração falhou e o IClass voltou como estava (a mensagem do IClass está acima). Ele foi ligado de novo.'
 fi
 RESTAUROU=1
+iclass_atender_sinais
 
 if [[ $SEM_ARQUIVOS != 1 ]]; then
     trazer_arquivos

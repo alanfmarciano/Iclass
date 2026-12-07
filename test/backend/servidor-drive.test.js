@@ -14,8 +14,9 @@ const { spawnSync } = require('node:child_process');
 const sim = require('./fixtures/servidorSimulacao.js');
 
 const NO_WINDOWS = process.platform === 'win32' ? 'scripts bash do servidor Linux: não rodam no Windows' : false;
-// O rclone de verdade faz a cifra (sem ele, só estes testes pulam); o unzip é exigido.
-const PULAR = NO_WINDOWS || (!sim.rcloneDisponivel() && 'rclone não instalado neste computador');
+// O rclone de verdade faz a cifra: fora do Windows, ele é exigido (como o unzip), e a falta
+// dele falha o teste em vez de pular (uma suíte verde sem testar a cifra enganaria).
+const PULAR = NO_WINDOWS;
 
 const CLIENTE_ID = ['123456789-teste', 'apps', 'googleusercontent', 'com'].join('.');
 const CLIENTE_SEGREDO = 'GOC' + 'SPX-SegredoDoClienteDoTeste123';
@@ -37,6 +38,7 @@ function todosOsArquivos(pasta) {
 // Servidor simulado com o IClass instalado, um "Drive" (pasta) e dados para copiar.
 async function servidor({ drive, envDrive = true } = {}) {
     assert.ok(sim.unzipDisponivel(), 'falta o unzip neste computador (apt install unzip)');
+    assert.ok(sim.rcloneDisponivel(), 'falta o rclone neste computador (apt install rclone): é ele que faz a cifra dos backups');
     const s = sim.criarSimulacao();
     const zip = await sim.criarPacote(path.join(s.topo, 'pacotes'), '3.2.0');
     const r = s.rodar('instalar.sh', ['--pacote', zip, '--dominio', 'iclass.escola.com.br', '--email', 'alan@escola.com.br']);
@@ -237,12 +239,19 @@ test('[UC-SERVIDOR-052] servidor novo: --senha-anotada confere a senha com o Dri
             resposta = await anotada('curta');
             assert.equal(resposta.codigo, 1);
             assert.match(resposta.tudo, /A senha tem 30 letras e números/);
+            assert.match(resposta.tudo, /ficou como estava antes desta tentativa \(nada pela metade\)/);
+            assert.doesNotMatch(ler(novo.conf), /iclass-cripto|iclass-drive/);
+            // A pausa vem antes de qualquer pergunta: mesmo com a tentativa que falhou, o IClass
+            // vazio deste servidor não vai para o Drive.
+            const pausado = path.join(novo.s.raiz, 'var/lib/iclass/backup-drive/pausado');
+            assert.ok(fs.lstatSync(pausado).isFile(), 'a pausa já está gravada');
             // O iclass-backup trocou o "pausado" (a pasta é dele) por um link para um arquivo do
             // root: a pausa é gravada pelo próprio iclass-backup, e o link é trocado, nunca seguido.
             const alvo = path.join(novo.s.topo, 'arquivo-do-root');
             fs.writeFileSync(alvo, 'ARQUIVO-DO-ROOT\n');
             fs.chmodSync(alvo, 0o644);
-            fs.symlinkSync(alvo, path.join(novo.s.raiz, 'var/lib/iclass/backup-drive/pausado'));
+            fs.rmSync(pausado);
+            fs.symlinkSync(alvo, pausado);
             resposta = await anotada(grupos.toLowerCase().replace(/-/g, ' '));
             assert.equal(resposta.codigo, 0, resposta.tudo);
             assert.equal(ler(alvo), 'ARQUIVO-DO-ROOT\n');
@@ -618,6 +627,136 @@ test('[UC-SERVIDOR-052] configurar-drive.sh: rclone.conf trocado por um link (ou
         assert.match(r.tudo, /rclone é um link \(atalho\) para outro lugar, e devia ser uma pasta/);
         assert.equal(modo(outra), '0755');
         assert.deepEqual(fs.readdirSync(outra), []);
+    } finally {
+        s.apagar();
+    }
+});
+
+// Uma resposta que nunca chega: a entrada do script fica aberta (sem ela, o "read" veria o
+// fim da entrada antes do sinal, e o teste mediria a falta de resposta, não a interrupção).
+const SEM_FIM_DA_ENTRADA = { quando: /NUNCA-APARECE-NA-SAIDA/, responder: () => '' };
+
+// rclone que para (sleep) num comando, com um aviso na saída de erro, para um sinal chegar
+// bem no meio dele; o resto vai para o rclone de verdade (ou para <depois>). Devolve o PATH.
+function rcloneQuePara(srv, { quandoArgs, depois = sim.caminhoDoRclone(), falhar = '' }) {
+    const pasta = fs.mkdtempSync(path.join(srv.s.topo, 'bin-para-'));
+    fs.writeFileSync(path.join(pasta, 'rclone'), [
+        '#!/usr/bin/env bash',
+        `if [[ " $* " == *${JSON.stringify(` ${quandoArgs} `)}* ]]; then`,
+        falhar
+            ? `  printf '%s\\n' ${JSON.stringify(falhar)} >&2; exit 1`
+            : '  echo "RCLONE-PARADO-NO-MEIO" >&2; sleep 60; exit 1',
+        'fi',
+        `exec ${JSON.stringify(depois)} "$@"`,
+        '',
+    ].join('\n'), { mode: 0o755 });
+    return `${pasta}:${srv.s.bin}:${process.env.PATH}`;
+}
+
+test('[UC-SERVIDOR-052] configurar-drive.sh interrompido (Ctrl+C, SSH que cai) antes de confirmar a senha: nada fica pela metade e dá para rodar de novo', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        for (const sinal of ['SIGINT', 'SIGHUP', 'SIGTERM']) {
+            const r = await s.conversar('configurar-drive.sh', [], {
+                env: srv.env,
+                respostas: [
+                    { quando: /(?:)/, responder: () => `${CLIENTE_ID}\n${CLIENTE_SEGREDO}\n` },
+                    { quando: SENHA_NA_SAIDA, sinal },
+                    SEM_FIM_DA_ENTRADA,
+                ],
+            });
+            assert.equal(r.codigo, 1, `${sinal}: ${r.tudo}`);
+            assert.match(r.tudo, /Interrompido\./, sinal);
+            assert.match(r.tudo, /A configuração do backup no Google Drive ficou como estava antes desta tentativa \(nada pela metade\)\./, sinal);
+            // Nem a cifra de uma senha que ninguém anotou, nem a ligação pela metade.
+            assert.doesNotMatch(ler(srv.conf), /iclass-cripto|iclass-drive/, sinal);
+            assert.equal(modo(srv.conf), '0600');
+            assert.equal(fs.existsSync(`${srv.conf}.antes`), false, `${sinal}: a cópia de antes voltou para o lugar`);
+        }
+        // Rodar de novo funciona (não diz "já está configurado").
+        const r = await configurar(srv);
+        assert.equal(r.codigo, 0, r.tudo);
+        assert.match(ler(srv.conf), /^\[iclass-cripto\]$/m);
+        assert.equal(fs.existsSync(`${srv.conf}.antes`), false, 'a cópia de antes sai depois que deu certo');
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-052] configurar-drive.sh --senha-anotada interrompido depois de conferir a senha: a cifra fica e a cópia continua pausada até restaurar', { skip: PULAR }, async () => {
+    const antigo = await servidor();
+    try {
+        antigo.backup(`automatico_dados_${carimbo(1)}.zip`, 'ZIP-DO-SERVIDOR-ANTIGO');
+        const r = await configurar(antigo);
+        assert.equal(r.codigo, 0, r.tudo);
+        const grupos = SENHA_NA_SAIDA.exec(r.tudo)[1];
+        const novo = await servidor({ drive: antigo.drive });
+        try {
+            const caminho = rcloneQuePara(novo, { quandoArgs: 'mkdir iclass-cripto:backups' });
+            const resposta = await novo.s.conversar('configurar-drive.sh', ['--senha-anotada'], {
+                env: { ...novo.env, PATH: caminho },
+                respostas: [
+                    { quando: /(?:)/, responder: () => `${CLIENTE_ID}\n${CLIENTE_SEGREDO}\n${grupos}\n` },
+                    { quando: /RCLONE-PARADO-NO-MEIO/, sinal: 'SIGTERM' },
+                    SEM_FIM_DA_ENTRADA,
+                ],
+            });
+            assert.equal(resposta.codigo, 1, resposta.tudo);
+            assert.match(resposta.tudo, /A senha confere/);
+            assert.match(resposta.tudo, /Interrompido\./);
+            assert.match(resposta.tudo, /A ligação com o Google Drive e a cifra ficaram feitas\./);
+            assert.match(resposta.tudo, /restaurar-do-drive\.sh --ultimo/);
+            assert.doesNotMatch(resposta.tudo, /nada pela metade/);
+            assert.match(ler(novo.conf), /^\[iclass-cripto\]$/m);
+            assert.equal(fs.existsSync(`${novo.conf}.antes`), false);
+            // A pausa já estava gravada: o IClass vazio do servidor novo não vai para o Drive.
+            const pausa = path.join(novo.s.raiz, 'var/lib/iclass/backup-drive/pausado');
+            assert.match(ler(pausa), /pausada até restaurar/);
+            novo.backup(`automatico_dados_${carimbo(0)}.zip`, 'ZIP-VAZIO-DO-SERVIDOR-NOVO');
+            const antes = todosOsArquivos(antigo.drive).length;
+            const copia = novo.s.rodar('backup-drive.sh');
+            assert.equal(copia.codigo, 0, copia.tudo);
+            assert.match(copia.saida, /Cópia pausada até a restauração/);
+            assert.equal(todosOsArquivos(antigo.drive).length, antes);
+        } finally {
+            novo.s.apagar();
+        }
+    } finally {
+        antigo.s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-054] configurar-drive.sh --religar que falha (ou é interrompido) devolve a ligação de antes, com o cliente e o token de antes', { skip: PULAR }, async () => {
+    const srv = await servidor({ envDrive: false });
+    const { s } = srv;
+    try {
+        const google = s.rcloneGoogleFalso(srv.drive);
+        const r = await configurar(srv, { env: { PATH: google } });
+        assert.equal(r.codigo, 0, r.tudo);
+        const antes = ler(srv.conf);
+        assert.match(antes, /^token = /m);
+        // O Google recusa o cliente novo (ID ou chave errados): a ligação de antes volta inteira.
+        const recusa = rcloneQuePara(srv, { quandoArgs: 'config_refresh_token=true', depois: google.split(':')[0] + '/rclone', falhar: 'Failed to configure token: invalid_client' });
+        const falhou = await s.conversar('configurar-drive.sh', ['--religar', '--novo-cliente'], {
+            env: { PATH: recusa },
+            respostas: [{ quando: /(?:)/, responder: () => `${CLIENTE_ID}\nGOC${''}SPX-ChaveDigitadaErrada789\n` }],
+        });
+        assert.equal(falhou.codigo, 1, falhou.tudo);
+        assert.match(falhou.tudo, /A autorização do Google não terminou/);
+        assert.match(falhou.tudo, /ficou como estava antes desta tentativa \(nada pela metade\)/);
+        assert.equal(ler(srv.conf), antes, 'o rclone.conf é o de antes, byte a byte');
+        assert.equal(modo(srv.conf), '0600');
+        // Interrompido no meio da autorização (a pessoa desistiu com Ctrl+C): idem.
+        const lento = rcloneQuePara(srv, { quandoArgs: 'config_refresh_token=true', depois: google.split(':')[0] + '/rclone' });
+        const parou = await s.conversar('configurar-drive.sh', ['--religar'], {
+            env: { PATH: lento },
+            respostas: [{ quando: /RCLONE-PARADO-NO-MEIO/, sinal: 'SIGINT' }, SEM_FIM_DA_ENTRADA],
+        });
+        assert.equal(parou.codigo, 1, parou.tudo);
+        assert.match(parou.tudo, /Interrompido\./);
+        assert.equal(ler(srv.conf), antes);
+        assert.equal(fs.existsSync(`${srv.conf}.antes`), false);
     } finally {
         s.apagar();
     }

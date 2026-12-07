@@ -29,7 +29,12 @@
 # O rclone.conf fica numa pasta do iclass-backup: quem cria e grava nele é o próprio
 # iclass-backup (runuser), nunca o root (um link plantado ali levaria a escrita do root para
 # um arquivo do sistema).
-# Códigos de saída: 0 deu certo; 1 falhou (nada ficou pela metade); 2 uso errado.
+# Nada fica pela metade: antes de mudar o rclone.conf, o script guarda uma cópia dele, que volta
+# se algo falhar ou se o script for interrompido (Ctrl+C, a conexão do SSH que cai) antes do
+# fim da ligação. A cifra só é gravada depois que você confirma que anotou a senha; com
+# --senha-anotada, a pausa da cópia automática é criada logo no começo.
+# Códigos de saída: 0 deu certo; 1 falhou ou foi interrompido (nada ficou pela metade; a
+# mensagem diz o que ficou feito); 2 uso errado.
 set -euo pipefail
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -257,8 +262,54 @@ mostrar_senha_uma_vez() {
         fi
         iclass_dizer "Não confere (tentativa $tentativa de 3). Olhe o que você anotou."
     done
-    apagar_secao "$ICLASS_REMOTO_CRIPTO"
     iclass_falhar 'A senha não foi confirmada, então o backup no Drive NÃO foi ligado (uma senha que ninguém anotou não serve). Rode de novo: sai uma senha nova.'
+}
+
+# --- nada pela metade --------------------------------------------------------------------
+
+# A cópia do rclone.conf de antes desta execução, feita e devolvida pelo iclass-backup (a
+# pasta é dele).
+COPIA_CONF=$RCLONE_CONF.antes
+COPIA_GUARDADA=0
+# 1 quando a parte que importa terminou (a cifra confirmada, a senha anotada conferida, a
+# autorização refeita): daí em diante, uma falha ou interrupção não desfaz a configuração.
+CONCLUIDO=0
+
+guardar_configuracao() {
+    # shellcheck disable=SC2016 # o $1 e o $2 são do bash de dentro
+    iclass_como "$ICLASS_USUARIO_BACKUP" bash -c 'set -e; umask 0077; rm -f -- "$2"; cp -- "$1" "$2"' iclass-copia-conf "$RCLONE_CONF" "$COPIA_CONF" \
+        || iclass_falhar 'Não deu para guardar uma cópia da configuração do rclone antes de mudar. Nada mudou.'
+    COPIA_GUARDADA=1
+}
+
+ao_sair() {
+    local codigo=$?
+    trap - EXIT
+    trap '' INT TERM HUP
+    local interrompido=0
+    if [[ $codigo == 129 || $codigo == 130 || $codigo == 143 ]]; then
+        interrompido=1
+        codigo=1
+        printf '\nInterrompido.\n' >&2
+    fi
+    if [[ $COPIA_GUARDADA == 1 && $CONCLUIDO == 0 && $codigo != 0 ]]; then
+        if iclass_como "$ICLASS_USUARIO_BACKUP" mv -f -- "$COPIA_CONF" "$RCLONE_CONF"; then
+            printf 'A configuração do backup no Google Drive ficou como estava antes desta tentativa (nada pela metade).\n' >&2
+        else
+            printf 'ERRO: não deu para pôr de volta a configuração do rclone de antes; ela ficou em %s.\n' "$COPIA_CONF" >&2
+        fi
+    elif [[ $COPIA_GUARDADA == 1 ]]; then
+        iclass_como "$ICLASS_USUARIO_BACKUP" rm -f -- "$COPIA_CONF" || true
+        if [[ $interrompido == 1 ]]; then
+            printf 'A ligação com o Google Drive e a cifra ficaram feitas.\n' >&2
+            if [[ $MODO == anotada ]]; then
+                printf 'A cópia automática para o Drive está parada até você restaurar: sudo /opt/iclass/scripts/restaurar-do-drive.sh --ultimo\n' >&2
+            else
+                printf 'A cópia para o Drive roda sozinha no próximo horário (ou agora: sudo /opt/iclass/scripts/backup-drive.sh).\n' >&2
+            fi
+        fi
+    fi
+    exit "$codigo"
 }
 
 # --- principal ---------------------------------------------------------------------------
@@ -281,10 +332,32 @@ case $MODO in
         if tem_secao "$ICLASS_REMOTO_CRIPTO"; then
             iclass_falhar 'O backup no Google Drive já está configurado neste servidor, com uma senha da cifra. Para refazer só a autorização do Google, use --religar. (Trocar a senha deixaria os backups antigos ilegíveis; por isso este script nunca troca.)'
         fi
-        perguntar_cliente
         ;;
     religar)
         tem_secao "$ICLASS_REMOTO_CRIPTO" || iclass_falhar 'O backup no Google Drive ainda não foi configurado aqui: rode sem opção (primeira vez) ou com --senha-anotada (servidor novo).'
+        ;;
+esac
+
+# Daqui em diante, uma falha ou interrupção põe de volta o rclone.conf de antes.
+guardar_configuracao
+trap ao_sair EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+if [[ $MODO == anotada ]]; then
+    # Servidor novo: a cópia automática fica parada até a restauração, desde já (antes de
+    # qualquer passo que possa ser interrompido). Sem isso, os backups do IClass vazio deste
+    # servidor iriam para o Drive e passariam a ser "os mais recentes". Gravada pelo
+    # iclass-backup (a pasta é dele; o setgid dela põe o arquivo no grupo iclass).
+    iclass_gravar_como "$ICLASS_USUARIO_BACKUP" "$PAUSA_DRIVE" 0640 < <(printf 'Cópia para o Drive pausada até restaurar (configurar-drive.sh --senha-anotada, %s).\n' "$(iclass_agora_utc)")
+fi
+
+case $MODO in
+    novo|anotada)
+        perguntar_cliente
+        ;;
+    religar)
         CLIENTE_ID=$(valor_da_secao "$ICLASS_REMOTO_DRIVE" client_id)
         CLIENTE_SEGREDO=$(valor_da_secao "$ICLASS_REMOTO_DRIVE" client_secret)
         if [[ $NOVO_CLIENTE == 1 ]] || [[ -z $DRIVE_TESTE && ( -z $CLIENTE_ID || -z $CLIENTE_SEGREDO ) ]]; then
@@ -310,10 +383,15 @@ case $MODO in
         fi
         iclass_titulo 'Senha da cifra'
         SENHA=$(gerar_senha)
-        criar_cifra "$SENHA"
+        # A cifra só vai para o rclone.conf depois que você confirma que anotou: uma senha que
+        # ninguém anotou nunca cifra backup nenhum.
         mostrar_senha_uma_vez "$SENHA"
-        unset SENHA
         iclass_dizer 'Senha confirmada.'
+        criar_cifra "$SENHA"
+        unset SENHA
+        CONCLUIDO=1
+        # Começo do zero: uma pausa que tenha sobrado de um --senha-anotada não vale mais.
+        iclass_como "$ICLASS_USUARIO_BACKUP" rm -f -- "$PAUSA_DRIVE" || true
         ;;
     anotada)
         iclass_titulo 'Senha da cifra (a que você anotou)'
@@ -325,20 +403,19 @@ case $MODO in
         criar_cifra "$SENHA"
         unset SENHA
         conferir_senha_com_o_drive
+        CONCLUIDO=1
         ;;
     religar)
+        CONCLUIDO=1
         iclass_dizer 'A senha da cifra continua a mesma.'
         ;;
 esac
 
-iclass_rclone_sem_segredos mkdir "$ICLASS_REMOTO_CRIPTO:backups" \
-    || iclass_falhar 'Não deu para gravar no Google Drive. Confira a conexão do servidor e rode de novo.'
+if ! iclass_rclone_sem_segredos mkdir "$ICLASS_REMOTO_CRIPTO:backups"; then
+    iclass_falhar 'A configuração ficou feita, mas não deu para gravar no Google Drive agora (conexão?). A cópia automática tenta de novo no próximo horário; para tentar já: sudo /opt/iclass/scripts/backup-drive.sh'
+fi
 
 if [[ $MODO == anotada ]]; then
-    # Servidor novo: a cópia automática fica parada até a restauração. Sem isso, os backups
-    # do IClass vazio deste servidor iriam para o Drive e passariam a ser "os mais recentes".
-    # Gravada pelo iclass-backup (a pasta é dele; o setgid dela põe o arquivo no grupo iclass).
-    iclass_gravar_como "$ICLASS_USUARIO_BACKUP" "$PAUSA_DRIVE" 0640 < <(printf 'Cópia para o Drive pausada até restaurar (configurar-drive.sh --senha-anotada, %s).\n' "$(iclass_agora_utc)")
     iclass_titulo 'Pronto'
     iclass_dizer 'A cópia automática para o Drive fica parada até você restaurar. Agora rode:'
     iclass_dizer '  sudo /opt/iclass/scripts/restaurar-do-drive.sh --ultimo'

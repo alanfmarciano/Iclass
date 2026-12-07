@@ -110,7 +110,15 @@ scp IClass-3.2.0-linux-x64.zip IClass-3.2.0-linux-x64.zip.sha256 root@203.0.113.
 
 (Troque `root` pelo seu usuário, se for outro. Os arquivos vão para a pasta do usuário no servidor, o `~`.)
 
-No servidor, tire os scripts de dentro do pacote:
+No servidor, **confira o pacote antes de abrir**:
+
+```bash
+cd ~ && sha256sum -c IClass-3.2.0-linux-x64.zip.sha256
+```
+
+Tem de aparecer `IClass-3.2.0-linux-x64.zip: OK`. Se aparecer `FAILED` (ou que o arquivo não existe), o pacote veio incompleto ou alterado: copie os dois arquivos de novo e não rode nada que veio dele.
+
+Depois, tire os scripts de dentro do pacote:
 
 ```bash
 sudo apt install -y unzip
@@ -219,6 +227,7 @@ Se a escola já usa o IClass no Windows, os dados de lá podem vir para o servid
    ```
 
 7. Abra `https://iclass.escola.com.br`, entre com uma conta de administrador **do Windows** (as contas vieram junto) e confira: alunos, turmas, uma entrega recente, um arquivo enviado. Todos vão precisar entrar de novo.
+8. **Desligue o destino externo do Windows.** Em **Sistema** > **Backup**, no quadro **Destino externo**, clique em **Desligar cópia externa**. A pasta que aparece lá (um pendrive ou uma pasta do Windows, como `E:\Backups`) veio junto com os dados, mas não existe no servidor. No servidor, os backups vão para o Google Drive (passo 8) e para o pendrive da cópia fora da nuvem.
 
 Guarde o ZIP e o `entregas.tgz` do computador do Windows no pendrive da cópia fora da nuvem, até o primeiro ensaio completo (abaixo) passar.
 
@@ -264,6 +273,8 @@ O backup no Drive usa um "cliente OAuth" seu: uma autorização que o seu Google
 
    **Anote agora**, em papel e no gerenciador de senhas (não no da conta Google: veja "Antes de começar"). Para conferir, o script pede o último grupo. Sem essa senha, ninguém abre os backups, nem você. Ela não aparece de novo na tela. (O servidor guarda uma cópia dela, embaralhada, para cifrar os backups sozinho: é o limite explicado em "Como fica montado".)
 6. O script faz a primeira cópia. No seu Google Drive aparece a pasta **IClass-backup**, com nomes embaralhados dentro. É a cifra funcionando.
+
+Se a conexão cair ou você apertar Ctrl+C antes de confirmar a senha, nada fica pela metade: a configuração volta a ser como era antes, e é só rodar de novo (sai uma senha nova; a que apareceu não vale). O mesmo vale para o `--religar`: se a autorização do Google não terminar, a ligação de antes continua valendo.
 
 A partir daí, a cópia roda sozinha às 04:30 e às 16:30 (hora da escola).
 
@@ -388,6 +399,14 @@ Se algum passo falhar, o backup tem um problema: resolva antes de precisar dele.
 - Depois faz um backup, troca a versão e espera o IClass novo responder.
 - Se a versão nova não responder, ele **volta sozinho** para a versão de antes, com os dados de antes da atualização, e avisa. Nada é apagado: o que a versão nova gravou fica em `/var/lib/iclass/app/dados/quarentena`.
 - Se algo falhar no meio (disco cheio, por exemplo), ele também põe a versão de antes de volta e liga o IClass de novo.
+- Se a conexão do SSH cair no meio, a atualização **continua sozinha** até o fim (ou até voltar para a versão de antes). Entre de novo e veja como terminou:
+
+  ```bash
+  sudo tail -n 30 /var/log/iclass/atualizar.log
+  ```
+
+- Se você apertar Ctrl+C, ele para no fim do passo em que está e põe tudo como estava: a versão de antes, ligada.
+- Uma atualização por vez: se outra atualização, instalação ou restauração estiver rodando, ele avisa e não faz nada.
 - O servidor guarda a versão atual e a anterior. Os scripts do servidor também se atualizam com o pacote.
 
 ## Se o servidor cair
@@ -422,9 +441,9 @@ Comece pelo mais simples:
    2. Alugue um servidor novo (passo 1) e aponte o mesmo domínio para o IP novo (passo 3, trocando o valor do registro A).
    3. Instale a mesma versão, ou uma mais nova (passos 4 e 5).
    4. Faça como no ensaio: `configurar-drive.sh --senha-anotada` (com o mesmo cliente OAuth e a mesma conta Google) e depois `restaurar-do-drive.sh --ultimo`. **Aqui não desligue a cópia automática**: este é o servidor da escola. Ela volta sozinha depois da restauração.
-   5. Os trabalhos dos alunos e os arquivos enviados também voltam do Drive. Se a conexão cair só nessa parte, ou o script avisar que algum arquivo não veio, rode `sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos`. Se algo falhar no meio da restauração, o script liga o IClass de novo e diz o que ficou feito.
+   5. Os trabalhos dos alunos e os arquivos enviados também voltam do Drive. Se o script avisar que algum arquivo não veio, rode `sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos`. Se a conexão do SSH cair, a restauração continua sozinha até o fim; entre de novo e veja como terminou com `sudo tail -n 30 /var/log/iclass/restaurar-do-drive.log`. Se algo falhar no meio (ou você apertar Ctrl+C), o script liga o IClass de novo e diz o que ficou feito.
    6. Todos vão precisar entrar de novo no IClass.
-   7. Se houve invasão, troque a senha da cifra (item 4 de "Se o servidor foi invadido").
+   7. Se houve invasão, troque a senha da cifra (item 5 de "Se o servidor foi invadido").
 
 ### Se o servidor foi invadido
 
@@ -433,14 +452,21 @@ Sinais: um script diz que algo "é um link (atalho) para outro lugar" ou que "po
 O que um invasor consegue depende de até onde ele chegou:
 
 - **Só o IClass** (o programa que fica na internet): ele vê os dados do IClass, mas não a senha da cifra nem o acesso ao Drive, que ficam numa pasta que o IClass não lê. Os scripts do servidor também não seguem os atalhos que ele plantar.
-- **O administrador do servidor** (`root`): ele consegue ler a senha da cifra (o servidor guarda uma cópia dela, embaralhada, mas dá para desembaralhar) e o acesso ao Drive. Com isso, consegue abrir os backups e **apagar** a pasta dos backups no Drive. A cópia do pendrive continua a salvo.
+- **O administrador do servidor** (`root`): ele consegue ler a senha da cifra (o servidor guarda uma cópia dela, embaralhada, mas dá para desembaralhar) e o acesso ao Drive. Com isso, consegue abrir os backups, **apagar** a pasta dos backups no Drive e até **trocar** backups do Drive por outros, feitos por ele (inclusive os da pasta `substituidos`). A cópia do pendrive continua a salvo.
 
 O que fazer:
 
-1. **Tire o acesso do servidor ao Google.** Troque a senha da conta Google dos backups. Em <https://myaccount.google.com/permissions>, tire o acesso do "IClass Backup". No Google Cloud (passo 7), gere uma **chave secreta nova** para o cliente e guarde-a no lugar da antiga.
-2. **Desligue o servidor invadido** no painel do provedor (não apague ainda) e troque a senha da conta do provedor.
-3. **Restaure num servidor novo**, como no item 5 de "Se o servidor cair": instalar e `configurar-drive.sh --senha-anotada` (com a chave secreta nova do cliente). Na restauração, escolha um backup de **antes** da invasão: um backup mais novo pode ter sido feito ou trocado pelo invasor. Veja a lista com `sudo /opt/iclass/scripts/restaurar-do-drive.sh --listar` e restaure com `--arquivo <nome>` no lugar de `--ultimo`. Se a pasta do Drive foi apagada, restaure a cópia do pendrive de antes da invasão (veja "Cópia fora da nuvem"). O que foi feito no IClass entre esse backup e hoje vai precisar ser refeito.
-4. **Troque a senha da cifra**, porque a antiga pode ter sido lida. Com o IClass já restaurado no servidor novo:
+1. **Guarde uma cópia do que está no Drive, antes de mexer em qualquer coisa.** No navegador do seu computador, abra o Google Drive, clique com o botão direito na pasta `IClass-backup` e em **Fazer download**. O Google junta a pasta em um ou mais arquivos ZIP (`IClass-backup-....zip`). Guarde no pendrive da cópia fora da nuvem. São os backups cifrados (os nomes embaralhados são normais): se o invasor apagar a pasta do Drive depois, ainda dá para abrir essa cópia (veja "Se o Google esconder os backups", abaixo).
+2. **Corte o acesso do servidor invadido ao Google, sem tirar o acesso do app.**
+   - No Google Cloud (passo 7), abra o cliente `rclone IClass` e clique em **Adicionar chave secreta**. Guarde a chave nova no gerenciador de senhas, no lugar da antiga. Depois, **desative e apague a chave antiga**. Sem ela, o acesso ao Drive que ficou guardado no servidor invadido para de funcionar.
+   - Troque a senha da conta Google dos backups.
+   - **Não** tire o acesso do "IClass Backup" em <https://myaccount.google.com/permissions>. Com o tipo de permissão do backup (só os arquivos que o próprio app criou), o Google passaria a esconder do app tudo o que ele gravou antes, e o servidor novo não acharia mais nenhum backup no Drive.
+3. **Desligue o servidor invadido** no painel do provedor (não apague ainda) e troque a senha da conta do provedor.
+4. **Restaure num servidor novo**, como no item 5 de "Se o servidor cair": instalar e `configurar-drive.sh --senha-anotada` (com o mesmo ID do cliente e a chave secreta **nova**). Escolha com cuidado o que restaurar:
+   - Os backups do Drive feitos **depois** da invasão não são confiáveis: o invasor tinha a senha da cifra e podia trocar um backup por outro. O mais seguro é a **cópia do pendrive de antes da invasão** (veja "Cópia fora da nuvem").
+   - Se quiser um backup do Drive mais novo que o pendrive, escolha um de **antes** da invasão: veja a lista com `sudo /opt/iclass/scripts/restaurar-do-drive.sh --listar` e restaure com `--arquivo <nome>` no lugar de `--ultimo`. Depois, confira no IClass se os dados batem com o que a escola lembra (alunos, turmas, notas recentes).
+   - O que foi feito no IClass entre o backup restaurado e hoje vai precisar ser refeito.
+5. **Troque a senha da cifra**, porque a antiga pode ter sido lida. Com o IClass já restaurado no servidor novo:
    1. No Google Drive, renomeie a pasta `IClass-backup` para `IClass-backup-antes-da-invasao` (ela continua guardada, com a senha antiga).
    2. No servidor novo, apague a configuração da cópia e ligue de novo, do zero (com o túnel do passo 8):
 
@@ -451,7 +477,59 @@ O que fazer:
 
       Aparece uma **senha nova**: anote como no passo 8 e risque a antiga no papel (guarde a antiga só enquanto a pasta `IClass-backup-antes-da-invasao` existir).
    3. Depois de 90 dias, com o Drive cheio de backups novos e um ensaio completo feito, apague a pasta `IClass-backup-antes-da-invasao` do Drive.
-5. **Troque as senhas de quem usa o IClass**, a começar pelos administradores, e confira na tela Sistema as contas de administrador: apague a que ninguém da escola reconhecer.
+6. **Troque as senhas de quem usa o IClass**, a começar pelos administradores, e confira na tela Sistema as contas de administrador: apague a que ninguém da escola reconhecer.
+
+### Se o Google esconder os backups
+
+Se alguém tirou o acesso do "IClass Backup" na conta Google (em <https://myaccount.google.com/permissions>), ou se o cliente do passo 7 foi apagado, o Google passa a esconder do servidor tudo o que ele gravou antes. O `configurar-drive.sh --senha-anotada` diz então que o Drive "ainda não tem backups", embora a pasta `IClass-backup` continue lá. Os backups não se perderam: dá para trazer à mão, com a senha da cifra anotada. Faça num servidor recém-instalado (passos 4 e 5), num horário sem aula.
+
+1. No navegador do seu computador, abra o Google Drive, clique com o botão direito na pasta `IClass-backup` e em **Fazer download**. O Google junta a pasta em um ou mais arquivos ZIP, na pasta Downloads. (Se você já guardou esses ZIP no pendrive, use os do pendrive.)
+2. Leve os ZIP para o servidor (PowerShell, na pasta Downloads):
+
+   ```powershell
+   scp IClass-backup-*.zip root@203.0.113.10:~/
+   ```
+
+3. No servidor, abra os ZIP e confira a senha (ela não aparece enquanto você digita):
+
+   ```bash
+   mkdir -p ~/drive-baixado && cd ~/drive-baixado
+   for z in ~/IClass-backup-*.zip; do unzip -q -o "$z"; done
+   read -r -s -p 'Senha da cifra: ' SENHA; echo
+   CIFRA=":crypt,remote=$HOME/drive-baixado/IClass-backup,password=$(printf '%s\n' "$SENHA" | tr -d ' -' | tr a-z A-Z | rclone obscure -):"
+   unset SENHA
+   rclone --config /dev/null lsl "${CIFRA}backups"
+   ```
+
+   Aparece a lista dos backups, com nomes legíveis: a senha confere. Se aparecer `directory not found`, a senha não confere: confira o que você anotou e repita a partir da linha do `read`.
+4. Decifre tudo para a pasta `~/drive-aberto` e veja os backups. O nome de cada um tem a data e a hora (em UTC): `automatico_dados_2026-12-06T03-00-00-000Z.zip` é de 6/12/2026.
+
+   ```bash
+   rclone --config /dev/null copy "$CIFRA" ~/drive-aberto
+   ls ~/drive-aberto/backups | grep '\.zip$'
+   ```
+
+5. Restaure o backup escolhido e traga os arquivos enviados e os trabalhos dos alunos (o que já existe no servidor não é trocado). Troque `NOME-DO-ZIP.zip` pelo nome escolhido, nas duas primeiras linhas:
+
+   ```bash
+   cd ~/drive-aberto/backups && sha256sum -c NOME-DO-ZIP.zip.sha256
+   sudo -u iclass sh -c 'cat > /var/lib/iclass/app/dados/backup-baixado-do-drive.zip' < ~/drive-aberto/backups/NOME-DO-ZIP.zip
+   sudo systemctl stop iclass
+   tar -cf - -C ~/drive-aberto/arquivos . | sudo -u iclass tar -xf - -C /var/lib/iclass/app/dados --skip-old-files
+   V=$(cat /opt/iclass/programa/versao-atual.txt)
+   cd / && sudo -u iclass /opt/iclass/programa/$V/node/node /opt/iclass/programa/$V/backend/scripts/backup-cli.js restaurar /var/lib/iclass/app/dados/backup-baixado-do-drive.zip
+   sudo systemctl start iclass
+   ```
+
+   A primeira linha tem de mostrar `OK`. A restauração mostra o que tem no backup e pede para digitar `RESTAURAR`.
+6. Apague as cópias abertas, que não são cifradas:
+
+   ```bash
+   sudo -u iclass rm /var/lib/iclass/app/dados/backup-baixado-do-drive.zip
+   rm -r ~/drive-baixado ~/drive-aberto ~/IClass-backup-*.zip
+   ```
+
+7. Ligue o backup no Drive do zero: renomeie no Google Drive a pasta antiga para `IClass-backup-antigo` e rode, com o túnel do passo 8, `sudo rm /etc/iclass/rclone/rclone.conf` e `sudo /opt/iclass/scripts/configurar-drive.sh`. Aparece uma senha nova: anote como no passo 8 (guarde a antiga enquanto a pasta `IClass-backup-antigo` existir).
 
 ### Esqueci a senha do administrador
 

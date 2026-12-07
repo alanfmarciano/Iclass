@@ -19,6 +19,10 @@ Type=simple
 User=iclass
 Group=iclass
 EnvironmentFile=/etc/iclass/iclass.env
+# HOME numa pasta que não existe e que o IClass não consegue criar: com o HOME numa pasta em
+# que ele escreve, um arquivo plantado lá (~/.node_modules) seria carregado pelo Node em toda
+# partida, e quem invadisse o IClass uma vez ficaria dentro mesmo depois de atualizar.
+Environment=HOME=/nonexistent
 WorkingDirectory=/opt/iclass
 ExecStart=/opt/iclass/scripts/iclass-iniciar.sh
 Restart=on-failure

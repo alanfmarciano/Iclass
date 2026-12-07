@@ -24,11 +24,14 @@
 #  Uma falha entre desligar e ligar a versão nova (disco cheio, por exemplo) também põe tudo
 #  de volta na versão de antes e liga o IClass de novo; os dados nem foram mexidos, porque a
 #  versão nova ainda não tinha ligado.
+#  Se a conexão do SSH cair no meio, a atualização continua sozinha até o fim (ou até a
+#  volta), e o que ela mostrou fica em /var/log/iclass/atualizar.log. Um Ctrl+C para no fim do
+#  passo em curso e faz a mesma volta de uma falha naquela fase; a volta em si não para.
 #  Deu certo: guarda só a versão atual e a anterior em /opt/iclass/programa.
-# Códigos de saída: 0 atualizado (ou já estava nesta versão); 1 recusado ou falhou, e o
-# IClass continua (ou voltou a ficar) na versão de antes, com os dados de antes; 2 uso
-# errado; 3 a versão nova não respondeu e o IClass voltou para a de antes; 4 a volta também
-# falhou (a mensagem diz o que fazer).
+# Códigos de saída: 0 atualizado (ou já estava nesta versão); 1 recusado, falhou ou foi
+# interrompido, e o IClass continua (ou voltou a ficar) na versão de antes, com os dados de
+# antes; 2 uso errado; 3 a versão nova não respondeu (ou a espera foi interrompida) e o IClass
+# voltou para a de antes; 4 a volta também falhou (a mensagem diz o que fazer).
 set -euo pipefail
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -62,6 +65,9 @@ done
 iclass_preparar "${ARGUMENTOS[@]}"
 iclass_exigir_falsos systemctl chown runuser curl
 iclass_ler_env
+# Arquivos novos (o backup de antes, as pastas trocadas) legíveis pelo grupo iclass, como os
+# do IClass (UMask=0027 da unidade): a cópia para o Drive (iclass-backup) lê os backups.
+umask 0027
 
 # Pastas da troca dos scripts (ao lado de /opt/iclass/scripts, no mesmo disco: a troca é um
 # "mv" de pasta inteira) e a cópia das unidades de antes.
@@ -195,6 +201,8 @@ desfazer_troca() {
 # A versão nova foi ligada e não respondeu (ou algo falhou depois de ligá-la): volta para a
 # versão de antes com os dados do backup feito antes da atualização. Sai com 3 ou 4.
 voltar_para() {
+    # A volta vai até o fim: nem Ctrl+C nem a conexão que cai a interrompem.
+    iclass_ignorar_sinais
     FASE=voltando
     iclass_titulo "Voltando para a versão $ATUAL"
     systemctl stop "$ICLASS_SERVICO" || true
@@ -228,24 +236,34 @@ voltar_para() {
 ao_sair() {
     local codigo=$?
     trap - EXIT
+    iclass_ignorar_sinais
     if (( codigo == 0 )); then exit 0; fi
+    # Por que parou: a mensagem de um erro (acima) ou uma interrupção (Ctrl+C, TERM).
+    local motivo='parou (mensagem acima)' antes_de_trocar='parou antes de trocar a versão (mensagem acima)' no_meio='falhou no meio (mensagem acima)'
+    if iclass_foi_interrompido "$codigo"; then
+        motivo='foi interrompida (Ctrl+C)'
+        antes_de_trocar='foi interrompida (Ctrl+C) antes de trocar a versão'
+        no_meio='foi interrompida no meio (Ctrl+C)'
+        printf '\nInterrompido. Pondo o IClass de volta como estava...\n' >&2
+    fi
     case $FASE in
         antes)
             rm -rf -- "$SCRIPTS_NOVOS" || true
             if [[ ${ICLASS_MENSAGEM_DADA:-0} != 1 ]]; then
-                printf 'ERRO: a atualização parou (mensagem acima). Nada mudou: o IClass continua na versão %s.\n' "$ATUAL" >&2
+                printf 'ERRO: a atualização %s. Nada mudou: o IClass continua na versão %s.\n' "$motivo" "$ATUAL" >&2
             fi
+            if iclass_foi_interrompido "$codigo"; then codigo=1; fi
             ;;
         parado)
             rm -rf -- "$SCRIPTS_NOVOS" || true
             iclass_ligar start > /dev/null 2>&1 || true
-            printf 'ERRO: a atualização parou antes de trocar a versão (mensagem acima). Nada foi atualizado: o IClass continua na versão %s e foi ligado de novo.\n' "$ATUAL" >&2
+            printf 'ERRO: a atualização %s. Nada foi atualizado: o IClass continua na versão %s e foi ligado de novo.\n' "$antes_de_trocar" "$ATUAL" >&2
             codigo=1
             ;;
         trocando)
             if desfazer_troca; then
                 iclass_ligar start > /dev/null 2>&1 || true
-                printf 'ERRO: a troca para a versão %s falhou no meio (mensagem acima). A versão, os scripts e as unidades de antes voltaram, e o IClass foi ligado de novo na versão %s, com os mesmos dados (a versão nova nem chegou a ligar).\n' "$NOVA" "$ATUAL" >&2
+                printf 'ERRO: a troca para a versão %s %s. A versão, os scripts e as unidades de antes voltaram, e o IClass foi ligado de novo na versão %s, com os mesmos dados (a versão nova nem chegou a ligar).\n' "$NOVA" "$no_meio" "$ATUAL" >&2
                 codigo=1
             else
                 iclass_ligar start > /dev/null 2>&1 || true
@@ -259,6 +277,13 @@ ao_sair() {
         voltando)
             printf 'ERRO: a volta para a versão %s parou no meio (mensagem acima). O backup de antes da atualização está em %s. Siga o docs/SERVIDOR.md, "Se o servidor cair".\n' "$ATUAL" "$BACKUP" >&2
             codigo=4
+            ;;
+        pronto)
+            # Já atualizado; só a limpeza das versões antigas ficou para a próxima vez.
+            if iclass_foi_interrompido "$codigo" && [[ -n $NOVA && $(iclass_ler_versao "$PONTEIRO") == "$NOVA" ]]; then
+                printf 'O IClass está na versão %s. A limpeza das versões antigas ficou para a próxima atualização.\n' "$NOVA" >&2
+                codigo=0
+            fi
             ;;
     esac
     exit "$codigo"
@@ -275,10 +300,14 @@ case $(iclass_comparar_versoes "$NOVA" "$ATUAL") in
     -1) iclass_falhar "O pacote é da versão $NOVA, mais antiga que a instalada ($ATUAL). O atualizar.sh só passa para versões mais novas." ;;
 esac
 
-# Uma instalação, atualização ou restauração por vez (a trava fica em /run/lock e some quando
-# o servidor reinicia).
+# Uma instalação, atualização ou restauração por vez (a trava fica em /run/iclass-admin e some
+# quando o servidor reinicia).
 iclass_travar
 trap ao_sair EXIT
+# Daqui em diante: a conexão que cai não para nada, Ctrl+C para num ponto seguro (comum.sh), e
+# o que aparece na tela fica também em /var/log/iclass/atualizar.log.
+iclass_sinais
+iclass_registrar_saida atualizar
 
 iclass_dizer "Atualizando o IClass de $ATUAL para $NOVA."
 if [[ $MESMO_COM_PROVA == 0 ]]; then

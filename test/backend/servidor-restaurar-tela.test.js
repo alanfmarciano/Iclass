@@ -36,6 +36,14 @@ function pastasDaUnidade() {
     return valores(unidade, 'ReadWritePaths').flatMap(valor => valor.split(/\s+/)).filter(Boolean);
 }
 
+// O HOME que a unidade dá ao IClass (Environment=HOME=...).
+function homeDaUnidade() {
+    const unidade = path.join(sim.PASTA_SCRIPTS, 'iclass.service');
+    const linhas = valores(unidade, 'Environment').filter(valor => valor.startsWith('HOME='));
+    assert.equal(linhas.length, 1, 'a unidade iclass.service diz o HOME do IClass (Environment=HOME=...)');
+    return linhas[0].slice('HOME='.length);
+}
+
 function pastasDeDados() {
     const modelo = path.join(sim.PASTA_SCRIPTS, 'iclass.env.modelo');
     return ['ICLASS_DATA_DIR', 'ICLASS_CONTENT_DIR', 'ICLASS_ARCHIVE_DIR'].map(chave => {
@@ -47,7 +55,7 @@ function pastasDeDados() {
 
 const dentro = (pasta, raiz) => pasta === raiz || pasta.startsWith(`${raiz}/`);
 
-test('[UC-SERVIDOR-054] iclass.service: a pasta-mãe de cada pasta de dados é gravável (mesma montagem); a situação do Drive e o rclone ficam fora', { skip: NO_WINDOWS }, () => {
+test('[UC-SERVIDOR-054] iclass.service: a pasta-mãe de cada pasta de dados é gravável (mesma montagem); a situação do Drive, o rclone e o HOME ficam fora', { skip: NO_WINDOWS }, () => {
     const gravaveis = pastasDaUnidade();
     assert.ok(gravaveis.length > 0);
     // O IClass grava nas três pastas e nas pastas-mãe delas (preparo da troca); cada pasta
@@ -62,6 +70,15 @@ test('[UC-SERVIDOR-054] iclass.service: a pasta-mãe de cada pasta de dados é g
     // O que o IClass (que fica na internet) nunca pode mudar.
     ['/var/lib/iclass/backup-drive', '/var/lib/iclass/backup-drive/estado.json', '/etc/iclass/rclone', '/etc/iclass/iclass.env', '/opt/iclass/scripts', '/var/lib/iclass']
         .forEach(pasta => assert.equal(gravaveis.some(rw => dentro(pasta, rw)), false, `${pasta} gravável pelo IClass`));
+    // O HOME fica fora de tudo que o IClass grava: o Node carrega ~/.node_modules em toda
+    // partida, e um arquivo plantado ali por quem invadiu o IClass sobreviveria a atualizar.
+    const home = homeDaUnidade();
+    assert.ok(path.posix.isAbsolute(home), home);
+    assert.equal(gravaveis.some(rw => dentro(home, rw) || dentro(rw, home)), false, `HOME=${home} gravável pelo IClass`);
+    assert.equal(home, '/nonexistent');
+    // E o instalador cria o usuário iclass com esse mesmo HOME.
+    assert.match(ler(path.join(sim.PASTA_SCRIPTS, 'comum.sh')), new RegExp(`^readonly ICLASS_HOME=${home}$`, 'm'));
+    assert.match(ler(path.join(sim.PASTA_SCRIPTS, 'instalar.sh')), /useradd --system --gid "\$ICLASS_USUARIO" --home-dir "\$ICLASS_HOME" --no-create-home/);
 });
 
 // Como emular as montagens da unidade aqui: 'montagem' (root com unshare -m), 'permissao'
@@ -86,7 +103,8 @@ function raizDeTeste(topo, dadosConteudoArquivo) {
 function restaurarComoAUnidade(raiz, gravaveis, [dados, conteudo, arquivados], zip, nome) {
     const env = {
         PATH: process.env.PATH,
-        HOME: path.join(raiz, gravaveis[0]),
+        // O HOME da unidade, que não existe (nem dá para criar): a restauração não precisa dele.
+        HOME: path.join(raiz, homeDaUnidade()),
         LANG: 'C.UTF-8',
         ICLASS_DATA_DIR: path.join(raiz, dados),
         ICLASS_CONTENT_DIR: path.join(raiz, conteudo),

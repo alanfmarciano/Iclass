@@ -29,7 +29,7 @@
 #  8. firewall (ufw): só SSH (22 e a porta em que o SSH deste servidor escuta, lida com
 #     sshd -T), 80 e 443;
 #  9. liga o IClass, o Caddy e a cópia para o Drive, e espera o IClass responder.
-# Uma instalação, atualização ou restauração por vez (trava em /run/lock). Se o pacote trouxer
+# Uma instalação, atualização ou restauração por vez (trava em /run/iclass-admin). Se o pacote trouxer
 # scripts/servidor/, estes scripts precisam ser os de dentro dele (um instalar.sh de um pacote
 # mais antigo gravaria scripts e unidades antigos por cima): --forcar passa por cima.
 # Códigos de saída: 0 deu certo; 1 falhou (a mensagem diz o que fazer); 2 uso errado.
@@ -129,8 +129,11 @@ dominio_valido() {
     [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]
 }
 
+# Só os caracteres de um e-mail comum: o e-mail vai para o Caddyfile e para o iclass.env, e um
+# "&", "{", aspas ou "$" ali mudaria o que está escrito (o "&" de um ${a//b/c} vira o texto
+# trocado no bash do Ubuntu 24.04).
 email_valido() {
-    [[ $1 =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]]
+    [[ $1 =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,63}$ ]]
 }
 
 fuso_valido() {
@@ -346,7 +349,7 @@ criar_usuarios() {
     if getent passwd "$ICLASS_USUARIO" > /dev/null; then
         iclass_dizer "Usuário $ICLASS_USUARIO: já existe."
     else
-        useradd --system --gid "$ICLASS_USUARIO" --home-dir /var/lib/iclass/app --no-create-home \
+        useradd --system --gid "$ICLASS_USUARIO" --home-dir "$ICLASS_HOME" --no-create-home \
             --shell /usr/sbin/nologin --comment 'IClass' "$ICLASS_USUARIO"
         iclass_dizer "Usuário $ICLASS_USUARIO: criado (sem senha e sem shell)."
     fi
@@ -474,9 +477,9 @@ configurar_env() {
     local mudou=1 modelo
     if [[ ! -f $ENV_FILE ]]; then
         modelo=$(cat -- "$AQUI/iclass.env.modelo")
-        modelo=${modelo//@DOMINIO@/$DOMINIO}
-        modelo=${modelo//@EMAIL@/$EMAIL}
-        modelo=${modelo//@FUSO@/$FUSO}
+        modelo=${modelo//@DOMINIO@/"$DOMINIO"}
+        modelo=${modelo//@EMAIL@/"$EMAIL"}
+        modelo=${modelo//@FUSO@/"$FUSO"}
         iclass_gravar_atomico "$ENV_FILE" 0640 < <(printf '%s\n' "$modelo")
         iclass_dizer 'Criada a partir do modelo.'
         mudou=0
@@ -512,10 +515,14 @@ configurar_caddy() {
     iclass_titulo 'Caddy (HTTPS)'
     local caddyfile=$CADDY_DIR/Caddyfile conteudo porta
     porta=$(iclass_valor PORT 3000)
+    # A porta vai para o Caddyfile: só um número de porta (o normal é 3000).
+    if [[ ! $porta =~ ^[0-9]{1,5}$ ]] || (( 10#$porta < 1 || 10#$porta > 65535 )); then
+        iclass_falhar 2 "A porta do IClass no $ENV_FILE (PORT=$porta) não é um número de porta. Corrija para PORT=3000 (o normal) e rode de novo. Nada mudou no site."
+    fi
     conteudo=$(cat -- "$AQUI/Caddyfile.modelo")
-    conteudo=${conteudo//@DOMINIO@/$DOMINIO}
-    conteudo=${conteudo//@EMAIL@/$EMAIL}
-    conteudo=${conteudo//@PORTA@/$porta}
+    conteudo=${conteudo//@DOMINIO@/"$DOMINIO"}
+    conteudo=${conteudo//@EMAIL@/"$EMAIL"}
+    conteudo=${conteudo//@PORTA@/"$porta"}
     mkdir -p -- "$CADDY_DIR"
     # O Caddyfile de exemplo que vem com o Caddy (ou um seu) fica guardado uma vez.
     if [[ -f $caddyfile ]] && ! grep -qF "$MARCA_CADDYFILE" "$caddyfile" && [[ ! -e $caddyfile.antes-do-iclass ]]; then
