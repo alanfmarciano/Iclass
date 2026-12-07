@@ -9,9 +9,9 @@
 // restauração de verdade (backup completo feito pela backup-cli com o banco de teste),
 // rodando com as pastas montadas como o systemd monta: como root, numa cópia particular das
 // montagens (unshare -m), a raiz de teste só para leitura e cada ReadWritePaths gravável por
-// cima; sem root, pela permissão das pastas (as de fora do ReadWritePaths sem escrita). E o
-// mesmo com o jeito antigo (uma montagem por pasta de dados), que precisa falhar: prova que
-// o teste enxerga o problema.
+// cima; sem root (ou root sem unshare, com o filho como nobody), pela permissão das pastas (as
+// de fora do ReadWritePaths sem escrita). E o mesmo com o jeito antigo (uma montagem por
+// pasta de dados), que precisa falhar: prova que o teste enxerga o problema.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -82,14 +82,17 @@ test('[UC-SERVIDOR-054] iclass.service: a pasta-mãe de cada pasta de dados é g
 });
 
 // Como emular as montagens da unidade aqui: 'montagem' (root com unshare -m), 'permissao'
-// (sem root) ou null (root sem unshare: o teste da restauração pula).
+// (sem root: o filho roda como este usuário) ou 'permissao-nobody' (root sem unshare -m, num
+// contêiner, por exemplo: o filho roda como o nobody, que obedece à permissão das pastas).
+// Nenhum dos três (root sem unshare e sem runuser ou sem nobody): o teste falha dizendo o
+// que falta, em vez de pular.
 function jeitoDeEmular() {
     if (process.getuid() !== 0) return 'permissao';
-    const r = spawnSync('unshare', ['-m', '--propagation', 'private', 'true'], { encoding: 'utf8' });
-    return r.status === 0 ? 'montagem' : null;
+    if (spawnSync('unshare', ['-m', '--propagation', 'private', 'true']).status === 0) return 'montagem';
+    if (spawnSync('runuser', ['-u', 'nobody', '--', 'true']).status === 0) return 'permissao-nobody';
+    return null;
 }
 const JEITO = NO_WINDOWS ? null : jeitoDeEmular();
-const PULAR_RESTAURACAO = NO_WINDOWS || (!JEITO && 'root sem unshare -m: não dá para montar as pastas como o systemd');
 
 // Raiz de teste com as pastas de dados (vazias) e o resto do /var/lib/iclass.
 function raizDeTeste(topo, dadosConteudoArquivo) {
@@ -125,8 +128,11 @@ function restaurarComoAUnidade(raiz, gravaveis, [dados, conteudo, arquivados], z
         ].join('\n');
         r = spawnSync('unshare', ['-m', '--propagation', 'private', 'bash', '-c', montar, 'montar', raiz, gravaveis.join(' '), process.execPath, FILHO, zip, nome], { encoding: 'utf8', env, timeout: 180000 });
     } else {
-        // Sem root: tira a escrita de toda pasta da raiz de teste que não está dentro de um
-        // ReadWritePaths (o filho roda como este usuário).
+        // Sem montagem: tira a escrita de toda pasta da raiz de teste que não está dentro de um
+        // ReadWritePaths. O filho roda como este usuário (sem root) ou como o nobody (root sem
+        // unshare: o root passaria por cima da permissão), dono da raiz de teste.
+        const comoNobody = JEITO === 'permissao-nobody';
+        if (comoNobody) assert.equal(spawnSync('chown', ['-R', 'nobody', raiz]).status, 0);
         const travadas = [];
         const travar = pasta => {
             const relativo = `/${path.relative(raiz, pasta)}`.replace(/\/$/, '') || '/';
@@ -137,7 +143,9 @@ function restaurarComoAUnidade(raiz, gravaveis, [dados, conteudo, arquivados], z
         };
         travar(raiz);
         try {
-            r = spawnSync(process.execPath, [FILHO, zip, nome], { encoding: 'utf8', env, timeout: 180000 });
+            r = comoNobody
+                ? spawnSync('runuser', ['-u', 'nobody', '--', 'env', '-i', ...Object.entries(env).map(([chave, valor]) => `${chave}=${valor}`), process.execPath, FILHO, zip, nome], { encoding: 'utf8', timeout: 180000 })
+                : spawnSync(process.execPath, [FILHO, zip, nome], { encoding: 'utf8', env, timeout: 180000 });
         } finally {
             travadas.reverse().forEach(pasta => fs.chmodSync(pasta, 0o755));
         }
@@ -168,7 +176,8 @@ async function backupCompleto(topo) {
     return { zip: path.join(destino, nome), nome };
 }
 
-test('[UC-SERVIDOR-054] Restaurar backup pela tela Sistema funciona com as pastas da unidade iclass.service (e o jeito antigo, uma montagem por pasta, falharia)', { skip: PULAR_RESTAURACAO, timeout: 400000 }, async () => {
+test('[UC-SERVIDOR-054] Restaurar backup pela tela Sistema funciona com as pastas da unidade iclass.service (e o jeito antigo, uma montagem por pasta, falharia)', { skip: NO_WINDOWS, timeout: 400000 }, async () => {
+    assert.ok(JEITO, 'como root, o teste precisa do unshare -m (montagens como as do systemd) ou do runuser e do usuário nobody (pacote util-linux)');
     const topo = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-tela-'));
     try {
         fs.chmodSync(topo, 0o755);

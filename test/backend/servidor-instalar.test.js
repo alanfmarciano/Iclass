@@ -57,7 +57,7 @@ function fotografia(raiz) {
     const arquivos = [
         'etc/iclass/iclass.env', 'etc/caddy/Caddyfile', 'etc/systemd/system/iclass.service',
         'etc/systemd/system/iclass-backup-drive.service', 'etc/systemd/system/iclass-backup-drive.timer',
-        'etc/apt/apt.conf.d/20auto-upgrades', 'etc/apt/apt.conf.d/52iclass-atualizacoes',
+        'etc/apt/apt.conf.d/20auto-upgrades', 'etc/apt/apt.conf.d/52iclass-atualizacoes', 'etc/logrotate.d/iclass',
         'opt/iclass/scripts/instalar.sh', 'opt/iclass/scripts/comum.sh', 'opt/iclass/programa/versao-atual.txt',
     ];
     return Object.fromEntries(arquivos.map(nome => {
@@ -191,6 +191,11 @@ test('[UC-SERVIDOR-050] instalar.sh no Ubuntu 24.04: usuários, pastas com dono 
         const atualizacoes = ler(path.join(raiz, 'etc/apt/apt.conf.d/52iclass-atualizacoes'));
         assert.match(atualizacoes, /Unattended-Upgrade::Automatic-Reboot "true";/);
         assert.doesNotMatch(atualizacoes, /cloudsmith|noble/);
+        // A saída do atualizar.sh e do restaurar-do-drive.sh (/var/log/iclass) é rodada todo
+        // mês e guardada por um ano (sem crescer para sempre).
+        const rodizio = path.join(raiz, 'etc/logrotate.d/iclass');
+        assert.match(ler(rodizio), /^\/var\/log\/iclass\/\*\.log \{\n\tmonthly\n\trotate 12\n\tcompress\n\tdelaycompress\n\tmissingok\n\tnotifempty\n\tcopytruncate\n\}$/m);
+        assert.equal((fs.statSync(rodizio).mode & 0o777).toString(8), '644');
 
         // Firewall: entrada fechada, só SSH (com limite de tentativas), 80 e 443. A porta do
         // SSH vem do sshd -T, lido antes de ligar o firewall.
@@ -252,6 +257,15 @@ test('[UC-SERVIDOR-050] instalar.sh de novo não muda nada: nem usuários, nem a
         assert.ok(s.log().includes('systemctl restart caddy.service'));
         assert.equal(s.log().some(linha => /^systemctl (reload|reload-or-restart) caddy/.test(linha)), false);
         assert.ok(s.log().includes('systemctl restart iclass.service'));
+        // Drive ligado num servidor novo que ainda espera a restauração: o fim do instalador
+        // lembra da pausa (nada vai para o Drive) e de como tirar.
+        fs.writeFileSync(path.join(s.raiz, 'etc/iclass/rclone/rclone.conf'), '[iclass-drive]\ntype = drive\n\n[iclass-cripto]\ntype = crypt\n');
+        assert.doesNotMatch(s.instalar(['--pacote', zip]).tudo, /PAUSADA/);
+        fs.writeFileSync(path.join(s.raiz, 'var/lib/iclass/backup-drive/pausado'), 'pausada\n');
+        const pausado = s.instalar(['--pacote', zip]);
+        assert.equal(pausado.codigo, 0, pausado.tudo);
+        assert.match(pausado.saida, /2\. O backup no Google Drive já está configurado\./);
+        assert.match(pausado.tudo, /a cópia automática para o Google Drive está PAUSADA desde .*backup-drive\.sh --retomar/);
     } finally {
         s.apagar();
     }

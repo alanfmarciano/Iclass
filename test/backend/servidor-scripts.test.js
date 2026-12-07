@@ -36,7 +36,7 @@ test('[UC-SERVIDOR-054] shellcheck sem nenhum aviso em todos os scripts do servi
 
 test('[UC-SERVIDOR-054] cada script: bash -n, cabeçalho, set -euo pipefail, LF e o bit de execução certo', { skip: NO_WINDOWS }, () => {
     const lista = scriptsSh();
-    assert.deepEqual(lista, ['atualizar.sh', 'backup-drive.sh', 'comum.sh', 'configurar-drive.sh', 'iclass-iniciar.sh', 'instalar.sh', 'restaurar-do-drive.sh']);
+    assert.deepEqual(lista, ['atualizar.sh', 'backup-drive.sh', 'comum.sh', 'configurar-drive.sh', 'copia-fora-da-nuvem.sh', 'iclass-iniciar.sh', 'instalar.sh', 'restaurar-do-drive.sh']);
     lista.forEach(nome => {
         const texto = ler(nome);
         const sintaxe = spawnSync('bash', ['-n', path.join(PASTA, nome)], { encoding: 'utf8' });
@@ -154,6 +154,25 @@ test('[UC-SERVIDOR-054] iclass.env.modelo segue o contrato do modo servidor (e n
     assert.match(repasse, /^\s*header_up -Forwarded$/m);
     assert.match(caddy, /^\s*-Server$/m);
     assert.match(caddy, /^\s*-X-Powered-By$/m);
+    // Os mesmos cabeçalhos (HSTS, sem Server nem X-Powered-By) também nas respostas de erro do
+    // próprio Caddy (o IClass desligado dá 502): um trecho importado no site e no handle_errors.
+    const trecho = /^\(cabecalhos\) \{\n([^]*?)\n\}$/m.exec(caddy);
+    assert.ok(trecho, 'trecho (cabecalhos)');
+    assert.match(trecho[1], /Strict-Transport-Security "max-age=31536000"/);
+    assert.match(trecho[1], /^\s*-Server$/m);
+    const site = /^@DOMINIO@ \{\n([^]*)\n\}\n?$/m.exec(caddy)[1];
+    assert.match(site, /^\timport cabecalhos$/m);
+    const erros = /^\thandle_errors \{\n([^]*?)\n\t\}$/m.exec(site);
+    assert.ok(erros, 'handle_errors no site');
+    assert.match(erros[1], /^\s*import cabecalhos$/m);
+    assert.match(erros[1], /respond @iclass_fora "O IClass está reiniciando/);
+    // O registro do Caddy (journal) nunca leva o endereço pedido (pode ter ?access=), os
+    // cabeçalhos (sessões) nem o IP de quem pediu: o registro de erro do 502 levava.
+    const registro = /^\tlog default \{\n([^]*?)\n\t\}$/m.exec(caddy);
+    assert.ok(registro, 'log default no bloco global');
+    ['request>uri delete', 'request>headers delete', 'request>remote_ip delete', 'request>remote_port delete']
+        .forEach(campo => assert.match(registro[1], new RegExp(`^\\s*${campo}$`, 'm'), campo));
+    assert.doesNotMatch(caddy.replace(/^\s*#.*$/gm, ''), /^\s*log\s*(\{|$)/m, 'nenhum registro de acesso no site');
 });
 
 test('[UC-SERVIDOR-054] o root nunca segue link na pasta de outro usuário: todo chown é -h (ou -R root:root numa pasta do root) e o backup-drive.sh nunca segue link', { skip: NO_WINDOWS }, () => {
@@ -272,89 +291,125 @@ test('[UC-SERVIDOR-054] iclass_sem_segredos esconde token, chave do cliente e se
     assert.equal(filtrar(`${comuns.join('\n')}\n`), `${comuns.join('\n')}\n`);
 });
 
-// As funções de pasta e arquivo do comum.sh com o chown, o runuser e o chmod de verdade:
-// o "iclass-backup" deste teste é o nobody, e o "arquivo do root" é um arquivo do root de
-// verdade. Precisa do root (nos outros testes, a simulação usa um chown falso).
-const COMO_ROOT = NO_WINDOWS
-    || (process.getuid() !== 0 && 'precisa do root (chown e runuser de verdade); a simulação cobre a lógica')
-    || (spawnSync('runuser', ['-u', 'nobody', '--', 'true']).status !== 0 && 'sem o runuser ou sem o usuário nobody');
+// As funções de pasta e arquivo do comum.sh com o chown e o chmod de verdade, num disco de
+// verdade. Como root (o caso do servidor), o "iclass-backup" deste teste é o nobody, com o
+// runuser de verdade, e o "arquivo do root" e a "pasta do root" são criados aqui pelo root.
+// Sem root (o computador de quem desenvolve), o "iclass-backup" é o próprio usuário (o runuser
+// é trocado por um que só roda como esse mesmo usuário, e recusa qualquer outro), e o "arquivo
+// do root" e a "pasta do root" são o /etc/passwd e o /etc, que ele não consegue mudar: o teste
+// confere que o script recusa os links e que nada mudou do outro lado. Só pula no Windows.
+const COMO_ROOT = process.platform !== 'win32' && process.getuid() === 0;
 
-test('[UC-SERVIDOR-054] comum.sh de verdade, como root: link, link duro e link trocado no meio nunca levam o root a mudar um arquivo do root', { skip: COMO_ROOT }, () => {
+function ambienteDosLinks(topo) {
+    if (COMO_ROOT) {
+        const r = spawnSync('runuser', ['-u', 'nobody', '--', 'true']);
+        assert.equal(r.status, 0, 'como root, o teste usa o runuser e o usuário nobody (pacote util-linux)');
+        return { usuario: 'nobody', grupo: spawnSync('id', ['-gn', 'nobody'], { encoding: 'utf8' }).stdout.trim(), PATH: process.env.PATH };
+    }
+    const usuario = os.userInfo().username;
+    const bin = path.join(topo, 'bin');
+    fs.mkdirSync(bin);
+    // runuser -u <usuário> -- <comando>: só o próprio usuário (como o runuser de verdade faria
+    // para o root, mas sem trocar de usuário).
+    fs.writeFileSync(path.join(bin, 'runuser'), `#!/usr/bin/env bash
+[[ $1 == -u && $3 == -- ]] || { echo "runuser de teste: uso inesperado: $*" >&2; exit 1; }
+[[ $2 == "$(id -un)" ]] || { echo "runuser de teste: só roda como $(id -un), não como $2" >&2; exit 1; }
+shift 3
+exec "$@"
+`, { mode: 0o755 });
+    return { usuario, grupo: spawnSync('id', ['-gn'], { encoding: 'utf8' }).stdout.trim(), PATH: `${bin}:${process.env.PATH}` };
+}
+
+test('[UC-SERVIDOR-054] comum.sh de verdade: link, link duro e link trocado no meio nunca levam o root a mudar um arquivo do root', { skip: NO_WINDOWS }, () => {
     const topo = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-links-'));
-    const grupo = spawnSync('id', ['-gn', 'nobody'], { encoding: 'utf8' }).stdout.trim();
-    const funcao = (...args) => spawnSync('bash', ['-c', 'source "$1"; shift; "$@"', 'comum', path.join(PASTA, 'comum.sh'), ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, LANG: 'C.UTF-8' } });
-    const dono = arquivo => { const st = fs.lstatSync(arquivo); return [st.uid, (st.mode & 0o7777).toString(8)]; };
+    const { usuario, grupo, PATH } = ambienteDosLinks(topo);
+    const uid = Number(spawnSync('id', ['-u', usuario], { encoding: 'utf8' }).stdout.trim());
+    const funcao = (...args) => spawnSync('bash', ['-c', 'source "$1"; shift; "$@"', 'comum', path.join(PASTA, 'comum.sh'), ...args], { encoding: 'utf8', env: { PATH, LANG: 'C.UTF-8' } });
+    const foto = arquivo => { const st = fs.lstatSync(arquivo); return [st.uid, st.gid, (st.mode & 0o7777).toString(8), st.mtimeMs, st.isFile() ? fs.readFileSync(arquivo, 'utf8') : '']; };
     try {
         fs.chmodSync(topo, 0o755);
-        const alvo = path.join(topo, 'arquivo-do-root');
-        fs.writeFileSync(alvo, 'DO-ROOT\n');
-        fs.chmodSync(alvo, 0o644);
-        const sistema = path.join(topo, 'pasta-do-root');
-        fs.mkdirSync(sistema, { mode: 0o755 });
-        fs.chmodSync(sistema, 0o755);
+        let alvo = '/etc/passwd';
+        let sistema = '/etc';
+        if (COMO_ROOT) {
+            alvo = path.join(topo, 'arquivo-do-root');
+            fs.writeFileSync(alvo, 'DO-ROOT\n');
+            fs.chmodSync(alvo, 0o644);
+            sistema = path.join(topo, 'pasta-do-root');
+            fs.mkdirSync(sistema, { mode: 0o755 });
+            fs.chmodSync(sistema, 0o755);
+        }
+        assert.equal(fs.statSync(alvo).uid, 0, `${alvo} é do root`);
+        assert.equal(fs.statSync(sistema).uid, 0, `${sistema} é do root`);
+        const antes = [foto(alvo), foto(sistema)];
         // A pasta do "iclass-backup".
         const pasta = path.join(topo, 'do-usuario');
         fs.mkdirSync(pasta);
-        assert.equal(spawnSync('chown', [`nobody:${grupo}`, pasta]).status, 0);
-        const intacto = () => {
-            assert.deepEqual(dono(alvo), [0, '644']);
-            assert.equal(fs.readFileSync(alvo, 'utf8'), 'DO-ROOT\n');
-            assert.deepEqual(dono(sistema), [0, '755']);
-        };
+        assert.equal(spawnSync('chown', [`${usuario}:${grupo}`, pasta]).status, 0);
+        const intacto = () => assert.deepEqual([foto(alvo), foto(sistema)], antes);
 
         // rclone.conf trocado por um link para o arquivo do root: recusado.
         const conf = path.join(pasta, 'rclone.conf');
         fs.symlinkSync(alvo, conf);
-        let r = funcao('iclass_arquivo_do_usuario', conf, 'nobody', grupo, '0600');
+        let r = funcao('iclass_arquivo_do_usuario', conf, usuario, grupo, '0600');
         assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
         assert.match(r.stderr, /é um link \(atalho\)/);
         intacto();
         fs.rmSync(conf);
-        // Link duro para o arquivo do root: recusado.
-        fs.linkSync(alvo, conf);
-        r = funcao('iclass_arquivo_do_usuario', conf, 'nobody', grupo, '0600');
+        // Link duro para um arquivo de fora (o do root; sem root, o kernel não deixa fazer um
+        // link duro para o arquivo do root, e o de fora é um arquivo do próprio usuário noutra
+        // pasta): recusado, e o arquivo de fora não muda.
+        const deFora = COMO_ROOT ? alvo : path.join(topo, 'arquivo-de-fora');
+        if (!COMO_ROOT) {
+            fs.writeFileSync(deFora, 'DE-FORA\n');
+            fs.chmodSync(deFora, 0o644);
+        }
+        const deForaAntes = foto(deFora);
+        fs.linkSync(deFora, conf);
+        r = funcao('iclass_arquivo_do_usuario', conf, usuario, grupo, '0600');
         assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
         assert.match(r.stderr, /link duro/);
+        assert.deepEqual(foto(deFora), deForaAntes);
         intacto();
         fs.rmSync(conf);
-        // O link trocado DEPOIS da conferência: o modo é acertado pelo dono (nobody), que não
-        // pode mudar o arquivo do root.
+        // O link trocado DEPOIS da conferência: o modo é acertado pelo dono, que não pode mudar
+        // o arquivo do root.
         fs.symlinkSync(alvo, conf);
-        r = funcao('iclass_como', 'nobody', 'chmod', '--', '0600', conf);
+        r = funcao('iclass_como', usuario, 'chmod', '--', '0600', conf);
         assert.notEqual(r.status, 0);
         intacto();
         fs.rmSync(conf);
-        // Arquivo de verdade, criado à mão pelo root: o root só faz chown -h; o modo, o dono.
+        // Arquivo de verdade, criado à mão (pelo root, no servidor): o root só faz chown -h; o
+        // modo, o dono.
         fs.writeFileSync(conf, '[iclass-cripto]\n');
-        r = funcao('iclass_arquivo_do_usuario', conf, 'nobody', grupo, '0600');
+        r = funcao('iclass_arquivo_do_usuario', conf, usuario, grupo, '0600');
         assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-        assert.deepEqual(dono(conf), [65534, '600']);
+        assert.deepEqual(foto(conf).slice(0, 1).concat(foto(conf)[2]), [uid, '600']);
 
         // cache trocada por um link para uma pasta do root: recusada.
         const cache = path.join(pasta, 'cache');
         fs.symlinkSync(sistema, cache);
-        r = funcao('iclass_pasta_do_usuario', cache, 'nobody', grupo, '0700');
+        r = funcao('iclass_pasta_do_usuario', cache, usuario, grupo, '0700');
         assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
         intacto();
         fs.rmSync(cache);
-        r = funcao('iclass_pasta_do_usuario', cache, 'nobody', grupo, '0700');
+        r = funcao('iclass_pasta_do_usuario', cache, usuario, grupo, '0700');
         assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-        assert.deepEqual(dono(cache), [65534, '700'], 'criada pelo próprio dono');
+        assert.deepEqual(foto(cache).slice(0, 1).concat(foto(cache)[2]), [uid, '700'], 'criada pelo próprio dono');
 
         // conferencia.json (ou pausado) trocado por um link: gravado pelo dono, o link é trocado.
         const conferencia = path.join(pasta, 'conferencia.json');
         fs.symlinkSync(alvo, conferencia);
-        r = spawnSync('bash', ['-c', 'source "$1"; shift; printf "{}\\n" | iclass_gravar_como "$@"', 'comum', path.join(PASTA, 'comum.sh'), 'nobody', conferencia, '0640'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+        r = spawnSync('bash', ['-c', 'source "$1"; shift; printf "{}\\n" | iclass_gravar_como "$@"', 'comum', path.join(PASTA, 'comum.sh'), usuario, conferencia, '0640'], { encoding: 'utf8', env: { PATH } });
         assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
         intacto();
         assert.ok(fs.lstatSync(conferencia).isFile());
-        assert.deepEqual(dono(conferencia), [65534, '640']);
+        assert.deepEqual(foto(conferencia).slice(0, 1).concat(foto(conferencia)[2]), [uid, '640']);
         assert.equal(fs.readFileSync(conferencia, 'utf8'), '{}\n');
 
         // Numa pasta do root (iclass_pasta), um link também é recusado.
         const link = path.join(topo, 'link-para-pasta-do-root');
         fs.symlinkSync(sistema, link);
-        r = funcao('iclass_pasta', link, 'nobody', grupo, '0700');
+        r = funcao('iclass_pasta', link, usuario, grupo, '0700');
         assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
         intacto();
     } finally {

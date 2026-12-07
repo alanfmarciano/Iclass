@@ -30,7 +30,7 @@ readonly ICLASS_PATH_PADRAO=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/s
 readonly ICLASS_RCLONE_MINIMO=1.56.0
 # O que vai desta pasta para /opt/iclass/scripts (as unidades do systemd chamam de lá) e as
 # unidades que vão para /etc/systemd/system.
-readonly -a ICLASS_ARQUIVOS_SCRIPTS=(comum.sh instalar.sh atualizar.sh configurar-drive.sh backup-drive.sh restaurar-do-drive.sh iclass-iniciar.sh)
+readonly -a ICLASS_ARQUIVOS_SCRIPTS=(comum.sh instalar.sh atualizar.sh configurar-drive.sh backup-drive.sh restaurar-do-drive.sh copia-fora-da-nuvem.sh iclass-iniciar.sh)
 readonly -a ICLASS_ARQUIVOS_MODELOS=(iclass.service iclass-backup-drive.service iclass-backup-drive.timer Caddyfile.modelo iclass.env.modelo LEIAME.md)
 readonly -a ICLASS_UNIDADES=(iclass.service iclass-backup-drive.service iclass-backup-drive.timer)
 
@@ -122,6 +122,7 @@ iclass_preparar() {
     # O que o atualizar.sh e o restaurar-do-drive.sh mostram fica também aqui (só do root): se
     # a conexão do SSH cair no meio, eles continuam, e o resultado fica guardado.
     REGISTROS_DIR=$RAIZ/var/log/iclass
+    LOGROTATE_DIR=$RAIZ/etc/logrotate.d
 }
 
 # Na simulação, cada comando listado precisa ser o falso de ICLASS_SIM_BIN.
@@ -767,6 +768,20 @@ iclass_caminho_sem_link() {
     local caminho=$1 real
     real=$(realpath -e -- "$caminho" 2> /dev/null) || return 1
     [[ $real == "$caminho" ]]
+}
+
+# Desde quando a cópia para o Drive está pausada (data da pausa, em UTC); vazio sem pausa.
+iclass_pausa_desde() {
+    local epoca
+    epoca=$(stat -c %Y -- "$PAUSA_DRIVE" 2> /dev/null) || return 0
+    date -u -d "@$epoca" '+%d/%m/%Y %H:%M UTC'
+}
+
+# Aviso de que a cópia para o Drive está pausada (servidor novo esperando a restauração), com
+# o jeito de tirar a pausa. Nada quando não está.
+iclass_avisar_pausa() {
+    [[ -f $PAUSA_DRIVE || -L $PAUSA_DRIVE ]] || return 0
+    iclass_aviso "a cópia automática para o Google Drive está PAUSADA desde $(iclass_pausa_desde): nada deste servidor vai para o Drive. Ela volta sozinha quando o restaurar-do-drive.sh termina. Se você já pôs os dados de antes neste servidor de outro jeito (tela Sistema, pendrive ou backup do Windows), tire a pausa: sudo /opt/iclass/scripts/backup-drive.sh --retomar"
 }
 
 # A configuração do rclone tem o remoto cifrado do IClass?

@@ -219,7 +219,7 @@ test('[UC-SERVIDOR-052] configurar-drive.sh: sem confirmar o último grupo, o ba
     }
 });
 
-test('[UC-SERVIDOR-052] servidor novo: --senha-anotada confere a senha com o Drive e pausa a cópia até restaurar', { skip: PULAR }, async () => {
+test('[UC-SERVIDOR-052] servidor novo: --senha-anotada confere a senha com o Drive e pausa a cópia até restaurar; a pausa avisa (código 3) e sai com --retomar', { skip: PULAR }, async () => {
     const antigo = await servidor();
     try {
         antigo.backup(`automatico_dados_${carimbo(1)}.zip`, 'ZIP-DO-SERVIDOR-ANTIGO');
@@ -241,16 +241,18 @@ test('[UC-SERVIDOR-052] servidor novo: --senha-anotada confere a senha com o Dri
             assert.match(resposta.tudo, /A senha tem 30 letras e números/);
             assert.match(resposta.tudo, /ficou como estava antes desta tentativa \(nada pela metade\)/);
             assert.doesNotMatch(ler(novo.conf), /iclass-cripto|iclass-drive/);
-            // A pausa vem antes de qualquer pergunta: mesmo com a tentativa que falhou, o IClass
-            // vazio deste servidor não vai para o Drive.
+            // A pausa é gravada antes de qualquer pergunta, mas sai de novo quando a tentativa
+            // falha e a configuração volta a ser a de antes: sem a cifra, uma pausa esquecida
+            // pararia a cópia para sempre, em silêncio.
             const pausado = path.join(novo.s.raiz, 'var/lib/iclass/backup-drive/pausado');
-            assert.ok(fs.lstatSync(pausado).isFile(), 'a pausa já está gravada');
-            // O iclass-backup trocou o "pausado" (a pasta é dele) por um link para um arquivo do
-            // root: a pausa é gravada pelo próprio iclass-backup, e o link é trocado, nunca seguido.
+            assert.equal(fs.existsSync(pausado), false, 'a tentativa que falhou não deixa a pausa');
+            assert.ok(novo.s.log().some(linha => linha.startsWith('runuser -u iclass-backup -- bash -c ') && linha.endsWith(`iclass-gravar ${pausado} 0640`)), 'a pausa foi gravada antes das perguntas');
+            // O iclass-backup pôs no lugar do "pausado" (a pasta é dele) um link para um arquivo
+            // do root: a pausa é gravada pelo próprio iclass-backup, e o link é trocado, nunca
+            // seguido.
             const alvo = path.join(novo.s.topo, 'arquivo-do-root');
             fs.writeFileSync(alvo, 'ARQUIVO-DO-ROOT\n');
             fs.chmodSync(alvo, 0o644);
-            fs.rmSync(pausado);
             fs.symlinkSync(alvo, pausado);
             resposta = await anotada(grupos.toLowerCase().replace(/-/g, ' '));
             assert.equal(resposta.codigo, 0, resposta.tudo);
@@ -263,14 +265,46 @@ test('[UC-SERVIDOR-052] servidor novo: --senha-anotada confere a senha com o Dri
             assert.ok(fs.lstatSync(pausa).isFile(), 'o pausado é um arquivo (o link saiu)');
             assert.match(ler(pausa), /pausada até restaurar/);
             assert.ok(novo.s.log().some(linha => linha.startsWith('runuser -u iclass-backup -- bash -c ') && linha.endsWith(`iclass-gravar ${pausa} 0640`)));
-            // Pausado: o IClass vazio do servidor novo não vai para o Drive.
-            novo.backup(`automatico_dados_${carimbo(0)}.zip`, 'ZIP-VAZIO-DO-SERVIDOR-NOVO');
+            // Pausado: o IClass vazio do servidor novo não vai para o Drive, e cada cópia diz
+            // isso (código 3, no journal e no estado da tela Sistema), com o jeito de tirar.
+            const vazio = `automatico_dados_${carimbo(0)}.zip`;
+            novo.backup(vazio, 'ZIP-VAZIO-DO-SERVIDOR-NOVO');
             const antes = todosOsArquivos(antigo.drive).length;
             const copia = novo.s.rodar('backup-drive.sh');
-            assert.equal(copia.codigo, 0);
-            assert.match(copia.saida, /Cópia pausada até a restauração/);
+            assert.equal(copia.codigo, 3, copia.tudo);
+            assert.match(copia.erro, /ATENÇÃO: A cópia para o Google Drive está pausada desde \d\d\/\d\d\/\d{4} \d\d:\d\d UTC .*nada deste servidor vai para o Drive.*backup-drive\.sh --retomar/);
             assert.equal(novo.estado().situacao, 'pausado');
+            assert.match(novo.estado().mensagem, /pausada desde .*backup-drive\.sh --retomar/);
             assert.equal(todosOsArquivos(antigo.drive).length, antes);
+            // --religar com a cópia pausada: refaz a ligação, avisa da pausa e não copia nada.
+            const religar = await novo.s.conversar('configurar-drive.sh', ['--religar'], { env: novo.env });
+            assert.equal(religar.codigo, 0, religar.tudo);
+            assert.match(religar.tudo, /A ligação com o Google Drive foi refeita\./);
+            assert.match(religar.tudo, /cópia automática para o Google Drive está PAUSADA desde .*backup-drive\.sh --retomar/);
+            assert.doesNotMatch(religar.tudo, /Primeira cópia|primeira cópia falhou/);
+            assert.ok(fs.lstatSync(pausa).isFile());
+            assert.equal(todosOsArquivos(antigo.drive).length, antes);
+            // Os dados de antes voltaram por outro caminho (tela Sistema, pendrive): --retomar.
+            // Sem digitar RETOMAR, nada muda.
+            let retomar = novo.s.rodar('backup-drive.sh', ['--retomar'], { input: 'sim\n' });
+            assert.equal(retomar.codigo, 1, retomar.tudo);
+            assert.match(retomar.tudo, /Tire a pausa só depois de pôr neste servidor os dados de antes/);
+            assert.match(retomar.tudo, new RegExp(`O backup mais novo deste servidor é de .*\\(${vazio.replace(/\./g, '\\.')}\\)`));
+            assert.match(retomar.tudo, /Cancelado\. A cópia continua pausada\./);
+            assert.ok(fs.lstatSync(pausa).isFile());
+            assert.equal(todosOsArquivos(antigo.drive).length, antes);
+            // Com RETOMAR (minúsculas valem): tira a pausa e copia na hora.
+            retomar = novo.s.rodar('backup-drive.sh', ['--retomar'], { input: 'retomar\n' });
+            assert.equal(retomar.codigo, 0, retomar.tudo);
+            assert.match(retomar.tudo, /Pausa tirada\. Copiando agora/);
+            assert.equal(fs.existsSync(pausa), false);
+            assert.equal(novo.estado().situacao, 'ok');
+            const senha = grupos.replace(/-/g, '');
+            assert.match(rcloneComASenha(novo, senha, 'lsf', 'c:backups').stdout, new RegExp(`^${vazio.replace(/\./g, '\\.')}$`, 'm'));
+            // Sem pausa, --retomar só copia (e --sim não pergunta).
+            retomar = novo.s.rodar('backup-drive.sh', ['--retomar', '--sim']);
+            assert.equal(retomar.codigo, 0, retomar.tudo);
+            assert.match(retomar.tudo, /não estava pausada\. Copiando agora/);
         } finally {
             novo.s.apagar();
         }
@@ -716,8 +750,9 @@ test('[UC-SERVIDOR-052] configurar-drive.sh --senha-anotada interrompido depois 
             novo.backup(`automatico_dados_${carimbo(0)}.zip`, 'ZIP-VAZIO-DO-SERVIDOR-NOVO');
             const antes = todosOsArquivos(antigo.drive).length;
             const copia = novo.s.rodar('backup-drive.sh');
-            assert.equal(copia.codigo, 0, copia.tudo);
-            assert.match(copia.saida, /Cópia pausada até a restauração/);
+            assert.equal(copia.codigo, 3, copia.tudo);
+            assert.match(copia.erro, /ATENÇÃO: A cópia para o Google Drive está pausada desde/);
+            assert.equal(novo.estado().situacao, 'pausado');
             assert.equal(todosOsArquivos(antigo.drive).length, antes);
         } finally {
             novo.s.apagar();
@@ -757,6 +792,48 @@ test('[UC-SERVIDOR-054] configurar-drive.sh --religar que falha (ou é interromp
         assert.match(parou.tudo, /Interrompido\./);
         assert.equal(ler(srv.conf), antes);
         assert.equal(fs.existsSync(`${srv.conf}.antes`), false);
+    } finally {
+        s.apagar();
+    }
+});
+
+test('[UC-SERVIDOR-052] configurar-drive.sh --senha-anotada com o Drive vazio (outra conta Google ou outro cliente OAuth) recusa, sem deixar pausa; uma configuração por vez', { skip: PULAR }, async () => {
+    const srv = await servidor();
+    const { s } = srv;
+    try {
+        srv.backup(`automatico_dados_${carimbo(0.1)}.zip`, 'ZIP-DO-SERVIDOR-NOVO');
+        const pausado = path.join(s.raiz, 'var/lib/iclass/backup-drive/pausado');
+        // Uma pasta IClass-backup vazia não tem o que restaurar: a pausa ficaria esperando uma
+        // restauração que nunca vem, e nenhum backup deste servidor iria para o Drive.
+        const vazio = await s.conversar('configurar-drive.sh', ['--senha-anotada'], {
+            env: srv.env,
+            respostas: [{ quando: /(?:)/, responder: () => `${CLIENTE_ID}\n${CLIENTE_SEGREDO}\nAAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF\n` }],
+        });
+        assert.equal(vazio.codigo, 1, vazio.tudo);
+        assert.match(vazio.tudo, /Não achei backups do IClass nesta conta Google: a pasta IClass-backup está vazia\..*mesmo cliente OAuth.*Se o Google esconder os backups.*sudo \/opt\/iclass\/scripts\/configurar-drive\.sh/s);
+        assert.match(vazio.tudo, /ficou como estava antes desta tentativa \(nada pela metade\)/);
+        assert.doesNotMatch(ler(srv.conf), /iclass-cripto|iclass-drive/);
+        assert.equal(fs.existsSync(pausado), false, 'nenhuma pausa sobrou');
+        // Uma pausa que já estava lá (de um --senha-anotada que deu certo antes) não sai.
+        fs.writeFileSync(pausado, 'pausada de antes\n');
+        const deNovo = await s.conversar('configurar-drive.sh', ['--senha-anotada'], {
+            env: srv.env,
+            respostas: [{ quando: /(?:)/, responder: () => `${CLIENTE_ID}\n${CLIENTE_SEGREDO}\nAAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF\n` }],
+        });
+        assert.equal(deNovo.codigo, 1, deNovo.tudo);
+        assert.ok(fs.lstatSync(pausado).isFile(), 'a pausa de antes continua');
+        fs.rmSync(pausado);
+        // Outra instalação, atualização ou restauração rodando: nada muda, nada é perguntado.
+        s.limparLog();
+        const travado = s.rodarComTrava('configurar-drive.sh', [], { env: srv.env, input: `${CLIENTE_ID}\n${CLIENTE_SEGREDO}\n` });
+        assert.equal(travado.codigo, 1, travado.tudo);
+        assert.match(travado.erro, /Já há uma instalação, atualização ou restauração do IClass rodando neste servidor/);
+        assert.equal(s.log().some(linha => /^rclone |rclone config|iclass-gravar/.test(linha)), false, s.log().join('\n'));
+        assert.equal(fs.existsSync(`${srv.conf}.antes`), false);
+        // Sem a trava, a primeira vez liga e copia.
+        const ok = await configurar(srv);
+        assert.equal(ok.codigo, 0, ok.tudo);
+        assert.equal(srv.estado().situacao, 'ok');
     } finally {
         s.apagar();
     }

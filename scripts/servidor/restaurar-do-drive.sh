@@ -140,6 +140,9 @@ ao_sair() {
         printf 'A cópia dos arquivos %s. Parte deles pode já ter vindo (nenhum que existia foi trocado); para completar, rode de novo: sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-arquivos\n' "$motivo" >&2
     elif iclass_foi_interrompido "$codigo" && [[ $RESTAUROU != 1 ]]; then
         printf 'A restauração %s. Nada mudou no IClass.\n' "$motivo" >&2
+    elif iclass_foi_interrompido "$codigo"; then
+        # Já restaurado e ligado: só a espera pela resposta do IClass foi interrompida.
+        printf 'O backup foi restaurado e o IClass foi ligado; só a espera pela resposta dele %s. Confira em alguns minutos com: curl -s http://127.0.0.1:%s/api/health (ou abrindo o IClass no navegador).\n' "$motivo" "$(iclass_valor PORT 3000)" >&2
     fi
     if iclass_foi_interrompido "$codigo"; then codigo=1; fi
     exit "$codigo"
@@ -241,6 +244,7 @@ if [[ $LISTAR == 1 ]]; then
     while read -r CARIMBO NOME TAMANHO; do
         iclass_dizer "  $NOME  ($(iclass_data_do_carimbo "$CARIMBO"), $(tamanho_legivel "$TAMANHO"))"
     done <<< "$BACKUPS"
+    iclass_avisar_pausa
     exit 0
 fi
 
@@ -296,6 +300,7 @@ if [[ $SO_CONFERIR == 1 ]]; then
     gravar_conferencia ok false
     iclass_titulo 'Pronto'
     iclass_dizer "O backup $NOME do Google Drive baixou, decifrou e passou na conferência. Nada foi restaurado."
+    iclass_avisar_pausa
     exit 0
 fi
 

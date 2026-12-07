@@ -167,7 +167,11 @@ trocar_scripts_e_unidades() {
 # quando alguma parte não voltou (a mensagem do comando que falhou fica na tela).
 desfazer_troca() {
     local falhou=0 guardada nome
-    if ! printf '%s\n' "$ATUAL" > "$PONTEIRO.voltando" || ! mv -f -- "$PONTEIRO.voltando" "$PONTEIRO"; then
+    # O ponteiro precisa ficar legível pelo usuário iclass (iclass-iniciar.sh, que o systemd
+    # roda como ele): 0644, com qualquer umask (a deste script é 0027, que daria 0640 e
+    # deixaria o IClass sem ligar depois da volta).
+    rm -f -- "$PONTEIRO.voltando" || true
+    if ! printf '%s\n' "$ATUAL" > "$PONTEIRO.voltando" || ! chmod 0644 "$PONTEIRO.voltando" || ! mv -f -- "$PONTEIRO.voltando" "$PONTEIRO"; then
         falhou=1
     fi
     rm -f -- "$PONTEIRO_ANTERIOR" || true
@@ -184,7 +188,7 @@ desfazer_troca() {
         for guardada in "$UNIDADES_ANTERIORES"/*; do
             [[ -f $guardada ]] || continue
             nome=${guardada##*/}
-            if ! cp -p -- "$guardada" "$SYSTEMD_DIR/$nome.voltando" || ! mv -f -- "$SYSTEMD_DIR/$nome.voltando" "$SYSTEMD_DIR/$nome"; then
+            if ! cp -p -- "$guardada" "$SYSTEMD_DIR/$nome.voltando" || ! chmod 0644 "$SYSTEMD_DIR/$nome.voltando" || ! mv -f -- "$SYSTEMD_DIR/$nome.voltando" "$SYSTEMD_DIR/$nome"; then
                 falhou=1
             fi
         done

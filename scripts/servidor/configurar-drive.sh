@@ -32,7 +32,11 @@
 # Nada fica pela metade: antes de mudar o rclone.conf, o script guarda uma cópia dele, que volta
 # se algo falhar ou se o script for interrompido (Ctrl+C, a conexão do SSH que cai) antes do
 # fim da ligação. A cifra só é gravada depois que você confirma que anotou a senha; com
-# --senha-anotada, a pausa da cópia automática é criada logo no começo.
+# --senha-anotada, a pausa da cópia automática é criada logo no começo (e sai de novo se a
+# tentativa falhar e a configuração voltar a ser a de antes). O --senha-anotada recusa uma
+# pasta IClass-backup vazia (conta Google ou cliente OAuth errado): sem backups para
+# restaurar, o certo é a primeira vez (sem opção).
+# Uma instalação, atualização, restauração ou configuração por vez (a trava do atualizar.sh).
 # Códigos de saída: 0 deu certo; 1 falhou ou foi interrompido (nada ficou pela metade; a
 # mensagem diz o que ficou feito); 2 uso errado.
 set -euo pipefail
@@ -208,13 +212,16 @@ criar_cifra() {
     acertar_dono
 }
 
-# O Drive já tem arquivos do IClass, mas a cifra com esta senha não lê nenhum: senha errada.
+# A pasta IClass-backup do Drive tem os backups, e a cifra com esta senha abre: senão, recusa
+# (a configuração volta a ser a de antes). Pasta vazia é conta Google ou cliente OAuth errado:
+# com ela, a pausa ficaria esperando uma restauração que nunca vem.
 conferir_senha_com_o_drive() {
     local cru cifrado
-    cru=$(iclass_rclone lsf -R --files-only --max-depth 2 "$ICLASS_REMOTO_DRIVE:$ICLASS_PASTA_NO_DRIVE" 2> /dev/null) || cru=''
+    if ! cru=$(iclass_rclone lsf -R --files-only --max-depth 2 "$ICLASS_REMOTO_DRIVE:$ICLASS_PASTA_NO_DRIVE" 2> /dev/null); then
+        iclass_falhar 'Não deu para ler a pasta IClass-backup do Google Drive (conexão?). Nada mudou: rode de novo.'
+    fi
     if [[ -z $cru ]]; then
-        iclass_aviso 'o Google Drive ainda não tem backups do IClass nesta conta. Confira se entrou na mesma conta Google de antes.'
-        return 0
+        iclass_falhar 'Não achei backups do IClass nesta conta Google: a pasta IClass-backup está vazia. Confira se entrou na mesma conta Google de antes e se usou o mesmo cliente OAuth (o mesmo ID, do mesmo projeto; com outro, o Google esconde os backups: veja docs/SERVIDOR.md, "Se o Google esconder os backups"). Nada mudou. Se não há mesmo backups para restaurar (começo do zero), rode sem opção: sudo /opt/iclass/scripts/configurar-drive.sh'
     fi
     cifrado=$(iclass_rclone lsf --dirs-only "$ICLASS_REMOTO_CRIPTO:" 2> /dev/null) || cifrado=''
     # Com a senha errada, os nomes não decifram e a lista vem vazia (ou, por acaso, com um
@@ -271,6 +278,9 @@ mostrar_senha_uma_vez() {
 # pasta é dele).
 COPIA_CONF=$RCLONE_CONF.antes
 COPIA_GUARDADA=0
+# 1 quando a pausa da cópia foi criada por esta execução (--senha-anotada): sai de novo se a
+# configuração voltar a ser a de antes.
+PAUSA_CRIADA=0
 # 1 quando a parte que importa terminou (a cifra confirmada, a senha anotada conferida, a
 # autorização refeita): daí em diante, uma falha ou interrupção não desfaz a configuração.
 CONCLUIDO=0
@@ -295,6 +305,10 @@ ao_sair() {
     if [[ $COPIA_GUARDADA == 1 && $CONCLUIDO == 0 && $codigo != 0 ]]; then
         if iclass_como "$ICLASS_USUARIO_BACKUP" mv -f -- "$COPIA_CONF" "$RCLONE_CONF"; then
             printf 'A configuração do backup no Google Drive ficou como estava antes desta tentativa (nada pela metade).\n' >&2
+            # Sem a cifra nova, a pausa que esta tentativa criou não protege nada: sai.
+            if [[ $PAUSA_CRIADA == 1 ]]; then
+                iclass_como "$ICLASS_USUARIO_BACKUP" rm -f -- "$PAUSA_DRIVE" || true
+            fi
         else
             printf 'ERRO: não deu para pôr de volta a configuração do rclone de antes; ela ficou em %s.\n' "$COPIA_CONF" >&2
         fi
@@ -315,6 +329,8 @@ ao_sair() {
 # --- principal ---------------------------------------------------------------------------
 
 conferir_rclone
+# Uma por vez, com o instalar.sh, o atualizar.sh e o restaurar-do-drive.sh.
+iclass_travar
 # /etc/iclass/rclone: a pasta-mãe é do root.
 iclass_pasta "$RCLONE_DIR" "$ICLASS_USUARIO_BACKUP" "$ICLASS_USUARIO_BACKUP" 0700
 # O arquivo nasce vazio e fechado (0600), criado pelo iclass-backup, antes de receber
@@ -350,6 +366,7 @@ if [[ $MODO == anotada ]]; then
     # qualquer passo que possa ser interrompido). Sem isso, os backups do IClass vazio deste
     # servidor iriam para o Drive e passariam a ser "os mais recentes". Gravada pelo
     # iclass-backup (a pasta é dele; o setgid dela põe o arquivo no grupo iclass).
+    if [[ ! -e $PAUSA_DRIVE && ! -L $PAUSA_DRIVE ]]; then PAUSA_CRIADA=1; fi
     iclass_gravar_como "$ICLASS_USUARIO_BACKUP" "$PAUSA_DRIVE" 0640 < <(printf 'Cópia para o Drive pausada até restaurar (configurar-drive.sh --senha-anotada, %s).\n' "$(iclass_agora_utc)")
 fi
 
@@ -419,6 +436,15 @@ if [[ $MODO == anotada ]]; then
     iclass_titulo 'Pronto'
     iclass_dizer 'A cópia automática para o Drive fica parada até você restaurar. Agora rode:'
     iclass_dizer '  sudo /opt/iclass/scripts/restaurar-do-drive.sh --ultimo'
+    iclass_dizer '(Se for restaurar de outro jeito, pela tela Sistema ou pelo pendrive, tire a pausa depois com: sudo /opt/iclass/scripts/backup-drive.sh --retomar)'
+    exit 0
+fi
+if [[ -f $PAUSA_DRIVE || -L $PAUSA_DRIVE ]]; then
+    # --religar num servidor novo que ainda espera a restauração: a ligação foi refeita, mas a
+    # cópia continua pausada (nada de "primeira cópia").
+    iclass_titulo 'Pronto'
+    iclass_dizer 'A ligação com o Google Drive foi refeita.'
+    iclass_avisar_pausa
     exit 0
 fi
 

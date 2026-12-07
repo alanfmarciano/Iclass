@@ -9,14 +9,42 @@
 # quem acessou), o X-Forwarded-Proto e o X-Forwarded-Host, e não confia nesses cabeçalhos
 # quando vêm do visitante.
 # Sem registro de acesso (log) de propósito: os endereços pedidos podem trazer dados de
-# alunos, e o IClass já registra o que importa na Auditoria.
+# alunos e chaves de acesso, e o IClass já registra o que importa na Auditoria. O registro
+# do próprio Caddy (o journal: certificado, erros) sai sem o endereço pedido, sem os
+# cabeçalhos (sessões) e sem o IP de quem pediu.
 {
 	email @EMAIL@
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>remote_ip delete
+				request>remote_port delete
+			}
+		}
+	}
 	# Sem a API de administração do Caddy. Ligada (o padrão), ela fica em localhost:2019, sem
 	# senha, ao alcance de qualquer programa do servidor: quem invadisse o IClass poderia
 	# trocar o site por ali (ler senhas, desligar o https). Sem ela, uma mudança neste
 	# arquivo vale com "sudo systemctl restart caddy".
 	admin off
+}
+
+# Cabeçalhos de toda resposta, do IClass ou do próprio Caddy (erros). As linhas que tiram
+# cabeçalhos ("-Server") fazem o Caddy aplicar o bloco na hora de responder, por cima do que
+# vem do IClass.
+(cabecalhos) {
+	header {
+		# O navegador passa a usar só https neste domínio por 1 ano (sem subdomínios: o
+		# domínio da escola pode ter outros sites).
+		Strict-Transport-Security "max-age=31536000"
+		# Sem dizer a quem visita que programas o servidor usa.
+		-Server
+		-X-Powered-By
+	}
 }
 
 @DOMINIO@ {
@@ -39,14 +67,14 @@
 		}
 	}
 
-	# As linhas que tiram cabeçalhos ("-Server") fazem o Caddy aplicar este bloco na hora
-	# de responder, por cima do que vem do IClass.
-	header {
-		# O navegador passa a usar só https neste domínio por 1 ano (sem subdomínios: o
-		# domínio da escola pode ter outros sites).
-		Strict-Transport-Security "max-age=31536000"
-		# Sem dizer a quem visita que programas o servidor usa.
-		-Server
-		-X-Powered-By
+	import cabecalhos
+
+	# Respostas de erro do próprio Caddy: com os mesmos cabeçalhos (sem "Server: Caddy") e,
+	# com o IClass desligado (atualizando, restaurando, reiniciando), uma frase em português.
+	handle_errors {
+		import cabecalhos
+		@iclass_fora expression {err.status_code} >= 502 && {err.status_code} <= 504
+		respond @iclass_fora "O IClass está reiniciando ou sendo atualizado. Tente de novo em alguns minutos."
+		respond "{err.status_code} {err.status_text}"
 	}
 }

@@ -337,6 +337,21 @@ APT::Periodic::Unattended-Upgrade "1";
 ${origens}Unattended-Upgrade::Automatic-Reboot \"true\";
 Unattended-Upgrade::Automatic-Reboot-Time \"03:30\";
 " || true
+    # O que o atualizar.sh e o restaurar-do-drive.sh mostram (/var/log/iclass) não cresce para
+    # sempre: um arquivo por mês, guardado por um ano. copytruncate: um script que esteja
+    # rodando continua escrevendo no mesmo arquivo (tee -a).
+    iclass_gravar_se_mudou "$LOGROTATE_DIR/iclass" 0644 \
+'# IClass (instalar.sh): a saída do atualizar.sh e do restaurar-do-drive.sh.
+/var/log/iclass/*.log {
+	monthly
+	rotate 12
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+}
+' || true
 }
 
 # --- 4. usuários e pastas ----------------------------------------------------------------
@@ -715,6 +730,7 @@ if [[ $RCLONE_SERVE != 1 ]]; then
     iclass_aviso "o backup no Google Drive AINDA NÃO FUNCIONA neste servidor: o rclone instalado (${RCLONE_VERSAO:-nenhum}) é antigo demais para o Google Drive. Sem esse backup, os dados ficam só neste servidor. Confira se o servidor alcança archive.ubuntu.com e rode o instalador de novo (ele instala o rclone novo); se continuar, use um servidor com o Ubuntu 24.04."
 elif iclass_drive_configurado; then
     iclass_dizer '  2. O backup no Google Drive já está configurado.'
+    iclass_avisar_pausa
 else
     iclass_dizer '  2. Ligue o backup no Google Drive: sudo /opt/iclass/scripts/configurar-drive.sh'
 fi

@@ -9,7 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const sim = require('./fixtures/servidorSimulacao.js');
 
 const NO_WINDOWS = process.platform === 'win32' ? 'scripts bash do servidor Linux: não rodam no Windows' : false;
@@ -48,6 +48,30 @@ async function servidorInstalado() {
 
 // Posição da primeira linha do registro que casa (ou -1).
 const posicao = (log, padrao) => log.findIndex(linha => padrao.test(linha));
+
+// O usuário iclass consegue ligar o IClass: o systemd roda o iclass-iniciar.sh como ele, e ele
+// não é dono nem do grupo de nada em /opt/iclass (tudo root:root). Então o que o
+// iclass-iniciar.sh lê e roda precisa estar aberto para "outros" (os bits o+r / o+x), com
+// qualquer umask do root. Conferido pelos bits (vale com o teste rodando como root ou não) e
+// rodando o próprio iclass-iniciar.sh, que precisa ligar o node da versão do ponteiro.
+function conferirQueOIclassLiga(srv, versao) {
+    const { s, programa } = srv;
+    const aberto = (caminho, bits) => {
+        const modo = fs.statSync(caminho).mode & 0o777;
+        assert.equal(modo & bits, bits, `${caminho} está ${modo.toString(8)}: o usuário iclass não consegue ${bits & 0o001 ? 'entrar/rodar' : 'ler'}`);
+    };
+    [path.join(s.raiz, 'opt/iclass'), programa, srv.scripts, path.join(programa, versao), path.join(programa, versao, 'node'), path.join(programa, versao, 'backend')].forEach(pasta => aberto(pasta, 0o005));
+    aberto(path.join(programa, 'versao-atual.txt'), 0o004);
+    aberto(path.join(srv.scripts, 'iclass-iniciar.sh'), 0o005);
+    aberto(path.join(programa, versao, 'node/node'), 0o005);
+    aberto(path.join(programa, versao, 'backend/supervisor.js'), 0o004);
+    const r = spawnSync('bash', [path.join(srv.scripts, 'iclass-iniciar.sh')], {
+        env: { PATH: process.env.PATH, ICLASS_PROGRAMA_DIR: programa, ICLASS_SIM_LOG: s.registro },
+        encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.ok(s.log().includes(`node[${versao}] ${path.join(programa, versao, 'backend/supervisor.js')} | dados= test_mode=ausente`), s.log().join('\n'));
+}
 
 test('[UC-SERVIDOR-051] atualizar.sh: backup antes pela versão atual, troca a versão, atualiza os scripts e guarda só a atual e a anterior', { skip: PULAR }, async () => {
     const srv = await servidorInstalado();
@@ -139,6 +163,10 @@ test('[UC-SERVIDOR-051] atualizar.sh volta sozinho quando a versão nova não re
         assert.equal(srv.versao(), '3.2.0');
         assert.equal(fs.existsSync(path.join(srv.programa, 'versao-anterior.txt')), false);
         assert.ok(srv.ativo());
+        // O ponteiro que a volta gravou (com a umask 0027 do script) fica legível pelo iclass:
+        // 0640 root:root deixaria o IClass sem ligar depois da volta.
+        assert.equal((fs.statSync(path.join(srv.programa, 'versao-atual.txt')).mode & 0o777).toString(8), '644');
+        conferirQueOIclassLiga(srv, '3.2.0');
         assert.equal(ler(path.join(srv.scripts, 'LEIAME.md')), leiameAntes);
         assert.equal(ler(srv.unidade('iclass-backup-drive.timer')), timerAntes);
         ['scripts.novos', 'scripts.anterior', 'unidades.anterior', 'scripts.falhou'].forEach(nome => {
@@ -473,6 +501,7 @@ test('[UC-SERVIDOR-051] atualizar.sh: Ctrl+C (SIGINT no grupo) no meio põe tudo
         assert.match(espera.saida, /O IClass voltou para a versão 3\.2\.0, com os dados de antes da atualização\./);
         assert.equal(srv.versao(), '3.2.0');
         assert.ok(srv.ativo());
+        conferirQueOIclassLiga(srv, '3.2.0');
         const log = s.log();
         assert.ok(log.some(linha => /^node\[3\.2\.0\] \S+backup-cli\.js restaurar \S+ --sim /.test(linha)), log.join('\n'));
     } finally {
@@ -504,14 +533,31 @@ test('[UC-SERVIDOR-051] atualizar.sh: a trava fica numa pasta só do root (um ar
     }
 });
 
-test('[UC-SERVIDOR-051] atualizar.sh com o root numa umask fechada (077): o backup de antes sai legível para o grupo iclass (a cópia para o Drive lê)', { skip: PULAR }, async () => {
+test('[UC-SERVIDOR-051] atualizar.sh com o root numa umask fechada (077): o backup de antes sai legível para o grupo iclass (a cópia para o Drive lê) e o IClass liga como o usuário iclass depois de atualizar, da volta sozinha e da falha no meio da troca', { skip: PULAR }, async () => {
     const srv = await servidorInstalado();
     const { s } = srv;
     try {
-        const r = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.0')], { umask: '077' });
+        const r = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.3.0', { scriptsServidor: true })], { umask: '077' });
         assert.equal(r.codigo, 0, r.tudo);
         const { backup } = Object.fromEntries(ler(path.join(srv.programa, 'ultima-atualizacao.txt')).trim().split('\n').map(linha => linha.split('=')));
         assert.equal((fs.statSync(backup).mode & 0o777).toString(8), '640');
+        conferirQueOIclassLiga(srv, '3.3.0');
+
+        // A volta sozinha (versão nova que não responde), também com a umask 077 do root: a
+        // versão de antes liga de novo como o usuário iclass.
+        s.limparLog();
+        const volta = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.4.0', { scriptsServidor: true })], { umask: '077', env: { SIM_VERSOES_QUEBRADAS: '3.4.0' } });
+        assert.equal(volta.codigo, 3, volta.tudo);
+        assert.equal(srv.versao(), '3.3.0');
+        conferirQueOIclassLiga(srv, '3.3.0');
+
+        // A falha no meio da troca (antes de ligar a versão nova) também.
+        s.limparLog();
+        fs.writeFileSync(path.join(s.estado, 'falhar-daemon-reload'), '');
+        const meio = s.rodar('atualizar.sh', ['--pacote', await srv.pacote('3.4.1', { scriptsServidor: true, extra: { 'scripts/servidor/iclass-backup-drive.timer': '# outro timer\n' } })], { umask: '077' });
+        assert.equal(meio.codigo, 1, meio.tudo);
+        assert.equal(srv.versao(), '3.3.0');
+        conferirQueOIclassLiga(srv, '3.3.0');
     } finally {
         s.apagar();
     }

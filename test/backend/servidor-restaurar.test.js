@@ -113,6 +113,7 @@ test('[UC-SERVIDOR-053] restaurar-do-drive.sh (simulação): lista, confere sem 
         assert.match(r.saida, /automatico_dados_2026-12-01T03-00-00-000Z\.zip {2}\(01\/12\/2026 03:00 UTC, 10 bytes\)\n {2}automatico_dados_2026-12-05T03-00-00-000Z\.zip {2}\(05\/12\/2026 03:00 UTC, 8 bytes\)/);
         // O rclone roda como o iclass-backup (dono da configuração), nunca como o root.
         assert.ok(s.log().some(linha => /^runuser -u iclass-backup -- env HOME=\S+ XDG_CACHE_HOME=\S+ rclone --config \S+rclone\.conf lsf /.test(linha)), s.log().join('\n'));
+        assert.doesNotMatch(r.tudo, /PAUSADA/, 'sem pausa, sem aviso');
 
         // --so-conferir: baixa, decifra, confere; não para o IClass nem restaura.
         s.limparLog();
@@ -146,6 +147,14 @@ test('[UC-SERVIDOR-053] restaurar-do-drive.sh (simulação): lista, confere sem 
         // arquivos que faltam (o que já existe aqui não é trocado), liga e confere a saúde.
         arquivo(srv, 'uploads/imagens/logo.png', 'LOGO-NOVO-DAQUI');
         fs.writeFileSync(path.join(srv.drivePasta, 'pausado'), 'pausado\n');
+        // Servidor novo esperando a restauração: --listar e --so-conferir lembram da pausa (e
+        // de como tirar, se os dados voltarem de outro jeito).
+        for (const opcao of ['--listar', '--so-conferir']) {
+            r = srv.restaurar([opcao]);
+            assert.equal(r.codigo, 0, r.tudo);
+            assert.match(r.tudo, /a cópia automática para o Google Drive está PAUSADA desde \d\d\/\d\d\/\d{4} \d\d:\d\d UTC: nada deste servidor vai para o Drive\..*backup-drive\.sh --retomar/, opcao);
+            assert.ok(fs.existsSync(path.join(srv.drivePasta, 'pausado')), opcao);
+        }
         s.limparLog();
         r = srv.restaurar(['--arquivo', antigo], { input: 'restaurar\n' });
         assert.equal(r.codigo, 0, r.tudo);
@@ -514,6 +523,25 @@ test('[UC-SERVIDOR-053] restaurar-do-drive.sh: Ctrl+C (SIGINT no grupo) espera a
         assert.ok(log.includes('systemctl start iclass.service'));
         assert.ok(fs.existsSync(path.join(srv.drivePasta, 'pausado')), 'sem restaurar, a pausa fica');
         assert.equal(fs.existsSync(path.join(srv.drivePasta, 'restaurar')), false, 'a pasta de trabalho sai');
+        fs.rmSync(path.join(s.estado, 'demora-stop'));
+
+        // 3. Ctrl+C na espera final (o IClass já restaurado e ligado, ainda sem responder): a
+        // mensagem diz que deu certo até ali e como conferir, nunca só "Interrompido.".
+        prontoParaRestaurar(srv);
+        r = await s.rodarEInterromper('restaurar-do-drive.sh', ARGS_RESTAURAR, {
+            env: { PATH: s.rcloneLocal(srv.drive), SIM_VERSOES_QUEBRADAS: '3.2.0', ICLASS_SAUDE_LIMITE: '30' },
+            quando: /^curl -sS --max-time 5 http:\/\/127\.0\.0\.1:3000\/api\/health$/,
+            sinal: 'SIGINT',
+        });
+        assert.equal(r.mandou, true);
+        assert.equal(r.codigo, 1, `${r.sinal} ${r.tudo}`);
+        assert.match(r.erro, /O backup foi restaurado e o IClass foi ligado; só a espera pela resposta dele foi interrompida \(Ctrl\+C\)\. Confira em alguns minutos com: curl -s http:\/\/127\.0\.0\.1:3000\/api\/health/);
+        assert.doesNotMatch(r.tudo, /Nada mudou/);
+        log = s.log();
+        const ligou = log.indexOf('systemctl start iclass.service');
+        assert.ok(log.some(linha => /backup-cli\.js restaurar /.test(linha)) && ligou >= 0, log.join('\n'));
+        assert.equal(log.indexOf('systemctl stop iclass.service', ligou), -1, 'o IClass continua ligado');
+        assert.equal(fs.existsSync(path.join(srv.drivePasta, 'pausado')), false);
     } finally {
         s.apagar();
     }

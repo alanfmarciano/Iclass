@@ -3,6 +3,15 @@
 # é o iclass-backup-drive.timer, duas vezes por dia (como o usuário iclass-backup). Para
 # rodar agora: sudo /opt/iclass/scripts/backup-drive.sh
 #
+# Pausa: num servidor novo, o configurar-drive.sh --senha-anotada pausa a cópia até os dados
+# de antes voltarem (senão os backups do IClass vazio iriam para o Drive como "os mais
+# recentes"). O restaurar-do-drive.sh tira a pausa sozinho. Quem restaurou de outro jeito
+# (tela Sistema, pendrive, backup do Windows) tira com:
+#   sudo /opt/iclass/scripts/backup-drive.sh --retomar [--sim]
+# que pede RETOMAR digitado (--sim não pergunta) e copia na hora. Enquanto pausada, cada
+# cópia sai com o código 3 e diz isso no journal e no estado.json: a pausa nunca fica
+# esquecida em silêncio.
+#
 # Manda para o remoto cifrado iclass-cripto (configurar-drive.sh), só copiando:
 #   backups/            os ZIP de /var/lib/iclass/app/dados/backups e o .sha256 de cada um (o
 #                       backup automático diário do IClass e os de antes de atualizar). Um
@@ -26,8 +35,9 @@
 # (--one-file-system) e nunca manda um arquivo chamado rclone.conf*.
 #
 # Situação da última cópia em /var/lib/iclass/backup-drive/estado.json (a tela Sistema do
-# IClass lê; formato no LEIAME.md). Códigos de saída: 0 copiou (ou não está configurado,
-# ou está pausado até a restauração: o estado diz qual); 1 a cópia falhou.
+# IClass lê; formato no LEIAME.md). Códigos de saída: 0 copiou (ou não está configurado: o
+# estado diz); 1 a cópia falhou (ou o --retomar foi cancelado); 2 uso errado; 3 pausada
+# (nada foi copiado; a mensagem diz como tirar a pausa).
 set -euo pipefail
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -36,11 +46,21 @@ source "$AQUI/comum.sh"
 
 readonly MINIMO_RECENTES=3
 
+RETOMAR=0
+SEM_PERGUNTA=0
 ARGUMENTOS=("$@")
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --retomar) RETOMAR=1; shift ;;
+        --sim) SEM_PERGUNTA=1; shift ;;
         --simular) SIMULAR=1; shift ;;
-        --ajuda|-h|--help) printf 'Uso: sudo /opt/iclass/scripts/backup-drive.sh (copia agora os backups para o Google Drive)\n'; exit 0 ;;
+        --ajuda|-h|--help)
+            printf '%s\n' 'Uso: sudo /opt/iclass/scripts/backup-drive.sh [--retomar [--sim]]' \
+                '  (sem opção)  copia agora os backups para o Google Drive' \
+                '  --retomar    tira a pausa do servidor novo (depois de restaurar os dados pela tela' \
+                '               Sistema, pelo pendrive ou pelo backup do Windows) e copia agora' \
+                '  --sim        com --retomar, não pergunta'
+            exit 0 ;;
         *) printf 'Opção desconhecida: %s\n' "$1" >&2; exit 2 ;;
     esac
 done
@@ -138,12 +158,6 @@ if ! flock -n 8; then
     exit 0
 fi
 
-if [[ -f $PAUSA_DRIVE ]]; then
-    gravar_estado pausado 'A cópia para o Google Drive está pausada até a restauração terminar (restaurar-do-drive.sh).'
-    iclass_dizer 'Cópia pausada até a restauração (restaurar-do-drive.sh tira a pausa).'
-    TERMINOU=1
-    exit 0
-fi
 if ! iclass_drive_configurado; then
     gravar_estado nao-configurado 'O backup no Google Drive ainda não foi ligado. Rode: sudo /opt/iclass/scripts/configurar-drive.sh'
     iclass_dizer 'O backup no Google Drive ainda não foi ligado (configurar-drive.sh).'
@@ -159,6 +173,38 @@ for ARQUIVO in "$DADOS"/backups/*.zip; do
     [[ -n $CARIMBO ]] || continue
     if [[ -z $ULTIMO_LOCAL || $CARIMBO > $(iclass_carimbo_backup "$ULTIMO_LOCAL") ]]; then ULTIMO_LOCAL=$NOME; fi
 done
+
+if [[ -f $PAUSA_DRIVE || -L $PAUSA_DRIVE ]]; then
+    DESDE=$(iclass_pausa_desde)
+    if [[ $RETOMAR != 1 ]]; then
+        MENSAGEM_FALHA="A cópia para o Google Drive está pausada desde $DESDE (servidor novo, configurar-drive.sh --senha-anotada): nada deste servidor vai para o Drive. O restaurar-do-drive.sh tira a pausa sozinho. Se você já pôs os dados de antes neste servidor de outro jeito (tela Sistema, pendrive ou backup do Windows), tire a pausa com: sudo /opt/iclass/scripts/backup-drive.sh --retomar"
+        gravar_estado pausado "$MENSAGEM_FALHA"
+        printf 'ATENÇÃO: %s\n' "$MENSAGEM_FALHA" >&2
+        TERMINOU=1
+        exit 3
+    fi
+    iclass_dizer "A cópia para o Google Drive está pausada desde $DESDE."
+    iclass_dizer 'Tire a pausa só depois de pôr neste servidor os dados de antes (pela tela Sistema, pelo pendrive ou pelo backup do Windows). Sem eles, os backups do IClass vazio deste servidor iriam para o Drive como "os mais recentes".'
+    if [[ -n $ULTIMO_LOCAL ]]; then
+        iclass_dizer "O backup mais novo deste servidor é de $(iclass_data_do_carimbo "$(iclass_carimbo_backup "$ULTIMO_LOCAL")") ($ULTIMO_LOCAL)."
+    else
+        iclass_dizer 'Este servidor ainda não tem nenhum backup do IClass.'
+    fi
+    if [[ $SEM_PERGUNTA != 1 ]]; then
+        RESPOSTA=''
+        read -r -p 'Para tirar a pausa e copiar agora, digite RETOMAR e Enter (qualquer outra coisa cancela): ' RESPOSTA || RESPOSTA=''
+        if [[ ${RESPOSTA^^} != RETOMAR ]]; then
+            iclass_dizer 'Cancelado. A cópia continua pausada.'
+            TERMINOU=1
+            exit 1
+        fi
+    fi
+    # A pasta é do iclass-backup, que é quem roda isto (o root roda de novo como ele).
+    rm -f -- "$PAUSA_DRIVE"
+    iclass_dizer 'Pausa tirada. Copiando agora...'
+elif [[ $RETOMAR == 1 ]]; then
+    iclass_dizer 'A cópia para o Google Drive não estava pausada. Copiando agora...'
+fi
 
 declare -a FILTRO_IDADE=()
 if (( GUARDAR_DIAS > 0 )); then

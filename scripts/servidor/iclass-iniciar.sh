@@ -17,6 +17,10 @@ if [[ ! -f $PONTEIRO ]]; then
     echo "ERRO: falta $PONTEIRO. Rode a instalação de novo: sudo /opt/iclass/scripts/instalar.sh --pacote <pacote>" >&2
     exit 2
 fi
+if [[ ! -r $PONTEIRO ]]; then
+    echo "ERRO: o IClass (usuário $(id -un)) não consegue ler $PONTEIRO. Acerte com: sudo chmod 0644 $PONTEIRO e ligue de novo com: sudo systemctl restart iclass" >&2
+    exit 2
+fi
 versao=$(tr -d '[:space:]' < "$PONTEIRO")
 if [[ ! $versao =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     echo "ERRO: $PONTEIRO não tem uma versão válida (\"$versao\")." >&2
