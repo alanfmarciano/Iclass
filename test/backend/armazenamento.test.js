@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 const request = require('supertest');
 const sqlite3 = require('sqlite3');
 
@@ -471,15 +472,23 @@ test('[UC-ARMAZENAMENTO-001] pasta do OneDrive: regras do caminho (Windows e var
 
 // Liga o servidor (prepareServer) num processo à parte com a pasta de dados dada: a regra
 // da pasta sincronizada é conferida uma vez, quando o database.js carrega. Devolve o que
-// saiu no console e o estado do armazenamento.
+// saiu no console, o estado do armazenamento e o que o GET /api/admin/storage (o pedido do
+// cartão Armazenamento) responde ao administrador.
 async function bootWithDataDir(dataDir) {
     fs.mkdirSync(dataDir, { recursive: true });
+    const backend = name => JSON.stringify(path.join(__dirname, '..', '..', 'backend', name));
     const script = `
-        const db = require(${JSON.stringify(path.join(__dirname, '..', '..', 'backend', 'database.js'))});
-        const { prepareServer } = require(${JSON.stringify(path.join(__dirname, '..', '..', 'backend', 'server.js'))});
-        prepareServer().then(() => {
+        const db = require(${backend('database.js')});
+        const { createApp, prepareServer } = require(${backend('server.js')});
+        const request = require(${JSON.stringify(require.resolve('supertest'))});
+        prepareServer().then(async () => {
             const status = db.storageStatus();
+            db.memory.admins = [{ email: 'root@boot.local', name: 'Root', role: 'admin', password: db.hashPassword('senha-raiz-ok') }];
+            db.memory.adminSessions = { 'admin-boot': { email: 'root@boot.local', createdAt: Date.now(), lastSeen: Date.now() } };
+            const response = await request(createApp()).get('/api/admin/storage').set('x-admin-session', 'admin-boot');
+            const storage = response.body.storage || {};
             console.log('STATUS=' + JSON.stringify({ inSyncedFolder: status.inSyncedFolder, provider: status.syncedFolderProvider }));
+            console.log('API=' + JSON.stringify({ status: response.status, inSyncedFolder: storage.inSyncedFolder, provider: storage.syncedFolderProvider }));
             process.exit(0);
         }).catch(err => { console.error(err); process.exit(1); });
     `;
@@ -492,15 +501,17 @@ async function bootWithDataDir(dataDir) {
     child.stderr.on('data', chunk => { output += chunk; });
     const code = await new Promise(resolve => child.once('exit', resolve));
     assert.equal(code, 0, output);
-    const match = output.match(/STATUS=(\{.*\})/);
-    assert.ok(match, output);
-    return { output, status: JSON.parse(match[1]) };
+    const status = output.match(/STATUS=(\{.*\})/);
+    const api = output.match(/API=(\{.*\})/);
+    assert.ok(status && api, output);
+    return { output, status: JSON.parse(status[1]), api: JSON.parse(api[1]) };
 }
 
 test('[UC-ARMAZENAMENTO-001] pasta de dados dentro do OneDrive: aviso no console do boot e no estado', async () => {
-    const { output, status } = await bootWithDataDir(path.join(tempRoot, 'OneDrive - Escola', 'IClass', 'data'));
+    const { output, status, api } = await bootWithDataDir(path.join(tempRoot, 'OneDrive - Escola', 'IClass', 'data'));
     assert.ok(output.includes(syncedFolderWarning('OneDrive')), `sem o aviso no console: ${output}`);
     assert.deepEqual(status, { inSyncedFolder: true, provider: 'OneDrive' });
+    assert.deepEqual(api, { status: 200, inSyncedFolder: true, provider: 'OneDrive' });
 });
 
 // Fase 4, D0c (achado da thread "Permitir cursos online fora da sala", 06/12): o banco do
@@ -521,6 +532,11 @@ test('[UC-SUPORTE-001] pasta do Google Drive e do Dropbox: regras do caminho, se
         ['C:\\Users\\alan\\GoogleDrive\\IClass\\data', googleDrive],
         ['C:\\Users\\alan\\Google Drive (Escola)\\IClass\\data', googleDrive],
         ['C:\\Users\\alan\\Meu Drive\\IClass\\data', googleDrive],
+        // O nome inteiro no começo do trecho, como em "Google Drive (Escola)": a cópia "(1)" e
+        // o nome com outra palavra depois também contam.
+        ['G:\\Meu Drive (1)\\IClass\\data', googleDrive],
+        ['D:\\Meu Drive Antigo\\IClass\\data', googleDrive],
+        ['D:\\Google Drive Antigo\\IClass\\data', googleDrive],
         ['/Users/alan/Library/CloudStorage/GoogleDrive-alan@escola.com/Meu Drive/IClass/data', googleDrive],
         // Sem diferenciar maiúsculas, com barra ou contrabarra.
         ['d:/GOOGLE DRIVE/appscomia/iclass/data', googleDrive],
@@ -529,6 +545,7 @@ test('[UC-SUPORTE-001] pasta do Google Drive e do Dropbox: regras do caminho, se
         // Dropbox (conta pessoal e de equipe).
         ['C:\\Users\\alan\\Dropbox\\IClass\\data', dropbox],
         ['C:\\Users\\alan\\Dropbox (Pessoal)\\IClass\\data', dropbox],
+        ['C:\\Users\\alan\\Dropbox_backup\\IClass\\data', dropbox],
         ['E:\\DROPBOX\\iclass\\data', dropbox],
         // Vale o serviço do trecho mais perto da pasta de dados.
         ['C:\\Users\\alan\\OneDrive\\Dropbox\\IClass\\data', dropbox],
@@ -540,7 +557,6 @@ test('[UC-SUPORTE-001] pasta do Google Drive e do Dropbox: regras do caminho, se
         ['C:\\Drives\\IClass\\data', outside],
         ['C:\\Google\\Drive\\IClass\\data', outside],
         ['D:\\Meu-Drive\\IClass\\data', outside],
-        ['D:\\Meu Drive Antigo\\IClass\\data', outside],
         ['D:\\My Drivers\\IClass\\data', outside],
         ['C:\\Users\\alan\\GoogleDrivers\\IClass', outside],
         ['C:\\Users\\alan\\DropboxAntigo\\IClass', outside],
@@ -556,7 +572,7 @@ test('[UC-SUPORTE-001] pasta do Google Drive e do Dropbox: regras do caminho, se
     assert.deepEqual(syncedFolderInfo('G:\\Meu Drive\\IClass\\data', { OneDrive: 'C:\\Users\\alan\\OneDrive' }), googleDrive);
 });
 
-test('[UC-SUPORTE-001] aviso com o nome do serviço, no lugar do texto só do OneDrive', () => {
+test('[UC-SUPORTE-001] aviso com o nome do serviço, no lugar do texto só do OneDrive, igual no console e na tela', async () => {
     assert.equal(syncedFolderWarning('Google Drive'), 'A pasta de dados está dentro do Google Drive. Mova a pasta do IClass para fora do Google Drive (ex.: C:\\IClass) para evitar travas e cópias inconsistentes do banco.');
     assert.equal(syncedFolderWarning('Dropbox'), 'A pasta de dados está dentro do Dropbox. Mova a pasta do IClass para fora do Dropbox (ex.: C:\\IClass) para evitar travas e cópias inconsistentes do banco.');
     assert.match(syncedFolderWarning('OneDrive'), /^A pasta de dados está dentro do OneDrive\. Mova a pasta do IClass para fora do OneDrive/);
@@ -566,41 +582,91 @@ test('[UC-SUPORTE-001] aviso com o nome do serviço, no lugar do texto só do On
         assert.match(text, /^A pasta de dados está dentro de uma pasta sincronizada com a internet\. Mova a pasta do IClass para fora dela \(ex\.: C:\\IClass\)/);
         assert.doesNotMatch(text, /OneDrive|undefined|null/);
     }
+    // O cartão Armazenamento da tela Sistema monta o aviso com o mesmo texto do console
+    // (web/src/lib/syncedFolder.js), pelo syncedFolderProvider do GET /api/admin/storage.
+    const web = await import(pathToFileURL(path.join(__dirname, '..', '..', 'web', 'src', 'lib', 'syncedFolder.js')).href);
+    for (const provider of ['OneDrive', 'Google Drive', 'Dropbox', null, undefined, '']) {
+        assert.equal(web.syncedFolderWarning(provider), syncedFolderWarning(provider), String(provider));
+    }
 });
 
-test('[UC-SUPORTE-001] caminho real: atalho para dentro do Google Drive avisa, e o atalho dentro dele também', (t) => {
-    const base = fs.mkdtempSync(path.join(tempRoot, 'caminho-real-'));
-    const insideDrive = path.join(base, 'G', 'Meu Drive', 'IClass', 'data');
-    const outsideDrive = path.join(base, 'disco-local', 'dados-reais');
-    fs.mkdirSync(insideDrive, { recursive: true });
-    fs.mkdirSync(outsideDrive, { recursive: true });
-    fs.mkdirSync(path.join(base, 'C', 'IClass'), { recursive: true });
-    fs.mkdirSync(path.join(base, 'Dropbox (Pessoal)'), { recursive: true });
-    const linkIntoDrive = path.join(base, 'C', 'IClass', 'data');
-    const linkInsideDropbox = path.join(base, 'Dropbox (Pessoal)', 'data');
+// Cria os atalhos do teste (junção no Windows, link simbólico no resto). Sem permissão para
+// criar link, o teste é pulado com o motivo.
+function linkFolders(t, links) {
     const linkType = process.platform === 'win32' ? 'junction' : 'dir';
     try {
-        fs.symlinkSync(insideDrive, linkIntoDrive, linkType);
-        fs.symlinkSync(outsideDrive, linkInsideDropbox, linkType);
+        for (const [target, link] of links) fs.symlinkSync(target, link, linkType);
+        return true;
     } catch (error) {
         t.skip(`sem permissão para criar link: ${error.code}`);
-        return;
+        return false;
     }
+}
+
+test('[UC-SUPORTE-001] caminho real: atalho para dentro do Google Drive avisa; atalho dentro dele que leva para fora não', (t) => {
+    const base = fs.mkdtempSync(path.join(tempRoot, 'caminho-real-'));
+    const insideDrive = path.join(base, 'G', 'Meu Drive', 'IClass', 'data');
+    const outsideDrive = path.join(base, 'C', 'IClass', 'dados');
+    const driveClone = path.join(base, 'D', 'Google Drive', 'AppsComIA', 'Iclass');
+    fs.mkdirSync(insideDrive, { recursive: true });
+    fs.mkdirSync(outsideDrive, { recursive: true });
+    fs.mkdirSync(driveClone, { recursive: true });
+    fs.mkdirSync(path.join(base, 'Dropbox (Pessoal)'), { recursive: true });
+    const linkIntoDrive = path.join(base, 'C', 'IClass', 'data');
+    const linkOutOfDrive = path.join(driveClone, 'data');
+    const linkOutOfDropbox = path.join(base, 'Dropbox (Pessoal)', 'data');
+    if (!linkFolders(t, [[insideDrive, linkIntoDrive], [outsideDrive, linkOutOfDrive], [outsideDrive, linkOutOfDropbox]])) return;
     // Sem o caminho real, C:\IClass\data passaria sem aviso: o banco está no Meu Drive.
     assert.deepEqual(syncedFolderInfo(linkIntoDrive, {}), { inSyncedFolder: true, provider: 'Google Drive' });
     // Pasta que ainda não existe, debaixo do atalho, também (o resto vem depois do caminho real).
     assert.deepEqual(syncedFolderInfo(path.join(linkIntoDrive, 'ainda', 'nao-existe'), {}), { inSyncedFolder: true, provider: 'Google Drive' });
     // Caminho relativo vale a partir da pasta atual.
     assert.deepEqual(syncedFolderInfo(path.relative(process.cwd(), linkIntoDrive), {}), { inSyncedFolder: true, provider: 'Google Drive' });
-    // O atalho dentro do Dropbox para fora dele continua com aviso (o Dropbox pode seguir o
-    // atalho), e a pasta de fora, aberta pelo caminho dela, não tem aviso.
-    assert.deepEqual(syncedFolderInfo(linkInsideDropbox, {}), { inSyncedFolder: true, provider: 'Dropbox' });
-    assert.deepEqual(syncedFolderInfo(outsideDrive, {}), { inSyncedFolder: false, provider: null });
+    // O código continua no Google Drive e a pasta data dele é uma junção para C:\IClass\dados:
+    // o banco está fora, e o aviso diria uma coisa falsa. O mesmo para o atalho no Dropbox
+    // e para a pasta de fora aberta pelo caminho dela.
+    const outside = { inSyncedFolder: false, provider: null };
+    assert.deepEqual(syncedFolderInfo(linkOutOfDrive, {}), outside);
+    assert.deepEqual(syncedFolderInfo(path.join(linkOutOfDrive, 'ainda-nao-existe'), {}), outside);
+    assert.deepEqual(syncedFolderInfo(linkOutOfDropbox, {}), outside);
+    assert.deepEqual(syncedFolderInfo(outsideDrive, {}), outside);
 });
 
-test('[UC-SUPORTE-001] pasta de dados dentro do Google Drive: aviso com o nome do serviço no console do boot e no estado', async () => {
-    const { output, status } = await bootWithDataDir(path.join(tempRoot, 'Google Drive', 'AppsComIA', 'Iclass', 'data'));
+test('[UC-SUPORTE-001] pasta do OneDrive informada pelo Windows também pelo caminho real dela', (t) => {
+    const base = fs.mkdtempSync(path.join(tempRoot, 'raiz-nuvem-'));
+    const syncRoot = path.join(base, 'nuvem-escola');
+    const rootLink = path.join(base, 'atalho-da-nuvem');
+    fs.mkdirSync(path.join(syncRoot, 'IClass', 'data'), { recursive: true });
+    if (!linkFolders(t, [[syncRoot, rootLink]])) return;
+    const oneDrive = { inSyncedFolder: true, provider: 'OneDrive' };
+    // A variável aponta para o atalho; a pasta de dados, aberta pelo atalho ou pelo caminho
+    // de verdade, está dentro da pasta do OneDrive.
+    assert.deepEqual(syncedFolderInfo(path.join(rootLink, 'IClass', 'data'), { OneDrive: rootLink }), oneDrive);
+    assert.deepEqual(syncedFolderInfo(path.join(syncRoot, 'IClass', 'data'), { OneDrive: rootLink }), oneDrive);
+    assert.deepEqual(syncedFolderInfo(path.join(base, 'IClass', 'data'), { OneDrive: rootLink }), { inSyncedFolder: false, provider: null });
+});
+
+test('[UC-SUPORTE-001] pasta de dados dentro do Google Drive: aviso com o nome do serviço no console do boot, no estado e no pedido do cartão', async () => {
+    const { output, status, api } = await bootWithDataDir(path.join(tempRoot, 'Google Drive', 'AppsComIA', 'Iclass', 'data'));
     assert.ok(output.includes(`⚠️ ${syncedFolderWarning('Google Drive')}`), `sem o aviso do Google Drive no console: ${output}`);
     assert.doesNotMatch(output, /OneDrive/, 'o aviso não fala de OneDrive');
     assert.deepEqual(status, { inSyncedFolder: true, provider: 'Google Drive' });
+    // O cartão Armazenamento monta o texto pelo syncedFolderProvider desta resposta.
+    assert.deepEqual(api, { status: 200, inSyncedFolder: true, provider: 'Google Drive' });
+});
+
+test('[UC-SUPORTE-001] código no Google Drive com a pasta data como atalho para fora dele: o boot não avisa', async (t) => {
+    // O arranjo em que o Alan tira só os dados do Google Drive (mklink /J data C:\IClass\dados)
+    // e deixa o clone do código lá: o banco fica em C:\IClass\dados, e o aviso seria falso.
+    const base = fs.mkdtempSync(path.join(tempRoot, 'boot-atalho-'));
+    const realData = path.join(base, 'C', 'IClass', 'dados');
+    const clone = path.join(base, 'D', 'Google Drive', 'AppsComIA', 'Iclass');
+    fs.mkdirSync(realData, { recursive: true });
+    fs.mkdirSync(clone, { recursive: true });
+    const dataLink = path.join(clone, 'data');
+    if (!linkFolders(t, [[realData, dataLink]])) return;
+    const { output, status, api } = await bootWithDataDir(dataLink);
+    assert.doesNotMatch(output, /A pasta de dados está dentro/, `aviso falso no console: ${output}`);
+    assert.deepEqual(status, { inSyncedFolder: false, provider: null });
+    assert.deepEqual(api, { status: 200, inSyncedFolder: false, provider: null });
 });

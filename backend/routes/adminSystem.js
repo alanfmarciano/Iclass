@@ -605,9 +605,9 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
         });
     });
 
-    // Cartão Armazenamento da tela Sistema: tamanho do banco e do -wal, espaço
-    // recuperável, linhas por coleção, teclas, gravação completa, p95 de gravação, último
-    // erro, aviso de OneDrive (db.storageStatus(), fonte única) e se dá para compactar.
+    // Cartão Armazenamento da tela Sistema: tamanho do banco e do -wal, espaço recuperável,
+    // linhas por coleção, teclas, gravação completa, p95 de gravação, último erro, aviso de
+    // pasta sincronizada (db.storageStatus(), fonte única) e se dá para compactar.
     router.get('/api/admin/storage', (req, res) => {
         validateAdmin(req, res, async (config, matchedAdmin) => {
             await db.refreshStorageStats();
