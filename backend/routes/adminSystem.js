@@ -1173,9 +1173,9 @@ function createAdminSystemRouter({ port = process.env.PORT || 3000 } = {}) {
                 });
             }
             await db.save();
-            // entregas na resposta como no GET (com o teto do upload na leitura): a tela vê o
-            // mesmo número nos dois.
-            const saved = { ...db.memory.config.settings, entregas: settingsUtil.getSettings().entregas };
+            // entregas (teto do upload) e backup (destino preso na demonstração, D0b) como no GET.
+            const read = settingsUtil.getSettings();
+            const saved = { ...db.memory.config.settings, entregas: read.entregas, backup: read.backup };
             res.json({ success: true, settings: settingsForAccount(saved, account) });
         });
     });

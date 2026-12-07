@@ -743,6 +743,9 @@ const USAGE = [
 
 async function main(argv = process.argv.slice(2)) {
     const [command, ...rest] = argv;
+    // Demonstração (TEST_MODE) sem pasta própria ou sobre os dados de verdade: recusa antes de
+    // abrir o banco, também nos modos internos (os filhos da CLI rodam sem TEST_MODE).
+    if (command && !guardDemoCli()) return EXIT.FAILED;
     if (command === '__conferir' || command === '__depois-de-restaurar') {
         try {
             const result = command === '__conferir' ? await internalCheck(rest[0], rest[1]) : await internalAfterRestore(rest[0]);
@@ -754,8 +757,6 @@ async function main(argv = process.argv.slice(2)) {
         process.exit(EXIT.OK);
     }
     const options = parseOptions(rest);
-    // Demonstração (TEST_MODE) sem pasta própria ou sobre os dados de verdade: recusa, nada muda.
-    if (command && !guardDemoCli()) return EXIT.FAILED;
     try {
         if (command === 'listar') return await commandList();
         if (command === 'criar') return await commandCreate(options);

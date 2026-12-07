@@ -5,6 +5,9 @@
 // Gera uma senha temporária, marca a conta para trocar a senha no próximo login, encerra
 // as sessões abertas dessa conta e imprime a senha no terminal. Nada sai pela rede: só
 // quem tem acesso ao computador do servidor consegue usar.
+// Demonstração (TEST_MODE) sem pasta própria ou sobre os dados de verdade: recusa antes de o
+// database.js abrir o banco (no TEST_MODE ele criaria as contas de demonstração nele; D0b).
+require('../utils/demoIsolation.js').guardDemoLoad({ main: require.main === module });
 const crypto = require('crypto');
 const db = require('../database.js');
 const { recordAudit } = require('../utils/audit.js');

@@ -6,13 +6,14 @@
 // e a restauração nessa pasta. Aqui:
 // - o boot recusa TEST_MODE sem ICLASS_DATA_DIR ou com qualquer pasta da demonstração igual,
 //   dentro ou em volta de uma pasta de verdade (UC-DEMO-001 com as regras; UC-DEMO-002 com o
-//   servidor de verdade pelos dois caminhos de boot e pelo supervisor, numa pasta "de
-//   verdade" temporária, com e sem banco: nada é criado nem alterado nela);
+//   servidor de verdade pelos dois caminhos de boot, pelo supervisor e pela redefinição de
+//   senha, numa pasta "de verdade" temporária, com e sem banco: nada é criado nem alterado
+//   nela);
 // - o servidor da demonstração ligado não lê nem altera o pendrive de verdade: backup,
 //   lista, prévia e restauração, "Trazer arquivos" e a limpeza ficam na pasta da
 //   demonstração, também com um atalho para o pendrive dentro da pasta de destino dela
 //   (UC-DEMO-003, servidor de verdade; UC-DEMO-005, as peças por dentro);
-// - a backup-cli em TEST_MODE segue as mesmas regras (UC-DEMO-006).
+// - a backup-cli em TEST_MODE segue as mesmas regras, também nos modos internos (UC-DEMO-006).
 // Tudo em pastas temporárias: nenhum teste sobe o servidor sem ICLASS_DATA_DIR (ele cairia na
 // pasta data/ do repositório, que no computador do Alan é a de verdade).
 const test = require('node:test');
@@ -39,6 +40,7 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const SERVER = path.join(ROOT, 'backend', 'server.js');
 const SUPERVISOR = path.join(ROOT, 'backend', 'supervisor.js');
 const CLI = path.join(ROOT, 'backend', 'scripts', 'backup-cli.js');
+const RESET_PASSWORD = path.join(ROOT, 'backend', 'scripts', 'reset-admin-password.js');
 const SERVER_CHILD = path.join(__dirname, 'fixtures', 'server-main-child.js');
 const FAKE_ROOT_PRELOAD = path.join(__dirname, 'fixtures', 'demo-raiz-falsa.js');
 
@@ -202,7 +204,7 @@ test('[UC-DEMO-001] boot da demonstração: sem ICLASS_DATA_DIR ou com uma pasta
     assert.ok(check < run.indexOf('writePid()') && check < run.indexOf('say(') && check < run.indexOf('start()'), 'a conferência vem antes do pid, do log e do servidor');
 });
 
-test('[UC-DEMO-002] servidor de verdade em TEST_MODE sobre a pasta de dados de verdade: sai com o código 2 e o motivo, sem abrir a porta e sem criar nem mudar nada na pasta (node backend/server.js, startServer e o supervisor; com e sem banco)', { timeout: 180000 }, async () => {
+test('[UC-DEMO-002] servidor de verdade em TEST_MODE sobre a pasta de dados de verdade: sai com o código 2 e o motivo, sem abrir a porta e sem criar nem mudar nada na pasta (node backend/server.js, startServer, o supervisor e a redefinição de senha; com e sem banco)', { timeout: 180000 }, async () => {
     // "Dados de verdade" de mentira: uma instalação com banco e backup que não podem mudar, e
     // uma que ainda não tem nem a pasta de dados (o database.js, ao ser carregado, criaria a
     // pasta e um banco vazio; o supervisor, o log, o pid e a saída dele).
@@ -222,7 +224,10 @@ test('[UC-DEMO-002] servidor de verdade em TEST_MODE sobre a pasta de dados de v
             ICLASS_TEST_RAIZ_FALSA: projectRoot,
             NODE_OPTIONS: `${process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''}--require ${JSON.stringify(FAKE_ROOT_PRELOAD)}`,
         });
-        for (const script of [SERVER, SERVER_CHILD, SUPERVISOR]) {
+        // A redefinição de senha (opção do launcher e do .bat) também é uma porta de entrada:
+        // carregada em TEST_MODE, o database.js criaria a pasta e as contas de demonstração
+        // (com senha conhecida) no banco de verdade.
+        for (const script of [SERVER, SERVER_CHILD, SUPERVISOR, RESET_PASSWORD]) {
             const label = `${path.basename(base)}/${path.basename(script)}`;
             const port = await proc.freePort();
             const child = spawn(process.execPath, [script], { env: env(port), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -309,6 +314,13 @@ db.init().then(async () => { db.memory.config.settings = { ...(db.memory.config.
         const first = fs.readFileSync(launcherFile, 'utf8').replace(/^﻿/, '').split(/\r?\n/)[0].trim().replace(/^"|"$/g, '');
         if (first) assert.notEqual(path.resolve(config.body.sugestao), path.resolve(first));
     }
+    // As configurações gerais também não mostram o pendrive de verdade: nem o GET nem a
+    // resposta do salvar (que antes devolvia o destino gravado no banco).
+    assert.equal((await api('/api/admin/settings')).body.backup.destino, '');
+    const savedSettings = await api('/api/admin/settings', { method: 'POST', body: { timezone: 'America/Sao_Paulo' } });
+    assert.equal(savedSettings.status, 200, JSON.stringify(savedSettings.body));
+    assert.equal(savedSettings.body.settings.backup.destino, '');
+    assert.equal(JSON.stringify(savedSettings.body).includes(JSON.stringify(pendrive).slice(1, -1)), false, JSON.stringify(savedSettings.body));
 
     // "Fazer backup agora": só o local, na pasta da demonstração; nada no pendrive (a retenção
     // e a limpeza de lá apagariam 2 backups e a sobra .parcial).
@@ -407,7 +419,7 @@ db.init().then(async () => { db.memory.config.settings = { ...(db.memory.config.
     assert.equal((await server.exited).code, 0, server.output());
 });
 
-test('[UC-DEMO-006] backup-cli em TEST_MODE: sem pasta própria recusa sem mexer em nada; com ela, o destino de verdade gravado no banco é ignorado no criar, no listar e no restaurar --ultimo, e o criar --destino só aceita a pasta da demonstração', { timeout: 240000 }, async () => {
+test('[UC-DEMO-006] backup-cli em TEST_MODE: sem pasta própria recusa sem mexer em nada (também nos modos internos); com ela, o destino de verdade gravado no banco é ignorado no criar, no listar e no restaurar --ultimo, e o criar --destino só aceita a pasta da demonstração', { timeout: 240000 }, async () => {
     const store = require('../../backend/utils/backupStore.js');
     const run = (args, env) => {
         const result = spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
@@ -425,11 +437,26 @@ test('[UC-DEMO-006] backup-cli em TEST_MODE: sem pasta própria recusa sem mexer
         ICLASS_TEST_RAIZ_FALSA: projectRoot,
         NODE_OPTIONS: `${process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ''}--require ${JSON.stringify(FAKE_ROOT_PRELOAD)}`,
     });
-    for (const args of [['criar'], ['listar'], ['restaurar', '--ultimo', '--sim']]) {
+    // Também os modos internos (__conferir e __depois-de-restaurar, que carregam o database.js:
+    // em TEST_MODE ele criaria a pasta e as contas de demonstração no banco de verdade). A CLI
+    // os chama sempre sem TEST_MODE; aqui, alguém que digitou o comando com TEST_MODE=1.
+    const missingZip = path.join(tempRoot, 'nao-existe.zip');
+    const internal = [['__conferir', missingZip], ['__depois-de-restaurar']];
+    for (const args of [['criar'], ['listar'], ['restaurar', '--ultimo', '--sim'], ['verificar', missingZip], ...internal]) {
         const refused = run(args, refusedEnv);
         assert.equal(refused.status, 1, `${args.join(' ')}: ${refused.out}`);
         assert.match(refused.out, /O modo demonstração \(TEST_MODE=1\) não liga sobre os dados de verdade da escola/);
+        assert.doesNotMatch(refused.out, /@@/, `${args.join(' ')}: o modo interno não rodou`);
         assert.deepEqual(snapshot(base), realBefore, `${args.join(' ')} mexeu na pasta de verdade`);
+    }
+    // Instalação que ainda não tem a pasta de dados: os modos internos não a criam.
+    const empty = packageInstall('pacote-cli-sem-dados');
+    fs.rmSync(empty.real.DATA_DIR, { recursive: true, force: true });
+    const emptyEnv = { ...refusedEnv, ICLASS_DATA_DIR: empty.real.DATA_DIR, ICLASS_TEST_RAIZ_FALSA: empty.projectRoot };
+    for (const args of internal) {
+        const refused = run(args, emptyEnv);
+        assert.equal(refused.status, 1, `${args.join(' ')}: ${refused.out}`);
+        assert.equal(fs.existsSync(empty.real.DATA_DIR), false, `${args.join(' ')} criou a pasta de dados de verdade`);
     }
 
     // A demonstração com um banco de verdade copiado, que traz o pendrive de verdade como

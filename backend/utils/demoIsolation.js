@@ -10,7 +10,8 @@
 //   escrever nada na pasta de verdade (nem o crash.log). Quem confere: a primeira linha do
 //   server.js (guardDemoLoad, antes do database.js, que cria a pasta e abre o banco ao ser
 //   carregado), o startServer (guardDemoBoot), o supervisor (antes do log, do pid e da
-//   saída dele) e a backup-cli (utils/backupCliFolders.js, que sai com o 1 dela);
+//   saída dele), a redefinição de senha (a primeira linha do reset-admin-password.js) e a
+//   backup-cli, também nos modos internos (utils/backupCliFolders.js, que sai com o 1 dela);
 // - com a demonstração ligada, o destino externo do backup fica preso a
 //   <ICLASS_DATA_DIR>/destino-externo-demonstracao: um destino gravado no banco fora dessa
 //   pasta (um banco de verdade copiado para a demonstração) é ignorado em todo lugar

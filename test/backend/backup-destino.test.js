@@ -152,9 +152,11 @@ test('[UC-BACKUP-004] destino externo: pasta absoluta que existe, fora da pasta 
     assert.equal(read.body.destino, path.resolve(externalRoot));
     assert.equal(read.body.guardarExterno, 7);
 
-    // O POST /api/admin/settings não muda o destino (seção protegida).
-    await as()('post', '/api/admin/settings').send({ backup: { destino: '/', guardarExterno: 90 } }).expect(200);
+    // O POST /api/admin/settings não muda o destino (seção protegida) e responde o backup
+    // como o GET (a mesma leitura de settings.backupSettings; na demonstração, preso, D0b).
+    const general = await as()('post', '/api/admin/settings').send({ backup: { destino: '/', guardarExterno: 90 } }).expect(200);
     assert.equal(db.memory.config.settings.backup.destino, path.resolve(externalRoot));
+    assert.deepEqual(general.body.settings.backup, { destino: path.resolve(externalRoot), guardarExterno: 7 });
 
     // Professor com "Executar manutenção": não vê nem muda o destino.
     await as(PROFESSOR)('get', '/api/admin/backup/config').expect(403);

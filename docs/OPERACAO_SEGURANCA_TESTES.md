@@ -93,6 +93,13 @@ Variáveis das medições de qualidade (fase 4, trilha D; só em teste, nunca no
 - `ICLASS_ACESSIBILIDADE_ALVOS=<arquivo.jsonl>` grava, por tela e variante, quais nós contaram em cada regra do axe, para investigar uma subida.
 - `ICLASS_RELOGIO_DESLOCAMENTO_MS` desloca o relógio do servidor próprio da varredura de acessibilidade (`test/e2e/support/servidor-varredura.js`) para um instante fixo; o spec calcula o valor e desloca o relógio do navegador igual.
 
+Variáveis dos testes que sobem o servidor num processo próprio (só em teste, nunca no IClass ligado):
+
+- `ICLASS_TEST_RAIZ_FALSA=<pasta>` (fase 4, trilha D, D0b) troca, pela pré-carga `test/backend/fixtures/demo-raiz-falsa.js` (`NODE_OPTIONS=--require`), a pasta do programa em que a conferência da demonstração procura as pastas de verdade (o `iclass-pastas.json`). O `demo-isolada.test.js` usa uma instalação de mentira em pasta temporária para provar que o servidor, o supervisor, a `backup-cli.js` e a redefinição de senha em `TEST_MODE` recusam a pasta de dados de verdade sem criar nem mudar nada nela; sem a pré-carga a variável não faz nada.
+- `ICLASS_TEST_BUILD` (`ok`, o padrão; `outdated`; `real`) diz ao `test/backend/fixtures/server-main-child.js` como tratar a conferência da interface compilada: em dia, desatualizada ou a conferência de verdade.
+- `ICLASS_TEST_BOOT_DELAY_MS`, só com `TEST_MODE=1`, segura o boot do servidor (até 60 s) na fase de conferência, com a porta já aberta respondendo que está ligando (testes do handler de boot).
+- `ICLASS_TEST_ALLOW_CRASH=1`, só com `TEST_MODE=1` e pedido do próprio computador, libera a rota de teste que derruba o servidor (os testes do supervisor).
+
 ## Acessibilidade
 
 O fluxo E2E de login executa `axe-core` na tela de autenticação e no portal do aluno com regras WCAG 2.2 nível AA. O teste falha quando encontra violações automatizáveis. O frontend também fornece foco visível global, redução de movimento, contraste calculado para cores de branding, modais com trap de foco e erros de formulário associados aos respectivos campos.
