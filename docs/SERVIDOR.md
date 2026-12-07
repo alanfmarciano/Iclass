@@ -295,6 +295,7 @@ A partir daí, a cópia roda sozinha às 04:30 e às 16:30 (hora da escola).
 | Senha da conta Google dos backups, com verificação em duas etapas | gerenciador de senhas | entrar no Drive |
 | Acesso ao provedor do servidor, com verificação em duas etapas | gerenciador de senhas | criar, ver e apagar servidores |
 | Chave SSH (`id_ed25519`) e a frase-senha dela | pendrive guardado e gerenciador de senhas | entrar no servidor |
+| Senha do pendrive (a da cópia fora da nuvem, `--cifrar`) | papel em lugar trancado (longe do pendrive) **e** gerenciador de senhas fora da conta Google | abrir a cópia do pendrive (sem ela, a cópia não serve) |
 
 Nunca guarde a senha da cifra no próprio Google Drive, num e-mail da mesma conta Google, nem no gerenciador de senhas do Google (o do Chrome ou do Android, que guarda as senhas na conta Google). Tudo isso fica na mesma conta dos backups: quem invadisse a conta teria os backups e a senha que os abre.
 
@@ -337,27 +338,37 @@ Teste também, uma vez, o **Restaurar backup da tela Sistema** no próprio servi
 
 O backup do Drive depende do servidor e da conta Google. Uma vez por mês, guarde também uma cópia num **pendrive**, que fica desligado de tudo, num lugar trancado. Se um dia alguém invadir o servidor e apagar os backups do Drive, essa cópia ainda existe.
 
-1. No servidor, junte o backup mais recente, os arquivos enviados e os trabalhos dos alunos num arquivo só, na sua pasta:
+1. No servidor, junte o backup mais recente, os arquivos enviados e os trabalhos dos alunos num arquivo só, cifrado com uma senha sua (a **senha do pendrive**):
 
    ```bash
-   sudo /opt/iclass/scripts/copia-fora-da-nuvem.sh
+   sudo /opt/iclass/scripts/copia-fora-da-nuvem.sh --cifrar
    ```
 
-   Ele escolhe o backup mais recente pelo nome (a data e a hora que o IClass põe nele), confere esse backup (a soma `.sha256` e a conferência do próprio IClass) e grava `iclass-fora-da-nuvem.tgz` na sua pasta. Se ele avisar que há arquivos na pasta dos backups que "não são backups do IClass", trate como sinal de invasão (veja "Se o servidor foi invadido"): o IClass nunca cria arquivos assim. Para usar outro backup, rode com `--arquivo <nome.zip>`.
+   Ele pede a senha do pendrive duas vezes (ela não aparece enquanto você digita). Use pelo menos 12 caracteres, por exemplo 4 ou 5 palavras soltas, e a mesma todo mês. Guarde essa senha como a senha da cifra (veja "O que guardar fora do Drive"), nunca junto do pendrive: sem ela, a cópia não abre.
+
+   Ele escolhe o backup mais recente pelo nome (a data e a hora que o IClass põe nele), confere esse backup (a soma `.sha256` e a conferência do próprio IClass), monta a cópia, confere que ela abre e grava `iclass-fora-da-nuvem.tgz.gpg` na sua pasta. Se algo der errado no meio (disco cheio, erro de leitura no disco, Ctrl+C), a cópia de antes, se havia, fica como estava, e a mensagem diz o que fazer. Se ele avisar que há arquivos na pasta dos backups que "não são backups do IClass", trate como sinal de invasão (veja "Se o servidor foi invadido"): o IClass nunca cria arquivos assim. Para usar outro backup, rode com `--arquivo <nome.zip>`.
 2. No PowerShell do seu computador, com o pendrive ligado (troque `E:` pela letra do pendrive):
 
    ```powershell
-   scp root@203.0.113.10:~/iclass-fora-da-nuvem.tgz E:\iclass-$(Get-Date -Format yyyy-MM).tgz
+   scp root@203.0.113.10:~/iclass-fora-da-nuvem.tgz.gpg E:\iclass-$(Get-Date -Format yyyy-MM).tgz.gpg
    ```
 
-3. No servidor, apague a cópia da sua pasta: `rm ~/iclass-fora-da-nuvem.tgz`.
+3. No servidor, apague a cópia da sua pasta: `rm ~/iclass-fora-da-nuvem.tgz.gpg`.
 
-Esta cópia **não é cifrada**: tem os dados dos alunos. Guarde o pendrive trancado, como os documentos da escola (se o Windows tiver o BitLocker, ligue o "BitLocker To Go" no pendrive). Fique com as 3 últimas e apague as mais antigas.
+Fique com as 3 últimas no pendrive e apague as mais antigas. Guarde o pendrive trancado, como os documentos da escola.
 
-**Para usar a cópia do pendrive** (por exemplo, num servidor novo, depois de instalar): leve o arquivo para o servidor (`scp E:\iclass-2026-12.tgz root@203.0.113.10:~/`) e, no servidor:
+**Sem o `--cifrar`**, a cópia sai **aberta** (`iclass-fora-da-nuvem.tgz`), e o script avisa no começo e no fim: ela tem os dados dos alunos (cadastro, notas e trabalhos), e quem pegar o pendrive lê tudo. Se for mesmo usar assim, ligue o "BitLocker To Go" no pendrive (no Windows que tiver o BitLocker) e tire o `.gpg` dos nomes nos passos 2 e 3.
+
+**Para usar a cópia do pendrive** (por exemplo, num servidor novo, depois de instalar): leve o arquivo para o servidor (`scp E:\iclass-2026-12.tgz.gpg root@203.0.113.10:~/`) e, no servidor, abra com a senha do pendrive (o `gpg` pede com `Enter passphrase:`, e ela não aparece enquanto você digita). Se a cópia é das antigas, sem cifra (`.tgz`, sem o `.gpg`), pule esta linha.
 
 ```bash
-tar -tzf ~/iclass-2026-12.tgz | grep '\.zip$'
+gpg --pinentry-mode loopback --no-symkey-cache --output ~/iclass-2026-12.tgz --decrypt ~/iclass-2026-12.tgz.gpg
+```
+
+Se a senha não confere, o `gpg` diz `decryption failed: Bad session key`: confira o que você anotou e repita. Depois:
+
+```bash
+tar -tzf ~/iclass-2026-12.tgz | grep '^backups/.*\.zip$'
 sudo systemctl stop iclass
 sudo -u iclass tar -xzf - -C /var/lib/iclass/app/dados --skip-old-files < ~/iclass-2026-12.tgz
 V=$(cat /opt/iclass/programa/versao-atual.txt)
@@ -365,7 +376,7 @@ cd / && sudo -u iclass /opt/iclass/programa/$V/node/node /opt/iclass/programa/$V
 sudo systemctl start iclass
 ```
 
-Troque `NOME-DO-ZIP.zip` pelo nome que a primeira linha mostrou (ele começa com `backups/`; use só o que vem depois). Digite `RESTAURAR` quando ele pedir. Os arquivos enviados e os trabalhos dos alunos voltam pelo `tar` (o que já existe no servidor não é trocado).
+Troque `NOME-DO-ZIP.zip` pelo nome que a primeira linha mostrou (ele começa com `backups/`; use só o que vem depois). Digite `RESTAURAR` quando ele pedir. Os arquivos enviados e os trabalhos dos alunos voltam pelo `tar` (o que já existe no servidor não é trocado). No fim, apague a cópia aberta: `rm ~/iclass-2026-12.tgz` (o `.gpg` pode ficar).
 
 Se esse servidor novo já foi ligado ao Drive com a senha anotada (`configurar-drive.sh --senha-anotada`), a cópia para o Drive está pausada (veja "Como o backup funciona"). Depois de conferir no IClass que os dados voltaram, tire a pausa: `sudo /opt/iclass/scripts/backup-drive.sh --retomar`.
 
@@ -514,17 +525,19 @@ Se alguém tirou o acesso do "IClass Backup" na conta Google (em <https://myacco
    mkdir -p ~/drive-baixado && cd ~/drive-baixado
    for z in ~/IClass-backup-*.zip; do unzip -q -o "$z"; done
    read -r -s -p 'Senha da cifra: ' SENHA; echo
-   CIFRA=":crypt,remote=$HOME/drive-baixado/IClass-backup,password=$(printf '%s\n' "$SENHA" | tr -d ' -' | tr a-z A-Z | rclone obscure -):"
+   export RCLONE_CRYPT_REMOTE="$HOME/drive-baixado/IClass-backup"
+   export RCLONE_CRYPT_PASSWORD="$(printf '%s\n' "$SENHA" | tr -d ' -' | tr a-z A-Z | rclone obscure -)"
    unset SENHA
-   rclone --config /dev/null lsl "${CIFRA}backups"
+   rclone --config /dev/null lsf --files-only :crypt:backups | grep -E '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$'
    ```
 
-   Aparece a lista dos backups, com nomes legíveis: a senha confere. Se aparecer `directory not found`, a senha não confere: confira o que você anotou e repita a partir da linha do `read`.
-4. Decifre tudo para a pasta `~/drive-aberto` e veja os backups. O nome de cada um tem a data e a hora (em UTC): `automatico_dados_2026-12-06T03-00-00-000Z.zip` é de 6/12/2026.
+   Aparece a lista dos backups, com nomes legíveis: a senha confere. Se aparecer `directory not found`, a senha não confere: confira o que você anotou e repita a partir da linha do `read`. A senha vai para o rclone por uma variável do terminal (`RCLONE_CRYPT_PASSWORD`), nunca na linha de comando: o que vai na linha de comando de um programa qualquer usuário do servidor vê (com `ps`), enquanto a variável só você e o root veem. A lista mostra só os nomes no padrão do IClass: um nome com outros caracteres não é um backup do IClass (veja "Se o servidor foi invadido").
+4. Decifre tudo para a pasta `~/drive-aberto` e veja os backups. O nome de cada um tem a data e a hora (em UTC): `automatico_dados_2026-12-06T03-00-00-000Z.zip` é de 6/12/2026. A última linha apaga a senha do terminal.
 
    ```bash
-   rclone --config /dev/null copy "$CIFRA" ~/drive-aberto
-   ls ~/drive-aberto/backups | grep '\.zip$'
+   rclone --config /dev/null copy :crypt: ~/drive-aberto
+   ls ~/drive-aberto/backups | grep -E '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$'
+   unset RCLONE_CRYPT_PASSWORD RCLONE_CRYPT_REMOTE
    ```
 
 5. Restaure o backup escolhido e traga os arquivos enviados e os trabalhos dos alunos (o que já existe no servidor não é trocado). Troque `NOME-DO-ZIP.zip` pelo nome escolhido, nas duas primeiras linhas:
@@ -562,28 +575,59 @@ sudo systemctl start iclass
 
 Aparece uma senha temporária para o primeiro administrador. Para outra conta, ponha o e-mail dela no fim da terceira linha. No próximo login, o IClass pede uma senha nova.
 
-## Conferência depois de instalar
+## Lista de conferência do dia da instalação
 
-Uma lista para conferir uma vez, depois da instalação, de preferência com alguém da área técnica. São as coisas que os testes automáticos do IClass não conseguem conferir, porque dependem de um servidor de verdade.
+Uma lista para o dia da instalação (e para cada servidor novo, inclusive depois de "Se o servidor cair"), de preferência com alguém da área técnica, fora do horário de aula. São as coisas que os testes automáticos do IClass não conseguem conferir, porque dependem de um servidor de verdade: o systemd (o IClass e o timer da cópia para o Drive), o logrotate, o Caddy com o certificado, o firewall e o SSH. Marque cada item. Se um deles não der o que a lista diz, resolva antes de pôr os alunos no servidor.
 
+### O IClass e o systemd
+
+- [ ] `systemctl is-enabled iclass caddy iclass-backup-drive.timer` mostra `enabled` três vezes (os três ligam sozinhos com o servidor).
+- [ ] `sudo systemctl status iclass caddy` mostra os dois `active (running)`.
+- [ ] `sudo systemd-analyze verify /etc/systemd/system/iclass.service /etc/systemd/system/iclass-backup-drive.service /etc/systemd/system/iclass-backup-drive.timer` não mostra nenhuma linha (as três unidades estão certas).
+- [ ] `sudo systemd-analyze security iclass` mostra nota boa (`OK` ou `MEDIUM`), e o IClass funciona com essas proteções. Confira: entrar, enviar um arquivo, fazer um backup pela tela Sistema.
+- [ ] O IClass volta sozinho se cair: rode `sudo systemctl kill -s KILL iclass` e, depois de uns 15 segundos, `systemctl status iclass` mostra `active (running)` de novo e o site abre.
+- [ ] Depois de reiniciar o servidor (`sudo reboot`), o site abre sozinho, sem você rodar nada.
+
+### A cópia para o Google Drive (o timer)
+
+- [ ] `systemctl list-timers iclass-backup-drive.timer` mostra o próximo horário da cópia (04:30 ou 16:30).
+- [ ] Depois do passo 8, `sudo systemctl start iclass-backup-drive.service` termina sem erro (pode levar alguns minutos) e `systemctl show -p Result iclass-backup-drive.service` mostra `Result=success`.
+- [ ] `sudo -u iclass-backup cat /var/lib/iclass/backup-drive/estado.json` mostra `"situacao": "ok"`, e a pasta `IClass-backup` do Drive tem nomes embaralhados.
+- [ ] `sudo ls -l /var/lib/iclass/backup-drive/.trava` mostra `-rw-------` e o dono `iclass-backup` (a trava da cópia, só dele).
+- [ ] No dia seguinte, `sudo journalctl -u iclass-backup-drive.service --since yesterday | grep -c 'Cópia feita'` mostra pelo menos `2` (as cópias das 04:30 e das 16:30 rodaram sozinhas).
+- [ ] Uma semana depois, o `estado.json` continua `"ok"`. Assim fica conferido que a autorização do Google não venceu com 7 dias (passo 7, item 4).
+
+### Os registros (logrotate)
+
+- [ ] `sudo logrotate -d /etc/logrotate.d/iclass` termina sem `error` (é só um ensaio: não mexe em nada).
+- [ ] `sudo logrotate -f /etc/logrotate.d/iclass` termina sem erro. Se já havia um `.log` com conteúdo em `/var/log/iclass` (de uma atualização ou restauração), `sudo ls -l /var/log/iclass` mostra ao lado dele um `.log.1`. Os registros são rodados todo mês e ficam 12 meses.
+
+### O Caddy e o certificado
+
+- [ ] `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` termina com `Valid configuration`.
+- [ ] `sudo journalctl -u caddy | grep -c 'certificate obtained successfully'` mostra pelo menos `1` (o Let's Encrypt deu o certificado).
 - [ ] `https://iclass.escola.com.br` abre com o cadeado. `http://iclass.escola.com.br` vai sozinho para o `https://`.
 - [ ] `http://203.0.113.10:3000` (o IP com a porta do IClass) **não** abre de fora.
-- [ ] `sudo ufw status` mostra só 22 (e a sua porta de SSH) como `LIMIT`, e 80 e 443 como `ALLOW`.
-- [ ] Depois de "Proteger o SSH", entrar com senha é recusado: `ssh -o PubkeyAuthentication=no root@203.0.113.10` responde `Permission denied (publickey)`.
 - [ ] A rota de controle do IClass não abre de fora: `curl -s -o /dev/null -w '%{http_code}\n' https://iclass.escola.com.br/api/system/control/status` mostra `404`.
 - [ ] A administração do Caddy está desligada: no servidor, `curl -s http://127.0.0.1:2019/config/` não responde. (Por isso, depois de mudar o `/etc/caddy/Caddyfile` à mão, use `sudo systemctl restart caddy`; o `reload` não funciona.)
-- [ ] O Caddy não guarda os endereços pedidos nem as sessões, e não diz quem é nas respostas de erro. Fora do horário de aula, desligue o IClass por um instante (`sudo systemctl stop iclass`) e, no servidor, rode `curl -si 'https://iclass.escola.com.br/teste?chave=123' | grep -i -e '^server' -e 'reiniciando'`: aparece só a frase "O IClass está reiniciando...", sem nenhuma linha `Server`. Ligue de novo (`sudo systemctl start iclass`) e confira que `sudo journalctl -u caddy -n 20 | grep -c chave=123` mostra `0`.
-- [ ] `sudo systemctl status iclass caddy` mostra os dois `active (running)`.
-- [ ] `sudo logrotate -d /etc/logrotate.d/iclass` termina sem erro (os registros de `/var/log/iclass` são rodados todo mês).
-- [ ] `systemctl list-timers iclass-backup-drive.timer` mostra o próximo horário da cópia.
-- [ ] `sudo systemd-analyze security iclass` mostra nota boa (`OK` ou `MEDIUM`), e o IClass funciona com essas proteções. Confira: entrar, enviar um arquivo, fazer um backup pela tela Sistema.
+- [ ] O Caddy não guarda os endereços pedidos nem as sessões, e não diz quem é nas respostas de erro. Desligue o IClass por um instante (`sudo systemctl stop iclass`) e, no servidor, rode `curl -si 'https://iclass.escola.com.br/teste?chave=123' | grep -i -e '^server' -e 'reiniciando'`: aparece só a frase "O IClass está reiniciando...", sem nenhuma linha `Server`. Ligue de novo (`sudo systemctl start iclass`) e confira que `sudo journalctl -u caddy -n 20 | grep -c chave=123` mostra `0`.
+
+### O firewall e o SSH
+
+- [ ] `sudo ufw status` mostra só 22 (e a sua porta de SSH) como `LIMIT`, e 80 e 443 como `ALLOW`.
+- [ ] Depois de "Proteger o SSH", entrar com senha é recusado: `ssh -o PubkeyAuthentication=no root@203.0.113.10` responde `Permission denied (publickey)`.
+- [ ] `sudo unattended-upgrade --dry-run` termina sem erro. No Ubuntu 22.04, o Caddy e as correções de segurança do 24.04 (`noble-security`, só para o rclone) aparecem nas origens permitidas, e `apt-cache policy rclone` mostra o candidato vindo do `noble`.
+
+### Pastas, arquivos e travas
+
 - [ ] `sudo ls -l /etc/iclass` mostra `iclass.env` como `-rw-r----- root iclass`.
 - [ ] `sudo ls -ld /var/lib/iclass /var/lib/iclass/app /var/lib/iclass/backup-drive` mostra `root iclass`, `iclass iclass` e `iclass-backup iclass`, nessa ordem.
+- [ ] `sudo ls -l /run/iclass-admin` mostra a trava `atualizar.lock` como `-rw------- root root` (ela aparece quando roda o instalador, o `atualizar.sh`, o `restaurar-do-drive.sh` ou o `copia-fora-da-nuvem.sh`, e some quando o servidor reinicia; se não estiver lá, confira depois do `--so-conferir` de "Backup e restauração", abaixo).
 - [ ] `sysctl fs.protected_symlinks fs.protected_hardlinks` mostra os dois `= 1` (o padrão do Ubuntu).
+
+### Backup e restauração
+
 - [ ] O **Restaurar backup** da tela Sistema funciona no servidor: faça um backup pela tela Sistema e restaure esse mesmo backup. O IClass reinicia sozinho e volta com os mesmos dados.
-- [ ] `sudo unattended-upgrade --dry-run` termina sem erro. No Ubuntu 22.04, o Caddy e as correções de segurança do 24.04 (`noble-security`, só para o rclone) aparecem nas origens permitidas, e `apt-cache policy rclone` mostra o candidato vindo do `noble`.
-- [ ] Depois do passo 8, `sudo -u iclass-backup cat /var/lib/iclass/backup-drive/estado.json` mostra `"situacao": "ok"`, e a pasta `IClass-backup` do Drive tem nomes embaralhados.
-- [ ] Uma semana depois, o `estado.json` continua `"ok"`. Assim fica conferido que a autorização do Google não venceu com 7 dias (passo 7, item 4).
 - [ ] `sudo /opt/iclass/scripts/restaurar-do-drive.sh --so-conferir` passa.
 - [ ] O ensaio completo (acima) foi feito pelo menos uma vez.
-- [ ] A primeira cópia fora da nuvem (pendrive) foi feita e o pendrive está trancado.
+- [ ] A primeira cópia fora da nuvem foi feita com `--cifrar` e abre com a senha do pendrive: antes de apagar a cópia da sua pasta (passo 3), rode a linha do `gpg` de "Para usar a cópia do pendrive" com `--output /dev/null --decrypt ~/iclass-fora-da-nuvem.tgz.gpg`, que só confere, sem gravar nada. O pendrive está trancado.

@@ -1,26 +1,43 @@
 #!/usr/bin/env bash
-# Cópia fora da nuvem, para o pendrive, todo mês (fase 4, trilha N, N8a).
+# Cópia fora da nuvem, para o pendrive, todo mês (fase 4, trilha N, N8a; N8a ajuste 4).
 #
-#   sudo /opt/iclass/scripts/copia-fora-da-nuvem.sh [--arquivo <nome.zip>] [--destino <arquivo.tgz>]
+#   sudo /opt/iclass/scripts/copia-fora-da-nuvem.sh [--cifrar] [--arquivo <nome.zip>] [--destino <arquivo>]
 #
-# Junta num arquivo só (padrão: iclass-fora-da-nuvem.tgz na pasta de quem rodou o sudo) o
-# backup mais recente do IClass (o ZIP e o .sha256 dele), os arquivos enviados (uploads) e os
-# trabalhos dos alunos (entregas). Depois é só levar o arquivo para o pendrive
-# (docs/SERVIDOR.md, "Cópia fora da nuvem").
+# Junta num arquivo só o backup mais recente do IClass (o ZIP e o .sha256 dele), os arquivos
+# enviados (uploads) e os trabalhos dos alunos (entregas). Padrão: iclass-fora-da-nuvem.tgz na
+# pasta de quem rodou o sudo (iclass-fora-da-nuvem.tgz.gpg com --cifrar). Depois é só levar o
+# arquivo para o pendrive (docs/SERVIDOR.md, "Cópia fora da nuvem").
+#
+# --cifrar (recomendado): cifra a cópia com uma senha que a pessoa escolhe na hora (a "senha do
+# pendrive", pedida duas vezes, sem aparecer na tela), pelo gpg (AES-256; o instalar.sh instala
+# o gnupg). A senha nunca vai na linha de comando de nenhum processo (vai ao gpg por um cano,
+# --passphrase-fd) e não fica guardada (pasta provisória do gpg, apagada no fim, sem guardar a
+# senha). Sem --cifrar, a cópia sai aberta, e o script avisa no começo e no fim.
+#
+# A cópia de antes nunca é trocada por uma pela metade: a nova é montada num arquivo provisório
+# ao lado do destino e só toma o lugar dele depois que o tar (e o gpg) terminam bem e a cópia
+# abre de novo na conferência, com o backup dentro. Se o tar falha no meio (erro de leitura no
+# disco, disco cheio) ou a pessoa aperta Ctrl+C, o provisório é apagado e a cópia de antes fica
+# como estava. Um tar que termina com aviso (código 1: um arquivo mudou enquanto era lido, por
+# exemplo um trabalho chegando agora) deixa a cópia inteira: ela vale, com o aviso.
 #
 # A pasta de dados é do IClass, que fica na internet: quem invadisse o IClass poderia plantar
 # ali um arquivo com um nome que vira opção de um comando (um "tar" do root com o nome no
-# meio rodaria o que esse nome mandasse) ou um backup falso "mais novo". Por isso:
+# meio rodaria o que esse nome mandasse), um backup falso "mais novo" ou um nome com
+# caracteres que o terminal entende como comando. Por isso:
 #   - o backup é escolhido pelo NOME (o carimbo de data e hora que o IClass põe nele), só entre
 #     nomes de letras, números, ponto, hífen e sublinhado, e com o carimbo no passado; a data
-#     do arquivo no disco não conta;
+#     do arquivo no disco não conta (comum.sh, iclass_backup_mais_novo);
+#   - o que fica de fora aparece na tela só com letras, números e "?" no lugar do resto;
 #   - o backup escolhido é conferido antes de entrar na cópia: a soma .sha256 ao lado dele
 #     (calculada aqui) e a conferência do próprio IClass (backup-cli verificar);
 #   - quem lê a pasta de dados e monta o arquivo é o usuário iclass (o tar roda como ele, com os
 #     nomes depois de "--"): um link plantado só leva ao que o próprio iclass já lê;
-#   - o arquivo é gravado por quem rodou o sudo, na pasta dele (o root não escreve lá).
+#   - o arquivo é gravado (e cifrado) por quem rodou o sudo, na pasta dele (o root não escreve
+#     lá).
 # Uma instalação, atualização, restauração ou cópia por vez (a trava do atualizar.sh).
-# Códigos de saída: 0 pronto; 1 falhou (a mensagem diz o que fazer); 2 uso errado.
+# Códigos de saída: 0 pronto; 1 falhou ou foi interrompido (a mensagem diz o que fazer; a
+# cópia de antes fica como estava); 2 uso errado.
 set -euo pipefail
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -28,29 +45,34 @@ AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$AQUI/comum.sh"
 
 readonly NOME_PADRAO=iclass-fora-da-nuvem.tgz
+readonly SENHA_MINIMA=12
 
 uso() {
     cat << 'FIM'
 Uso: sudo /opt/iclass/scripts/copia-fora-da-nuvem.sh [opções]
+  --cifrar                 cifra a cópia com uma senha sua, pedida na hora (recomendado)
   --arquivo <nome.zip>     usa este backup (padrão: o mais recente; os nomes estão em
                            /var/lib/iclass/app/dados/backups)
-  --destino <arquivo.tgz>  onde gravar (padrão: iclass-fora-da-nuvem.tgz na sua pasta)
+  --destino <arquivo>      onde gravar (padrão: iclass-fora-da-nuvem.tgz na sua pasta, ou
+                           iclass-fora-da-nuvem.tgz.gpg com --cifrar)
   --ajuda                  mostra esta ajuda
 FIM
 }
 
 ARQUIVO=''
 DESTINO=''
+CIFRAR=0
 ARGUMENTOS=("$@")
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --cifrar) CIFRAR=1; shift ;;
         --arquivo) ARQUIVO=$(iclass_valor_da_opcao "$1" "${2:-}"); shift 2 ;;
         --arquivo=*) ARQUIVO=${1#*=}; shift ;;
         --destino) DESTINO=$(iclass_valor_da_opcao "$1" "${2:-}"); shift 2 ;;
         --destino=*) DESTINO=${1#*=}; shift ;;
         --simular) SIMULAR=1; shift ;;
         --ajuda|-h|--help) uso; exit 0 ;;
-        *) printf 'Opção desconhecida: %s\n\n' "$1" >&2; uso >&2; exit 2 ;;
+        *) printf 'Opção desconhecida: %s\n\n' "$(iclass_para_mostrar "$1")" >&2; uso >&2; exit 2 ;;
     esac
 done
 
@@ -58,20 +80,20 @@ iclass_preparar "${ARGUMENTOS[@]}"
 iclass_exigir_falsos runuser getent
 iclass_ler_env
 
-# Nome de backup que pode entrar num comando: só letras, números, ponto, hífen e sublinhado
-# (nada que comece com "-"), terminado em .zip.
-readonly PADRAO_NOME='^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$'
-
 # Quem rodou o sudo (dono do arquivo da cópia) e a pasta dele.
 DONO=${SUDO_USER:-}
 if [[ -z $DONO || $DONO == root ]]; then DONO=root; fi
-[[ $DONO =~ ^[a-z_][a-z0-9_-]*$ ]] || iclass_falhar 2 "Usuário inesperado ($DONO). Rode com sudo, do seu usuário."
+[[ $DONO =~ ^[a-z_][a-z0-9_-]*$ ]] || iclass_falhar 2 "Usuário inesperado ($(iclass_para_mostrar "$DONO")). Rode com sudo, do seu usuário."
 if [[ -z $DESTINO ]]; then
     CASA=$(getent passwd "$DONO" | cut -d: -f6) || CASA=''
     [[ -n $CASA ]] || iclass_falhar "Não achei a pasta do usuário $DONO. Diga onde gravar com --destino /caminho/$NOME_PADRAO."
     DESTINO=$RAIZ$CASA/$NOME_PADRAO
+    if [[ $CIFRAR == 1 ]]; then DESTINO=$DESTINO.gpg; fi
 fi
 [[ $DESTINO == /* ]] || iclass_falhar 2 "--destino precisa do caminho inteiro (começando com /)."
+if [[ $CIFRAR == 1 ]]; then
+    command -v gpg > /dev/null || iclass_falhar 'Falta o gpg, o programa que cifra a cópia. Instale com: sudo apt install gnupg (o instalar.sh já instala) e rode de novo.'
+fi
 
 VERSAO=$(iclass_ler_versao "$PONTEIRO")
 [[ -n $VERSAO ]] || iclass_falhar 'O IClass não está instalado neste servidor (falta /opt/iclass/programa/versao-atual.txt).'
@@ -79,37 +101,84 @@ VERSAO=$(iclass_ler_versao "$PONTEIRO")
 
 iclass_travar
 
+# --- saída: nada pela metade ---------------------------------------------------------------
+
+# O provisório (a cópia sendo montada) e a pasta provisória do gpg; vazios quando não há.
+PROVISORIO=''
+GPG_CASA=''
+SENHA=''
+
+ao_sair() {
+    local codigo=$?
+    trap - EXIT
+    trap '' INT TERM HUP
+    SENHA=''
+    if [[ -n $PROVISORIO ]]; then
+        iclass_como "$DONO" rm -f -- "$PROVISORIO" || true
+    fi
+    if [[ -n $GPG_CASA ]]; then
+        iclass_como "$DONO" gpgconf --homedir "$GPG_CASA" --kill gpg-agent > /dev/null 2>&1 || true
+        iclass_como "$DONO" rm -rf -- "$GPG_CASA" || true
+    fi
+    if iclass_foi_interrompido "$codigo"; then
+        printf '\nInterrompido. Nada foi trocado: a cópia de antes (%s), se havia, ficou como estava.\n' "$DESTINO" >&2
+        codigo=1
+    fi
+    exit "$codigo"
+}
+trap ao_sair EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# gpg como quem rodou o sudo, com a pasta provisória (GPG_CASA), sem guardar a senha
+# (--no-symkey-cache) e lendo a senha pelo descritor 3, que quem chama liga a um cano.
+gpg_do_dono() {
+    iclass_como "$DONO" gpg --homedir "$GPG_CASA" --batch --quiet --yes --no-tty --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 "$@"
+}
+
+# A senha do pendrive, digitada duas vezes (sem aparecer na tela), em SENHA.
+pedir_senha() {
+    local primeira='' segunda=''
+    iclass_titulo 'Senha do pendrive'
+    iclass_dizer 'A cópia vai ser cifrada com uma senha que você escolhe agora: a "senha do pendrive".'
+    iclass_dizer "Use pelo menos $SENHA_MINIMA caracteres (uma frase de 4 ou 5 palavras é fácil de lembrar e difícil de adivinhar)."
+    iclass_dizer 'Anote no gerenciador de senhas e em papel, junto da senha da cifra do Drive. Sem ela, ninguém abre a cópia, nem você.'
+    IFS= read -r -s -p 'Senha do pendrive (não aparece enquanto você digita): ' primeira || primeira=''
+    printf '\n' >&2
+    IFS= read -r -s -p 'Digite a mesma senha de novo: ' segunda || segunda=''
+    printf '\n' >&2
+    if (( ${#primeira} < SENHA_MINIMA )); then
+        iclass_falhar "A senha do pendrive precisa de pelo menos $SENHA_MINIMA caracteres. Nada foi copiado; rode de novo."
+    fi
+    [[ $primeira == "$segunda" ]] || iclass_falhar 'As duas senhas digitadas não são iguais. Nada foi copiado; rode de novo.'
+    SENHA=$primeira
+}
+
 # --- escolher o backup ---------------------------------------------------------------------
 
-# O carimbo mais novo que vale: até agora (com um dia de folga para o relógio). Um backup "do
-# futuro" foi plantado por alguém (ou o relógio do servidor está errado): não entra.
-LIMITE=$(date -u -d '+1 day' +%Y-%m-%dT%H-%M-%S-999Z)
-NOME=''
-declare -a FORA_DO_PADRAO=()
+FORA_DO_PADRAO=()
 if [[ -n $ARQUIVO ]]; then
     NOME=$(basename -- "$ARQUIVO")
-    [[ $NOME =~ $PADRAO_NOME && -n $(iclass_carimbo_backup "$NOME") ]] \
-        || iclass_falhar "\"$NOME\" não é um nome de backup do IClass (como automatico_dados_2026-12-06T03-00-00-000Z.zip)."
+    iclass_nome_de_backup "$NOME" \
+        || iclass_falhar "\"$(iclass_para_mostrar "$NOME")\" não é um nome de backup do IClass (como automatico_dados_2026-12-06T03-00-00-000Z.zip)."
     [[ -f $DADOS/backups/$NOME && ! -L $DADOS/backups/$NOME ]] || iclass_falhar "O backup $NOME não está em $DADOS/backups."
 else
-    for CAMINHO in "$DADOS"/backups/*.zip; do
-        [[ -e $CAMINHO || -L $CAMINHO ]] || continue
-        CANDIDATO=${CAMINHO##*/}
-        CARIMBO=$(iclass_carimbo_backup "$CANDIDATO")
-        if [[ ! $CANDIDATO =~ $PADRAO_NOME || -z $CARIMBO || -L $CAMINHO || ! -f $CAMINHO || ! $CARIMBO < $LIMITE ]]; then
-            FORA_DO_PADRAO+=("$CANDIDATO")
-            continue
-        fi
-        if [[ -z $NOME || $CARIMBO > $(iclass_carimbo_backup "$NOME") ]]; then NOME=$CANDIDATO; fi
-    done
+    iclass_backup_mais_novo "$DADOS/backups"
+    NOME=$BACKUP_MAIS_NOVO
     [[ -n $NOME ]] || iclass_falhar "Não há nenhum backup do IClass em $DADOS/backups. Faça um na tela Sistema (Backup) e rode de novo."
 fi
 if [[ ${#FORA_DO_PADRAO[@]} -gt 0 ]]; then
-    # O nome vai entre aspas e sem caracteres de controle (só para mostrar).
-    iclass_aviso "${#FORA_DO_PADRAO[@]} arquivo(s) da pasta dos backups não são backups do IClass (nome fora do padrão, data no futuro ou link) e ficaram de fora: $(printf '%s' "${FORA_DO_PADRAO[*]}" | LC_ALL=C tr -d '\000-\037' | cut -c1-300). O IClass nunca cria arquivos assim: se você não sabe de onde vieram, veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."
+    iclass_aviso "${#FORA_DO_PADRAO[@]} arquivo(s) da pasta dos backups não são backups do IClass (nome fora do padrão, data no futuro ou link) e ficaram de fora: $(iclass_nomes_para_mostrar 300 "${FORA_DO_PADRAO[@]}"). O IClass nunca cria arquivos assim: se você não sabe de onde vieram, veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."
 fi
 CARIMBO=$(iclass_carimbo_backup "$NOME")
 iclass_dizer "Backup escolhido: $NOME ($(iclass_data_do_carimbo "$CARIMBO"))."
+
+if [[ $CIFRAR == 1 ]]; then
+    pedir_senha
+else
+    iclass_aviso 'esta cópia NÃO vai ser cifrada (sem o --cifrar): quem pegar o pendrive lê os dados dos alunos. Para cifrar com uma senha sua, rode com --cifrar (docs/SERVIDOR.md, "Cópia fora da nuvem").'
+fi
 
 # --- conferir ------------------------------------------------------------------------------
 
@@ -147,23 +216,84 @@ for PASTA in uploads entregas; do
         FALTARAM+=("$PASTA")
     fi
 done
-# O tar roda como o iclass (lê só o que o IClass lê), sem seguir links e sem sair do disco da
-# pasta de dados; os nomes vão depois de "--" (nenhum vira opção). A saída vai por um cano
-# para o arquivo, gravado por quem rodou o sudo.
-# shellcheck disable=SC2016 # o $1 é do bash de dentro
-if ! iclass_como "$ICLASS_USUARIO" tar --create --gzip --file=- --one-file-system --directory="$DADOS" -- "${MEMBROS[@]}" \
-        | iclass_como "$DONO" bash -c 'set -eu; umask 0077; t=$(mktemp "$1.XXXXXX"); if cat > "$t" && mv -f -- "$t" "$1"; then exit 0; fi; rm -f -- "$t"; exit 1' iclass-copia "$DESTINO"; then
-    iclass_falhar "Não deu para gravar a cópia em $DESTINO (mensagem acima; disco cheio?). Nada foi copiado."
+
+# O provisório nasce ao lado do destino, criado por quem rodou o sudo (0600, na pasta dele).
+PROVISORIO=$(iclass_como "$DONO" mktemp -- "$DESTINO.XXXXXX") || {
+    PROVISORIO=''
+    iclass_falhar "Não deu para gravar na pasta de $DESTINO (ela existe e é de $DONO?). Nada foi copiado."
+}
+if [[ $CIFRAR == 1 ]]; then
+    GPG_CASA=$(iclass_como "$DONO" mktemp -d) || {
+        GPG_CASA=''
+        iclass_falhar 'Não deu para preparar o gpg (pasta provisória). Nada foi copiado.'
+    }
 fi
+
+# O tar roda como o iclass (lê só o que o IClass lê), sem seguir links e sem sair do disco da
+# pasta de dados; os nomes vão depois de "--" (nenhum vira opção). A saída vai por um cano para
+# o gpg (com --cifrar) e para o provisório, gravado por quem rodou o sudo. Cada parte do cano é
+# conferida (PIPESTATUS): o "cat" termina bem mesmo quando o tar morre no meio.
+gravar_provisorio() {
+    # shellcheck disable=SC2016 # o $1 é do bash de dentro
+    iclass_como "$DONO" bash -c 'cat > "$1"' iclass-copia "$PROVISORIO"
+}
+set +e
+if [[ $CIFRAR == 1 ]]; then
+    iclass_como "$ICLASS_USUARIO" tar --create --gzip --file=- --one-file-system --directory="$DADOS" -- "${MEMBROS[@]}" \
+        | gpg_do_dono --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 --compress-algo none --output - 3< <(printf '%s\n' "$SENHA") \
+        | gravar_provisorio
+else
+    iclass_como "$ICLASS_USUARIO" tar --create --gzip --file=- --one-file-system --directory="$DADOS" -- "${MEMBROS[@]}" \
+        | gravar_provisorio
+fi
+ESTADOS=("${PIPESTATUS[@]}")
+set -e
+CODIGO_TAR=${ESTADOS[0]}
+for CODIGO in "${ESTADOS[@]:1}"; do
+    if [[ $CODIGO != 0 ]]; then CODIGO_TAR=99; fi
+done
+if (( CODIGO_TAR > 1 )); then
+    iclass_falhar "Não deu para montar a cópia (mensagem acima: erro de leitura no disco do servidor, ou falta de espaço onde ela é gravada). A cópia de antes ($DESTINO), se havia, ficou como estava. Resolva e rode de novo."
+fi
+
+# A cópia abre e tem o backup dentro? Lida de novo (e decifrada, com --cifrar) por quem rodou
+# o sudo, antes de tomar o lugar da cópia de antes.
+iclass_titulo 'Conferindo a cópia'
+if [[ $CIFRAR == 1 ]]; then
+    LISTA=$(gpg_do_dono --decrypt --output - -- "$PROVISORIO" 3< <(printf '%s\n' "$SENHA") | iclass_como "$DONO" tar --list --gzip --file=-) || LISTA=''
+else
+    LISTA=$(iclass_como "$DONO" tar --list --gzip --file="$PROVISORIO") || LISTA=''
+fi
+SENHA=''
+if ! grep -qxF -- "backups/$NOME" <<< "$LISTA"; then
+    iclass_falhar "A cópia montada não abriu na conferência (ou não tem o backup $NOME). A cópia de antes ($DESTINO), se havia, ficou como estava. Rode de novo; se repetir, veja o espaço livre com: df -h"
+fi
+iclass_dizer 'A cópia abre e tem o backup: confere.'
+iclass_como "$DONO" mv -f -T -- "$PROVISORIO" "$DESTINO" || iclass_falhar "Não deu para pôr a cópia no lugar de $DESTINO. A cópia de antes, se havia, ficou como estava."
+PROVISORIO=''
+
 TAMANHO=$(stat -c %s -- "$DESTINO" 2> /dev/null) || TAMANHO=0
 if (( TAMANHO >= 1048576 )); then TAMANHO_TEXTO="$(( (TAMANHO + 524288) / 1048576 )) MB"
 else TAMANHO_TEXTO="$(( (TAMANHO + 512) / 1024 )) KB"
 fi
 
 iclass_titulo 'Pronto'
-iclass_dizer "Cópia gravada em $DESTINO ($TAMANHO_TEXTO): o backup $NOME, os arquivos enviados e os trabalhos dos alunos."
+if [[ $CIFRAR == 1 ]]; then
+    iclass_dizer "Cópia cifrada gravada em $DESTINO ($TAMANHO_TEXTO): o backup $NOME, os arquivos enviados e os trabalhos dos alunos."
+else
+    iclass_dizer "Cópia gravada em $DESTINO ($TAMANHO_TEXTO): o backup $NOME, os arquivos enviados e os trabalhos dos alunos."
+fi
 if [[ ${#FALTARAM[@]} -gt 0 ]]; then
     iclass_dizer "(Sem ${FALTARAM[*]}: a pasta ainda não existe neste servidor.)"
 fi
+if [[ $CODIGO_TAR == 1 ]]; then
+    iclass_aviso 'um ou mais arquivos mudaram enquanto eram copiados (mensagem do tar acima; por exemplo, um trabalho chegando agora). A cópia está inteira e conferida, mas esses arquivos podem ter ficado no meio da mudança. Se puder, rode de novo fora do horário de aula.'
+fi
 iclass_dizer 'Agora leve para o pendrive (docs/SERVIDOR.md, "Cópia fora da nuvem", item 2) e apague a cópia daqui.'
-iclass_dizer 'Ela NÃO é cifrada: tem os dados dos alunos.'
+if [[ $CIFRAR == 1 ]]; then
+    iclass_dizer 'Para abrir a cópia, é preciso a senha do pendrive (docs/SERVIDOR.md, "Para usar a cópia do pendrive").'
+else
+    iclass_dizer ''
+    iclass_dizer 'ATENÇÃO: esta cópia NÃO é cifrada. Ela tem os dados dos alunos (cadastro, notas e trabalhos): quem pegar o pendrive lê tudo.'
+    iclass_dizer 'Guarde o pendrive trancado, ou faça a cópia cifrada, com uma senha sua: sudo /opt/iclass/scripts/copia-fora-da-nuvem.sh --cifrar'
+fi

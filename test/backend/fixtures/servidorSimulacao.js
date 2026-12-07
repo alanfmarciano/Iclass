@@ -108,9 +108,10 @@ printf 'passwordauthentication %s\\n' "\${SIM_SSHD_SENHA:-no}"
 exit 0`,
     // gpg --show-keys --with-colons <arquivo>: a chave falsa do Caddy tem a impressão digital
     // da chave de verdade (65760C51...); "CHAVE DE OUTRA PESSOA", outra. --dearmor: a entrada
-    // vai como está para a saída (ou para o -o).
+    // vai como está para a saída (ou para o -o). O resto (a cifra da cópia fora da nuvem) vai
+    // para o gpg de verdade (SIM_GPG_REAL), quando há um.
     gpg: `
-modo=''; saida=''; ultimo=''
+modo=''; saida=''; ultimo=''; todos=("$@")
 while [[ $# -gt 0 ]]; do
   case $1 in --show-keys) modo=mostrar ;; --dearmor) modo=dearmor ;; -o) saida=$2; shift ;; esac
   ultimo=$1; shift
@@ -133,8 +134,13 @@ case $modo in
     exit 2 ;;
   dearmor) if [[ -n $saida ]]; then cat > "$saida"; else cat; fi; exit 0 ;;
 esac
+[[ -n \${SIM_GPG_REAL:-} ]] && exec "$SIM_GPG_REAL" "\${todos[@]}"
 exit 0`,
+    // Anota em fds-herdados os descritores das travas (8 e 9) que chegaram abertos ao
+    // comando rodado como outro usuário (o 9, a trava do instalar/atualizar/restaurar, nunca
+    // pode chegar).
     runuser: `
+for fd in 8 9; do [[ -e /proc/$$/fd/$fd ]] && printf 'fd%s %s\\n' "$fd" "$*" >> "$E/fds-herdados"; done
 while [[ $# -gt 0 && $1 != -- ]]; do shift; done
 shift
 exec "$@"`,
@@ -346,6 +352,7 @@ ${corpo.trim()}
             ICLASS_SAUDE_LIMITE: '2',
             ICLASS_SAUDE_LIMITE_DADOS: '4',
             ICLASS_SAUDE_INTERVALO: '0.1',
+            SIM_GPG_REAL: caminhoDoGpg(),
             ...extra,
         };
     }
@@ -508,6 +515,12 @@ function caminhoDoRclone() {
     return (resultado.stdout || '').trim();
 }
 
+// O gpg de verdade deste computador (fora da pasta dos comandos falsos), ou vazio.
+function caminhoDoGpg() {
+    const resultado = spawnSync('bash', ['-c', 'command -v gpg'], { encoding: 'utf8' });
+    return (resultado.stdout || '').trim();
+}
+
 function rcloneDisponivel() {
     const resultado = spawnSync('rclone', ['version'], { encoding: 'utf8' });
     return resultado.status === 0;
@@ -526,6 +539,7 @@ function unzipDisponivel() {
 module.exports = {
     PASTA_SCRIPTS,
     RAIZ_REPO,
+    caminhoDoGpg,
     caminhoDoRclone,
     criarPacote,
     criarSimulacao,

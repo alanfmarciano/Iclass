@@ -75,7 +75,8 @@ test('[UC-SERVIDOR-055] copia-fora-da-nuvem.sh: o backup mais recente pelo nome,
         assert.equal(r.codigo, 0, r.tudo);
         assert.match(r.saida, /Backup escolhido: automatico_dados_2026-12-05T03-00-00-000Z\.zip \(05\/12\/2026 03:00 UTC\)\./);
         assert.match(r.saida, /Soma SHA-256: confere\./);
-        assert.match(r.saida, /Ela NÃO é cifrada/);
+        // Sem o --cifrar, o aviso claro no começo e no fim (N8a ajuste 4; a cifra é o UC-SERVIDOR-056).
+        assert.match(r.saida, /ATENÇÃO: esta cópia NÃO é cifrada/);
         assert.match(r.tudo, /3 arquivo\(s\) da pasta dos backups não são backups do IClass/);
         [srv.dados, srv.backups, s.topo, s.raiz, '/'].forEach(pasta => assert.equal(fs.existsSync(path.join(pasta, 'PWNED')), false, `o nome plantado nunca roda nada (${pasta})`));
         assert.deepEqual(srv.conteudo(srv.destino), [
@@ -94,8 +95,10 @@ test('[UC-SERVIDOR-055] copia-fora-da-nuvem.sh: o backup mais recente pelo nome,
         assert.ok(tar, log.join('\n'));
         assert.match(tar, / --one-file-system --directory=\S+ -- backups\/automatico_dados_2026-12-05T03-00-00-000Z\.zip backups\/automatico_dados_2026-12-05T03-00-00-000Z\.zip\.sha256 uploads entregas$/);
         assert.doesNotMatch(tar, / (-h|--dereference) /);
-        // E a cópia é gravada por quem rodou o sudo (aqui, o root).
-        assert.ok(log.some(linha => linha.startsWith('runuser -u root -- bash -c ') && linha.endsWith(`iclass-copia ${srv.destino}`)), log.join('\n'));
+        // E a cópia é gravada por quem rodou o sudo (aqui, o root), num provisório ao lado do
+        // destino que só toma o lugar dele depois de conferido (N8a ajuste 4, UC-SERVIDOR-056).
+        assert.ok(log.some(linha => linha.startsWith('runuser -u root -- bash -c ') && linha.startsWith(`iclass-copia ${srv.destino}.`, linha.lastIndexOf('iclass-copia '))), log.join('\n'));
+        assert.ok(log.some(linha => linha.startsWith('runuser -u root -- mv -f -T -- ') && linha.endsWith(` ${srv.destino}`)), log.join('\n'));
         assert.ok(fs.existsSync(path.join(s.raiz, 'run/iclass-admin/atualizar.lock')), 'uma por vez (a trava do atualizar)');
     } finally {
         s.apagar();

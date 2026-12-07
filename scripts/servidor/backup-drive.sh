@@ -34,17 +34,31 @@
 # nunca segue os links de dentro dela (sem --copy-links), não sai do disco dela
 # (--one-file-system) e nunca manda um arquivo chamado rclone.conf*.
 #
+# Uma cópia por vez: a trava /var/lib/iclass/backup-drive/.trava (0600, só o iclass-backup
+# abre; o grupo iclass lê a pasta, e com o arquivo legível o IClass invadido seguraria a
+# trava e pararia as cópias). Quem pega a trava anota nela a hora em que começou. Com a trava
+# ocupada, a cópia não faz nada; se a outra já passou de TRAVA_LIMITE_HORAS (ela ficou presa:
+# sem conexão, parada no meio), isso vira falha no estado.json, com o jeito de destravar, e
+# nunca fica em silêncio.
+#
 # Situação da última cópia em /var/lib/iclass/backup-drive/estado.json (a tela Sistema do
 # IClass lê; formato no LEIAME.md). Códigos de saída: 0 copiou (ou não está configurado: o
-# estado diz); 1 a cópia falhou (ou o --retomar foi cancelado); 2 uso errado; 3 pausada
-# (nada foi copiado; a mensagem diz como tirar a pausa).
+# estado diz; ou outra cópia começou há pouco e ainda está rodando); 1 a cópia falhou (ou o
+# --retomar foi cancelado, ou a outra cópia está presa); 2 uso errado; 3 pausada (nada foi
+# copiado; a mensagem diz como tirar a pausa).
 set -euo pipefail
+# Sem a trava do instalar/atualizar/restaurar (descritor 9) de quem chamou (o
+# configurar-drive.sh roda com ela): comum.sh, iclass_travar.
+exec 9>&-
 
 AQUI=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=comum.sh
 source "$AQUI/comum.sh"
 
 readonly MINIMO_RECENTES=3
+# Mais que isto com a trava ocupada é cópia presa (o iclass-backup-drive.service já para a
+# dele em 6 h; uma rodada à mão não tem limite).
+readonly TRAVA_LIMITE_HORAS=8
 
 RETOMAR=0
 SEM_PERGUNTA=0
@@ -151,12 +165,33 @@ rodar_rclone() {
 # --- principal ---------------------------------------------------------------------------
 
 mkdir -p -- "$DRIVE_DIR"
-exec 8> "$DRIVE_DIR/.trava"
+TRAVA=$DRIVE_DIR/.trava
+[[ ! -L $TRAVA ]] || { MENSAGEM_FALHA="A trava da cópia ($TRAVA) é um link (atalho), o que o IClass nunca cria. Veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."; ETAPA=trava; exit 1; }
+# Aberta sem apagar o que tem (a hora de quem está com ela) e 0600 também quando veio de uma
+# versão antiga.
+MASCARA=$(umask)
+umask 0077
+exec 8<> "$TRAVA"
+umask "$MASCARA"
+chmod 0600 -- "$TRAVA" 2> /dev/null || iclass_aviso "não deu para deixar a trava $TRAVA só para o iclass-backup (0600)."
 if ! flock -n 8; then
-    iclass_dizer 'Outra cópia para o Drive já está rodando; esta não faz nada.'
+    DESDE=''
+    read -r DESDE < "$TRAVA" || true
+    if [[ $DESDE =~ ^[0-9]{9,11}$ ]] && (( $(date -u +%s) - DESDE > TRAVA_LIMITE_HORAS * 3600 )); then
+        ETAPA=trava
+        MENSAGEM_FALHA="A cópia para o Google Drive não rodou: outra cópia começou em $(date -u -d "@$DESDE" '+%d/%m/%Y %H:%M UTC') e não terminou (mais de $TRAVA_LIMITE_HORAS horas). Ela está presa (sem conexão com o Google, ou parada no meio) e segura a vez das outras. Fora do horário de aula, pare a cópia presa com: sudo systemctl stop iclass-backup-drive.service e sudo pkill -u iclass-backup (ou reinicie o servidor: sudo reboot). Depois copie de novo: sudo /opt/iclass/scripts/backup-drive.sh"
+        exit 1
+    fi
+    if [[ $DESDE =~ ^[0-9]{9,11}$ ]]; then
+        iclass_dizer "Outra cópia para o Drive já está rodando (começou em $(date -u -d "@$DESDE" '+%d/%m/%Y %H:%M UTC')); esta não faz nada."
+    else
+        iclass_dizer 'Outra cópia para o Drive já está rodando; esta não faz nada.'
+    fi
     TERMINOU=1
     exit 0
 fi
+# A hora em que esta cópia começou, para quem achar a trava ocupada.
+date -u +%s > "$TRAVA" || { MENSAGEM_FALHA="Não deu para gravar em $TRAVA (disco cheio?)."; ETAPA=trava; exit 1; }
 
 if ! iclass_drive_configurado; then
     gravar_estado nao-configurado 'O backup no Google Drive ainda não foi ligado. Rode: sudo /opt/iclass/scripts/configurar-drive.sh'
@@ -165,14 +200,11 @@ if ! iclass_drive_configurado; then
     exit 0
 fi
 
-# O backup mais novo deste servidor (para o estado e para avisar se o IClass parou de fazer).
-for ARQUIVO in "$DADOS"/backups/*.zip; do
-    [[ -f $ARQUIVO ]] || continue
-    NOME=$(basename -- "$ARQUIVO")
-    CARIMBO=$(iclass_carimbo_backup "$NOME")
-    [[ -n $CARIMBO ]] || continue
-    if [[ -z $ULTIMO_LOCAL || $CARIMBO > $(iclass_carimbo_backup "$ULTIMO_LOCAL") ]]; then ULTIMO_LOCAL=$NOME; fi
-done
+# O backup mais novo deste servidor (para o estado e para avisar se o IClass parou de fazer):
+# só nome de backup do IClass, arquivo de verdade e sem data no futuro (comum.sh). O nome vai
+# para a tela e para o estado.json.
+iclass_backup_mais_novo "$DADOS/backups"
+ULTIMO_LOCAL=$BACKUP_MAIS_NOVO
 
 if [[ -f $PAUSA_DRIVE || -L $PAUSA_DRIVE ]]; then
     DESDE=$(iclass_pausa_desde)

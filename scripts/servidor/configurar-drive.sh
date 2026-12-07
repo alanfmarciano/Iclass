@@ -451,7 +451,9 @@ fi
 iclass_titulo 'Primeira cópia'
 SCRIPT_COPIA=$SCRIPTS_INSTALADOS/backup-drive.sh
 [[ -x $SCRIPT_COPIA ]] || SCRIPT_COPIA=$AQUI/backup-drive.sh
-if "$SCRIPT_COPIA"; then
+# Sem a trava deste script (descritor 9): o backup-drive.sh roda como o iclass-backup
+# (comum.sh, iclass_travar).
+if "$SCRIPT_COPIA" 9>&-; then
     iclass_titulo 'Pronto'
     iclass_dizer 'O backup no Google Drive está ligado: a cópia roda sozinha duas vezes por dia.'
 else

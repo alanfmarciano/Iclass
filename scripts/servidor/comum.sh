@@ -256,11 +256,12 @@ iclass_copiar_se_mudou() {
 #     (runuser): um link que ele plantou só leva aonde ele já escreve. O root só faz chown -h
 #     (que nunca segue link), e só quando o dono está errado.
 
-# Roda um comando como <usuário>, a partir da pasta /, sem shell de login.
+# Roda um comando como <usuário>, a partir da pasta /, sem shell de login. Sem o descritor 9
+# (a trava do iclass_travar): ver lá.
 iclass_como() {
     local usuario=$1
     shift
-    (cd / && runuser -u "$usuario" -- "$@")
+    (cd / && runuser -u "$usuario" -- "$@") 9>&-
 }
 
 # Pasta numa pasta-mãe do root: cria se faltar e acerta dono, grupo e modo (sem mexer no que
@@ -319,10 +320,24 @@ iclass_gravar_como() {
 # trava (/run/iclass-admin/atualizar.lock, numa pasta 0700 do root que some quando o servidor
 # reinicia). Aberta para acrescentar (nunca apaga o conteúdo de nada), e um link no lugar
 # dela é recusado.
+# A trava fica no descritor 9, e ninguém além do root pode pegar ela:
+#   - o arquivo é 0600 (também o que sobrou de uma versão antiga, com outro modo). Um processo
+#     de outro usuário que visse o descritor 9 de um filho do script em /proc/<pid>/fd/9 não
+#     consegue reabrir o arquivo (o /proc confere o modo do arquivo de novo);
+#   - os filhos que rodam como outro usuário (iclass_como, iclass_node, iclass_rclone, a leitura
+#     do token do IClass, o backup-drive.sh chamado pelo configurar-drive.sh) nascem sem o
+#     descritor 9 (9>&-). Com ele aberto, um passo rodado como o iclass (o usuário do IClass, que
+#     fica na internet) seguraria a trava enquanto vivesse, e um processo dele que ficasse para
+#     trás impediria toda atualização e restauração até o servidor reiniciar.
 iclass_travar() {
+    local mascara
     iclass_pasta "$TRAVA_DIR" root root 0700
     [[ ! -L $TRAVA_ATUALIZACAO ]] || iclass_falhar "A trava $TRAVA_ATUALIZACAO é um link (atalho). Apague com: sudo rm $TRAVA_ATUALIZACAO e rode de novo."
+    mascara=$(umask)
+    umask 0077
     exec 9>> "$TRAVA_ATUALIZACAO"
+    umask "$mascara"
+    chmod 0600 -- "$TRAVA_ATUALIZACAO" || iclass_falhar "Não deu para acertar a permissão da trava $TRAVA_ATUALIZACAO."
     flock -n 9 || iclass_falhar 'Já há uma instalação, atualização ou restauração do IClass rodando neste servidor. Espere ela terminar e rode de novo.'
 }
 
@@ -383,8 +398,8 @@ iclass_registrar_saida() {
     arquivo=$REGISTROS_DIR/$nome.log
     [[ ! -L $arquivo ]] || iclass_falhar "O registro $arquivo é um link (atalho). Apague com: sudo rm $arquivo e rode de novo."
     printf '\n=== %s: %s\n' "$(iclass_agora_utc)" "$nome" >> "$arquivo"
-    exec 2> >(trap '' INT TERM HUP; exec tee -p -a -- "$arquivo" >&2)
-    exec > >(trap '' INT TERM HUP; exec tee -p -a -- "$arquivo")
+    exec 2> >(trap '' INT TERM HUP; exec tee -p -a -- "$arquivo" >&2 9>&-)
+    exec > >(trap '' INT TERM HUP; exec tee -p -a -- "$arquivo" 9>&-)
 }
 
 # Valor de uma opção da linha de comando (--opcao valor): recusa a opção sem valor.
@@ -584,7 +599,7 @@ iclass_node() {
     if [[ $SIMULAR == 1 ]]; then
         ambiente+=("ICLASS_SIM_LOG=${ICLASS_SIM_LOG:-}" "ICLASS_SIM_ESTADO=${ICLASS_SIM_ESTADO:-}")
     fi
-    (cd -- "$pasta" && setsid -w runuser -u "$ICLASS_USUARIO" -- env -i "${ambiente[@]}" "$pasta/node/node" "$pasta/$script" "$@")
+    (cd -- "$pasta" && setsid -w runuser -u "$ICLASS_USUARIO" -- env -i "${ambiente[@]}" "$pasta/node/node" "$pasta/$script" "$@") 9>&-
 }
 
 # iclass_ligar start|restart: liga (ou religa) o IClass. Antes, limpa a contagem de quedas
@@ -658,7 +673,7 @@ iclass_esperar_saude() {
 iclass_provas_em_andamento() {
     local token_arquivo=$DADOS/runtime/control.token token='' cabecalho corpo porta
     [[ -f $token_arquivo && ! -L $token_arquivo ]] || return 0
-    token=$(runuser -u "$ICLASS_USUARIO" -- cat -- "$token_arquivo" 2> /dev/null) || return 0
+    token=$(runuser -u "$ICLASS_USUARIO" -- cat -- "$token_arquivo" 2> /dev/null 9>&-) || return 0
     token=${token//[[:space:]]/}
     [[ $token =~ ^[0-9a-f]{64}$ ]] || return 0
     porta=$(iclass_valor PORT 3000)
@@ -723,12 +738,15 @@ iclass_rclone_serve() {
 
 # rclone com a configuração do IClass, sempre como o usuário iclass-backup (dono da
 # configuração: o token do Google, renovado pelo próprio rclone, continua legível por ele).
+# Sem o descritor 9 (a trava do iclass_travar). O 8 (a trava da cópia para o Drive, no
+# backup-drive.sh) vai junto de propósito: se o script parar no meio e o rclone continuar, a
+# próxima cópia espera por ele em vez de copiar ao mesmo tempo.
 iclass_rclone() {
     local -a comando=(rclone --config "$RCLONE_CONF" "$@")
     if [[ $SIMULAR == 1 || $EUID -eq 0 ]]; then
-        runuser -u "$ICLASS_USUARIO_BACKUP" -- env "HOME=$DRIVE_DIR" "XDG_CACHE_HOME=$DRIVE_DIR/cache" "${comando[@]}"
+        runuser -u "$ICLASS_USUARIO_BACKUP" -- env "HOME=$DRIVE_DIR" "XDG_CACHE_HOME=$DRIVE_DIR/cache" "${comando[@]}" 9>&-
     else
-        HOME=$DRIVE_DIR XDG_CACHE_HOME=$DRIVE_DIR/cache "${comando[@]}"
+        HOME=$DRIVE_DIR XDG_CACHE_HOME=$DRIVE_DIR/cache "${comando[@]}" 9>&-
     fi
 }
 
@@ -796,6 +814,77 @@ iclass_carimbo_backup() {
     if [[ $nome =~ _([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z)\.zip$ ]]; then
         printf '%s' "${BASH_REMATCH[1]}"
     fi
+}
+
+# --- nomes que vêm de fora ---------------------------------------------------------------
+#
+# Os nomes da pasta dos backups (que é do IClass, que fica na internet) e os da pasta do Drive
+# (que quem tem a senha da cifra pode encher) não são de confiança. Um nome assim nunca vai
+# para um comando como opção e nunca vai cru para a tela: um caractere de controle no meio
+# (ESC, ou o CSI de 8 bits) vira um comando do terminal de quem lê (apaga a linha, muda o
+# título da janela, finge outra mensagem).
+
+# Nome de backup que pode ir para um comando ou para a tela: só letras, números, ponto, hífen e
+# sublinhado (nada que comece com "-"), terminado em .zip, com o carimbo do IClass.
+readonly ICLASS_PADRAO_NOME_BACKUP='^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$'
+
+iclass_nome_de_backup() {
+    [[ $1 =~ $ICLASS_PADRAO_NOME_BACKUP && -n $(iclass_carimbo_backup "$1") ]]
+}
+
+# Um texto de fora para a tela: tudo o que não é letra sem acento, número, espaço, ponto,
+# hífen ou sublinhado vira "?" (byte a byte: nada de caractere de controle, nem de sequência do
+# terminal); no máximo <limite> caracteres (padrão 120), com "..." quando corta.
+iclass_para_mostrar() {
+    local texto=$1 limite=${2:-120}
+    texto=$(printf '%s' "$texto" | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?'; printf x)
+    texto=${texto%x}
+    if (( ${#texto} > limite )); then
+        texto="${texto:0:limite}..."
+    fi
+    printf '%s' "$texto"
+}
+
+# Vários nomes de fora para a tela, entre aspas e separados por vírgula (no máximo <limite>
+# caracteres no total, padrão 300).
+iclass_nomes_para_mostrar() {
+    local limite=${1:-300} nome lista=''
+    shift
+    for nome in "$@"; do
+        lista+=${lista:+, }\"$(iclass_para_mostrar "$nome" 80)\"
+    done
+    if (( ${#lista} > limite )); then
+        lista="${lista:0:limite}..."
+    fi
+    printf '%s' "$lista"
+}
+
+# O backup mais novo de <pasta>, pelo carimbo do nome (nunca pela data do arquivo no disco),
+# entre os nomes de backup do IClass que são arquivos de verdade (nada de link) e com o
+# carimbo até amanhã (um backup "do futuro" foi plantado por alguém, ou o relógio está errado).
+# Define BACKUP_MAIS_NOVO (vazio quando não há nenhum) e FORA_DO_PADRAO (os .zip que ficaram de
+# fora, com o nome como está: para mostrar, iclass_nomes_para_mostrar).
+iclass_backup_mais_novo() {
+    local pasta=$1 caminho nome carimbo limite
+    BACKUP_MAIS_NOVO=''
+    FORA_DO_PADRAO=()
+    limite=$(date -u -d '+1 day' +%Y-%m-%dT%H-%M-%S-999Z)
+    for caminho in "$pasta"/*.zip; do
+        [[ -e $caminho || -L $caminho ]] || continue
+        nome=${caminho##*/}
+        if ! iclass_nome_de_backup "$nome" || [[ -L $caminho || ! -f $caminho ]]; then
+            FORA_DO_PADRAO+=("$nome")
+            continue
+        fi
+        carimbo=$(iclass_carimbo_backup "$nome")
+        if [[ ! $carimbo < $limite ]]; then
+            FORA_DO_PADRAO+=("$nome")
+            continue
+        fi
+        if [[ -z $BACKUP_MAIS_NOVO || $carimbo > $(iclass_carimbo_backup "$BACKUP_MAIS_NOVO") ]]; then
+            BACKUP_MAIS_NOVO=$nome
+        fi
+    done
 }
 
 # Data legível de um carimbo (2026-12-06T21-30-00-000Z -> 06/12/2026 21:30 UTC).

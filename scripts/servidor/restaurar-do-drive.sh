@@ -148,17 +148,38 @@ ao_sair() {
     exit "$codigo"
 }
 
-# Backups do Drive: "carimbo nome tamanho", do mais antigo para o mais novo.
+# Backups do Drive em BACKUPS: "carimbo nome tamanho", do mais antigo para o mais novo. Só
+# nomes de backup do IClass (comum.sh, iclass_nome_de_backup): quem tem a senha da cifra pode
+# pôr no Drive um arquivo com qualquer nome, e um nome com caractere de controle viraria um
+# comando do terminal de quem lê a lista. Os .zip que ficam de fora vão para FORA_DO_PADRAO.
 listar_backups() {
-    local lista nome tamanho carimbo
+    local lista linha nome tamanho
+    local -a linhas=()
+    FORA_DO_PADRAO=()
     lista=$(iclass_rclone_sem_segredos lsf --files-only --include '*.zip' --format ps --separator ';' "$ICLASS_REMOTO_CRIPTO:backups") \
         || iclass_falhar 'Não deu para ler a lista de backups do Google Drive. Confira a conexão do servidor (e, se o Google recusou o acesso, rode configurar-drive.sh --religar).'
-    while IFS=';' read -r nome tamanho; do
-        [[ -n $nome ]] || continue
-        carimbo=$(iclass_carimbo_backup "$nome")
-        [[ -n $carimbo ]] || continue
-        printf '%s %s %s\n' "$carimbo" "$nome" "$tamanho"
-    done <<< "$lista" | sort
+    while IFS= read -r linha; do
+        [[ -n $linha ]] || continue
+        # O tamanho é o que vem depois do último ";" (o nome pode ter outros).
+        nome=${linha%;*}
+        tamanho=${linha##*;}
+        if [[ $linha != *';'* ]] || ! iclass_nome_de_backup "$nome" || [[ ! $tamanho =~ ^[0-9]+$ ]]; then
+            FORA_DO_PADRAO+=("$nome")
+            continue
+        fi
+        linhas+=("$(iclass_carimbo_backup "$nome") $nome $tamanho")
+    done <<< "$lista"
+    BACKUPS=''
+    if [[ ${#linhas[@]} -gt 0 ]]; then
+        BACKUPS=$(printf '%s\n' "${linhas[@]}" | sort)
+    fi
+}
+
+# Aviso dos arquivos do Drive que não são backups do IClass (nome mostrado sem nada que o
+# terminal entenda como comando).
+avisar_fora_do_padrao() {
+    [[ ${#FORA_DO_PADRAO[@]} -gt 0 ]] || return 0
+    iclass_aviso "${#FORA_DO_PADRAO[@]} arquivo(s) da pasta dos backups no Google Drive não são backups do IClass (nome fora do padrão) e ficaram de fora: $(iclass_nomes_para_mostrar 300 "${FORA_DO_PADRAO[@]}"). O IClass nunca cria arquivos assim: se você não sabe de onde vieram, veja docs/SERVIDOR.md, \"Se o servidor foi invadido\"."
 }
 
 tamanho_legivel() {
@@ -234,27 +255,32 @@ fi
 
 # --- listar ------------------------------------------------------------------------------
 
-BACKUPS=$(listar_backups)
+listar_backups
 if [[ $LISTAR == 1 ]]; then
     if [[ -z $BACKUPS ]]; then
         iclass_dizer 'Nenhum backup do IClass no Google Drive.'
+        avisar_fora_do_padrao
         exit 0
     fi
     iclass_dizer 'Backups no Google Drive (o mais recente por último):'
     while read -r CARIMBO NOME TAMANHO; do
         iclass_dizer "  $NOME  ($(iclass_data_do_carimbo "$CARIMBO"), $(tamanho_legivel "$TAMANHO"))"
     done <<< "$BACKUPS"
+    avisar_fora_do_padrao
     iclass_avisar_pausa
     exit 0
 fi
 
 # --- escolher e baixar -------------------------------------------------------------------
 
+avisar_fora_do_padrao
 [[ -n $BACKUPS ]] || iclass_falhar 'Nenhum backup do IClass no Google Drive (confira se entrou na mesma conta Google de antes). Nada mudou.'
 if [[ -z $ARQUIVO ]]; then
     read -r _ NOME TAMANHO <<< "$(tail -n 1 <<< "$BACKUPS")"
 else
     NOME=$(basename -- "$ARQUIVO")
+    iclass_nome_de_backup "$NOME" \
+        || iclass_falhar "\"$(iclass_para_mostrar "$NOME")\" não é um nome de backup do IClass (como automatico_dados_2026-12-06T03-00-00-000Z.zip). Veja os nomes com --listar. Nada mudou."
     LINHA=$(grep -F " $NOME " <<< "$BACKUPS" || true)
     [[ -n $LINHA ]] || iclass_falhar "O backup $NOME não está no Google Drive. Veja os nomes com --listar."
     read -r _ _ TAMANHO <<< "$LINHA"
