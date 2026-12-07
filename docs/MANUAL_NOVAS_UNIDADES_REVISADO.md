@@ -1,19 +1,32 @@
-﻿# 📖 MANUAL REVISADO — Criação de Novas Unidades, Apostilas, Atividades e Avaliações do LMS 4.0
+﻿# 📖 MANUAL REVISADO — Criação de Novas Unidades, Apostilas, Atividades e Avaliações do IClass
 
-> **Uso deste documento:** este manual deve orientar qualquer professor, admin, Antigravity, Codex ou IA que for criar novos conteúdos para o LMS 4.0. Ele define o padrão de qualidade para **material de estudos dos alunos**, **apostilas**, **atividades**, **avaliações**, **gabaritos**, **rubricas** e **integração técnica com o sistema**.
+> **Uso deste documento:** este manual orienta qualquer pessoa, equipe de conteúdo, gerador de material ou IA que for criar conteúdo para o IClass. Ele define o padrão de qualidade do **material de estudo dos alunos** (apostilas, atividades, avaliações, gabaritos e rubricas) e o **formato técnico** que o IClass lê: a pasta da unidade, o Markdown da apostila, os blocos de código, as fórmulas e os avisos.
+>
+> - **Seções 1 a 15**: o padrão pedagógico (o que escrever).
+> - **Seções 16 a 21**: o formato para o IClass (como entregar). Quem só entrega material pronto pode começar pela seção 16.
+> - **Seções 22 a 29**: listas de conferência, pedidos prontos para uma IA e o resumo.
+>
+> Quem entrega a apostila como uma página HTML com partes interativas (exercício que confere a resposta, simulador, animação) segue também o [guia do material web](./GUIA_MATERIAL_WEB.md).
+
+### Termos usados neste manual
+
+- **Unidade** (ou **pasta da unidade**): o conjunto de material de uma disciplina, entregue numa pasta. No IClass ela vira uma **disciplina** do curso.
+- **Módulo**: cada parte da unidade, numa pasta própria dentro da pasta da unidade. No IClass vira um **módulo** do curso.
+- **Apostila**: o texto de estudo do aluno. No IClass, cada apostila vira uma **unidade de leitura** (o que as seções 5 a 15 chamam de "Unidade X").
+- **Perfil de importação**: os nomes que uma escola usa para a ficha, para as pastas de módulo e para as capacidades. O perfil que vem com o IClass é o **"Unidade curricular com Situações de Aprendizagem"**, o modelo do SENAI, a primeira escola que usa o IClass: nele a unidade é a *Unidade curricular* (UC), a ficha é o arquivo `FICHA_UC_<SIGLA>.md` e cada módulo é uma *Situação de Aprendizagem* (`SA1`, `SA2`...). Os exemplos deste manual usam esse perfil, mas ele é só o primeiro: outra escola pode ter outro perfil, com outros nomes, sem mudar o IClass.
 
 ---
 
 ## 1. Objetivo do manual
 
-Este manual existe para garantir que cada nova unidade criada no LMS tenha:
+Este manual existe para garantir que cada nova unidade criada no IClass tenha:
 
 - conteúdo alinhado à referência curricular;
 - apostila clara, completa e adequada ao nível dos alunos;
 - atividades práticas conectadas ao mercado de trabalho;
 - avaliação justa, corrigível e baseada apenas no que foi ensinado;
 - gabarito seguro, sem exposição indevida ao aluno;
-- arquivos com nomes padronizados para o sistema conseguir carregar o conteúdo corretamente;
+- arquivos organizados do jeito que o IClass lê (seções 16 a 21);
 - integração correta com módulos, unidades, avaliações e índice do curso.
 
 A regra principal é:
@@ -22,7 +35,7 @@ A regra principal é:
 
 ---
 
-## 2. Papel deste manual dentro do LMS
+## 2. Papel deste manual dentro do IClass
 
 Este documento não é apenas um tutorial de arquivos. Ele é um **contrato de produção pedagógica**.
 
@@ -43,7 +56,7 @@ Avaliação objetiva
         ↓
 Gabarito e rubrica
         ↓
-Integração no LMS
+Integração no IClass
 ```
 
 Nenhuma avaliação deve ser criada antes da apostila estar pronta.
@@ -53,7 +66,7 @@ Nenhuma pergunta deve ser criada se o conteúdo correspondente não estiver expl
 
 ## 3. Público-alvo do conteúdo
 
-O conteúdo deve ser escrito para alunos de cursos técnicos, especialmente alunos do SENAI.
+O conteúdo deve ser escrito para alunos de cursos técnicos e de formação profissional.
 
 ### Perfil esperado
 
@@ -88,9 +101,9 @@ Evitar:
 
 ## 4. Referências curriculares
 
-O sistema usa arquivos de referência curricular para definir o que deve ser ensinado.
+Cada curso tem arquivos de referência curricular que definem o que deve ser ensinado.
 
-### Referências atuais
+### Exemplo: as referências do curso de demonstração do IClass
 
 ```txt
 FUTEC.pdf.txt  → Fundamentos de TI — 80h
@@ -98,7 +111,7 @@ FECOP.pdf.txt  → Colaboração e Produtividade — 120h
 IRCOM.pdf.txt  → Instalação de Recursos Computacionais — 120h
 ```
 
-Cada referência deve ser tratada como fonte principal de tópicos.
+Cada referência deve ser tratada como fonte principal de tópicos. Quando a escola tem uma ficha da unidade (seção 17), ela é a referência.
 
 ### Estrutura esperada de uma nova referência
 
@@ -133,7 +146,7 @@ Antes de criar uma apostila, é obrigatório montar o mapa da unidade.
 Unidade X — [Título]
 
 ## Módulo
-[FUTEC/FECOP/IRCOM/Novo módulo]
+[Sigla da unidade ou nome do módulo]
 
 ## Carga horária estimada
 XX horas
@@ -240,6 +253,8 @@ Ao final desta unidade, você será capaz de:
 ## ✅ Checklist final do aluno
 ```
 
+O primeiro título `#` vira o nome da unidade de leitura no IClass, exatamente como está escrito (com o emoji, se houver). Prefira um título curto.
+
 ---
 
 ## 7. Padrão de capítulos
@@ -336,7 +351,7 @@ O aluno deve entregar:
 
 ## 9. Padrão de avaliação
 
-As avaliações são parte do material dos alunos, mas precisam ser controladas pelo LMS.
+As avaliações são parte do material dos alunos, mas precisam ser controladas pelo IClass.
 
 ### Regra principal
 
@@ -388,7 +403,7 @@ A avaliação deve ter equilíbrio:
 ```markdown
 # 📝 Avaliação: Unidade X — [Título da Unidade]
 
-> **Módulo:** [FUTEC/FECOP/IRCOM]
+> **Módulo:** [Sigla da unidade ou nome do módulo]
 > **Tema:** [Tema]
 > **Conteúdo-base:** [Apostila correspondente]
 > **Quantidade de questões:** 20
@@ -441,6 +456,8 @@ d) ...
 
 </details>
 ```
+
+Este é o formato de escrita da avaliação. Para virar prova no IClass, as questões entram pelo Banco de questões (seção 21).
 
 ---
 
@@ -497,6 +514,7 @@ O gabarito pode existir no markdown para importação e revisão, mas o sistema 
 - O rótulo em negrito no começo de um bloco (`**Gabarito do professor**`, `<strong>`, `<b>`, também dentro de itálico ou de `<span>`) protege até o fim da seção em que está (até o próximo título de nível igual ou menor que o da seção; sem título acima, até o próximo `#` ou `##`), sozinho ou com as respostas no mesmo parágrafo (`**Gabarito do professor:** 1-B, 2-C`): o que vem depois dele na seção (listas, `<p>`, blocos de código) sai junto. Rótulo em célula de tabela e negrito quebrado em duas linhas não são reconhecidos. Para deixar claro onde o gabarito acaba, use o título `## Gabarito do professor`.
 - Marca do professor: professor(a), prof., profs., profa. (ou Prof&ordf;), instrutor(a), docente, exclusivo(a). "Gabarito" sem a marca ("Gabarito dos exercícios", "Ver Resposta") é tratado como autocorreção do aluno e aparece. Código (bloco cercado, código inline ou `<pre>`) nunca é mexido.
 - Comentários HTML (`<!-- ... -->`) nunca chegam ao aluno: o sistema tira todos da apostila servida, antes de procurar títulos e rótulos (um comentário no meio do título não o esconde). Não use comentário para esconder gabarito; use o título acima.
+- Na pasta da unidade, a avaliação com o gabarito nunca fica solta na pasta do módulo: ela vai em `_professor/` (seção 21).
 - No sistema real, a correção deve acontecer no servidor.
 - O frontend não deve ser fonte única de validação.
 - A prova só deve aparecer para o aluno quando liberada para a turma.
@@ -533,87 +551,7 @@ Quando a unidade tiver prática mais complexa, criar uma seção chamada **Boss 
 
 ---
 
-## 14. Nomenclatura de arquivos
-
-O sistema depende de nomes padronizados.
-
-### Apostilas
-
-```txt
-Apostila_Missao_X.md
-Apostila_Colaboracao_Missao_X.md
-Apostila_IRCOM_Missao_X.md
-```
-
-### Avaliações
-
-```txt
-Avaliacao_Fundamentos_Missao_X.md
-Avaliacao_Colaboracao_Missao_X.md
-Avaliacao_IRCOM_Missao_X.md
-```
-
-### Regras
-
-- Substituir `X` pelo número da unidade.
-- Usar sempre “Unidade X” no título visível ao aluno.
-- Evitar acentos e espaços no nome do arquivo.
-- Não mudar o padrão sem atualizar o gerador/importador do sistema.
-
----
-
-## 14.1 Padrão de imagens e mídia
-
-As imagens usadas nas apostilas **não ficam soltas nem no frontend antigo**. Elas moram dentro do projeto, em uma pasta única e padronizada, para que qualquer professor saiba onde inserir o material e o sistema consiga servir tudo automaticamente.
-
-### Onde as imagens ficam
-
-```txt
-IclassV3/content/imagens/<curso>/cap<N>/<arquivo>
-```
-
-- `<curso>` → sempre em minúsculas: `fecop`, `futec`, `ircom` (ou o código de um novo módulo).
-- `cap<N>` → o capítulo da apostila ao qual a imagem pertence (`cap1`, `cap2`, ...).
-- `<arquivo>` → nome descritivo, em minúsculas, sem acentos e sem espaços (usar hífen). Ex.: `modelo-osi.svg`, `cpu-hardware.jpg`.
-
-Formatos aceitos: `.svg` (preferido para diagramas), `.png` e `.jpg`.
-
-### Como referenciar dentro do markdown da apostila
-
-Sempre com caminho **relativo começando em `imagens/`** (sem barra inicial, sem `content/`):
-
-```markdown
-![Descrição da imagem](imagens/futec/cap2/modelo-osi.svg)
-```
-
-O sistema resolve esse caminho sozinho:
-
-```txt
-imagens/futec/cap2/modelo-osi.svg          (no markdown)
-        ↓  resolveContentUrl
-/imagens/futec/cap2/modelo-osi.svg          (URL no navegador)
-        ↓  Express (backend/server.js)
-content/imagens/futec/cap2/modelo-osi.svg   (arquivo no disco)
-```
-
-### Regras
-
-- Uma imagem por arquivo; nunca referenciar imagem que não exista em `content/imagens/`.
-- Não usar caminho absoluto (`/imagens/...`) nem prefixo `content/` dentro do markdown — escrever sempre `imagens/<curso>/cap<N>/...`.
-- Ao criar uma nova unidade, colocar as imagens na pasta do curso/capítulo **antes** de referenciá-las na apostila.
-- Não alterar `resolveContentUrl` (`web/src/lib/contentMarkdown.js`), o mapeamento estático (`backend/server.js`) nem o proxy do Vite: já estão corretos.
-- Uploads feitos pelo editor do admin vão para `data/uploads/` e são servidos em `/uploads/` — esse fluxo é separado das imagens fixas das apostilas.
-
-### Checklist de imagens da unidade
-
-- [ ] Todas as imagens estão em `content/imagens/<curso>/cap<N>/`.
-- [ ] Os nomes estão em minúsculas, sem acento e sem espaço.
-- [ ] Cada `![...](imagens/...)` da apostila aponta para um arquivo existente.
-- [ ] A imagem aparece no portal do aluno e na prévia do editor.
-
----
-
-## 15. Modelo completo de apostila
+## 14. Modelo completo de apostila
 
 ```markdown
 # 📁 Unidade X: [Título da Unidade]
@@ -700,7 +638,7 @@ Ao final desta unidade, você será capaz de:
 
 ---
 
-## 16. Modelo completo de avaliação
+## 15. Modelo completo de avaliação
 
 ```markdown
 # 📝 Avaliação: Unidade X — [Título da Unidade]
@@ -763,63 +701,325 @@ d) ...
 
 ---
 
-## 17. Atualização do índice do curso
+## 16. Como o material entra no IClass
 
-Quando uma nova unidade for adicionada, atualizar o índice exibido no portal.
+Há dois caminhos. Nos dois, a apostila é escrita no Markdown da seção 18.
 
-### Modelo
+### Material feito fora do IClass (equipe de conteúdo, gerador de material, IA)
 
-```html
-<div class="module-index">
-  <h4><span class="module-tag basics">FUTEC</span> Fundamentos de TI (80h)</h4>
-  <table class="index-table">
-    <tr>
-      <td><strong>Unidade X</strong></td>
-      <td>📝 [Tópicos abordados]</td>
-    </tr>
-  </table>
-</div>
-```
+Entregue a **pasta da unidade** (seção 17), ou o ZIP dela. Quem importa é o administrador, ou o professor que tem a permissão **Gerenciar cursos**, no painel do IClass. Na importação:
 
-No LMS atualizado, se o índice for gerado dinamicamente pelo backend ou `data.js`, priorizar a fonte dinâmica e evitar duplicação manual no HTML.
+- cada pasta de módulo vira um módulo do curso e a ficha vira a disciplina (nome, sigla, carga horária);
+- cada apostila vira uma unidade de leitura do aluno;
+- PDFs, planilhas e anexos vão para a Biblioteca do módulo, onde o aluno baixa;
+- a versão do professor e o material da equipe ficam guardados e escondidos dos alunos (por enquanto a Biblioteca não mostra os arquivos escondidos nem para a equipe: guarde a pasta original);
+- a apostila HTML com partes interativas abre como foi feita, numa área protegida (seção 19).
 
----
+A importação gera um relatório do que entrou e do que ficou de fora, com os avisos (nome fora do padrão, imagem que falta, link quebrado). Ela é tudo ou nada: se algo der errado, nada é gravado. Depois de importar, o professor confere com **Ver como aluno** e libera as apostilas para a turma em **Materiais e liberação**.
 
-## 18. Geração do `data.js`
+Quem entrega a pasta **não** escolhe nomes internos: o IClass cria sozinho o nome de cada apostila (como `Apostila_LOGP_SA1_1`), o índice do curso e os dados do portal do aluno. Não existe comando para gerar dados nem índice HTML para atualizar.
 
-Depois de criar ou alterar arquivos `.md`, executar:
+### Material escrito no próprio IClass
 
-```bash
-node generate_data.js
-```
-
-Esse comando deve ler os arquivos de conteúdo e avaliação e atualizar os dados usados pelo portal.
-
-### Verificações após gerar
-
-- O título da unidade apareceu corretamente?
-- A apostila abriu no portal do aluno?
-- A avaliação foi reconhecida?
-- O gabarito foi interpretado corretamente?
-- A unidade aparece no módulo correto?
-- A liberação pelo admin funciona?
+O **Editor de Conteúdo** escreve e corrige as apostilas do curso. **Novo** cria uma unidade num módulo, com a apostila e a avaliação vazias, já ligadas ao módulo; depois de criar, libere a apostila em **Materiais e liberação**. O Editor mostra o texto como foi escrito: as cores do código, as fórmulas e os avisos aparecem no leitor do aluno (use **Ver como aluno** para conferir).
 
 ---
 
-## 20. Checklist para criar uma nova unidade
+## 17. A pasta da unidade
+
+O IClass transforma a pasta de **uma unidade** (ou o ZIP dessa pasta) em parte de um curso. Ele lê a pasta guiado pelo perfil de importação; os nomes abaixo são os do perfil padrão (Unidade curricular com Situações de Aprendizagem). A convenção completa, com todas as tolerâncias de nome e todos os casos, está em [`test/fixtures/l4u/LEIAME.md`](../test/fixtures/l4u/LEIAME.md).
+
+### A árvore da pasta
+
+```txt
+minha-unidade/                  a pasta (ou o ZIP dela) que vai para o IClass
+  FICHA_UC_LOGP.md              ficha da unidade (opcional): nome, sigla, carga horária, objetivo
+  index.md                      página de entrada (opcional): não vira unidade
+  manifesto.json                sha256 de cada arquivo (opcional): o IClass confere
+  SA1_Algoritmos/               pasta do módulo 1: vira o módulo "SA1 · Algoritmos"
+    apostila.md                 a apostila: vira uma unidade
+    apostila.pdf                a mesma apostila em PDF: vai para a Biblioteca do módulo
+    imagens/
+      fluxograma.svg            imagem citada pela apostila: vai junto
+      rascunho.png              imagem que nenhuma apostila cita: fica de fora
+    anexos/
+      lista-de-exercicios.pdf   material para baixar: vai para a Biblioteca do módulo
+      notas.csv                 planilha: vai para a Biblioteca do módulo
+    _professor/
+      apostila_professor.md     versão do professor: escondida dos alunos
+      avaliacao-sa1.md          avaliação com o gabarito: escondida dos alunos
+  SA2_Variaveis/                pasta do módulo 2: vira o módulo "SA2 · Variaveis"
+    apostila.md                 a apostila: vira uma unidade
+    simuladores/
+      conversor/
+        index.html              página com programa: vira uma unidade (página web)
+        app.js                  programa da página: vai dentro da página web
+  _professor/
+    plano-de-ensino.md          material da equipe: escondido dos alunos
+```
+
+### Regras da pasta
+
+1. **Pastas de módulo**: o prefixo do perfil seguido do número. No perfil padrão: `SA1`, `SA01`, `sa-1`, `SA1_Algoritmos` ou `Situação de Aprendizagem 1`. O que vem depois do número é o título do módulo (`SA1 · Algoritmos`). Maiúsculas, acentos, `_`, `-`, `.` e espaço não fazem diferença.
+2. **Ficha** (opcional): `FICHA_UC_<SIGLA>.md` na raiz, só uma por pasta (veja o exemplo abaixo). Sem ficha, a importação usa o nome da pasta e avisa.
+3. **Apostila**: um `.md` por unidade de leitura, com o título no primeiro `# Título`. Várias apostilas na mesma pasta de módulo viram várias unidades, na ordem do nome do arquivo. A mesma apostila em outro formato conta uma vez só: com `apostila.md`, `apostila_autocontido.html` e `apostila.pdf`, o texto é o do `.md` e o PDF vai para a Biblioteca; um `apostila.html` com partes interativas vira a página web da mesma unidade (seção 19). Prefira sempre o `.md`; só com `.html`, veja a seção 19.
+4. **Imagens e links**: caminhos relativos à apostila (`imagens/fluxograma.svg`, `anexos/lista-de-exercicios.pdf`). Nome com espaço vai entre `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila cita fica de fora. O link para outra apostila da pasta vira o endereço dela no leitor do aluno.
+5. **Anexos**: PDF, planilha (`.xlsx`, `.csv`), documento (`.docx`, `.odt`) e apresentação (`.pptx`) vão para a Biblioteca do módulo, para o aluno baixar. Tipos que o IClass não mostra direto (`.py`, `.ino`...) vão dentro de um ZIP.
+6. **Professor e equipe**: tudo dentro de `_professor/` ou com nome terminado em `_professor` (`apostila_professor.md`) fica escondido dos alunos. Material de apoio pelo nome (`rubrica`, `gabarito`, `plano de aula`, `plano de ensino`, `critérios de avaliação`, no começo ou no fim do nome) também: nunca vira unidade e vai escondido para a Biblioteca do módulo. O relatório lista esses arquivos em "Só para a equipe".
+7. **Página com programa**: a apostila HTML interativa e o simulador (`simuladores/<nome>/index.html`) abrem como foram feitos, numa área protegida (seção 19).
+8. **Fica de fora**: programas (`.exe`, `.bat`, `.jar`...), `README`, `LEIAME`, `CHANGELOG` e `checklist`. Estilo, programa e fonte de uma página HTML (`.css`, `.js`, numa pasta comum como `assets/`) só vão dentro da página web que os usa.
+9. **Manifesto** (opcional): `manifesto.json` com `{"arquivos": [{"caminho": "...", "sha256": "..."}]}` ou um `SHA256SUMS` no formato do `sha256sum`. Arquivo diferente ou faltando vira aviso.
+10. **Nada recusa a pasta**: nome fora do padrão, ficha faltando ou link quebrado viram avisos no relatório. Só é recusada a pasta sem nada para os alunos (sem apostila, PDF, planilha ou documento).
+
+A pasta da unidade pode vir dentro de outras (`Pacote/LOGP/...` num ZIP): o IClass desce até a pasta que tem a ficha ou as pastas de módulo.
+
+### Exemplo de ficha
+
+```markdown
+# Ficha da unidade: Introdução à Lógica de Programação
+
+| Campo | Valor |
+|---|---|
+| Unidade curricular | Introdução à Lógica de Programação |
+| Sigla | LOGP |
+| Curso | Curso Técnico de Exemplo |
+| Carga horária | 40 h |
+| Nº de encontros | 10 |
+| Período | 2027-1 |
+| Turma | T1 |
+| Docente | Professora Exemplo |
+
+## Objetivo
+
+Desenvolver o raciocínio lógico para descrever soluções em passos e escrever os primeiros programas.
+
+## Capacidades técnicas
+
+- CT1 — Descrever um problema como uma sequência de passos.
+- CT2 — Representar um algoritmo em fluxograma.
+
+## Capacidades socioemocionais
+
+- CS1 — Trabalhar em equipe na resolução de problemas.
+
+## Conhecimentos
+
+- K1 — Algoritmos
+  - K1.1 — Sequência, decisão e repetição
+```
+
+Com essa ficha, o IClass cria a disciplina **LOGP** (Introdução à Lógica de Programação, 40 h), usa o objetivo como descrição do curso e lista no relatório as capacidades CT1, CT2 e CS1 e os conhecimentos K1 e K1.1 (o K1.1 fica ligado ao K1). Os campos lidos são: Unidade curricular (nome), Sigla, Curso, Módulo, Carga horária (`40 h` ou `40 horas`), Nº de encontros, Período, Turma, Turno, Docente e Ambientes. Os encontros e o período ficam no relatório, para o professor cadastrar as aulas no calendário da turma.
+
+- Os campos podem vir numa tabela `| Campo | Valor |`, em linhas `Campo: valor` ou no cabeçalho `---` do topo.
+- A sigla vem do campo `Sigla`; sem ele, do nome do arquivo (`FICHA_UC_LOGP.md` dá LOGP).
+- Capacidades e conhecimentos são linhas que começam pelo código, em lista ou tabela, com `—`, `–`, `-`, `:` ou `.` entre o código e o texto. Tipos do perfil padrão: `CB` (básicas), `CT` (técnicas), `CS` (socioemocionais) e `K` (conhecimentos).
+
+---
+
+## 18. Escrever a apostila em Markdown
+
+A apostila é Markdown comum (o do GitHub). Tudo desta seção vale no **leitor do aluno**, na pré-visualização **Ver como aluno** e na apostila impressa ou salva em PDF pelo aluno. Nas instruções de tarefa, nas questões de prova e na Ajuda, o código não tem cores e fórmulas e avisos aparecem como foram escritos.
+
+### O básico
+
+- **Títulos**: `#` é o título da apostila (um só); `##` e `###` são as seções. Com 3 ou mais seções, o leitor mostra o sumário "Nesta unidade".
+- **Listas** com `-` ou `1.`, e listas de conferência com `- [ ]` e `- [x]`.
+- **Tabelas** no formato do GitHub (`| A | B |` e `|---|---|`). Tabela larga rola dentro da própria caixa no celular. Tabela com célula mesclada vai em HTML (`<table>` com `colspan` ou `rowspan`).
+- **Imagens**: `![descrição da imagem](imagens/arquivo.svg)`. Escreva sempre a descrição: é o que o leitor de tela lê para o aluno que não enxerga a imagem.
+- **Mostrar e esconder**: `<details><summary>Ver resposta</summary>`, uma linha em branco, o texto (com Markdown) e `</details>` depois de outra linha em branco.
+- **Outros**: `~~riscado~~`, `<sub>`, `<sup>`, `<kbd>Ctrl</kbd>` e `<mark>destaque</mark>`.
+- **O que não entra**: o HTML da apostila perde `style` e `class` (o visual é o do IClass), e `<script>`, `<iframe>`, `<style>` e `<svg>` escritos no meio do texto saem (o desenho SVG vai como arquivo de imagem). Nota de rodapé (`[^1]`) não é aceita: aparece como texto. Diagrama escrito como código (Mermaid) não é desenhado: mande o diagrama como imagem (SVG ou PNG).
+
+### Blocos de código
+
+O código vai entre três crases, com a linguagem logo depois das crases de abertura:
+
+````markdown
+```python
+def media(notas):
+    return sum(notas) / len(notas)
+```
+````
+
+O leitor pinta o bloco (palavras-chave, textos, comentários, números e nomes de função) e mostra em cima o nome da linguagem e o botão **Copiar**. Na impressão saem as cores, sem o botão. Código no meio da frase vai entre uma crase só: `` `print()` ``.
+
+### Linguagens aceitas
+
+Maiúsculas não fazem diferença (```` ```Python ```` vale o mesmo que ```` ```python ````).
+
+| O aluno vê | Escreva depois das três crases | Cores |
+|---|---|---|
+| C | `c`, `h` | sim |
+| C++ | `cpp`, `c++`, `cc`, `cxx`, `hpp` | sim |
+| Arduino | `arduino`, `ino` | sim |
+| C# | `csharp`, `cs`, `c#` | sim |
+| Java | `java` | sim |
+| Kotlin | `kotlin`, `kt` | sim |
+| JavaScript | `javascript`, `js`, `jsx`, `mjs`, `node` | sim |
+| TypeScript | `typescript`, `ts`, `tsx` | sim |
+| PHP | `php` | sim |
+| Go | `go`, `golang` | sim |
+| Dart | `dart` | sim |
+| Swift | `swift` | sim |
+| Rust | `rust`, `rs` | sim |
+| Python | `python`, `py`, `python3` | sim |
+| SQL | `sql`, `mysql`, `postgresql`, `postgres`, `pgsql`, `sqlite`, `plsql`, `tsql` | sim |
+| Shell | `shell`, `sh`, `zsh` | sim |
+| Bash | `bash` | sim |
+| Terminal | `console`, `terminal` | sim |
+| PowerShell | `powershell`, `ps1`, `ps`, `pwsh` | sim |
+| Prompt de comando | `cmd`, `bat`, `batch` | sim |
+| HTML | `html`, `htm`, `xhtml` | sim |
+| XML | `xml` | sim |
+| SVG | `svg` | sim |
+| CSS | `css` | sim |
+| SCSS | `scss` | sim |
+| Less | `less` | sim |
+| JSON | `json`, `jsonc`, `json5` | sim |
+| Excel | `excel`, `xls`, `xlsx` | sim |
+| Fórmula | `formula`, `formulas` | sim |
+| Planilha | `planilha` | sim |
+| Texto | `text`, `txt`, `plain`, `plaintext`, `texto`, `none` | não |
+
+- **Excel, Fórmula e Planilha** são para fórmulas de planilha (`=SOMA(B2:B5)`, `=SE(A1>7;"Aprovado";"Reprovado")`).
+- **Outra linguagem** (por exemplo `mermaid` ou `yaml`): o bloco aparece sem cores, com o nome que você escreveu (em minúsculas, até 24 letras).
+- **Sem linguagem**: o bloco aparece sem cores, com o nome "Código". Escreva sempre a linguagem.
+- Bloco com mais de 20.000 caracteres aparece sem cores (para não pesar no celular).
+
+### Fórmulas
+
+Fórmula de matemática ou de física vai em LaTeX entre cifrões, e o aluno vê a fórmula desenhada (o leitor de tela também lê):
+
+- **Na linha do texto**: `$V = R \cdot I$`. O primeiro `$` vem colado no começo da fórmula (sem espaço depois dele, e sem letra nem número logo antes) e o último colado no fim (sem espaço antes dele, e sem letra nem número logo depois).
+- **Em destaque**, sozinha no parágrafo: `$$\frac{a}{b}$$`. Pode ocupar várias linhas, sem linha em branco no meio:
+
+```markdown
+$$
+\sum_{i=1}^{n} x_i
+$$
+```
+
+- A fórmula não atravessa parágrafo, não tem crase dentro e tem no máximo 2.000 caracteres.
+- O IClass entende um subconjunto do LaTeX (tabela abaixo). O que ele não entende (`\begin{...}`, `&`, `\\`, um comando que não está na tabela) aparece como o LaTeX escrito, em letra de código, para o professor ver e corrigir. Para uma fórmula mais complexa, use uma imagem.
+
+### Comandos aceitos nas fórmulas
+
+| O que | Escreva | Exemplo |
+|---|---|---|
+| Potência e índice | `x^2`, `x_1`, `a_{n+1}` | `$x^2 + y^2$`, `$H_2O$` |
+| Fração | `\frac{a}{b}`, `\dfrac{a}{b}`, `\tfrac{a}{b}` | `$\frac{1}{2}$` |
+| Raiz | `\sqrt{x}`, `\sqrt[3]{x}` | `$\sqrt{2}$`, `$\sqrt[3]{8} = 2$` |
+| Letras gregas | `\alpha`, `\beta`, `\pi`, `\theta`, `\Delta`, `\Omega` | `$2\pi r$`, `$\Delta t$` |
+| Sinais | `\cdot`, `\times`, `\div`, `\pm`, `\le`, `\ge`, `\neq`, `\approx`, `\infty`, `\to` | `$a \cdot b$`, `$x \le 10$`, `$x \to \infty$` |
+| Somatório, produtório, integral e limite | `\sum_{i=1}^{n}`, `\prod_{i=1}^{n}`, `\int_0^1`, `\lim_{x \to 0}` | `$\sum_{i=1}^{n} x_i$`, `$\int_0^1 x\,dx$`, `$\lim_{x \to 0} f(x)$` |
+| Funções | `\sin`, `\cos`, `\tan`, `\log`, `\ln`, `\exp` | `$\sin(x)$`, `$\log_2 8 = 3$` |
+| Texto dentro da fórmula | `\text{tempo}`, `\mathrm{kg}`, `\operatorname{mdc}` | `$v = \frac{\text{distância}}{\text{tempo}}$` |
+| Conjuntos | `\mathbb{R}`, `\mathbb{N}`, `\mathbb{Z}`, `\in` | `$x \in \mathbb{R}$` |
+| Parênteses que crescem | `\left( x \right)` | `$\left( \frac{a}{b} \right)$` |
+| Acentos | `\bar{x}`, `\overline{x}`, `\vec{v}`, `\hat{y}` | `$\vec{v}$`, `$\bar{x}$` |
+| Espaços | `a \, b`, `a \; b`, `a \quad b` | `$a \quad b$` |
+
+### Cifrão de dinheiro
+
+O cifrão do dinheiro não vira fórmula quando escrito do jeito de sempre:
+
+- **Sigla da moeda colada no cifrão e espaço antes do valor**: `R$ 10,00`, `US$ 5`. O `$` logo depois de uma letra nunca abre fórmula (`R$10` também fica texto).
+- **`\$`** escreve um cifrão sozinho, sempre como texto (a barra some): use quando o cifrão vem sem a sigla, como em `\$5`.
+- **Entre crases**, o cifrão é código e fica como está: a fórmula de planilha (`` `=$A$1*2` ``) e a variável do terminal (`` `$HOME` ``).
+
+Na dúvida, escreva `\$`.
+
+### Fórmula ou texto: exemplos
+
+| Você escreve | O aluno vê |
+|---|---|
+| `A área é $A = \pi r^2$.` | fórmula, na linha do texto |
+| `$$\frac{a}{b}$$` | fórmula em destaque, sozinha no parágrafo |
+| `Lei de Ohm: $V = R \cdot I$.` | fórmula, na linha do texto |
+| `$\begin{matrix} a & b \end{matrix}$` | o LaTeX como código, porque o IClass não entende `\begin` |
+| `Custa R$ 10,00.` | texto, com o cifrão |
+| `De R$ 10 para R$ 20.` | texto, com os dois cifrões |
+| `Custa R$10 e o frete R$5.` | texto, com os dois cifrões |
+| `O dólar ($) subiu.` | texto, com o cifrão |
+| `Custa de $5 a $10.` | texto, com os dois cifrões |
+| `Paguei \$5 e depois \$10.` | texto: "Paguei $5 e depois $10." |
+| `` Na planilha: `=$A$1*2`. `` | código: o cifrão fica dentro do código |
+
+### Avisos
+
+Uma citação (`>`) que começa com o tipo do aviso entre `[!` e `]`, sozinho na primeira linha, vira uma caixa de aviso com o título em português:
+
+```markdown
+> [!DICA]
+> Salve o arquivo antes de rodar o programa.
+```
+
+| Escreva sozinho na primeira linha da citação | Título que o aluno vê |
+|---|---|
+| `> [!NOTA]` ou `> [!NOTE]` | Nota |
+| `> [!DICA]` ou `> [!TIP]` | Dica |
+| `> [!IMPORTANTE]` ou `> [!IMPORTANT]` | Importante |
+| `> [!ATENÇÃO]`, `> [!ATENCAO]` ou `> [!WARNING]` | Atenção |
+| `> [!CUIDADO]` ou `> [!CAUTION]` | Cuidado |
+
+- Maiúsculas não fazem diferença (`[!dica]` vale o mesmo).
+- O texto do aviso vem nas linhas seguintes da citação. `> [!DICA] texto` na mesma linha e um tipo fora da tabela (`> [!EXEMPLO]`) ficam como citação comum.
+- Na apostila HTML convertida, a caixa com uma classe de nota, dica, importante, atenção ou cuidado também vira aviso (veja o [LEIAME da pasta de unidade](../test/fixtures/l4u/LEIAME.md)).
+
+---
+
+## 19. Apostila em HTML e páginas interativas
+
+- **Texto**: prefira a apostila em `.md`. Com o `.md` e o `.html` na mesma pasta, o texto é o do `.md`; se o `.html` tiver partes interativas, ele vira a página web da mesma unidade.
+- **HTML simples** (só texto, tabelas e imagens): o IClass converte para Markdown na importação. Saem programa, estilo próprio (`<style>`, `style=`, `class=`), formulário e o menu de navegação da página (Índice, Anterior, Próxima); o relatório lista o que mudou.
+- **HTML com partes interativas** (exercício que confere a resposta, simulador, animação): a página é guardada **como foi feita** e o aluno a abre numa área protegida do leitor, sem internet e sem acesso aos dados do IClass, com o texto convertido como **Versão em texto**. As regras dessa página (tudo offline, caminhos relativos, o que não funciona na área protegida, como avisar o progresso do aluno e a lista de conferência) estão no [guia do material web](./GUIA_MATERIAL_WEB.md).
+- **Simulador**: uma pasta `simuladores/<nome>/` com um `index.html`, dentro da pasta do módulo. Ele vira uma unidade própria do módulo.
+
+---
+
+## 20. Imagens e mídia
+
+### Na pasta da unidade
+
+- As imagens ficam numa pasta `imagens/` ao lado da apostila e são citadas pelo caminho relativo: `![Fluxograma de uma decisão](imagens/fluxograma.svg)`.
+- Formatos: `.svg` (preferido para diagramas), `.png`, `.jpg`, `.gif` e `.webp`. Prefira imagens leves (até uns 500 KB cada): a apostila abre pela rede da sala, em todos os celulares ao mesmo tempo.
+- Nome do arquivo em minúsculas, sem acento e sem espaço (use hífen): `modelo-osi.svg`. Escreva o nome no Markdown exatamente como está no disco.
+- Imagem da internet (`https://...`) não aparece numa sala sem internet: ponha o arquivo na pasta.
+- Toda imagem tem descrição (`![descrição](...)`).
+
+### Apostila guardada na pasta `content/` do IClass (curso de demonstração)
+
+Para quem mantém o IClass: as apostilas do curso de demonstração ficam em `content/` e as imagens delas em `content/imagens/<curso>/cap<N>/<arquivo>` (`<curso>` em minúsculas, como `futec`; `cap<N>` é o capítulo). No Markdown, o caminho começa em `imagens/`, sem barra no começo e sem `content/`:
+
+```markdown
+![Modelo OSI em camadas](imagens/futec/cap2/modelo-osi.svg)
+```
+
+O IClass serve esse arquivo em `/imagens/futec/cap2/modelo-osi.svg`. As imagens enviadas pelo Editor vão para `data/uploads/` e são servidas em `/uploads/`.
+
+---
+
+## 21. Avaliações e questões
+
+- A pasta da unidade **não** traz a prova: o IClass não lê avaliação de dentro da pasta. Uma avaliação em `.md` solta na pasta do módulo viraria uma unidade de leitura para os alunos, com o gabarito à vista se ele não tiver a marca do professor (seção 12). Ponha a avaliação escrita no formato da seção 10 em `_professor/` (ou com o nome começando por `gabarito`): ela fica guardada, escondida dos alunos.
+- A prova online é montada no IClass, em **Provas**, com as questões do **Banco de questões**. O banco importa questões em **GIFT** (o formato de texto do Moodle) ou numa **planilha CSV** (do Excel, com "Salvar como" > CSV), com prévia antes de gravar. Entregue as questões num desses formatos, com a mesma qualidade das seções 9 a 11.
+
+---
+
+## 22. Checklist para criar uma nova unidade
 
 ```markdown
 # Checklist — Nova Unidade
 
 ## Planejamento
 - [ ] Identifiquei o módulo correto.
-- [ ] Consultei a referência curricular.
+- [ ] Consultei a referência curricular (ou a ficha da unidade).
 - [ ] Mapeei os tópicos oficiais.
 - [ ] Defini objetivos de aprendizagem.
 - [ ] Defini evidências de aprendizagem.
 
 ## Apostila
-- [ ] Criei o arquivo da apostila com nome correto.
+- [ ] A apostila está em Markdown (.md), com o título no primeiro `#`.
 - [ ] A apostila tem no mínimo 3 capítulos.
 - [ ] A apostila tem conteúdo suficiente e não superficial.
 - [ ] Cada capítulo cita o tópico oficial correspondente.
@@ -828,9 +1028,12 @@ Esse comando deve ler os arquivos de conteúdo e avaliação e atualizar os dado
 - [ ] Incluí atividade prática.
 - [ ] Incluí resumo.
 - [ ] Incluí glossário.
+- [ ] Cada bloco de código tem a linguagem depois das crases (seção 18).
+- [ ] Fórmulas entre `$`; dinheiro como `R$ 10,00` ou com `\$` (seção 18).
+- [ ] Cada imagem tem descrição e está na pasta `imagens/`.
 
 ## Avaliação
-- [ ] Criei o arquivo da avaliação com nome correto.
+- [ ] Criei o arquivo da avaliação e guardei em `_professor/`.
 - [ ] A avaliação tem exatamente 20 questões.
 - [ ] Cada questão possui alternativas a, b, c, d.
 - [ ] Cada questão possui apenas uma alternativa correta.
@@ -838,11 +1041,12 @@ Esse comando deve ler os arquivos de conteúdo e avaliação e atualizar os dado
 - [ ] Conferi se todas as respostas estão corretas.
 - [ ] Nenhuma questão cobra conteúdo não ensinado.
 - [ ] Existe mapa da avaliação.
+- [ ] As questões estão em GIFT ou na planilha CSV do Banco de questões.
 
 ## Integração
-- [ ] Executei `node generate_data.js`.
-- [ ] Conferi se a unidade aparece no portal do aluno.
-- [ ] Conferi se a avaliação aparece no admin.
+- [ ] A pasta da unidade segue a seção 17 (uma pasta por módulo, apostila, imagens, anexos, `_professor/`).
+- [ ] Importei a pasta e li o relatório da importação.
+- [ ] Conferi com **Ver como aluno** se a unidade aparece no portal do aluno.
 - [ ] Conferi se a liberação por turma funciona.
 - [ ] Conferi se a prova só aparece quando liberada.
 - [ ] Conferi se a correção ocorre pelo servidor.
@@ -850,7 +1054,7 @@ Esse comando deve ler os arquivos de conteúdo e avaliação e atualizar os dado
 
 ---
 
-## 21. Checklist de revisão pedagógica
+## 23. Checklist de revisão pedagógica
 
 Antes de aprovar o conteúdo, responder:
 
@@ -869,16 +1073,16 @@ Antes de aprovar o conteúdo, responder:
 
 ---
 
-## 22. Checklist de revisão técnica no LMS
+## 24. Checklist de revisão técnica no IClass
 
 ```txt
-1. O arquivo está com o nome correto?
-2. O título está no formato correto?
-3. O markdown renderiza sem quebrar?
-4. O `data.js` foi gerado?
-5. O portal do aluno carrega a unidade?
-6. O admin consegue liberar/bloquear a unidade?
-7. O admin consegue liberar/bloquear a avaliação?
+1. A pasta da unidade está no formato da seção 17?
+2. O título da apostila está no primeiro "#"?
+3. O markdown renderiza sem quebrar (tabelas, código com cores, fórmulas, avisos)?
+4. O relatório da importação não tem aviso sem explicação?
+5. O portal do aluno carrega a unidade (Ver como aluno)?
+6. O professor consegue liberar/bloquear a unidade?
+7. O professor consegue liberar/bloquear a avaliação?
 8. O aluno não vê conteúdo bloqueado?
 9. O aluno não vê gabarito antes da hora?
 10. A submissão da prova é registrada corretamente?
@@ -886,18 +1090,18 @@ Antes de aprovar o conteúdo, responder:
 
 ---
 
-## 23. Prompt padrão para pedir uma nova apostila à IA
+## 25. Prompt padrão para pedir uma nova apostila à IA
 
 ```markdown
-Você deve criar uma nova apostila para o LMS 4.0 seguindo rigorosamente o MANUAL REVISADO — Criação de Novas Unidades, Apostilas, Atividades e Avaliações.
+Você deve criar uma nova apostila para o IClass seguindo rigorosamente o MANUAL REVISADO — Criação de Novas Unidades, Apostilas, Atividades e Avaliações.
 
 Dados da unidade:
-- Módulo: [FUTEC/FECOP/IRCOM]
-- Unidade: [número]
+- Unidade: [sigla e nome da unidade]
+- Módulo: [número e título do módulo]
 - Título: [título]
 - Carga horária: [horas]
 - Tópicos oficiais: [listar tópicos]
-- Público: alunos técnicos do SENAI, 16 a 22 anos
+- Público: alunos de cursos técnicos, 16 a 22 anos
 
 Requisitos:
 - mínimo 3 capítulos;
@@ -910,17 +1114,19 @@ Requisitos:
 - resumo;
 - glossário;
 - checklist final;
-- cada capítulo deve indicar qual tópico oficial está cobrindo.
+- cada capítulo deve indicar qual tópico oficial está cobrindo;
+- Markdown da seção 18: blocos de código com a linguagem depois das crases, fórmulas entre $, dinheiro como R$ 10,00 (ou \$), avisos com > [!DICA], > [!ATENÇÃO] e afins;
+- imagens citadas por caminho relativo (imagens/arquivo.svg), sempre com descrição.
 
 Não crie avaliação ainda. Primeiro gere apenas a apostila completa.
 ```
 
 ---
 
-## 24. Prompt padrão para pedir uma avaliação à IA
+## 26. Prompt padrão para pedir uma avaliação à IA
 
 ```markdown
-Você deve criar a avaliação da Unidade [X] para o LMS 4.0 seguindo rigorosamente o MANUAL REVISADO — Criação de Novas Unidades, Apostilas, Atividades e Avaliações.
+Você deve criar a avaliação da Unidade [X] para o IClass seguindo rigorosamente o MANUAL REVISADO — Criação de Novas Unidades, Apostilas, Atividades e Avaliações.
 
 Use como base somente a apostila abaixo:
 [colar a apostila ou indicar arquivo]
@@ -940,10 +1146,10 @@ Antes de finalizar, verifique se cada pergunta tem resposta ensinada na apostila
 
 ---
 
-## 25. Prompt padrão para revisar apostila + prova
+## 27. Prompt padrão para revisar apostila + prova
 
 ```markdown
-Revise a apostila e a avaliação abaixo como auditor pedagógico do LMS 4.0.
+Revise a apostila e a avaliação abaixo como auditor pedagógico do IClass.
 
 Verifique:
 - se todos os tópicos oficiais aparecem na apostila;
@@ -954,6 +1160,7 @@ Verifique:
 - se o gabarito está correto;
 - se existe questão ambígua;
 - se há equilíbrio de dificuldade;
+- se o Markdown segue a seção 18 (linguagem nos blocos de código, fórmulas, cifrão e avisos);
 - se algum conteúdo precisa ser melhorado antes de liberar para alunos.
 
 Entregue:
@@ -966,35 +1173,34 @@ Entregue:
 
 ---
 
-## 26. Regras finais obrigatórias
+## 28. Regras finais obrigatórias
 
 - Não criar prova antes de criar apostila.
 - Não criar pergunta fora do conteúdo ensinado.
 - Não usar gabarito como conteúdo visível para aluno antes da liberação correta.
+- Não deixar avaliação nem gabarito fora de `_professor/` na pasta da unidade.
 - Não gerar conteúdo raso apenas para cumprir arquivo.
-- Não alterar nomes de arquivos sem atualizar o sistema.
-- Não esquecer de executar `node generate_data.js` após mudanças.
+- Não usar endereço da internet para imagem, fonte ou programa: tudo vai dentro da pasta.
 - Não confiar no frontend para esconder prova, gabarito ou conteúdo bloqueado.
 - Sempre validar a liberação por turma no backend.
 
 ---
 
-## 27. Resumo executivo
+## 29. Resumo executivo
 
 Para criar uma nova unidade com qualidade:
 
 ```txt
-1. Leia a referência curricular.
+1. Leia a referência curricular (ou a ficha da unidade).
 2. Escolha os tópicos da unidade.
 3. Defina objetivos de aprendizagem.
-4. Crie apostila completa.
+4. Crie apostila completa, em Markdown.
 5. Crie atividade prática.
 6. Crie avaliação com 20 questões.
 7. Crie gabarito e mapa da avaliação.
 8. Revise se tudo que cai na prova foi ensinado.
-9. Rode o gerador de dados.
-10. Teste no portal do aluno e no painel admin.
+9. Monte a pasta da unidade (seção 17) e importe no IClass.
+10. Teste no portal do aluno (Ver como aluno) e no painel do professor.
 ```
 
-Este manual deve ser usado como fonte de verdade para produção de conteúdo educacional do LMS 4.0.
-
+Este manual deve ser usado como fonte de verdade para produção de conteúdo educacional do IClass.

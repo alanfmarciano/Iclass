@@ -25,8 +25,9 @@ export const TOKEN_CLASS = { kw: 'tk-kw', str: 'tk-str', com: 'tk-com', num: 'tk
 const LANGUAGE_CLASS_RE = /^language-(.+)$/
 const LABEL_MAX = 24
 
-// Linguagem escrita na cerca (```python) => [família, rótulo do leitor].
-const LANGUAGES = {
+// Linguagem escrita na cerca (```python) => [família, rótulo do leitor]. Exportada para o
+// teste que confere a tabela do manual (docs/MANUAL_NOVAS_UNIDADES_REVISADO.md).
+export const LANGUAGES = Object.freeze({
   c: ['c', 'C'], h: ['c', 'C'],
   cpp: ['c', 'C++'], 'c++': ['c', 'C++'], cc: ['c', 'C++'], cxx: ['c', 'C++'], hpp: ['c', 'C++'],
   arduino: ['c', 'Arduino'], ino: ['c', 'Arduino'],
@@ -45,7 +46,7 @@ const LANGUAGES = {
   json: ['json', 'JSON'], jsonc: ['json', 'JSON'], json5: ['json', 'JSON'],
   excel: ['excel', 'Excel'], xls: ['excel', 'Excel'], xlsx: ['excel', 'Excel'], formula: ['excel', 'Fórmula'], formulas: ['excel', 'Fórmula'], planilha: ['excel', 'Planilha'],
   text: ['text', 'Texto'], txt: ['text', 'Texto'], plain: ['text', 'Texto'], plaintext: ['text', 'Texto'], texto: ['text', 'Texto'], none: ['text', 'Texto'],
-}
+})
 
 function words(list) {
   return new Set(list.trim().split(/\s+/))

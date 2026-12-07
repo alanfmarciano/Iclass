@@ -4,7 +4,9 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
-Nada ainda: o que ficar pronto depois da 3.1.0 aparece aqui.
+### Leitor e material didático
+
+- **Manual de quem prepara o material** (`docs/MANUAL_NOVAS_UNIDADES_REVISADO.md`), para passar à equipe ou ao programa que produz as apostilas: como montar a pasta da unidade que o IClass importa (uma pasta por módulo, apostila em Markdown, imagens, anexos, versão do professor escondida e a ficha da unidade), as linguagens aceitas nos blocos de código, como escrever fórmulas e avisos e como escrever o dinheiro (`R$ 10,00` ou `\$`) sem virar fórmula. Quem entrega a apostila como página HTML interativa segue também o guia do material web (`docs/GUIA_MATERIAL_WEB.md`). O manual ficou genérico, para qualquer escola: o formato da Unidade curricular com Situações de Aprendizagem é o primeiro perfil, um exemplo. Saíram as instruções antigas que não valem mais (rodar `generate_data.js`, montar o índice em HTML).
 
 ## 3.1.0 · 01/12/2026
 
