@@ -83,12 +83,23 @@ export function libraryUploadRules(data) {
   return { maxBytes, maxSizeMb, allowedTypes, accept: typeof data.accept === 'string' ? data.accept : '' }
 }
 
+// Nenhum tipo liberado em Sistema > Configurações: o envio recusaria qualquer arquivo, então
+// não há o que escolher (A10 ajuste 2: o seletor aceitava tudo, recusado só depois de enviar).
+export function libraryUploadBlocked(rules) {
+  return !!rules && rules.allowedTypes.length === 0
+}
+
 // Texto do seletor: os tipos liberados e o limite de Sistema > Configurações (UXI-14: a
-// regra à vista antes de escolher, não só depois de enviar o arquivo inteiro).
-export function libraryUploadHint(rules) {
+// regra à vista antes de escolher, não só depois de enviar o arquivo inteiro). Sem nenhum
+// tipo, diz quem libera (Sistema > Configurações pede "Executar manutenção").
+export function libraryUploadHint(rules, { canConfigure = false } = {}) {
   if (!rules) return UPLOAD_HINT_FALLBACK
   const labels = rules.allowedTypes.map((type) => UPLOAD_TYPE_LABELS[type])
-  if (!labels.length) return 'Nenhum tipo de arquivo está liberado para envio em Sistema > Configurações.'
+  if (!labels.length) {
+    return canConfigure
+      ? 'Nenhum tipo de arquivo está liberado para envio. Libere os tipos em Sistema > Configurações.'
+      : 'Nenhum tipo de arquivo está liberado para envio. Peça ao administrador para liberar os tipos em Sistema > Configurações.'
+  }
   const list = labels.length > 1 ? `${labels.slice(0, -1).join(', ')} ou ${labels.at(-1)}` : labels[0]
   return `${list.charAt(0).toUpperCase()}${list.slice(1)}, até ${String(rules.maxSizeMb).replace('.', ',')} MB por arquivo.`
 }
@@ -111,6 +122,7 @@ export default function BibliotecaPage() {
   const { data: list, loading, error, refetch } = useApi(courseId && className ? `/api/admin/library?courseId=${encodeURIComponent(courseId)}&studentClass=${encodeURIComponent(className)}` : null, [courseId, className])
   const { data: rulesData } = useApi(courseId ? '/api/admin/library/upload-rules' : null, [courseId])
   const uploadRules = useMemo(() => libraryUploadRules(rulesData), [rulesData])
+  const uploadBlocked = libraryUploadBlocked(uploadRules)
   const toast = useToast()
 
   const modules = useMemo(() => ((struct?.structure) || []).map((m) => ({ id: m.id, name: m.name || m.id })), [struct])
@@ -201,6 +213,19 @@ export default function BibliotecaPage() {
     setName((current) => (!current || (file && current === file.name) ? (next ? next.name : '') : current))
     setFile(next)
     clearError('file')
+  }
+
+  // Nova escolha (pelo botão ou soltando um arquivo), antes de o FileDrop conferir o
+  // arquivo: o erro de antes sai (senão escondia o motivo da recusa nova) e o arquivo de
+  // antes também, como no seletor do sistema, com o Nome que o acompanhava. Se o novo for
+  // recusado (tipo, tamanho), não fica nenhum escolhido (A10 ajuste 2: o de antes continuava
+  // escolhido e era ele que o "Adicionar" enviava).
+  function newPick() {
+    clearError('file')
+    if (!file) return
+    const previous = file.name
+    setName((current) => (current === previous ? '' : current))
+    setFile(null)
   }
 
   function chooseKind(next) {
@@ -357,13 +382,12 @@ export default function BibliotecaPage() {
               máximo são os de Sistema > Configurações (GET /api/admin/library/upload-rules),
               à vista e conferidos antes de enviar; o servidor confere de novo no envio. */}
           {!editingId && kind === 'file' && (
-            // Nova escolha ou arquivo solto: o erro de antes sai antes de o FileDrop conferir o
-            // arquivo, senão ele escondia o motivo da recusa nova (tipo, tamanho).
-            <div data-field="file" className="sm:col-span-2" onChangeCapture={() => clearError('file')}
-              onDropCapture={(event) => { if (isFileDrag(event)) clearError('file') }}>
-              <FileDrop id="lib-file" label="Arquivo" description={libraryUploadHint(uploadRules)}
+            // Nova escolha ou arquivo solto: o arquivo e o erro de antes saem (newPick).
+            <div data-field="file" className="sm:col-span-2" onChangeCapture={(event) => { if (event.target.files?.length) newPick() }}
+              onDropCapture={(event) => { if (!busy && !uploadBlocked && isFileDrag(event)) newPick() }}>
+              <FileDrop id="lib-file" label="Arquivo" description={libraryUploadHint(uploadRules, { canConfigure: canRestore })}
                 accept={uploadRules?.accept || undefined} maxBytes={uploadRules?.maxBytes}
-                value={file ? [file] : []} onFiles={chooseFile} error={errors.file} disabled={busy} />
+                value={file ? [file] : []} onFiles={chooseFile} error={errors.file} disabled={busy || uploadBlocked} />
             </div>
           )}
           <Select label="Matéria (módulo)" value={moduleId} onChange={(e) => setModuleId(e.target.value)}>
@@ -384,7 +408,7 @@ export default function BibliotecaPage() {
           <option value="course">Todas as turmas do curso</option>
         </Select>
         {editingId && <p className="text-xs text-subtle">Na edição você altera nome, matéria, tags, descrição e (para link) a URL. Para trocar um arquivo, exclua e crie de novo.</p>}
-        <div className="flex justify-end"><Button icon={editingId ? Save : (kind === 'file' ? Upload : Link2)} loading={busy} onClick={submit}>{editingId ? 'Salvar alterações' : 'Adicionar à biblioteca'}</Button></div>
+        <div className="flex justify-end"><Button icon={editingId ? Save : (kind === 'file' ? Upload : Link2)} loading={busy} disabled={!editingId && kind === 'file' && uploadBlocked} onClick={submit}>{editingId ? 'Salvar alterações' : 'Adicionar à biblioteca'}</Button></div>
       </Card>
       </div>
 

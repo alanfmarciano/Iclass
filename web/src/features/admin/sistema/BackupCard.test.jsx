@@ -317,9 +317,11 @@ describe('[UC-MATERIAL-202] BackupCard: arquivo para restaurar pelo FileDrop', (
     expect(mocks.toast.error).not.toHaveBeenCalled()
     // O arquivo recusado continua escolhido (para o professor ver qual foi); escolher outro tira o erro.
     expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('backup-antigo.zip')
-    // Soltar um arquivo de outro tipo: a recusa de antes não esconde o motivo da nova.
+    // Soltar um arquivo de outro tipo: a recusa de antes não esconde o motivo da nova, e o
+    // arquivo de antes sai da seleção (ajuste 2).
     dropOn(zone, fileOf('anotacoes.txt', { type: 'text/plain' }))
     expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('“anotacoes.txt” não é de um tipo aceito (aceitos: .json, .zip).')
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
     await user.upload(input, fileOf('backup-novo.zip', { size: 4096, type: 'application/zip' }))
     expect(container.querySelector('#backup-arquivo-erro')).toBeNull()
 
@@ -327,5 +329,40 @@ describe('[UC-MATERIAL-202] BackupCard: arquivo para restaurar pelo FileDrop', (
     await user.click(screen.getByRole('button', { name: 'Conferir backup' }))
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Um backup está em andamento. Tente de novo em instantes.'))
     expect(container.querySelector('#backup-arquivo-erro')).toBeNull()
+  })
+
+  // Ajuste 2 do A10: com um backup escolhido, escolher outro arquivo que o FileDrop recusa
+  // (tipo, tamanho) mostrava o erro do novo, mas o de antes continuava escolhido e "Conferir
+  // backup" mandava o arquivo que o administrador tinha trocado.
+  it('trocar por um arquivo recusado tira o de antes e desliga "Conferir backup"', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    const { container } = render(<BackupCard isAdmin />)
+    const zone = screen.getByRole('group', { name: 'Arquivo de backup' })
+    const input = container.querySelector('input[type="file"]')
+    const conferir = screen.getByRole('button', { name: 'Conferir backup' })
+
+    // Pelo botão: o .txt recusado tira o backup.zip.
+    await user.upload(input, fileOf('backup.zip', { size: 2048, type: 'application/zip' }))
+    expect(conferir).toBeEnabled()
+    await user.upload(input, fileOf('notas.txt', { type: 'text/plain' }))
+    expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('“notas.txt” não é de um tipo aceito (aceitos: .json, .zip).')
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    expect(conferir).toBeDisabled()
+
+    // Soltando: o arquivo grande demais tira o escolhido.
+    await user.upload(input, fileOf('backup.zip', { size: 2048, type: 'application/zip' }))
+    expect(conferir).toBeEnabled()
+    dropOn(zone, fileOf('enorme.zip', { size: 9 * 1024 * 1024 * 1024, type: 'application/zip' }))
+    expect(container.querySelector('#backup-arquivo-erro')).toHaveTextContent('“enorme.zip” tem 9 GB; o limite é 8 GB.')
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    expect(conferir).toBeDisabled()
+    fireEvent.click(conferir)
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    // Arrastar texto (sem arquivo) não mexe na seleção.
+    await user.upload(input, fileOf('backup.zip', { size: 2048, type: 'application/zip' }))
+    fireEvent.drop(zone, { dataTransfer: { types: ['text/plain'], files: [], items: [] } })
+    expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('backup.zip')
+    expect(conferir).toBeEnabled()
   })
 })

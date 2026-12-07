@@ -90,6 +90,32 @@ test('[UC-MATERIAL-204] o professor sem acesso às configurações lê o limite 
     assert.equal(res.body.maxBytes, settingsUtil.getSettings().upload.maxSizeMb * MB);
 });
 
+// Ajuste 2 do A10: sem nenhum tipo liberado, o accept vinha vazio, que no seletor quer dizer
+// "qualquer arquivo"; o arquivo só era recusado depois de enviado inteiro.
+test('[UC-MATERIAL-204] nenhum tipo liberado: accept null (nada a escolher) e o envio recusa', async () => {
+    db.memory.config.settings = { upload: { maxSizeMb: 5, allowedTypes: [] } };
+    let res = await as('prof', request(app).get('/api/admin/library/upload-rules'));
+    assert.equal(res.status, 200, res.body.error);
+    assert.deepEqual(res.body, { success: true, maxSizeMb: 5, maxBytes: 5 * MB, allowedTypes: [], accept: null });
+    // O envio confere a mesma regra: nada passa.
+    const upload = await as('prof', request(app).post('/api/admin/library/upload'))
+        .field('courseId', COURSE).field('studentClass', '1DES').field('scope', 'class')
+        .attach('file', Buffer.from('%PDF-1.4\n%%EOF\n'), { filename: 'aula.pdf', contentType: 'application/pdf' });
+    assert.equal(upload.status, 400);
+    assert.equal(upload.body.error, 'Tipo de arquivo não permitido nas configurações.');
+    assert.deepEqual(db.memory.library, []);
+
+    // Tipo que o servidor não conhece não conta como liberado.
+    db.memory.config.settings = { upload: { allowedTypes: ['executavel'] } };
+    res = await as('prof', request(app).get('/api/admin/library/upload-rules'));
+    assert.deepEqual({ allowedTypes: res.body.allowedTypes, accept: res.body.accept }, { allowedTypes: [], accept: null });
+
+    // Com "outros tipos" liberado, o vazio quer dizer qualquer arquivo.
+    db.memory.config.settings = { upload: { allowedTypes: ['other'] } };
+    res = await as('prof', request(app).get('/api/admin/library/upload-rules'));
+    assert.deepEqual({ allowedTypes: res.body.allowedTypes, accept: res.body.accept }, { allowedTypes: ['other'], accept: '' });
+});
+
 test('[UC-MATERIAL-204] as extensões de cada tipo são as que o envio confere (settings.extCategory)', () => {
     for (const [type, extensions] of Object.entries(LIBRARY_TYPE_EXTENSIONS)) {
         assert.ok(extensions.length > 0, type);

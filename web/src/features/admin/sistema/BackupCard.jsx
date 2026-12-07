@@ -434,6 +434,15 @@ export function BackupCard({ isAdmin }) {
     setFile(files[0] || null)
     setFileError('')
   }
+  // Nova escolha (pelo botão ou soltando um arquivo), antes de o FileDrop conferir o
+  // arquivo: a recusa de antes sai (senão escondia o motivo da recusa nova) e o arquivo de
+  // antes também, como no seletor do sistema. Se o novo for recusado (tipo, tamanho), não
+  // fica nenhum escolhido e "Conferir backup" desliga (A10 ajuste 2: o de antes continuava
+  // escolhido, e a conferência mandava um arquivo que o administrador tinha trocado).
+  function newPick() {
+    setFileError('')
+    setFile(null)
+  }
   async function check() {
     if (!file) return showFileError('Escolha o arquivo de backup.')
     const fd = new FormData(); fd.append('file', file)
@@ -502,10 +511,10 @@ export function BackupCard({ isAdmin }) {
           <p className="text-xs text-muted">{NETWORK_KEPT_NOTE}</p>
           {/* Seletor de arquivo único do painel (FileDrop, contrato C5 do G4: UXI-14): botão de
               verdade, arrastar e soltar, tipo e tamanho conferidos antes de enviar. */}
-          {/* Nova escolha ou arquivo solto: a recusa de antes sai antes de o FileDrop conferir o
-              arquivo, senão ela escondia o motivo da recusa nova. */}
-          <div data-field="file" onChangeCapture={() => setFileError('')}
-            onDropCapture={(event) => { if (isFileDrag(event)) setFileError('') }}>
+          {/* Nova escolha ou arquivo solto: o arquivo de antes e a recusa dele saem antes de o
+              FileDrop conferir o novo (newPick). */}
+          <div data-field="file" onChangeCapture={(event) => { if (event.target.files?.length) newPick() }}
+            onDropCapture={(event) => { if (!checking && !busy && isFileDrag(event)) newPick() }}>
             <FileDrop id="backup-arquivo" label="Arquivo de backup" description="Arquivo .zip ou .json de um backup do IClass, até 8 GB."
               accept={RESTORE_FILE_ACCEPT} maxBytes={RESTORE_FILE_MAX_BYTES} value={file ? [file] : []}
               onFiles={chooseFile} error={fileError} disabled={checking || busy} />

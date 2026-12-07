@@ -54,13 +54,17 @@ function _libFileType(ext) {
 // limite e os tipos antes de o professor escolher o arquivo e conferi-los antes de enviar:
 // são os de Sistema > Configurações (settings.upload), que o professor não lê (o GET
 // /api/admin/settings pede system.manage). O envio continua conferido aqui no servidor.
-// accept vai para o seletor de arquivo: vazio quando 'other' (qualquer tipo) está liberado.
+// accept vai para o seletor de arquivo: vazio (qualquer tipo, como o input sem accept) só
+// quando 'other' está liberado; null quando nenhum tipo está, porque aí o envio recusa
+// tudo e a tela não deixa escolher arquivo (A10 ajuste 2: o vazio fazia o seletor aceitar
+// qualquer arquivo, que só era recusado depois de enviado inteiro).
 function libraryUploadRules() {
     const upload = settingsUtil.getSettings().upload || {};
     const maxSizeMb = Number(upload.maxSizeMb) || 50;
     const known = new Set([...Object.keys(LIBRARY_TYPE_EXTENSIONS), 'other']);
     const allowedTypes = (Array.isArray(upload.allowedTypes) ? upload.allowedTypes : []).filter(type => known.has(type));
-    const accept = allowedTypes.includes('other') ? '' : allowedTypes.flatMap(type => LIBRARY_TYPE_EXTENSIONS[type] || []).join(',');
+    const accept = !allowedTypes.length ? null
+        : allowedTypes.includes('other') ? '' : allowedTypes.flatMap(type => LIBRARY_TYPE_EXTENSIONS[type] || []).join(',');
     return { maxSizeMb, maxBytes: maxSizeMb * 1024 * 1024, allowedTypes, accept };
 }
 

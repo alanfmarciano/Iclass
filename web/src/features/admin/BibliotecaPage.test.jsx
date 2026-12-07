@@ -17,7 +17,7 @@ vi.mock('../../context/ToastProvider', () => ({ useToast: () => mocks.toast }))
 vi.mock('../../context/AuthProvider', () => ({ useAuth: () => ({ auth: mocks.auth }) }))
 vi.mock('../../hooks/useAdminWorkspace', () => ({ useAdminWorkspace: () => ({ courseId: 'DES', courseName: 'Técnico em TI', className: '1DES' }) }))
 
-import BibliotecaPage, { libraryDeleteConfirmation, libraryUploadHint, libraryUploadRules } from './BibliotecaPage'
+import BibliotecaPage, { libraryDeleteConfirmation, libraryUploadBlocked, libraryUploadHint, libraryUploadRules } from './BibliotecaPage'
 
 // Itens como o GET /api/admin/library devolve para a turma 1DES: os do curso inteiro (sem
 // studentClass), os só da turma e a cópia da turma de um item do curso (sourceLibraryId).
@@ -345,6 +345,53 @@ describe('[UC-MATERIAL-202] Biblioteca do professor: arquivo pelo FileDrop', () 
     expect(screen.getByLabelText('Nome')).toHaveValue('')
   })
 
+  // Ajuste 2 do A10: com um arquivo escolhido, escolher outro que o FileDrop recusa (tipo,
+  // tamanho) mostrava o erro do novo, mas o de antes continuava escolhido, e era ele que o
+  // "Adicionar" enviava. O seletor do sistema troca a seleção a cada escolha.
+  it('trocar por um arquivo recusado tira o de antes: nada fica escolhido e nada é enviado', async () => {
+    mocks.rules = { success: true, maxSizeMb: 5, maxBytes: 5 * 1024 * 1024, allowedTypes: ['pdf', 'image'], accept: '.pdf,.jpg,.jpeg,.png,.gif,.webp,.svg' }
+    const user = userEvent.setup({ applyAccept: false })
+    const { container } = render(<BibliotecaPage />)
+    await screen.findByText('Lógica de programação')
+    const zone = screen.getByRole('group', { name: 'Arquivo' })
+    await waitFor(() => expect(zone).toHaveAccessibleDescription('PDF ou imagem, até 5 MB por arquivo.'))
+    const input = container.querySelector('input[type="file"]')
+    const nome = screen.getByLabelText('Nome')
+    const adicionar = screen.getByRole('button', { name: 'Adicionar à biblioteca' })
+
+    // Pelo botão: o .docx recusado tira o resumo.pdf e o Nome que veio dele.
+    await user.upload(input, fileOf('resumo.pdf', { size: 2048 }))
+    expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('resumo.pdf')
+    expect(nome).toHaveValue('resumo.pdf')
+    await user.upload(input, fileOf('notas.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }))
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('“notas.docx” não é de um tipo aceito')
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    expect(nome).toHaveValue('')
+    await user.click(adicionar)
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('Escolha um arquivo.')
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    // Soltando: o PDF grande demais tira o escolhido; o Nome digitado à mão fica.
+    await user.upload(input, fileOf('resumo.pdf', { size: 2048 }))
+    await user.clear(nome)
+    await user.type(nome, 'Resumo da aula')
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [fileOf('slides.pdf', { size: 6 * 1024 * 1024 })], items: [] } })
+    expect(container.querySelector('#lib-file-erro')).toHaveTextContent('“slides.pdf” tem 6 MB; o limite é 5 MB.')
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    expect(nome).toHaveValue('Resumo da aula')
+    await user.click(adicionar)
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    // Arrastar texto (sem arquivo) não mexe na seleção.
+    await user.upload(input, fileOf('resumo.pdf', { size: 2048 }))
+    fireEvent.drop(zone, { dataTransfer: { types: ['text/plain'], files: [], items: [] } })
+    expect(screen.getByRole('list', { name: 'Arquivo escolhido' })).toHaveTextContent('resumo.pdf')
+    mocks.post.mockResolvedValueOnce({ success: true })
+    await user.click(adicionar)
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('Material adicionado'))
+    expect(mocks.post.mock.calls.at(-1)[1].get('file').name).toBe('resumo.pdf')
+  })
+
   it('outro erro do envio (sem rede) continua no aviso geral', async () => {
     const user = userEvent.setup()
     const { container } = render(<BibliotecaPage />)
@@ -520,7 +567,40 @@ describe('[UC-MATERIAL-204] Biblioteca do professor: limite e tipos do envio à 
       .toEqual({ maxSizeMb: 20, maxBytes: 20 * 1024 * 1024, allowedTypes: ['zip'], accept: '.zip,.rar,.7z' })
     expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 20, maxBytes: 1, allowedTypes: ['zip'] }))).toBe('ZIP, até 20 MB por arquivo.')
     expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 1.5, maxBytes: 1, allowedTypes: ['image', 'video'] }))).toBe('Imagem ou vídeo, até 1,5 MB por arquivo.')
-    expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 50, maxBytes: 1, allowedTypes: [] }))).toBe('Nenhum tipo de arquivo está liberado para envio em Sistema > Configurações.')
+    expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 50, maxBytes: 1, allowedTypes: [], accept: null })))
+      .toBe('Nenhum tipo de arquivo está liberado para envio. Peça ao administrador para liberar os tipos em Sistema > Configurações.')
+    expect(libraryUploadHint(libraryUploadRules({ maxSizeMb: 50, maxBytes: 1, allowedTypes: [], accept: null }), { canConfigure: true }))
+      .toBe('Nenhum tipo de arquivo está liberado para envio. Libere os tipos em Sistema > Configurações.')
+    expect(libraryUploadBlocked(libraryUploadRules({ maxSizeMb: 50, maxBytes: 1, allowedTypes: [], accept: null }))).toBe(true)
+    expect(libraryUploadBlocked(libraryUploadRules({ maxSizeMb: 50, maxBytes: 1, allowedTypes: ['estranho'], accept: '' }))).toBe(true)
+    expect(libraryUploadBlocked(libraryUploadRules({ maxSizeMb: 50, maxBytes: 1, allowedTypes: ['other'], accept: '' }))).toBe(false)
+    // Sem as regras (consulta falhou), o servidor confere no envio: nada desligado.
+    expect(libraryUploadBlocked(null)).toBe(false)
+  })
+
+  // Ajuste 2 do A10: sem nenhum tipo liberado em Sistema > Configurações, o accept vinha
+  // vazio e o seletor aceitava qualquer arquivo, embora o texto dissesse "Nenhum tipo de
+  // arquivo está liberado"; o arquivo só era recusado depois de enviado inteiro.
+  it('nenhum tipo liberado: "Escolher arquivo" e "Adicionar" desligados, o texto diz quem libera, e o link continua', async () => {
+    mocks.rules = { success: true, maxSizeMb: 50, maxBytes: 50 * 1024 * 1024, allowedTypes: [], accept: null }
+    mocks.auth = { accountRole: 'professor' }
+    const { container } = render(<BibliotecaPage />)
+    await screen.findByText('Lógica de programação')
+    const zone = screen.getByRole('group', { name: 'Arquivo' })
+    await waitFor(() => expect(zone).toHaveAccessibleDescription('Nenhum tipo de arquivo está liberado para envio. Peça ao administrador para liberar os tipos em Sistema > Configurações.'))
+    expect(within(zone).getByRole('button', { name: 'Escolher arquivo' })).toBeDisabled()
+    expect(container.querySelector('input[type="file"]')).toBeDisabled()
+    const adicionar = screen.getByRole('button', { name: 'Adicionar à biblioteca' })
+    expect(adicionar).toBeDisabled()
+    // Soltar um arquivo não escolhe nada.
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [fileOf('aula.pdf')], items: [] } })
+    expect(screen.queryByRole('list', { name: 'Arquivo escolhido' })).not.toBeInTheDocument()
+    fireEvent.click(adicionar)
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    // O link não depende dos tipos de arquivo.
+    fireEvent.click(screen.getByRole('button', { name: 'Link / Vídeo' }))
+    expect(screen.getByRole('button', { name: 'Adicionar à biblioteca' })).toBeEnabled()
   })
 })
 
