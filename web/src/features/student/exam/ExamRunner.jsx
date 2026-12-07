@@ -37,7 +37,9 @@ import {
 import { fmtGrade } from '../../../lib/grades'
 import { useOnReconnect } from '../../../hooks/useServerConnection'
 import { isAltGrTyping, isAnswerEditingShortcut, isAnswerFieldContextMenu, isAnswerTextField, keystrokeNotice, normalizeKeystrokeMode, shouldRecordKeystroke } from './keystrokePolicy'
-import { focusExitNotice, focusExitPauses, normalizeFocusRule, sessionPolicyNotice } from './examRuleNotices'
+import { focusExitPauses, normalizeFocusRule, sessionPolicyNotice } from './examRuleNotices'
+import { FOCUS_EXIT_DETAILS, useExamFocusReturn } from './useExamFocusReturn'
+import { ExamFocusPause, FocusExitNotice } from './ExamFocusPause'
 
 // A cada sincronização (4 s) as respostas que mudaram desde o último salvamento vão
 // junto para o servidor: encerrar a aplicação ou perder a rede custa poucos segundos.
@@ -701,6 +703,12 @@ function ExamRunnerScreen() {
     return !!fullscreenElement()
   }, [])
 
+  // Volta à prova dentro do prazo da aplicação (C3 ajuste 1; useExamFocusReturn.js): a saída
+  // registrada pausa e a pausa mostra o prazo; a volta ('exam_return') destrava pelo servidor.
+  const logActivity = (eventType, details) => api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType, details })
+  const focusReturn = useExamFocusReturn({ phase, lockReason, focusRule: cfg?.focusRule, noFullscreen, logActivity, enterFullscreen, onUnlocked: () => { setPhase((p) => (p === 'paused' ? 'active' : p)); syncRef.current?.() } })
+  const noteFocusExit = focusReturn.noteExit
+
   // Captura do histórico de digitação + bloqueio de atalhos perigosos (só na fase ativa).
   useEffect(() => {
     if (phase !== 'active') return
@@ -784,8 +792,8 @@ function ExamRunnerScreen() {
       // Recarga da atualização do IClass: a saída da tela cheia da descarga não é do aluno.
       if (!active && phase === 'active' && !submittedRef.current && !updateReloadPending()) {
         flushKeystrokes()
-        api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType: 'fullscreen_exit', details: 'Saiu do modo tela cheia da prova' }).catch(() => {})
-        if (focusExitPauses(focusRuleRef.current)) setPhase('paused')
+        const exit = api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType: 'fullscreen_exit', details: FOCUS_EXIT_DETAILS.fullscreen }).catch(() => null)
+        if (focusExitPauses(focusRuleRef.current)) { noteFocusExit(exit); setPhase('paused') }
       }
     }
     // O Safari do iPad antigo só emite o evento com prefixo.
@@ -795,7 +803,7 @@ function ExamRunnerScreen() {
       document.removeEventListener('fullscreenchange', onFsChange)
       document.removeEventListener('webkitfullscreenchange', onFsChange)
     }
-  }, [phase, email, studentClass, courseId, examKey, applicationId, attemptId, flushKeystrokes])
+  }, [phase, email, studentClass, courseId, examKey, applicationId, attemptId, flushKeystrokes, noteFocusExit])
 
   // Aparelho sem tela cheia: registra uma vez por tentativa para o professor (Monitor).
   // Não pausa a prova; perder o foco ou esconder a aba continua pausando.
@@ -815,18 +823,18 @@ function ExamRunnerScreen() {
       // Envio já saiu (a tela segue nas questões até a resposta chegar): a tentativa
       // está sendo entregue, então perder o foco agora não é saída da prova.
       if (submittedRef.current) return
-      api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType, details }).catch(() => {})
-      if (focusExitPauses(focusRuleRef.current)) setPhase('paused')
+      const exit = api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType, details }).catch(() => null)
+      if (focusExitPauses(focusRuleRef.current)) { noteFocusExit(exit); setPhase('paused') }
     }
-    const onBlur = () => report('tab_blur', 'Janela perdeu o foco')
-    const onVis = () => { if (document.hidden) report('tab_blur', 'Aba oculta') }
+    const onBlur = () => report('tab_blur', FOCUS_EXIT_DETAILS.blur)
+    const onVis = () => { if (document.hidden) report('tab_blur', FOCUS_EXIT_DETAILS.hidden) }
     window.addEventListener('blur', onBlur)
     document.addEventListener('visibilitychange', onVis)
     return () => {
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [phase, email, studentClass, courseId, examKey, applicationId, attemptId])
+  }, [phase, email, studentClass, courseId, examKey, applicationId, attemptId, noteFocusExit])
 
   useEffect(() => {
     if (phase !== 'active') return
@@ -1588,7 +1596,7 @@ function ExamRunnerScreen() {
         )}
         <ul className="mt-5 space-y-2 text-sm text-muted list-disc pl-5">
           <li>Suas respostas são salvas automaticamente durante a prova.</li>
-          <li data-testid="focus-notice">{focusExitNotice(cfg?.focusRule, { noFullscreen })}</li>
+          <li data-testid="focus-notice"><FocusExitNotice rule={cfg?.focusRule} noFullscreen={noFullscreen} /></li>
           <li data-testid="keystroke-notice">{keystrokeNotice(cfg?.keystrokeMode, proctoringRetentionDays)}</li>
           <li data-testid="session-notice">{sessionPolicyNotice(cfg?.sessionPolicy)}</li>
           <li>Durante a prova, o menu do portal fica indisponível. Sair da prova (pelo botão Sair ou pelo voltar do navegador) pede confirmação, fica registrado para o professor e bloqueia a prova até a liberação dele.</li>
@@ -1645,20 +1653,8 @@ function ExamRunnerScreen() {
     </Center>
   )
 
-  if (phase === 'paused') return withInstructorMessage(
-    <div className="fixed inset-0 z-[9999] grid place-items-center bg-bg/95 backdrop-blur-sm p-4">
-      <div className="text-center max-w-md">
-        <div className="w-16 h-16 grid place-items-center rounded-full bg-danger-soft text-danger mb-4 mx-auto"><ShieldAlert size={32} /></div>
-        <h2 className="text-xl font-bold text-text">Prova pausada</h2>
-        {lockReason === 'session_replaced'
-          ? <p className="text-sm text-muted mt-2">Esta prova foi aberta em outro aparelho com a sua conta. Por segurança, a prova foi pausada e o instrutor foi notificado.</p>
-          : <p className="text-sm text-muted mt-2">Detectamos que você saiu da tela cheia, da aba ou da janela da prova. Por segurança, a prova foi pausada e o instrutor foi notificado.</p>}
-        <p className="text-sm text-muted mt-2">Aguarde a liberação do instrutor para continuar. Suas respostas foram salvas.</p>
-        <div className="mt-4 flex items-center justify-center gap-2 text-warning"><Loader2 className="w-4 h-4 animate-spin" /> <span className="text-sm">Aguardando liberação...</span></div>
-        <Button className="mt-6" variant="secondary" icon={ArrowLeft} onClick={leaveToExamList}>Sair e voltar às provas</Button>
-      </div>
-    </div>
-  )
+  // Pausa pela saída da tela: prazo para voltar sem o professor e "Voltar à prova" (C3 ajuste 1).
+  if (phase === 'paused') return withInstructorMessage(<ExamFocusPause lockReason={lockReason} focusReturn={focusReturn} rule={cfg?.focusRule} onLeave={leaveToExamList} />)
 
   if (phase === 'active' && !isFullscreen && !noFullscreen) return withInstructorMessage(
     <div className="fixed inset-0 z-[9999] grid place-items-center bg-bg/95 backdrop-blur-sm p-4">

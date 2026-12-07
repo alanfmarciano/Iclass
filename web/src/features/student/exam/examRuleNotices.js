@@ -1,6 +1,7 @@
 // Regras da aplicação que a tela da prova lê no sync (onlineExamConfigs[examKey], montado
 // por backend/utils/studentExamRules.js) e os textos das instruções que dependem delas.
 // Separado do ExamRunner.jsx (R8: o arquivo está no teto) no C3.
+import { plural } from '../../../lib/plural'
 
 // O que as instruções dizem do aparelho e da rede (P3-S13, D28): o IP e o aparelho de cada
 // entrada na conta ficam registrados; entrar em outro aparelho trava a prova ('travar', o
@@ -37,19 +38,45 @@ export function focusExitPauses(rule) {
   return normalizeFocusRule(rule).accommodation !== true
 }
 
-// O item das instruções sobre sair da tela da prova. noFullscreen: o aparelho não tem
-// tela cheia (iPhone), a prova abre sem ela.
-export function focusExitNotice(rule, { noFullscreen = false } = {}) {
-  const { accommodation } = normalizeFocusRule(rule)
+// Prazo da volta em texto corrido: '30 segundos', '60 segundos', '2 minutos'.
+export function returnWindowText(seconds) {
+  const value = Number(seconds)
+  if (value >= 120 && value % 60 === 0) return `${value / 60} minutos`
+  return `${value} segundos`
+}
+
+// Quanto falta para voltar, na pausa: '45 s', '1 min 30 s', '2 min'.
+export function secondsLeftText(seconds) {
+  const value = Math.max(0, Math.ceil(Number(seconds) || 0))
+  if (value < 60) return `${value} s`
+  const minutes = Math.floor(value / 60)
+  const rest = value % 60
+  return rest ? `${minutes} min ${rest} s` : `${minutes} min`
+}
+
+// O item das instruções sobre sair da tela da prova, em partes (a 'tela cheia' do começo
+// vai em negrito na tela; focusExitNotice junta o texto). noFullscreen: o aparelho não tem
+// tela cheia (iPhone), a prova abre sem ela. Sem a acomodação, o texto diz o prazo da
+// aplicação para voltar sem o professor (C3 ajuste 1); com prazo 0, só o professor libera.
+export function focusExitNoticeParts(rule, { noFullscreen = false } = {}) {
+  const { returnSeconds, maxAutoReturns, accommodation } = normalizeFocusRule(rule)
   const lead = noFullscreen
-    ? 'Este aparelho não permite tela cheia: a prova abre sem ela e o professor é avisado.'
-    : 'A prova roda em tela cheia.'
+    ? [{ text: 'Este aparelho não permite ' }, { text: 'tela cheia', strong: true }, { text: ': a prova abre sem ela e o professor é avisado.' }]
+    : [{ text: 'A prova roda em ' }, { text: 'tela cheia', strong: true }, { text: '.' }]
+  const where = noFullscreen ? 'da aba ou da janela' : 'da tela cheia, da aba ou da janela'
+  let rest
   if (accommodation) {
-    return noFullscreen
-      ? `${lead} Como você usa programa de apoio, sair da aba ou da janela fica registrado para o professor, mas não pausa a prova.`
-      : `${lead} Como você usa programa de apoio, sair da tela cheia, da aba ou da janela fica registrado para o professor, mas não pausa a prova. Fora da tela cheia, as questões ficam ocultas até você voltar a ela.`
+    rest = noFullscreen
+      ? ` Como você usa programa de apoio, sair ${where} fica registrado para o professor, mas não pausa a prova.`
+      : ` Como você usa programa de apoio, sair ${where} fica registrado para o professor, mas não pausa a prova. Fora da tela cheia, as questões ficam ocultas até você voltar a ela.`
+  } else if (returnSeconds > 0 && maxAutoReturns > 0) {
+    rest = ` Se você sair ${where}, a prova pausa e o professor é avisado. Volte em até ${returnWindowText(returnSeconds)} e a prova continua sem esperar o professor (até ${plural(maxAutoReturns, 'vez', 'vezes')} nesta tentativa); depois do prazo, só ele libera. Vale também para a tela do celular que apaga: desbloqueie e volte dentro do prazo.`
+  } else {
+    rest = ` Sair ${where} é registrado e bloqueia a prova até a liberação do professor.`
   }
-  return noFullscreen
-    ? `${lead} Sair da aba ou da janela é registrado e bloqueia a prova até a liberação do professor.`
-    : `${lead} Sair da tela cheia, da aba ou da janela é registrado e bloqueia a prova até a liberação do professor.`
+  return [...lead, { text: rest }]
+}
+
+export function focusExitNotice(rule, options) {
+  return focusExitNoticeParts(rule, options).map((part) => part.text).join('')
 }

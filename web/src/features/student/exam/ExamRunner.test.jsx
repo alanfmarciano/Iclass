@@ -2604,3 +2604,145 @@ describe('[UC-FOCO-018] ExamRunner: regra de foco da aplicação', () => {
     expect(notice).toHaveTextContent('Este aparelho não permite tela cheia: a prova abre sem ela e o professor é avisado. Como você usa programa de apoio, sair da aba ou da janela fica registrado para o professor, mas não pausa a prova.')
   })
 })
+
+// Volta à prova dentro do prazo da aplicação (C3 ajuste 1; D8 e D12 do G1, contrato C4): a
+// pausa diz quanto falta, a volta à página (visível, com foco e em tela cheia) ou o "Voltar à
+// prova" mandam 'exam_return' depois da saída, e o servidor destrava sem o professor.
+describe('[UC-FOCO-021] ExamRunner: volta à prova dentro do prazo', () => {
+  // Servidor de mentira: a saída trava com o prazo da resposta, a volta destrava se pode.
+  function fakeServer({ rule = { returnSeconds: 60, maxAutoReturns: 3, accommodation: false }, exitResponse, returnResponse } = {}) {
+    const server = { locked: false, reason: '' }
+    apiMock.get.mockImplementation(async () => {
+      const response = syncResponse({ timerRemaining: 600 })
+      response.onlineExamConfigs[EXAM].focusRule = rule
+      if (server.locked) response.state = { ...response.state, focusLocked: true, focusLockedAt: Date.now(), focusLockReason: server.reason }
+      return response
+    })
+    apiMock.post.mockImplementation(async (url, body) => {
+      if (url !== '/api/student/log-activity') return { success: true }
+      if (['tab_blur', 'fullscreen_exit'].includes(body.eventType)) {
+        server.locked = true
+        server.reason = body.details
+        return exitResponse || { success: true, locked: true, returnSeconds: rule.returnSeconds || null, accommodation: false }
+      }
+      if (body.eventType === 'exam_return') {
+        const response = returnResponse || { success: true, locked: false, returnSeconds: null, accommodation: false }
+        server.locked = response.locked
+        return response
+      }
+      return { success: true }
+    })
+    return server
+  }
+
+  function pageFocus(focused) {
+    if (vi.isMockFunction(document.hasFocus)) document.hasFocus.mockReturnValue(focused)
+    else vi.spyOn(document, 'hasFocus').mockReturnValue(focused)
+  }
+
+  afterEach(() => {
+    if (vi.isMockFunction(document.hasFocus)) document.hasFocus.mockRestore()
+  })
+
+  it('saiu da janela: a pausa diz o prazo; ao voltar à página em tela cheia, a prova continua sem o professor', async () => {
+    fakeServer()
+    pageFocus(true)
+    renderRunner()
+    enterFullscreen()
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+
+    pageFocus(false)
+    act(() => { window.dispatchEvent(new Event('blur')) })
+    expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+    expect(await screen.findByText(/Volte à prova em até (1 min|59 s) para continuar sem esperar o professor/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Voltar à prova' })).toBeVisible()
+    expect(activityLogs('exam_return')).toHaveLength(0)
+
+    pageFocus(true)
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+    expect(activityLogs('exam_return')).toHaveLength(1)
+    expect(activityLogs('exam_return')[0][1]).toMatchObject({ attemptId: 'att-1', applicationId: 'app-1', details: 'Voltou à tela da prova' })
+    // A volta saiu depois da saída.
+    const calls = postsTo('/api/student/log-activity').map(([, body]) => body.eventType)
+    expect(calls.indexOf('tab_blur')).toBeLessThan(calls.indexOf('exam_return'))
+    expect(screen.queryByRole('heading', { name: 'Prova pausada' })).not.toBeInTheDocument()
+  })
+
+  it('saiu da tela cheia: "Voltar à prova" pede a tela cheia pelo toque e destrava', async () => {
+    const user = userEvent.setup()
+    fakeServer({ rule: { returnSeconds: 120, maxAutoReturns: 3, accommodation: false } })
+    pageFocus(true)
+    Element.prototype.requestFullscreen = vi.fn(async function requestFullscreen() { enterFullscreen() })
+    renderRunner()
+    enterFullscreen()
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+
+    delete document.fullscreenElement
+    act(() => { document.dispatchEvent(new Event('fullscreenchange')) })
+    expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+    expect(await screen.findByText(/Volte à prova em até (2 min|1 min 59 s)/)).toBeVisible()
+    // Página com foco, mas fora da tela cheia: a volta não sai sozinha.
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    expect(activityLogs('exam_return')).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: 'Voltar à prova' }))
+    expect(Element.prototype.requestFullscreen).toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+    expect(activityLogs('exam_return')).toHaveLength(1)
+    expect(activityLogs('fullscreen_exit')[0][1]).toMatchObject({ details: 'Saiu do modo tela cheia da prova' })
+  })
+
+  it('só o professor libera (prazo 0 ou passou do limite de voltas): a pausa diz isso, sem botão, e voltar à página não manda a volta', async () => {
+    fakeServer({ rule: { returnSeconds: 0, maxAutoReturns: 3, accommodation: false }, exitResponse: { success: true, locked: true, returnSeconds: null, accommodation: false } })
+    pageFocus(true)
+    renderRunner()
+    enterFullscreen()
+    expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+    pageFocus(false)
+    act(() => { window.dispatchEvent(new Event('blur')) })
+    expect(await screen.findByText(/Aguarde a liberação do professor para continuar/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Voltar à prova' })).not.toBeInTheDocument()
+    pageFocus(true)
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    expect(activityLogs('exam_return')).toHaveLength(0)
+    expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+  })
+
+  it('pausa que chega pela sincronização (página recarregada): saída da aba oferece "Voltar à prova" e o servidor decide; saída pelo botão Sair, não', async () => {
+    const user = userEvent.setup()
+    const server = fakeServer({ returnResponse: { success: true, locked: true, returnSeconds: null, accommodation: false } })
+    server.locked = true
+    server.reason = 'Aba oculta'
+    pageFocus(true)
+    Element.prototype.requestFullscreen = vi.fn(async function requestFullscreen() { enterFullscreen() })
+    renderRunner()
+    expect(await screen.findByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+    expect(screen.getByTestId('focus-return-status')).toHaveTextContent('Se você voltar dentro do prazo desta aplicação (60 segundos depois de sair), a prova continua sem esperar o professor.')
+    await user.click(screen.getByRole('button', { name: 'Voltar à prova' }))
+    expect(await screen.findByText(/Aguarde a liberação do professor para continuar/)).toBeVisible()
+    expect(activityLogs('exam_return')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Voltar à prova' })).not.toBeInTheDocument()
+    cleanup()
+
+    server.locked = true
+    server.reason = 'Aluno saiu usando o botão da prova'
+    renderRunner()
+    expect(await screen.findByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+    expect(screen.getByTestId('focus-return-status')).toHaveTextContent('Aguarde a liberação do professor para continuar.')
+    expect(screen.queryByRole('button', { name: 'Voltar à prova' })).not.toBeInTheDocument()
+  })
+
+  it('instruções: "tela cheia" em negrito e o prazo da aplicação para voltar sem o professor', async () => {
+    apiMock.get.mockResolvedValue((() => {
+      const response = syncResponse({ startedAt: null })
+      response.onlineExamConfigs[EXAM].focusRule = { returnSeconds: 120, maxAutoReturns: 3, accommodation: false }
+      return response
+    })())
+    renderRunner()
+    const notice = await screen.findByTestId('focus-notice')
+    expect(within(notice).getByText('tela cheia', { selector: 'strong' })).toBeVisible()
+    expect(notice).toHaveTextContent('Volte em até 2 minutos e a prova continua sem esperar o professor (até 3 vezes nesta tentativa); depois do prazo, só ele libera.')
+    expect(notice).not.toHaveTextContent('bloqueia a prova até a liberação do professor')
+  })
+})

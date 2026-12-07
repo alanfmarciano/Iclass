@@ -36,6 +36,8 @@ Se aparecer a faixa **Sem conexão com o servidor**, continue respondendo e não
 
 Faça a prova num aparelho só. Se você entrar com a sua conta em outro aparelho no meio da prova (ou sair da conta e entrar de novo), ela pode travar até o professor liberar, e o primeiro aparelho sai da conta. Se precisar trocar de computador no meio da prova, avise o professor: ele libera a prova no aparelho novo. Se a Wi-Fi do celular cair e voltar no mesmo aparelho (mesmo que ele ganhe outro endereço na rede), a prova não trava por isso. Fique na Wi-Fi da sala durante toda a prova: com os dados móveis o celular não chega ao IClass, e as respostas só são enviadas quando ele voltar para a Wi-Fi.
 
+**Saí da tela da prova e ela pausou.** Sair da tela cheia, da aba ou da janela da prova (ou deixar a tela do celular apagar) pausa a prova e avisa o professor. As instruções da prova dizem quanto tempo você tem para voltar. Dentro desse prazo, volte para a prova: em tela cheia ela continua sozinha; se não estiver em tela cheia, toque em **Voltar à prova**. A tela de pausa mostra quanto tempo ainda falta. Passado o prazo, a partir da 4ª saída na mesma tentativa ou se você saiu pelo botão **Sair**, espere o professor liberar.
+
 ## Aviso de conexão não segura e certificado {#conexao-segura}
 
 Quando a escola usa a conexão segura (o endereço começa com `https`), o navegador pode avisar que a conexão não é particular. Para o aviso sumir, instale o certificado da escola seguindo o guia da página [Certificado](/certificado). Na dúvida, peça ajuda ao professor.
