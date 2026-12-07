@@ -680,7 +680,7 @@ async function prepareServer() {
 // ---------------------------------------------------------------------------
 // Processo do servidor (H3c: CONF-12, OPS-06, OPS-07)
 // ---------------------------------------------------------------------------
-// Ordem do startServer (antes de tudo, a recusa do modo servidor mal configurado):
+// Ordem do startServer:
 // 1. tratadores de exceção não tratada, sinais e a mensagem do supervisor;
 // 2. conferência do build (ausente ou desatualizado: saída 2);
 // 3. a porta abre logo, com o handler de boot (porta ocupada: saída 2, antes de ler o
@@ -690,9 +690,12 @@ async function prepareServer() {
 //    tempo fora do ar, varredura do fim do tempo e heartbeat;
 // 5. o handler passa a ser o app (createApp), e o banner com os endereços sai só aqui.
 // O handler é trocável (createSwitchableHandler): o mesmo (req, res) => handler(req, res)
-// serve ao http e ao https na mesma porta (H6c, utils/dualListener.js); a porta, o TLS e
-// o nome na rede conforme o modo vêm de utils/serverStart.js.
+// serve ao http e ao https na mesma porta (H6c, utils/dualListener.js).
 const { EXIT_CODES } = serverLifecycle;
+// Tentativas a mais do listen com a porta ocupada, quando este processo nasceu de um
+// reinício: o processo anterior pode levar um instante para liberar a porta.
+const RELAUNCH_LISTEN_RETRIES = 5;
+const RELAUNCH_LISTEN_RETRY_MS = 1000;
 // Teto da gravação no desligamento depois de um erro fatal (o processo está em estado
 // incerto: grava o que der e sai).
 const FATAL_SHUTDOWN_SAVE_MS = 5000;
@@ -844,6 +847,37 @@ function failBoot(cause, err, options) {
     process.exit(failure.exitCode);
 }
 
+function listenOnce(server, port, host) {
+    return new Promise((resolve, reject) => {
+        const onError = err => {
+            server.off('listening', onListening);
+            reject(err);
+        };
+        const onListening = () => {
+            server.off('error', onError);
+            resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(port, host);
+    });
+}
+
+// Abre a porta. Porta ocupada logo depois de um reinício (supervisor ou o Reiniciar sem
+// supervisor): tenta mais 5 vezes, 1 s entre elas; nos outros casos falha na hora.
+async function listenWithRetry(server, port, host) {
+    const retries = serverLifecycle.supervisorInfo().relaunched ? RELAUNCH_LISTEN_RETRIES : 0;
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            await listenOnce(server, port, host);
+            return;
+        } catch (err) {
+            if (!err || err.code !== 'EADDRINUSE' || attempt >= retries) throw err;
+            await new Promise(resolve => setTimeout(resolve, RELAUNCH_LISTEN_RETRY_MS));
+        }
+    }
+}
+
 function printBanner(port) {
     // Cria um hyperlink clicável no terminal (OSC 8). Terminais modernos como
     // o Windows Terminal abrem a URL no navegador com Ctrl+Clique. Terminais
@@ -947,10 +981,10 @@ function refreshSecureConnection(server, addresses, reason, refreshFn = () => se
 
 // Nome na rede (A21c / P6-S8, D19): o responder mDNS (utils/mdnsResponder.js) anuncia
 // '<nome>.local' (settings.network.hostname, padrão iclass) com o IP de cada adaptador.
-// Quem desliga (modo servidor, TEST_MODE, ICLASS_MDNS=0, node --test) e a porta UDP (5353
-// ou ICLASS_MDNS_PORT) vêm de startup.nameServiceOptions (utils/serverStart.js). A falha
-// de abrir a porta deixa o estado 'indisponivel' e o servidor segue (o QR com o IP
-// continua valendo).
+// Desligado em TEST_MODE, com ICLASS_MDNS=0 e nos testes (node --test), a não ser com
+// ICLASS_MDNS=1; a porta UDP é a 5353 (ICLASS_MDNS_PORT troca, para testes e conferência
+// ao vivo). A falha de abrir a porta deixa o estado 'indisponivel' e o servidor segue (o
+// QR com o IP continua valendo).
 // Cada mudança de estado:
 // - certificado do servidor com o nome em uso (ativo) ou sem nome (desligado, conflito,
 //   indisponível), trocado a quente; durante a sondagem fica o de antes;
@@ -962,6 +996,27 @@ let nameConsoleReady = false;
 let lastNameConsoleKey = null;
 let lastNameConflictAuditAt = 0;
 let nameServiceStopping = false;
+
+// TEST_MODE, ICLASS_MDNS=0 e o `node --test` desligam; ICLASS_MDNS=1 liga (regras em
+// mdns.disabledByEnvironment).
+function mdnsDisabledBy() {
+    return mdns.disabledByEnvironment(process.env);
+}
+
+function mdnsPort() {
+    const raw = process.env.ICLASS_MDNS_PORT;
+    const value = Number(raw);
+    return raw !== undefined && raw !== '' && Number.isInteger(value) && value >= 0 && value <= 65535 ? value : mdns.MDNS_PORT;
+}
+
+// Só nos testes (TEST_MODE=1): ICLASS_TEST_MDNS_SINK=host:porta manda os pacotes do
+// anúncio para esse endereço em vez do grupo multicast (sem entrar no grupo), para o teste
+// do servidor de verdade ouvir a sondagem, o anúncio e a despedida sem depender da rede.
+function mdnsTestSink() {
+    if (process.env.TEST_MODE !== '1') return null;
+    const match = /^([0-9.]+):(\d+)$/.exec(String(process.env.ICLASS_TEST_MDNS_SINK || ''));
+    return match ? { joinMulticast: false, multicastAddress: match[1], multicastPort: Number(match[2]) } : null;
+}
 
 function nameForConsole(port) {
     return { ...mdns.service.status(), url: studentNameUrl(port) };
@@ -1012,9 +1067,11 @@ async function startNameService(port, server) {
         await mdns.service.start({
             hostname: network.hostname,
             enabled: network.mdns,
+            disabledBy: mdnsDisabledBy(),
+            port: mdnsPort(),
             onState: current => onNameState(port, server, current),
             onConflict: recordNameConflict,
-            ...startup.nameServiceOptions(),
+            ...(mdnsTestSink() || {}),
         });
     } catch (err) {
         logCrash('nome na rede', err);
@@ -1259,8 +1316,7 @@ function sendToSupervisor(message) {
 }
 
 async function startServer({ port = PORT, host } = {}) {
-    // Trilha N (N1b, utils/serverStart.js): modo servidor mal configurado não abre a porta
-    // (saída 2); no modo servidor, http simples no loopback, sem CA local, vigia nem mDNS.
+    // Trilha N (N1b, utils/serverStart.js): modo servidor mal configurado sai com 2 aqui.
     if (startup.refuseBadServerMode()) return null;
     installProcessHandlers();
     try {
@@ -1270,11 +1326,10 @@ async function startServer({ port = PORT, host } = {}) {
     }
 
     const handler = createSwitchableHandler(createBootApp());
-    const listener = startup.createListener(handler, { port });
-    warnCaRecreated(listener.tls);
-    serverInstance = listener.server;
+    // A porta conforme o modo: no local, http e https com a CA do H6c; no servidor, só http.
+    serverInstance = startup.createListener(handler, { port, onTls: warnCaRecreated });
     try {
-        await startup.listenWithRetry(serverInstance, Number(port), startup.listenHost(host));
+        await listenWithRetry(serverInstance, Number(port), startup.listenHost(host));
     } catch (err) {
         return failBoot('listen', err, { port });
     }
@@ -1305,7 +1360,7 @@ async function startServer({ port = PORT, host } = {}) {
     const resumed = restored || {};
     serverLifecycle.markReady({ sessionsRestored: { students: resumed.students || 0, admins: resumed.admins || 0, dropped: resumed.dropped || 0 } });
     // Nome na rede (A21c): depois da porta e dos dados (ordem do createApp, P6-S8).
-    await startNameService(actualPort, serverInstance);
+    await startup.startNameService(() => startNameService(actualPort, serverInstance));
     if (serverLifecycle.shutdownRequested()) return serverInstance;
     printBanner(actualPort);
     nameConsoleReady = true;

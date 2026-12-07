@@ -22,7 +22,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
@@ -41,6 +40,7 @@ const SERVER_ENV = Object.freeze({ ICLASS_MODO: 'servidor', ICLASS_URL_PUBLICA: 
 
 const serverMode = require('../../backend/utils/serverMode.js');
 const startup = require('../../backend/utils/serverStart.js');
+const mdns = require('../../backend/utils/mdnsResponder.js');
 const secureConnection = require('../../backend/utils/secureConnection.js');
 const db = require('../../backend/database.js');
 const runtimePaths = require('../../backend/runtimePaths.js');
@@ -112,7 +112,7 @@ test('[UC-SERVIDOR-005] ICLASS_URL_PUBLICA só com o nome de um site de verdade:
         // Revisão do N1b: o localdomain do próprio servidor, nomes e IPs só de dentro de uma
         // rede (ninguém chega pela internet nem há certificado do Let's Encrypt) e a porta 80.
         ['https://localhost.localdomain', /aponta para o próprio servidor/],
-        ['https://iclass.local', /é um endereço só de dentro de uma rede \(nome terminado em \.local, \.localdomain, \.lan, \.internal ou \.home\.arpa, ou IP de rede interna.*\), e os alunos de casa não chegam por ele\. Use o endereço do site na internet/],
+        ['https://iclass.local', /é um endereço só de dentro de uma rede \(nome terminado em \.local, \.localdomain, \.lan, \.internal, \.intranet, \.corp ou \.home\.arpa, ou IP de rede interna.*\), e os alunos de casa não chegam por ele\. Use o endereço do site na internet/],
         ['https://iclass.localdomain', /só de dentro de uma rede/],
         ['https://sala3.escola.lan', /só de dentro de uma rede/],
         ['https://iclass.internal', /só de dentro de uma rede/],
@@ -125,6 +125,14 @@ test('[UC-SERVIDOR-005] ICLASS_URL_PUBLICA só com o nome de um site de verdade:
         ['https://100.64.0.1', /só de dentro de uma rede/],
         ['https://224.0.0.251', /só de dentro de uma rede/],
         ['https://255.255.255.255', /só de dentro de uma rede/],
+        // Revisão 2 do N1b: .intranet, .corp e .invalid (nunca existem na internet) e as faixas
+        // dos protocolos (192.0.0.x) e de medição (198.18.x e 198.19.x).
+        ['https://iclass.escola.corp', /só de dentro de uma rede/],
+        ['https://iclass.intranet', /só de dentro de uma rede/],
+        ['https://iclass.invalid', /só de dentro de uma rede/],
+        ['https://192.0.0.8', /só de dentro de uma rede/],
+        ['https://198.18.0.1', /só de dentro de uma rede/],
+        ['https://198.19.255.254', /só de dentro de uma rede/],
         ['https://iclass.escola.com.br:80', /tem a porta 80, que é a do http \(o https usa a 443\)/],
         ['https://iclass.escola.com.br:080', /tem a porta 80/],
     ];
@@ -154,6 +162,11 @@ test('[UC-SERVIDOR-005] ICLASS_URL_PUBLICA só com o nome de um site de verdade:
         ['https://172.32.0.1', 'https://172.32.0.1', '172.32.0.1'],
         ['https://100.63.0.1', 'https://100.63.0.1', '100.63.0.1'],
         ['https://iclass.escola.test', 'https://iclass.escola.test', 'iclass.escola.test'],
+        ['https://iclass.corporativo.com.br', 'https://iclass.corporativo.com.br', 'iclass.corporativo.com.br'],
+        ['https://intranet.escola.com.br', 'https://intranet.escola.com.br', 'intranet.escola.com.br'],
+        ['https://192.0.1.1', 'https://192.0.1.1', '192.0.1.1'],
+        ['https://198.17.0.1', 'https://198.17.0.1', '198.17.0.1'],
+        ['https://198.20.0.1', 'https://198.20.0.1', '198.20.0.1'],
     ];
     for (const [address, publicUrl, publicHost] of accepted) {
         const config = serverMode.serverConfig({ ...SERVER_ENV, ICLASS_URL_PUBLICA: address });
@@ -172,6 +185,10 @@ test('[UC-SERVIDOR-005] a mensagem da recusa não repete a consulta nem o "#" do
         ['iclass.escola.com.br/?chave=segredo-da-consulta', 'ICLASS_URL_PUBLICA="iclass.escola.com.br/?..."'],
         ['http://iclass.escola.com.br/#segredo-do-fragmento', 'ICLASS_URL_PUBLICA="http://iclass.escola.com.br/#..."'],
         ['https://localhost/?token=segredo-da-consulta', 'ICLASS_URL_PUBLICA="https://localhost/?..."'],
+        // Revisão 2 do N1b: '?' e '#' escritos como %3F e %23 também cortam.
+        ['https://iclass.escola.com.br/sala%3Ftoken=segredo-da-consulta', 'ICLASS_URL_PUBLICA="https://iclass.escola.com.br/sala%3F..."'],
+        ['https://iclass.escola.com.br/sala%3ftoken=segredo-da-consulta', 'ICLASS_URL_PUBLICA="https://iclass.escola.com.br/sala%3f..."'],
+        ['https://iclass.escola.com.br/%23segredo-do-fragmento', 'ICLASS_URL_PUBLICA="https://iclass.escola.com.br/%23..."'],
     ];
     for (const [address, echo] of cases) {
         const refusal = serverMode.bootRefusal({ ...SERVER_ENV, ICLASS_URL_PUBLICA: address });
@@ -250,22 +267,23 @@ test('[UC-SERVIDOR-006] createListener: no modo servidor, http simples com os te
     const handler = (req, res) => res.end(req.socket.encrypted ? 'https' : 'http');
 
     const warnings = [];
-    const server = startup.createListener(handler, { port: 0, log: text => warnings.push(text) });
-    assert.equal(server.tls, null);
-    assert.ok(server.server instanceof http.Server, 'http.Server simples');
-    assert.equal(typeof server.server.updateTls, 'undefined', 'sem a porta dupla do H6c');
+    const tlsSeen = [];
+    const server = startup.createListener(handler, { port: 0, log: text => warnings.push(text), onTls: material => tlsSeen.push(material) });
+    assert.ok(server instanceof http.Server, 'http.Server simples');
+    assert.equal(typeof server.updateTls, 'undefined', 'sem a porta dupla do H6c');
+    assert.deepEqual(tlsSeen, [], 'sem material de TLS para o aviso da CA');
     assert.deepEqual(
-        { keepAliveTimeout: server.server.keepAliveTimeout, headersTimeout: server.server.headersTimeout, requestTimeout: server.server.requestTimeout },
+        { keepAliveTimeout: server.keepAliveTimeout, headersTimeout: server.headersTimeout, requestTimeout: server.requestTimeout },
         { keepAliveTimeout: 130000, headersTimeout: 135000, requestTimeout: 3600000 },
     );
     assert.equal(fs.existsSync(tlsDir), false, 'a pasta tls (CA local) não é criada no modo servidor');
     assert.equal(secureConnection.isAvailable(), false);
     assert.deepEqual(warnings, [], 'nem o aviso de "conexão segura indisponível"');
-    await startup.listenWithRetry(server.server, 0, startup.listenHost());
+    await new Promise(resolve => server.listen(0, startup.listenHost(), resolve));
     try {
-        assert.equal(server.server.address().address, '127.0.0.1');
+        assert.equal(server.address().address, '127.0.0.1');
         const body = await new Promise((resolve, reject) => {
-            http.get({ host: '127.0.0.1', port: server.server.address().port, path: '/', agent: false }, res => {
+            http.get({ host: '127.0.0.1', port: server.address().port, path: '/', agent: false }, res => {
                 let text = '';
                 res.on('data', chunk => { text += chunk; });
                 res.on('end', () => resolve({ text, keepAlive: res.headers['keep-alive'] }));
@@ -273,66 +291,55 @@ test('[UC-SERVIDOR-006] createListener: no modo servidor, http simples com os te
         });
         assert.equal(body.text, 'http');
     } finally {
-        server.server.closeAllConnections();
-        await new Promise(resolve => server.server.close(resolve));
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
     }
 
     setEnv({});
-    const local = startup.createListener(handler, { port: 0, log: text => warnings.push(text) });
+    const local = startup.createListener(handler, { port: 0, log: text => warnings.push(text), onTls: material => tlsSeen.push(material) });
     try {
-        assert.ok(local.tls && local.tls.cert, 'modo local: a CA e o certificado do servidor, como antes');
-        assert.equal(typeof local.server.updateTls, 'function', 'porta dupla http e https');
-        assert.equal(local.server.tlsEnabled(), true);
+        assert.equal(tlsSeen.length, 1, 'o startServer recebe o material (aviso da CA refeita), como antes');
+        assert.ok(tlsSeen[0] && tlsSeen[0].cert, 'modo local: a CA e o certificado do servidor, como antes');
+        assert.equal(typeof local.updateTls, 'function', 'porta dupla http e https');
+        assert.equal(local.tlsEnabled(), true);
         assert.equal(fs.existsSync(path.join(tlsDir, 'ca.crt.pem')), true, 'a CA local em DATA_DIR/tls');
-        assert.notEqual(local.server.httpServer.keepAliveTimeout, 130000, 'o modo local não ganha os tempos do proxy');
+        assert.notEqual(local.httpServer.keepAliveTimeout, 130000, 'o modo local não ganha os tempos do proxy');
     } finally {
         secureConnection.resetForTests();
     }
 });
 
-test('[UC-SERVIDOR-006] nameServiceOptions: no modo servidor o nome na rede fica desligado com o motivo "modo-servidor", mesmo com ICLASS_MDNS=1; no local, as regras de antes', () => {
+test('[UC-SERVIDOR-006] startNameService: no modo servidor o nome na rede fica desligado com o motivo "modo-servidor" (sem abrir a porta UDP), mesmo com ICLASS_MDNS=1; no local, o startNameService de sempre', async () => {
     setEnv({ ...SERVER_ENV, ICLASS_MDNS: '1', ICLASS_MDNS_PORT: '0' });
-    assert.deepEqual(startup.nameServiceOptions(), { disabledBy: 'modo-servidor', port: 0 });
+    const service = mdns.createService();
+    let localCalls = 0;
+    const status = await startup.startNameService(() => { localCalls += 1; }, {
+        service,
+        network: () => ({ hostname: 'sala3', mdns: true }),
+    });
+    try {
+        assert.equal(localCalls, 0, 'o responder do modo local (porta UDP 5353, anúncio na rede) não liga');
+        assert.equal(status.estado, 'desligado');
+        assert.equal(status.desligadoPor, 'modo-servidor');
+        assert.equal(status.porta, null, 'nenhuma porta UDP aberta');
+        assert.equal(status.configurado, 'sala3', 'o nome configurado continua na tela');
+        assert.equal(service.isStarted(), true);
+        // Trocar o nome em Sistema → Rede também não liga o anúncio.
+        const changed = await service.reconfigure({ hostname: 'sala4', enabled: true });
+        assert.equal(changed.estado, 'desligado');
+        assert.equal(changed.desligadoPor, 'modo-servidor');
+    } finally {
+        await service.stop();
+    }
     assert.equal(startup.watchesLocalNetwork(), false, 'sem o vigia de rede (que criaria a CA local)');
 
     setEnv({});
     assert.equal(startup.watchesLocalNetwork(), true);
-    assert.deepEqual(startup.nameServiceOptions({}), { disabledBy: null, port: 5353 });
-    assert.deepEqual(startup.nameServiceOptions({ ICLASS_MDNS: '0' }), { disabledBy: 'modo-teste', port: 5353 });
-    assert.deepEqual(startup.nameServiceOptions({ TEST_MODE: '1' }), { disabledBy: 'modo-teste', port: 5353 });
-    assert.deepEqual(startup.nameServiceOptions({ ICLASS_MDNS: '1', ICLASS_MDNS_PORT: '15353' }), { disabledBy: null, port: 15353 });
-    assert.deepEqual(startup.nameServiceOptions({ ICLASS_MDNS_PORT: '99999' }), { disabledBy: null, port: 5353 });
-    assert.deepEqual(startup.nameServiceOptions({ ICLASS_MDNS: '1', TEST_MODE: '1', ICLASS_TEST_MDNS_SINK: '127.0.0.1:4567' }), {
-        disabledBy: null, port: 5353, joinMulticast: false, multicastAddress: '127.0.0.1', multicastPort: 4567,
+    const result = await startup.startNameService(() => { localCalls += 1; return 'do-server.js'; }, {
+        service: { start: () => assert.fail('no modo local quem liga é o startNameService do server.js') },
     });
-    assert.deepEqual(startup.nameServiceOptions({ ICLASS_MDNS: '1', ICLASS_TEST_MDNS_SINK: '127.0.0.1:4567' }), { disabledBy: null, port: 5353 }, 'o destino de teste só com TEST_MODE');
-});
-
-test('[UC-SERVIDOR-006] listenWithRetry: porta ocupada falha na hora; logo depois de um reinício, tenta de novo até a porta liberar', async () => {
-    const holder = net.createServer();
-    await new Promise(resolve => holder.listen(0, '127.0.0.1', resolve));
-    const port = holder.address().port;
-    const first = http.createServer();
-    await assert.rejects(startup.listenWithRetry(first, port, '127.0.0.1'), { code: 'EADDRINUSE' });
-
-    setEnv({ ...SERVER_ENV, ICLASS_RESTARTED: '1' });
-    const second = http.createServer();
-    let attempts = 0;
-    const realListen = second.listen.bind(second);
-    second.listen = (...args) => {
-        attempts += 1;
-        // Na segunda tentativa o processo anterior já soltou a porta.
-        if (attempts === 2) holder.close(() => realListen(...args));
-        else realListen(...args);
-        return second;
-    };
-    try {
-        await startup.listenWithRetry(second, port, '127.0.0.1', { retryMs: 10 });
-        assert.equal(attempts, 2);
-        assert.equal(second.address().port, port);
-    } finally {
-        await new Promise(resolve => second.close(resolve));
-    }
+    assert.equal(result, 'do-server.js');
+    assert.equal(localCalls, 1, 'modo local: o mesmo caminho de antes');
 });
 
 // ---- server.js: o createApp liga o trust proxy (ponto (a) da trilha N) -------------------
@@ -411,7 +418,7 @@ test('[UC-SERVIDOR-010] modo servidor por http: GET/HEAD com ponto no nome, apos
         assert.equal(head.status, 302, `HEAD ${target}`);
         assert.equal(head.headers.location, `${PUBLIC}${target}`);
     }
-    const kept = ['/api/health', '/api/connection', '/API/connection', '/api/nao-existe.txt', '/assets/nao-existe.js', '/uploads/nao-existe.pdf', '/imagens/a/nao-existe.png', '/api'];
+    const kept = ['/api/health', '/api/connection', '/api/', '/api/nao-existe.txt', '/assets/nao-existe.js', '/uploads/nao-existe.pdf', '/imagens/a/nao-existe.png', '/api'];
     for (const target of kept) {
         const res = await request(app).get(target);
         assert.notEqual(res.status, 302, target);
@@ -435,6 +442,47 @@ test('[UC-SERVIDOR-010] modo servidor por http: GET/HEAD com ponto no nome, apos
 
 // ---- Rotas de configuração sem confiar no loopback ---------------------------------------
 
+// Revisão 2 do N1b: a isenção (/api, /uploads, /imagens) era decidida em minúsculas, mas o
+// fallback do SPA no server.js compara o caminho como chegou: '/API/NAO', '/Uploads/' e
+// '/IMAGENS' passavam sem o 302 e caíam no index.html por http.
+test('[UC-SERVIDOR-010] modo servidor por http: /API, /Uploads, /IMAGENS com maiúsculas vão para o endereço público, e nenhum GET/HEAD por http chega ao index.html', async () => {
+    const app = createApp();
+    const upper = [
+        '/API', '/API/', '/API/NAO', '/Api/x', '/aPi/sistema', '/API/connection', '/API/admin/whoami',
+        '/UPLOADS', '/Uploads/', '/Uploads/arquivo.pdf', '/IMAGENS', '/Imagens/', '/Imagens/a/b.png', '/ASSETS/x.js', '/Assets',
+    ];
+    for (const target of upper) {
+        const get = await request(app).get(target);
+        assert.equal(get.status, 302, `GET ${target}`);
+        assert.equal(get.headers.location, `${PUBLIC}${target}`, `GET ${target}`);
+        const head = await request(app).head(target);
+        assert.equal(head.status, 302, `HEAD ${target}`);
+        assert.equal(head.headers.location, `${PUBLIC}${target}`, `HEAD ${target}`);
+    }
+    // O fallback do SPA entrega o index.html (ou, sem o build, o 503 de "sendo atualizado"):
+    // por http, nenhum caminho chega lá no modo servidor.
+    const fromSpaFallback = res => /id="root"/.test(res.text || '') || /O IClass está sendo atualizado/.test(res.text || '');
+    const paths = [
+        ...upper, '/', '/sistema', '/aluno', '/login', '/apix', '/APIX/y', '/uploadsx', '/Imagens.png', '/api-docs',
+        '/%61pi/x', '/%41PI/x', '/up%6coads/', '/x/API/y', '//api/x', '/api/health', '/api/nao-existe', '/uploads/nao-existe.pdf',
+        '/imagens/nao-existe.png', '/assets/nao-existe.js', '/index.html', '/INDEX.HTML',
+    ];
+    for (const target of paths) {
+        const get = await request(app).get(target);
+        // HEAD segue o mesmo caminho do GET (sem corpo para olhar): o mesmo status.
+        const head = await request(app).head(target);
+        assert.equal(head.status, get.status, `HEAD ${target}`);
+        if (get.status === 302) {
+            assert.equal(new URL(get.headers.location).origin, PUBLIC, target);
+            continue;
+        }
+        assert.equal(fromSpaFallback(get), false, `GET ${target} por http chegou ao index.html (${get.status})`);
+    }
+    // Pela conexão segura, /API/x continua não sendo redirecionado (o https não muda).
+    const secure = await request(app).get('/API/NAO').set('x-forwarded-proto', 'https');
+    assert.notEqual(secure.status, 302);
+});
+
 test('[UC-SERVIDOR-009] modo servidor: o loopback não é "este computador" no primeiro acesso nem no acesso rápido local', async () => {
     const fromLoopback = { socket: { remoteAddress: '127.0.0.1' } };
     assert.equal(isSetupComputer(fromLoopback), false);
@@ -449,6 +497,10 @@ test('[UC-SERVIDOR-009] modo servidor: o loopback não é "este computador" no p
         .send({ nome: 'Visitante', email: 'visitante@exemplo.com.br', senha: 'Sala-de-aula-2026', aceitarLicenca: true });
     assert.equal(first.status, 403);
     assert.equal(first.body.code, 'setup_other_device');
+    // Revisão 2 do N1b: o texto não manda abrir o http://localhost (no servidor alugado
+    // ninguém abre o IClass "no computador dele"); diz como é o primeiro acesso ali.
+    assert.doesNotMatch(first.body.error, /localhost|neste computador|computador onde o IClass foi instalado/);
+    assert.match(first.body.error, /^No servidor alugado, o primeiro acesso é pela tela de entrada: use a conta admin@local com a senha temporária do arquivo bootstrap-admin\.txt/);
     assert.equal(db.memory.admins[0].email, 'admin@local', 'nada foi criado');
 
     // Modo setup local ligado com o token certo (o que a opção [5] do launcher faz no Windows):
@@ -469,6 +521,20 @@ test('[UC-SERVIDOR-009] modo servidor: o loopback não é "este computador" no p
     assert.equal(isSetupLoopback('127.0.0.1'), true);
     const localState = await request(createApp()).get('/api/setup/state').set('host', 'localhost:3000').expect(200);
     assert.deepEqual(localState.body, { primeiroAcesso: true, esteComputador: true });
+    // Outro aparelho no modo local (TEST_MODE com o loopback contando como outro aparelho):
+    // o texto de sempre, com o http://localhost.
+    setEnv({ TEST_MODE: '1' });
+    process.env.ICLASS_TEST_REMOTE_IPS = '127.0.0.1';
+    try {
+        const otherDevice = await request(createApp()).post('/api/setup/first-admin').set('host', 'localhost:3000')
+            .send({ nome: 'Visitante', email: 'visitante@exemplo.com.br', senha: 'Sala-de-aula-2026', aceitarLicenca: true });
+        assert.equal(otherDevice.status, 403);
+        assert.equal(otherDevice.body.code, 'setup_other_device');
+        assert.match(otherDevice.body.error, /^O primeiro acesso só funciona no computador onde o IClass foi instalado\. Abra o IClass nele, pelo endereço http:\/\/localhost/);
+    } finally {
+        delete process.env.ICLASS_TEST_REMOTE_IPS;
+        setEnv({});
+    }
     const localQuick = express();
     localQuick.use(express.json());
     localQuick.use(createSetupModeRouter({ enabled: true, setupToken: SETUP_TOKEN }));

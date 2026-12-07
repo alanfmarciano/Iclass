@@ -125,7 +125,12 @@ function isLocalOrigin(req) {
     return hostname !== null && isLoopbackHostname(hostname);
 }
 
+// Modo servidor (trilha N, N1b): não há "computador do IClass" para abrir. Até o código de
+// primeiro acesso (N2), a entrada é pela admin@local com a senha temporária.
+const SERVER_MODE_FIRST_ACCESS_MESSAGE = 'No servidor alugado, o primeiro acesso é pela tela de entrada: use a conta admin@local com a senha temporária do arquivo bootstrap-admin.txt, na pasta de dados do servidor (o docs/SERVIDOR.md mostra como ler), e escolha a senha nova.';
+
 function otherDeviceMessage(req) {
+    if (serverMode.isServerMode()) return SERVER_MODE_FIRST_ACCESS_MESSAGE;
     const port = req && req.socket && req.socket.localPort;
     return port ? OTHER_DEVICE_MESSAGE.replace('http://localhost', `http://localhost:${port}`) : OTHER_DEVICE_MESSAGE;
 }

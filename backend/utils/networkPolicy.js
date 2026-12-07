@@ -306,15 +306,16 @@ function hasDotSegment(pathName) {
 }
 
 // Modo servidor por http (N1b): GET/HEAD que não é da API nem dos arquivos (/assets,
-// /uploads, /imagens), seja qual for o nome (com ponto, sem extensão, maiúsculas, barras
-// a mais), e todo caminho com '.' ou '..' (mesmo começando com /api ou /uploads): vai
-// para o endereço público.
+// /uploads, /imagens), seja qual for o nome (com ponto, sem extensão, barras a mais), e
+// todo caminho com '.' ou '..' (mesmo começando com /api ou /uploads): vai para o
+// endereço público. A isenção olha o caminho como chegou, com as maiúsculas: o fallback
+// do SPA (server.js) compara assim, e '/API/x', '/Uploads' ou '/IMAGENS' cairiam no
+// index.html; com maiúsculas, vão para o https também.
 function isServerModeRedirect(req) {
     if (!isReadMethod(req)) return false;
-    const pathName = lowerPath(req);
+    const pathName = String(req.path || '');
     if (hasDotSegment(pathName)) return true;
-    if (pathName === '/api' || pathName.startsWith('/api/')) return false;
-    return !/^\/(assets|uploads|imagens)(\/|$)/.test(pathName);
+    return !/^\/(api|assets|uploads|imagens)(\/|$)/.test(pathName);
 }
 
 // Abertura de página (a barra de endereço), fora o guia do certificado. Um pedaço do app
