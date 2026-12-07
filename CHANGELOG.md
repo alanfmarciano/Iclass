@@ -4,7 +4,9 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
-Nada ainda: o que ficar pronto depois da 3.1.0 aparece aqui.
+### Engenharia, operação e suporte
+
+- Para quem instalou o IClass pelo git (a pasta do programa é uma cópia do repositório do GitHub, que é público): os dados da escola ficam fora do git. As pastas `data` e `data-demo` inteiras (banco, trabalhos dos alunos, backups, registros e a senha temporária do administrador), o que o professor cria em `content` (apostilas, avaliações com o gabarito e imagens), a pasta `backups` com o ZIP da opção [7] do `ligarIclassV3.bat` e os arquivos de dados da primeira versão do IClass deixam de aparecer no `git status` e não vão para o GitHub num `git add -A`. O IClass funciona igual: só o git deixa de enxergar esses arquivos. O arquivo de exemplo `data/notas_simulacao.csv`, que nenhuma tela usava, sai da pasta na próxima atualização pelo git.
 
 ## 3.1.0 · 01/12/2026
 

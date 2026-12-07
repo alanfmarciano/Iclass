@@ -4,33 +4,49 @@ web/dist/
 *.log
 .DS_Store
 
-# Dados da escola: lista de permissão (fase 4, D0a). O repositório é público, e na
-# instalação pelo git a pasta de dados fica dentro dele: banco, trabalhos dos alunos
-# (data/entregas), alunos, uploads, backups, registros, data/runtime, a chave da conexão
-# segura (data/tls) e a senha temporária do administrador (data/bootstrap-admin.txt).
-# Tudo dentro de data/ e data-demo/ fica fora do git, também as pastas que o IClass criar
-# depois. Se um dia algo daqui precisar ser versionado de propósito, ele volta com '!' logo
-# abaixo e entra na lista PERMITIDOS de test/backend/gitignore-dados.test.js, que confere com
-# 'git check-ignore' cada pasta do runtimePaths. Hoje nenhum arquivo volta. Nunca use
-# 'git add -f' nessas pastas.
-/data/*
-/data-demo/*
+# Dados da escola (fase 4, D0a). O repositório é público, e na instalação pelo git a pasta
+# de dados fica dentro dele: banco, trabalhos dos alunos (data/entregas), alunos, uploads,
+# backups, registros, data/runtime, a chave da conexão segura (data/tls) e a senha temporária
+# do administrador (data/bootstrap-admin.txt). As pastas data/ e data-demo/ ficam inteiras
+# fora do git, também o que o IClass criar nelas depois: com a barra no fim, o git nem entra
+# nelas, e nem um .gitignore deixado lá dentro traz arquivo de volta. Nenhum arquivo delas é
+# versionado. Um exemplo só entraria de propósito, com 'git add -f' e na lista PERMITIDOS de
+# test/backend/gitignore-dados.test.js, que confere com 'git check-ignore' cada pasta do
+# runtimePaths; nunca dado de escola ou de aluno.
+/data/
+/data-demo/
 
 # Conteúdo criado pelo professor (fase 4, D0a). Na instalação pelo git a pasta de conteúdo
 # padrão é content/, dentro do clone: as apostilas, as avaliações (o .md da avaliação leva o
-# gabarito) e as imagens que o professor cria ou envia ficam fora do git. Os exemplos que já
-# estão versionados continuam versionados (o git não aplica o .gitignore a arquivo que já está
-# no índice). Para versionar um exemplo NOVO de propósito: 'git add -f content/<arquivo>' e
-# confira com test/backend/gitignore-dados.test.js; nunca com material de turma real.
-/content/*
+# gabarito) e as imagens que o professor cria ou envia ficam fora do git (com a barra no fim,
+# como data/). Os exemplos que já estão versionados continuam versionados (o git não aplica o
+# .gitignore a arquivo que já está no índice). Para versionar um exemplo NOVO de propósito:
+# 'git add -f content/<arquivo>' e confira com test/backend/gitignore-dados.test.js; nunca com
+# material de turma real.
+/content/
 
-# Backups, arquivos arquivados e configuracao local
+# Backups, arquivos arquivados e configuracao local. A opção [7] do ligarIclassV3.bat grava
+# em backups/ (ou na pasta da 1a linha do backup_path.txt) um ZIP da pasta do programa
+# inteira, com data/ junto: banco, trabalhos dos alunos e senhas.
 backups/
 cursos_arquivados/
 backup_path.txt
 
+# Pastas de preparo da restauração de backup ao lado de content/ e cursos_arquivados/, na
+# raiz (backend/utils/backup.js, swapPrepDir): levam o conteúdo de antes e o do backup e
+# ficam para trás se a restauração for interrompida.
+/.iclass-restauracao-*
+
+# Dados da primeira versão do IClass (junho de 2026), que ficavam na raiz da pasta: alunos com
+# senha em texto puro, administradores, turmas, entregas, configuração e banco. Uma pasta antiga
+# reaproveitada ainda pode ter esses arquivos.
+/db_*.json*
+/config.json
+/database.db*
+/uploads/
+
 # Ambiente de demonstracao (recriado do zero pela opcao 6 do ligarIclassV3.bat; a pasta
-# data-demo/ está na lista de permissão lá em cima)
+# data-demo/ está no bloco dos dados da escola, lá em cima)
 content-demo/
 cursos_arquivados-demo/
 

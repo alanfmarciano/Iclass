@@ -4,22 +4,31 @@
 // sala", 06/12). O repositório do IClass é público e, na instalação pelo git, a pasta de
 // dados fica dentro do clone: um 'git add -A' na pasta do professor publicaria o banco, os
 // trabalhos dos alunos (data/entregas), os backups, os registros, data/runtime e a senha
-// temporária do administrador (data/bootstrap-admin.txt). O .gitignore usa lista de
-// permissão: /data/* e /data-demo/* ficam inteiros fora e só voltaria, com '!', o que
-// estivesse em PERMITIDOS abaixo (hoje nada). A pasta de conteúdo padrão (content/) também fica
-// dentro do clone: o que o professor cria ali (apostilas, avaliações com gabarito, imagens)
-// fica fora do git por /content/*, e os exemplos já versionados continuam versionados.
+// temporária do administrador (data/bootstrap-admin.txt). O .gitignore tira do git as pastas
+// data/ e data-demo/ inteiras (com a barra no fim o git nem entra nelas, então nem um
+// .gitignore deixado lá dentro traz arquivo de volta); um exemplo só entraria de propósito,
+// com 'git add -f' e em PERMITIDOS abaixo (hoje nada). A pasta de conteúdo padrão (content/)
+// também fica dentro do clone: o que o professor cria ali (apostilas, avaliações com gabarito,
+// imagens) fica fora do git por /content/, e os exemplos já versionados continuam versionados.
 // [UC-QUALIDADE-001] cada pasta e arquivo do runtimePaths (fora o próprio repositório e a
 //   pasta de conteúdo, versionada de propósito), o bootstrap-admin.txt, os nomes que o código
 //   grava na pasta de dados, as pastas da demonstração e uma pasta nova qualquer estão
-//   ignorados pelo .gitignore do repositório, conferido com 'git check-ignore'; as únicas
-//   negações do .gitignore são as de PERMITIDOS, e só esses arquivos estão versionados nas
-//   pastas de dados; num clone de mentira com o .gitignore do repositório e todos esses
-//   arquivos criados, 'git add -A' só leva o .gitignore e os PERMITIDOS.
+//   ignorados pelo .gitignore do repositório, conferido com 'git check-ignore'; o .gitignore
+//   não tem negação e só os PERMITIDOS estão versionados nas pastas de dados; num clone de
+//   mentira com o .gitignore do repositório, todos esses arquivos e um .gitignore com '!*'
+//   dentro das pastas de dados, 'git add -A' só leva o .gitignore e os PERMITIDOS.
 // [UC-QUALIDADE-002] apostila, avaliação, imagem e pasta novas que o IClass cria na pasta de
 //   conteúdo padrão (content/) ficam fora do git, conferido com 'git check-ignore'; os exemplos
-//   versionados de content/ continuam no índice; num clone de mentira com exemplos versionados,
-//   'git add -A' não leva nada do que o professor criou e continua levando a mudança num exemplo.
+//   versionados de content/ continuam no índice; num clone de mentira com exemplos versionados
+//   e um content/.gitignore com '!*', 'git add -A' não leva nada do que o professor criou e
+//   continua levando a mudança num exemplo.
+// [UC-QUALIDADE-003] o que fica na pasta do programa fora de data/ também está fora do git: o
+//   que os .bat da raiz gravam nela (backups/ com o ZIP da pasta inteira da opção [7] do
+//   ligarIclassV3.bat, backup_path.txt, as pastas da demonstração), as pastas de preparo da
+//   restauração ao lado de content/ (backup.js) e os arquivos de dados da primeira versão
+//   (db_*.json, config.json, database.db e uploads/ na raiz); e as pastas configuradas nesta
+//   máquina (iclass-pastas.json, variáveis ICLASS_*, a 1a linha do backup_path.txt) que ficam
+//   dentro do clone com outro nome reprovam, porque o .gitignore não as conhece.
 // Sem git (pasta copiada sem o .git) o teste é pulado, menos na integração contínua (CI), onde
 // reprova.
 
@@ -31,6 +40,10 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const RAIZ = path.resolve(__dirname, '..', '..');
+
+// As pastas de dados configuradas nesta máquina (variáveis de agora, antes de o teste
+// trocá-las), só para o UC-QUALIDADE-003: o teste lê os caminhos, nunca abre os dados.
+const AMBIENTE_DA_MAQUINA = { ...process.env };
 
 // Este teste nunca resolve a pasta de dados de verdade: as variáveis apontam para uma pasta
 // temporária e os caminhos voltam para os padrões da instalação pelo git (data, content e
@@ -45,10 +58,11 @@ const runtimePaths = require('../../backend/runtimePaths.js');
 const setupState = require('../../backend/utils/setupState.js');
 const { demoFolders } = require('../../backend/utils/launcherCore.js');
 
-// Arquivos das pastas de dados versionados de propósito (cada um também com '!' no
-// .gitignore). Acrescentar aqui só arquivo de exemplo, nunca dado de escola nem de aluno.
-// Vazia desde o D0a: o data/notas_simulacao.csv saiu do repositório (nenhum código o usava e
-// ele trazia uma conta de teste).
+// Arquivos das pastas de dados versionados de propósito, com 'git add -f' (as pastas ficam
+// inteiras fora do git, então um '!' no .gitignore não traria nada de volta). Acrescentar aqui
+// só arquivo de exemplo, nunca dado de escola nem de aluno. Vazia desde o D0a: o
+// data/notas_simulacao.csv saiu do repositório (nenhum código o usava e ele trazia uma conta de
+// teste).
 const PERMITIDOS = [];
 
 // Exportações do runtimePaths que não são dados: o próprio repositório e a pasta de conteúdo
@@ -66,6 +80,26 @@ const NOMES_CONHECIDOS = [
     'crash.log', 'entregas', 'runtime', 'logs', 'tls', 'backups', 'uploads', 'alunos', 'lixeira',
     'quarentena', '.restauracao', '.backup-trabalho', '.pacotes-curso', 'config.json',
     'iclass-config.json', 'diagnosticos',
+];
+
+// Backup da pasta do programa inteira (opção [7] do ligarIclassV3.bat): sem o
+// backup_path.txt, o .bat cria o arquivo apontando para <pasta>\backups e grava ali o
+// IclassV3_backup_<data>.zip, cópia da pasta toda menos node_modules (data/ junto: banco,
+// trabalhos dos alunos, bootstrap-admin.txt, chave da conexão segura). Fica fixo aqui também
+// para valer quando o .bat for trocado pelo launcher.js; a leitura do .bat acrescenta o resto.
+const ZIP_DO_BACKUP_DA_PASTA = 'IclassV3_backup_2026-12-07_10-00-00.zip';
+const BACKUP_DA_PASTA_DO_PROGRAMA = ['backups', 'backup_path.txt'];
+
+// Arquivos de dados da primeira versão do IClass (junho de 2026, só na tag v1.0), gravados na
+// raiz da pasta pelo server.js de então (path.join(__dirname, 'db_students.json') e os
+// outros): alunos e administradores com senha em texto puro, turmas, entregas, configuração
+// (com a senha do administrador), banco e envios. Uma pasta antiga reaproveitada ainda pode
+// tê-los; .migrated é a sobra da migração daquela época.
+const LEGADO_DA_PRIMEIRA_VERSAO = [
+    'db_students.json', 'db_admins.json', 'db_classes.json', 'db_submissions.json', 'db_forum.json',
+    'db_annotations.json', 'db_notes.json', 'db_uploads.json', 'db_progress.json', 'db_evaluations.json',
+    'db_course_structure.json', 'db_students.json.migrated', 'config.json', 'database.db', 'database.db-wal',
+    'uploads/', 'uploads/foto-enviada.png',
 ];
 
 function caminhoGit(...partes) {
@@ -125,12 +159,45 @@ function descrever(regra) {
     return `decide "${regra.padrao}" de ${regra.fonte}${regra.linha ? `:${regra.linha}` : ''}`;
 }
 
-function conferirIgnorados(caminhos, dica = 'lista de permissão em /data/* e /data-demo/*') {
+function conferirIgnorados(caminhos, dica = 'as pastas /data/ e /data-demo/ inteiras fora do git') {
     const mapa = regras(caminhos);
     const escapam = caminhos.filter(caminho => !ignoradoPeloRepositorio(mapa.get(caminho)))
         .map(caminho => `${caminho} (${descrever(mapa.get(caminho))})`);
     assert.deepEqual(escapam, [], `Estes caminhos de dados iriam para o git num 'git add -A':\n${escapam.join('\n')}\nAcerte o .gitignore (${dica}).`);
 }
+
+// Arquivos versionados nestes caminhos (pastas com '/' no fim ou arquivos da raiz).
+function versionadosEm(caminhos) {
+    if (!caminhos.length) return [];
+    const r = git(['ls-files', '-z', '--', ...caminhos]);
+    assert.equal(r.status, 0, r.stderr);
+    return String(r.stdout).split('\0').filter(Boolean).sort();
+}
+
+// Clone de mentira numa pasta temporária, com o .gitignore do repositório e sem a exclusão
+// global da máquina (vale só o .gitignore do repositório).
+function cloneDeMentira(prefixo) {
+    const dir = fs.mkdtempSync(path.join(tempRoot, prefixo));
+    const opcoes = ['-c', `core.excludesFile=${path.join(tempRoot, 'sem-exclusao-global')}`, '-c', 'core.autocrlf=false',
+        '-c', 'user.name=Teste', '-c', 'user.email=teste@exemplo.invalid', '-c', 'commit.gpgsign=false'];
+    const rodar = (...args) => {
+        const r = spawnSync('git', ['-C', dir, ...opcoes, ...args], { encoding: 'utf8', windowsHide: true });
+        assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.error ? r.error.message : r.stderr}`);
+        return r.stdout;
+    };
+    const escrever = (rel, texto) => {
+        const completo = path.join(dir, ...rel.split('/'));
+        fs.mkdirSync(path.dirname(completo), { recursive: true });
+        fs.writeFileSync(completo, texto);
+    };
+    fs.copyFileSync(path.join(RAIZ, '.gitignore'), path.join(dir, '.gitignore'));
+    rodar('init', '-q');
+    return { dir, rodar, escrever };
+}
+
+// .gitignore que alguém (ou um backup restaurado) deixasse dentro de uma pasta de dados para
+// trazer tudo de volta ao git.
+const GITIGNORE_QUE_LIBERA_TUDO = '!*\n!*/\n!.*\n';
 
 // As três pastas como ficam na instalação pelo git, relativas à raiz: { DATA_DIR: 'data', ... }.
 function pastasPadrao() {
@@ -219,13 +286,59 @@ function pareceArquivo(nome) {
 }
 
 // Para cada pasta: ela mesma (com '/', que o git lê como pasta), um arquivo e uma pasta nova
-// dentro dela. As raízes da lista de permissão (data/ e data-demo/) não se ignoram inteiras
-// (senão o '!' não teria efeito): valem os nomes dentro delas.
-function amostras(caminho, { pasta, raizDaLista = false }) {
+// dentro dela.
+function amostras(caminho, { pasta }) {
     if (!pasta) return [caminho];
-    const lista = [`${caminho}/arquivo-novo.txt`, `${caminho}/pasta-nova-de-dados/trabalho.pdf`];
-    if (!raizDaLista) lista.unshift(`${caminho}/`);
+    return [`${caminho}/`, `${caminho}/arquivo-novo.txt`, `${caminho}/pasta-nova-de-dados/trabalho.pdf`];
+}
+
+// Caminhos dentro da pasta do programa que os .bat da raiz usam (%~dp0<caminho>), fora os
+// arquivos versionados (os próprios .bat e scripts do backend): o que sobra é o que eles
+// gravam ali.
+// No ligarIclassV3.bat: backups e backup_path.txt (opção [7]), as pastas da demonstração
+// (opção [6]) e data\bootstrap-admin.txt.
+function caminhosDosBat() {
+    const nomes = new Set();
+    fs.readdirSync(RAIZ).filter(nome => /\.(bat|cmd)$/i.test(nome)).forEach(nome => {
+        const texto = fs.readFileSync(path.join(RAIZ, nome), 'utf8');
+        for (const achado of texto.matchAll(/%~dp0([A-Za-z0-9_.\\-]+)/g)) {
+            const rel = achado[1].replace(/\\/g, '/').replace(/\/+$/, '');
+            if (rel && rel !== '.') nomes.add(rel);
+        }
+    });
+    const versionados = versionadosEm([...nomes]);
+    return [...nomes].filter(rel => !versionados.includes(rel)).sort();
+}
+
+// Pastas de preparo da restauração (backend/utils/backup.js, swapPrepDir): ficam ao lado da
+// pasta trocada, com o nome <SWAP_PREFIX><id>-<pasta>; para content/ e cursos_arquivados/ a
+// pasta-mãe é a raiz do clone. O formato antigo não tem o sufixo da pasta e fica guardado.
+function pastasDePreparoDaRestauracao(padrao) {
+    const fonte = fs.readFileSync(path.join(RAIZ, 'backend', 'utils', 'backup.js'), 'utf8');
+    const prefixo = (fonte.match(/const SWAP_PREFIX = '([^']+)';/) || [])[1];
+    assert.ok(prefixo, 'backup.js: SWAP_PREFIX não achado; diga aqui como a restauração nomeia as pastas de preparo.');
+    assert.match(fonte, /path\.join\(path\.dirname\(target\), `\$\{SWAP_PREFIX\}\$\{id\}-\$\{path\.basename\(target\)\}`\)/,
+        'backup.js: swapPrepDir mudou de lugar ou de nome; acerte aqui onde ficam as pastas de preparo da restauração.');
+    const id = '1a2b3c4d';
+    const lista = [];
+    [padrao.CONTENT_DIR, padrao.ARCHIVE_DIR].forEach(alvo => {
+        const prep = caminhoGit(path.posix.dirname(alvo), `${prefixo}${id}-${path.posix.basename(alvo)}`);
+        lista.push(`${prep}/`, `${prep}/anterior/Avaliacao_UNIDADE_1.md`, `${prep}/novo/Apostila_UNIDADE_1.md`);
+    });
+    lista.push(`${prefixo}${id}/`, `${prefixo}${id}/anterior/Avaliacao_UNIDADE_1.md`);
     return lista;
+}
+
+// O que fica na pasta do programa fora de data/, como a instalação pelo git o vê.
+function caminhosDaPastaDoPrograma(padrao) {
+    const lista = new Set();
+    const pasta = rel => [`${rel}/`, `${rel}/${ZIP_DO_BACKUP_DA_PASTA}`, `${rel}/pasta-nova/trabalho.pdf`];
+    [...BACKUP_DA_PASTA_DO_PROGRAMA, ...caminhosDosBat()].forEach(rel => {
+        (pareceArquivo(path.posix.basename(rel)) ? [rel] : pasta(rel)).forEach(item => lista.add(item));
+    });
+    pastasDePreparoDaRestauracao(padrao).forEach(item => lista.add(item));
+    LEGADO_DA_PRIMEIRA_VERSAO.forEach(item => lista.add(item));
+    return [...lista].sort();
 }
 
 test('[UC-QUALIDADE-001] as pastas e arquivos do runtimePaths e o bootstrap-admin.txt ficam fora do git', t => {
@@ -239,10 +352,8 @@ test('[UC-QUALIDADE-001] as pastas e arquivos do runtimePaths e o bootstrap-admi
         'ASSIGNMENT_FILES_DIR', 'ASSIGNMENT_RECEIVING_DIR', 'FOLDERS_FILE_NAME'].forEach(chave => {
         assert.ok(chaves.includes(chave), `${chave} do runtimePaths precisa estar na conferência`);
     });
-    const caminhos = doRuntime.flatMap(item => amostras(item.caminho, {
-        pasta: item.pasta,
-        raizDaLista: item.chave === 'DATA_DIR',
-    }));
+    const caminhos = doRuntime.flatMap(item => amostras(item.caminho, { pasta: item.pasta }));
+    assert.ok(caminhos.includes('data/'), 'a pasta de dados inteira entra na conferência');
     assert.ok(caminhos.includes('data/entregas/'), 'as entregas dos alunos (data/entregas) entram na conferência');
     assert.ok(caminhos.includes('data/entregas/.recebendo/'), 'os envios em andamento entram na conferência');
     caminhos.push(caminhoGit(padrao.DATA_DIR, setupState.BOOTSTRAP_CREDENTIAL_FILE));
@@ -263,7 +374,7 @@ test('[UC-QUALIDADE-001] os nomes que o código grava na pasta de dados e as pas
 
     const caminhos = [];
     [padrao.DATA_DIR, demo.dados].forEach(raizDeDados => {
-        caminhos.push(...amostras(raizDeDados, { pasta: true, raizDaLista: true }));
+        caminhos.push(...amostras(raizDeDados, { pasta: true }), `${raizDeDados}/.gitignore`);
         nomes.forEach(nome => {
             caminhos.push(`${raizDeDados}/${nome}`, `${raizDeDados}/${nome}/`, `${raizDeDados}/${nome}/exemplo.txt`);
         });
@@ -272,33 +383,25 @@ test('[UC-QUALIDADE-001] os nomes que o código grava na pasta de dados e as pas
     conferirIgnorados(caminhos);
 });
 
-test('[UC-QUALIDADE-001] só os arquivos de PERMITIDOS voltam para o git nas pastas de dados', t => {
+test('[UC-QUALIDADE-001] o .gitignore não tem negação e só os PERMITIDOS estão versionados nas pastas de dados', t => {
     if (!precisaDeGit(t)) return;
     const texto = fs.readFileSync(path.join(RAIZ, '.gitignore'), 'utf8');
     const linhas = texto.split(/\r?\n/).map(linha => linha.trim());
-    ['/data/*', '/data-demo/*'].forEach(regra => {
-        assert.ok(linhas.includes(regra), `o .gitignore precisa da regra ${regra} (lista de permissão)`);
-    });
 
-    // Toda negação do .gitignore é de um arquivo de PERMITIDOS: '!*.csv' ou '!data/x' trariam
-    // de volta dados da escola.
+    // Nenhuma negação: '!*.csv', '!*.json' ou '!data/x' trariam de volta dados da escola (um
+    // arquivo da raiz como backup_path.txt ou db_students.json, ou de dentro de uma pasta
+    // ignorada sem a barra no fim). Exemplo versionado de propósito entra com 'git add -f'.
     const negacoes = linhas.filter(linha => linha.startsWith('!')).sort();
-    assert.deepEqual(negacoes, PERMITIDOS.map(caminho => `!/${caminho}`).sort(),
-        'Negação nova no .gitignore: liberar arquivo nas pastas de dados só de propósito, em PERMITIDOS deste teste.');
+    assert.deepEqual(negacoes, [],
+        'Negação no .gitignore: as pastas de dados e de conteúdo ficam inteiras fora do git; um exemplo entra de propósito com "git add -f" e em PERMITIDOS deste teste.');
 
-    // Cada permitido é decidido pela própria negação (não está ignorado) e está versionado.
-    const mapa = regras(PERMITIDOS);
-    PERMITIDOS.forEach(caminho => {
-        const regra = mapa.get(caminho);
-        assert.ok(regra && regra.fonte === '.gitignore' && regra.padrao === `!/${caminho}`, `${caminho}: ${descrever(regra)}`);
-    });
-
-    // Nada além dos permitidos está versionado nas pastas de dados (um 'git add -f' aparece aqui).
+    // Nada além dos permitidos está versionado nas pastas de dados e na raiz (um 'git add -f'
+    // aparece aqui).
     const padrao = pastasPadrao();
-    const pastas = [padrao.DATA_DIR, padrao.ARCHIVE_DIR, 'data-demo', 'content-demo', 'cursos_arquivados-demo', 'backups'];
-    const r = git(['ls-files', '-z', '--', ...pastas.map(pasta => `${pasta}/`)]);
-    assert.equal(r.status, 0, r.stderr);
-    const versionados = String(r.stdout).split('\0').filter(Boolean).sort();
+    const pastas = [padrao.DATA_DIR, padrao.ARCHIVE_DIR, 'data-demo', 'content-demo', 'cursos_arquivados-demo']
+        .map(pasta => `${pasta}/`)
+        .concat(caminhosDaPastaDoPrograma(padrao).filter(rel => !rel.includes('/') || /^[^/]+\/$/.test(rel)));
+    const versionados = versionadosEm(pastas);
     assert.deepEqual(versionados, [...PERMITIDOS].sort(),
         'Há arquivo versionado nas pastas de dados fora de PERMITIDOS: tire do índice com "git rm --cached <arquivo>" (o arquivo continua no disco).');
 });
@@ -307,7 +410,7 @@ test('[UC-QUALIDADE-001] git add -A num clone com todos os dados do IClass só l
     if (!precisaDeGit(t)) return;
     const padrao = pastasPadrao();
     const demo = pastasDaDemonstracao(padrao);
-    const arquivos = new Set(PERMITIDOS);
+    const arquivos = new Set();
     caminhosDoRuntimePaths(padrao).forEach(item => {
         if (!item.pasta) { arquivos.add(item.caminho); return; }
         arquivos.add(`${item.caminho}/arquivo-novo.txt`);
@@ -320,26 +423,71 @@ test('[UC-QUALIDADE-001] git add -A num clone com todos os dados do IClass só l
         });
     });
     [demo.conteudo, demo.arquivados].forEach(pasta => arquivos.add(`${pasta}/exemplo.md`));
+    caminhosDaPastaDoPrograma(padrao).filter(rel => !rel.endsWith('/')).forEach(rel => arquivos.add(rel));
+    assert.ok(arquivos.has(`backups/${ZIP_DO_BACKUP_DA_PASTA}`) && arquivos.has('backup_path.txt'));
 
-    const clone = fs.mkdtempSync(path.join(tempRoot, 'clone-'));
-    fs.copyFileSync(path.join(RAIZ, '.gitignore'), path.join(clone, '.gitignore'));
-    arquivos.forEach(rel => {
-        const completo = path.join(clone, ...rel.split('/'));
-        fs.mkdirSync(path.dirname(completo), { recursive: true });
-        fs.writeFileSync(completo, 'dado de teste\n');
-    });
-    // A exclusão global da máquina fica de fora: vale só o .gitignore do repositório.
-    const semGlobal = ['-c', `core.excludesFile=${path.join(tempRoot, 'sem-exclusao-global')}`, '-c', 'core.autocrlf=false'];
-    const rodarNoClone = (...args) => {
-        const r = spawnSync('git', ['-C', clone, ...semGlobal, ...args], { encoding: 'utf8', windowsHide: true });
-        assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.error ? r.error.message : r.stderr}`);
-        return r.stdout;
-    };
-    rodarNoClone('init', '-q');
-    rodarNoClone('add', '-A');
-    const levados = rodarNoClone('ls-files', '-z').split('\0').filter(Boolean).sort();
+    const clone = cloneDeMentira('clone-');
+    // Os permitidos entram como no repositório, de propósito com 'git add -f'.
+    PERMITIDOS.forEach(rel => clone.escrever(rel, 'exemplo\n'));
+    if (PERMITIDOS.length) {
+        clone.rodar('add', '-f', '--', ...PERMITIDOS);
+        clone.rodar('commit', '-q', '-m', 'permitidos');
+    }
+    arquivos.forEach(rel => clone.escrever(rel, 'dado de teste\n'));
+    // Um .gitignore com '!*' dentro das pastas de dados não traz nada de volta.
+    [padrao.DATA_DIR, demo.dados, caminhoGit(padrao.DATA_DIR, 'entregas'), 'backups']
+        .forEach(pasta => clone.escrever(`${pasta}/.gitignore`, GITIGNORE_QUE_LIBERA_TUDO));
+    clone.rodar('add', '-A');
+    const levados = clone.rodar('ls-files', '-z').split('\0').filter(Boolean).sort();
     assert.deepEqual(levados, ['.gitignore', ...PERMITIDOS].sort(),
         `Um 'git add -A' levaria dados da escola para o git (${arquivos.size} arquivos criados).`);
+});
+
+test('[UC-QUALIDADE-003] o ZIP da pasta inteira em backups/, o backup_path.txt, as pastas de preparo da restauração e os dados da primeira versão ficam fora do git', t => {
+    if (!precisaDeGit(t)) return;
+    const padrao = pastasPadrao();
+    const doBat = caminhosDosBat();
+    if (fs.existsSync(path.join(RAIZ, 'ligarIclassV3.bat'))) {
+        ['backups', 'backup_path.txt', 'data-demo', 'data/bootstrap-admin.txt'].forEach(rel => {
+            assert.ok(doBat.includes(rel), `a leitura do ligarIclassV3.bat precisa achar "${rel}" (%~dp0${rel.replace(/\//g, '\\')})`);
+        });
+    }
+    const caminhos = caminhosDaPastaDoPrograma(padrao);
+    [`backups/${ZIP_DO_BACKUP_DA_PASTA}`, 'backup_path.txt', '.iclass-restauracao-1a2b3c4d-content/anterior/Avaliacao_UNIDADE_1.md',
+        'db_students.json', 'config.json'].forEach(rel => {
+        assert.ok(caminhos.includes(rel), `${rel} precisa entrar na conferência`);
+    });
+    conferirIgnorados(caminhos, 'o que fica na pasta do programa fora de data/: backups/, backup_path.txt, /.iclass-restauracao-* e os arquivos da primeira versão');
+});
+
+test('[UC-QUALIDADE-003] as pastas configuradas nesta máquina que ficam dentro do clone estão fora do git', t => {
+    if (!precisaDeGit(t)) return;
+    const configuradas = runtimePaths.resolveRuntimeFolders({ projectRoot: RAIZ, env: AMBIENTE_DA_MAQUINA });
+    const demo = demoFolders({ projectRoot: RAIZ, folders: configuradas });
+    const pastas = [
+        ['dados', configuradas.DATA_DIR], ['conteúdo', configuradas.CONTENT_DIR], ['cursos arquivados', configuradas.ARCHIVE_DIR],
+        ['dados da demonstração', demo.dataDir], ['conteúdo da demonstração', demo.contentDir],
+        ['cursos arquivados da demonstração', demo.archiveDir],
+    ];
+    // O backup da pasta pelo .bat vai para a pasta da 1a linha do backup_path.txt, quando ele existe.
+    try {
+        const primeira = fs.readFileSync(path.join(RAIZ, 'backup_path.txt'), 'utf8').replace(/^﻿/, '').split(/\r?\n/)[0].trim();
+        if (primeira) pastas.push(['backup da pasta (backup_path.txt)', path.resolve(RAIZ, primeira.replace(/\\/g, path.sep))]);
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
+    const dentroDoClone = pastas.filter(([, pasta]) => dentro(path.resolve(pasta), RAIZ));
+    dentroDoClone.forEach(([nome, pasta]) => {
+        assert.notEqual(path.relative(RAIZ, path.resolve(pasta)), '', `A pasta de ${nome} é a própria pasta do programa (${pasta}): os dados iriam para o git.`);
+    });
+    const caminhos = dentroDoClone.flatMap(([, pasta]) => {
+        const rel = caminhoGit(path.relative(RAIZ, path.resolve(pasta)));
+        return [`${rel}/`, `${rel}/arquivo-novo.txt`];
+    });
+    t.diagnostic(`pastas desta máquina dentro do clone: ${caminhos.filter(c => c.endsWith('/')).join(', ') || 'nenhuma'}`);
+    if (caminhos.length) {
+        conferirIgnorados(caminhos, 'pasta de dados configurada dentro do clone com outro nome: deixe as pastas de dados fora da pasta do programa ou use os nomes padrão');
+    }
 });
 
 // Conteúdo criado pelo professor na pasta de conteúdo padrão, com os nomes que o painel usa
@@ -365,7 +513,7 @@ test('[UC-QUALIDADE-002] apostila, avaliação e imagem novas na pasta de conte�
     const r = git(['ls-files', '-z', '--', ...novos]);
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(String(r.stdout).split('\0').filter(Boolean), [], 'os nomes de conteúdo novo do teste não podem estar versionados');
-    conferirIgnorados(novos, 'regra /content/* para o conteúdo que o professor cria');
+    conferirIgnorados([...novos, `${padrao.CONTENT_DIR}/.gitignore`], 'regra /content/ para o conteúdo que o professor cria');
 
     // Os exemplos versionados continuam no índice (o git não aplica o .gitignore a eles) e
     // nenhuma negação '!' foi usada para isso (a conferência de negações vale para o arquivo todo).
@@ -385,40 +533,28 @@ test('[UC-QUALIDADE-002] apostila, avaliação e imagem novas na pasta de conte�
 test('[UC-QUALIDADE-002] git add -A num clone com exemplos versionados não leva o conteúdo do professor e continua levando a mudança num exemplo', t => {
     if (!precisaDeGit(t)) return;
     const padrao = pastasPadrao();
-    const clone = fs.mkdtempSync(path.join(tempRoot, 'clone-conteudo-'));
-    const semGlobal = ['-c', `core.excludesFile=${path.join(tempRoot, 'sem-exclusao-global')}`, '-c', 'core.autocrlf=false',
-        '-c', 'user.name=Teste', '-c', 'user.email=teste@exemplo.invalid', '-c', 'commit.gpgsign=false'];
-    const rodarNoClone = (...args) => {
-        const r = spawnSync('git', ['-C', clone, ...semGlobal, ...args], { encoding: 'utf8', windowsHide: true });
-        assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.error ? r.error.message : r.stderr}`);
-        return r.stdout;
-    };
-    const escrever = (rel, texto) => {
-        const completo = path.join(clone, ...rel.split('/'));
-        fs.mkdirSync(path.dirname(completo), { recursive: true });
-        fs.writeFileSync(completo, texto);
-    };
-    fs.copyFileSync(path.join(RAIZ, '.gitignore'), path.join(clone, '.gitignore'));
-    rodarNoClone('init', '-q');
+    const clone = cloneDeMentira('clone-conteudo-');
     // Exemplos versionados de propósito, como os de content/ no repositório.
     const exemplos = [`${padrao.CONTENT_DIR}/Apostila_EXEMPLO_1.md`, `${padrao.CONTENT_DIR}/imagens/exemplo/cap1/figura.svg`];
-    exemplos.forEach(rel => escrever(rel, 'exemplo\n'));
-    rodarNoClone('add', '.gitignore');
-    rodarNoClone('add', '-f', '--', ...exemplos);
-    rodarNoClone('commit', '-q', '-m', 'exemplos');
+    exemplos.forEach(rel => clone.escrever(rel, 'exemplo\n'));
+    clone.rodar('add', '.gitignore');
+    clone.rodar('add', '-f', '--', ...exemplos);
+    clone.rodar('commit', '-q', '-m', 'exemplos');
 
-    // O professor cria e envia conteúdo pela tela.
+    // O professor cria e envia conteúdo pela tela; um .gitignore com '!*' dentro de content/
+    // não traz nada de volta.
     conteudoDoProfessor(padrao.CONTENT_DIR).filter(rel => !rel.endsWith('/')).forEach(rel => {
-        escrever(rel, rel.includes('Avaliacao_') ? '## Gabarito\n1) b\n' : 'material da turma\n');
+        clone.escrever(rel, rel.includes('Avaliacao_') ? '## Gabarito\n1) b\n' : 'material da turma\n');
     });
-    rodarNoClone('add', '-A');
-    const levados = rodarNoClone('diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    clone.escrever(`${padrao.CONTENT_DIR}/.gitignore`, GITIGNORE_QUE_LIBERA_TUDO);
+    clone.rodar('add', '-A');
+    const levados = clone.rodar('diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
     assert.deepEqual(levados, [], `Um 'git add -A' levaria para o git o conteúdo criado pelo professor: ${levados.join(', ')}`);
-    assert.equal(rodarNoClone('status', '--porcelain', '-z'), '', 'o conteúdo do professor não aparece como arquivo novo no git status');
+    assert.equal(clone.rodar('status', '--porcelain', '-z'), '', 'o conteúdo do professor não aparece como arquivo novo no git status');
 
     // O exemplo versionado continua versionado: a mudança nele aparece e entra no git add -A.
-    escrever(exemplos[0], 'exemplo mudado\n');
-    rodarNoClone('add', '-A');
-    const mudados = rodarNoClone('diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    clone.escrever(exemplos[0], 'exemplo mudado\n');
+    clone.rodar('add', '-A');
+    const mudados = clone.rodar('diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
     assert.deepEqual(mudados, [exemplos[0]]);
 });
