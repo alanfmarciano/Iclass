@@ -234,3 +234,54 @@ test('[UC-CASCA-020] visual Lumen: "Ir para o conteúdo" leva ao <main id="conte
         await definirVisual(request, 'premium');
     }
 });
+
+// Trilha do topo legível (fase 4, B2 ajuste 1; D4 do G4, UXI-13). Antes, entre 640 e 1279 px, a
+// trilha nova de três itens ficava cortada até não dar para ler ("I > C. > Assistente…" a
+// 768 px, "Insti… > Contas d… > Nova c…" a 1024) e nenhum item tinha title.
+test('[UC-NAV-007] trilha do topo legível: escondida abaixo de 1024 px; a 1024, página filha sem o grupo e sem corte; a 1280, inteira', async ({ browser }) => {
+    const contexto = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'pt-BR' });
+    const page = await contexto.newPage();
+    // Os itens à vista na trilha: texto, title, corte (o texto com "...") e aria-current.
+    const trilha = () => page.evaluate(() => {
+        const nav = document.querySelector('nav[aria-label="Trilha"]');
+        if (!nav || getComputedStyle(nav).display === 'none') return null;
+        return [...nav.querySelectorAll('li')].filter((li) => getComputedStyle(li).display !== 'none').map((li) => {
+            const el = li.querySelector('a, span');
+            return { texto: el.textContent, title: el.getAttribute('title'), cortado: el.scrollWidth > el.clientWidth, atual: el.getAttribute('aria-current') };
+        });
+    });
+    const esperado = (textos) => textos.map((texto, i) => ({ texto, title: texto, cortado: false, atual: i === textos.length - 1 ? 'page' : null }));
+    try {
+        await entrar(page, 'Administrador');
+        // Trilhas com folga também com uma fonte mais larga que a Inter (a do sistema, no CI):
+        // a de "Assistente de horários" cabe a 1024 px com a Inter e pode perder uma letra com
+        // outra fonte, e aí o nome inteiro fica no title.
+        const casos = [
+            { url: '/admins/novo', h1: 'Nova conta', 1280: ['Instituição', 'Contas de acesso', 'Nova conta'], 1024: ['Contas de acesso', 'Nova conta'] },
+            { url: '/diretorio/novo', h1: 'Novo aluno', 1280: ['Instituição', 'Diretório de alunos', 'Novo aluno'], 1024: ['Diretório de alunos', 'Novo aluno'] },
+            { url: '/avisos', h1: 'Avisos', 1280: ['Gestão', 'Avisos'], 1024: ['Gestão', 'Avisos'] },
+        ];
+        for (const largura of [1280, 1024]) {
+            await page.setViewportSize({ width: largura, height: 900 });
+            for (const caso of casos) {
+                await page.goto(caso.url);
+                await expect(page.getByRole('heading', { name: caso.h1, level: 1 })).toBeVisible({ timeout: 15000 });
+                await expect.poll(trilha, { message: `${largura} px ${caso.url}` }).toEqual(esperado(caso[largura]));
+            }
+        }
+        // A 1024 px a tela-mãe continua link.
+        await page.goto('/admins/novo');
+        await page.getByRole('navigation', { name: 'Trilha' }).getByRole('link', { name: 'Contas de acesso' }).click();
+        await expect(page.getByRole('heading', { name: 'Contas de acesso', level: 1 })).toBeVisible({ timeout: 15000 });
+        // Abaixo de 1024 px a trilha some (só o h1 diz onde se está) e nada rola de lado.
+        for (const largura of [768, 640]) {
+            await page.setViewportSize({ width: largura, height: 900 });
+            await page.goto('/admins/novo');
+            await expect(page.getByRole('heading', { name: 'Nova conta', level: 1 })).toBeVisible({ timeout: 15000 });
+            expect(await trilha(), `${largura} px`).toBeNull();
+            expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+        }
+    } finally {
+        await contexto.close();
+    }
+});

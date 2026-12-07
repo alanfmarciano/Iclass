@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, NavLink, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppShell, breadcrumbFor, pageTitleFor } from './AppShell'
-import { AdminBreadcrumb } from './Topbar'
+import { AdminBreadcrumb, crumbVisibilityClass } from './Topbar'
 import { PageHeader } from '../ui/PageHeader'
 import { setBrandName } from '../../lib/pageTitle'
 
@@ -32,6 +32,10 @@ vi.mock('./Topbar', async () => {
     ),
   }
 })
+// O topo de verdade (teste da largura da trilha, B2 ajuste 1) sem o sino, que consulta o
+// servidor, e sem o botão de tema, que pede o ThemeProvider.
+vi.mock('../ui/NotificationBell', () => ({ NotificationBell: () => <button type="button">Notificações</button> }))
+vi.mock('../ui/ThemeToggle', () => ({ ThemeToggle: () => <button type="button">Tema</button> }))
 // Menu lateral de mentira com a mesma regra do de verdade (Sidebar.jsx): fechado, fica inerte
 // e escondido do leitor de tela; o id e o painel do foco preso vêm da casca.
 vi.mock('./Sidebar', () => ({
@@ -244,6 +248,64 @@ describe('[UC-NAV-005] AppShell · trilha com links e aria-current (UXI-13)', ()
     cleanup()
     const vazio = render(<MemoryRouter><AdminBreadcrumb items={[]} /></MemoryRouter>)
     expect(vazio.container).toBeEmptyDOMElement()
+  })
+})
+
+// Fase 4, B2 ajuste 1 (D4 do G4, UXI-13): entre 640 e 1279 px a trilha nova, de três itens,
+// ficava cortada até não dar para ler ("I > C. > Assistente…" a 768 px, "Insti… > Contas d…
+// > Nova c…" a 1024), sem title. As classes do Tailwind decidem a largura em que cada parte
+// aparece; a medida no navegador fica em test/e2e/casca-acessivel.spec.js.
+describe('[UC-NAV-007] trilha legível: escondida abaixo de 1024 px e, até 1279, só a tela-mãe e a tela aberta', () => {
+  afterEach(() => { cleanup(); sessao.auth = null })
+
+  const classesDosItens = (trilha) => within(trilha).getAllByRole('listitem').map((item) => item.className.split(/\s+/))
+
+  it('cada item aparece conforme a distância até a tela aberta; o nome inteiro fica no title', () => {
+    expect([0, 1, 2, 3, 4].map(crumbVisibilityClass)).toEqual(['flex', 'flex', 'hidden xl:flex', 'hidden 2xl:flex', 'hidden 2xl:flex'])
+    render(<MemoryRouter><AdminBreadcrumb items={breadcrumbFor('/resultados/aluno/alu_1/prova/sub_1')} /></MemoryRouter>)
+    const trilha = screen.getByRole('navigation', { name: 'Trilha' })
+    const itens = within(trilha).getAllByRole('listitem')
+    expect(itens.map((item) => item.textContent)).toEqual(['Avaliações', 'Resultados', 'Resultados do aluno', 'Prova corrigida'])
+    const classes = classesDosItens(trilha)
+    expect(classes[0]).toEqual(expect.arrayContaining(['hidden', '2xl:flex']))
+    expect(classes[1]).toEqual(expect.arrayContaining(['hidden', 'xl:flex']))
+    for (const lista of classes.slice(2)) {
+      expect(lista).toContain('flex')
+      expect(lista).not.toContain('hidden')
+    }
+    // O texto de cada item (grupo, link e tela aberta) leva o nome inteiro no title.
+    for (const item of itens) {
+      const texto = item.querySelector('a, span')
+      expect(texto).toHaveAttribute('title', item.textContent)
+    }
+    expect(within(trilha).getByRole('link', { name: 'Resultados do aluno' })).toHaveAttribute('href', '/resultados/aluno/alu_1')
+  })
+
+  it('tela do menu (dois itens): o grupo e a tela ficam à vista; página filha: o grupo só a partir de 1280 px', () => {
+    render(<MemoryRouter><AdminBreadcrumb items={breadcrumbFor('/avisos')} /></MemoryRouter>)
+    expect(classesDosItens(screen.getByRole('navigation', { name: 'Trilha' })).map((lista) => lista.includes('hidden'))).toEqual([false, false])
+    cleanup()
+    render(<MemoryRouter><AdminBreadcrumb items={breadcrumbFor('/admins/novo')} /></MemoryRouter>)
+    const trilha = screen.getByRole('navigation', { name: 'Trilha' })
+    expect(within(trilha).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Instituição', 'Contas de acesso', 'Nova conta'])
+    expect(classesDosItens(trilha).map((lista) => lista.includes('hidden'))).toEqual([true, false, false])
+  })
+
+  it('no topo: a trilha só a partir de 1024 px (lg), o selo do papel só a partir de 1280 (xl) e os botões de ícone sem encolher', async () => {
+    sessao.auth = ADMIN_NA_TURMA
+    const { Topbar: TopbarDeVerdade } = await vi.importActual('./Topbar')
+    render(<MemoryRouter><TopbarDeVerdade onMenu={() => {}} breadcrumb={breadcrumbFor('/admins/novo')} /></MemoryRouter>)
+    const trilha = screen.getByRole('navigation', { name: 'Trilha' })
+    const classesDaTrilha = trilha.className.split(/\s+/)
+    expect(classesDaTrilha).toEqual(expect.arrayContaining(['hidden', 'lg:flex']))
+    expect(classesDaTrilha).not.toContain('sm:flex')
+    const selo = screen.getByText('Administrador')
+    expect(selo.className.split(/\s+/)).toEqual(expect.arrayContaining(['hidden', 'xl:inline-flex']))
+    expect(selo.className).not.toMatch(/(^|\s)lg:inline-flex/)
+    expect(screen.getByRole('button', { name: 'Sair' }).className.split(/\s+/)).toContain('shrink-0')
+    expect(screen.getByRole('button', { name: 'Tema' }).parentElement.className.split(/\s+/)).toContain('shrink-0')
+    // O botão da turma fica um pouco mais estreito entre 1024 e 1279 px.
+    expect(screen.getByText('Técnico em TI · 1A').className.split(/\s+/)).toEqual(expect.arrayContaining(['lg:max-w-[10rem]', 'xl:max-w-[11.25rem]']))
   })
 })
 

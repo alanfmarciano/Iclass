@@ -111,8 +111,11 @@ const PAGES_OUTSIDE_MENU = [
 // mais específica antes); parent é a tela-mãe (o link da trilha), sempre um começo do path
 // (pode ter parâmetros, que vêm do caminho aberto). title é o nome na trilha e no título da aba;
 // newTitle, quando o parâmetro (newParam) é 'novo' ("Nova escola", "Nova conta").
-// h1DoRegistro: o h1 da página mostra o registro aberto (o nome do aluno, da conta, da
-// tarefa), não um nome fixo; o adminNav.test só confere o h1 das outras.
+// h1DoRegistro: a página não tem um h1 fixo com o nome da trilha, e o adminNav.test só confere
+// o h1 das outras. Nas telas de cadastro o h1 é o registro aberto ou o "novo" (o nome da
+// escola, da conta, do aluno, "Nova tarefa"); a ficha do aluno (/alunos/:id) e os resultados
+// do aluno (/resultados/aluno/:id) ainda não têm h1 (fica para a ficha única do A15 e para a
+// trilha C, donas dessas telas), e a casca põe o foco no <main> e anuncia o título.
 export const PAGINAS_FILHAS = [
   { path: '/tarefas/nova', parent: '/tarefas', title: 'Nova tarefa', h1DoRegistro: true },
   { path: '/tarefas/:id/editar', parent: '/tarefas', title: 'Editar tarefa', h1DoRegistro: true },
