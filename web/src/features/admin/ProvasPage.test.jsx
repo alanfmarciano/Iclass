@@ -456,3 +456,69 @@ describe('[UC-GRUPO-003] rótulo do "Para quem" da aplicação', () => {
     expect(audienceLabel({ finalidade: 'regular', participants: ['a@x'], groupId: 'grp_a', grupo: { nome: 'Laboratório A', arquivado: true } })).toBe('Grupo Laboratório A (arquivado): 1 aluno')
   })
 })
+
+// Fase 4, C2 (G4-S9; D11 e contrato C12 do G4): Provas abre a prova pelo link
+// /provas?prova=<chave>, mostra só os controles que cabem no estado da aplicação e nunca
+// chama a rota antiga server-exam-control (que, sem aplicação, gravava a turma como pausada).
+describe('[UC-APLICACAO-003] ProvasPage · link direto e controles pelo estado da aplicação', () => {
+  let applicationsList = []
+  let onlineConfigs = {}
+  beforeEach(() => {
+    applicationsList = []
+    onlineConfigs = {}
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/courses/C1/structure')) return { structure: [{ id: 'm1', name: 'Módulo 1', units: [{ avaliacaoKey: 'Avaliacao_1', name: 'Avaliação 1' }] }, { id: 'm2', name: 'Módulo 2', units: [{ avaliacaoKey: 'Avaliacao_2', name: 'Avaliação 2' }] }] }
+      if (url.startsWith('/api/admin/evaluation/')) return { evaluation: typedEvaluation }
+      if (url.startsWith('/api/status')) return { onlineExamConfigs: onlineConfigs }
+      if (url.startsWith('/api/admin/exam-history')) return { history: [] }
+      if (url.startsWith('/api/admin/exam-applications')) return { applications: applicationsList }
+      return {}
+    })
+    mocks.post.mockImplementation(async (url, body) => (url.endsWith('/control') ? { success: true, application: { ...applicationsList[0], status: body.action === 'cancel' ? 'cancelled' : 'paused' } } : { success: true }))
+  })
+  const legacyCalls = () => mocks.post.mock.calls.filter(([url]) => url.includes('server-exam-control'))
+
+  it('[UC-APLICACAO-004] /provas?prova=<chave> abre a prova do módulo certo, sem clicar na lista', async () => {
+    render(<MemoryRouter initialEntries={['/provas?prova=Avaliacao_2']}><ProvasPage /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: 'Prova de redes' })).toBeInTheDocument()
+    expect(mocks.get).toHaveBeenCalledWith('/api/admin/evaluation/Avaliacao_2')
+    expect(screen.getByRole('button', { name: 'Voltar para provas' })).toBeInTheDocument()
+  })
+
+  it('sem aplicação: nenhum Pausar, Retomar, Finalizar ou Bloquear, e a rota antiga nunca é chamada', async () => {
+    onlineConfigs = { Avaliacao_1: { status: 'paused' } }
+    render(<MemoryRouter initialEntries={['/provas?prova=Avaliacao_1']}><ProvasPage /></MemoryRouter>)
+    await screen.findByRole('heading', { name: 'Prova de redes' })
+    for (const name of ['Pausar', 'Retomar', 'Finalizar', 'Bloquear']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Controles da aplicação' })).toBeNull()
+    // O status da turma aparece em português (antes, "paused").
+    expect(screen.getAllByText('Pausada').length).toBeGreaterThan(0)
+    expect(screen.queryByText('paused')).toBeNull()
+    expect(legacyCalls()).toHaveLength(0)
+  })
+
+  it('preparada: Cancelar aplicação pede confirmação e vai pela rota da aplicação', async () => {
+    applicationsList = [{ id: 'app_1', examKey: 'Avaliacao_1', status: 'prepared', createdAt: '2026-12-01T10:00:00.000Z' }]
+    render(<MemoryRouter initialEntries={['/provas?prova=Avaliacao_1']}><ProvasPage /></MemoryRouter>)
+    const controls = await screen.findByRole('group', { name: 'Controles da aplicação' })
+    expect(within(controls).queryByRole('button', { name: 'Pausar' })).toBeNull()
+    expect(within(controls).queryByRole('button', { name: 'Finalizar' })).toBeNull()
+    fireEvent.click(within(controls).getByRole('button', { name: 'Cancelar aplicação' }))
+    const dialog = screen.getByRole('dialog', { name: 'Cancelar esta aplicação?' })
+    expect(mocks.post).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar aplicação' })) })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/exam-applications/app_1/control', { action: 'cancel' }))
+    expect(mocks.toast.success).toHaveBeenCalledWith('Aplicação cancelada.')
+    expect(legacyCalls()).toHaveLength(0)
+  })
+
+  it('em andamento: Pausar vai pela aplicação', async () => {
+    applicationsList = [{ id: 'app_1', examKey: 'Avaliacao_1', status: 'running', createdAt: '2026-12-01T10:00:00.000Z' }]
+    render(<MemoryRouter initialEntries={['/provas?prova=Avaliacao_1']}><ProvasPage /></MemoryRouter>)
+    const controls = await screen.findByRole('group', { name: 'Controles da aplicação' })
+    expect(within(controls).queryByRole('button', { name: 'Cancelar aplicação' })).toBeNull()
+    await act(async () => { fireEvent.click(within(controls).getByRole('button', { name: 'Pausar' })) })
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/exam-applications/app_1/control', { action: 'pause' }))
+    expect(legacyCalls()).toHaveLength(0)
+  })
+})

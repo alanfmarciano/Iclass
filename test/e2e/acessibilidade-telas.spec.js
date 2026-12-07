@@ -204,13 +204,15 @@ async function fixarAplicacaoDoMonitor(page, aplicacao) {
 }
 
 // O Monitor abriu a aplicação pedida (a prova e o começo do id no cabeçalho, o estado) e a
-// tabela tem todas as linhas que o monitor-status do servidor dá a ela.
+// tabela tem todas as linhas que o monitor-status do servidor dá a ela. Abaixo de lg
+// (1024 px, a varredura de 375 px) cada aluno é um cartão (fase 4, C2; D10 do G4), não uma
+// linha da tabela: conta o que a largura mostra.
 async function monitorComAplicacao(page, { examKey, applicationId, linhas, preparada = false }) {
     const cabecalho = page.locator('main');
     await expect(cabecalho.getByText(examKey, { exact: true }).first(), `o Monitor abriu a prova ${examKey}`).toBeVisible({ timeout: 15000 });
     await expect(cabecalho.getByText(applicationId.slice(0, 12), { exact: true }).first(), `o Monitor abriu a aplicação ${applicationId}`).toBeVisible({ timeout: 15000 });
     if (preparada) await expect(page.getByRole('heading', { name: 'Aplicação preparada — ainda não iniciada' })).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('main tbody tr'), `o Monitor mostra as ${linhas} linhas da aplicação`).toHaveCount(linhas, { timeout: 15000 });
+    await expect(page.locator('main tbody tr, main [data-testid="monitor-student-card"]'), `o Monitor mostra os ${linhas} alunos da aplicação`).toHaveCount(linhas, { timeout: 15000 });
 }
 
 async function fixarAulaEmCurso(page) {

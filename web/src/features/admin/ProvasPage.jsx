@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, CalendarClock, CheckCircle2, ChevronRight, ClipboardList, Edit3, FileText, LayoutGrid, Library, List, Lock, Pause, Play, Plus, Printer, RefreshCw, Search, Settings2, Shuffle, Square, Trash2, Unlock, Users } from 'lucide-react'
+import { ArrowLeft, CalendarClock, CheckCircle2, ChevronRight, ClipboardList, Edit3, FileText, LayoutGrid, Library, List, Play, Plus, Printer, RefreshCw, Search, Settings2, Shuffle, Trash2, Unlock, Users, XCircle } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -21,7 +21,10 @@ import { schoolFromBranding } from '../../lib/printDocument'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
 import { FinishApplicationModal } from './FinishApplicationModal'
 import { rememberApplicationToken } from './ApplicationTokenPanel'
-import { controlResultMessage } from './applicationControl'
+import { controlResultMessage, controlsFor, hasControl } from './applicationControl'
+import { OnlineApplicationPanel } from './OnlineApplicationPanel'
+import { CancelApplicationDialog } from './CancelApplicationDialog'
+import { useExamDeepLink } from './useExamDeepLink'
 import { ExamApplicationDetail, ExamApplicationsCard } from './ExamApplicationDetail'
 import { DEFAULT_KEYSTROKE_MODE } from '../../lib/keystrokeModes'
 import {
@@ -210,6 +213,7 @@ export default function ProvasPage() {
   const [finishApplication, setFinishApplication] = useState(null)
   const [finishSummary, setFinishSummary] = useState(null)
   const [finishBusy, setFinishBusy] = useState(null)
+  const [cancelOpen, setCancelOpen] = useState(false)
   const [editor, setEditor] = useState(null)
   const [editorBusy, setEditorBusy] = useState(false)
   // Banco de questões (P3-S9a, QuestionBankPanel.jsx): 'editor' quando abre pelo editor
@@ -276,6 +280,7 @@ export default function ProvasPage() {
     return applications.find((item) => item.id === configuredId) || applications[0] || null
   }, [applications, onlineConfig])
   const runningApplication = useMemo(() => runningApplicationOf(applications), [applications])
+  const activeControls = controlsFor(activeApplication)
   // Alunos da turma para o "Para quem" (só com a prova e a turma escolhidas, no modo online).
   const audienceCandidates = useParticipantCandidates({ studentClass: className, courseId, examKey, enabled: mode === 'online' && !!examKey && !!className })
   const historyCandidates = useParticipantCandidates({ studentClass: className, courseId, examKey, enabled: !!applyHistory && !!examKey && !!className })
@@ -394,6 +399,10 @@ export default function ProvasPage() {
     setHistory([])
   }, [filteredExams, examKey])
 
+  // /provas?prova=<chave> abre a prova (C12 do G4); a URL acompanha a prova aberta. Fica
+  // depois dos efeitos acima: o módulo e a prova do link valem sobre a escolha automática.
+  useExamDeepLink({ modules: modulesWithExams, examKey, onOpen: openExamFromBoard, onMissing: () => toast.info('A prova do link não está neste curso.') })
+
   useEffect(() => {
     if (activeClassName && className !== activeClassName) setClassName(activeClassName)
   }, [activeClassName, className])
@@ -474,9 +483,9 @@ export default function ProvasPage() {
     })
   }
 
-  function openRunningMonitor() {
-    if (!runningApplication) return
-    const params = new URLSearchParams({ courseId, className, examKey, applicationId: runningApplication.id })
+  function openMonitor(application) {
+    if (!application) return
+    const params = new URLSearchParams({ courseId, className, examKey, applicationId: application.id })
     navigate(`/monitor?${params.toString()}`)
   }
 
@@ -641,22 +650,6 @@ export default function ProvasPage() {
     }
   }
 
-  async function blockPrepared() {
-    try {
-      if (activeApplication && !['finished', 'cancelled'].includes(activeApplication.status)) {
-        const action = ['running', 'paused', 'waiting'].includes(activeApplication.status) ? 'finish' : 'cancel'
-        if (action === 'finish') return openFinishDecision(activeApplication)
-        await api.post(`/api/admin/exam-applications/${encodeURIComponent(activeApplication.id)}/control`, { action })
-      } else {
-        await api.post('/api/admin/release-item', { studentClass: className, courseId, itemKey: examKey, released: false })
-      }
-      toast.success('Prova bloqueada para a turma')
-      await loadExamState()
-    } catch (e) {
-      toast.error(e.message)
-    }
-  }
-
   function reprintHistory(entry) {
     const snapshots = snapshotsFromHistory(entry)
     if (snapshots.length === 0) return toast.error('Histórico sem snapshot para reimpressão')
@@ -674,13 +667,13 @@ export default function ProvasPage() {
     }
   }
 
+  // Só pela aplicação (C2): sem ela não há controle (a rota antiga server-exam-control
+  // gravava a turma como pausada sem prova nenhuma).
   async function control(action, extra = {}) {
-    if (!className || !courseId || !examKey) return
+    if (!className || !courseId || !examKey || !activeApplication) return false
     setBusy(action)
     try {
-      const response = activeApplication
-        ? await api.post(`/api/admin/exam-applications/${encodeURIComponent(activeApplication.id)}/control`, { action, ...extra })
-        : await api.post('/api/admin/server-exam-control', { studentClass: className, courseId, examKey, action })
+      const response = await api.post(`/api/admin/exam-applications/${encodeURIComponent(activeApplication.id)}/control`, { action, ...extra })
       const result = controlResultMessage(action, response)
       if (result.tone === 'info') toast.info(result.text)
       else toast.success(result.text)
@@ -866,10 +859,10 @@ export default function ProvasPage() {
         <Button variant="secondary" icon={Plus} onClick={openNewEditor} disabled={!courseId || !activeModule}>Nova prova</Button>
         {/* Com o editor aberto, o banco abre pelo botão do editor (com "Adicionar"). */}
         {!editor && <Button variant="ghost" icon={Library} onClick={() => openQuestionBank('page')}>Ver banco de questões</Button>}
-        <div className="grid grid-cols-3 gap-2 min-w-[360px]">
+        <div className="grid w-full grid-cols-3 gap-2 sm:w-auto sm:min-w-[360px]">
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
             <p className="text-2xs uppercase font-semibold text-subtle">Curso</p>
-            <p className="text-sm font-semibold text-text truncate">{selectedCourse?.name || 'Não selecionado'}</p>
+            <p className="text-sm font-semibold text-text truncate" title={selectedCourse?.name || undefined}>{selectedCourse?.name || 'Não selecionado'}</p>
           </div>
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
             <p className="text-2xs uppercase font-semibold text-subtle">Turma</p>
@@ -877,14 +870,14 @@ export default function ProvasPage() {
           </div>
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
             <p className="text-2xs uppercase font-semibold text-subtle">Status</p>
-            <p className="text-sm font-semibold text-text truncate">{onlineConfig?.status || 'Não aplicada'}</p>
+            <p className="text-sm font-semibold text-text truncate" title={BOARD_STATUS[examBoardStatus(onlineConfig)].label}>{BOARD_STATUS[examBoardStatus(onlineConfig)].label}</p>
           </div>
         </div>
       </PageHeader>
 
       <PageState loading={loading} error={error} onRetry={() => { courses.refetch(); classes.refetch() }}>
         <Card>
-          {!examKey && <CardHeader title="Escolha a prova" subtitle="Defina a turma e a avaliação antes de montar a aplicação" action={onlineConfig && <Badge tone={statusTone(onlineConfig.status)}>{onlineConfig.status || 'não aplicada'}</Badge>} />}
+          {!examKey && <CardHeader title="Escolha a prova" subtitle="Defina a turma e a avaliação antes de montar a aplicação" action={onlineConfig && <Badge tone={statusTone(onlineConfig.status)}>{BOARD_STATUS[examBoardStatus(onlineConfig)].label}</Badge>} />}
           <CardBody className="space-y-4">
             {!examKey && (
               <div className="pvb">
@@ -981,7 +974,7 @@ export default function ProvasPage() {
                             </span>
                             <span className="pvb-msummary">
                               <span className="pvb-mstat"><span className="pvb-mv">{mod.appliedCount}/{mod.exams.length}</span><span className="pvb-mk">Finalizadas</span></span>
-                              <span className="pvb-mcount">{mod.exams.length} prova{mod.exams.length === 1 ? '' : 's'}</span>
+                              <span className="pvb-mcount max-sm:hidden">{mod.exams.length} prova{mod.exams.length === 1 ? '' : 's'}</span>
                               <span className="pvb-chev"><ChevronRight size={18} /></span>
                             </span>
                           </button>
@@ -1158,38 +1151,18 @@ export default function ProvasPage() {
                     )}
 
                     {mode === 'online' ? (
-                      <Card className="p-4 space-y-3">
-                        <div className="flex items-center gap-2">
-                          <span className="w-8 h-8 grid place-items-center rounded-md bg-success-soft text-success"><CheckCircle2 size={17} /></span>
-                          <div>
-                            <h3 className="text-sm font-bold text-text">Aplicação online</h3>
-                            <p className="text-xs text-muted">Salvar, preparar e depois iniciar pelo monitor</p>
-                          </div>
-                        </div>
-                        {runningApplication && (
-                          <div role="status" className="rounded-lg border border-warning/40 bg-warning/10 p-3 space-y-2">
-                            <p className="text-sm text-text"><b>Prova em andamento nesta turma.</b> Encerre-a pelo Monitor (salvando ou desconsiderando as respostas) antes de preparar outra aplicação. Perdeu o token? Gere outro no Monitor, sem encerrar a prova.</p>
-                            <Button size="sm" variant="secondary" icon={Play} onClick={openRunningMonitor}>Abrir Monitor</Button>
-                          </div>
-                        )}
-                        <div className="flex flex-wrap gap-2">
-                          <Button icon={FileText} loading={busy === 'saveOnline'} onClick={() => saveOnline(false)}>Salvar online</Button>
-                          <Button icon={Play} loading={busy === 'prepare'} disabled={!!runningApplication} title={runningApplication ? RUNNING_MESSAGE : undefined} onClick={() => saveOnline(true)}>Preparar e abrir monitor</Button>
-                        </div>
-                        <p className="text-xs text-warning">{schedule.mode === 'agendar' ? 'Preparar com agenda: a prova abre sozinha no horário escolhido em “Quando”. Antes disso, os alunos só veem o horário.' : 'Preparar ainda não libera a prova. No monitor, clique em “Iniciar prova e avisar alunos” ou abra a sala de espera.'}</p>
-                        {activeApplication && !['finished', 'cancelled'].includes(activeApplication.status) && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge tone={activeApplication.finalidade === 'segunda_chamada' || activeApplication.finalidade === 'recuperacao' || Array.isArray(activeApplication.participants) ? 'info' : 'neutral'}>{audienceLabel(activeApplication)}</Badge>
-                            <Button size="sm" variant="secondary" icon={Users} onClick={() => setAudienceApplication(activeApplication)}>Alunos desta aplicação</Button>
-                          </div>
-                        )}
-                        <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="secondary" icon={Pause} loading={busy === 'paused'} onClick={() => control('paused')}>Pausar</Button>
-                          <Button size="sm" variant="secondary" icon={Play} loading={busy === 'running'} onClick={() => control('running')}>Retomar</Button>
-                          <Button size="sm" variant="destructive" icon={Square} loading={busy === 'finished'} onClick={() => openFinishDecision(activeApplication)}>Finalizar</Button>
-                          <Button size="sm" variant="secondary" icon={Lock} onClick={blockPrepared}>Bloquear</Button>
-                        </div>
-                      </Card>
+                      <OnlineApplicationPanel
+                        activeApplication={activeApplication}
+                        runningApplication={runningApplication}
+                        busy={busy}
+                        scheduled={schedule.mode === 'agendar'}
+                        runningMessage={RUNNING_MESSAGE}
+                        describeAudience={audienceLabel}
+                        onSave={saveOnline}
+                        onOpenMonitor={openMonitor}
+                        onAudience={setAudienceApplication}
+                        onControl={(id) => ({ pausar: () => control('pause'), retomar: () => control('resume'), finalizar: () => openFinishDecision(activeApplication), cancelar: () => setCancelOpen(true) })[id]?.()}
+                      />
                     ) : (
                       <Card className="p-4 space-y-3">
                         <div className="flex items-center gap-2">
@@ -1273,7 +1246,7 @@ export default function ProvasPage() {
                           <Badge tone={entry.type === 'impressa' ? 'info' : 'neutral'}>{entry.type || 'online'}</Badge>
                           <Button size="sm" variant="secondary" icon={Printer} onClick={() => reprintHistory(entry)}>{entry.type === 'impressa' ? 'Reimprimir' : 'Imprimir'}</Button>
                           <Button size="sm" icon={Play} disabled={!!runningApplication} title={runningApplication ? RUNNING_MESSAGE : undefined} onClick={() => openHistoryApplication(entry)}>Aplicar online</Button>
-                          {prepared && <Button size="sm" variant="secondary" icon={Lock} onClick={blockPrepared}>Bloquear</Button>}
+                          {prepared && hasControl(activeControls, 'cancelar') && <Button size="sm" variant="secondary" icon={XCircle} onClick={() => setCancelOpen(true)}>Cancelar aplicação</Button>}
                           <button className="text-subtle hover:text-danger" onClick={() => setDeleteHistory(entry)} aria-label="Excluir histórico"><Trash2 size={16} /></button>
                         </div>
                       )
@@ -1388,6 +1361,7 @@ export default function ProvasPage() {
         onSubmit={() => finishSelected('submit')}
         onDiscard={() => finishSelected('discard')}
       />
+      <CancelApplicationDialog open={cancelOpen} onClose={() => setCancelOpen(false)} onConfirm={() => control('cancel')} />
     </PageContainer>
   )
 }

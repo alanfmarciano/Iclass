@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MonitorRowMenu } from './MonitorRowMenu'
+import { ActionMenu } from '../../components/ui/ActionMenu'
 
 // Fase 3, A4 (P3-S8, AVA-14), ajuste 1: o menu "Mais ações" abria fora da tela quando a
 // página estava rolada, porque o painel tem um ancestral com transform (.app-enter) e o
@@ -73,5 +74,13 @@ describe('MonitorRowMenu', () => {
     expect(screen.getByRole('menu')).toBeTruthy()
     fireEvent.mouseDown(document.body)
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+// Fase 4, C2 (contrato C14 do G4): o menu da linha do Monitor é o ActionMenu do painel, o
+// mesmo componente, não uma cópia que deixaria de receber as correções do outro.
+describe('[UC-MONITOR-001] MonitorRowMenu reexporta o ActionMenu', () => {
+  it('é o mesmo componente', () => {
+    expect(MonitorRowMenu).toBe(ActionMenu)
   })
 })

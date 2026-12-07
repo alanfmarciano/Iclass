@@ -33,6 +33,13 @@ vi.mock('../../hooks/useApi', () => ({
   },
 }))
 
+// Linha enxuta do Monitor (C2; D10 do G4): tempo e mensagem do aluno ficam no menu
+// "Mais ações de <aluno>" (antes, botões "Tempo" e "Msg" na linha).
+async function openRowMenuItem(student, name) {
+  fireEvent.click(await screen.findByRole('button', { name: `Mais ações de ${student}` }))
+  fireEvent.click(screen.getByRole('menuitem', { name }))
+}
+
 describe('MonitorPage · link para uma aplicação', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -359,7 +366,7 @@ describe('[UC-CONFIRMACAO-001] MonitorPage · diálogos das ações por aluno', 
 
   it('Tempo: Cancelar não ajusta; zero e fora do limite não confirmam; -5 vai como -5', async () => {
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'Tempo' }))
+    await openRowMenuItem('Elisa', 'Ajustar tempo')
     let dialog = screen.getByRole('dialog', { name: 'Ajustar o tempo do aluno' })
     expect(dialog).toHaveTextContent('Elisa')
     const field = within(dialog).getByLabelText('Minutos')
@@ -368,7 +375,7 @@ describe('[UC-CONFIRMACAO-001] MonitorPage · diálogos das ações por aluno', 
     expect(screen.queryByRole('dialog', { name: 'Ajustar o tempo do aluno' })).toBeNull()
     expect(posts('/api/admin/adjust-student-time')).toHaveLength(0)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tempo' }))
+    await openRowMenuItem('Elisa', 'Ajustar tempo')
     dialog = screen.getByRole('dialog', { name: 'Ajustar o tempo do aluno' })
     const confirm = within(dialog).getByRole('button', { name: 'Ajustar tempo' })
     for (const value of ['0', '', '121', '-31', '2.5']) {
@@ -383,10 +390,10 @@ describe('[UC-CONFIRMACAO-001] MonitorPage · diálogos das ações por aluno', 
     expect(screen.queryByRole('dialog', { name: 'Ajustar o tempo do aluno' })).toBeNull()
   })
 
-  it('Msg: só envia com texto, aparado; erro do servidor fica no diálogo com o texto', async () => {
+  it('Enviar mensagem: só envia com texto, aparado; erro do servidor fica no diálogo com o texto', async () => {
     mocks.post.mockRejectedValueOnce(new Error('Sem conexão com o servidor.'))
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'Msg' }))
+    await openRowMenuItem('Elisa', 'Enviar mensagem')
     const dialog = screen.getByRole('dialog', { name: 'Mensagem para o aluno' })
     const field = within(dialog).getByLabelText('Mensagem')
     expect(field).toHaveAttribute('maxLength', '500')
@@ -404,9 +411,9 @@ describe('[UC-CONFIRMACAO-001] MonitorPage · diálogos das ações por aluno', 
     expect(mocks.toast.success).toHaveBeenCalledWith('Aviso enviado')
   })
 
-  it('Aviso turma: o diálogo diz que vai para todos e envia sem aluno', async () => {
+  it('Aviso à turma: o diálogo diz que vai para todos e envia sem aluno', async () => {
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'Aviso turma' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Aviso à turma' }))
     const dialog = screen.getByRole('dialog', { name: 'Aviso para a turma' })
     fireEvent.change(within(dialog).getByLabelText('Mensagem'), { target: { value: 'Confira se respondeu todas' } })
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar' })) })
@@ -416,12 +423,12 @@ describe('[UC-CONFIRMACAO-001] MonitorPage · diálogos das ações por aluno', 
 
   it('Versão: começa na versão atual, vai em maiúscula e Cancelar não envia', async () => {
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'B' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Versão da prova de Elisa: B' }))
     let dialog = screen.getByRole('dialog', { name: 'Versão da prova do aluno' })
     expect(within(dialog).getByLabelText('Versão')).toHaveValue('B')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
     expect(posts('/api/admin/assign-student-version')).toHaveLength(0)
-    fireEvent.click(screen.getByRole('button', { name: 'B' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Versão da prova de Elisa: B' }))
     dialog = screen.getByRole('dialog', { name: 'Versão da prova do aluno' })
     fireEvent.change(within(dialog).getByLabelText('Versão'), { target: { value: '   ' } })
     expect(within(dialog).getByRole('button', { name: 'Atribuir versão' })).toBeDisabled()
@@ -547,15 +554,17 @@ describe('[UC-TENTATIVA-004] MonitorPage · ações por aluno e diálogos própr
 
     row = { ...base, status: 'finished', attemptInProgress: false, maxAttempts: null }
     renderMonitor()
-    await screen.findByRole('button', { name: 'Msg' })
-    expect(screen.queryByRole('button', { name: 'Mais ações de Elisa' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Mais ações de Elisa' }))
+    expect(screen.getByRole('menuitem', { name: 'Enviar mensagem' })).toBeVisible()
+    expect(screen.queryByRole('menuitem', { name: 'Dar tentativa extra' })).toBeNull()
     cleanup()
 
     // A4, ajuste 1: aluno desligado (Transferido) não recebe a oferta de tentativa extra.
     row = { ...base, status: 'finished', attemptInProgress: false, activeStudent: false }
     renderMonitor()
-    await screen.findByRole('button', { name: 'Msg' })
-    expect(screen.queryByRole('button', { name: 'Mais ações de Elisa' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Mais ações de Elisa' }))
+    expect(screen.getByRole('menuitem', { name: 'Ajustar tempo' })).toBeVisible()
+    expect(screen.queryByRole('menuitem', { name: 'Dar tentativa extra' })).toBeNull()
   })
 
   it('aplicação encerrada não mostra o menu; a linha reaberta pelo professor diz isso', async () => {
@@ -566,7 +575,7 @@ describe('[UC-TENTATIVA-004] MonitorPage · ações por aluno e diálogos própr
     list = applications.map((item) => (item.id === 'app-antiga' ? { ...item, status: 'finished' } : item))
     mocks.liveApplications = list
     renderMonitor()
-    await screen.findByRole('button', { name: 'Ver respostas' })
+    await screen.findByRole('button', { name: 'Ver respostas de Elisa' })
     expect(screen.queryByRole('button', { name: 'Mais ações de Elisa' })).toBeNull()
   })
 
@@ -622,7 +631,7 @@ describe('[UC-TENTATIVA-004] MonitorPage · ações por aluno e diálogos própr
 
   it('Mensagem: modelos prontos, várias linhas e o destinatário', async () => {
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'Msg' }))
+    await openRowMenuItem('Elisa', 'Enviar mensagem')
     const dialog = screen.getByRole('dialog', { name: 'Mensagem para o aluno' })
     expect(dialog).toHaveTextContent('Para: Elisa (elisa@x.local)')
     for (const template of ['Faltam 10 minutos', 'Confira se respondeu todas', 'Levante a mão se precisar de ajuda']) {
@@ -637,7 +646,7 @@ describe('[UC-TENTATIVA-004] MonitorPage · ações por aluno e diálogos própr
     expect(posts('/api/admin/send-broadcast-message')[0][1]).toMatchObject({ targetEmail: 'elisa@x.local', messageText: 'Linha 1\nLinha 2' })
     cleanup()
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'Aviso turma' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Aviso à turma' }))
     expect(screen.getByRole('dialog', { name: 'Aviso para a turma' })).toHaveTextContent('Para: todos os alunos desta aplicação (1)')
   })
 
@@ -654,13 +663,13 @@ describe('[UC-TENTATIVA-004] MonitorPage · ações por aluno e diálogos própr
       : fallback(url)))
     renderMonitor()
     await screen.findAllByText('Lucas Transferido')
-    fireEvent.click(await screen.findByRole('button', { name: 'Aviso turma' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Aviso à turma' }))
     expect(screen.getByRole('dialog', { name: 'Aviso para a turma' })).toHaveTextContent('Para: todos os alunos desta aplicação (2)')
   })
 
   it('Tempo: atalhos −5, +5 e +10 trocam o valor e o motivo opcional vai junto', async () => {
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'Tempo' }))
+    await openRowMenuItem('Elisa', 'Ajustar tempo')
     const dialog = screen.getByRole('dialog', { name: 'Ajustar o tempo do aluno' })
     fireEvent.click(within(dialog).getByRole('button', { name: '+10 min' }))
     expect(within(dialog).getByLabelText('Minutos')).toHaveValue(10)
@@ -678,7 +687,7 @@ describe('[UC-TENTATIVA-004] MonitorPage · ações por aluno e diálogos própr
     list = applications.map((item) => (item.id === 'app-antiga' ? { ...item, versionLabels: ['A', 'B', 'C'] } : item))
     mocks.liveApplications = list
     renderMonitor()
-    fireEvent.click(await screen.findByRole('button', { name: 'B' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Versão da prova de Elisa: B' }))
     const dialog = screen.getByRole('dialog', { name: 'Versão da prova do aluno' })
     const select = within(dialog).getByLabelText('Versão')
     expect(select.tagName).toBe('SELECT')
@@ -825,15 +834,16 @@ describe('[UC-PAPEIS-001] MonitorPage · professor auxiliar sem as respostas cor
   })
   afterEach(() => { mocks.auth = {}; cleanup() })
 
-  it('o professor vê "Ver respostas"; o professor auxiliar acompanha a prova (Tempo, Msg) sem esse botão', async () => {
+  it('o professor vê "Ver respostas"; o professor auxiliar acompanha a prova (tempo, mensagem) sem esse botão', async () => {
     mocks.auth = { accountRole: 'professor' }
     renderMonitor()
-    expect(await screen.findByRole('button', { name: 'Ver respostas' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Ver respostas de Elisa' })).toBeInTheDocument()
     cleanup()
     mocks.auth = { accountRole: 'monitor', effectivePermissions: ['page.dashboard', 'page.classes', 'page.students', 'page.monitor'] }
     renderMonitor()
-    expect(await screen.findByRole('button', { name: 'Tempo' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Ver respostas' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Mais ações de Elisa' }))
+    expect(screen.getByRole('menuitem', { name: 'Ajustar tempo' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ver respostas de Elisa' })).toBeNull()
   })
 })
 
@@ -860,7 +870,9 @@ describe('[UC-PAPEIS-001] MonitorPage · professor auxiliar acompanha a prova se
     mocks.auth = { accountRole: 'professor' }
     renderMonitor()
     expect(await screen.findByRole('button', { name: 'Corrigir' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Analytics' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
+    expect(screen.getByRole('menuitem', { name: 'Analytics' })).toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' })
     expect(screen.getByRole('button', { name: 'Anular...' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Anular e substituir...' })).toBeInTheDocument()
     cleanup()
@@ -869,9 +881,12 @@ describe('[UC-PAPEIS-001] MonitorPage · professor auxiliar acompanha a prova se
     expect(await screen.findByRole('button', { name: 'Descartar' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Finalizar' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Pausar' })).toBeInTheDocument()
-    for (const name of ['Corrigir', 'Analytics', 'Anular...', 'Anular e substituir...']) {
+    for (const name of ['Corrigir', 'Anular...', 'Anular e substituir...']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
+    expect(screen.getByRole('menuitem', { name: 'Histórico msgs' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Analytics' })).toBeNull()
   })
 })
 
@@ -953,7 +968,7 @@ describe('[UC-IDENT-003] MonitorPage · aluno sem e-mail', () => {
         <Routes><Route path="/monitor" element={<MonitorPage />} /></Routes>
       </MemoryRouter>,
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Msg' }))
+    await openRowMenuItem('Bruno Sem Email', 'Enviar mensagem')
     const dialog = screen.getByRole('dialog', { name: 'Mensagem para o aluno' })
     expect(dialog.textContent).toContain('Para: Bruno Sem Email (sem e-mail)')
     expect(document.body.textContent).not.toMatch(/sem-email\.invalid/)
@@ -982,7 +997,8 @@ describe('[UC-IDENT-003] MonitorPage · aluno sem e-mail', () => {
       </MemoryRouter>,
     )
     expect(await screen.findByText('Bruno Sem Email')).toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('button', { name: /Histórico msgs/ })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Histórico msgs' }))
     const dialog = await screen.findByRole('dialog', { name: /Histórico de mensagens/ })
     await within(dialog).findByText('Para o Bruno')
     expect(dialog.textContent).toContain('Aluno: Bruno Sem Email (sem e-mail)')
@@ -1177,5 +1193,67 @@ describe('[UC-VIVO-002] MonitorPage · relógio fora de região viva e anúncio 
     await tick(3100)
     expect(polite().textContent).toBe('Prova bloqueada: Bruno Lima. Saiu da tela cheia.')
     expect(mocks.get.mock.calls.filter(([url]) => url.startsWith('/api/admin/monitor-status/')).length).toBeGreaterThanOrEqual(4)
+  })
+})
+
+// Fase 4, C2 (G4-S9; D10 e D11 do G4: UXI-19): a barra do Monitor segue o estado da
+// aplicação (controlsFor) e o controle vai sempre pela aplicação; a rota antiga
+// server-exam-control (turma inteira, sem aplicação) não é mais chamada.
+describe('[UC-MONITOR-003] MonitorPage · barra por estado e controle só pela aplicação', () => {
+  const elisa = { email: 'elisa@x.local', name: 'Elisa', status: 'online', attemptInProgress: false, progress: '0/4', keystrokeCount: 0, logs: [], assignedVersion: 'A' }
+  const renderMonitor = (query) => render(
+    <MemoryRouter initialEntries={[`/monitor?courseId=C1&className=1DES&${query}`]}>
+      <Routes><Route path="/monitor" element={<MonitorPage />} /></Routes>
+    </MemoryRouter>,
+  )
+  const controlCalls = () => mocks.post.mock.calls.filter(([url]) => /\/control$|server-exam-control/.test(url))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.auth = {}
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/exam-applications?')) return { applications }
+      if (url.startsWith('/api/admin/monitor-status/')) return [elisa]
+      if (url.startsWith('/api/admin/question-reports/')) return { groups: [], totalOpen: 0 }
+      return {}
+    })
+    mocks.post.mockImplementation(async (url, body) => {
+      if (!url.endsWith('/control')) return { success: true }
+      const id = url.split('/')[4]
+      const status = body.action === 'cancel' ? 'cancelled' : 'paused'
+      // A lista consultada a cada 5 s passa a trazer o status novo, como o servidor.
+      mocks.liveApplications = applications.map((item) => (item.id === id ? { ...item, status } : item))
+      return { success: true, application: mocks.liveApplications.find((item) => item.id === id) }
+    })
+  })
+  afterEach(() => { mocks.liveApplications = null; cleanup() })
+
+  it('preparada: Iniciar, sem Pausar nem Finalizar; Cancelar aplicação confirma e vai pela rota da aplicação', async () => {
+    renderMonitor('examKey=Avaliacao_Nova&applicationId=app-nova')
+    const bar = await screen.findByTestId('monitor-action-bar')
+    await waitFor(() => expect(bar).toHaveAttribute('data-estado', 'preparada'))
+    expect(within(bar).getByRole('button', { name: 'Iniciar prova e avisar alunos' })).toBeInTheDocument()
+    expect(within(bar).queryByRole('button', { name: 'Pausar' })).toBeNull()
+    expect(within(bar).queryByRole('button', { name: 'Finalizar' })).toBeNull()
+    fireEvent.click(within(bar).getByRole('button', { name: 'Mais ações' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cancelar aplicação' }))
+    const dialog = screen.getByRole('dialog', { name: 'Cancelar esta aplicação?' })
+    expect(controlCalls()).toHaveLength(0)
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar aplicação' })) })
+    await waitFor(() => expect(controlCalls()).toHaveLength(1))
+    expect(controlCalls()[0]).toEqual(['/api/admin/exam-applications/app-nova/control', { action: 'cancel' }])
+    expect(mocks.toast.success).toHaveBeenCalled()
+    // A cancelada sai do Monitor, que passa para a outra aplicação ativa da turma.
+    await waitFor(() => expect(screen.getByTestId('monitor-action-bar')).toHaveAttribute('data-estado', 'ativa'))
+  })
+
+  it('em andamento: Pausar vai pela aplicação, nunca pela rota antiga da turma', async () => {
+    renderMonitor('examKey=Avaliacao_Antiga&applicationId=app-antiga')
+    const bar = await screen.findByTestId('monitor-action-bar')
+    await waitFor(() => expect(bar).toHaveAttribute('data-estado', 'ativa'))
+    await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Pausar' })) })
+    await waitFor(() => expect(controlCalls()).toHaveLength(1))
+    expect(controlCalls()[0][0]).toBe('/api/admin/exam-applications/app-antiga/control')
+    expect(mocks.post.mock.calls.some(([url]) => url.includes('server-exam-control'))).toBe(false)
   })
 })

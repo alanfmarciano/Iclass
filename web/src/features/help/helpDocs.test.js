@@ -223,12 +223,14 @@ describe('[UC-AJUDA-003] a ajuda diz o que o IClass faz quando o computador desl
     expect(changelog).toContain('Com os dados móveis o celular não chega ao IClass')
   })
 
-  it('os avisos prontos de Msg e Aviso turma ficam junto do Tempo, fora do computador desligado; o backup atrasado aponta o Dashboard', () => {
+  // Fase 4, C2: "Tempo", "Msg" e "Aviso turma" viraram "Ajustar tempo" e "Enviar mensagem"
+  // (no menu da linha do aluno) e "Aviso à turma" (na barra); o parágrafo segue junto.
+  it('os avisos prontos de Enviar mensagem e Aviso à turma ficam junto do Ajustar tempo, fora do computador desligado; o backup atrasado aponta o Dashboard', () => {
     const monitor = section(instrutor, 'monitor')
     const desligado = monitor.split('\n\n').find((paragraph) => paragraph.startsWith('**Computador do IClass desligado'))
     expect(desligado).toBeTruthy()
-    expect(desligado).not.toContain('**Aviso turma**')
-    expect(monitor.split('\n\n').find((paragraph) => paragraph.startsWith('Em **Tempo**'))).toContain('Em **Msg** e **Aviso turma** há avisos prontos')
+    expect(desligado).not.toContain('**Aviso à turma**')
+    expect(monitor.split('\n\n').find((paragraph) => paragraph.startsWith('Em **Ajustar tempo**'))).toContain('Em **Enviar mensagem** e **Aviso à turma** há avisos prontos')
     expect(section(problemas, 'backup-falhou')).toContain('No **Dashboard**, o **Precisa de você**')
   })
 

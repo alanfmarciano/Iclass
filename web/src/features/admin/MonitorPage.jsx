@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, Ban, CheckCircle2, Clock, Eye, GitBranch, History, Inbox, Keyboard, Library, ListFilter, MonitorPlay, Pause, Pencil, Play, PlusCircle, RotateCcw, Send, Square, Trash2, Unlock, Users } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Ban, CheckCircle2, Clock, Eye, GitBranch, Inbox, Library, ListFilter, MonitorPlay, Pencil, Play, PlusCircle, RotateCcw, Send, Trash2, Users } from 'lucide-react'
 import { Card } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
@@ -18,21 +18,21 @@ import { api } from '../../lib/api'
 import { fmtGrade } from '../../lib/grades'
 import { useToast } from '../../context/ToastProvider'
 import { useAdminWorkspace } from '../../hooks/useAdminWorkspace'
-import { classTimeExtraFeedback, resolveMonitorTimer, rowStartedAttempt, rowTimerLabel } from './monitorTimer'
+import { classTimeExtraFeedback, resolveMonitorTimer, rowStartedAttempt } from './monitorTimer'
 import { MonitorTimerCard } from './MonitorTimerCard'
 import { useMonitorLockAnnouncer } from './monitorLockAnnouncer'
-import { attemptCountLabel, deliveryLabel, deliveryTone } from './attemptDelivery'
-import { MonitorRowMenu } from './MonitorRowMenu'
+import { MonitorActionBar } from './MonitorActionBar'
+import { MonitorStudentList } from './MonitorStudentList'
 import { liveCorrectionDraft } from './examTools'
 import { FinishApplicationModal } from './FinishApplicationModal'
 import { ApplicationTokenPanel } from './ApplicationTokenPanel'
-import { controlResultMessage } from './applicationControl'
+import { controlResultMessage, controlsFor } from './applicationControl'
 import { serverOutageNotices, withLiveOutagePauses } from './serverOutage'
 import { ApplicationScheduleBanner } from './ApplicationSchedule'
 import { StudentAnswersModal } from './StudentAnswersModal'
-import { LOG_INFO, buildAlerts, countsAsFocusExit, focusLogLabel, isDeviceChangeItem, isSuspiciousItem, lockReasonLabel, logInfoFor, logLabel, sameIpLabel, sessionChangeText, sessionRowBadges, suspiciousCount } from './monitorLogs'
+import { LOG_INFO, buildAlerts, countsAsFocusExit, isDeviceChangeItem, isSuspiciousItem, logInfoFor, logLabel, sessionChangeText, suspiciousCount } from './monitorLogs'
 import { csvCell } from '../../lib/csv'
-import { keystrokeColumnLabel, keystrokeLiveEmptyText, keystrokeLiveTitle, keystrokeWatchTitle, normalizeKeystrokeMode } from '../../lib/keystrokeModes'
+import { keystrokeLiveEmptyText, keystrokeLiveTitle, normalizeKeystrokeMode } from '../../lib/keystrokeModes'
 import { compareText, matchesSearch } from '../../lib/textSearch'
 import { answerSummary, questionTypeLabel } from './questionEditorModel'
 import { useAuth } from '../../context/AuthProvider'
@@ -48,13 +48,13 @@ const MONITOR_POLL_MS = 3000
 const KEYSTROKE_POLL_MS = 2000
 // Teclas guardadas na tela da digitação ao vivo (as mais recentes).
 const KEYSTROKE_VIEW_LIMIT = 5000
-const STATUS = { online: ['success', 'Online'], active: ['success', 'Online'], blur: ['warning', 'Saiu da aba'], absent: ['neutral', 'Ausente'], ausente: ['neutral', 'Ausente'], finished: ['info', 'Finalizou'], focus_locked: ['danger', 'Foco bloqueado'], time_over: ['warning', 'Tempo esgotado'], discarded: ['neutral', 'Desconsiderada'] }
 const EXAM_STATUS = {
   prepared: ['neutral', 'Preparada'],
   running: ['success', 'Em andamento'],
   waiting: ['warning', 'Sala de espera'],
   paused: ['warning', 'Pausada'],
   finished: ['info', 'Finalizada'],
+  cancelled: ['neutral', 'Cancelada'],
 }
 const REPORT_REASON_LABELS = {
   sem_resposta_correta: 'Nenhuma resposta correta',
@@ -551,6 +551,8 @@ export default function MonitorPage() {
   const examRemaining = monitorTimer.remaining
   const applicationPrepared = selectedConfig.status === 'prepared'
   const applicationFinished = selectedConfig.status === 'finished'
+  // Controles da barra pelo estado da aplicação (C2; D11 do G4): sem aplicação, nenhum.
+  const appControls = controlsFor(applicationId ? { ...selectedConfig, startsAt: selectedConfig.startTime, agendaView: scheduleApplication?.agendaView } : null, { now: clockNow })
   const activeExamOptions = useMemo(() => applications
     .filter((item) => !['cancelled'].includes(item.status))
     .map((application) => ({ key: application.examKey, application, config: { status: application.status } })), [applications])
@@ -754,11 +756,12 @@ export default function MonitorPage() {
     setKeystrokeLoading(true)
   }
 
+  // Só pela aplicação (C2): sem ela não há controle (a rota antiga server-exam-control
+  // mexia na turma inteira, sem aplicação); a barra nem oferece os botões.
   async function control(action, extra = {}) {
+    if (!applicationId) return null
     try {
-      const response = applicationId
-        ? await api.post(`/api/admin/exam-applications/${encodeURIComponent(applicationId)}/control`, { action, ...extra })
-        : await api.post('/api/admin/server-exam-control', { studentClass: className, courseId, examKey, action, ...extra })
+      const response = await api.post(`/api/admin/exam-applications/${encodeURIComponent(applicationId)}/control`, { action, ...extra })
       if (response.application) {
         setApplications((items) => items.map((item) => item.id === response.application.id ? response.application : item))
       }
@@ -1107,6 +1110,26 @@ export default function MonitorPage() {
     ].filter(Boolean)
   }
 
+  // Menu da linha do aluno (C2; D10 do G4): tempo, mensagem e versão saíram da linha para
+  // cá; a versão só entra quando não há a coluna Versão (abaixo de xl).
+  function rowMenuItems(row, { withVersion = true } = {}) {
+    const actions = studentActions(row)
+    if (applicationFinished || selectedConfig.status === 'cancelled') return actions
+    return [
+      { id: 'tempo', label: 'Ajustar tempo', icon: Clock, onSelect: () => adjustOne(row.email) },
+      { id: 'mensagem', label: 'Enviar mensagem', icon: Send, onSelect: () => broadcast(row.email) },
+      withVersion && { id: 'versao', label: `Versão da prova: ${row.assignedVersion || 'A'}`, icon: GitBranch, onSelect: () => assignVersion(row.email, row.assignedVersion) },
+      actions.length > 0 && { type: 'separator', id: 'sep-tentativa' },
+      ...actions,
+    ].filter(Boolean)
+  }
+
+  // Barra da aplicação (C2): o que cada controle de controlsFor faz no Monitor.
+  function runControl(id) {
+    const handlers = { iniciar: startApplication, retomar: () => control('resume'), pausar: () => control('pause'), espera: waitingRoom, maisTempo: () => addTime(), aviso: () => broadcast(), liberarNotas: releaseGrades, resultados: goToResults, finalizar: openFinishDecision, cancelar: () => control('cancel') }
+    return handlers[id]?.()
+  }
+
   async function confirmAssignVersion() {
     const version = normalizeVersionInput(actionDialog?.value)
     if (!version) return
@@ -1385,27 +1408,7 @@ export default function MonitorPage() {
               </div>
             </div>
           </Card>
-          <div className="flex flex-wrap gap-2">
-            {applicationFinished ? (
-              <>
-                {canResults && <Button icon={CheckCircle2} loading={releaseBusy} onClick={releaseGrades}>Liberar nota para o aluno</Button>}
-                {canResults && <Button variant="secondary" icon={ArrowRight} onClick={goToResults}>Ver resultados</Button>}
-                <Button variant="secondary" icon={History} onClick={openMessageHistory}>Histórico msgs</Button>
-                {canResults && <Button variant="secondary" onClick={loadAnalytics}>Analytics</Button>}
-              </>
-            ) : (
-              <>
-                <Button icon={Play} disabled={selectedConfig.status === 'running' || waitingHasEnded} onClick={startApplication}>{applicationPrepared ? 'Iniciar prova e avisar alunos' : selectedConfig.status === 'waiting' ? (waitingHasEnded ? 'Prova liberada' : 'Iniciar agora') : selectedConfig.status === 'running' ? 'Prova iniciada' : selectedConfig.status === 'paused' ? 'Retomar prova' : 'Iniciar prova'}</Button>
-                <Button variant="secondary" disabled={applicationPrepared} icon={selectedConfig.status === 'paused' ? Play : Pause} onClick={() => control(selectedConfig.status === 'paused' ? 'resume' : 'pause')}>{selectedConfig.status === 'paused' ? 'Retomar' : 'Pausar'}</Button>
-                <Button variant="secondary" icon={Clock} onClick={waitingRoom}>{selectedConfig.status === 'waiting' ? 'Redefinir espera' : 'Sala de espera'}</Button>
-                <Button variant="secondary" icon={Clock} onClick={() => addTime()}>+5 min</Button>
-                <Button variant="secondary" icon={Send} onClick={() => broadcast()}>Aviso turma</Button>
-                <Button variant="secondary" icon={History} onClick={openMessageHistory}>Histórico msgs</Button>
-                {canResults && <Button variant="secondary" onClick={loadAnalytics}>Analytics</Button>}
-                <Button variant="destructive" icon={Square} onClick={openFinishDecision}>Finalizar</Button>
-              </>
-            )}
-          </div>
+          <MonitorActionBar controls={appControls} canResults={canResults} releaseBusy={releaseBusy} onControl={runControl} onHistory={openMessageHistory} onAnalytics={loadAnalytics} />
           {reportGroups.length > 0 && (
             <Card className="overflow-hidden border-warning/50">
               <div className="flex items-center gap-3 border-b border-border bg-warning-soft px-4 py-3 text-warning">
@@ -1458,87 +1461,20 @@ export default function MonitorPage() {
           {rows.some((r) => r.networkSharedIp) && (
             <p className="text-xs text-subtle" role="note">A rede da sala mostra o mesmo endereço para todos: o aviso de IP repetido fica desligado nesta prova.</p>
           )}
-          <Card className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-muted border-b border-border bg-surface-2">
-                <th className="px-4 py-3 font-semibold">Aluno</th><th className="px-4 py-3 font-semibold">IP</th><th className="px-4 py-3 font-semibold">Status</th><th className="px-4 py-3 font-semibold">Versão</th><th className="px-4 py-3 font-semibold">Tempo</th><th className="px-4 py-3 font-semibold">Progresso</th><th className="px-4 py-3 font-semibold">{keystrokeColumnLabel(keystrokeMode, keystrokeLegacy)}</th><th className="px-4 py-3 font-semibold">Foco</th><th className="px-4 py-3 font-semibold">Ações</th>
-              </tr></thead>
-              <tbody>
-                {rows.map((r, i) => {
-                  const st = STATUS[r.status] || ['neutral', r.status || '-']
-                  const recentLogs = (r.logs || []).slice(-2).map(focusLogLabel)
-                  const notStarted = rowTimerLabel(r, monitorTimer, fmt) === 'Não iniciou'
-                  return (
-                    <tr key={r.email || i} className="border-b border-border last:border-0">
-                      <td className="px-4 py-3"><div className="font-medium text-text">{r.name || displayEmail(r.email)}</div><div className="text-xs text-muted">{displayEmail(r.email)}</div></td>
-                      <td className="px-4 py-3">
-                        <span className="font-mono text-xs text-muted">{r.ip || '-'}</span>
-                        {sameIpLabel(r, (person) => person?.name || displayEmail(person?.email)) && (
-                          <p className="mt-1" title="Dois ou três alunos desta prova estão no mesmo endereço de rede, numa sala em que os outros têm endereços diferentes. Pode ser o mesmo aparelho."><Badge tone="warning">{sameIpLabel(r, (person) => person?.name || displayEmail(person?.email))}</Badge></p>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone={st[0]} dot>{st[1]}</Badge>
-                        {attemptCountLabel(r) && <p className="mt-1 text-2xs font-medium text-muted">{attemptCountLabel(r)}</p>}
-                        {r.status === 'time_over' && <p className="mt-1 text-2xs text-subtle">Entrega automática em instantes</p>}
-                        {r.status === 'discarded' && <p className="mt-1 max-w-[220px] text-2xs text-subtle">Tentativa em andamento desconsiderada no encerramento</p>}
-                        {r.status === 'finished' && deliveryLabel(r) && <p className={`mt-1 max-w-[220px] text-2xs ${deliveryTone(r) === 'warning' ? 'text-warning' : 'text-subtle'}`}>{deliveryLabel(r)}</p>}
-                        {r.status !== 'finished' && r.reopenedAt && <p className="mt-1 max-w-[220px] text-2xs text-subtle">{reopenedRowLabel(r)}</p>}
-                        {INTEGRITY_ROW_LABELS[r.integrity] && <p className="mt-1"><Badge tone="danger">{INTEGRITY_ROW_LABELS[r.integrity]}</Badge></p>}
-                      </td>
-                      <td className="px-4 py-3"><Button size="sm" variant="ghost" icon={GitBranch} onClick={() => assignVersion(r.email, r.assignedVersion)}>{r.assignedVersion || 'A'}</Button></td>
-                      <td className={`px-4 py-3 ${notStarted ? 'text-xs text-subtle whitespace-nowrap' : 'font-mono text-muted'}`}>{rowTimerLabel(r, monitorTimer, fmt)}</td>
-                      <td className="px-4 py-3 font-mono text-muted">{r.progress || '-'}</td>
-                      <td className="px-4 py-3">
-                        {keystrokeMode === 'nada' ? <span className="text-xs text-subtle">Desligado</span> : <button
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs hover:bg-surface-2"
-                          onClick={() => openKeystrokeWatch(r)}
-                          title={keystrokeWatchTitle(keystrokeMode, keystrokeLegacy)}
-                        >
-                          <Keyboard size={13} />
-                          <span className="font-mono">{r.keystrokeCount || 0}</span>
-                          {r.suspiciousCount > 0 && <Badge tone="danger">{r.suspiciousCount}</Badge>}
-                        </button>}
-                      </td>
-                      <td className="px-4 py-3">
-                        {r.focusLocked ? (
-                          <div>
-                            <Badge tone="danger">Bloqueado</Badge>
-                            {r.focusLockReason && <p className="mt-1 max-w-[220px] text-2xs text-subtle">{lockReasonLabel(r.focusLockReason)}</p>}
-                          </div>
-                        ) : recentLogs.length > 0 ? <span className="text-xs text-muted">{recentLogs.join(' | ')}</span> : <span className="text-subtle">ok</span>}
-                        {sessionRowBadges(r).map((badge) => (
-                          <div key={badge.key} className="mt-1" title={badge.title}><Badge tone={badge.tone}>{badge.text}</Badge></div>
-                        ))}
-                        {r.fullscreenUnsupported && (
-                          <div className="mt-1" title="O navegador do aluno não permite tela cheia (iPhone). A prova seguiu sem ela; foco e aba continuam monitorados."><Badge tone="info">Sem tela cheia</Badge></div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          {applicationFinished ? (
-                            <>
-                              {canSeeAnswers && <Button size="sm" variant="secondary" icon={Eye} onClick={() => setAnswersFor(r)}>Ver respostas</Button>}
-                              {studentActions(r).length > 0 && <MonitorRowMenu label={`Mais ações de ${r.name || displayEmail(r.email)}`} items={studentActions(r)} />}
-                            </>
-                          ) : (
-                            <>
-                              {canSeeAnswers && <Button size="sm" variant="secondary" icon={Eye} onClick={() => setAnswersFor(r)}>Ver respostas</Button>}
-                              {r.focusLocked && <Button size="sm" variant="secondary" icon={Unlock} onClick={() => unlock(r.email)}>Foco</Button>}
-                              <Button size="sm" variant="secondary" icon={Clock} onClick={() => adjustOne(r.email)}>Tempo</Button>
-                              <Button size="sm" variant="secondary" icon={Send} onClick={() => broadcast(r.email)}>Msg</Button>
-                              <MonitorRowMenu label={`Mais ações de ${r.name || displayEmail(r.email)}`} items={studentActions(r)} />
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-                {rows.length === 0 && <tr><td colSpan="9" className="py-6 text-center text-muted">Nenhum aluno cadastrado nesta turma.</td></tr>}
-              </tbody>
-            </table>
-          </Card>
+          <MonitorStudentList
+            rows={rows}
+            monitorTimer={monitorTimer}
+            format={fmt}
+            keystrokeMode={keystrokeMode}
+            keystrokeLegacy={keystrokeLegacy}
+            canSeeAnswers={canSeeAnswers}
+            finished={applicationFinished}
+            menuItemsFor={rowMenuItems}
+            onAnswers={setAnswersFor}
+            onUnlock={unlock}
+            onAssignVersion={(row) => assignVersion(row.email, row.assignedVersion)}
+            onOpenKeystrokes={openKeystrokeWatch}
+          />
         </>
       )}
       <Modal
@@ -1779,19 +1715,6 @@ export function parseExtraAttempts(value) {
 
 function minutesText(minutes) {
   return `${minutes > 0 ? '+' : minutes < 0 ? '−' : ''}${Math.abs(minutes)} min`
-}
-
-// Entrega anulada por integridade (P3-S4a, P-B1): o que a linha do aluno mostra.
-const INTEGRITY_ROW_LABELS = {
-  zero: 'Tentativa anulada: nota zero',
-  desconsiderar: 'Tentativa anulada: não conta',
-}
-
-// Linha do aluno com a tentativa reaberta: pelo professor (Reabrir prova) ou pelo
-// "+N min" da turma.
-function reopenedRowLabel(row) {
-  const base = row.reopenedByInstructor ? 'Reaberta pelo professor' : 'Reaberta com o tempo extra da turma'
-  return row.focusLocked ? `${base}: desbloqueie para o aluno continuar` : base
 }
 
 // Os diálogos de ação do Monitor, todos no ConfirmDialog (C12): mensagem com modelos e o
