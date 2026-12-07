@@ -8,8 +8,8 @@
 //
 // [UC-ARQUIVO-004] o cookie de professor que abre e cuja sessão passa no mesmo
 //   checkAdminSessionToken conta como pedido de professor (só em /uploads e /imagens, e não
-//   com ?vista=previa); o do aluno, o da prévia, o vencido, o de outro processo e o da
-//   sessão encerrada não contam.
+//   com ?vista=previa); o do aluno, o da prévia, o vencido, o de outro processo, o da
+//   sessão encerrada e dois de professor com sessões diferentes (plantado) não contam.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -137,6 +137,9 @@ test('[UC-ARQUIVO-004] isInstructorRequest conta o cookie de professor válido n
         fakeReq({ url: '/uploads/a%00.pdf', headers: cookieOf('iclass_arq_prof', prof) }),
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: { cookie: 'iclass_arq_prof=__proto__; iclass_arq_prof=' } }),
         fakeReq({ url: '/uploads/material-arquivo.pdf', headers: { cookie: `${'x=1; '.repeat(5000)}iclass_arq_prof=${prof}` } }),
+        // Cookie plantado: dois cookies de professor que abrem com sessões diferentes (o
+        // navegador de verdade manda um), como a entrega, não contam nenhum.
+        fakeReq({ url: '/uploads/material-arquivo.pdf', headers: { cookie: `iclass_arq_prof=${sealFileAccess(createAdminSession(db.memory, ADMIN, { now }), { tipo: 'professor', agora: now })}; iclass_arq_prof=${prof}` } }),
         // Sair do professor passa sempre (mesmo com o cookie).
         fakeReq({ method: 'POST', url: '/api/session/logout', headers: cookieOf('iclass_arq_prof', prof) }),
     ];

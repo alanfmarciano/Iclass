@@ -22,7 +22,9 @@
 //   presa à sessão viva (Sair, revogação, troca de senha), duas contas no mesmo navegador
 //   (o pedido do aluno apaga o cookie de professor esquecido, também com um cabeçalho de
 //   outro tipo inválido, e o do professor apaga o de aluno), no máximo 4 tokens abertos por
-//   nome, e a API, as páginas e a apostila web nunca recebem a credencial.
+//   nome, cookie plantado com Path mais longo (duas sessões do mesmo tipo: nenhuma vale), o
+//   limite das abas de professor e aluno abertas ao mesmo tempo, e a API, as páginas e a
+//   apostila web nunca recebem a credencial.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -841,11 +843,21 @@ test('[UC-ARQUIVO-003] credenciais só em /uploads e /imagens, na ordem professo
     // Cookie de um tipo com o nome de outro (o do aluno posto no nome do professor) não abre.
     const swapped = { originalUrl: '/uploads/a.png', headers: { cookie: `iclass_arq_prof=${aluno}` }, query: {} };
     assert.deepEqual(fileAccessCredentials(swapped, { agora: now }), []);
-    // Outro nome, o token vencido, o de outro escopo e o lixo não contam; o primeiro que abre vale.
+    // Outro nome, o token vencido, o de outro escopo e o lixo não contam; vale o que abre.
     const expired = sealFileAccess('cred-velha', { tipo: 'professor', agora: now - FILE_ACCESS_TTL_MS });
     const otherScope = sealFileAccess('cred-outra', { tipo: 'professor', agora: now, escopo: '/uploads/b.png' });
-    const mixed = { originalUrl: '/uploads/a.png', headers: { cookie: `iclass_arq_prof=lixo; iclass_arq_prof=${expired}; iclass_arq_prof=${otherScope}; iclass_arq_prof_x=${prof}; iclass_arq_prof=${prof}; iclass_arq_prof=${sealFileAccess('cred-depois', { tipo: 'professor', agora: now })}` }, query: {} };
+    const mixedCookie = `iclass_arq_prof=lixo; iclass_arq_prof=${expired}; iclass_arq_prof=${otherScope}; iclass_arq_prof_x=${prof}; iclass_arq_prof=${prof}`;
+    const mixed = { originalUrl: '/uploads/a.png', headers: { cookie: mixedCookie }, query: {} };
     assert.deepEqual(tipos(fileAccessCredentials(mixed, { agora: now })), ['professor:cred-prof']);
+    // Dois tokens da mesma sessão (ou o mesmo repetido) continuam valendo; dois que abrem com
+    // sessões diferentes do mesmo tipo são cookie plantado: aquele tipo não vale nada (antes,
+    // valia o primeiro que abria).
+    const sameSession = sealFileAccess('cred-prof', { tipo: 'professor', agora: now });
+    const twice = { originalUrl: '/uploads/a.png', headers: { cookie: `${mixedCookie}; iclass_arq_prof=${sameSession}` }, query: {} };
+    assert.deepEqual(tipos(fileAccessCredentials(twice, { agora: now })), ['professor:cred-prof']);
+    const otherSession = sealFileAccess('cred-depois', { tipo: 'professor', agora: now });
+    const planted = { originalUrl: '/uploads/a.png', headers: { cookie: `${mixedCookie}; iclass_arq_prof=${otherSession}; iclass_arq_aluno=${aluno}` }, query: {} };
+    assert.deepEqual(tipos(fileAccessCredentials(planted, { agora: now })), ['aluno:cred-aluno'], 'só o tipo com a credencial plantada fica de fora');
     // Entradas estranhas: [] sem exceção.
     for (const value of [undefined, null, {}, { headers: {} }, { headers: { cookie: 42 } }, { originalUrl: 42, headers: { cookie } }]) {
         assert.deepEqual(fileAccessCredentials(value, { agora: now }), []);
@@ -998,6 +1010,35 @@ test('[UC-ARQUIVO-003] navegador compartilhado: cabeçalho de outro tipo com ses
     assert.deepEqual(linesOf(unknown, 'previa'), []);
 });
 
+test('[UC-ARQUIVO-003] limite conhecido: professor e aluno abertos ao mesmo tempo em abas do mesmo navegador ficam os dois sem cookie (até o N4b), em pingue-pongue', async () => {
+    const app = realApp();
+    const nav = new Navegador(clock);
+    const adminToken = createAdminSession(db.memory, ADMIN, { now: clock.agora });
+    const anaToken = createStudentSession(db.memory, ANA, { now: clock.agora });
+    const painel = () => nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': adminToken } });
+    const portal = () => nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': anaToken } });
+    const jar = () => [...nav.cookies.keys()].sort();
+
+    await painel();
+    assert.deepEqual((await nav.pedir(app, '/uploads/a.pdf')).body, { tipo: 'professor', email: ADMIN });
+    // O cookie é do navegador, não da aba: as imagens das duas abas abrem como a Ana.
+    await portal();
+    assert.deepEqual((await nav.pedir(app, '/uploads/a.pdf')).body, { tipo: 'aluno', email: ANA }, 'a aba do aluno pediu por último');
+    // A aba do professor pede de novo: apaga o do aluno e não entrega o próprio (a memória
+    // acha que o navegador ainda o tem). Daí em diante, nenhuma das duas tem cookie.
+    for (const pedido of [painel, portal, painel]) {
+        await pedido();
+        assert.deepEqual(jar(), [], 'nenhum cookie de arquivo no navegador');
+        assert.equal((await nav.pedir(app, '/uploads/a.pdf')).status, 401, 'sem cookie, as imagens das duas abas não abrem');
+    }
+    // O download com o cabeçalho (o que a tela do N4b faz quando uma imagem falha) entrega de
+    // novo, e as imagens das duas abas abrem com o cookie do professor até o próximo pedido
+    // da aba do aluno.
+    const download = await nav.pedir(app, '/uploads/a.pdf', { headers: { 'x-admin-session': adminToken } });
+    assert.equal(delivered(download, 'professor').length, 2);
+    assert.deepEqual((await nav.pedir(app, '/uploads/b.pdf')).body, { tipo: 'professor', email: ADMIN });
+});
+
 test('[UC-ARQUIVO-003] muitos tokens falsos com o mesmo nome no cabeçalho: só os 4 primeiros com cara de token são abertos por nome (o navegador manda um)', async () => {
     const crypto = require('node:crypto');
     const agora = clock.agora;
@@ -1039,6 +1080,49 @@ test('[UC-ARQUIVO-003] muitos tokens falsos com o mesmo nome no cabeçalho: só 
     } finally {
         crypto.createDecipheriv = original;
     }
+});
+
+test('[UC-ARQUIVO-003] cookie plantado com Path mais longo (subdomínio irmão ou http no meio): o arquivo da vítima não abre com a conta plantada', async () => {
+    const crypto = require('node:crypto');
+    const app = realApp();
+    // A Bia usa o navegador dela; a Ana (a "atacante", com a própria conta) pega o token
+    // válido do cookie dela e o planta no navegador da Bia com Path=/uploads/c.png, que o
+    // navegador manda antes do Path=/uploads legítimo (como um subdomínio irmão com
+    // Domain=escola.com.br, ou quem estava no meio de uma conexão http, conseguiria).
+    const vitima = new Navegador(clock);
+    const biaToken = createStudentSession(db.memory, BIA, { now: clock.agora });
+    await vitima.pedir(app, '/api/student/painel', { headers: { 'x-session-token': biaToken } });
+    assert.deepEqual((await vitima.pedir(app, '/uploads/c.png')).body, { tipo: 'aluno', email: BIA });
+
+    const atacante = new Navegador(clock);
+    const anaToken = createStudentSession(db.memory, ANA, { now: clock.agora });
+    await atacante.pedir(app, '/api/student/painel', { headers: { 'x-session-token': anaToken } });
+    const plantado = atacante.valor('iclass_arq_aluno', '/uploads');
+    assert.ok(plantado);
+    vitima.cookies.set('iclass_arq_aluno|/uploads/c.png', {
+        name: 'iclass_arq_aluno', value: plantado, path: '/uploads/c.png', secure: false, maxAge: 1800, expiresAt: clock.agora + FILE_ACCESS_TTL_MS,
+    });
+    assert.equal(vitima.cabecalho('/uploads/c.png').split('; ')[0], `iclass_arq_aluno=${plantado}`, 'o plantado vai na frente');
+
+    // Antes, valia o primeiro que abria: o arquivo da Bia abria como a Ana. Agora, com duas
+    // credenciais diferentes do mesmo tipo, nenhuma vale (só negação).
+    const res = await vitima.pedir(app, '/uploads/c.png');
+    assert.equal(res.status, 401);
+    assert.notEqual(res.body.email, ANA);
+    // Os outros arquivos (fora do Path plantado) continuam abrindo como a Bia.
+    assert.deepEqual((await vitima.pedir(app, '/uploads/outro.png')).body, { tipo: 'aluno', email: BIA });
+    assert.deepEqual((await vitima.pedir(app, '/imagens/fecop/x.png')).body, { tipo: 'aluno', email: BIA });
+
+    // Com vários caminhos plantados (/imagens fundo: /imagens, /imagens/, /imagens/a, ...),
+    // os falsos com cara de token gastariam o limite de 4 aberturas e o plantado válido seria
+    // o único aberto: mais valores com cara de token que o limite também não valem nada.
+    const fake = () => `fa1.${crypto.randomBytes(60).toString('base64url')}`;
+    const legit = vitima.valor('iclass_arq_aluno', '/imagens');
+    const header = [fake(), fake(), fake(), plantado, legit].map(value => `iclass_arq_aluno=${value}`).join('; ');
+    const deep = await request(app).get('/imagens/a/b/c/d.png').set('Cookie', header);
+    assert.equal(deep.status, 401, 'antes: abria como a Ana');
+    const req = { originalUrl: '/imagens/a/b/c/d.png', headers: { cookie: header }, query: {} };
+    assert.deepEqual(fileAccessCredentials(req, { agora: clock.agora }), []);
 });
 
 test('[UC-ARQUIVO-003] duas contas no mesmo navegador: sem marcador o professor vale antes do aluno, o do aluno nunca abre como professor, e dois alunos em seguida ficam com o da última sessão', async () => {

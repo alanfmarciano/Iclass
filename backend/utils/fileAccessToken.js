@@ -43,7 +43,8 @@
 //   professor vale antes do do aluno. Para nada de uma conta passar para a outra, o pedido
 //   com a sessão de aluno válida, sem a do professor e sem a da prévia, apaga na mesma
 //   resposta os cookies de professor e da prévia (o professor esqueceu de sair e o aluno
-//   entrou: a partir do primeiro pedido do aluno, só a credencial dele vai nos arquivos); o
+//   entrou: a partir do primeiro pedido do aluno, só a credencial dele vai nos arquivos,
+//   enquanto a aba do painel esquecida não fizer pedidos; ver o limite das abas abaixo); o
 //   pedido com a sessão de professor válida, sem a de aluno, apaga o de aluno. O da prévia
 //   não apaga o do professor (a aba do painel continua aberta ao lado). Cabeçalho de outro
 //   tipo com sessão inválida (lixo, vencida) conta como ausente nessas regras. O N4b também
@@ -80,8 +81,14 @@
 //   (1) se o navegador perder o cookie sem o servidor ver (apagado à mão, outro IClass no
 //   mesmo endereço em outra porta, a rede que caiu depois de a resposta sair, ou o cookie
 //   apagado por outra conta aberta ao mesmo tempo em outra aba), ele volta no próximo
-//   download com o cabeçalho ou na renovação da metade do prazo (até 15 min). O N4b faz a
-//   tela pedir um arquivo com o cabeçalho quando uma imagem falhar. (2) Só no modo local,
+//   download com o cabeçalho ou na renovação da metade do prazo (até 15 min). O cookie é
+//   do navegador, não da aba. Com professor e aluno abertos ao mesmo tempo em abas do mesmo
+//   navegador, o pedido de cada aba apaga o cookie do outro tipo e a memória não sabe disso:
+//   depois do segundo pedido de qualquer das duas, NENHUMA tem cookie, e as imagens das
+//   duas param até a renovação (em pingue-pongue); quando um cookie volta, as imagens das
+//   duas abas abrem com ele (a do aluno com o professor entrado naquele navegador, na ordem
+//   de hoje). O N4b faz a tela pedir um arquivo com o cabeçalho quando uma imagem falhar (e
+//   a aba antiga ver que outra conta entrou e sair). (2) Só no modo local,
 //   com o http e o https misturados no mesmo navegador: a conta que entra por http depois
 //   de outra que usou o https (sem Sair) não consegue trocar o cookie Secure da outra
 //   (regra do navegador), e as imagens dela por http ficam sem abrir até esse cookie
@@ -96,6 +103,18 @@
 //   sessão do aluno, e ela nunca passa na conferência do professor. Por nome, só os 4
 //   primeiros valores com cara de token são abertos (o navegador manda um): centenas de
 //   tokens falsos no cabeçalho não fazem cada pedido de arquivo decifrar todos.
+//   COOKIE PLANTADO: quem grava cookie no navegador da vítima sem ser o IClass (um
+//   subdomínio irmão com Domain=escola.com.br, ou quem estava no meio de uma conexão http)
+//   pode pôr o token VÁLIDO da própria conta com um Path mais longo (/uploads/c.png), que o
+//   navegador manda antes do legítimo. Por isso, com mais de uma credencial diferente do
+//   mesmo tipo (ou mais valores com cara de token que o limite), aquele tipo não vale
+//   nada: o arquivo da vítima não abre, em vez de abrir com a conta plantada. Nada da
+//   vítima vaza (a credencial plantada é a do próprio atacante). Limite conhecido: o token
+//   plantado de OUTRO tipo (o de professor do próprio atacante no navegador de um aluno)
+//   vale antes do do aluno, como no navegador compartilhado; o atacante só empresta o que
+//   ele mesmo já abre. O prefixo __Secure- não fecha isso (o subdomínio irmão por https
+//   grava __Secure-... com Domain=escola.com.br); só o __Host- fecharia, e ele exige
+//   Path=/, que a exigência do coordenador (Path só de arquivo) não deixa usar.
 //
 // A apostila web isolada (AG9c, routes/paginasWeb.js) NUNCA recebe a credencial: o iframe
 // dela tem sandbox sem allow-same-origin (origem opaca), e o pedido de uma origem opaca é
@@ -103,6 +122,13 @@
 // /pagina-web/... não está em Path nenhum dos cookies. Os dois juntos valem também se a
 // página for aberta fora do iframe (a CSP dela tem 'sandbox'). A conferência com o
 // navegador de verdade fica no N4b.
+//
+// Pelo mesmo SameSite=Strict, o link de /uploads ou /imagens clicado em OUTRO site (Gmail
+// na web, WhatsApp Web, Google Classroom) chega sem o cookie, mesmo com a pessoa entrada;
+// o endereço digitado na barra e o link dentro do IClass levam. Limite para o N4b: a
+// navegação sem credencial (Sec-Fetch-Mode: navigate) deve receber uma página simples com
+// um botão "Abrir o arquivo" (o clique já é do próprio site e leva o cookie), não o 401 em
+// JSON.
 //
 // CommonJS, sem pacote novo (só o crypto do Node), compatível com o Node 20.19.
 // ---------------------------------------------------------------------------
@@ -483,19 +509,44 @@ function openedCookies(cookies, tipo, options) {
     return out;
 }
 
-// O primeiro cookie do tipo que abre para este caminho (ou escopo), ou null. O navegador
-// manda primeiro o de caminho mais longo: a escolha aqui é a mesma de quem serve o arquivo.
-function firstOpened(cookies, tipo, agora, scopeOptions) {
+// Quantos valores com cara de token vieram com o nome do tipo (conta só até um a mais que o
+// limite de abertura).
+function tokenLikeCount(cookies, tipo) {
+    let count = 0;
+    for (const value of cookies[FILE_ACCESS_COOKIES[tipo]] || []) {
+        if (!looksLikeToken(value)) continue;
+        count += 1;
+        if (count > MAX_OPENS_PER_NAME) break;
+    }
+    return count;
+}
+
+// O cookie do tipo que abre para este caminho (ou escopo), ou null. O IClass grava um
+// cookie por tipo em cada Path, sem Domain, e o navegador de verdade manda um só por nome
+// num caminho de arquivo. Mais de um valor que abre com credenciais DIFERENTES, ou mais
+// valores com cara de token que o limite de abertura, é cookie plantado: por um subdomínio
+// irmão (Domain=escola.com.br) ou por quem estava no meio de uma conexão http, com um Path
+// mais longo (/uploads/c.png) para ir na frente do legítimo. Nesse caso nenhuma credencial
+// daquele tipo vale: o arquivo da vítima não abre (401), em vez de abrir com a credencial
+// plantada (antes, valia o primeiro que abria, o plantado). O mesmo token repetido, ou dois
+// tokens da mesma sessão, continuam valendo.
+function soleOpened(cookies, tipo, agora, scopeOptions) {
+    if (tokenLikeCount(cookies, tipo) > MAX_OPENS_PER_NAME) return null;
     const opened = openedCookies(cookies, tipo, { agora, tipo, ...scopeOptions });
-    return opened.length ? opened[0] : null;
+    if (!opened.length) return null;
+    const [first] = opened;
+    return opened.every(item => item.credencial === first.credencial) ? first : null;
 }
 
 // As credenciais dos cookies deste pedido, abertas e na ordem de uso:
 // [{ tipo, credencial, expiraEm }]. Só num caminho de /uploads ou /imagens (fora deles,
 // []). options.vista (padrão: o ?vista= do pedido): 'previa' = só a da prévia; sem
-// marcador, professor, aluno e, por último, a prévia. Quem serve o arquivo ainda confere
+// marcador, professor, aluno e, por último, a prévia. No máximo uma por tipo, e nenhuma do
+// tipo com cookie plantado (soleOpened). Quem serve o arquivo ainda confere
 // cada credencial com a conferência do tipo (a sessão precisa estar viva) e o acesso ao
-// arquivo, como hoje. Nunca lança exceção.
+// arquivo, como hoje: usa a PRIMEIRA que passa na conferência do tipo e para nela (sem ela
+// ter acesso ao arquivo, 403), sem pular para a de outra conta, como o sendControlledFile
+// faz hoje com o cabeçalho e o ?access=. Nunca lança exceção.
 function fileAccessCredentials(req, options = {}) {
     try {
         const opts = options && typeof options === 'object' ? options : {};
@@ -509,7 +560,7 @@ function fileAccessCredentials(req, options = {}) {
         const cookies = parseCookies(header, { nomes: order.map(tipo => FILE_ACCESS_COOKIES[tipo]) });
         const out = [];
         for (const tipo of order) {
-            const opened = firstOpened(cookies, tipo, agora, { caminho });
+            const opened = soleOpened(cookies, tipo, agora, { caminho });
             if (opened) out.push({ tipo, credencial: opened.credencial, expiraEm: opened.expiraEm });
         }
         return out;
