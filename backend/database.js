@@ -2367,12 +2367,12 @@ function defaultAdminEmail() {
     return first ? String(first.email).toLowerCase() : 'admin@local';
 }
 
-// Gravação completa, espera da fila e fechamento da conexão (o SQLite aplica e apaga o
-// -wal). Usado no desligamento ordenado do H3c (requestShutdown no server.js: Ctrl+C,
-// SIGTERM, fechar a janela do console, Ctrl+Break, rota de controle e Reiniciar).
-// Depois dele, db.save() rejeita com DbWriteError.
+// Gravação completa, espera da fila e fechamento da conexão (o SQLite aplica e apaga o -wal),
+// e o lote do registro de pedidos (D2): depois dele nada grava na pasta de dados. Usado no
+// desligamento ordenado do H3c (requestShutdown no server.js) e pelos testes antes de apagar
+// a pasta temporária. Depois dele, db.save() rejeita com DbWriteError.
 function close() {
-    return writer.close();
+    return writer.close().finally(() => require('./utils/requestLog.js').flush());
 }
 
 module.exports = {

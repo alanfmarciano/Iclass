@@ -2,15 +2,18 @@
 // C-G6-1): backend/utils/requestLog.js grava DATA_DIR/logs/pedidos-AAAA-MM-DD.log, uma linha
 // TSV por pedido, sem query, corpo, cabeçalho nem token; gravação em lote assíncrona;
 // arquivo do dia com teto; 14 dias; desliga por 5 min depois de 3 falhas seguidas. O gancho
-// é o assignRequestId, primeiro middleware do createApp e do app de boot.
+// é o assignRequestId, primeiro middleware do createApp e do app de boot. O caminho é o que
+// o roteador usa (forma absoluta e fragmento incluídos); depois do teto, cota por endereço e
+// minuto; o db.close() espera o lote (os testes apagam a pasta logo depois).
 // Sem pausa fixa: o relógio e o cronômetro dos registros criados aqui são de mentira, e a
 // gravação é esperada pelo flush().
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { EventEmitter } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const request = require('supertest');
 
@@ -72,9 +75,9 @@ function fakeClock(start) {
 let fakeId = 0;
 // Um pedido "de mentira" pelo gancho: observe, o tempo passa, e a resposta termina ('finish'
 // e 'close') ou a conexão cai ('close' sem 'finish').
-function exchange(log, clock, { method = 'GET', url = '/api/x', status = 200, ms = 3, aborted = false, actor = null } = {}) {
+function exchange(log, clock, { method = 'GET', url = '/api/x', status = 200, ms = 3, aborted = false, actor = null, ip = '192.168.0.20' } = {}) {
     fakeId += 1;
-    const req = { method, originalUrl: url, url, id: `f${String(fakeId).padStart(7, '0')}`, ip: '::ffff:192.168.0.20', socket: {} };
+    const req = { method, originalUrl: url, url, id: `f${String(fakeId).padStart(7, '0')}`, ip: `::ffff:${ip}`, socket: {} };
     if (actor) Object.assign(req, actor);
     const res = new EventEmitter();
     res.statusCode = status;
@@ -89,6 +92,36 @@ function exchange(log, clock, { method = 'GET', url = '/api/x', status = 200, ms
 function readDay(dir, day) {
     const file = path.join(dir, `pedidos-${day}.log`);
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+}
+
+// Blocos do crash.log da pasta de dados destes testes com o título dado.
+const crashFile = path.join(tempRoot, 'crash.log');
+function crashBlocks(title) {
+    const text = fs.existsSync(crashFile) ? fs.readFileSync(crashFile, 'utf8') : '';
+    return text.split('\n').filter(line => line.startsWith('[') && line.includes(`] ${title}`));
+}
+
+// Pedido cru pelo socket, para o que o supertest não manda (forma absoluta, fragmento):
+// { status, id, body }.
+function rawGet(port, target, headers = {}) {
+    return new Promise((resolve, reject) => {
+        const socket = net.connect(port, '127.0.0.1');
+        let data = '';
+        socket.setEncoding('utf8');
+        socket.on('data', chunk => { data += chunk; });
+        socket.on('error', reject);
+        socket.on('end', () => {
+            const cut = data.indexOf('\r\n\r\n');
+            const head = data.slice(0, cut);
+            resolve({
+                status: Number((/^HTTP\/1\.1 (\d{3})/.exec(head) || [])[1]),
+                id: (/^x-request-id: *([0-9a-f]+)/im.exec(head) || [])[1],
+                body: data.slice(cut + 4),
+            });
+        });
+        const extra = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join('');
+        socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n${extra}\r\n`);
+    });
 }
 
 test('[UC-SUPORTE-101] uma linha por pedido em logs/pedidos-<dia>.log: código do pedido, situação, ms, IP, papel e conta, sem query, corpo, cabeçalho nem token', async () => {
@@ -177,6 +210,61 @@ test('[UC-SUPORTE-101] entram /api, /uploads e /imagens; GET /api/health, /api/p
     assert.equal(requestLog.shouldRecord('GET', '/'), false);
 });
 
+test('[UC-SUPORTE-101] o caminho é o que o roteador usa: pedido na forma absoluta ("GET http://host/api/... HTTP/1.1") entra com /api/..., sem host nem query, e o fragmento ("#...") fica de fora', async () => {
+    const login = await request(app).post('/api/session/admin-login')
+        .send({ email: DEMO_ACCOUNTS.admin.email, password: DEMO_ACCOUNTS.admin.password });
+    assert.equal(login.status, 200);
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+        const { port } = server.address();
+        const origin = `http://127.0.0.1:${port}`;
+        const absolute = await rawGet(port, `${origin}/api/admin/whoami?token=SEGREDO-ABSOLUTO`, { 'x-admin-session': login.body.sessionToken });
+        assert.equal(absolute.status, 200);
+        assert.ok(absolute.body.includes(DEMO_ACCOUNTS.admin.email), 'a API atendeu o pedido na forma absoluta');
+        const upper = await rawGet(port, `HTTP://127.0.0.1:${port}/api/status`);
+        const fragment = await rawGet(port, '/api/status#token=SEGREDO-NO-FRAGMENTO');
+        const health = await rawGet(port, `${origin}/api/health`);
+        const page = await rawGet(port, `${origin}/admin/turmas`);
+        [absolute, upper, fragment, health, page].forEach(res => assert.match(String(res.id), /^[0-9a-f]{8}$/));
+        assert.equal(upper.status, 401);
+        assert.equal(fragment.status, 401, 'o roteador atendeu /api/status');
+
+        await requestLog.flush();
+        const text = serverLogText();
+        const byId = linesById(text);
+        const pick = id => {
+            const entry = byId.get(id);
+            assert.ok(entry, `linha do pedido ${id}`);
+            return { metodo: entry.metodo, caminho: entry.caminho, situacao: entry.situacao, papel: entry.papel, conta: entry.conta };
+        };
+        assert.deepEqual(pick(absolute.id), { metodo: 'GET', caminho: '/api/admin/whoami', situacao: 200, papel: 'admin', conta: DEMO_ACCOUNTS.admin.email });
+        assert.deepEqual(pick(upper.id), { metodo: 'GET', caminho: '/api/status', situacao: 401, papel: '', conta: '' });
+        assert.deepEqual(pick(fragment.id), { metodo: 'GET', caminho: '/api/status', situacao: 401, papel: '', conta: '' });
+        assert.equal(byId.has(health.id), false, 'GET /api/health na forma absoluta continua de fora');
+        assert.equal(byId.has(page.id), false, 'a interface na forma absoluta continua de fora');
+        const lines = text.split('\n').filter(line => line && !line.startsWith('#')).join('\n');
+        for (const secret of ['SEGREDO-ABSOLUTO', 'SEGREDO-NO-FRAGMENTO', `127.0.0.1:${port}`, 'http:', 'HTTP:', '#', '?']) {
+            assert.equal(lines.includes(secret), false, `o registro não pode ter "${secret}"`);
+        }
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+
+    // Fora do Express (req sem path), o mesmo cálculo à mão.
+    assert.equal(requestLog.routedPath({ originalUrl: 'http://host:3000/api/x?token=1#f' }), '/api/x');
+    assert.equal(requestLog.routedPath({ url: 'HTTP://user:senha@host/api/y#token=Z' }), '/api/y');
+    assert.equal(requestLog.routedPath({ originalUrl: '/api/z#frag?x=1' }), '/api/z');
+    assert.equal(requestLog.routedPath({ originalUrl: 'http://host' }), '/');
+    assert.equal(requestLog.routedPath({ path: '/api/do-roteador', originalUrl: '/api/outro' }), '/api/do-roteador');
+    const dir = tempDir('forma-absoluta');
+    const clock = fakeClock(new Date(2026, 2, 10, 9, 30));
+    const log = requestLog.createRequestLog({ dir, now: clock.now, hrtime: clock.hrtime, exitHook: false });
+    const raw = exchange(log, clock, { url: 'http://host:3000/api/student/sync?email=x#segredo' });
+    await log.flush();
+    assert.equal(linesById(readDay(dir, '2026-03-10')).get(raw).caminho, '/api/student/sync');
+});
+
 test('[UC-SUPORTE-101] o gancho é o assignRequestId, primeiro middleware do createApp e do app de boot (que também registra o 503 de "iniciando")', async () => {
     assert.equal(createApp().router.stack[0].handle, middlewares.assignRequestId);
     const boot = createBootApp();
@@ -237,7 +325,11 @@ test('[UC-SUPORTE-101] apaga só os pedidos-*.log com mais de 14 dias, ao ligar 
     assert.match(readDay(dir, '2026-03-11'), /^# IClass: registro de pedidos de 2026-03-11\./);
 });
 
-test('[UC-SUPORTE-101] teto do dia: passado o teto, só erro, abortado ou pedido lento, com um aviso; no teto final, o dia para', async () => {
+test('[UC-SUPORTE-101] teto do dia: passado o teto, só erro, abortado ou pedido lento, com um aviso; no teto final, o dia para; o teto e a parada vão uma vez cada para o crash.log', async () => {
+    const capBlocks = () => crashBlocks('registro de pedidos: teto do dia').length;
+    const stopBlocks = () => crashBlocks('registro de pedidos: parada do dia').length;
+    const capBefore = capBlocks();
+    const stopBefore = stopBlocks();
     const dir = tempDir('teto');
     const clock = fakeClock(new Date(2026, 2, 10, 9, 30));
     const options = { dir, now: clock.now, hrtime: clock.hrtime, exitHook: false, capBytes: 1024, stopBytes: 2048 };
@@ -253,7 +345,11 @@ test('[UC-SUPORTE-101] teto do dia: passado o teto, só erro, abortado ou pedido
     let text = readDay(dir, '2026-03-10');
     const entries = linesById(text);
     assert.equal((text.match(/aviso: o registro de hoje passou de 1 KB/g) || []).length, 1, 'um aviso do teto');
-    assert.match(text, /só entram os pedidos com erro \(situação 400 ou mais, ou abortado\) ou mais lentos que 1000 ms/);
+    assert.match(text, /só entram os pedidos com erro \(situação 400 ou mais, ou abortado\) ou mais lentos que 1000 ms, até 20 por minuto de cada endereço\.\n/);
+    assert.deepEqual(log.status().hoje, { bytes: Buffer.byteLength(text), noTeto: true, parado: false });
+    assert.equal(capBlocks(), capBefore + 1, 'o teto vai para o crash.log');
+    assert.match(fs.readFileSync(crashFile, 'utf8'), /registro de pedidos: teto do dia\n[^\n]*passou de 1 KB[\s\S]*arquivo: .*pedidos-2026-03-10\.log/);
+    assert.equal(stopBlocks(), stopBefore);
     kept.forEach(id => assert.ok(entries.has(id), `depois do teto, ${id} entra`));
     assert.equal(entries.get(kept[1]).situacao, 'abortado');
     assert.equal(entries.get(kept[2]).ms, 1500);
@@ -270,16 +366,107 @@ test('[UC-SUPORTE-101] teto do dia: passado o teto, só erro, abortado ou pedido
     assert.equal((text.match(/passou de 1 KB/g) || []).length, 1);
     assert.equal(linesById(text).has(afterRestart), false);
     assert.ok(linesById(text).has(errorAfterRestart));
+    assert.equal(capBlocks(), capBefore + 1, 'religado no mesmo dia, o teto não vai de novo para o crash.log');
 
-    for (let index = 0; index < 40; index += 1) exchange(again, clock, { url: `/api/x/erro/${index}`, status: 500 });
+    // Erros de quatro endereços (dentro da cota de cada um) até a parada.
+    for (let index = 0; index < 40; index += 1) exchange(again, clock, { url: `/api/x/erro/${index}`, status: 500, ip: `192.168.0.${40 + (index % 4)}` });
     await again.flush();
     text = readDay(dir, '2026-03-10');
     assert.equal((text.match(/chegou a 2 KB e parou até a virada do dia/g) || []).length, 1);
     const size = Buffer.byteLength(text);
     assert.ok(size <= 2048 + 200, `o dia parou perto do teto final (${size} bytes)`);
+    assert.equal(again.status().hoje.parado, true);
+    assert.equal(stopBlocks(), stopBefore + 1, 'a parada vai para o crash.log');
     exchange(again, clock, { url: '/api/x/erro/depois-do-fim', status: 500 });
     await again.flush();
     assert.equal(readDay(dir, '2026-03-10'), text, 'depois do teto final nada entra');
+    assert.equal(again.status().pendentes, 0, 'no dia parado o pedido nem entra na fila');
+    assert.equal(stopBlocks(), stopBefore + 1);
+    assert.equal(capBlocks(), capBefore + 1);
+});
+
+test('[UC-SUPORTE-101] depois do teto, cada endereço grava até 20 linhas por minuto e o resto vira uma linha de contagem: um aparelho em laço de 404 não esconde os erros e os pedidos lentos dos outros', async () => {
+    const dir = tempDir('cota');
+    const clock = fakeClock(new Date(2026, 2, 10, 9, 30, 5));
+    const limits = [];
+    const log = requestLog.createRequestLog({
+        dir, now: clock.now, hrtime: clock.hrtime, exitHook: false, capBytes: 1024, stopBytes: 256 * 1024, onLimit: (kind, info) => limits.push({ kind, ...info }),
+    });
+    for (let index = 0; index < 20; index += 1) exchange(log, clock, { url: `/api/student/sync/${index}` });
+    await log.flush();
+    assert.equal(log.status().hoje.noTeto, true);
+    assert.deepEqual(limits.map(item => item.kind), ['teto']);
+    assert.equal(limits[0].file, path.join(dir, 'pedidos-2026-03-10.log'));
+    assert.match(limits[0].message, /^o registro de hoje passou de 1 KB; .* até 20 por minuto de cada endereço$/);
+
+    const flood = Array.from({ length: 50 }, (_, index) => exchange(log, clock, { url: `/api/${'x'.repeat(300)}/${index}`, status: 404, ip: '192.168.0.66' }));
+    const others = [
+        exchange(log, clock, { url: '/api/x/erro', status: 500, ip: '192.168.0.31' }),
+        exchange(log, clock, { url: '/api/x/lento', ms: 1500, ip: '192.168.0.32' }),
+        exchange(log, clock, { url: '/api/x/caiu', aborted: true, ip: '192.168.0.33' }),
+    ];
+    const fastOther = exchange(log, clock, { url: '/api/x/rapido', ip: '192.168.0.31' });
+    assert.equal(log.status().pendentes, 20 + others.length + 0, 'o que passou da cota nem entra na fila');
+    await log.flush();
+    let text = readDay(dir, '2026-03-10');
+    let entries = linesById(text);
+    assert.deepEqual(flood.map(id => entries.has(id)), flood.map((_, index) => index < 20), 'as 20 primeiras do minuto entram');
+    others.forEach(id => assert.ok(entries.has(id), `o erro, o lento e o abortado dos outros entram (${id})`));
+    assert.equal(entries.has(fastOther), false);
+    assert.match(text, /\n# 2026-03-10T09:30:05\.000[+-]\d{2}:\d{2} aviso: 30 pedidos de 192\.168\.0\.66 no minuto das 09:30 ficaram só nesta contagem \(depois do teto do dia, cada endereço grava até 20 por minuto\)\.\n/);
+    assert.equal((text.match(/no minuto das 09:30/g) || []).length, 1);
+
+    // Minuto seguinte: a cota volta; a contagem do minuto sai na virada.
+    clock.ms += 60 * 1000;
+    const next = Array.from({ length: 21 }, () => exchange(log, clock, { url: '/api/x/nao-achou', status: 404, ip: '192.168.0.66' }));
+    clock.ms += 60 * 1000;
+    const third = exchange(log, clock, { url: '/api/x/nao-achou', status: 404, ip: '192.168.0.66' });
+    await log.flush();
+    text = readDay(dir, '2026-03-10');
+    entries = linesById(text);
+    assert.equal(next.filter(id => entries.has(id)).length, 20);
+    assert.ok(entries.has(third));
+    assert.match(text, /aviso: 1 pedido de 192\.168\.0\.66 no minuto das 09:31 ficou só nesta contagem/);
+    assert.equal((text.match(/no minuto das/g) || []).length, 2);
+    assert.deepEqual(limits.map(item => item.kind), ['teto'], 'o teto foi avisado uma vez só');
+
+    // Saída do processo: a contagem do minuto vai junto com a fila, sem lote assíncrono.
+    const last = Array.from({ length: 21 }, () => exchange(log, clock, { url: '/api/x/fim', status: 404, ip: '192.168.0.77' }));
+    log.flushSync();
+    assert.equal(log.status().pendentes, 0);
+    text = readDay(dir, '2026-03-10');
+    entries = linesById(text);
+    assert.equal(last.filter(id => entries.has(id)).length, 20);
+    assert.match(text, /aviso: 1 pedido de 192\.168\.0\.77 no minuto das 09:32 ficou só nesta contagem/);
+    text.split('\n').filter(line => line && !line.startsWith('#')).forEach(line => assert.equal(line.split('\t').length, 9));
+});
+
+test('[UC-SUPORTE-101] a cota do endereço vale também para o que chegou junto com o teto (o lote que cruza o teto e o primeiro lote depois de religar num dia que já passou dele)', async () => {
+    const dir = tempDir('cota-no-lote');
+    const clock = fakeClock(new Date(2026, 2, 10, 9, 30, 5));
+    const options = { dir, now: clock.now, hrtime: clock.hrtime, exitHook: false, capBytes: 1024, stopBytes: 256 * 1024, onLimit: () => {} };
+    const log = requestLog.createRequestLog(options);
+    // Tudo no mesmo lote: o registro ainda não sabe do teto quando os pedidos chegam.
+    for (let index = 0; index < 20; index += 1) exchange(log, clock, { url: `/api/student/sync/${index}` });
+    const flood = Array.from({ length: 50 }, (_, index) => exchange(log, clock, { url: `/api/laco/${index}`, status: 404, ip: '192.168.0.66' }));
+    const other = exchange(log, clock, { url: '/api/x/erro', status: 500, ip: '192.168.0.31' });
+    assert.equal(log.status().hoje, null, 'antes do primeiro lote o registro não sabe do teto');
+    await log.flush();
+    let text = readDay(dir, '2026-03-10');
+    let entries = linesById(text);
+    assert.equal(flood.filter(id => entries.has(id)).length, 20, 'só 20 do laço, mesmo no lote que cruzou o teto');
+    assert.ok(entries.has(other));
+    assert.match(text, /aviso: 30 pedidos de 192\.168\.0\.66 no minuto das 09:30 ficaram só nesta contagem/);
+
+    // Religado no mesmo dia (arquivo já acima do teto): o primeiro lote também passa pela cota.
+    clock.ms += 60 * 1000;
+    const again = requestLog.createRequestLog(options);
+    const second = Array.from({ length: 30 }, (_, index) => exchange(again, clock, { url: `/api/laco/b${index}`, status: 404, ip: '192.168.0.66' }));
+    await again.flush();
+    text = readDay(dir, '2026-03-10');
+    entries = linesById(text);
+    assert.equal(second.filter(id => entries.has(id)).length, 20);
+    assert.match(text, /aviso: 10 pedidos de 192\.168\.0\.66 no minuto das 09:31 ficaram só nesta contagem/);
 });
 
 test('[UC-SUPORTE-101] falha de gravação não lança: tenta de novo no lote seguinte; 3 falhas seguidas desligam por 5 min, com um registro só no crash.log e um aviso quando volta', async () => {
@@ -297,10 +484,8 @@ test('[UC-SUPORTE-101] falha de gravação não lança: tenta de novo no lote se
             },
         },
     };
-    const crashFile = path.join(tempRoot, 'crash.log');
-    const crashBlocks = () => (fs.existsSync(crashFile) ? fs.readFileSync(crashFile, 'utf8') : '').split('\n')
-        .filter(line => /^\[[^\]]+\] registro de pedidos: gravação/.test(line));
-    const before = crashBlocks().length;
+    const failureBlocks = () => crashBlocks('registro de pedidos: gravação');
+    const before = failureBlocks().length;
     const clock = fakeClock(new Date(2026, 2, 10, 9, 30));
     // O lote de 1 s não roda sozinho no meio do teste: cada tentativa é um flush().
     const log = requestLog.createRequestLog({ dir, fs: fakeFs, now: clock.now, hrtime: clock.hrtime, exitHook: false, flushIntervalMs: 3600000 });
@@ -317,7 +502,7 @@ test('[UC-SUPORTE-101] falha de gravação não lança: tenta de novo no lote se
     assert.equal(log.status().falhasSeguidas, 0);
     assert.equal(linesById(readDay(dir, '2026-03-10')).has(retried), true);
     assert.equal(readDay(dir, '2026-03-10').split(retried).length, 2, 'uma linha só');
-    assert.equal(crashBlocks().length, before);
+    assert.equal(failureBlocks().length, before);
 
     // Três falhas seguidas: desliga por 5 min, um bloco no crash.log.
     failing = true;
@@ -328,7 +513,7 @@ test('[UC-SUPORTE-101] falha de gravação não lança: tenta de novo no lote se
     assert.match(status.desligadoAte, /^2026-03-10T09:35:00\.000/);
     assert.equal(status.pendentes, 0);
     assert.equal(status.semRegistro, 1);
-    assert.equal(crashBlocks().length, before + 1, 'um registro no crash.log');
+    assert.equal(failureBlocks().length, before + 1, 'um registro no crash.log');
     assert.match(fs.readFileSync(crashFile, 'utf8'), /registro de pedidos: gravação[\s\S]*EBUSY[\s\S]*falhas: 3/);
 
     // Desligado: o pedido não entra na fila nem tenta gravar.
@@ -338,7 +523,7 @@ test('[UC-SUPORTE-101] falha de gravação não lança: tenta de novo no lote se
     await log.flush();
     assert.equal(attempts, attemptsWhileOff);
     assert.equal(log.status().semRegistro, 3);
-    assert.equal(crashBlocks().length, before + 1);
+    assert.equal(failureBlocks().length, before + 1);
 
     // Passados os 5 min, volta, com o aviso dos pedidos sem registro.
     failing = false;
@@ -351,7 +536,7 @@ test('[UC-SUPORTE-101] falha de gravação não lança: tenta de novo no lote se
     const text = readDay(dir, '2026-03-10');
     assert.match(text, /# 2026-03-10T09:35:00\.000[+-]\d{2}:\d{2} aviso: o registro ficou desligado das 09:30 às 09:35 depois de 3 falhas seguidas de gravação \(EBUSY\); 3 pedidos ficaram sem registro\.\n/);
     assert.ok(linesById(text).has(back));
-    assert.equal(crashBlocks().length, before + 1);
+    assert.equal(failureBlocks().length, before + 1);
 });
 
 test('[UC-SUPORTE-101] depois de uma falha, a nova tentativa espera o lote seguinte mesmo com a fila cheia (arquivo preso por um instante não soma 3 falhas de uma vez)', async () => {
@@ -427,6 +612,71 @@ test('[UC-SUPORTE-101] na saída do processo, o que está na fila vai para o arq
     const missing = spawnSync(process.execPath, ['-e', script, modulePath, gone], { env, encoding: 'utf8' });
     assert.equal(missing.status, 0, missing.stderr);
     assert.equal(fs.existsSync(path.dirname(gone)), false, 'o registro não recria a pasta de dados');
+});
+
+test('[UC-SUPORTE-101] o db.close() espera o lote do registro, também o que já está em voo: apagar a pasta de dados logo depois não falha e nada a recria', () => {
+    const script = [
+        "const fs = require('fs');",
+        "const path = require('path');",
+        'const [root, supertest] = process.argv.slice(1);',
+        'const request = require(supertest);',
+        "const db = require(path.join(root, 'backend', 'database.js'));",
+        "const { createApp } = require(path.join(root, 'backend', 'server.js'));",
+        "const requestLog = require(path.join(root, 'backend', 'utils', 'requestLog.js'));",
+        '(async () => {',
+        '    await db.init();',
+        '    const app = createApp();',
+        "    const first = await request(app).get('/api/status?token=X');",
+        '    const queued = requestLog.status().pendentes;',
+        '    requestLog.flush();',
+        '    const inFlight = requestLog.status().gravando;',
+        "    const second = await request(app).get('/api/student/sync');",
+        '    await db.close();',
+        '    const after = requestLog.status();',
+        "    const logs = path.join(process.env.ICLASS_DATA_DIR, 'logs');",
+        "    const text = fs.readdirSync(logs).map(name => fs.readFileSync(path.join(logs, name), 'utf8')).join('');",
+        '    fs.rmSync(process.env.ICLASS_DATA_DIR, { recursive: true });',
+        "    const ids = [first, second].map(res => res.headers['x-request-id']);",
+        "    process.stdout.write('@@' + JSON.stringify({ queued, inFlight, after, ids, text }), () => process.exit(0));",
+        "})().catch(error => { console.error(error); process.exit(1); });",
+    ].join('\n');
+    const dataDir = tempDir('fechar');
+    const env = {
+        ...process.env,
+        ICLASS_DATA_DIR: dataDir,
+        ICLASS_CONTENT_DIR: path.join(dataDir, 'content'),
+        ICLASS_ARCHIVE_DIR: path.join(dataDir, 'archives'),
+        TEST_MODE: '1',
+    };
+    const run = spawnSync(process.execPath, ['-e', script, root, require.resolve('supertest')], { env, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const out = JSON.parse(run.stdout.slice(run.stdout.indexOf('@@') + 2));
+    assert.ok(out.queued >= 1, 'a linha do primeiro pedido estava na fila (lote de 1 s)');
+    const byId = linesById(out.text);
+    out.ids.forEach(id => assert.ok(byId.has(id), `a linha do pedido ${id} foi gravada antes de o db.close() terminar`));
+    assert.equal(out.after.pendentes, 0, 'depois do db.close() a fila está vazia');
+    assert.equal(out.inFlight, true, 'havia um lote em voo quando o db.close() começou');
+    assert.equal(out.after.gravando, false, 'depois do db.close() nada está sendo gravado');
+    assert.equal(fs.existsSync(dataDir), false, 'a pasta apagada logo depois do db.close() não volta (nem no exit)');
+});
+
+test('[UC-SUPORTE-101] a falha que desliga o registro com a pasta de dados apagada não recria a pasta (o aviso do crash.log ficaria nela)', () => {
+    const script = [
+        "const { EventEmitter } = require('events');",
+        'const { createRequestLog } = require(process.argv[1]);',
+        'const log = createRequestLog({ dir: process.argv[2], flushIntervalMs: 600000, maxFailures: 1, exitHook: false });',
+        "const req = { method: 'GET', originalUrl: '/api/x', id: 'semdados', ip: '10.0.0.5' };",
+        'const res = new EventEmitter(); res.statusCode = 200; res.writableFinished = true;',
+        "log.observe(req, res); res.emit('finish');",
+        'log.flush().then(() => process.stdout.write(JSON.stringify(log.status()), () => process.exit(0)));',
+    ].join('\n');
+    const gone = path.join(tempRoot, 'dados-apagados');
+    const env = { ...process.env, ICLASS_DATA_DIR: gone };
+    const run = spawnSync(process.execPath, ['-e', script, path.join(root, 'backend', 'utils', 'requestLog.js'), path.join(gone, 'logs')], { env, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const status = JSON.parse(run.stdout);
+    assert.equal(status.ligado, false, 'a falha desligou o registro');
+    assert.equal(fs.existsSync(gone), false, 'nem o registro nem o aviso do crash.log recriaram a pasta de dados');
 });
 
 test('[UC-SUPORTE-101] linha sempre com 9 colunas: tabulação e quebra de linha viram espaço, caminho longo é cortado e a linha volta pelo parseLine', async () => {

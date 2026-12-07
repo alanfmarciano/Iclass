@@ -39,7 +39,9 @@ const childScript = path.join(__dirname, 'fixtures', 'schema-boot-child.js');
 const cli = path.join(__dirname, '..', '..', 'backend', 'scripts', 'backup-cli.js');
 const handlersRoot = path.join(__dirname, '..', '..', 'backend', 'utils', 'studentDataHandlers.js');
 
-test.after(() => {
+test.after(async () => {
+    // O db.close() espera também o lote do registro de pedidos (D2) antes de apagar a pasta.
+    if (app) await db.close();
     fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
