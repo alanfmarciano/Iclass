@@ -17,7 +17,11 @@
 // - GET /api/system/control/status (fase 3, A16 / P6-S4): o mesmo guarda (loopback e o
 //   token). O que o launcher precisa saber antes de desligar, reiniciar, fazer backup ou
 //   restaurar: versão, instância, fase do boot, provas em andamento (com o nome da prova e
-//   a turma), alunos conectados agora e o endereço dos alunos. Não muda nada.
+//   a turma), alunos conectados agora e o endereço dos alunos. Não muda nada;
+// - GET /api/admin/system/diagnostics e /diagnostics/summary (fase 4, D3; OPS-11, OPS-22):
+//   o pacote de diagnóstico (ZIP) e o resumo para o suporte (utils/diagnostics.js), só do
+//   administrador pleno (system.manage no guarda e isFullAdmin aqui). O ZIP: 1 por minuto
+//   por conta e auditoria diagnostics_exported; o resumo só lê.
 // O estado do banco vem de db.storageStatus() (fonte única, pelo recorte db.health()) e
 // de db.ping().
 const express = require('express');
@@ -26,6 +30,11 @@ const { validateAdmin } = require('../middlewares.js');
 const serverLifecycle = require('../utils/serverLifecycle.js');
 const { maskEmails, readLastCrash } = require('../utils/errorLog.js');
 const { SERVER_INSTANCE_ID } = require('../utils/sessionConfig.js');
+const { isFullAdmin } = require('../utils/adminRoles.js');
+const { recordAudit, withdrawUnsavedAuditEntries } = require('../utils/audit.js');
+const diagnostics = require('../utils/diagnostics.js');
+const rateLimit = require('../utils/rateLimit.js');
+const { plural } = require('../utils/plural.js');
 const { version: APP_VERSION } = require('../../package.json');
 
 // Gravações seguidas que falharam a partir das quais o servidor está "com problemas".
@@ -291,10 +300,90 @@ function createSystemHealthRouter() {
         });
     });
 
+    // Pacote de diagnóstico e resumo para o suporte (fase 4, D3; system.manage no guarda e
+    // administrador pleno aqui).
+    router.get('/api/admin/system/diagnostics/summary', (req, res) => {
+        validateAdmin(req, res, async (config, account) => {
+            res.set('Cache-Control', 'no-store');
+            if (!isFullAdmin(account)) return res.status(403).json({ success: false, error: DIAGNOSTICS_ADMIN_ONLY });
+            const resumo = await diagnostics.buildSummary({ live: await diagnosticsLive(req, account) });
+            return res.json({ success: true, texto: diagnostics.summaryText(resumo), resumo });
+        });
+    });
+    router.get('/api/admin/system/diagnostics', (req, res) => {
+        validateAdmin(req, res, (config, account) => sendDiagnosticsZip(req, res, account));
+    });
+
     router.get('/api/system/control/status', handleControlStatus);
     router.post('/api/system/control', handleSystemControl);
 
     return router;
+}
+
+// ---------------------------------------------------------------- diagnóstico (fase 4, D3)
+// GET /api/admin/system/diagnostics: o ZIP de utils/diagnostics.js, montado na memória (uns 2
+// MB no máximo) e mandado direto, sem guardar. 1 por minuto por conta (429 com Retry-After;
+// a vez volta se o pacote não chegou a sair). A auditoria (diagnostics_exported, com o tamanho
+// e os arquivos) grava antes do primeiro byte: a falha da gravação ainda sai em JSON.
+const DIAGNOSTICS_ADMIN_ONLY = 'Só o administrador pode gerar o diagnóstico para o suporte.';
+const DIAGNOSTICS_LIMIT = Object.freeze({ max: 1, windowMs: 60 * 1000 });
+
+// O que só as rotas sabem: Sobre o IClass (versão, build, esquema), Saúde, provas em
+// andamento, alunos conectados e a porta.
+async function diagnosticsLive(req, account) {
+    const { systemAbout } = require('./adminSystem.js');
+    return {
+        about: systemAbout(account),
+        health: await adminHealth(),
+        provas: activeExams(db.memory),
+        alunosConectados: connectedStudents(db.memory),
+        porta: listeningPort(req),
+    };
+}
+
+async function sendDiagnosticsZip(req, res, account) {
+    res.set('Cache-Control', 'no-store');
+    if (!isFullAdmin(account)) return res.status(403).json({ success: false, error: DIAGNOSTICS_ADMIN_ONLY });
+    const limitKey = `diagnostics-export:${String(account.email || '').toLowerCase()}`;
+    const allowed = rateLimit.hit(limitKey, DIAGNOSTICS_LIMIT);
+    if (!allowed.allowed) {
+        const retryAfterSeconds = Math.max(1, Math.ceil(allowed.retryAfterMs / 1000));
+        res.set('Retry-After', String(retryAfterSeconds));
+        return res.status(429).json({
+            success: false,
+            code: 'diagnostics_rate_limited',
+            error: `O pacote de diagnóstico acabou de ser gerado. Tente de novo em ${plural(retryAfterSeconds, 'segundo', 'segundos')}.`,
+            retryAfterSeconds,
+        });
+    }
+    let zip;
+    let pacote;
+    let entry = null;
+    try {
+        const now = new Date();
+        pacote = await diagnostics.buildPackage({ live: await diagnosticsLive(req, account), now });
+        zip = await diagnostics.zipBuffer(pacote);
+        entry = recordAudit(db.memory, {
+            req,
+            actor: account,
+            action: 'diagnostics_exported',
+            category: 'system',
+            details: { bytes: zip.length, arquivos: pacote.entradas.map(item => item.name), nome: pacote.nome },
+        });
+        await db.save({ only: ['auditLogs'] });
+    } catch (err) {
+        // O pacote não saiu: a vez volta e a trilha não diz que ele foi baixado.
+        if (entry) withdrawUnsavedAuditEntries(db.memory, [entry]);
+        rateLimit.release(limitKey);
+        throw err;
+    }
+    res.set({
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${pacote.nome}"`,
+        'Content-Length': String(zip.length),
+        'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(zip);
 }
 
 // POST /api/system/control. O mesmo handler atende no app e no handler de boot do

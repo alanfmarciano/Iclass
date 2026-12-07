@@ -296,6 +296,10 @@ const ACTION_LABELS = Object.freeze({
     // Certificado no servidor (B16 / P4-S11): o certificado antigo, sem fotografia, ganhou
     // o documento com os dados do dia em que foi pedido.
     certificate_document_generated: 'Documento do certificado antigo gerado',
+
+    // ---------------------------------------------------------------- fase 4 — trilha D
+    // D3: o administrador baixou o pacote de diagnóstico para o suporte.
+    diagnostics_exported: 'Pacote de diagnóstico baixado',
 });
 
 // Categoria de uma ação sem category gravada (entradas antigas, ou ação nova que não
@@ -358,6 +362,8 @@ const ACTION_CATEGORIES = Object.freeze({
     setup_checklist_dismissed: 'system',
     setup_checklist_restored: 'system',
     mdns_name_conflict: 'system',
+    // ---------------------------------------------------------------- fase 4 — trilha D
+    diagnostics_exported: 'system',
 });
 
 const CATEGORY_PREFIXES = [

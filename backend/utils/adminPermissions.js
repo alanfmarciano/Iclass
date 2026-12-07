@@ -430,6 +430,13 @@ const ADMIN_API_PERMISSION_RULES = Object.freeze([
     { methods: ['GET'], pattern: /^\/setup\/checklist$/, permission: 'page.dashboard' },
     { methods: ['POST'], pattern: /^\/setup\/wizard$/, permission: 'system.manage' },
     { methods: ['POST'], pattern: /^\/setup\/example-course$/, permission: 'course.manage' },
+
+    // ---------------------------------------------------------------- fase 4 — trilha D
+    // Regras das rotas novas da trilha D (acréscimo em bloco próprio, shared_contracts do
+    // plano). Nenhuma casa com rota que já existe.
+    // D3: pacote de diagnóstico e resumo para o suporte (só o administrador pleno; a rota
+    // confere a conta).
+    { methods: ['GET'], pattern: /^\/system\/diagnostics(?:\/summary)?$/, permission: 'system.manage' },
 ]);
 
 // Caminho de /api/admin como o Express 5 o casa com as rotas: sem a query string, sem
