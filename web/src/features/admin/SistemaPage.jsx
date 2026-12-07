@@ -22,6 +22,7 @@ import { RedeCard } from './sistema/RedeCard'
 import { BackupCard, BackupHistory, NETWORK_KEPT_NOTE, legacyRestoreNote } from './sistema/BackupCard'
 import { RetencaoCard } from './sistema/RetencaoCard'
 import { ComunicacaoCard } from './sistema/ComunicacaoCard'
+import { SuporteCard } from './sistema/SuporteCard'
 import { readServerHealth, waitForServerRestart, RESTART_WAIT_MS } from './sistema/serverRestart'
 import { PageContainer } from '../../components/layout/PageContainer'
 
@@ -280,6 +281,8 @@ export default function SistemaPage() {
       <SobreCard />
 
       <SaudeCard refreshKey={healthKey} />
+
+      {isFullAdmin(auth) && <SuporteCard />}
 
       <RedeCard canManage={canManage} isAdmin={isFullAdmin(auth)} />
 
