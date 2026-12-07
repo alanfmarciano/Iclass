@@ -1,3 +1,5 @@
+// Demonstração (TEST_MODE) sem pasta própria ou sobre os dados de verdade: recusa antes de carregar o banco (D0b).
+if (require.main === module) require('./utils/demoIsolation.js').guardDemoBoot();
 const childProcess = require('child_process');
 const express = require('express');
 const cors = require('cors');
@@ -33,6 +35,8 @@ const { SERVER_RENEW_BEFORE_MS } = require('./utils/tlsCertificates.js');
 const mdns = require('./utils/mdnsResponder.js');
 const { recordAudit } = require('./utils/audit.js');
 const { securityHeaders } = require('./utils/securityHeaders.js');
+const { parseQueryLastValue } = require('./utils/httpQuery.js');
+const { guardDemoBoot } = require('./utils/demoIsolation.js');
 
 // Registro de falhas do servidor: o único é utils/errorLog.js (data/crash.log, 5 MB), e o
 // stack inteiro também vai para o console (janela do launcher). Os tratadores de exceção
@@ -50,16 +54,6 @@ function logCrash(kind, err) {
 // seguida, então a exceção de 10 MB que ele tinha saiu.
 const ADMIN_JSON_LIMIT = '10mb';
 const DEFAULT_JSON_LIMIT = '512kb';
-
-// Query string com parâmetro repetido (?email=a&email=b) vira o último valor, sempre
-// texto: com a lista, 9 rotas do professor respondiam 500 ao chamar .trim() (ENG-03).
-// Mesma forma do leitor 'simple' do Express 5 (objeto sem protótipo, sem aninhamento).
-function parseQueryLastValue(queryString) {
-    const out = Object.create(null);
-    if (!queryString) return out;
-    for (const [key, value] of new URLSearchParams(String(queryString))) out[key] = value;
-    return out;
-}
 
 const PORT = process.env.PORT || 3000;
 
@@ -678,6 +672,7 @@ async function prepareServer() {
 // Processo do servidor (H3c: CONF-12, OPS-06, OPS-07)
 // ---------------------------------------------------------------------------
 // Ordem do startServer:
+// 0. demonstração (TEST_MODE) sem pasta própria ou sobre os dados de verdade: saída 2 (D0b);
 // 1. tratadores de exceção não tratada, sinais e a mensagem do supervisor;
 // 2. conferência do build (ausente ou desatualizado: saída 2);
 // 3. a porta abre logo, com o handler de boot (porta ocupada: saída 2, antes de ler o
@@ -1313,6 +1308,7 @@ function sendToSupervisor(message) {
 }
 
 async function startServer({ port = PORT, host = '0.0.0.0' } = {}) {
+    if (!guardDemoBoot()) return null;
     installProcessHandlers();
     try {
         verifyBuild();

@@ -3,6 +3,7 @@
 // Guardadas em db.memory.config.settings. Fáceis de evoluir por seção.
 // ---------------------------------------------------------------------------
 const db = require('../database.js');
+const { confineDestination } = require('./demoIsolation.js');
 
 const DEFAULTS = Object.freeze({
     timezone: 'America/Sao_Paulo',
@@ -81,13 +82,15 @@ function networkSettings(stored = storedSettings()) {
 // quantos backups automáticos ficam lá (1 a 90). Gravado só por POST
 // /api/admin/backup/config, que confere a pasta e testa a gravação; a restauração de um
 // backup nunca o troca (gancho 'protectedConfig'). Banco de antes desta versão (sem o
-// bloco) ou valor estranho: sem destino e 14.
+// bloco) ou valor estranho: sem destino e 14. No servidor da demonstração (TEST_MODE, D0b),
+// destino fora da pasta da demonstração vale '' (utils/demoIsolation.js): todo uso do
+// destino externo passa por aqui.
 const BACKUP_KEEP_EXTERNAL_MIN = 1;
 const BACKUP_KEEP_EXTERNAL_MAX = 90;
 
 function backupSettings(stored = storedSettings()) {
     const backup = stored.backup && typeof stored.backup === 'object' && !Array.isArray(stored.backup) ? stored.backup : {};
-    const destino = typeof backup.destino === 'string' ? backup.destino.trim() : '';
+    const destino = confineDestination(typeof backup.destino === 'string' ? backup.destino.trim() : '');
     const keep = Math.floor(Number(backup.guardarExterno));
     return {
         destino,

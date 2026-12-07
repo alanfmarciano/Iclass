@@ -27,6 +27,7 @@ const path = require('path');
 const crypto = require('crypto');
 const runtimePaths = require('../runtimePaths.js');
 const { resolveInside } = require('./safePath.js');
+const demoIsolation = require('./demoIsolation.js');
 
 const STAMP = '\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z';
 // Fase 3 (A0): 'pre-atualizacao' (o backup do boot antes de migrar os dados, P6) e
@@ -371,7 +372,9 @@ function sameDevice(a, b) {
 // Confere o destino escolhido e testa a gravação: cria <destino>/IClass-<computador> e
 // grava, relê e apaga um arquivo de teste. Devolve { destino, pasta, livreBytes,
 // mesmoDisco }; recusa (status 400, field 'destino') com a mensagem para a tela. Destino
-// vazio desliga a cópia externa ({ destino: '' }).
+// vazio desliga a cópia externa ({ destino: '' }). Na demonstração (D0b), só vale pasta
+// dentro da pasta de destino dela, recusada antes de olhar (ou gravar) a pasta pedida; ali
+// a regra "fora da pasta do IClass" não vale (a pasta da demonstração fica dentro dela).
 async function checkDestination(input, { host } = {}) {
     if (input !== undefined && input !== null && typeof input !== 'string') throw destinationRefusal('Informe o caminho da pasta em texto.');
     const raw = String(input || '').trim();
@@ -379,13 +382,15 @@ async function checkDestination(input, { host } = {}) {
     if (raw.length > 1024 || raw.includes('\0')) throw destinationRefusal('Caminho de pasta inválido.');
     if (!path.isAbsolute(raw)) throw destinationRefusal('Informe o caminho completo da pasta (por exemplo, E:\\Backups ou \\\\servidor\\pasta).');
     const destino = path.resolve(raw);
+    const demo = demoIsolation.demoConfined();
+    if (demo && !demoIsolation.insideDemoDestination(destino)) throw destinationRefusal(demoIsolation.demoDestinationMessage());
     let stat;
     try { stat = await fs.promises.stat(destino); } catch (e) {
         throw destinationRefusal(`A pasta ${destino} não existe ou não está acessível. Confira se o pendrive ou o HD está conectado.`);
     }
     if (!stat.isDirectory()) throw destinationRefusal(`${destino} não é uma pasta.`);
     const real = realOrResolved(destino);
-    if (foreignRoots().some(root => samePathOrInside(real, root))) throw destinationRefusal(FOREIGN_FOLDER_MESSAGE);
+    if (!demo && foreignRoots().some(root => samePathOrInside(real, root))) throw destinationRefusal(FOREIGN_FOLDER_MESSAGE);
     const pasta = externalDir(destino, host);
     const probe = path.join(pasta, `.iclass-teste-${crypto.randomBytes(6).toString('hex')}`);
     const content = `IClass ${new Date().toISOString()} ${crypto.randomBytes(8).toString('hex')}`;
@@ -408,10 +413,13 @@ async function checkDestination(input, { host } = {}) {
 }
 
 // Sugestão de destino na tela: a primeira linha do backup_path.txt do launcher, quando é
-// um caminho absoluto fora da pasta do IClass (o padrão do launcher fica dentro dela).
-function launcherPathSuggestion() {
+// um caminho absoluto fora da pasta do IClass (o padrão do launcher fica dentro dela). Na
+// demonstração (D0b), a pasta de destino dela: o backup_path.txt (o pendrive de verdade)
+// nem é lido.
+function launcherPathSuggestion({ projectRoot = runtimePaths.PROJECT_ROOT } = {}) {
+    if (demoIsolation.demoConfined()) return demoIsolation.demoDestinationSuggestion();
     try {
-        const first = fs.readFileSync(path.join(runtimePaths.PROJECT_ROOT, 'backup_path.txt'), 'utf8')
+        const first = fs.readFileSync(path.join(projectRoot, 'backup_path.txt'), 'utf8')
             .replace(/^\uFEFF/, '').split(/\r?\n/)[0].trim().replace(/^"|"$/g, '');
         if (!first || !path.isAbsolute(first)) return '';
         const real = realOrResolved(first);

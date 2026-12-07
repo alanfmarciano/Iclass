@@ -707,9 +707,8 @@ function preUpdateError(cause) {
 }
 
 function configuredDestination(config) {
-    const settings = config && typeof config === 'object' && config.settings && typeof config.settings === 'object' ? config.settings : {};
-    const backup = settings.backup && typeof settings.backup === 'object' ? settings.backup : {};
-    return typeof backup.destino === 'string' ? backup.destino.trim() : '';
+    // Pela regra única do destino (settings.backupSettings: na demonstração, só a pasta dela).
+    return settingsUtil.backupSettings(config && typeof config === 'object' && config.settings && typeof config.settings === 'object' ? config.settings : {}).destino;
 }
 
 async function createPreUpdateBackup({ pendentes = [], de = null, para = '', config = null, now = new Date() } = {}) {
