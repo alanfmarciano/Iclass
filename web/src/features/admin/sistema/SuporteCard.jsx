@@ -4,21 +4,26 @@
 // - o código curto desta instalação (o mesmo do cartão Sobre, shortInstallId);
 // - "Copiar resumo para o suporte": o texto de GET /api/admin/system/diagnostics/summary num
 //   campo somente leitura, para a pessoa ver o que vai antes de copiar (lib/clipboard.js; sem
-//   a área de transferência, o texto fica selecionado para o Ctrl+C);
+//   a área de transferência, o texto fica selecionado para o Ctrl+C, e a instrução é lida pelo
+//   leitor de tela a cada clique, pelo announce do M-ANUNCIO e pela descrição do campo);
 // - "Baixar pacote de diagnóstico": o ZIP de GET /api/admin/system/diagnostics pelo mesmo
 //   downloadFile do cartão Backup, com o botão em espera enquanto o servidor monta o pacote e o
-//   erro com o código do pedido (o suporte acha o pedido no registro de pedidos, D2);
+//   erro com o código do pedido (o suporte acha o pedido no registro de pedidos, D2). O botão
+//   em espera continua ligado (aria-disabled e aria-busy, sem disabled): o botão desligado perde
+//   o foco, e quem usa o teclado ia parar no <body>, fora do cartão;
 // - o que vai e o que não vai (as máscaras de backend/utils/diagnosticsMask.js).
 // Só o administrador pleno vê o cartão (SistemaPage); o servidor recusa as duas rotas para as
 // outras contas (contrato C-G6-8).
 import { useEffect, useRef, useState } from 'react'
-import { Copy, Download, LifeBuoy, RefreshCw } from 'lucide-react'
+import { Copy, Download, LifeBuoy, Loader2, RefreshCw } from 'lucide-react'
 import { Card, CardHeader, CardBody } from '../../../components/ui/Card'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/ui/Modal'
 import { useApi } from '../../../hooks/useApi'
 import { api, downloadFile } from '../../../lib/api'
 import { copyText } from '../../../lib/clipboard'
+import { announce } from '../../../lib/announce'
+import { cn } from '../../../lib/cn'
 import { useToast } from '../../../context/ToastProvider'
 import { shortInstallId } from './SobreCard'
 
@@ -42,6 +47,11 @@ export function errorWithCode(error, fallback = 'Não foi possível falar com o 
   return `${message} Código do erro: ${code}.`
 }
 
+// Ícone do botão em espera (o mesmo giro do Button com loading).
+function SpinnerIcon(props) {
+  return <Loader2 {...props} className="animate-spin" />
+}
+
 // Diálogo do resumo, montado a cada abertura (o cartão só o põe na tela aberto): busca o texto
 // da situação de agora, mostra num campo somente leitura e copia pelo botão Copiar. Fechar no
 // meio da busca cancela o pedido.
@@ -53,6 +63,12 @@ function ResumoDialog({ onClose }) {
   const [manual, setManual] = useState(0)
   const [attempt, setAttempt] = useState(0)
   const textRef = useRef(null)
+  const contentRef = useRef(null)
+  const errorRef = useRef(null)
+  // "Tentar de novo" some da tela enquanto o resumo carrega de novo: o foco vai para o próprio
+  // diálogo (e não cai no <body>, perdendo a posição do leitor de tela) e, quando a resposta
+  // chega, para o campo do texto, ou de volta ao "Tentar de novo" se falhar outra vez.
+  const refocusRef = useRef(false)
   useEffect(() => {
     const controller = typeof AbortController === 'function' ? new AbortController() : null
     let active = true
@@ -65,20 +81,44 @@ function ResumoDialog({ onClose }) {
   }, [attempt])
 
   useEffect(() => {
+    if (!refocusRef.current || state.status === 'loading') return
+    refocusRef.current = false
+    const dialog = contentRef.current?.closest('[role="dialog"]')
+    const active = document.activeElement
+    // Se a pessoa foi para outro botão do diálogo enquanto esperava, o foco fica onde está.
+    if (active && active !== document.body && active !== dialog) return
+    if (state.status === 'ready') textRef.current?.focus()
+    else errorRef.current?.querySelector('button')?.focus()
+  }, [state.status])
+
+  function retry() {
+    refocusRef.current = true
+    contentRef.current?.closest('[role="dialog"]')?.focus()
+    setAttempt((n) => n + 1)
+  }
+
+  useEffect(() => {
     const area = textRef.current
     if (!manual || !area) return
     area.focus()
     area.select()
     try { area.setSelectionRange(0, area.value.length) } catch { /* alguns navegadores não deixam */ }
   }, [manual])
-  // A cópia leva o texto como o servidor mandou (com CRLF, como o resumo.txt). O campo mostra
-  // as linhas com LF: o navegador troca o CRLF de um textarea por LF, e com o texto diferente
-  // do campo o React gravaria o valor de novo a cada redesenho, tirando a seleção do Ctrl+C.
+  // O Copiar entrega ao lib/clipboard.js o texto como o servidor mandou (com CRLF, como o
+  // resumo.txt). Com a área de transferência (localhost ou https) ele vai assim; pelo IP da
+  // sala (http) a cópia passa por um textarea e o navegador troca o CRLF por LF, o que não muda
+  // nada no WhatsApp. O campo mostra as linhas com LF pelo mesmo motivo: com o texto diferente
+  // do campo, o React gravaria o valor de novo a cada redesenho, tirando a seleção do Ctrl+C.
   async function copy() {
     if (state.status !== 'ready') return
     const result = await copyText(state.texto)
     if (result === 'copied') { setManual(0); toast.success('Resumo copiado') }
-    else setManual((n) => n + 1)
+    else {
+      setManual((n) => n + 1)
+      // O aviso na tela não muda do primeiro para o segundo clique: o anunciador limpa e escreve
+      // de novo, e o leitor de tela lê a instrução a cada vez.
+      announce(MANUAL_COPY_TEXT)
+    }
   }
 
   const ready = state.status === 'ready'
@@ -89,30 +129,34 @@ function ResumoDialog({ onClose }) {
         <Button variant="ghost" onClick={onClose}>Fechar</Button>
         <Button icon={Copy} disabled={!ready} onClick={copy}>Copiar</Button>
       </>}>
-      {state.status === 'loading' && <p className="text-sm text-muted" role="status">Montando o resumo…</p>}
-      {state.status === 'error' && (
-        <div className="space-y-3">
-          <p className="text-sm text-danger break-words" role="alert">{state.error}</p>
-          <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => setAttempt((n) => n + 1)}>Tentar de novo</Button>
-        </div>
-      )}
-      {ready && (
-        <div className="space-y-2">
-          <label htmlFor="suporte-resumo" className="block text-sm font-medium text-text">Texto que vai ser copiado</label>
-          <textarea
-            id="suporte-resumo"
-            ref={textRef}
-            readOnly
-            rows={14}
-            value={state.texto.replace(/\r\n?/g, '\n')}
-            spellCheck={false}
-            aria-describedby="suporte-resumo-nota"
-            className="w-full min-w-0 resize-y rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-xs leading-relaxed text-text"
-          />
-          <p id="suporte-resumo-nota" className="text-xs text-muted">{SUPPORT_STAYS}</p>
-          {manual > 0 && <p className="text-sm text-warning" role="status">{MANUAL_COPY_TEXT}</p>}
-        </div>
-      )}
+      <div ref={contentRef} className="min-w-0">
+        {state.status === 'loading' && <p className="text-sm text-muted" role="status">Montando o resumo…</p>}
+        {state.status === 'error' && (
+          <div ref={errorRef} className="space-y-3">
+            <p className="text-sm text-danger break-words" role="alert">{state.error}</p>
+            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={retry}>Tentar de novo</Button>
+          </div>
+        )}
+        {ready && (
+          <div className="space-y-2">
+            <label htmlFor="suporte-resumo" className="block text-sm font-medium text-text">Texto que vai ser copiado</label>
+            {/* Sem a área de transferência, a instrução do Ctrl+C vira a primeira parte da
+                descrição do campo, que recebe o foco a cada clique em Copiar. */}
+            <textarea
+              id="suporte-resumo"
+              ref={textRef}
+              readOnly
+              rows={14}
+              value={state.texto.replace(/\r\n?/g, '\n')}
+              spellCheck={false}
+              aria-describedby={manual > 0 ? 'suporte-resumo-copia suporte-resumo-nota' : 'suporte-resumo-nota'}
+              className="w-full min-w-0 resize-y rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-xs leading-relaxed text-text"
+            />
+            <p id="suporte-resumo-nota" className="text-xs text-muted">{SUPPORT_STAYS}</p>
+            {manual > 0 && <p id="suporte-resumo-copia" className="text-sm text-warning">{MANUAL_COPY_TEXT}</p>}
+          </div>
+        )}
+      </div>
     </Modal>
   )
 }
@@ -123,16 +167,22 @@ export function SuporteCard() {
   const code = shortInstallId(about.data?.instalacao?.id)
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  // Trava pelo ref: dois cliques seguidos, antes de a tela redesenhar, não pedem dois pacotes.
+  const downloadingRef = useRef(false)
 
   async function downloadPackage() {
-    if (downloading) return
+    if (downloadingRef.current) return
+    downloadingRef.current = true
     setDownloading(true)
     try {
       const name = await downloadFile(PACKAGE_PATH, PACKAGE_FALLBACK_NAME)
       toast.success(`Pacote de diagnóstico baixado (${name || PACKAGE_FALLBACK_NAME}). Mande o arquivo ao suporte.`)
     } catch (e) {
       toast.error(errorWithCode(e, 'Não foi possível gerar o pacote de diagnóstico agora.'))
-    } finally { setDownloading(false) }
+    } finally {
+      downloadingRef.current = false
+      setDownloading(false)
+    }
   }
 
   let codeText = code
@@ -154,7 +204,11 @@ export function SuporteCard() {
         </dl>
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
           <Button variant="secondary" icon={Copy} className="w-full sm:w-auto" onClick={() => setSummaryOpen(true)}>Copiar resumo para o suporte</Button>
-          <Button variant="secondary" icon={Download} className="w-full sm:w-auto" loading={downloading} onClick={downloadPackage}>
+          {/* Em espera sem loading/disabled do Button: o foco do teclado fica no botão. */}
+          <Button variant="secondary" icon={downloading ? SpinnerIcon : Download}
+            className={cn('w-full sm:w-auto', downloading && 'cursor-progress')}
+            aria-busy={downloading || undefined} aria-disabled={downloading ? 'true' : undefined}
+            onClick={downloadPackage}>
             {downloading ? 'Gerando o pacote…' : 'Baixar pacote de diagnóstico (ZIP)'}
           </Button>
         </div>
