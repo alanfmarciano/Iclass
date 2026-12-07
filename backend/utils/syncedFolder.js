@@ -38,8 +38,8 @@ const PROVIDER_SEGMENTS = [
 
 const WINDOWS_ABSOLUTE = /^[a-z]:[\\/]/i;
 
-// Aviso do console e do cartão, com o nome do serviço. Sem o nome, o texto geral. O cartão
-// usa o mesmo texto (web/src/lib/syncedFolder.js; armazenamento.test.js confere os dois).
+// Aviso do console, com o nome do serviço. Sem o nome, o texto geral. O texto para a tela é
+// o mesmo (web/src/lib/syncedFolder.js; armazenamento.test.js confere os dois).
 function syncedFolderWarning(provider) {
     const where = provider ? `do ${provider}` : 'de uma pasta sincronizada com a internet';
     const outside = provider ? `do ${provider}` : 'dela';

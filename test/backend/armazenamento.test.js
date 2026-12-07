@@ -572,7 +572,7 @@ test('[UC-SUPORTE-001] pasta do Google Drive e do Dropbox: regras do caminho, se
     assert.deepEqual(syncedFolderInfo('G:\\Meu Drive\\IClass\\data', { OneDrive: 'C:\\Users\\alan\\OneDrive' }), googleDrive);
 });
 
-test('[UC-SUPORTE-001] aviso com o nome do serviço, no lugar do texto só do OneDrive, igual no console e na tela', async () => {
+test('[UC-SUPORTE-001] aviso com o nome do serviço, no lugar do texto só do OneDrive, igual no console e no texto para a tela', async () => {
     assert.equal(syncedFolderWarning('Google Drive'), 'A pasta de dados está dentro do Google Drive. Mova a pasta do IClass para fora do Google Drive (ex.: C:\\IClass) para evitar travas e cópias inconsistentes do banco.');
     assert.equal(syncedFolderWarning('Dropbox'), 'A pasta de dados está dentro do Dropbox. Mova a pasta do IClass para fora do Dropbox (ex.: C:\\IClass) para evitar travas e cópias inconsistentes do banco.');
     assert.match(syncedFolderWarning('OneDrive'), /^A pasta de dados está dentro do OneDrive\. Mova a pasta do IClass para fora do OneDrive/);
@@ -582,8 +582,8 @@ test('[UC-SUPORTE-001] aviso com o nome do serviço, no lugar do texto só do On
         assert.match(text, /^A pasta de dados está dentro de uma pasta sincronizada com a internet\. Mova a pasta do IClass para fora dela \(ex\.: C:\\IClass\)/);
         assert.doesNotMatch(text, /OneDrive|undefined|null/);
     }
-    // O cartão Armazenamento da tela Sistema monta o aviso com o mesmo texto do console
-    // (web/src/lib/syncedFolder.js), pelo syncedFolderProvider do GET /api/admin/storage.
+    // O texto para a tela (web/src/lib/syncedFolder.js, para o cartão Armazenamento da tela
+    // Sistema, pelo syncedFolderProvider do GET /api/admin/storage) é o mesmo do console.
     const web = await import(pathToFileURL(path.join(__dirname, '..', '..', 'web', 'src', 'lib', 'syncedFolder.js')).href);
     for (const provider of ['OneDrive', 'Google Drive', 'Dropbox', null, undefined, '']) {
         assert.equal(web.syncedFolderWarning(provider), syncedFolderWarning(provider), String(provider));
@@ -651,7 +651,7 @@ test('[UC-SUPORTE-001] pasta de dados dentro do Google Drive: aviso com o nome d
     assert.ok(output.includes(`⚠️ ${syncedFolderWarning('Google Drive')}`), `sem o aviso do Google Drive no console: ${output}`);
     assert.doesNotMatch(output, /OneDrive/, 'o aviso não fala de OneDrive');
     assert.deepEqual(status, { inSyncedFolder: true, provider: 'Google Drive' });
-    // O cartão Armazenamento monta o texto pelo syncedFolderProvider desta resposta.
+    // O syncedFolderProvider desta resposta dá o nome do serviço para o texto da tela.
     assert.deepEqual(api, { status: 200, inSyncedFolder: true, provider: 'Google Drive' });
 });
 
