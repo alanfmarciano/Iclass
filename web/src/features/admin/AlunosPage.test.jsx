@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AlunosPage from './AlunosPage'
+import { api } from '../../lib/api'
 
 // Alunos da turma (/alunos) por papel (B1, contrato C2 do P4): criar, alterar e redefinir a
 // senha pedem students.edit; o histórico de provas vem de Resultados (page.results).
@@ -236,5 +237,25 @@ describe('[UC-IMPORT-001] Alunos da turma: seleção em lote e importar planilha
     const dialog = within(screen.getByRole('dialog', { name: 'Importar alunos por planilha' }))
     expect(dialog.getByText(/Passo 1 de 4 · Arquivo · Curso · Turma 1DES/)).toBeInTheDocument()
     expect(dialog.queryByLabelText('Curso')).toBeNull()
+  })
+})
+
+// Fase 4, B10 (G2-S1b; ACS-10, contrato C-PRIMITIVOS "Switch sempre com nome"): na Liberação
+// individual cada interruptor diz o que libera. Antes o leitor de tela lia só "interruptor".
+describe('[UC-PRIMITIVO-015] Alunos da turma: Liberação individual com nome em cada interruptor', () => {
+  afterEach(() => api.get.mockImplementation(async () => ({})))
+
+  it('o interruptor de cada apostila e prova tem o nome do item e o estado em aria-checked', async () => {
+    mocks.auth = { accountRole: 'professor' }
+    api.get.mockImplementation(async (path) => {
+      if (String(path).includes('/structure')) return { structure: [{ name: 'Módulo 1', units: [{ name: 'Unidade 1', apostilaKey: 'Apostila_U1', avaliacaoKey: 'Avaliacao_U1' }] }] }
+      if (String(path).startsWith('/api/status?')) return { releasedItems: { Apostila_U1: true } }
+      return {}
+    })
+    const menu = await openMenu()
+    await userEvent.click(menu.getByRole('button', { name: 'Liberações' }))
+    const apostila = await screen.findByRole('switch', { name: 'Liberar para o aluno: Apostila de Módulo 1 - Unidade 1' })
+    expect(apostila).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'Liberar para o aluno: Prova de Módulo 1 - Unidade 1' })).toHaveAttribute('aria-checked', 'false')
   })
 })

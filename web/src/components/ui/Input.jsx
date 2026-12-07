@@ -4,6 +4,10 @@ import { formatCharCount } from './Textarea'
 
 // maxLength e counterFrom como no Textarea (H9b): a partir de counterFrom caracteres a
 // contagem "N de M caracteres" aparece embaixo do campo.
+// Borda do campo (fase 4, B10; UXA-21 e ACS-10, WCAG 1.4.11): border-border-input, com 3:1
+// sobre os fundos (tokens.css), igual no Select e no Textarea. Antes era o --border
+// decorativo dos cartões (1,18:1) e o hover clareava a borda; agora o hover a deixa mais
+// forte (--text-muted). O campo com erro fica com a borda vermelha.
 export function Input({ label, error, helper, id, className, maxLength, counterFrom, ...props }) {
   const generatedId = useId()
   const fieldId = id || generatedId
@@ -16,7 +20,7 @@ export function Input({ label, error, helper, id, className, maxLength, counterF
     <div className="min-w-0 flex flex-col gap-1.5">
       {label && <label htmlFor={fieldId} className="text-[0.8125rem] font-medium text-muted">{label}</label>}
       <input id={fieldId}
-        className={cn('h-11 min-w-0 w-full px-3.5 rounded-lg bg-surface-2 border text-text text-sm placeholder:text-subtle transition-all duration-300 hover:border-[var(--border-strong)] focus:bg-surface', error ? 'border-danger' : 'border-border', className)}
+        className={cn('h-11 min-w-0 w-full px-3.5 rounded-lg bg-surface-2 border text-text text-sm placeholder:text-subtle transition-all duration-300 focus:bg-surface', error ? 'border-danger' : 'border-border-input hover:border-muted', className)}
         maxLength={maxLength} aria-invalid={!!error} aria-describedby={describedBy} {...props} />
       {showCounter && (
         <span id={counterId} aria-live="polite" className={cn('text-xs self-end', length >= maxLength ? 'text-warning' : 'text-muted')}>

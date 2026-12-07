@@ -160,6 +160,40 @@ describe('tokens de cor: contraste AA nos quatro temas [UC-CONTRASTE-001]', () =
   })
 })
 
+// ---------- limite de campo e interruptor (fase 4, B10; UXA-21 e ACS-10) ----------
+// WCAG 1.4.11 (contraste não textual): a borda do Input, do Select e do Textarea
+// (--border-input) e o trilho do Switch desligado (--switch-off) com 3:1 sobre todos os
+// fundos de tela, e o botão branco do Switch com 3:1 sobre o trilho desligado. Antes a borda
+// do campo era o --border decorativo (1,18:1) e o trilho, o --surface-2 (1,12:1 sobre o
+// cartão).
+describe('borda de campo e interruptor com 3:1 nos quatro temas [UC-FORM-005]', () => {
+  for (const [nomeTema, tema] of Object.entries(TEMAS)) {
+    it(`${nomeTema}: --border-input e --switch-off sobre os fundos; botão branco sobre o trilho`, () => {
+      const telas = fundos(tema)
+      expect(falhas(cor(tema, '--border-input'), telas, AA_NAO_TEXTO), `--border-input ${cor(tema, '--border-input')}`).toEqual([])
+      const trilho = cor(tema, '--switch-off')
+      expect(falhas(trilho, telas, AA_NAO_TEXTO), `--switch-off ${trilho}`).toEqual([])
+      expect(contrastRatio('#ffffff', trilho), `botão branco sobre ${trilho}`).toBeGreaterThanOrEqual(AA_NAO_TEXTO)
+    })
+  }
+
+  it('a borda e o trilho de antes reprovavam (regressão)', () => {
+    for (const nomeTema of ['Premium claro', 'Premium escuro']) {
+      const tema = TEMAS[nomeTema]
+      const surface = cor(tema, '--surface')
+      expect(contrastRatio(cor(tema, '--border'), surface), `${nomeTema}: --border`).toBeLessThan(AA_NAO_TEXTO)
+      expect(contrastRatio(cor(tema, '--surface-2'), surface), `${nomeTema}: --surface-2`).toBeLessThan(AA_NAO_TEXTO)
+    }
+    expect(cor(TEMAS['Premium claro'], '--border-input')).not.toBe(cor(TEMAS['Premium claro'], '--border'))
+  })
+
+  it('o Tailwind liga border-border-input e bg-switch-off aos tokens', () => {
+    const { colors } = tailwindConfig.theme.extend
+    expect(colors['border-input']).toBe('var(--border-input)')
+    expect(colors['switch-off']).toBe('var(--switch-off)')
+  })
+})
+
 // ---------- --primary-text: a cor da escola como texto ----------
 
 // OKLab (Björn Ottosson), o mesmo espaço da cor relativa oklab(from ...) do CSS.

@@ -221,6 +221,33 @@ describe('MateriaisPage', () => {
   })
 })
 
+// Fase 4, B10 (G5-S3b e G2-S1b; ENG-16 e ACS-10): o interruptor de cada item tem nome. Antes
+// o leitor de tela lia só "interruptor, desligado" (axe button-name 10 em /materiais).
+describe('[UC-PRIMITIVO-015] MateriaisPage: interruptor com o nome do item', () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.auth = {} })
+  afterEach(cleanup)
+
+  it('cada interruptor diz o que libera e para quem; o estado fica em aria-checked', async () => {
+    const user = userEvent.setup()
+    mockServer({ released: { Apostila_U2: true } })
+    render(<MateriaisPage />)
+    const apostila = await screen.findByRole('switch', { name: 'Liberar para a turma: Apostila de Unidade 1' })
+    expect(apostila).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('switch', { name: 'Liberar para a turma: Gabarito de Unidade 1' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('switch', { name: 'Liberar para a turma: Apostila de Unidade 2' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'Liberar para a turma: Gabarito de Unidade 2' })).toBeInTheDocument()
+    // Todos os interruptores da tela têm nome (a prova online não tem interruptor).
+    for (const chave of screen.getAllByRole('switch')) expect(chave).toHaveAccessibleName(/^Liberar para a turma: /)
+    // Pelo teclado: Espaço no interruptor libera a apostila da Unidade 1.
+    apostila.focus()
+    await user.keyboard(' ')
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/release-item', expect.objectContaining({ itemKey: 'Apostila_U1', released: true })))
+    expect(apostila).toHaveAttribute('aria-checked', 'true')
+    // Quem liberou agora aparece com acento (antes "liberado por voce").
+    expect(within(screen.getByTestId('release-row-Apostila_U1')).getByText(/^liberado por você/)).toBeInTheDocument()
+  })
+})
+
 // Fase 3, C19 (P5-S5, CRIT-11): liberar uma apostila ou um gabarito só para um grupo.
 describe('MateriaisPage: liberação por grupo', () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.auth = {} })

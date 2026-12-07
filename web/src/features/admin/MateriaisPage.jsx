@@ -165,7 +165,7 @@ export default function MateriaisPage() {
   async function toggle(itemKey, value) {
     if (!className) return toast.error('Selecione uma turma')
     setReleased((r) => ({ ...r, [itemKey]: value }))
-    if (value) setReleaseMeta((m) => ({ ...m, [itemKey]: { by: 'voce', at: new Date().toISOString() } }))
+    if (value) setReleaseMeta((m) => ({ ...m, [itemKey]: { by: 'você', at: new Date().toISOString() } }))
     try {
       const response = await api.post('/api/admin/release-item', { studentClass: className, courseId, itemKey, released: value })
       // Liberado na mão: a liberação agendada do item sai da agenda (o servidor manda a nova).
@@ -370,7 +370,7 @@ export default function MateriaisPage() {
                                   <Button size="sm" variant="ghost" icon={CalendarClock} onClick={() => setScheduleItem(item)} aria-label={`Agendar a liberação: ${item.type} de ${unit.name}`}>Agendar</Button>
                                 )}
                                 <span className={`text-xs mr-2 shrink-0 ${isOn ? 'text-success' : scheduled ? 'text-primary' : 'text-muted'}`}>{isOn ? 'Liberado' : scheduled ? 'Agendado' : 'Bloqueado'}</span>
-                                <Switch checked={isOn} disabled={lockedByExam} onChange={(v) => toggle(item.key, v)} />
+                                <Switch checked={isOn} disabled={lockedByExam} onChange={(v) => toggle(item.key, v)} ariaLabel={`Liberar para a turma: ${item.type} de ${unit.name}`} />
                               </div>
                             </div>
                           )

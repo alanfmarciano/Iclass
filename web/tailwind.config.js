@@ -11,6 +11,10 @@ export default {
         'surface-raised': 'var(--surface-raised)',
         'surface-glass': 'var(--surface-glass)',
         border: 'var(--border)',
+        // Limite de campo (border-border-input) e trilho do Switch desligado (bg-switch-off),
+        // com 3:1 sobre os fundos (fase 4, B10; contrato C-TOKENS, WCAG 1.4.11).
+        'border-input': 'var(--border-input)',
+        'switch-off': 'var(--switch-off)',
         text: 'var(--text)',
         muted: 'var(--text-muted)',
         subtle: 'var(--text-subtle)',

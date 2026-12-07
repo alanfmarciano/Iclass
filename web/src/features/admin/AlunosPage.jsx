@@ -719,7 +719,7 @@ export default function AlunosPage() {
             <div key={item.key} className="flex items-center gap-3 rounded-md border border-border p-3">
               <ClipboardList size={16} className="text-muted" />
               <div className="flex-1 min-w-0"><p className="text-sm text-text truncate">{item.label}</p><p className="text-xs text-subtle">{item.type}</p></div>
-              <Switch checked={!!released[item.key]} onChange={(v) => toggleRelease(item.key, v)} />
+              <Switch checked={!!released[item.key]} onChange={(v) => toggleRelease(item.key, v)} ariaLabel={`Liberar para o aluno: ${item.type} de ${item.label}`} />
             </div>
           ))}
           {releaseItems.length === 0 && <p className="text-sm text-muted">Selecione um aluno com turma e curso válidos.</p>}
