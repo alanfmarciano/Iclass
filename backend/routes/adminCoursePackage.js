@@ -94,7 +94,7 @@ const INTO_COURSE_SCHEMA = body({
 function destinoProblem(destino) {
     if (destino === undefined || destino === null) return null;
     const extra = Object.keys(destino).find(key => key !== 'courseId');
-    return extra === undefined ? null : { error: 'O curso de destino leva só o código do curso (courseId).', field: `destino.${extra.slice(0, 60)}` };
+    return extra === undefined ? null : { error: 'Para escolher o curso de destino, mande só o código do curso, sem outro dado junto.', field: `destino.${extra.slice(0, 60)}` };
 }
 
 // O que só vale para curso novo, mandado junto com o destino: o campo, ou null.

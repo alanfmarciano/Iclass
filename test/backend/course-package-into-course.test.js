@@ -8,12 +8,15 @@
 //   turma do curso; nada do que o curso, as turmas e os arquivos já tinham muda; prévia e
 //   importação com course.manage, curso no escopo da conta e destino conferido pelo inputSchema;
 //   auditoria com o destino e a origem 'material-externo'; tudo ou nada (gravação que falha,
-//   pacote alterado, disciplina que passaria de 60 módulos, curso excluído).
+//   pacote alterado, disciplina que passaria de 60 módulos, curso que passaria de 100
+//   disciplinas, curso excluído).
 //   O id de módulo que o curso já usou fora da estrutura (unidade extra de turma, avaliação
 //   manual, cópia do encerramento, tarefa) não é reaproveitado.
 // [UC-PACOTE-009] a Biblioteca que o pacote traz para um curso que já existe espera a
-//   liberação: o PDF e os anexos do módulo novo só aparecem (lista, download, tarefa) quando
-//   uma apostila do módulo é liberada para a turma; o que já existia não muda.
+//   liberação: o PDF e os anexos do módulo novo só aparecem (lista, download, material de
+//   apoio da tarefa que o aluno abre) quando uma apostila do módulo, na versão que a turma vê,
+//   é liberada para a turma; o item que a equipe muda de lugar deixa de esperar; a equipe
+//   escolhe o material na tarefa antes da liberação; o que já existia não muda.
 // [UC-PACOTE-008] nenhuma importação de pacote (curso novo, para dentro de um curso, a mesma
 //   unidade de novo) escreve por cima de uma apostila ou de uma avaliação que já existe: o
 //   arquivo daqui fica igual, nenhuma versão vai para data/backups (não há o que guardar) e o
@@ -423,7 +426,7 @@ test('[UC-PACOTE-007] pacote de outro IClass num curso de outra escola: avaliaç
     assert.equal(newLogged.details.schoolId, 'escola_a');
 });
 
-test('[UC-PACOTE-007] tudo ou nada: gravação que falha, pacote alterado, disciplina cheia e curso excluído não mudam nada', async () => {
+test('[UC-PACOTE-007] tudo ou nada: gravação que falha, pacote alterado, disciplina cheia, curso com 100 disciplinas e curso excluído não mudam nada', async () => {
     freshInstall();
     const before = memorySnapshot();
     const contentBefore = listTree(runtimePaths.CONTENT_DIR);
@@ -484,6 +487,25 @@ test('[UC-PACOTE-007] tudo ou nada: gravação que falha, pacote alterado, disci
     assert.deepEqual(listTree(runtimePaths.UPLOADS_DIR), uploadsBefore);
     course('TEC').disciplinas.pop();
 
+    // 3b) O curso já tem 100 disciplinas (o limite da tela Disciplinas, que manda a lista
+    // inteira de volta): a disciplina do pacote não entra e nada é gravado.
+    const ninetyNine = Array.from({ length: 99 }, (item, index) => ({ id: `D${index + 1}`, nome: `Disciplina ${index + 1}`, cor: '' }));
+    course('TEC').disciplinas.push(...ninetyNine);
+    const hundredBefore = memorySnapshot();
+    const tooMany = await postPackage('/api/admin/course-packages/import', fixturePackage.buffer, { sha256: preview.body.sha256, 'destino[courseId]': 'TEC' });
+    assert.equal(tooMany.status, 400, json(tooMany.body));
+    assert.equal(tooMany.body.code, 'target_too_many_disciplinas');
+    assert.equal(tooMany.body.error, 'O curso ficaria com 101 disciplinas, e o limite é 100. Junte ou tire disciplinas em Disciplinas, ou importe para outro curso.');
+    assert.equal(memorySnapshot(), hundredBefore);
+    assert.deepEqual(listTree(runtimePaths.CONTENT_DIR), contentBefore, '100 disciplinas: content/');
+    assert.deepEqual(listTree(runtimePaths.UPLOADS_DIR), uploadsBefore);
+    // A mesma disciplina importada de novo (juntada, sem disciplina nova) ainda cabe.
+    course('TEC').disciplinas.splice(-1, 1, { id: 'LOGP', nome: 'Introdução à Lógica de Programação', cor: '', modulos: [] });
+    const joinedPlan = target.planIntoCourse(db.memory, course('TEC'), { structure: [], disciplinas: [{ id: 'LOGP', nome: 'Introdução à Lógica de Programação', cor: '', modulos: [] }], turmasModelo: [] }, { materialKeys: new Map(), evaluationKeys: new Map() });
+    assert.equal(joinedPlan.problem, undefined);
+    assert.equal(course('TEC').disciplinas.length, 100);
+    course('TEC').disciplinas.splice(1);
+
     // 4) Curso de destino excluído (ou que não existe): 404 na prévia, na importação e na função.
     for (const courseId of ['VELHO', 'NAO_EXISTE']) {
         const refusedPreview = await postPackage('/api/admin/course-packages/preview', fixturePackage.buffer, { 'destino[courseId]': courseId });
@@ -536,6 +558,8 @@ test('[UC-PACOTE-007] permissão, escopo e inputSchema: course.manage, curso de 
         const extra = await postPackage(url, fixturePackage.buffer, { sha256: preview.body.sha256, 'destino[courseId]': 'TEC', 'destino[outro]': 'x' });
         assert.equal(extra.status, 400, `${url}: ${json(extra.body)}`);
         assert.equal(extra.body.field, 'destino.outro');
+        // Texto para quem usa a tela, sem o nome técnico do campo.
+        assert.equal(extra.body.error, 'Para escolher o curso de destino, mande só o código do curso, sem outro dado junto.');
     }
     for (const [field, value] of [['schoolId', 'escola_zzz'], ['incluirTurmasModelo', 'sim'], ['newName', 'Lógica']]) {
         const mixed = await postPackage('/api/admin/course-packages/import', fixturePackage.buffer, { sha256: preview.body.sha256, 'destino[courseId]': 'TEC', [field]: value });
@@ -734,9 +758,19 @@ test('[UC-PACOTE-007] coursePackageTarget: ids usados fora da estrutura, avisos 
         'A disciplina Xis (X) já existe neste curso: o módulo novo entra nela.',
     ]);
     assert.deepEqual(plural.placeLibrary('SA', { kind: 'file' }), { moduleId: 'SA', liberarComModulos: ['SA'] });
-    assert.deepEqual(plural.placeLibrary('', { kind: 'file' }), { moduleId: '', liberarComModulos: ['SA'] }, 'o item sem módulo espera qualquer módulo novo');
-    assert.deepEqual(plural.placeLibrary('NAO_VEIO', { kind: 'file' }), { moduleId: '', liberarComModulos: ['SA'] });
+    // '' na lista: o item entrou sem módulo e espera ali qualquer módulo novo.
+    assert.deepEqual(plural.placeLibrary('', { kind: 'file' }), { moduleId: '', liberarComModulos: ['', 'SA'] }, 'o item sem módulo espera qualquer módulo novo');
+    assert.deepEqual(plural.placeLibrary('NAO_VEIO', { kind: 'file' }), { moduleId: '', liberarComModulos: ['', 'SA'] });
     assert.deepEqual(plural.placeLibrary('SA', { kind: 'file', hidden: true }), { moduleId: 'SA' }, 'o item da equipe já é escondido');
+    // Pacote sem módulo: o item sem módulo não tem o que esperar.
+    const noModules = target.planIntoCourse(threeOwn, threeOwn.courses[0], { structure: [], disciplinas: [], turmasModelo: [], biblioteca: [] }, { materialKeys: new Map(), evaluationKeys: new Map() });
+    assert.deepEqual(noModules.placeLibrary('', { kind: 'file' }), { moduleId: '' });
+
+    // Turma modelo: uma só no singular, duas no plural (C11, backend/utils/plural.js).
+    const oneTemplate = target.planIntoCourse(threeOwn, threeOwn.courses[0], { structure: [], disciplinas: [], turmasModelo: [{ name: '1RED' }], biblioteca: [] }, { materialKeys: new Map(), evaluationKeys: new Map() });
+    assert.equal(oneTemplate.avisos[0], 'A turma modelo do pacote (1RED) não é criada ao importar para um curso que já existe.');
+    const twoTemplates = target.planIntoCourse(threeOwn, threeOwn.courses[0], { structure: [], disciplinas: [], turmasModelo: [{ name: '1RED' }, { name: '2RED' }], biblioteca: [] }, { materialKeys: new Map(), evaluationKeys: new Map() });
+    assert.equal(twoTemplates.avisos[0], 'As turmas modelo do pacote (1RED e 2RED) não são criadas ao importar para um curso que já existe.');
     assert.equal(target.intoCourseSummary(plural, withApostila.structure).bibliotecaEsperaLiberacao, 2);
 });
 
@@ -806,9 +840,11 @@ test('[UC-PACOTE-009] Biblioteca dos módulos novos só aparece para a turma dep
     // Item sem liberarComModulos e turma que não existe.
     assert.equal(waitsForRelease({ id: 'x', courseId: 'TEC' }, { courseId: 'TEC', studentClass: '1TEC', memory: db.memory }), false);
     assert.equal(waitsForRelease(sa1[0], { courseId: 'TEC', studentClass: 'NAO_EXISTE', memory: db.memory }), true);
-    // O item sem módulo espera qualquer um dos módulos da lista.
-    const loose = { id: 'solto', courseId: 'TEC', moduleId: '', liberarComModulos: ['LOGP_SA1', 'LOGP_SA2'] };
+    // O item que entrou sem módulo ('' na lista) espera qualquer um dos módulos da lista; o
+    // que foi para o curso sem módulo depois (sem '' na lista) não espera nada.
+    const loose = { id: 'solto', courseId: 'TEC', moduleId: '', liberarComModulos: ['', 'LOGP_SA1', 'LOGP_SA2'] };
     assert.equal(waitsForRelease(loose, { courseId: 'TEC', studentClass: '1TEC', memory: db.memory }), true);
+    assert.equal(waitsForRelease({ ...loose, liberarComModulos: ['LOGP_SA1', 'LOGP_SA2'] }, { courseId: 'TEC', studentClass: '1TEC', memory: db.memory }), false);
     klass('1TEC').releasedItems[APOSTILAS[2]] = true;
     assert.equal(waitsForRelease(loose, { courseId: 'TEC', studentClass: '1TEC', memory: db.memory }), false);
 
@@ -819,4 +855,116 @@ test('[UC-PACOTE-009] Biblioteca dos módulos novos só aparece para a turma dep
     assert.ok(newEntries.length > 0);
     newEntries.forEach(entry => assert.equal(entry.liberarComModulos, undefined));
     asNew.undo();
+});
+
+// Rodada 2 do revisor: a versão "só desta turma" da apostila (S5), o item que a equipe muda de
+// lugar (S6), a tarefa preparada antes da liberação (S7) e a turma com estrutura própria.
+test('[UC-PACOTE-009] Biblioteca que espera: a versão só da turma conta, o item mudado de lugar pela equipe não espera, a tarefa leva o material e a turma com estrutura própria sem o módulo continua esperando', async () => {
+    freshInstall();
+    const studentToken = 'aluna-token-pacote-no-curso-2';
+    db.memory.sessions = { [STUDENT]: { token: studentToken, lastSeen: Date.now(), createdAt: Date.now(), ip: '127.0.0.1' } };
+    db.memory.assignments = [];
+    db.memory.assignmentSubmissions = [];
+    const asStudent = req => req.set('x-session-token', studentToken);
+    const studentLibrary = async () => {
+        const res = await asStudent(request(app).get('/api/student/library?courseId=TEC&studentClass=1TEC'));
+        assert.equal(res.status, 200, json(res.body));
+        return res.body.map(entry => entry.id).sort();
+    };
+    const download = filename => asStudent(request(app).get(`/uploads/${encodeURIComponent(filename)}?access=${studentToken}`));
+    const release = (itemKey, released) => asAdmin(request(app).post('/api/admin/release-item')).send({ studentClass: '1TEC', courseId: 'TEC', itemKey, released }).expect(200);
+    const preview = await postPackage('/api/admin/course-packages/preview', fixturePackage.buffer, { 'destino[courseId]': 'TEC' });
+    const imported = await postPackage('/api/admin/course-packages/import', fixturePackage.buffer, { sha256: preview.body.sha256, 'destino[courseId]': 'TEC' });
+    assert.equal(imported.status, 200, json(imported.body));
+    const fromPackage = db.memory.library.filter(entry => entry.courseId === 'TEC' && entry.id !== 'lib_tec_1' && entry.hidden !== true);
+    const sa1 = fromPackage.filter(entry => entry.moduleId === 'LOGP_SA1');
+    const [sa2Pdf] = fromPackage.filter(entry => entry.moduleId === 'LOGP_SA2');
+    assert.equal(sa1.length, 3);
+    assert.ok(sa2Pdf);
+    assert.deepEqual(await studentLibrary(), ['lib_tec_1']);
+
+    // S7: a equipe prepara a tarefa da SA2 antes de liberar a apostila. O formulário oferece o
+    // material que espera e a tarefa grava com ele; o aluno vê a tarefa sem o material até a
+    // apostila do módulo ser liberada para a turma.
+    const options = await asAdmin(request(app).get('/api/admin/assignments/form-options?courseId=TEC&studentClass=1TEC'));
+    assert.equal(options.status, 200, json(options.body));
+    fromPackage.forEach(entry => assert.ok(options.body.library.some(item => item.id === entry.id), `formulário: ${entry.originalName}`));
+    assert.ok(!options.body.library.some(item => db.memory.library.find(entry => entry.id === item.id).hidden === true), 'a versão do professor continua fora');
+    const created = await asAdmin(request(app).post('/api/admin/assignments')).send({
+        courseId: 'TEC', studentClass: '1TEC', title: 'Tarefa da SA2', instructions: 'Leia o PDF da SA2.', moduleId: 'LOGP_SA2',
+        libraryIds: [sa2Pdf.id], response: { files: false, text: true, link: false }, dueDate: '2099-12-04', dueTime: '23:00', publish: true,
+    });
+    assert.equal(created.status, 201, json(created.body));
+    const taskId = created.body.assignment.id;
+    const studentTask = async () => {
+        const res = await asStudent(request(app).get(`/api/student/assignments/${taskId}?courseId=TEC&studentClass=1TEC`));
+        assert.equal(res.status, 200, json(res.body));
+        return res.body.assignment.materiais.map(item => item.id);
+    };
+    assert.deepEqual(await studentTask(), [], 'antes da liberação o aluno não recebe o material de apoio');
+    // Copiar a tarefa para outra turma do curso mantém o material que espera.
+    db.memory.classes.push({ name: '3TEC', courseId: 'TEC', period: 'Tarde', releasedItems: Object.fromEntries(APOSTILAS.map(key => [key, false])), onlineExamConfigs: {} });
+    const copied = await asAdmin(request(app).post(`/api/admin/assignments/${taskId}/copy`)).send({ courseId: 'TEC', studentClass: '3TEC' });
+    assert.equal(copied.status, 201, json(copied.body));
+    assert.deepEqual(db.memory.assignments.find(task => task.id === copied.body.assignment.id).libraryIds, [sa2Pdf.id]);
+    db.memory.classes = db.memory.classes.filter(cls => cls.name !== '3TEC');
+    await release(APOSTILAS[1], true);
+    assert.deepEqual(await studentTask(), [sa2Pdf.id], 'liberada a apostila da SA2, o material aparece na tarefa');
+    await release(APOSTILAS[1], false);
+    assert.deepEqual(await studentTask(), []);
+
+    // S6: a equipe leva o PDF da SA2 para o módulo antigo (já liberado) e um item da SA1 para o
+    // curso sem módulo: os dois deixam de esperar. O item da SA1 editado só para a turma (cópia
+    // da turma, no mesmo módulo) continua esperando.
+    const moved = await asAdmin(request(app).post('/api/admin/library/update')).send({ id: sa2Pdf.id, courseId: 'TEC', moduleId: 'MOD1', scope: 'course' });
+    assert.equal(moved.status, 200, json(moved.body));
+    const toCourse = await asAdmin(request(app).post('/api/admin/library/update')).send({ id: sa1[0].id, courseId: 'TEC', moduleId: '', scope: 'course' });
+    assert.equal(toCourse.status, 200, json(toCourse.body));
+    const classCopy = await asAdmin(request(app).post('/api/admin/library/update')).send({ id: sa1[1].id, courseId: 'TEC', studentClass: '1TEC', name: 'Lista da turma', moduleId: 'LOGP_SA1', scope: 'class' });
+    assert.equal(classCopy.status, 200, json(classCopy.body));
+    const copyId = classCopy.body.entry.id;
+    assert.notEqual(copyId, sa1[1].id);
+    assert.deepEqual(await studentLibrary(), ['lib_tec_1', sa1[0].id, sa2Pdf.id].sort());
+    assert.equal((await download(sa2Pdf.filename)).status, 200);
+    assert.equal((await download(sa1[2].filename)).status, 403);
+
+    // S5: a apostila da SA1 editada só para a turma ganha a variante, que é a chave que a
+    // turma vê e que a tela Materiais libera. Bloqueada, nada muda; liberada, o material da SA1
+    // aparece (a chave da apostila do curso continua bloqueada).
+    const put = await asAdmin(request(app).put(`/api/admin/material/${APOSTILAS[0]}`)).send({ markdownText: '# SA1 da turma\n', courseId: 'TEC', studentClass: '1TEC', scope: 'class' });
+    assert.equal(put.status, 200, json(put.body));
+    const variant = effectiveStructure('TEC', '1TEC').structure.find(module => module.id === 'LOGP_SA1').units[0].apostilaKey;
+    assert.notEqual(variant, APOSTILAS[0], 'a turma vê a variante');
+    assert.equal(klass('1TEC').releasedItems[variant], false, 'a variante nasce bloqueada como a apostila');
+    assert.deepEqual(await studentLibrary(), ['lib_tec_1', sa1[0].id, sa2Pdf.id].sort());
+    await release(variant, true);
+    assert.equal(getStudentReleasedItems(klass('1TEC'), STUDENT)[variant], true);
+    assert.equal(klass('1TEC').releasedItems[APOSTILAS[0]], false);
+    assert.deepEqual(await studentLibrary(), ['lib_tec_1', sa1[0].id, copyId, sa1[2].id, sa2Pdf.id].sort());
+    assert.equal((await download(sa1[2].filename)).status, 200);
+    // Liberar a apostila do curso (e não a variante) não conta para esta turma: os alunos dela
+    // veem a variante, que voltou a ficar bloqueada.
+    await release(variant, false);
+    klass('1TEC').releasedItems[APOSTILAS[0]] = true;
+    assert.deepEqual(await studentLibrary(), ['lib_tec_1', sa1[0].id, sa2Pdf.id].sort());
+    klass('1TEC').releasedItems[APOSTILAS[0]] = false;
+
+    // Turma com estrutura própria (2TEC, só com o MOD1): os alunos dela não veem os módulos
+    // novos, então o material continua esperando mesmo com a apostila liberada; com o módulo
+    // na estrutura dela e a apostila liberada, aparece.
+    const tec2 = klass('2TEC');
+    const waitingFor2 = () => visibleLibraryEntries(db.memory.library, 'TEC', '2TEC').filter(entry => entry.moduleId === 'LOGP_SA1').map(entry => entry.id).sort();
+    assert.deepEqual(waitingFor2(), []);
+    tec2.releasedItems[APOSTILAS[0]] = true;
+    assert.deepEqual(waitingFor2(), [], 'o módulo não está na estrutura da 2TEC');
+    tec2.contentOverrides.structure.push(JSON.parse(json(course('TEC').structure.find(module => module.id === 'LOGP_SA1'))));
+    assert.deepEqual(waitingFor2(), [sa1[1].id, sa1[2].id].sort());
+    tec2.releasedItems[APOSTILAS[0]] = false;
+    assert.deepEqual(waitingFor2(), []);
+
+    // A equipe vê tudo: { equipe: true } não espera nada (a versão do professor continua fora,
+    // como sempre na lista da turma).
+    const forStaff = visibleLibraryEntries(db.memory.library, 'TEC', '1TEC', { equipe: true }).map(entry => entry.id);
+    [sa1[0].id, copyId, sa1[2].id, sa2Pdf.id].forEach(id => assert.ok(forStaff.includes(id), id));
+    db.memory.assignments = [];
 });

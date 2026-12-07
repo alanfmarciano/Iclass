@@ -9,8 +9,10 @@
 // - item da turma: só para essa turma, salvo se oculto (marcador lib_hidden_*);
 // - item que espera a liberação de um módulo (liberarComModulos, gravado pela importação de
 //   pacote para dentro de um curso que já existe): só depois que uma apostila do módulo é
-//   liberada para a turma (utils/libraryRelease.js). context: { cls, memory }, opcional.
-const { waitsForRelease } = require('./libraryRelease.js');
+//   liberada para a turma (utils/libraryRelease.js).
+// context (opcional): { cls, memory } para a regra da liberação e { equipe: true } para quem
+// prepara material para a turma (tela de tarefas), que vê também o que ainda espera.
+const { releaseWaitFilter } = require('./libraryRelease.js');
 
 function visibleLibraryEntries(library, courseId, studentClass, context = {}) {
     const cid = String(courseId || '').trim();
@@ -18,10 +20,13 @@ function visibleLibraryEntries(library, courseId, studentClass, context = {}) {
     const courseEntries = (library || []).filter(entry => entry && String(entry.courseId || '') === cid);
     const classEntries = courseEntries.filter(entry => String(entry.studentClass || '') === className);
     const replaced = new Set(classEntries.map(entry => entry.sourceLibraryId).filter(Boolean));
-    return [
+    const visible = [
         ...courseEntries.filter(entry => !entry.studentClass && !entry.hidden && !replaced.has(entry.id)),
         ...classEntries.filter(entry => !entry.hidden),
-    ].filter(entry => !waitsForRelease(entry, { ...context, courseId: cid, studentClass: className }));
+    ];
+    if (context.equipe === true) return visible;
+    const waits = releaseWaitFilter({ cls: context.cls || null, memory: context.memory || null, courseId: cid, studentClass: className });
+    return visible.filter(entry => !waits(entry));
 }
 
 // O arquivo é de algum item visível numa turma em que o aluno tem matrícula aprovada?

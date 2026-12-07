@@ -20,13 +20,14 @@
 //   no fim da lista de módulos dela e o resto dela fica como estava; o mesmo código com outro
 //   nome ganha código novo (RCOMP2, ou X1_2 quando termina em número). As outras disciplinas
 //   não mudam (nem passam de novo pelo sanitizeDisciplinas, que tiraria dado antigo fora do
-//   formato), e o disciplinasModuleProblem confere que nenhum módulo ficou em duas;
+//   formato), o disciplinasModuleProblem confere que nenhum módulo ficou em duas, e o curso
+//   não passa de 100 disciplinas (o limite da tela Disciplinas, que manda a lista inteira);
 // - Biblioteca: os itens entram no curso de destino com o módulo novo (moduleId remapeado);
 //   o item de um módulo que não veio no pacote fica no curso (moduleId ''), para nunca
 //   aparecer num módulo que já existia. Os itens para os alunos levam liberarComModulos (o
-//   módulo novo dele; o do curso, todos os módulos novos): ficam fora da Biblioteca da turma
-//   até uma apostila desses módulos ser liberada para ela (utils/libraryRelease.js), para o
-//   PDF de uma apostila bloqueada não sair antes da apostila;
+//   módulo novo dele; o do curso, '' e todos os módulos novos): ficam fora da Biblioteca da
+//   turma até uma apostila desses módulos ser liberada para ela (utils/libraryRelease.js),
+//   para o PDF de uma apostila bloqueada não sair antes da apostila;
 // - liberação: em cada turma do curso as apostilas novas começam bloqueadas
 //   (releasedItems[chave] = false; sem a entrada, a apostila conta como liberada), e as
 //   avaliações e os gabaritos novos também. Nada mais da turma muda. A turma com estrutura
@@ -45,6 +46,8 @@ const { formatCount, plural, pluralWord } = require('./plural.js');
 const MODULE_ID_MAX = 190;
 const DISCIPLINA_ID_MAX = 16;
 const DISCIPLINA_MODULOS_MAX = 60;
+// O mesmo limite do DISCIPLINAS_SCHEMA (adminClasses.js): acima dele, salvar em Disciplinas dá 400.
+const DISCIPLINAS_MAX = 100;
 
 function isPlainObject(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -192,6 +195,9 @@ function planDisciplinas(course, packageDisciplinas, moduleMap, knownModules) {
         added.push(item);
         report.push({ id, nome: raw.nome, acao: id === raw.id ? 'nova' : 'renomeada', ...(id !== raw.id ? { de: raw.id } : {}), modulos });
     }
+    if (added.length && next.length > DISCIPLINAS_MAX) {
+        return { problem: { message: `O curso ficaria com ${plural(next.length, 'disciplina', 'disciplinas')}, e o limite é ${DISCIPLINAS_MAX}. Junte ou tire disciplinas em Disciplinas, ou importe para outro curso.`, status: 400, code: 'target_too_many_disciplinas', field: 'destino.courseId' } };
+    }
     // Nenhum módulo em duas disciplinas. Dado antigo que já tinha esse problema não recusa a
     // importação: só o que ela mesma criaria.
     const problemOf = list => attendanceUtil.disciplinasModuleProblem(list, list, knownModules, current);
@@ -239,11 +245,11 @@ function planIntoCourse(memory, course, data, remapped) {
         blocked[`Gabarito_${key}`] = false;
     });
     const ownStructure = classes.filter(cls => ownStructureOf(cls)).map(cls => String(cls.name || ''));
-    // Biblioteca: o módulo novo de cada item e os módulos cuja liberação ele espera.
+    // Biblioteca: o módulo novo de cada item e onde ele espera a liberação ('' = sem módulo).
     const moduleIdFor = id => (typeof id === 'string' && moduleMap.has(id) ? moduleMap.get(id) : '');
     const placeLibrary = (id, entry) => {
         const moduleId = moduleIdFor(id);
-        const waitFor = moduleId ? [moduleId] : ids.slice();
+        const waitFor = moduleId ? [moduleId] : (ids.length ? ['', ...ids] : []);
         return isPlainObject(entry) && entry.hidden !== true && waitFor.length ? { moduleId, liberarComModulos: waitFor } : { moduleId };
     };
     // Quantos itens esperam de fato (módulo novo com apostila; libraryRelease.js).
@@ -256,7 +262,10 @@ function planIntoCourse(memory, course, data, remapped) {
     const avisos = [];
     const ignored = ignoredCourseFields(data);
     if (ignored.length) avisos.push(`O curso ${course.name || course.id} continua com o que já tem: ${joinNames(ignored)} do pacote não ${pluralWord(ignored.length, 'entra', 'entram')}.`);
-    if (data.turmasModelo.length) avisos.push(`As turmas modelo do pacote (${joinNames(data.turmasModelo.map(cls => cls.name))}) não são criadas ao importar para um curso que já existe.`);
+    if (data.turmasModelo.length) {
+        const n = data.turmasModelo.length;
+        avisos.push(`${pluralWord(n, 'A turma modelo', 'As turmas modelo')} do pacote (${joinNames(data.turmasModelo.map(cls => cls.name))}) não ${pluralWord(n, 'é criada', 'são criadas')} ao importar para um curso que já existe.`);
+    }
     if (ownStructure.length) {
         const n = ownStructure.length;
         avisos.push(`${pluralWord(n, 'A turma', 'As turmas')} ${joinNames(ownStructure)} ${pluralWord(n, 'tem', 'têm')} estrutura própria (montada só para ${pluralWord(n, 'ela', 'elas')}) e não ${pluralWord(n, 'vai', 'vão')} mostrar os módulos novos.`);

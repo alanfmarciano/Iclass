@@ -388,9 +388,9 @@ function resolveModuleUnit({ moduleId, unitKey }, { courseId, studentClass }) {
     return { moduleId: String(module.id), unitKey: wantedUnit };
 }
 
-// Materiais de apoio: só os da Biblioteca que o aluno da turma vê. { value } ou { error, field }.
+// Materiais de apoio: os da Biblioteca da turma, com o que espera a liberação (equipe). { value } ou { error, field }.
 function resolveLibraryIds(ids, { courseId, studentClass }) {
-    const visible = new Set(visibleLibraryEntries(db.memory.library || [], courseId, studentClass).map(entry => String(entry.id)));
+    const visible = new Set(visibleLibraryEntries(db.memory.library || [], courseId, studentClass, { equipe: true }).map(entry => String(entry.id)));
     const out = [];
     for (let index = 0; index < ids.length; index += 1) {
         const id = String(ids[index] || '').trim();
@@ -596,7 +596,7 @@ function formOptions(cls) {
                 })
                 .filter(Boolean),
         }));
-    const library = visibleLibraryEntries(db.memory.library || [], cls.courseId, cls.name)
+    const library = visibleLibraryEntries(db.memory.library || [], cls.courseId, cls.name, { equipe: true })
         .filter(entry => entry && entry.id !== undefined && entry.id !== null && String(entry.id) !== '')
         .map(entry => ({
             id: String(entry.id),
@@ -1231,7 +1231,7 @@ function createAdminAssignmentsRouter() {
                     : 'O módulo e a unidade da tarefa não existem na turma de destino; a cópia ficou sem eles.');
             } else moduleUnit = resolved;
         }
-        const visible = new Set(visibleLibraryEntries(db.memory.library || [], cls.courseId, cls.name).map(entry => String(entry.id)));
+        const visible = new Set(visibleLibraryEntries(db.memory.library || [], cls.courseId, cls.name, { equipe: true }).map(entry => String(entry.id)));
         const libraryIds = task.libraryIds.filter(id => visible.has(id));
         if (libraryIds.length < task.libraryIds.length) {
             avisos.push(`${task.libraryIds.length - libraryIds.length} material(is) de apoio não aparece(m) para a turma de destino e ficou(aram) de fora.`);
