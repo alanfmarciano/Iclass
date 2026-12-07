@@ -1,5 +1,6 @@
 import { createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, XCircle, AlertTriangle, Info, X } from 'lucide-react'
+import { TOAST_SPACE_VAR, useToastStackSpace } from '../hooks/useToastBottomSpace'
 
 // Avisos rápidos da tela (toasts). Contrato C8 do G1 (fase 4, C1; ACS-12, WCAG 2.2.1 e 4.1.3):
 // - toast.error: o texto vai num role="alert" (lido na hora pelo leitor de tela), o aviso não
@@ -14,7 +15,9 @@ import { CheckCircle2, XCircle, AlertTriangle, Info, X } from 'lucide-react'
 //   que o leitor de tela lê de novo; erro sem texto vira TOAST_ERROR_FALLBACK, e aviso sem
 //   texto dos outros tipos não aparece;
 // - a pilha fica acima da faixa "Prova disponível" do aluno (--exam-banner-space), no celular
-//   e no computador;
+//   e no computador, e acima do botão fixo que pediu espaço (useToastBottomSpace, como o
+//   "Mensagens" das telas da prova); a altura da pilha vai para --toast-stack-space enquanto
+//   há aviso, para o fim da página da prova poder rolar acima dela;
 // - fechar um aviso com o foco nele leva o foco ao aviso vizinho ou, sem outro aviso, de volta
 //   para onde estava antes de entrar nos avisos.
 // A API não muda: const toast = useToast(); toast.success|error|warning|info(mensagem). O
@@ -25,7 +28,7 @@ export const TOAST_DURATION_MS = 4000
 export const TOAST_MAX_PER_KIND = 3
 export const TOAST_ERROR_FALLBACK = 'Não foi possível concluir a ação.'
 
-const TOAST_BOTTOM = 'calc(1rem + var(--exam-banner-space, 0px))'
+const TOAST_BOTTOM = `calc(1rem + var(--exam-banner-space, 0px) + var(${TOAST_SPACE_VAR}, 0px))`
 const TYPES = ['success', 'error', 'warning', 'info']
 const ToastCtx = createContext()
 const ICONS = { success: CheckCircle2, error: XCircle, warning: AlertTriangle, info: Info }
@@ -159,6 +162,8 @@ export function ToastProvider({ children }) {
     if (!toasts.length) state.hovered = false
     syncPause()
   }, [toasts, syncPause])
+
+  useToastStackSpace(regionRef, toasts.length)
 
   useEffect(() => {
     const timers = timersRef.current

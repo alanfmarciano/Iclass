@@ -7,8 +7,9 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 ### Provas, Monitor, Chamada e resultados
 
 - Leitor de tela no Monitor: o relógio da aplicação não é mais lido a cada segundo; quando um aluno tem a prova bloqueada, o leitor de tela avisa uma vez ("Prova bloqueada: Ana Souza. Saiu da tela cheia.").
-- Faixa "Prova disponível" do aluno: a contagem da sala de espera continua na tela segundo a segundo, mas o leitor de tela só avisa quando o minuto muda ("A prova começa em 3 minutos") e quando a prova é liberada ou pausada.
+- Faixa "Prova disponível" do aluno e sala de espera dentro da prova: a contagem continua na tela segundo a segundo, mas o leitor de tela só avisa quando o minuto muda ("A prova começa em 3 minutos") e quando a prova é liberada ou pausada.
 - Avisos rápidos (os que aparecem no canto da tela): o erro é lido na hora pelo leitor de tela e fica na tela até ser fechado (no máximo 3 de cada vez); os outros avisos param de contar o tempo enquanto o mouse está em cima ou o foco está neles, e a pilha fica acima da faixa da prova do aluno.
+- Prova do aluno: o erro de uma ação que depois deu certo sai da tela sozinho (o "Não foi possível enviar a prova agora" some quando o reenvio entrega a prova, e o "Token incorreto" some quando o token certo é aceito); os avisos ficam acima do botão "Mensagens" e o fim da prova ("Enviar prova") rola para cima do erro aberto, no celular também.
 
 ## 3.1.0 · 01/12/2026
 

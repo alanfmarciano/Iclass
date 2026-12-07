@@ -138,9 +138,21 @@ describe('[UC-TOAST-002] sucesso, aviso e informação: educados, 4 s pausados n
 })
 
 describe('[UC-TOAST-003] posição, foco ao fechar e API estável', () => {
-  it('a pilha fica acima da faixa "Prova disponível" (--exam-banner-space)', () => {
+  it('a pilha fica acima da faixa "Prova disponível" (--exam-banner-space) e do botão fixo que pediu espaço (--toast-bottom-space)', () => {
     renderProvider()
-    expect(region().style.bottom).toBe('calc(1rem + var(--exam-banner-space, 0px))')
+    expect(region().style.bottom).toBe('calc(1rem + var(--exam-banner-space, 0px) + var(--toast-bottom-space, 0px))')
+  })
+
+  it('com aviso na tela, a altura da pilha vai para --toast-stack-space; sem aviso, sai', () => {
+    renderProvider()
+    vi.spyOn(region(), 'getBoundingClientRect').mockReturnValue({ height: 88, width: 300, top: 0, left: 0, right: 300, bottom: 88, x: 0, y: 0 })
+    const space = () => document.documentElement.style.getPropertyValue('--toast-stack-space')
+    expect(space()).toBe('')
+    let id = null
+    show(() => { id = api.error('Não foi possível enviar a prova agora.') })
+    expect(space()).toBe('88px')
+    show(() => api.dismiss(id))
+    expect(space()).toBe('')
   })
 
   it('fechar pelo teclado leva o foco ao aviso vizinho e, no último, de volta para onde estava', () => {

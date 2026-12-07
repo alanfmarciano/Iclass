@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthProvider'
 import { useApi } from '../../hooks/useApi'
 import { announce } from '../../lib/announce'
 import { plural } from '../../lib/plural'
+import { waitingMinutesText } from './exam/examWaitingRoom'
 
 const ACTIVE_STATUSES = new Set(['waiting', 'running', 'paused'])
 const STATUS_PRIORITY = { running: 0, waiting: 1, paused: 2 }
@@ -31,14 +32,11 @@ function availabilityState(application, now) {
 }
 
 // Contagem da sala de espera para o leitor de tela, por minuto (fase 4, C1; ACS-12, D6 do
-// G1): '3 minutos' de 2:01 a 3:00 e 'menos de 1 minuto' no último minuto. A contagem por
-// segundo continua na tela, mas fora de região viva: antes a faixa inteira era
-// role="status" e o leitor de tela lia "A prova começa em 02:59", "02:58"... sem parar.
-export function waitingMinutesText(seconds) {
-  const safe = Math.max(0, Math.ceil(Number(seconds) || 0))
-  if (safe <= 60) return 'menos de 1 minuto'
-  return plural(Math.ceil(safe / 60), 'minuto', 'minutos')
-}
+// G1): '3 minutos' de 2:01 a 3:00 e 'menos de 1 minuto' no último minuto, o mesmo texto da
+// sala de espera dentro da prova (exam/examWaitingRoom.js). A contagem por segundo continua
+// na tela, mas fora de região viva: antes a faixa inteira era role="status" e o leitor de
+// tela lia "A prova começa em 02:59", "02:58"... sem parar.
+export { waitingMinutesText }
 
 // O que o leitor de tela ouve da faixa (pelo anunciador único, lib/announce.js): uma frase
 // quando a faixa aparece, quando o estado muda (sala de espera, disponível, pausada) e, na

@@ -8,12 +8,12 @@ import { examDraftStorageKey, importExamDraftKey, readExamDraft, writeExamDraft 
 const apiMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 // Sessão aberta no navegador (o logout a fecha antes de o portal ir para o login).
 const sessionMock = vi.hoisted(() => vi.fn(() => true))
-const toast = vi.hoisted(() => ({ info: vi.fn(), success: vi.fn(), error: vi.fn() }))
+const toast = vi.hoisted(() => ({ info: vi.fn(), success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }))
 vi.mock('../../../lib/api', () => ({ api: apiMock, hasActiveSession: sessionMock }))
 vi.mock('../useStudent', () => ({ useStudent: () => ({ email: 'ana@escola.local', studentClass: '1DES', courseId: 'curso' }) }))
 vi.mock('../../../context/ToastProvider', () => ({ useToast: () => toast }))
 
-import ExamRunner, { KEYSTROKE_BATCH_MAX, KEYSTROKE_KEEPALIVE_MAX_BYTES, keepaliveKeystrokeBatch, keystrokeRetryDelay, sessionPolicyNotice } from './ExamRunner'
+import ExamRunner, { KEYSTROKE_BATCH_MAX, KEYSTROKE_KEEPALIVE_MAX_BYTES, SUBMIT_RETRY_TEXT, keepaliveKeystrokeBatch, keystrokeRetryDelay, sessionPolicyNotice } from './ExamRunner'
 import { AppErrorBoundary } from '../../../components/ui/ErrorScreen'
 import { ExamErrorScreen } from './ExamErrorScreen'
 import { clearInterruptedExam, clearRenderError } from '../../../lib/renderErrors'
@@ -1803,6 +1803,93 @@ describe('[UC-TENTATIVA-001] ExamRunner: servidor fora do ar durante a prova', (
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Não foi possível enviar a prova agora. Suas respostas continuam na tela: tente enviar de novo em instantes.'))
     expect(screen.getByText('1/1 respondidas')).toBeVisible()
     expect(screen.getByRole('button', { name: /Onze/ })).toBeVisible()
+  }, 15000)
+
+  // Fase 4, C1 (contrato C8): o erro não some sozinho, então o do envio que falhou sai quando
+  // o reenvio entrega a prova. Antes ficava embaixo do "Prova enviada!", em vermelho.
+  it('[UC-TOAST-004] o erro do envio que falhou sai da tela quando o reenvio entrega a prova', async () => {
+    const user = userEvent.setup()
+    apiMock.get.mockResolvedValue(syncResponse({ timerRemaining: 600 }))
+    let fail = true
+    apiMock.post.mockImplementation(async (url) => {
+      if (url !== '/api/student/submit') return { success: true }
+      if (fail) throw Object.assign(new Error('Sem conexão com o servidor do IClass.'), { status: 0, network: true })
+      return { success: true, gradePublished: false, answeredCount: 1 }
+    })
+    toast.error.mockReturnValueOnce(41).mockReturnValueOnce(42)
+    renderRunner()
+    enterFullscreen()
+    await user.click(await screen.findByRole('button', { name: /Onze/ }))
+    const sendAgain = async () => {
+      if (!screen.queryByRole('dialog')) await user.click(screen.getByRole('button', { name: 'Enviar' }))
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Enviar/ }))
+    }
+    await sendAgain()
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(toast.error).toHaveBeenLastCalledWith(SUBMIT_RETRY_TEXT)
+    // Com o erro aberto, o fim da página rola acima da pilha de avisos.
+    expect(screen.getByRole('button', { name: /Enviar prova \(/ }).parentElement.style.paddingBottom).toBe('calc(2rem + var(--toast-stack-space, 0px))')
+    // A segunda falha troca o erro de antes (não empilha dois iguais).
+    await sendAgain()
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
+    expect(toast.dismiss).toHaveBeenCalledWith(41)
+    expect(toast.dismiss).not.toHaveBeenCalledWith(42)
+    fail = false
+    await sendAgain()
+    expect(await screen.findByText('Prova enviada!')).toBeVisible()
+    expect(toast.dismiss).toHaveBeenLastCalledWith(42)
+    expect(toast.success).toHaveBeenCalledWith('Prova enviada!')
+  }, 15000)
+
+  it('[UC-TOAST-004] "Token incorreto" sai da tela quando o token certo é aceito', async () => {
+    const user = userEvent.setup()
+    apiMock.get.mockImplementation(async () => {
+      const response = syncResponse({ startedAt: null })
+      response.onlineExamConfigs[EXAM].requiresToken = true
+      return response
+    })
+    apiMock.post.mockImplementation(async (url, body) => (url === '/api/student/validate-exam-token' ? { valid: body.token === 'ABCDE' } : { success: true }))
+    toast.error.mockReturnValueOnce(77)
+    renderRunner()
+    const field = await screen.findByPlaceholderText('ABCDE')
+    await user.type(field, 'ERRAD')
+    await user.click(screen.getByRole('button', { name: 'Validar' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Token incorreto'))
+    expect(toast.dismiss).not.toHaveBeenCalled()
+    await user.clear(field)
+    await user.type(field, 'ABCDE')
+    await user.click(screen.getByRole('button', { name: 'Validar' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Token válido'))
+    expect(toast.dismiss).toHaveBeenCalledWith(77)
+  }, 15000)
+})
+
+// Fase 4, C1 (ACS-12, D6 do G1): a contagem por segundo da sala de espera fica na tela, fora
+// de região viva; o leitor de tela ouve o minuto pelo anunciador. Antes a contagem era
+// aria-live="polite" e o leitor de tela lia "02:55", "02:54"... sem parar.
+describe('[UC-VIVO-004] ExamRunner: sala de espera lida por minuto', () => {
+  it('a contagem muda na tela sem região viva e o anunciador diz o minuto só quando ele muda', async () => {
+    const startsAt = Date.now() + 62500
+    apiMock.get.mockImplementation(async () => {
+      const response = syncResponse({ startedAt: null, status: 'waiting' })
+      response.onlineExamConfigs[EXAM].startTime = startsAt
+      return response
+    })
+    renderRunner()
+    expect(await screen.findByRole('heading', { name: 'Sala de espera' })).toBeVisible()
+    const polite = () => document.querySelector('[data-anunciador="polite"]')?.textContent || ''
+    await waitFor(() => expect(polite()).toBe('Sala de espera: a prova começa em 2 minutos.'))
+    const clock = screen.getByText(/^01:0\d$/)
+    expect(clock.closest('[aria-live], [role="status"], [role="alert"], [role="timer"], [role="log"]')).toBeNull()
+    const liveTexts = () => Array.from(document.querySelectorAll('[aria-live], [role="status"], [role="alert"]'))
+      .filter((el) => !el.hasAttribute('data-anunciador'))
+      .map((el) => el.textContent)
+    const before = { clock: clock.textContent, live: liveTexts() }
+    await waitFor(() => expect(polite()).toBe('A prova começa em menos de 1 minuto.'), { timeout: 5000 })
+    const after = screen.getByText(/^0[01]:\d\d$/)
+    expect(after.textContent).not.toBe(before.clock)
+    expect(liveTexts()).toEqual(before.live)
+    expect(liveTexts().some((text) => /\d\d:\d\d/.test(text))).toBe(false)
   }, 15000)
 })
 

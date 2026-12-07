@@ -16,6 +16,10 @@ import { useStudent } from '../useStudent'
 import { useToast } from '../../../context/ToastProvider'
 import { usePreview } from '../../../hooks/usePreview'
 import { PreviewExamNotice } from './PreviewExamNotice'
+import { ExamMessagesButton } from './ExamMessagesButton'
+import { useWaitingRoomCountdown } from './examWaitingRoom'
+import { useExamErrorToasts } from './useExamErrorToasts'
+import { TOAST_STACK_VAR } from '../../../hooks/useToastBottomSpace'
 import { normQuestion, fmtTime, fullscreenElement, fullscreenSupported, blankQuestionPositions, formatQuestionPoints, joinPositions } from './examUtils'
 import QuestionMarkdown from '../../exam/QuestionMarkdown'
 import QuestionAnswer from './QuestionAnswer'
@@ -216,6 +220,7 @@ function ExamRunnerScreen() {
   const nav = useNavigate()
   const { email, studentClass, courseId } = useStudent()
   const toast = useToast()
+  const actionErrors = useExamErrorToasts(toast) // erro de envio, token e início sai quando a ação dá certo (C1)
 
   const [phase, setPhase] = useState('loading')
   const [cfg, setCfg] = useState(null)
@@ -374,7 +379,8 @@ function ExamRunnerScreen() {
     setSubmitConfirm(false)
     setTimeupInfo(null)
     setPhase('done')
-  }, [applicationId])
+    actionErrors.clear('submit') // o erro do envio que falhou antes não fica na tela final
+  }, [applicationId, actionErrors])
 
   // A tentativa entregue no fim do tempo foi reaberta pelo "+N min" da turma (ou o
   // professor deu mais tempo enquanto o envio automático saía): a tela volta para as
@@ -452,15 +458,15 @@ function ExamRunnerScreen() {
       } else if (saveFailureStatus(e) !== 'error') {
         // Sem conexão, servidor iniciando ou gravação que falhou: a prova continua aberta,
         // com as respostas na tela (o salvamento automático segue tentando).
-        toast.error(SUBMIT_RETRY_TEXT)
+        actionErrors.show('submit', SUBMIT_RETRY_TEXT)
       } else {
-        toast.error(e.message || 'Falha ao enviar a prova')
+        actionErrors.show('submit', e.message || 'Falha ao enviar a prova')
       }
     } finally {
       setSubmitting(false)
     }
     // eslint-disable-next-line
-  }, [email, studentClass, courseId, examKey, applicationId, attemptId, examConfigVersion, toast, finishDelivered])
+  }, [email, studentClass, courseId, examKey, applicationId, attemptId, examConfigVersion, toast, finishDelivered, actionErrors])
 
   // Salva as respostas que mudaram desde o último salvamento confirmado. keepalive:
   // usado ao sair/recarregar/esconder a aba, a requisição sobrevive à página.
@@ -1199,15 +1205,8 @@ function ExamRunnerScreen() {
     return () => clearInterval(id)
   }, [sync])
 
-  useEffect(() => {
-    if (phase !== 'waiting' || waitingRemaining == null) return
-    const id = setInterval(() => setWaitingRemaining((value) => value == null ? value : Math.max(0, value - 1)), 1000)
-    return () => clearInterval(id)
-  }, [phase, waitingRemaining == null])
-
-  useEffect(() => {
-    if (phase === 'waiting' && waitingRemaining === 0) sync()
-  }, [phase, waitingRemaining, sync])
+  // Sala de espera: contagem por segundo na tela, lida por minuto pelo anunciador (C1, ACS-12).
+  useWaitingRoomCountdown({ phase, waitingRemaining, setWaitingRemaining, sync })
 
   async function validateToken() {
     try {
@@ -1215,13 +1214,14 @@ function ExamRunnerScreen() {
       if (r.valid) {
         setTokenOk(true)
         if (r.attemptId) setAttemptId(r.attemptId)
+        actionErrors.clear('token')
         toast.success('Token válido')
         sync()
       } else {
-        toast.error('Token incorreto')
+        actionErrors.show('token', 'Token incorreto')
       }
     } catch (e) {
-      toast.error(e.message)
+      actionErrors.show('token', e.message)
       // Tentativas esgotadas, tempo acabado ou aplicação fora de andamento: a tela segue o servidor.
       if (e.data?.attemptsExhausted || e.data?.timeOver || e.data?.notStarted || e.data?.applicationClosed || e.data?.notParticipant || e.data?.startDeadlinePassed) sync()
     }
@@ -1243,6 +1243,7 @@ function ExamRunnerScreen() {
       setPhase('active')
       // A prova começa da primeira questão (a página das instruções podia estar rolada).
       document.querySelector('main')?.scrollTo?.(0, 0)
+      actionErrors.clear('start')
       toast.success('Tentativa iniciada')
     } catch (error) {
       if (error.data?.timeOver) {
@@ -1270,7 +1271,7 @@ function ExamRunnerScreen() {
         setPhase('server_paused')
         return
       }
-      toast.error(error.message)
+      actionErrors.show('start', error.message)
     }
   }
 
@@ -1425,9 +1426,7 @@ function ExamRunnerScreen() {
       </div>
     </div>
   )
-  const messageHistoryButton = (
-    <Button className="fixed bottom-4 left-4 z-[9000]" size="sm" variant="secondary" icon={History} onClick={openMessageHistory}>Mensagens</Button>
-  )
+  const messageHistoryButton = <ExamMessagesButton onClick={openMessageHistory} />
   const messageHistoryModal = (
     <Modal open={historyOpen} onClose={() => setHistoryOpen(false)} title="Histórico de mensagens" description={examTitle || examKey.replace(/_/g, ' ')}>
       <div className="space-y-3">
@@ -1624,7 +1623,7 @@ function ExamRunnerScreen() {
       <h2 className="text-lg font-semibold text-text">Sala de espera</h2>
       <p className="text-sm text-muted mt-1 text-center max-w-sm">A prova será liberada automaticamente quando o tempo terminar.</p>
       {waitingRemaining != null ? (
-        <div className="mt-5 text-center" aria-live="polite">
+        <div className="mt-5 text-center">
           <p className="font-mono text-5xl font-bold tabular-nums text-text">{fmtTime(waitingRemaining)}</p>
           <p className="mt-2 text-xs uppercase tracking-wider text-subtle">tempo para liberação</p>
         </div>
@@ -1821,7 +1820,7 @@ function ExamRunnerScreen() {
         {questions.length === 0 && <Card className="p-8 text-center text-muted">As questões aparecerão quando a prova iniciar.</Card>}
       </div>
 
-      <div className="pb-8 flex justify-end">
+      <div className="flex justify-end" style={{ paddingBottom: `calc(2rem + var(${TOAST_STACK_VAR}, 0px))` }}>{/* rola acima do erro aberto (C1) */}
         <Button icon={Send} loading={submitting} onClick={() => setSubmitConfirm(true)}>Enviar prova ({answeredCount}/{questions.length})</Button>
       </div>
     </div>
