@@ -47,7 +47,11 @@ describe('[UC-CONFIRMACAO-001] ConfirmDialog', () => {
     fireEvent.click(confirm)
     fireEvent.click(confirm)
     expect(onConfirm).toHaveBeenCalledTimes(1)
-    expect(confirm).toBeDisabled()
+    // Botão carregando (fase 4, B9; ACS-13): trava por aria-disabled, sem o atributo disabled,
+    // e continua com o foco dentro do diálogo.
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm).toHaveAttribute('aria-busy', 'true')
+    expect(confirm).not.toHaveAttribute('disabled')
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.getByTestId('estado')).toHaveTextContent('aberto')

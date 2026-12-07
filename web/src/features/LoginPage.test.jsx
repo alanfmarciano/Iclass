@@ -261,7 +261,8 @@ describe('[UC-AUTH-002] login com atraso por senha errada', () => {
     await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escola.local')
     await user.type(screen.getByLabelText('Senha'), 'errada-123')
     await user.click(screen.getByRole('button', { name: /Entrar como aluno/ }))
-    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('E-mail ou senha incorretos'))
+    // Fase 4, B9: o erro fica no formulário (antes ia para o toast).
+    expect(await screen.findByTestId('login-error')).toHaveTextContent('E-mail ou senha incorretos')
     expect(screen.queryByTestId('login-delayed')).toBeNull()
   })
 
@@ -365,7 +366,9 @@ describe('[UC-REDE-005] login com a conexão segura', () => {
       await user.type(screen.getByLabelText('E-mail ou matrícula'), 'aluno@teste.local')
       await user.type(screen.getByLabelText('Senha'), 'teste')
       await user.click(screen.getByRole('button', { name: /Entrar como aluno/ }))
-      await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Abra o endereço seguro para entrar.'))
+      // Fase 4, B9: o erro fica no formulário (antes ia para o toast).
+      expect(await screen.findByTestId('login-error')).toHaveTextContent('Abra o endereço seguro para entrar.')
+      expect(mocks.toast.error).not.toHaveBeenCalled()
       expect(assign).not.toHaveBeenCalled()
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: original })
@@ -432,7 +435,12 @@ describe('[UC-LGPD-006] cadastro com data de nascimento, responsável e aceite d
     await fillRegister(user, '')
     await user.click(screen.getByRole('checkbox'))
     fireEvent.submit(container.querySelector('form'))
-    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Informe a data de nascimento.'))
+    // Fase 4, B9: o aviso fica no campo, com o foco nele (antes só um toast).
+    const field = screen.getByLabelText('Data de nascimento')
+    await waitFor(() => expect(field).toHaveFocus())
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveAccessibleDescription('Informe a data de nascimento.')
+    expect(mocks.toast.error).not.toHaveBeenCalled()
     expect(mocks.post).not.toHaveBeenCalled()
   })
 
@@ -446,10 +454,22 @@ describe('[UC-LGPD-006] cadastro com data de nascimento, responsável e aceite d
     expect(screen.getByText('Responsável (obrigatório para menores de 18 anos)')).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox'))
     fireEvent.submit(container.querySelector('form'))
-    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Para menores de 18 anos, informe o nome e um telefone ou e-mail do responsável.'))
+    // Fase 4, B9: o aviso fica no nome do responsável, com o foco nele (antes só um toast).
+    const guardianName = screen.getByLabelText('Nome do responsável')
+    await waitFor(() => expect(guardianName).toHaveFocus())
+    expect(guardianName).toHaveAttribute('aria-invalid', 'true')
+    expect(guardianName).toHaveAccessibleDescription('Para menores de 18 anos, informe o nome e um telefone ou e-mail do responsável.')
+    expect(mocks.toast.error).not.toHaveBeenCalled()
     expect(mocks.post).not.toHaveBeenCalled()
-    await user.type(screen.getByLabelText('Nome do responsável'), 'Maria Souza')
-    await user.type(screen.getByLabelText('Telefone do responsável'), '11 98888-7777')
+    await user.type(guardianName, 'Maria Souza')
+    expect(guardianName).not.toHaveAttribute('aria-invalid', 'true')
+    // Só o nome: o aviso passa para o telefone, que falta.
+    fireEvent.submit(container.querySelector('form'))
+    const guardianPhone = screen.getByLabelText('Telefone do responsável')
+    await waitFor(() => expect(guardianPhone).toHaveFocus())
+    expect(guardianPhone).toHaveAttribute('aria-invalid', 'true')
+    expect(mocks.post).not.toHaveBeenCalled()
+    await user.type(guardianPhone, '11 98888-7777')
     fireEvent.submit(container.querySelector('form'))
     await waitFor(() => expect(mocks.post).toHaveBeenCalled())
     expect(mocks.post.mock.calls[0][1].guardian).toMatchObject({ name: 'Maria Souza', phone: '11 98888-7777' })
@@ -467,7 +487,12 @@ describe('[UC-LGPD-006] cadastro com data de nascimento, responsável e aceite d
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/api/legal/documents?courseId=c1', { auth: false }))
     const before = mocks.get.mock.calls.filter(([path]) => path.startsWith('/api/legal/documents')).length
     fireEvent.submit(container.querySelector('form'))
-    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Os documentos foram atualizados. Leia a nova versão e marque o aceite de novo.'))
+    // Fase 4, B9: o aviso fica na caixa do aceite, com o foco nela (antes só um toast).
+    const accept = screen.getByRole('checkbox')
+    await waitFor(() => expect(accept).toHaveFocus())
+    expect(accept).toHaveAttribute('aria-invalid', 'true')
+    expect(accept).toHaveAccessibleDescription('Os documentos foram atualizados. Leia a nova versão e marque o aceite de novo.')
+    expect(mocks.toast.error).not.toHaveBeenCalled()
     expect(screen.getByRole('checkbox')).not.toBeChecked()
     await waitFor(() => expect(mocks.get.mock.calls.filter(([path]) => path.startsWith('/api/legal/documents')).length).toBe(before + 1))
     expect(mocks.loginStudent).not.toHaveBeenCalled()
@@ -657,5 +682,241 @@ describe('[UC-PRIMITIVO-011] Entrar: um h1 e modos com estado', () => {
     renderLogin()
     expect(pressed(group('Perfil'))).toEqual(['Instrutor'])
     expect(screen.queryByRole('group', { name: 'Acesso do aluno' })).toBeNull()
+  })
+})
+
+// Fase 4, B9 (G4-S5; ACS-13, contratos C6 e C7 do G4): o erro do Entrar fica no formulário.
+// Antes, o login errado só mostrava um toast que sumia, os campos ficavam sem aria-invalid e
+// o foco caía no <body> (o botão se desligava durante o envio). O cadastro e o login não
+// tinham o autocomplete dos dados do próprio usuário.
+describe('[UC-FORM-004] Entrar: erro no formulário, foco de volta no campo e autocomplete', () => {
+  const WRONG = 'E-mail ou senha incorretos'
+  const wrongPassword = () => Object.assign(new Error(WRONG), { status: 401, data: { error: WRONG } })
+  const field400 = (field, error) => Object.assign(new Error(error), { status: 400, data: { success: false, error, field } })
+  const loginButton = () => screen.getByRole('button', { name: /Entrar como aluno/ })
+
+  function mockRegisterApis() {
+    mocks.get.mockImplementation(async (path) => {
+      if (path === '/api/connection') return mocks.connection
+      if (path === '/api/test-mode') return { enabled: false }
+      if (path === '/api/classes') return [{ courseId: 'c1', courseName: 'Informática', name: 'Turma A' }]
+      if (path.startsWith('/api/legal/documents')) return { terms: { documentId: 'termos_v2' }, privacy: { documentId: 'privacidade_v1' } }
+      return []
+    })
+  }
+  async function fillRegister(user) {
+    await user.click(screen.getByRole('button', { name: 'Cadastro' }))
+    await user.type(screen.getByLabelText('Nome completo'), 'Ana Souza')
+    await user.type(screen.getByLabelText('E-mail'), 'ana@escola.local')
+    await user.type(screen.getByLabelText('Senha'), 'Ponte-Velha-48')
+    await user.selectOptions(await screen.findByLabelText('Curso'), 'c1')
+    await user.selectOptions(screen.getByLabelText('Turma'), 'Turma A')
+    fireEvent.change(screen.getByLabelText('Data de nascimento'), { target: { value: '2000-03-15' } })
+    await user.click(screen.getByRole('checkbox'))
+  }
+
+  it('senha errada: alerta no formulário, e-mail e senha marcados e ligados a ele, foco na senha, sem toast', async () => {
+    mocks.loginStudent.mockRejectedValueOnce(wrongPassword())
+    const user = userEvent.setup()
+    renderLogin()
+    const emailField = screen.getByLabelText('E-mail ou matrícula')
+    const passwordField = screen.getByLabelText('Senha')
+    await user.type(emailField, 'ana@escola.local')
+    await user.type(passwordField, 'errada-123')
+    await user.click(loginButton())
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(WRONG)
+    expect(alert).toHaveAttribute('id', 'login-erro')
+    // O alerta fica dentro do formulário (não some como o toast).
+    expect(alert.closest('form')).not.toBeNull()
+    for (const field of [emailField, passwordField]) {
+      expect(field).toHaveAttribute('aria-invalid', 'true')
+      expect(field).toHaveAttribute('aria-describedby', 'login-erro')
+      expect(field).toHaveAccessibleDescription(WRONG)
+    }
+    await waitFor(() => expect(passwordField).toHaveFocus())
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('com o e-mail vazio, o foco vai para o e-mail', async () => {
+    mocks.loginStudent.mockRejectedValueOnce(wrongPassword())
+    const user = userEvent.setup()
+    renderLogin()
+    // Só espaços: o required do navegador deixa passar, o servidor recusa.
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), '   ')
+    await user.type(screen.getByLabelText('Senha'), 'errada-123')
+    await user.click(loginButton())
+    await screen.findByTestId('login-error')
+    await waitFor(() => expect(screen.getByLabelText('E-mail ou matrícula')).toHaveFocus())
+  })
+
+  it('instrutor com senha errada: o mesmo alerta e foco; autocomplete username e current-password', async () => {
+    mocks.loginAdmin.mockRejectedValueOnce(wrongPassword())
+    const user = userEvent.setup()
+    renderLogin()
+    await user.click(screen.getByRole('button', { name: 'Instrutor' }))
+    const emailField = screen.getByLabelText('E-mail')
+    const passwordField = screen.getByLabelText('Senha')
+    expect(emailField).toHaveAttribute('autocomplete', 'username')
+    expect(passwordField).toHaveAttribute('autocomplete', 'current-password')
+    await user.type(emailField, 'professor@teste.local')
+    await user.type(passwordField, 'errada-123')
+    await user.click(screen.getByRole('button', { name: /Entrar como instrutor/ }))
+    expect(await screen.findByTestId('login-error')).toHaveTextContent(WRONG)
+    expect(emailField).toHaveAttribute('aria-invalid', 'true')
+    expect(passwordField).toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(passwordField).toHaveFocus())
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('enquanto entra, o botão diz que espera e fica com o foco; o envio repetido não chama o login de novo', async () => {
+    let reject
+    mocks.loginStudent.mockImplementation(() => new Promise((_, fail) => { reject = fail }))
+    const user = userEvent.setup()
+    const { container } = renderLogin()
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escola.local')
+    await user.type(screen.getByLabelText('Senha'), 'errada-123')
+    await user.click(loginButton())
+    const button = loginButton()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).not.toHaveAttribute('disabled')
+    expect(button).toHaveFocus()
+    // Enter na senha, clique de novo e o formulário enviado por outro caminho: um login só.
+    await user.type(screen.getByLabelText('Senha'), '{Enter}')
+    await user.click(button)
+    fireEvent.submit(container.querySelector('form'))
+    expect(mocks.loginStudent).toHaveBeenCalledTimes(1)
+    await act(async () => { reject(wrongPassword()) })
+    expect(await screen.findByTestId('login-error')).toHaveTextContent(WRONG)
+    expect(loginButton()).not.toHaveAttribute('aria-busy')
+    await waitFor(() => expect(screen.getByLabelText('Senha')).toHaveFocus())
+  })
+
+  it('cada tentativa errada mostra o alerta de novo (para o leitor de tela ler outra vez); trocar de perfil limpa', async () => {
+    mocks.loginStudent.mockRejectedValue(wrongPassword())
+    const user = userEvent.setup()
+    renderLogin()
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escola.local')
+    await user.type(screen.getByLabelText('Senha'), 'errada-123')
+    await user.click(loginButton())
+    const first = await screen.findByTestId('login-error')
+    await user.click(loginButton())
+    await waitFor(() => expect(mocks.loginStudent).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId('login-error')).not.toBe(first))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: 'Instrutor' }))
+    expect(screen.queryByTestId('login-error')).toBeNull()
+    expect(screen.getByLabelText('E-mail')).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('Senha')).not.toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('erro que não é da senha (conta bloqueada, sem rede): alerta no formulário sem marcar os campos', async () => {
+    const BLOCKED = 'Esta conta está bloqueada ou inativa. Procure o instrutor.'
+    mocks.loginStudent.mockRejectedValueOnce(Object.assign(new Error(BLOCKED), { status: 403, data: { error: BLOCKED } }))
+    const user = userEvent.setup()
+    renderLogin()
+    await user.type(screen.getByLabelText('E-mail ou matrícula'), 'ana@escola.local')
+    await user.type(screen.getByLabelText('Senha'), 'certa-123')
+    await user.click(loginButton())
+    expect(await screen.findByTestId('login-error')).toHaveTextContent(BLOCKED)
+    expect(screen.getByLabelText('Senha')).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('E-mail ou matrícula')).not.toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(screen.getByLabelText('Senha')).toHaveFocus())
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('cadastro: autocomplete dos dados do próprio aluno; nome social e responsável sem autocomplete', async () => {
+    mockRegisterApis()
+    const user = userEvent.setup()
+    renderLogin()
+    await user.click(screen.getByRole('button', { name: 'Cadastro' }))
+    expect(screen.getByLabelText('Nome completo')).toHaveAttribute('autocomplete', 'name')
+    expect(screen.getByLabelText('Nome social (opcional)')).toHaveAttribute('autocomplete', 'off')
+    expect(screen.getByLabelText('E-mail')).toHaveAttribute('autocomplete', 'email')
+    expect(screen.getByLabelText('Senha')).toHaveAttribute('autocomplete', 'new-password')
+    const phone = screen.getByLabelText('Telefone (opcional)')
+    expect(phone).toHaveAttribute('autocomplete', 'tel')
+    expect(phone).toHaveAttribute('type', 'tel')
+    expect(screen.getByLabelText('Data de nascimento')).toHaveAttribute('autocomplete', 'bday')
+    await user.click(screen.getByRole('button', { name: /Responsável \(opcional\)/ }))
+    for (const label of ['Nome do responsável', 'Telefone do responsável', 'E-mail do responsável', 'Parentesco']) {
+      expect(screen.getByLabelText(label)).toHaveAttribute('autocomplete', 'off')
+    }
+    // O pedido de nova senha usa o mesmo campo do login.
+    await user.click(screen.getByRole('button', { name: 'Senha' }))
+    expect(screen.getByLabelText('E-mail ou matrícula')).toHaveAttribute('autocomplete', 'username')
+  })
+
+  it('cadastro com erro de um campo no servidor (400 { error, field }): aviso e foco no campo, que sai ao editar', async () => {
+    mockRegisterApis()
+    mocks.post.mockRejectedValueOnce(field400('email', 'E-mail já cadastrado para outro aluno.'))
+    const user = userEvent.setup()
+    renderLogin()
+    await fillRegister(user)
+    await user.click(screen.getByRole('button', { name: /Criar conta/ }))
+    const emailField = screen.getByLabelText('E-mail')
+    await waitFor(() => expect(emailField).toHaveFocus())
+    expect(emailField).toHaveAttribute('aria-invalid', 'true')
+    expect(emailField).toHaveAccessibleDescription('E-mail já cadastrado para outro aluno.')
+    expect(screen.getByRole('alert')).toHaveTextContent('E-mail já cadastrado para outro aluno.')
+    // Erro de campo não vira alerta geral nem toast.
+    expect(screen.queryByTestId('login-error')).toBeNull()
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+    expect(mocks.loginStudent).not.toHaveBeenCalled()
+    await user.type(emailField, 'x')
+    expect(emailField).not.toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('cadastro: a regra da senha aparece na senha, e o erro do responsável abre a seção dele', async () => {
+    mockRegisterApis()
+    mocks.post
+      .mockRejectedValueOnce(field400('password', 'A senha precisa ter pelo menos 8 caracteres.'))
+      .mockRejectedValueOnce(field400('guardian.phone', 'Telefone do responsável em formato inválido.'))
+    const user = userEvent.setup()
+    renderLogin()
+    await fillRegister(user)
+    await user.click(screen.getByRole('button', { name: /Criar conta/ }))
+    const passwordField = screen.getByLabelText('Senha')
+    await waitFor(() => expect(passwordField).toHaveFocus())
+    expect(passwordField).toHaveAccessibleDescription('A senha precisa ter pelo menos 8 caracteres.')
+
+    expect(screen.queryByLabelText('Telefone do responsável')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /Criar conta/ }))
+    const guardianPhone = await screen.findByLabelText('Telefone do responsável')
+    await waitFor(() => expect(guardianPhone).toHaveFocus())
+    expect(guardianPhone).toHaveAttribute('aria-invalid', 'true')
+    expect(guardianPhone).toHaveAccessibleDescription('Telefone do responsável em formato inválido.')
+    // O envio seguinte limpou o erro da senha.
+    expect(passwordField).not.toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('cadastro: turma recusada marca a lista da turma; campo que a tela não tem e falta de rede viram alerta geral', async () => {
+    mockRegisterApis()
+    mocks.post
+      .mockRejectedValueOnce(field400('studentClass', 'A turma selecionada não existe ou não está liberada para cadastro.'))
+      .mockRejectedValueOnce(field400('matricula', 'Matrícula/código interno já cadastrado para outro aluno.'))
+      .mockRejectedValueOnce(Object.assign(new Error('Sem conexão com o servidor.'), { status: 0, data: null, network: true }))
+    const user = userEvent.setup()
+    renderLogin()
+    await fillRegister(user)
+    const submit = screen.getByRole('button', { name: /Criar conta/ })
+    await user.click(submit)
+    const classField = screen.getByLabelText('Turma')
+    await waitFor(() => expect(classField).toHaveFocus())
+    expect(classField).toHaveAttribute('aria-invalid', 'true')
+    expect(classField).toHaveAccessibleDescription('A turma selecionada não existe ou não está liberada para cadastro.')
+
+    await user.click(submit)
+    expect(await screen.findByTestId('login-error')).toHaveTextContent('Matrícula/código interno já cadastrado para outro aluno.')
+    expect(classField).not.toHaveAttribute('aria-invalid', 'true')
+
+    await user.click(submit)
+    await waitFor(() => expect(screen.getByTestId('login-error')).toHaveTextContent('Sem conexão com o servidor.'))
+    // Erro geral do cadastro: o foco fica no botão, que não se desliga mais.
+    expect(screen.getByRole('button', { name: /Criar conta/ })).toHaveFocus()
+    expect(mocks.toast.error).not.toHaveBeenCalled()
   })
 })

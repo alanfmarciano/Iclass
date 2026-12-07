@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, ExternalLink, GraduationCap, KeyRound, Layers3, LogIn, MonitorX, RefreshCw, ShieldCheck, Sparkles, User, UserPlus, Wifi } from 'lucide-react'
+import { AlertCircle, ArrowRight, BookOpen, CheckCircle2, ChevronDown, ExternalLink, GraduationCap, KeyRound, Layers3, LogIn, MonitorX, RefreshCw, ShieldCheck, Sparkles, User, UserPlus, Wifi } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
@@ -8,6 +8,8 @@ import { ThemeToggle } from '../components/ui/ThemeToggle'
 import { useAuth } from '../context/AuthProvider'
 import { useToast } from '../context/ToastProvider'
 import { api } from '../lib/api'
+import { cn } from '../lib/cn'
+import { errorIdFor, fieldErrorProps, fieldErrorsFrom, focusFirstError } from '../lib/formErrors'
 import { passwordHint } from '../lib/passwordPolicy'
 import { useBranding } from '../context/BrandingProvider'
 import { InsecureConnectionNotice } from '../components/ui/InsecureConnectionNotice'
@@ -36,6 +38,35 @@ const STUDENT_ACTION_OPTIONS = [
   { value: 'register', label: 'Cadastro' },
   { value: 'recover', label: 'Senha', description: 'Esqueci a senha: pedir uma nova ao professor' },
 ]
+// Erros do formulário (fase 4, B9; ACS-13, contrato C6 do G4). O nome do campo que o servidor
+// manda no 400 ({ error, field }) vira o id do campo nesta tela; campo que a tela não mostra
+// (matrícula, situação) cai no erro geral.
+const FIELD_IDS = {
+  name: 'ln', nomeSocial: 'lns', email: 'le', password: 'lp', phone: 'lph',
+  courseId: 'lcc', studentClass: 'lc', birthDate: 'lbd',
+  guardian: 'lgn', 'guardian.name': 'lgn', 'guardian.phone': 'lgp', guardianPhone: 'lgp',
+  'guardian.email': 'lge', 'guardian.parentesco': 'lgr',
+  acceptedTerms: 'laceite', termsDocumentId: 'laceite', privacyDocumentId: 'laceite',
+}
+const GUARDIAN_IDS = ['lgn', 'lgp', 'lge', 'lgr']
+const FORM_IDS = {
+  login: ['le', 'lp'],
+  recover: ['le'],
+  register: ['ln', 'lns', 'le', 'lp', 'lph', 'lcc', 'lc', 'lbd', ...GUARDIAN_IDS, 'laceite'],
+}
+const SUBMIT_FALLBACK = {
+  login: 'Não foi possível entrar. Tente de novo.',
+  register: 'Não foi possível criar a conta. Tente de novo.',
+  recover: 'Não foi possível enviar o pedido. Tente de novo.',
+}
+// Caixa do erro geral, ligada ao e-mail e à senha quando os dois ficam marcados.
+export const LOGIN_ERROR_ID = 'login-erro'
+export const TERMS_REQUIRED_TEXT = 'Aceite os Termos de Uso e a Política de Privacidade.'
+export const BIRTH_DATE_REQUIRED_TEXT = 'Informe a data de nascimento.'
+// Mensagem de erro de um campo que não é <Input> (listas de curso e turma, caixa do aceite).
+function FieldError({ id, errors }) {
+  return errors[id] ? <span id={errorIdFor(id)} role="alert" className="text-xs text-danger">{errors[id]}</span> : null
+}
 export const RECOVER_SENT_TEXT = 'Pedido enviado. Avise o professor: ele vai gerar uma senha temporária para você. No próximo acesso, entre com ela e escolha uma senha nova.'
 export default function LoginPage() {
   const [mode, setMode] = useState(() => {
@@ -45,7 +76,34 @@ export default function LoginPage() {
   const [studentAction, setStudentActionState] = useState('login') // login | register | recover
   // Pedido de nova senha enviado (UXA-13): a tela diz o próximo passo no lugar do formulário.
   const [recoverSent, setRecoverSent] = useState(false)
-  const setStudentAction = (action) => { setRecoverSent(false); setStudentActionState(action) }
+  // Erro do último envio (fase 4, B9; ACS-13, contrato C6 do G4). Antes ia só para um toast
+  // que sumia, os campos ficavam sem aria-invalid e o foco caía no <body>. Agora fica no
+  // formulário: formError é o erro geral, numa caixa com role=alert logo acima do botão
+  // (credentials: e-mail ou senha errados; os dois campos ficam marcados e ligados à caixa,
+  // porque o servidor não diz qual dos dois errou); fieldErrors ({ id: mensagem }) é o erro de
+  // um campo, mostrado no próprio campo. Os dois somem no envio seguinte e ao trocar de perfil
+  // ou de ação; o erro de um campo some quando ele é editado.
+  const [formError, setFormError] = useState(null)
+  const [fieldErrors, setFieldErrors] = useState({})
+  // Para onde vai o foco depois do erro: aplicado depois de a tela atualizar (a seção do
+  // responsável pode ter acabado de abrir).
+  const [errorFocus, setErrorFocus] = useState(null)
+  const formErrorCountRef = useRef(0)
+  const formRef = useRef(null)
+  const submittingRef = useRef(false)
+  const clearErrors = () => { setFormError(null); setFieldErrors({}) }
+  const clearFieldError = (id) => setFieldErrors((current) => {
+    if (!current[id]) return current
+    const next = { ...current }
+    delete next[id]
+    return next
+  })
+  useEffect(() => {
+    if (!errorFocus) return
+    if (errorFocus.errors) focusFirstError(formRef, errorFocus.errors)
+    else document.getElementById(errorFocus.fieldId)?.focus()
+  }, [errorFocus])
+  const setStudentAction = (action) => { setRecoverSent(false); clearErrors(); setStudentActionState(action) }
   // Saída do aviso "Pedido enviado" (fase 4, B8): "Fazer outro pedido" volta ao pedido com o
   // texto digitado (para corrigir um e-mail errado) e "Voltar para o login" ao Entrar. O botão
   // some com o aviso, então o foco vai para o campo do e-mail em vez de se perder. Antes, clicar
@@ -214,16 +272,60 @@ export default function LoginPage() {
     return true
   }
 
+  // Erro de campo: marcado no campo, com o foco no primeiro (a seção do responsável abre se
+  // o erro é dela).
+  function showFieldErrors(errors) {
+    if (Object.keys(errors).some((id) => GUARDIAN_IDS.includes(id))) setShowGuardian(true)
+    setFieldErrors(errors)
+    setErrorFocus({ errors })
+  }
+
+  // Erro do envio no formulário (B9). Login que falhou: o foco vai para a senha, ou para o
+  // e-mail se ele está vazio (antes caía no <body>).
+  function showSubmitError(err) {
+    const action = mode === 'admin' ? 'login' : studentAction
+    const loginAction = action === 'login'
+    const focusLogin = () => setErrorFocus({ fieldId: email.trim() ? 'lp' : 'le' })
+    // Login em espera: o aviso fixo acima do botão já mostra o texto; o toast repetido
+    // cobria o botão "Entrar" no celular.
+    if (loginAction && err?.status === 429 && err?.data?.loginDelayed) {
+      setDelayNotice({ mode, text: err.message })
+      focusLogin()
+      return
+    }
+    // Painel recusado neste aparelho: o motivo fica no aviso da aba do instrutor.
+    if (mode === 'admin' && err?.status === 403 && err?.data?.adminAccess) {
+      toast.error(err.message || SUBMIT_FALLBACK.login)
+      focusLogin()
+      return
+    }
+    const credentials = loginAction && err?.status === 401
+    const mapped = fieldErrorsFrom(err, { campos: FIELD_IDS })
+    const fields = Object.fromEntries(Object.entries(mapped).filter(([id]) => FORM_IDS[action].includes(id)))
+    if (!credentials && Object.keys(fields).length) { showFieldErrors(fields); return }
+    formErrorCountRef.current += 1
+    const text = (typeof err?.message === 'string' && err.message.trim()) || SUBMIT_FALLBACK[action]
+    setFormError({ key: formErrorCountRef.current, text, credentials })
+    if (loginAction) focusLogin()
+  }
+
   async function submit(e) {
-    e.preventDefault(); setLoading(true); setDelayNotice(null)
+    e.preventDefault()
+    // Envio em andamento: o botão carregando já não envia de novo (B9); a trava cobre o envio
+    // que chega por outro caminho antes de a tela atualizar.
+    if (submittingRef.current) return
+    submittingRef.current = true
+    setLoading(true); setDelayNotice(null); clearErrors()
     try {
       if (mode === 'admin') {
         try { await loginAdmin(email, password) } catch (err) { noteRefusal(err); throw err }
         nav('/')
       } else if (studentAction === 'register') {
-        if (!birthDate) { toast.error('Informe a data de nascimento.'); setLoading(false); return }
-        if (minorRegistration && !guardianComplete(guardian)) { setShowGuardian(true); toast.error(MINOR_GUARDIAN_MESSAGE); setLoading(false); return }
-        if (!acceptedTerms) { toast.error('Aceite os Termos de Uso e a Política de Privacidade'); setLoading(false); return }
+        // O navegador já pede os campos com required; estas conferências cobrem o que ele não
+        // confere (o responsável do menor) e o envio que chega sem passar por ele.
+        if (!birthDate) { showFieldErrors({ lbd: BIRTH_DATE_REQUIRED_TEXT }); return }
+        if (minorRegistration && !guardianComplete(guardian)) { showFieldErrors({ [guardian.name.trim() ? 'lgp' : 'lgn']: MINOR_GUARDIAN_MESSAGE }); return }
+        if (!acceptedTerms) { showFieldErrors({ laceite: TERMS_REQUIRED_TEXT }); return }
         const courseId = courseValue
         const studentClass = classValue
         const hasGuardian = guardian.name || guardian.phone || guardian.email || guardian.parentesco
@@ -237,11 +339,12 @@ export default function LoginPage() {
           }, { auth: false })
         } catch (err) {
           // A escola publicou outra versão enquanto a tela estava aberta: busca a nova e
-          // pede o aceite de novo.
+          // pede o aceite de novo (o aviso fica na caixa do aceite).
           if (err?.status === 409 && err?.data?.code === 'documents_changed') {
             setAcceptedTerms(false)
             setLegalDocsAttempt((value) => value + 1)
-            throw Object.assign(new Error(err.data.error || DOCUMENTS_CHANGED_MESSAGE), { status: 409 })
+            const text = err.data.error || DOCUMENTS_CHANGED_MESSAGE
+            throw Object.assign(new Error(text), { status: 409, data: { error: text, field: 'acceptedTerms' } })
           }
           throw err
         }
@@ -256,12 +359,11 @@ export default function LoginPage() {
       }
     } catch (err) {
       if (mode === 'student' && goSecureForStudent(err)) { toast.info(err.message || 'Abra o endereço seguro para entrar.'); return }
-      // Login em espera: o aviso fixo acima do botão já mostra o texto; o toast repetido
-      // cobria o botão "Entrar" no celular.
-      const delayed = err?.status === 429 && err?.data?.loginDelayed
-      if (delayed) setDelayNotice({ mode, text: err.message })
-      if (!delayed || !(mode === 'admin' || studentAction === 'login')) toast.error(err.message || 'Falha no login')
-    } finally { setLoading(false) }
+      showSubmitError(err)
+    } finally {
+      submittingRef.current = false
+      setLoading(false)
+    }
   }
 
   async function quickLogin(kind) {
@@ -304,6 +406,12 @@ export default function LoginPage() {
   const activeCourses = Array.from(new Map((classes || []).map((c) => [c.courseId, c.courseName])).entries()).map(([id, name]) => ({ id, name }))
   const courseClasses = (classes || []).filter((c) => c.courseId === courseValue)
   const setG = (patch) => setGuardian((g) => ({ ...g, ...patch }))
+  // Campo do cadastro editado: o erro dele sai (o aviso não fica falando de um valor antigo).
+  const edit = (id, set) => (event) => { set(event.target.value); clearFieldError(id) }
+  const editGuardian = (id, key) => (event) => { setG({ [key]: event.target.value }); clearFieldError(id) }
+  // E-mail ou senha errados (401 do login): os dois campos ficam marcados e ligados à caixa
+  // do erro; a borda vermelha vem do aria-invalid.
+  const credentialsInvalid = formError?.credentials ? { 'aria-invalid': true, 'aria-describedby': LOGIN_ERROR_ID } : {}
 
   return (
     <div className="login-page app-canvas relative min-h-full overflow-y-auto" style={bgStyle}>
@@ -389,6 +497,7 @@ export default function LoginPage() {
             <SegmentedControl label="Perfil" fullWidth value={mode} options={PROFILE_OPTIONS}
               onChange={(next) => {
                 setMode(next)
+                clearErrors()
                 if (next === 'student') setStudentAction('login')
                 else refreshConnection()
               }} />
@@ -426,49 +535,60 @@ export default function LoginPage() {
             ) : (
             // Sem altura máxima nem rolagem própria (UXA-13): o cadastro inteiro rola com a
             // página, e o botão Criar conta não fica escondido numa caixa rolável no celular.
-            <form onSubmit={submit} className="mt-5 space-y-4">
+            // autocomplete (B9; ACS-13, WCAG 1.3.5): username e current-password no login;
+            // name, email, new-password, tel e bday no autocadastro, que são dados do próprio
+            // aluno; off no nome social e no responsável (outra pessoa: o navegador preencheria
+            // com os dados do aluno).
+            <form ref={formRef} onSubmit={submit} className="mt-5 space-y-4">
             {isRegister && (
               <>
-                <Input id="ln" label="Nome completo" value={name} onChange={(e) => setName(e.target.value)} required />
-                <Input id="lns" label="Nome social (opcional)" value={nomeSocial} onChange={(e) => setNomeSocial(e.target.value)} helper="Se preenchido, será exibido no lugar do nome completo." />
+                <Input id="ln" label="Nome completo" autoComplete="name" value={name} onChange={edit('ln', setName)} required error={fieldErrors.ln} />
+                <Input id="lns" label="Nome social (opcional)" autoComplete="off" value={nomeSocial} onChange={edit('lns', setNomeSocial)} helper="Se preenchido, será exibido no lugar do nome completo." error={fieldErrors.lns} />
               </>
             )}
             {/* Aluno entra pelo e-mail ou pela matrícula (P4-S3): no login e no pedido de senha
                 o campo aceita os dois; o cadastro continua pedindo e-mail. */}
             {mode === 'student' && !isRegister ? (
               <Input id="le" label="E-mail ou matrícula" type="text" inputMode="email" autoComplete="username" autoCapitalize="none" spellCheck={false}
-                value={email} onChange={(e) => setEmail(e.target.value)} placeholder="voce@exemplo.com" required />
+                value={email} onChange={edit('le', setEmail)} placeholder="voce@exemplo.com" required error={fieldErrors.le}
+                className="aria-[invalid=true]:border-danger" {...credentialsInvalid} />
             ) : (
-              <Input id="le" label="E-mail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={mode === 'admin' ? 'admin@exemplo.com' : 'voce@exemplo.com'} required />
+              <Input id="le" label="E-mail" type="email" autoComplete={mode === 'admin' ? 'username' : 'email'} value={email} onChange={edit('le', setEmail)} placeholder={mode === 'admin' ? 'admin@exemplo.com' : 'voce@exemplo.com'} required error={fieldErrors.le}
+                className="aria-[invalid=true]:border-danger" {...(isRegister ? {} : credentialsInvalid)} />
             )}
             {!(mode === 'student' && studentAction === 'recover') && (
-              <Input id="lp" label="Senha" type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required
-                helper={isRegister ? passwordHint('student') : undefined} />
+              <Input id="lp" label="Senha" type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} value={password} onChange={edit('lp', setPassword)} required
+                helper={isRegister ? passwordHint('student') : undefined} error={fieldErrors.lp}
+                className="aria-[invalid=true]:border-danger" {...(isRegister ? {} : credentialsInvalid)} />
             )}
             {isRegister && (
-              <Input id="lph" label="Telefone (opcional)" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(11) 90000-0000" />
+              <Input id="lph" label="Telefone (opcional)" type="tel" autoComplete="tel" value={phone} onChange={edit('lph', setPhone)} placeholder="(11) 90000-0000" error={fieldErrors.lph} />
             )}
             {isRegister && (
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="lcc" className="text-sm font-medium text-text">Curso</label>
-                <select id="lcc" value={courseValue} onChange={(e) => { setCourseValue(e.target.value); setClassValue('') }} required className="h-11 rounded-lg border border-border bg-surface-2 px-3.5 text-sm text-text">
+                <select id="lcc" value={courseValue} onChange={(e) => { setCourseValue(e.target.value); setClassValue(''); clearFieldError('lcc'); clearFieldError('lc') }} required {...fieldErrorProps(fieldErrors, 'lcc', { id: 'lcc' })}
+                  className={cn('h-11 rounded-lg border bg-surface-2 px-3.5 text-sm text-text', fieldErrors.lcc ? 'border-danger' : 'border-border')}>
                   <option value="">Selecione o curso...</option>
                   {activeCourses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
+                <FieldError id="lcc" errors={fieldErrors} />
               </div>
             )}
             {isRegister && (
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="lc" className="text-sm font-medium text-text">Turma</label>
-                <select id="lc" value={classValue} onChange={(e) => setClassValue(e.target.value)} required disabled={!courseValue} className="h-11 rounded-lg border border-border bg-surface-2 px-3.5 text-sm text-text disabled:opacity-50">
+                <select id="lc" value={classValue} onChange={edit('lc', setClassValue)} required disabled={!courseValue} {...fieldErrorProps(fieldErrors, 'lc', { id: 'lc' })}
+                  className={cn('h-11 rounded-lg border bg-surface-2 px-3.5 text-sm text-text disabled:opacity-50', fieldErrors.lc ? 'border-danger' : 'border-border')}>
                   <option value="">{courseValue ? 'Selecione a turma...' : 'Escolha um curso primeiro'}</option>
                   {courseClasses.map((c, i) => <option key={`${c.name}-${i}`} value={c.name}>{c.name}{c.period ? ` - ${c.period}` : ''}</option>)}
                 </select>
+                <FieldError id="lc" errors={fieldErrors} />
               </div>
             )}
             {isRegister && (
-              <Input id="lbd" label="Data de nascimento" type="date" min="1900-01-01" max={todayIso()} value={birthDate} onChange={(e) => setBirthDate(e.target.value)} required
-                helper={minorRegistration ? 'Menor de 18 anos: informe também o responsável, logo abaixo.' : undefined} />
+              <Input id="lbd" label="Data de nascimento" type="date" autoComplete="bday" min="1900-01-01" max={todayIso()} value={birthDate} onChange={edit('lbd', setBirthDate)} required
+                helper={minorRegistration ? 'Menor de 18 anos: informe também o responsável, logo abaixo.' : undefined} error={fieldErrors.lbd} />
             )}
             {isRegister && (
               <div className="rounded-xl border border-border bg-surface-2/30">
@@ -479,19 +599,29 @@ export default function LoginPage() {
                 {showGuardian && (
                   <div className="p-3 pt-0 space-y-3">
                     <p className="text-xs text-subtle">{minorRegistration ? MINOR_GUARDIAN_MESSAGE : 'Preencha se você for menor de idade ou a instituição exigir.'}</p>
-                    <Input id="lgn" label="Nome do responsável" value={guardian.name} onChange={(e) => setG({ name: e.target.value })} />
-                    <Input id="lgp" label="Telefone do responsável" value={guardian.phone} onChange={(e) => setG({ phone: e.target.value })} placeholder="(11) 90000-0000" />
-                    <Input id="lge" label="E-mail do responsável" type="email" value={guardian.email} onChange={(e) => setG({ email: e.target.value })} />
-                    <Input id="lgr" label="Parentesco" value={guardian.parentesco} onChange={(e) => setG({ parentesco: e.target.value })} placeholder="Mãe, pai, tutor..." />
+                    <Input id="lgn" label="Nome do responsável" autoComplete="off" value={guardian.name} onChange={editGuardian('lgn', 'name')} error={fieldErrors.lgn} />
+                    <Input id="lgp" label="Telefone do responsável" type="tel" autoComplete="off" value={guardian.phone} onChange={editGuardian('lgp', 'phone')} placeholder="(11) 90000-0000" error={fieldErrors.lgp} />
+                    <Input id="lge" label="E-mail do responsável" type="email" autoComplete="off" value={guardian.email} onChange={editGuardian('lge', 'email')} error={fieldErrors.lge} />
+                    <Input id="lgr" label="Parentesco" autoComplete="off" value={guardian.parentesco} onChange={editGuardian('lgr', 'parentesco')} placeholder="Mãe, pai, tutor..." error={fieldErrors.lgr} />
                   </div>
                 )}
               </div>
             )}
             {isRegister && (
-              <label className="flex items-start gap-2 text-xs text-muted">
-                <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} required className="mt-0.5" />
-                <span>Li e aceito os <LegalLink path="/termos" courseId={courseValue}>Termos de Uso</LegalLink> e li a <LegalLink path="/privacidade" courseId={courseValue}>Política de Privacidade</LegalLink>.</span>
-              </label>
+              <div className="flex flex-col gap-1.5">
+                <label className="flex items-start gap-2 text-xs text-muted">
+                  <input id="laceite" type="checkbox" checked={acceptedTerms} onChange={(e) => { setAcceptedTerms(e.target.checked); clearFieldError('laceite') }} required className="mt-0.5"
+                    {...fieldErrorProps(fieldErrors, 'laceite', { id: 'laceite' })} />
+                  <span>Li e aceito os <LegalLink path="/termos" courseId={courseValue}>Termos de Uso</LegalLink> e li a <LegalLink path="/privacidade" courseId={courseValue}>Política de Privacidade</LegalLink>.</span>
+                </label>
+                <FieldError id="laceite" errors={fieldErrors} />
+              </div>
+            )}
+            {formError && (
+              <p key={formError.key} id={LOGIN_ERROR_ID} role="alert" data-testid="login-error" className="flex items-start gap-2.5 rounded-lg border border-danger bg-danger-soft px-4 py-3 text-sm text-text">
+                <AlertCircle aria-hidden="true" size={18} className="mt-0.5 shrink-0 text-danger" />
+                <span>{formError.text}</span>
+              </p>
             )}
             {delayNotice && delayNotice.mode === mode && (mode === 'admin' || studentAction === 'login') && (
               <p role="status" data-testid="login-delayed" className="rounded-lg border border-warning bg-warning-soft px-4 py-3 text-sm text-text">{delayNotice.text}</p>

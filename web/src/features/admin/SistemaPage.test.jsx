@@ -150,7 +150,8 @@ describe('SistemaPage · manutenção', () => {
     await user.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
     await waitFor(() => expect(mocks.restart.waitForServerRestart).toHaveBeenCalledWith(expect.objectContaining({ previousInstanceId: 'antes' })), SLOW)
     expect(mocks.restart.readServerHealth.mock.invocationCallOrder[0]).toBeLessThan(mocks.post.mock.invocationCallOrder[0])
-    expect(screen.getByRole('button', { name: 'Reiniciando…' })).toBeDisabled()
+    // Botão carregando (fase 4, B9): trava por aria-disabled, sem o atributo disabled.
+    expect(screen.getByRole('button', { name: 'Reiniciando…' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('status')).toHaveTextContent('Reiniciando…')
     expect(mocks.toast.success).not.toHaveBeenCalled()
     finish({ ok: true, health: { status: 'ok', instanceId: 'depois' } })
