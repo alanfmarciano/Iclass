@@ -1032,7 +1032,7 @@ Prefira a apostila em `.md`. O que acontece com um `.html` de apostila depende d
 
 O aluno que não enxerga lê a apostila com um leitor de tela (o programa que lê a tela em voz alta), e o que não ouve depende da legenda dos vídeos. Para os dois, a apostila precisa de:
 
-- **Descrição em toda imagem que passa informação**, dizendo o que a imagem mostra: `![Gráfico das vendas de 2024, subindo de janeiro a junho](imagens/vendas.svg)`. O nome do arquivo não é descrição (`IMG_2031.jpg`, `foto1.png` e `Screenshot 2024-01-01` não são descrição). No leitor do aluno, a imagem que veio sem descrição é lida como "Imagem sem descrição": o aluno fica sabendo que há uma imagem, mas não o que ela mostra.
+- **Descrição em toda imagem que passa informação**, dizendo o que a imagem mostra: `![Gráfico das vendas de 2024, subindo de janeiro a junho](imagens/vendas.svg)`. O nome do arquivo não é descrição (`IMG_2031.jpg`, `foto da aula.jpg` e `Captura de Tela 2024-01-01 às 10.22.33.png` não são descrição). No leitor do aluno, a imagem que veio sem descrição é lida como "Imagem sem descrição": o aluno fica sabendo que há uma imagem, mas não o que ela mostra.
 - **Marca de decorativa na imagem que é só enfeite** (borda, fundo, ícone repetido ao lado do texto). Escreva essa imagem em HTML, com a descrição vazia (`alt=""`) e `role="presentation"`; `role="none"` e `aria-hidden="true"` valem o mesmo. O leitor de tela pula a imagem marcada. A descrição vazia sozinha não basta: `![](imagens/foto.png)` e `<img src="imagens/foto.png" alt="">` são tratadas como imagem sem descrição, porque o IClass não tem como saber se a descrição foi esquecida.
 
 ```markdown
@@ -1041,7 +1041,7 @@ O aluno que não enxerga lê a apostila com um leitor de tela (o programa que l�
 
 - **Títulos sem pular nível**: depois de um `##` vem outro `##` ou um `###`, nunca um `####` direto. Quem usa leitor de tela anda pela apostila de título em título, e o nível que falta parece uma parte perdida.
 - **Tabela com cabeçalho**: a primeira linha tem os nomes das colunas. Na tabela do Markdown ela já é o cabeçalho (não a deixe vazia); na tabela em HTML, os nomes vão em `<th>`. Só a tabela usada para arrumar a página, sem dados, leva `role="presentation"` e fica sem cabeçalho.
-- **Legenda no vídeo com fala** que vai dentro do texto da apostila (`<video>`): um arquivo de legenda `.vtt` num `<track src="..." kind="captions" srclang="pt" label="Português">` dentro do `<video>`.
+- **Legenda no vídeo com fala** que vai dentro do texto da apostila (`<video>`): um arquivo de legenda `.vtt` (WebVTT, o único formato de legenda que o navegador mostra no vídeo; converta o `.srt` antes) num `<track src="..." kind="captions" srclang="pt" label="Português">` dentro do `<video>`. **Atenção:** a importação da pasta ainda não leva a legenda até o vídeo da apostila. O `.vtt` que vem na pasta vai para a Biblioteca dentro de um ZIP (seção 17, regra 5) e o vídeo fica sem legenda no leitor do aluno. Até isso mudar, escreva a transcrição da fala no texto da apostila, logo abaixo do vídeo (por exemplo, dentro de `<details><summary>Transcrição do vídeo</summary>`, seção 18), para quem não ouve não perder o conteúdo.
 
 O IClass confere esses pontos em cada apostila: o relatório da importação vai mostrar o que faltou, com a linha do texto, quando a tela de importação chegar (seção 16).
 

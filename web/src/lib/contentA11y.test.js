@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { A11Y_TIPOS, ROTULO_IMAGEM_SEM_DESCRICAO, altLooksLikeFileName, checkContentA11y, isDecorativeImage } from './contentA11y'
+import { A11Y_TIPOS, ROTULO_IMAGEM_SEM_DESCRICAO, altLooksLikeFileName, checkContentA11y, imageTextAlternative, isDecorativeImage } from './contentA11y'
+import { planUnitPackage, sourceFromMap } from '../features/admin/importacao/ucPackagePlan'
 import { markdownToHtml } from './contentMarkdown'
 
 // Verificador de acessibilidade da apostila (fase 4, A4a; CRIT-09, G2-S11 do desenho,
@@ -66,6 +67,14 @@ describe('[UC-MATERIAL-001] verificador de acessibilidade: imagens', () => {
       ['Screenshot', 'imagens/l.png'],
       ['grafico-vendas', 'imagens/grafico-vendas.png'],
       ['Foto 1.png', 'imagens/Foto%201.png'],
+      ['IMG-20240101-WA0001', 'imagens/m.jpg'],
+      ['image (1)', 'imagens/n.png'],
+      ['IMG_2031 (2)', 'imagens/o.jpg'],
+      ['Screenshot_20240101-102233_Chrome', 'imagens/p.png'],
+      ['Screen Shot 2020-01-01 at 10.22.33 AM', 'imagens/q.png'],
+      ['WhatsApp Image 2024-01-01 at 10.22.33_a1b2c3d4', 'imagens/r.jpg'],
+      ['Imagem do WhatsApp de 2024-01-01 à(s) 10.22.33_1a2b3c4d', 'imagens/s.jpg'],
+      ['C:\\Users\\ana\\Pictures\\mapa.png', 'imagens/t.png'],
     ]
     for (const [alt, src] of casos) expect(altLooksLikeFileName(alt, src), alt).toBe(true)
     const descricoes = [
@@ -77,6 +86,14 @@ describe('[UC-MATERIAL-001] verificador de acessibilidade: imagens', () => {
       ['Foto da turma no laboratório', 'imagens/foto1.png'],
       ['Imagem do WhatsApp com o recado da turma', 'imagens/recado.png'],
       ['Screenshot as seen on the lab screen', 'imagens/lab.png'],
+      // Dois-pontos, aspas e espaço antes do ponto não aparecem em nome de arquivo; frase
+      // comprida também não é nome de arquivo, mesmo terminando em '.png'.
+      ['Figura 1: logo da escola.png', 'imagens/logo.png'],
+      ['Ícone do formato "PNG" ao lado de .png', 'imagens/icone.png'],
+      ['Logo no formato .png', 'imagens/logo2.png'],
+      [`${'Tela do sistema com o menu aberto e o botão de salvar em destaque, '.repeat(2)}como em tela.png`, 'imagens/tela.png'],
+      ['Foto 1', 'imagens/u.png'],
+      ['Imagem', 'imagens/v.png'],
     ]
     for (const [alt, src] of descricoes) expect(altLooksLikeFileName(alt, src), alt).toBe(false)
 
@@ -85,6 +102,55 @@ describe('[UC-MATERIAL-001] verificador de acessibilidade: imagens', () => {
       { tipo: 'imagem_nome_arquivo', mensagem: 'A descrição da imagem é o nome do arquivo ("IMG_2031.jpg"). Escreva no lugar dela uma frase que diga o que a imagem mostra.', trecho: 'imagens/IMG_2031.jpg', linha: 1 },
       { tipo: 'imagem_nome_arquivo', mensagem: expect.stringContaining('("foto1")'), trecho: 'imagens/foto1.png', linha: 5 },
     ])
+  })
+
+  // O Editor escreve '![<nome do arquivo>](<endereço>)' e o servidor guarda a imagem com outro
+  // nome (adminUploads.js: '<tempo>-<número>.<extensão>'): a descrição é o nome que o arquivo
+  // tinha no computador ou no celular de quem enviou, com espaço, parêntese e acento.
+  it('o nome de arquivo de verdade, como o Editor escreve, com o endereço que o servidor dá ao arquivo', () => {
+    const nomes = [
+      'Captura de Tela 2024-01-01 às 10.22.33.png',
+      'Screenshot 2024-01-01 at 10.22.33.png',
+      'WhatsApp Image 2024-01-01 at 10.22.33.jpeg',
+      'WhatsApp Image 2024-01-01 at 10.22.33_a1b2c3d4.jpg',
+      'Imagem do WhatsApp de 2024-01-01 à(s) 10.22.33_a1b2c3d4.jpg',
+      'Captura de tela 2024-01-01 102233.png',
+      'Foto 1.png',
+      'foto da aula.jpg',
+      'image (1).png',
+      'Sem título.PNG',
+      'IMG_2031.HEIC',
+    ]
+    const texto = nomes.map((nome, i) => `![${nome}](/uploads/1796623714631-27103402${i}.png)`).join('\n\n')
+    const achados = checkContentA11y(texto)
+    expect(achados.map((item) => [item.tipo, item.trecho, item.linha])).toEqual(
+      nomes.map((nome, i) => ['imagem_nome_arquivo', `/uploads/1796623714631-27103402${i}.png`, 2 * i + 1]),
+    )
+    achados.forEach((achado, i) => expect(achado.mensagem).toContain(`("${nomes[i]}")`))
+    // A mesma imagem com a descrição escrita passa.
+    expect(checkContentA11y('![Tela de login do sistema com o campo de senha](/uploads/1796623714631-271034025.png)')).toEqual([])
+  })
+
+  it('aria-labelledby que cita um texto também dá nome à imagem; citação de id que não existe ou de elemento vazio, não', () => {
+    const texto = [
+      '<figure><img src="imagens/mapa.png" aria-labelledby="leg-mapa"><figcaption id="leg-mapa">Mapa das regiões do Brasil</figcaption></figure>',
+      '',
+      '<p id="vazio"></p><img src="imagens/vazio.png" aria-labelledby="vazio">',
+      '',
+      '<img src="imagens/sumiu.png" aria-labelledby="nao-existe">',
+      '',
+      '<span id="n1">foto1.png</span><img src="imagens/n1.png" aria-labelledby="n1">',
+    ].join('\n')
+    expect(checkContentA11y(texto).map((item) => [item.tipo, item.trecho, item.linha])).toEqual([
+      ['imagem_sem_descricao', 'imagens/vazio.png', 3],
+      ['imagem_sem_descricao', 'imagens/sumiu.png', 5],
+      ['imagem_nome_arquivo', 'imagens/n1.png', 7],
+    ])
+    const doc = new DOMParser().parseFromString('<span id="a">Mapa</span><span id="b">do Brasil</span><img aria-labelledby="a  b"><img alt=" Logo " aria-label="Outro">', 'text/html')
+    const [comIds, comAlt] = doc.querySelectorAll('img')
+    expect(imageTextAlternative(comIds)).toBe('Mapa do Brasil')
+    expect(imageTextAlternative(comAlt)).toBe('Logo')
+    expect(imageTextAlternative(null)).toBe('')
   })
 
   it('o trecho é o endereço como foi escrito, sem a sessão que o Editor antigo gravava', () => {
@@ -158,6 +224,29 @@ describe('[UC-MATERIAL-001] verificador de acessibilidade: títulos, tabelas e v
     expect(checkContentA11y(texto)).toEqual([
       { tipo: 'video_sem_legenda', mensagem: 'Vídeo sem legenda. Se ele tem fala, ponha junto o arquivo de legenda (.vtt), para quem não ouve acompanhar.', trecho: 'videos/sem.mp4', linha: 1 },
       { tipo: 'video_sem_legenda', mensagem: expect.any(String), trecho: 'videos/fonte.webm', linha: 3 },
+    ])
+  })
+
+  it('a legenda precisa ser .vtt: o <track> de um .srt ou do .zip em que a importação guarda o .vtt não conta', () => {
+    const texto = [
+      '<video src="videos/srt.mp4"><track src="videos/srt.SRT" kind="captions"></video>',
+      '',
+      // O que a importação da pasta faz hoje com o .vtt de anexos/ (manual, seção 20).
+      '<video src="/uploads/1796623714631-271034025.mp4" controls><track src="/uploads/1796623714631-271034026.zip" kind="captions" srclang="pt"></video>',
+      '',
+      '<video src="videos/ok.mp4"><track src="videos/ok.srt" kind="captions"><track src="/uploads/ok.VTT?access=x#t" kind="subtitles"></video>',
+      '',
+      '<video src="videos/sem-extensao.mp4"><track src="/api/legendas/12" kind="captions"></video>',
+    ].join('\n')
+    const achados = checkContentA11y(texto)
+    expect(achados).toEqual([
+      {
+        tipo: 'video_sem_legenda',
+        mensagem: 'Vídeo sem legenda que o navegador mostre: a legenda "srt.SRT" não é um arquivo .vtt. Converta a legenda para .vtt (WebVTT), o único formato de legenda que o navegador mostra no vídeo.',
+        trecho: 'videos/srt.mp4',
+        linha: 1,
+      },
+      { tipo: 'video_sem_legenda', mensagem: expect.stringContaining('"1796623714631-271034026.zip" não é um arquivo .vtt'), trecho: '/uploads/1796623714631-271034025.mp4', linha: 3 },
     ])
   })
 })
@@ -270,11 +359,14 @@ describe('[UC-MATERIAL-001] verificador de acessibilidade: linha, formato e orde
 
 describe('[UC-MATERIAL-001] o verificador, o leitor do aluno e o manual dizem o mesmo', () => {
   it('a imagem que o verificador aponta como sem descrição é a que o leitor rotula; a decorativa fica calada nos dois', () => {
-    const texto = '![](imagens/a.png) <img src="imagens/b.png" alt=""> <img src="imagens/c.png" alt="" role="presentation"> ![Mapa](imagens/d.png)'
+    const texto = [
+      '![](imagens/a.png) <img src="imagens/b.png" alt=""> <img src="imagens/c.png" alt="" role="presentation"> ![Mapa](imagens/d.png)',
+      '<img src="imagens/e.png" aria-labelledby="leg-e"> <span id="leg-e">Planta da escola</span> <img src="imagens/f.png" aria-labelledby="nao-existe">',
+    ].join(' ')
     const leitor = parse(markdownToHtml(texto, { leitor: true }))
     const alts = Array.from(leitor.querySelectorAll('img')).map((img) => img.getAttribute('alt'))
-    expect(alts).toEqual([ROTULO_IMAGEM_SEM_DESCRICAO, ROTULO_IMAGEM_SEM_DESCRICAO, '', 'Mapa'])
-    expect(checkContentA11y(texto).map((item) => item.trecho)).toEqual(['imagens/a.png', 'imagens/b.png'])
+    expect(alts).toEqual([ROTULO_IMAGEM_SEM_DESCRICAO, ROTULO_IMAGEM_SEM_DESCRICAO, '', 'Mapa', 'Planta da escola', ROTULO_IMAGEM_SEM_DESCRICAO])
+    expect(checkContentA11y(texto).map((item) => item.trecho)).toEqual(['imagens/a.png', 'imagens/b.png', 'imagens/f.png'])
   })
 
   // As apostilas de content/ passam pelo modo leitor no contentCorpus.test.js (UC-CONTEUDO-003);
@@ -316,5 +408,38 @@ describe('[UC-MATERIAL-001] o verificador, o leitor do aluno e o manual dizem o 
     expect(boa).not.toBeNull()
     expect(checkContentA11y(boa[1])).toEqual([])
     for (const marca of ['role="none"', 'aria-hidden="true"', 'kind="captions"', '.vtt']) expect(secao).toContain(marca)
+    // O manual avisa que a importação ainda não leva a legenda até o vídeo e diz o que fazer
+    // enquanto isso (o teste de baixo confere o que a importação faz).
+    expect(secao).toMatch(/importação da pasta ainda não leva a legenda/)
+    expect(secao).toMatch(/Transcrição do vídeo/)
+  })
+
+  it('o que o manual diz da legenda na importação da pasta é o que acontece, e o verificador aponta no texto importado', async () => {
+    const apostila = [
+      '# Aula',
+      '',
+      '<video src="anexos/aula.mp4" controls>',
+      '<track src="anexos/aula.vtt" kind="captions" srclang="pt" label="Português">',
+      '</video>',
+    ].join('\n')
+    const enc = (value) => new TextEncoder().encode(value)
+    const pasta = {
+      'unidade/SA1/apostila.md': enc(apostila),
+      'unidade/SA1/anexos/aula.mp4': new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0, 0, 0, 0]),
+      'unidade/SA1/anexos/aula.vtt': enc('WEBVTT\n\n00:00.000 --> 00:02.000\nOlá, turma!\n'),
+    }
+    // Na pasta, o vídeo tem legenda.
+    expect(checkContentA11y(apostila)).toEqual([])
+    const plano = await planUnitPackage(sourceFromMap(pasta, { name: 'unidade.zip' }), { now: 0 })
+    // O .vtt vai para a Biblioteca dentro de um ZIP (manual, seção 17, regra 5)...
+    expect(plano.report.avisos.find((aviso) => aviso.codigo === 'compactado').mensagem).toContain('aula.vtt')
+    // ...e o <track> da apostila importada aponta para o ZIP: o vídeo fica sem legenda, e o
+    // verificador diz isso no texto que o aluno vai ler. Quando a importação levar a legenda,
+    // este teste falha: mude o manual junto (seção 20, "Legenda no vídeo com fala").
+    const importada = new TextDecoder().decode(plano.files.find((file) => file.caminho.startsWith('conteudo/')).data)
+    expect(importada).toMatch(/<track src="\/uploads\/[^"]+\.zip" kind="captions"/)
+    expect(checkContentA11y(importada)).toEqual([
+      { tipo: 'video_sem_legenda', mensagem: expect.stringContaining('não é um arquivo .vtt'), trecho: expect.stringMatching(/^\/uploads\/.+\.mp4$/), linha: 3 },
+    ])
   })
 })

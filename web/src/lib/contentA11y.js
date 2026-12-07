@@ -60,6 +60,23 @@ function shorten(value) {
   return text.length > TRECHO_MAX ? `${text.slice(0, TRECHO_MAX - 1).trimEnd()}…` : text
 }
 
+// O texto que a imagem tem para o leitor de tela (a marca de decorativa não entra aqui): o
+// alt, o aria-label ou o texto dos elementos que o aria-labelledby cita, como no HTML escrito
+// à mão ou vindo de outro programa ('<img aria-labelledby="leg1">' com '<figcaption
+// id="leg1">'). Vazio quando a imagem não tem nenhum dos três.
+export function imageTextAlternative(img) {
+  if (!img || typeof img.getAttribute !== 'function') return ''
+  const own = collapse(img.getAttribute('alt')) || collapse(img.getAttribute('aria-label'))
+  if (own) return own
+  const doc = img.ownerDocument
+  const ids = collapse(img.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+  if (!doc || !ids.length) return ''
+  return collapse(ids.map((id) => {
+    const target = doc.getElementById(id)
+    return target && target !== img ? target.textContent : ''
+  }).join(' '))
+}
+
 function decoded(value) {
   try { return decodeURI(value) } catch { return value }
 }
@@ -73,30 +90,41 @@ function addressOf(value) {
 }
 
 // --- Descrição que é nome de arquivo --------------------------------------------------------
-// - 'IMG_2031.jpg', 'foto1.png', 'imagens/mapa.svg': uma palavra só que termina numa
-//   extensão de imagem;
-// - 'IMG_2031', 'DSC-0042', 'PXL_20240101_123456', 'foto1', 'imagem2': o nome que a câmera
-//   ou o celular dão, uma palavra só;
+// - o que termina numa extensão de imagem: 'IMG_2031.jpg', 'imagens/mapa.svg' e também os
+//   nomes com espaço, parêntese e acento que o computador e o celular dão ('foto da
+//   aula.jpg', 'Foto 1.png', 'image (1).png', 'Captura de Tela 2024-01-01 às
+//   10.22.33.png', 'WhatsApp Image 2024-01-01 at 10.22.33.jpeg'). É o caso do Editor, que
+//   escreve '![<nome do arquivo>](/uploads/...)': o servidor guarda a imagem com outro nome
+//   ('/uploads/1796623714631-271034025.png'), e a comparação com o nome do src (último
+//   item) não pegaria. Fica de fora o que um nome de arquivo não tem: dois-pontos, aspas,
+//   '?', '*', '<', '>' e '|' ('Figura 1: logo.png') e o espaço logo antes do ponto ('Logo
+//   no formato .png');
+// - 'IMG_2031', 'DSC-0042', 'PXL_20240101_123456', 'IMG-20240101-WA0001', 'foto1',
+//   'imagem2', 'image (1)', 'IMG_2031 (2)': o nome que a câmera ou o celular dão, sem a
+//   extensão, com ou sem o '(1)' da cópia;
 // - 'Screenshot 2024-01-01 at 10.22.33', 'Captura de Tela 2024-01-01 às 10.22.33',
-//   'WhatsApp Image 2024-01-01 at 10.22.33', 'Imagem do WhatsApp de 2024-01-01 à(s)
-//   10.22.33': o nome da captura de tela ou da foto do WhatsApp, só com data e hora
-//   ('Captura de tela do painel' é descrição e passa);
-// - a descrição igual ao nome do arquivo da própria imagem, com ou sem a extensão (o Editor
-//   antigo escrevia o nome do arquivo).
+//   'Captura de tela 2024-01-01 102233', 'Screenshot_20240101-102233_Chrome', 'WhatsApp
+//   Image 2024-01-01 at 10.22.33_a1b2c3d4', 'Imagem do WhatsApp de 2024-01-01 à(s)
+//   10.22.33': o nome da captura de tela ou da foto do WhatsApp, só com data, hora, o
+//   '_<código>' do fim e a extensão ('Captura de tela do painel' é descrição e passa);
+// - a descrição igual ao nome do arquivo da própria imagem, com ou sem a extensão.
+// Texto com mais de 120 caracteres é frase, não nome de arquivo (só a última regra vale).
 const IMAGE_EXTENSION = '(?:png|jpe?g|jfif|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)'
-const FILE_NAME_RE = new RegExp(`^\\S+\\.${IMAGE_EXTENSION}$`, 'i')
-const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dscf|pxl|mvimg|vid|foto|photo|image|imagem)[_-]?\d[\w-]*$/i
-const CAPTURE_NAME_RE = /^(?:screenshot|captura de tela|whatsapp image|imagem do whatsapp)(?:[\s\d_.:,()-]|at|às|as|à|de|s)*$/i
+const FILE_NAME_RE = new RegExp(`^(?:[a-z]:[\\\\/])?[^:*?"<>|]*[^\\s:*?"<>|]\\.${IMAGE_EXTENSION}$`, 'i')
+const CAMERA_NAME_RE = /^(?:img|dsc|dscn|dscf|pxl|mvimg|vid|foto|photo|image|imagem)(?:[_-]?\d[\w-]*(?:\s*\(\d+\))?|\s*\(\d+\))$/i
+const CAPTURE_NAME_RE = new RegExp('^(?:screenshot|screen shot|captura de tela|captura de ecrã|whatsapp image|imagem do whatsapp)'
+  + `(?:[\\s\\d_.:,()-]|at|as|à|de|s|am|pm)*(?:_[a-z0-9][\\w.-]*)?(?:\\.${IMAGE_EXTENSION})?$`, 'i')
+const FILE_NAME_MAX = 120
 
 function fileNameOf(src) {
   const path = addressOf(src).split(/[?#]/)[0]
-  return path.slice(path.lastIndexOf('/') + 1)
+  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
 }
 
 export function altLooksLikeFileName(alt, src = '') {
   const text = collapse(alt)
   if (!text) return false
-  if (FILE_NAME_RE.test(text) || CAMERA_NAME_RE.test(text) || CAPTURE_NAME_RE.test(text)) return true
+  if (text.length <= FILE_NAME_MAX && (FILE_NAME_RE.test(text) || CAMERA_NAME_RE.test(text) || CAPTURE_NAME_RE.test(text))) return true
   const name = fileNameOf(src).toLowerCase()
   if (!name) return false
   const lower = text.toLowerCase()
@@ -197,8 +225,7 @@ function lineOf(starts, offset) {
 
 function imageFinding(img) {
   if (isDecorativeImage(img)) return null
-  // aria-label também dá nome à imagem (HTML escrito à mão ou vindo de outro programa).
-  const alt = collapse(img.getAttribute('alt')) || collapse(img.getAttribute('aria-label'))
+  const alt = imageTextAlternative(img)
   const trecho = shorten(addressOf(img.getAttribute('src')))
   if (!alt) {
     return {
@@ -257,9 +284,12 @@ function tableFinding(table) {
 
 // Legenda que vale: <track> filho do vídeo, com arquivo, do tipo captions ou subtitles (sem
 // kind, o navegador entende subtitles; kind com outro valor é descrição, capítulos ou
-// metadados, que não são legenda).
-function hasCaptions(video) {
-  return Array.from(video.children).some((child) => {
+// metadados, que não são legenda), num arquivo .vtt (ou num endereço sem extensão). O
+// navegador só mostra legenda em WebVTT: o <track> de um .srt (o formato de legenda mais
+// comum) ou de um .zip (o que a importação da pasta faz hoje com o .vtt de anexos/) fica
+// mudo, e o vídeo conta como sem legenda.
+function captionTracks(video) {
+  return Array.from(video.children).filter((child) => {
     if (child.tagName !== 'TRACK' || !collapse(child.getAttribute('src'))) return false
     if (!child.hasAttribute('kind')) return true
     const kind = String(child.getAttribute('kind')).trim().toLowerCase()
@@ -267,13 +297,23 @@ function hasCaptions(video) {
   })
 }
 
+function isWebVtt(track) {
+  const name = fileNameOf(track.getAttribute('src'))
+  const dot = name.lastIndexOf('.')
+  return dot <= 0 || name.slice(dot).toLowerCase() === '.vtt'
+}
+
 function videoFinding(video) {
-  if (hasCaptions(video)) return null
+  const tracks = captionTracks(video)
+  if (tracks.some(isWebVtt)) return null
   const source = Array.from(video.children).find((child) => child.tagName === 'SOURCE' && collapse(child.getAttribute('src')))
   const src = collapse(video.getAttribute('src')) ? video.getAttribute('src') : (source ? source.getAttribute('src') : '')
+  const outro = tracks.length ? shorten(fileNameOf(tracks[0].getAttribute('src'))) : ''
   return {
     tipo: 'video_sem_legenda',
-    mensagem: 'Vídeo sem legenda. Se ele tem fala, ponha junto o arquivo de legenda (.vtt), para quem não ouve acompanhar.',
+    mensagem: outro
+      ? `Vídeo sem legenda que o navegador mostre: a legenda "${outro}" não é um arquivo .vtt. Converta a legenda para .vtt (WebVTT), o único formato de legenda que o navegador mostra no vídeo.`
+      : 'Vídeo sem legenda. Se ele tem fala, ponha junto o arquivo de legenda (.vtt), para quem não ouve acompanhar.',
     trecho: shorten(addressOf(src)),
   }
 }

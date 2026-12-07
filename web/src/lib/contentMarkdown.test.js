@@ -725,6 +725,16 @@ describe('[UC-LEITOR-006] modo leitor: "Imagem sem descrição" e a imagem decor
     expect(leitor.querySelector('img[src="/imagens/icone.png"]').getAttribute('aria-hidden')).toBe('true')
   })
 
+  it('a imagem com aria-labelledby que cita um texto fica com esse texto; a citação de id que não existe ganha o rótulo', () => {
+    const html = markdownToHtml([
+      '<figure><img src="imagens/mapa.png" aria-labelledby="leg-mapa"><figcaption id="leg-mapa">Mapa das regiões</figcaption></figure>',
+      '',
+      '<img src="imagens/sumiu.png" aria-labelledby="nao-existe"> <img src="imagens/vazio.png" aria-labelledby="vazio"><span id="vazio"> </span>',
+    ].join('\n'), { leitor: true })
+    expect(alts(html)).toEqual(['Mapa das regiões', 'Imagem sem descrição', 'Imagem sem descrição'])
+    expect(doc(html).querySelector('img[src="/imagens/mapa.png"]').getAttribute('aria-labelledby')).toBe('leg-mapa')
+  })
+
   it('o modo padrão (Editor, ajuda, tarefas) e a questão de prova não mudam: alt vazio, e o Markdown salvo não ganha o rótulo', () => {
     // (O DOMPurify já tira o espaço das pontas do alt.)
     expect(alts(markdownToHtml(TEXTO))).toEqual(['', '', '', '', '', '', '', 'Mapa do Brasil', 'Logo da escola', ''])
