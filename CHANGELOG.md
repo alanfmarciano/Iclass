@@ -4,7 +4,14 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
-Nada ainda: o que ficar pronto depois da 3.1.0 aparece aqui.
+### Menu, casca e formulários do painel
+
+- A aba do navegador mostra o nome da tela e o da escola ("Chamada · Escola Técnica Modelo"), no painel e no portal do aluno. Antes era sempre o nome da escola, e com várias abas abertas não dava para achar a da Chamada.
+- Novo link "Ir para o conteúdo", o primeiro do Tab em todas as telas: quem usa só o teclado chega à página sem passar pelo menu inteiro.
+- Depois de escolher uma tela no menu, o leitor de tela lê o título da página nova (o foco vai para o título, e não fica parado no menu).
+- Menu do celular (e da tela com zoom grande): o botão diz se o menu está aberto, o foco entra no menu ao abrir e não escapa para a página atrás, e o Esc fecha e volta ao botão.
+- Correção: quem abria o IClass numa janela estreita e depois a alargava ficava com o menu lateral à vista, mas sem responder a clique nem ao teclado, até recarregar a página.
+- Correção: a animação de entrada das telas deixava as janelas e avisos presos ao rodapé limitados à área do conteúdo (o fundo escurecido de uma janela não cobria o menu lateral).
 
 ## 3.1.0 · 01/12/2026
 

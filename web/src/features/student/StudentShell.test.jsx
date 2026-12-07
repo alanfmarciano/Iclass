@@ -44,6 +44,8 @@ import { UnsavedChangesDialog } from '../../components/ui/UnsavedChangesDialog'
 import { resetClientErrorReportsForTests } from '../../lib/clientErrors'
 import { resetPrivacyGateCache } from './StudentPrivacyGate'
 import { resetMessageCountForTests } from '../../lib/messageCounter'
+import { setBrandName } from '../../lib/pageTitle'
+import userEvent from '@testing-library/user-event'
 
 function renderPortal(child = <p>Início do aluno</p>) {
   return render(
@@ -367,4 +369,146 @@ describe('[UC-CADERNO-003] portal do aluno · Sair e Trocar curso/turma esperam 
     fireEvent.click(screen.getByRole('button', { name: 'Trocar curso/turma' }))
     expect(authMock.setActiveClass).toHaveBeenCalledWith(null)
   })
+})
+
+// Fase 4, B1 (G2-S5; ACS-X1, ACS-18, ACS-11): a casca do aluno acompanha a largura, o menu do
+// celular tem estado, foco e Esc, e as páginas ganham título na aba e foco no título.
+function fakeViewport(desktop) {
+  const listeners = new Set()
+  let matches = desktop
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    media: query,
+    get matches() { return matches },
+    addEventListener: (type, cb) => { if (type === 'change') listeners.add(cb) },
+    removeEventListener: (type, cb) => { if (type === 'change') listeners.delete(cb) },
+  }))
+  return {
+    set(value) {
+      matches = value
+      act(() => { listeners.forEach((cb) => cb({ matches: value })) })
+    },
+  }
+}
+
+function renderComPaginas(path = '/aluno') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/aluno" element={<StudentShell />}>
+          <Route index element={<h1>Início do aluno</h1>} />
+          <Route path="provas" element={<><h1>Provas</h1><button type="button">Abrir prova</button></>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+describe('[UC-CASCA-011] portal do aluno · menu que acompanha a largura (ACS-X1)', () => {
+  it('aberto a 700 px e alargado: o menu lateral perde o inert e o aria-hidden, e o link funciona', () => {
+    const tela = fakeViewport(false)
+    renderComPaginas()
+    const menu = document.getElementById('menu-principal')
+    expect(menu).toHaveAttribute('aria-label', 'Menu principal')
+    expect(menu).toHaveAttribute('inert')
+    expect(menu).toHaveAttribute('aria-hidden', 'true')
+    tela.set(true)
+    expect(menu).not.toHaveAttribute('inert')
+    expect(menu).not.toHaveAttribute('aria-hidden')
+    fireEvent.click(within(menu).getByRole('link', { name: 'Provas' }))
+    expect(screen.getByRole('button', { name: 'Abrir prova' })).toBeInTheDocument()
+  })
+
+  it('gaveta aberta e janela alargada: some o fundo escuro; estreitar de novo não reabre a gaveta', () => {
+    const tela = fakeViewport(false)
+    renderComPaginas()
+    fireEvent.click(screen.getByRole('button', { name: 'Menu' }))
+    expect(screen.getByRole('button', { name: 'Fechar menu' })).toBeInTheDocument()
+    tela.set(true)
+    expect(screen.queryByRole('button', { name: 'Fechar menu' })).toBeNull()
+    tela.set(false)
+    expect(screen.queryByRole('button', { name: 'Fechar menu' })).toBeNull()
+    expect(document.getElementById('menu-principal')).toHaveAttribute('inert')
+  })
+})
+
+describe('[UC-CASCA-012] portal do aluno · botão Menu com estado, foco no menu e Esc (ACS-18)', () => {
+  it('aria-expanded e aria-controls; foco no primeiro link; Tab preso na gaveta; Esc fecha e devolve o foco', async () => {
+    fakeViewport(false)
+    authMock.classes = [{ name: '1DES', courseId: 'curso' }, { name: '2DES', courseId: 'curso' }]
+    const user = userEvent.setup()
+    renderComPaginas()
+    const botao = screen.getByRole('button', { name: 'Menu' })
+    expect(botao).toHaveAttribute('aria-expanded', 'false')
+    expect(botao).toHaveAttribute('aria-controls', 'menu-principal')
+    await user.click(botao)
+    expect(botao).toHaveAttribute('aria-expanded', 'true')
+    // O primeiro link (Início), não o "Trocar curso/turma" que vem antes dele.
+    expect(screen.getByRole('link', { name: 'Início' })).toHaveFocus()
+    // O resto da tela fica inerte com a gaveta aberta.
+    expect(screen.getByRole('main', { hidden: true }).parentElement).toHaveAttribute('inert')
+    // Shift+Tab a partir do primeiro link vai para o "Trocar curso/turma"; mais um, dá a volta.
+    await user.tab({ shift: true })
+    expect(screen.getByRole('button', { name: 'Trocar curso/turma' })).toHaveFocus()
+    await user.tab({ shift: true })
+    const menu = screen.getByRole('complementary', { name: 'Menu principal' })
+    expect(menu).toContainElement(document.activeElement)
+    await user.keyboard('{Escape}')
+    expect(botao).toHaveAttribute('aria-expanded', 'false')
+    expect(botao).toHaveFocus()
+    expect(screen.getByRole('main').parentElement).not.toHaveAttribute('inert')
+  })
+})
+
+describe('[UC-CASCA-012] portal do aluno · "Sair" pela gaveta com anotação não salva', () => {
+  it('no celular, o diálogo da guarda que abre por cima da gaveta fica com o teclado (Tab e Esc não voltam ao menu)', async () => {
+    fakeViewport(false)
+    const user = userEvent.setup()
+    function CadernoPendente() {
+      const guard = useUnsavedChangesGuard({ when: true })
+      return <UnsavedChangesDialog {...guard} title="Você tem anotações não salvas" />
+    }
+    render(
+      <MemoryRouter initialEntries={['/aluno/caderno']}>
+        <Routes>
+          <Route path="/aluno" element={<StudentShell />}>
+            <Route path="caderno" element={<CadernoPendente />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    await user.click(screen.getByRole('button', { name: 'Sair' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Você tem anotações não salvas' })
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement))
+    await user.tab()
+    expect(dialog).toContainElement(document.activeElement)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(authMock.logout).not.toHaveBeenCalled()
+  })
+})
+
+describe('[UC-CASCA-013] portal do aluno · título da aba, "Ir para o conteúdo" e foco no título (ACS-11)', () => {
+  afterEach(() => setBrandName(''))
+
+  for (const preset of ['classic', 'lumen']) {
+    it(`no visual ${preset}, a aba diz "Provas · Escola", o link de pular leva ao <main id="conteudo"> e trocar de página leva o foco ao h1`, async () => {
+      branding.interfacePreset = preset
+      fakeViewport(true)
+      setBrandName('Escola Aurora')
+      const user = userEvent.setup()
+      renderComPaginas()
+      expect(document.title).toBe('Início · Escola Aurora')
+      await user.tab()
+      expect(screen.getByRole('link', { name: 'Ir para o conteúdo' })).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(screen.getByRole('main')).toHaveAttribute('id', 'conteudo')
+      expect(screen.getByRole('main')).toHaveFocus()
+
+      const links = screen.getAllByRole('link', { name: 'Provas' })
+      await user.click(links[0])
+      expect(document.title).toBe('Provas · Escola Aurora')
+      expect(screen.getByRole('heading', { level: 1, name: 'Provas' })).toHaveFocus()
+    })
+  }
 })

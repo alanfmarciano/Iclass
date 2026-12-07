@@ -9,7 +9,9 @@ import { adminMessageCount, setMessageCount, useMessageCountScope } from '../../
 import { accountRoleLabel, isFullAdmin } from '../../lib/adminPermissions'
 import { cn } from '../../lib/cn'
 
-export function Topbar({ onMenu, breadcrumb }) {
+// menuButtonProps (fase 4, B1; ACS-18): aria-expanded e aria-controls do botão Menu, vindos do
+// useShellMenu da casca.
+export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
   const { auth, logout, clearActiveWorkspace } = useAuth()
   const workspace = auth.activeWorkspace
   const openNotification = useAdminNotificationOpener()
@@ -18,7 +20,7 @@ export function Topbar({ onMenu, breadcrumb }) {
 
   return (
     <header className="glass-panel z-20 flex h-[72px] shrink-0 items-center gap-2 border-x-0 border-t-0 px-4 md:px-7">
-      <button onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text md:hidden" aria-label="Menu"><Menu size={21} /></button>
+      <button type="button" onClick={onMenu} {...(menuButtonProps || {})} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text md:hidden" aria-label="Menu"><Menu size={21} aria-hidden="true" /></button>
       {/* A trilha e o botão da turma encolhem (texto com "...") quando a fonte da raiz cresce
           (F2b, rodada 2): com a letra em rem, a 1024 px e a fonte em 125% os botões da direita
           passavam da borda e a página rolava para o lado. */}

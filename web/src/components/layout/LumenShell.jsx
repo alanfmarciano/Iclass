@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef } from 'react'
 import { NavLink } from 'react-router-dom'
 import { GraduationCap, LogOut, Menu, X } from 'lucide-react'
 import { ThemeToggle } from '../ui/ThemeToggle'
@@ -6,6 +6,11 @@ import { cn } from '../../lib/cn'
 import { ConnectionStatus } from './ConnectionStatus'
 import { AccountMenu } from './AccountMenu'
 import { navBadgeLabel } from '../../lib/messageCounter'
+import { useShellMenu } from '../../hooks/useShellMenu'
+import { MAIN_CONTENT_ID, skipToContent, useRouteFocus } from '../../hooks/useRouteFocus'
+
+// Painel "Todos os módulos" (camada por cima da página em qualquer largura).
+const LUMEN_MENU_ID = 'lumen-navigation-panel'
 
 function initials(value = '') {
   return value
@@ -53,10 +58,15 @@ export function LumenShell({
   searchAction = null,
   children,
 }) {
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuTriggerRef = useRef(null)
-  const closeButtonRef = useRef(null)
-  const menuPanelRef = useRef(null)
+  // Menu completo (fase 4, B1 = G2-S5; ACS-18): o mesmo useShellMenu das outras cascas. Ao
+  // abrir, foco no primeiro link; Tab preso no painel; Esc, o X e o fundo fecham e devolvem o
+  // foco ao botão que abriu (o do topo ou o "Mais"); trocar de página fecha. O conteúdo fica
+  // em <main id="conteudo">, alvo do "Ir para o conteúdo", e recebe o foco no título depois
+  // de trocar de página (useRouteFocus).
+  const menu = useShellMenu({ pathname, panelId: LUMEN_MENU_ID })
+  const menuOpen = menu.open
+  const mainRef = useRef(null)
+  useRouteFocus(pathname, mainRef)
   const allItems = useMemo(() => navGroups.flatMap((group) => group.items), [navGroups])
   const primaryItems = allItems.slice(0, 4)
   // Número de algum item que só está no menu completo (Mensagens, Matrículas): o botão
@@ -77,44 +87,9 @@ export function LumenShell({
   const onSearchPage = !!(searchAction && pathname === searchAction.to)
   const activeLabel = onSearchPage ? searchAction.text : activeItem?.text
 
-  const closeMenu = (restoreFocus = true) => {
-    setMenuOpen(false)
-    if (restoreFocus) window.setTimeout(() => menuTriggerRef.current?.focus(), 0)
-  }
-
-  const toggleMenu = (event) => {
-    menuTriggerRef.current = event.currentTarget
-    setMenuOpen((value) => !value)
-  }
-
-  const openMenu = (event) => {
-    menuTriggerRef.current = event.currentTarget
-    setMenuOpen(true)
-  }
-
-  useEffect(() => {
-    if (!menuOpen) return undefined
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') closeMenu()
-      if (event.key === 'Tab') {
-        const focusable = [...(menuPanelRef.current?.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])') || [])]
-        if (!focusable.length) return
-        const first = focusable[0]
-        const last = focusable[focusable.length - 1]
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    closeButtonRef.current?.focus()
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [menuOpen])
-
-  useEffect(() => setMenuOpen(false), [pathname])
-
   return (
     <div className="lumen-shell app-canvas h-full text-text">
-      <a className="lumen-skip-link" href="#lumen-main" aria-hidden={menuOpen ? 'true' : undefined} tabIndex={menuOpen ? -1 : undefined}>Ir para o conteúdo</a>
+      <a className="lumen-skip-link" href={`#${MAIN_CONTENT_ID}`} onClick={skipToContent} aria-hidden={menuOpen ? 'true' : undefined} tabIndex={menuOpen ? -1 : undefined}>Ir para o conteúdo</a>
 
       {banner}
       <header className="lumen-topbar" aria-hidden={menuOpen ? 'true' : undefined} inert={menuOpen ? '' : undefined}>
@@ -181,9 +156,8 @@ export function LumenShell({
           <button
             type="button"
             className={cn('lumen-icon-button lumen-menu-trigger', menuOpen && 'is-active')}
-            onClick={toggleMenu}
-            aria-expanded={menuOpen}
-            aria-controls="lumen-navigation-panel"
+            onClick={menu.toggleMenu}
+            {...menu.triggerProps}
             aria-label={hiddenBadge > 0 ? 'Abrir todos os módulos (há novidades no menu)' : 'Abrir todos os módulos'}
           >
             <Menu size={20} />
@@ -194,11 +168,11 @@ export function LumenShell({
 
       {menuOpen && (
         <div className="lumen-menu-layer">
-          <button type="button" className="lumen-menu-backdrop" onClick={() => closeMenu()} aria-hidden="true" tabIndex="-1" />
-          <aside ref={menuPanelRef} id="lumen-navigation-panel" className="lumen-menu-panel" role="dialog" aria-modal="true" aria-label="Todos os módulos">
+          <button type="button" className="lumen-menu-backdrop" onClick={() => menu.closeMenu()} aria-hidden="true" tabIndex="-1" />
+          <aside ref={menu.panelRef} id={LUMEN_MENU_ID} className="lumen-menu-panel" role="dialog" aria-modal="true" aria-label="Todos os módulos">
             <div className="lumen-menu-head">
               <div><span>Menu completo</span><strong>{activeLabel || conceptLabel}</strong></div>
-              <button ref={closeButtonRef} type="button" className="lumen-icon-button" onClick={() => closeMenu()} aria-label="Fechar menu"><X size={20} /></button>
+              <button type="button" className="lumen-icon-button" onClick={() => menu.closeMenu()} aria-label="Fechar menu"><X size={20} aria-hidden="true" /></button>
             </div>
             <nav className="lumen-menu-groups" aria-label="Todos os módulos">
               {navGroups.map((group) => (
@@ -209,7 +183,7 @@ export function LumenShell({
                       key={item.to}
                       to={item.to}
                       end={item.end}
-                      onClick={() => closeMenu(false)}
+                      onClick={() => menu.closeMenu({ restoreFocus: false })}
                       className={({ isActive }) => cn('lumen-menu-link', isActive && 'is-active')}
                     >
                       <span className="lumen-menu-icon"><item.icon size={17} aria-hidden="true" /></span>
@@ -228,7 +202,7 @@ export function LumenShell({
         </div>
       )}
 
-      <main id="lumen-main" className="lumen-main" tabIndex="-1" aria-hidden={menuOpen ? 'true' : undefined} inert={menuOpen ? '' : undefined}>
+      <main id={MAIN_CONTENT_ID} ref={mainRef} className="lumen-main" tabIndex={-1} aria-hidden={menuOpen ? 'true' : undefined} inert={menuOpen ? '' : undefined}>
         <div className="lumen-page-context" aria-hidden="true">
           <span>{conceptLabel}</span>
           <strong>{activeLabel || 'Visão geral'}</strong>
@@ -251,10 +225,9 @@ export function LumenShell({
         ))}
         <button
           type="button"
-          onClick={openMenu}
+          onClick={menu.openMenu}
           className={cn('relative', menuOpen && 'is-active')}
-          aria-expanded={menuOpen}
-          aria-controls="lumen-navigation-panel"
+          {...menu.triggerProps}
         >
           <Menu size={20} aria-hidden="true" />
           <span>Mais</span>

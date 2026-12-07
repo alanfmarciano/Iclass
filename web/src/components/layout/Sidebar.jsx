@@ -7,6 +7,7 @@ import { useBranding } from '../../context/BrandingProvider'
 import { useApi } from '../../hooks/useApi'
 import { ConnectionStatus } from './ConnectionStatus'
 import { navBadgeLabel, useMessageCount } from '../../lib/messageCounter'
+import { SHELL_MENU_ID } from '../../hooks/useShellMenu'
 
 // Ajuda (fase 3, A1 / P6-S9, OPS-13): o último grupo dos dois menus, para toda conta do
 // painel (sem permissão própria). /ajuda abre com ou sem curso escolhido
@@ -90,7 +91,11 @@ export function getAdminNavGroups(auth, pendingEnrollments = 0, newMessages = 0)
     .filter((group) => group.items.length > 0)
 }
 
-export function Sidebar({ open, onNavigate }) {
+// open: o menu está à vista e usável (fixo na lateral a partir de 768 px, ou a gaveta aberta
+// no celular). Fechado, a gaveta fica fora da tela, inerte e escondida do leitor de tela; a
+// casca recalcula a cada mudança de largura (fase 4, B1; ACS-X1: antes o menu ficava inerte
+// depois de alargar a janela). panelRef: o useShellMenu prende o foco aqui com a gaveta aberta.
+export function Sidebar({ open, onNavigate, panelRef = null }) {
   const { auth } = useAuth()
   const { branding } = useBranding()
   const logo = branding?.logoLightUrl || branding?.logoDarkUrl || ''
@@ -102,7 +107,7 @@ export function Sidebar({ open, onNavigate }) {
   const visibleGroups = getAdminNavGroups(auth, enrollments.data?.pendingCount || 0, newMessages)
 
   return (
-    <aside aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined} className={cn('fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col overflow-hidden border-r border-border bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0', open ? 'translate-x-0' : '-translate-x-full')}>
+    <aside id={SHELL_MENU_ID} ref={panelRef} aria-label="Menu principal" aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined} className={cn('fixed inset-y-0 left-0 z-40 flex w-[272px] shrink-0 flex-col overflow-hidden border-r border-border bg-[var(--sidebar)] backdrop-blur-2xl transition-transform duration-300 md:static md:translate-x-0', open ? 'translate-x-0' : '-translate-x-full')}>
       <div className="flex h-[72px] items-center gap-3 border-b border-border px-5">
         {logo ? <img src={logo} alt={brandName} className="h-9 max-w-[165px] object-contain" /> : (
           <>

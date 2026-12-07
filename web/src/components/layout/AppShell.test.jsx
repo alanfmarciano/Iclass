@@ -1,18 +1,24 @@
 import { lazy } from 'react'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, NavLink, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AppShell, breadcrumbFor } from './AppShell'
+import { AppShell, breadcrumbFor, shellPageTitleFor } from './AppShell'
+import { PageHeader } from '../ui/PageHeader'
+import { setBrandName } from '../../lib/pageTitle'
 
 vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ interfacePreset: 'classic' }) }))
 const reported = vi.hoisted(() => ({ calls: [] }))
 vi.mock('../../lib/clientErrors', () => ({ reportClientError: (...args) => { reported.calls.push(args) } }))
 vi.mock('../../features/admin/AdminCourseGate', () => ({ AdminCourseGate: ({ children }) => children }))
-vi.mock('./Topbar', () => ({ Topbar: ({ onMenu }) => <button type="button" onClick={onMenu}>Abrir menu</button> }))
+vi.mock('./Topbar', () => ({ Topbar: ({ onMenu, menuButtonProps }) => <button type="button" onClick={onMenu} {...menuButtonProps}>Abrir menu</button> }))
+// Menu lateral de mentira com a mesma regra do de verdade (Sidebar.jsx): fechado, fica inerte
+// e escondido do leitor de tela; o id e o painel do foco preso vêm da casca.
 vi.mock('./Sidebar', () => ({
-  Sidebar: ({ open, onNavigate }) => (
-    <aside data-testid="sidebar" data-open={open ? 'true' : 'false'}>
+  Sidebar: ({ open, onNavigate, panelRef }) => (
+    <aside data-testid="sidebar" id="menu-principal" ref={panelRef} data-open={open ? 'true' : 'false'} aria-hidden={!open ? 'true' : undefined} inert={!open ? '' : undefined}>
       <NavLink to="/sistema" onClick={onNavigate}>Sistema</NavLink>
       <NavLink to="/" onClick={onNavigate}>Dashboard</NavLink>
     </aside>
@@ -143,5 +149,161 @@ describe('AppShell · trilha do topo', () => {
     expect(breadcrumbFor('/resultados/abc')).toEqual(['Avaliações', 'Resultados'])
     expect(breadcrumbFor('/tarefasx')).toEqual(['IClass'])
     expect(breadcrumbFor('/qualquer')).toEqual(['IClass'])
+  })
+})
+
+// matchMedia de mentira que muda de valor e avisa quem ouve (janela que alarga ou estreita).
+function fakeViewport(desktop) {
+  const listeners = new Set()
+  let matches = desktop
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    media: query,
+    get matches() { return matches },
+    addEventListener: (type, cb) => { if (type === 'change') listeners.add(cb) },
+    removeEventListener: (type, cb) => { if (type === 'change') listeners.delete(cb) },
+  }))
+  return {
+    set(value) {
+      matches = value
+      act(() => { listeners.forEach((cb) => cb({ matches: value })) })
+    },
+  }
+}
+
+function renderShellComTitulos(path = '/') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/" element={<PageHeader title="Dashboard" />} />
+          <Route path="/sistema" element={<><PageHeader title="Sistema" /><button type="button">Limpar estado de prova</button></>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+// Fase 4, B1 (G2-S5; ACS-X1, ACS-18, ACS-11, ACS-08): casca do visual padrão acessível.
+describe('[UC-CASCA-007] AppShell · menu que acompanha a largura (ACS-X1)', () => {
+  afterEach(cleanup)
+
+  it('aberto a 700 px e alargado: o menu lateral fica usável (sem inert nem aria-hidden), sem recarregar', () => {
+    const tela = fakeViewport(false)
+    renderShell()
+    const menu = screen.getByTestId('sidebar')
+    expect(menu).toHaveAttribute('inert')
+    expect(menu).toHaveAttribute('aria-hidden', 'true')
+    tela.set(true)
+    expect(menu).toHaveAttribute('data-open', 'true')
+    expect(menu).not.toHaveAttribute('inert')
+    expect(menu).not.toHaveAttribute('aria-hidden')
+    // E o clique num link do menu funciona.
+    fireEvent.click(screen.getByRole('link', { name: 'Sistema' }))
+    expect(screen.getByRole('button', { name: 'Limpar estado de prova' })).toBeInTheDocument()
+  })
+
+  it('gaveta aberta no celular e janela alargada: a gaveta some (sem fundo escuro) e o menu fica fixo; estreitar de novo não reabre', async () => {
+    const tela = fakeViewport(false)
+    const user = userEvent.setup()
+    renderShell()
+    await user.click(screen.getByRole('button', { name: 'Abrir menu' }))
+    expect(screen.getByRole('button', { name: 'Fechar menu' })).toBeInTheDocument()
+    tela.set(true)
+    expect(screen.queryByRole('button', { name: 'Fechar menu' })).toBeNull()
+    expect(screen.getByTestId('sidebar')).not.toHaveAttribute('inert')
+    tela.set(false)
+    expect(screen.queryByRole('button', { name: 'Fechar menu' })).toBeNull()
+    expect(screen.getByTestId('sidebar')).toHaveAttribute('inert')
+  })
+})
+
+describe('[UC-CASCA-008] AppShell · botão Menu com estado, foco no menu e Esc (ACS-18)', () => {
+  afterEach(cleanup)
+
+  it('aria-expanded e aria-controls; abrir leva o foco ao primeiro link; Esc fecha e devolve o foco ao botão', async () => {
+    fakeViewport(false)
+    const user = userEvent.setup()
+    renderShell()
+    const botao = screen.getByRole('button', { name: 'Abrir menu' })
+    expect(botao).toHaveAttribute('aria-expanded', 'false')
+    expect(botao).toHaveAttribute('aria-controls', 'menu-principal')
+    await user.click(botao)
+    expect(botao).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('link', { name: 'Sistema' })).toHaveFocus()
+    // Com a gaveta aberta, o resto da tela fica inerte (o leitor de tela fica no menu).
+    expect(screen.getByRole('main', { hidden: true }).parentElement).toHaveAttribute('inert')
+    await user.tab()
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('link', { name: 'Sistema' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(botao).toHaveAttribute('aria-expanded', 'false')
+    expect(botao).toHaveFocus()
+    expect(screen.getByRole('main').parentElement).not.toHaveAttribute('inert')
+  })
+})
+
+describe('[UC-CASCA-009] AppShell · "Ir para o conteúdo", título da aba e foco no título (ACS-11)', () => {
+  afterEach(() => { cleanup(); setBrandName('') })
+
+  it('o primeiro Tab é "Ir para o conteúdo", que leva o foco ao <main id="conteudo">', async () => {
+    fakeViewport(true)
+    const user = userEvent.setup()
+    renderShellComTitulos()
+    await user.tab()
+    const pular = screen.getByRole('link', { name: 'Ir para o conteúdo' })
+    expect(pular).toHaveFocus()
+    expect(pular).toHaveAttribute('href', '#conteudo')
+    await user.keyboard('{Enter}')
+    const main = screen.getByRole('main')
+    expect(main).toHaveAttribute('id', 'conteudo')
+    expect(main).toHaveFocus()
+  })
+
+  it('o título da aba é o da tela com o nome da escola, e o foco vai para o h1 da tela nova', async () => {
+    fakeViewport(true)
+    setBrandName('Escola Aurora')
+    const user = userEvent.setup()
+    renderShellComTitulos()
+    expect(document.title).toBe('Dashboard · Escola Aurora')
+    // Abrir a casca não mexe no foco (o Tab começa pelo link de pular).
+    expect(document.body).toHaveFocus()
+    await user.click(screen.getByRole('link', { name: 'Sistema' }))
+    expect(document.title).toBe('Sistema · Escola Aurora')
+    expect(screen.getByRole('heading', { level: 1, name: 'Sistema' })).toHaveFocus()
+  })
+
+  it('a tela sem PageHeader fica com o nome da trilha do topo; endereço sem trilha, só a escola', () => {
+    expect(shellPageTitleFor('/alunos')).toBe('Alunos')
+    expect(shellPageTitleFor('/tarefas/nova')).toBe('Tarefas')
+    expect(shellPageTitleFor('/qualquer')).toBe('')
+    fakeViewport(true)
+    setBrandName('Escola Aurora')
+    renderShell()
+    expect(document.title).toBe('Dashboard · Escola Aurora')
+  })
+})
+
+// ACS-08: com 'both', o transform do fim da animação de entrada ficava valendo e prendia os
+// position: fixed da página (fundo de diálogo, aviso no rodapé) à coluna do conteúdo.
+describe('[UC-CASCA-010] animação de entrada sem transform depois do fim (ACS-08)', () => {
+  const css = (arquivo) => readFileSync(join(__dirname, arquivo), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+
+  it('.app-enter e .stagger-grid usam fill-mode backwards (index.css e lumen.css), nunca both ou forwards', () => {
+    const index = css('../../index.css')
+    const lumen = css('../../styles/lumen.css')
+    const regras = [
+      [index, /\.app-enter\s*\{([^}]*)\}/g],
+      [index, /\.stagger-grid\s*>\s*\*\s*\{([^}]*)\}/g],
+      [lumen, /\.app-enter\s*\{([^}]*)\}/g],
+    ]
+    for (const [arquivo, regra] of regras) {
+      const blocos = [...arquivo.matchAll(regra)].map((m) => m[1])
+      expect(blocos.length).toBeGreaterThan(0)
+      for (const corpo of blocos) {
+        expect(corpo).toMatch(/animation:[^;]*\bbackwards\b/)
+        expect(corpo).not.toMatch(/\b(?:both|forwards)\b/)
+      }
+    }
   })
 })

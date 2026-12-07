@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { LumenShell } from './LumenShell'
 import { getAdminNavGroups } from './Sidebar'
 
@@ -142,5 +143,84 @@ describe('[UC-CONTRASTE-013] visual Lumen · barra de baixo estreita', () => {
     links = within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getAllByRole('link')
     expect(links.map((link) => link.classList.contains('lumen-bottom-optional'))).toEqual([false, false, false, true])
     expect(links[2]).toHaveClass('is-active')
+  })
+})
+
+// Fase 4, B1 (G2-S5; ACS-18 e ACS-11): o menu completo do Lumen usa o mesmo useShellMenu das
+// outras cascas (foco no primeiro link, Tab preso, Esc devolve o foco a quem abriu, o do topo
+// ou o "Mais"), e o conteúdo fica em <main id="conteudo">, alvo do "Ir para o conteúdo",
+// com o foco no título depois de trocar de página.
+const NAV = [{ label: 'Aluno', items: [
+  { to: '/aluno', icon: () => null, text: 'Início', end: true },
+  { to: '/aluno/modulos', icon: () => null, text: 'Módulos' },
+  { to: '/aluno/biblioteca', icon: () => null, text: 'Biblioteca' },
+  { to: '/aluno/provas', icon: () => null, text: 'Provas' },
+  { to: '/aluno/atividades', icon: () => null, text: 'Atividades' },
+] }]
+
+function CascaLumen() {
+  const { pathname } = useLocation()
+  return <LumenShell navGroups={NAV} pathname={pathname} onLogout={() => {}}><Outlet /></LumenShell>
+}
+
+function renderLumen(path = '/aluno') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/aluno" element={<CascaLumen />}>
+          <Route index element={<h1>Início do aluno</h1>} />
+          <Route path="atividades" element={<h1>Atividades do aluno</h1>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+describe('[UC-CASCA-014] visual Lumen · menu completo, "Ir para o conteúdo" e foco no título', () => {
+  afterEach(() => cleanup())
+
+  it('abrir pelo botão do topo: foco no primeiro link do painel; Tab preso; Esc devolve o foco ao botão do topo', async () => {
+    const user = userEvent.setup()
+    renderLumen()
+    const topo = screen.getByRole('button', { name: 'Abrir todos os módulos' })
+    expect(topo).toHaveAttribute('aria-expanded', 'false')
+    expect(topo).toHaveAttribute('aria-controls', 'lumen-navigation-panel')
+    await user.click(topo)
+    const painel = screen.getByRole('dialog', { name: 'Todos os módulos' })
+    expect(within(painel).getByRole('link', { name: 'Início' })).toHaveFocus()
+    // Shift+Tab: o X de fechar; mais um: dá a volta até o fim do painel.
+    await user.tab({ shift: true })
+    expect(within(painel).getByRole('button', { name: 'Fechar menu' })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(painel).toContainElement(document.activeElement)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(topo).toHaveFocus()
+  })
+
+  it('abrir pelo "Mais" da barra de baixo: o X fecha e devolve o foco ao "Mais"', async () => {
+    const user = userEvent.setup()
+    renderLumen()
+    const mais = within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getByRole('button', { name: 'Mais' })
+    await user.click(mais)
+    expect(mais).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('button', { name: 'Fechar menu' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mais).toHaveFocus()
+  })
+
+  it('"Ir para o conteúdo" leva ao <main id="conteudo">; escolher uma página no menu fecha e leva o foco ao h1 dela', async () => {
+    const user = userEvent.setup()
+    renderLumen()
+    const pular = screen.getByRole('link', { name: 'Ir para o conteúdo' })
+    expect(pular).toHaveAttribute('href', '#conteudo')
+    await user.click(pular)
+    expect(screen.getByRole('main')).toHaveAttribute('id', 'conteudo')
+    expect(screen.getByRole('main')).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Abrir todos os módulos' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Todos os módulos' })).getByRole('link', { name: 'Atividades' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'Atividades do aluno' })).toHaveFocus()
   })
 })
