@@ -222,3 +222,62 @@ test('[UC-PRESENCA-005] feriado cadastrado hoje some do "Precisa de você" e a C
     const scroll = await page.evaluate(() => document.scrollingElement.scrollWidth);
     expect(scroll).toBeLessThanOrEqual(375);
 });
+
+// Chamada pelo teclado (fase 4, C8 = G2-S8; ACS-15, ACS-08): os atalhos só valem com o foco
+// numa linha da lista; o Concluir é o Modal comum (cobre a tela inteira, foco dentro, Esc
+// fecha) e o aviso de desfazer fica preso à janela, não ao conteúdo da página.
+test('[UC-CHAMADATECLA-109] atalhos só na lista, anúncio da mudança, Modal de Concluir e aviso de desfazer na janela', async ({ page }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAdminAndEnterWorkspace(page);
+    await page.getByRole('link', { name: 'Chamada', exact: true }).click();
+    await page.getByLabel('Data').fill('2026-07-15');
+    const alice = page.getByRole('group', { name: /^Alice Aluna, / });
+    await expect(alice).toBeVisible();
+    const faltaAlice = page.getByRole('radiogroup', { name: 'Status de Alice Aluna' }).getByRole('radio', { name: 'Falta' });
+    const marcadas = page.locator('[role="radio"][aria-checked="true"]');
+    const antes = await marcadas.evaluateAll(els => els.map(el => el.getAttribute('title')).join(','));
+
+    // Foco no botão de tema: ↓ e F não mudam ninguém (antes lançavam falta no aluno "selecionado").
+    await page.getByRole('button', { name: /^Mudar para tema/ }).focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('f');
+    expect(await marcadas.evaluateAll(els => els.map(el => el.getAttribute('title')).join(','))).toBe(antes);
+
+    // Foco na linha: F marca falta, o nome da linha muda e o leitor de tela ouve a mudança.
+    await alice.focus();
+    await page.keyboard.press('f');
+    await expect(faltaAlice).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('group', { name: 'Alice Aluna, falta' })).toBeFocused();
+    await expect(page.locator('[data-anunciador="polite"]')).toHaveText('Alice Aluna: falta.');
+    await page.keyboard.press('ArrowDown');
+    expect(await page.evaluate(() => document.activeElement.getAttribute('data-chamada-linha'))).not.toBe(null);
+    await expect(alice).not.toBeFocused();
+    await alice.focus();
+    await page.keyboard.press('p');
+    await expect(faltaAlice).toHaveAttribute('aria-checked', 'false');
+
+    // Concluir: o fundo cobre a janela inteira (antes começava depois do menu) e o foco fica dentro.
+    await page.getByRole('button', { name: 'Concluir chamada', exact: true }).click();
+    const conclusao = page.getByRole('dialog', { name: 'Concluir chamada?' });
+    await expect(conclusao).toBeVisible();
+    const fundo = await conclusao.evaluate(el => { const r = el.parentElement.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, janela: window.innerWidth }; });
+    expect(fundo.left).toBe(0);
+    expect(fundo.top).toBe(0);
+    expect(fundo.width).toBe(fundo.janela);
+    await expect.poll(() => conclusao.evaluate(el => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    expect(await conclusao.evaluate(el => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(conclusao).toBeHidden();
+
+    // "Todos presente": o aviso de desfazer aparece na janela (antes ficava preso ao fim do conteúdo).
+    await page.getByRole('button', { name: 'Todos presente', exact: true }).click();
+    const desfazer = page.getByRole('button', { name: 'Desfazer', exact: true });
+    await expect(desfazer).toBeInViewport();
+    await desfazer.click();
+    await expect(desfazer).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Todos presente', exact: true })).toBeFocused();
+});

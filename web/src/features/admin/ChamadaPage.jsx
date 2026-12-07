@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import {
   ClipboardCheck, Download, Check, X, Clock, LogOut, FileText, Paperclip, Users,
@@ -24,6 +25,12 @@ import { printDiario } from './diarioPrint'
 import { ChamadaGuardianBand } from './GuardianNoticePanel'
 import { GuardianLetterDialog, monthOf } from './GuardianLetterDialog'
 import { PageContainer } from '../../components/layout/PageContainer'
+import { Modal } from '../../components/ui/Modal'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { Switch } from '../../components/ui/Switch'
+import { announce } from '../../lib/announce'
+import { usePreferences } from '../../context/PreferencesProvider'
+import { CHAMADA_ATALHOS_PREF, atalhosLigados, descreverLinha, efeitoDoAtalho, useChamadaTeclado } from './chamada/useChamadaTeclado'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -49,6 +56,7 @@ const FILTROS = [
   { key: 'saiucedo', label: 'Saíram cedo' },
   { key: 'risco', label: 'Em risco' },
 ]
+const DENSIDADES = [{ value: 'comfort', label: 'Confortável' }, { value: 'compact', label: 'Compacto' }]
 // Tipos que exigem documento anexo para a justificativa ser considerada completa.
 const EXIGE_DOC = new Set(['atestado', 'declaracao'])
 
@@ -150,7 +158,6 @@ export default function ChamadaPage() {
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState(null)
   const [dirty, setDirty] = useState(false)
-  const [focusIdx, setFocusIdx] = useState(-1)
   const [undoSnap, setUndoSnap] = useState(null)
   const [modal, setModal] = useState(null)
   // Dia sem aula no calendário (feriado, recesso, fora do período letivo): o servidor manda
@@ -195,8 +202,10 @@ export default function ChamadaPage() {
   const [guardianRefresh, setGuardianRefresh] = useState(0)
   const guardianBandKey = useMemo(() => ({ roster, n: guardianRefresh }), [roster, guardianRefresh])
   const toast = useToast()
-  const listRef = useRef(null)
   const autosaveRef = useRef(null)
+  // Atalhos de teclado (C8): só com o foco na lista; a chave é lembrada por conta.
+  const { pref, setPref } = usePreferences()
+  const atalhos = !readOnly && atalhosLigados(pref(CHAMADA_ATALHOS_PREF, true))
 
   async function load(forcar = mesmoAssim) {
     if (!className || !date) { setRoster([]); setGrade([]); setUi({}); setSemAula(null); setLoadedKey(null); return }
@@ -234,7 +243,9 @@ export default function ChamadaPage() {
           showNota: !!s.observacao,
         }
       })
-      setUi(next); setDirty(false)
+      // Outra data, turma ou grupo (ou a chamada recarregada depois de concluir): o "Desfazer"
+      // da tela anterior voltaria marcações de outro dia por cima desta.
+      setUi(next); setDirty(false); setUndoSnap(null)
       setLoadedKey(requestedKey)
       // Registro só da presença automática (acesso do aluno) não é rascunho do professor:
       // a tela pede para conferir e concluir (CRIT-02).
@@ -258,19 +269,18 @@ export default function ChamadaPage() {
     setDirty(true)
   }, [readOnly])
 
-  const setStatus = useCallback((email, st) => {
-    patch(email, (cur) => {
-      const n = { ...cur, st }
-      if (st !== 'a') { n.arrOrdem = null; n.arrHora = '' }
-      if (st === 'f' || st === 'j') { n.early = false; n.lvOrdem = null; n.lvHora = '' }
-      if (st === 'j' && !n.just) n.just = emptyJust()
-      return n
-    })
-  }, [patch])
+  // Status, "saiu cedo", aula e observação, pelo clique ou pelo atalho (C8): o leitor de tela
+  // ouve cada mudança ("Ana Souza: falta.").
+  const aplicar = useCallback((s, acao) => {
+    if (readOnly || !s) return
+    const { patch: mudanca, aviso } = efeitoDoAtalho(ui[s.email], acao, grade)
+    if (mudanca) patch(s.email, (cur) => ({ ...mudanca, just: cur?.just || emptyJust() }))
+    if (aviso) announce(`${dispName(s)}: ${aviso}.`)
+  }, [readOnly, ui, grade, patch])
 
   const marcarTodos = (st) => {
     if (readOnly) return
-    setUndoSnap(ui)
+    setUndoSnap((cur) => cur || ui) // apertar de novo com o aviso aberto não perde o estado de antes
     setUi((m) => {
       const n = { ...m }
       roster.forEach((s) => {
@@ -280,7 +290,12 @@ export default function ChamadaPage() {
     })
     setDirty(true)
   }
-  const desfazer = () => { if (undoSnap) { setUi(undoSnap); setUndoSnap(null); setDirty(true) } }
+  // Fechar o aviso de "Todos presente" (com ou sem desfazer): o foco volta ao botão.
+  const fecharDesfazer = (desfazer) => {
+    if (desfazer && undoSnap) { setUi(undoSnap); setDirty(true); announce('Marcações desfeitas: a chamada voltou ao que estava antes.') }
+    setUndoSnap(null)
+    document.querySelector('[data-chamada-todos]')?.focus()
+  }
 
   async function uploadJust(email, file) {
     if (!file) return
@@ -389,37 +404,8 @@ export default function ChamadaPage() {
     })
   }, [roster, ui, search, filtro])
 
-  // ---- teclado ----
-  useEffect(() => {
-    function onKey(e) {
-      if (e.target.matches('input, textarea, select')) return
-      if (modal) { if (e.key === 'Escape') setModal(null); return }
-      if (exportRange || diarioMes || comunicado) return
-      const k = e.key.toLowerCase()
-      if (k === 'arrowdown') { e.preventDefault(); setFocusIdx((i) => Math.min(visible.length - 1, i + 1)) }
-      else if (k === 'arrowup') { e.preventDefault(); setFocusIdx((i) => Math.max(0, i - 1)) }
-      else if (focusIdx >= 0 && visible[focusIdx]) {
-        const email = visible[focusIdx].email
-        const u = ui[email] || {}
-        if ('pafj'.includes(k)) setStatus(email, k)
-        else if (k === 's') { if (u.st === 'p' || u.st === 'a') patch(email, { early: !u.early }) }
-        else if (k === 'n') patch(email, { showNota: !u.showNota })
-        else if ('123456789'.includes(k)) {
-          const ordem = +k
-          if (u.st === 'a') patch(email, { arrOrdem: u.arrOrdem === ordem ? null : ordem })
-          else if (u.early) patch(email, { lvOrdem: u.lvOrdem === ordem ? null : ordem })
-        }
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [visible, focusIdx, ui, modal, exportRange, diarioMes, comunicado, setStatus, patch])
-
-  useEffect(() => {
-    if (focusIdx < 0 || !listRef.current) return
-    const el = listRef.current.children[focusIdx]
-    if (el) el.scrollIntoView({ block: 'nearest' })
-  }, [focusIdx])
+  // ---- teclado (C8): atalhos só com o foco numa linha da lista ----
+  const teclado = useChamadaTeclado({ total: visible.length, ligado: atalhos, onAcao: (i, acao) => aplicar(visible[i], acao) })
 
   function abrirConclusao() {
     const problemas = []
@@ -593,30 +579,36 @@ export default function ChamadaPage() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {FILTROS.map((f) => (
-                    <button key={f.key} type="button" onClick={() => setFiltro(f.key)}
+                    <button key={f.key} type="button" aria-pressed={filtro === f.key} onClick={() => setFiltro(f.key)}
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${filtro === f.key ? 'bg-primary text-primary-fg border-primary' : 'border-border text-muted hover:text-text'}`}>
                       {f.label}
                     </button>
                   ))}
                 </div>
                 <div className="ml-auto flex flex-wrap gap-2 items-center">
-                  <div className="inline-flex border border-border rounded-md overflow-hidden bg-surface">
-                    <button type="button" onClick={() => setDensity('comfort')} className={`px-2.5 py-1.5 text-xs font-semibold ${density === 'comfort' ? 'bg-primary-soft text-primary' : 'text-subtle'}`}>Confortável</button>
-                    <button type="button" onClick={() => setDensity('compact')} className={`px-2.5 py-1.5 text-xs font-semibold ${density === 'compact' ? 'bg-primary-soft text-primary' : 'text-subtle'}`}>Compacto</button>
-                  </div>
-                  {!readOnly && <Button size="sm" variant="ghost" icon={Check} onClick={() => marcarTodos('p')}>Todos presente</Button>}
+                  <SegmentedControl label="Densidade da lista" size="sm" options={DENSIDADES} value={density} onChange={setDensity} />
+                  {!readOnly && <Button size="sm" variant="ghost" icon={Check} data-chamada-todos="" onClick={() => marcarTodos('p')}>Todos presente</Button>}
                 </div>
               </div>
 
+              {/* Atalhos de teclado (C8): a chave e a legenda ficam logo acima da lista. */}
+              {!readOnly && <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 text-xs text-muted">
+                <Switch id="chamada-atalhos" checked={atalhos} onChange={(ligar) => setPref(CHAMADA_ATALHOS_PREF, ligar === true)} label="Atalhos de teclado" />
+                {atalhos ? <p className="flex flex-wrap gap-x-4 gap-y-1"><span>Com um aluno da lista em foco:</span>
+                  <span><Kbd>↑</Kbd><Kbd>↓</Kbd> outro aluno</span><span><Kbd>P</Kbd> presente</span><span><Kbd>A</Kbd> atrasado</span>
+                  <span><Kbd>F</Kbd> falta</span><span><Kbd>J</Kbd> justificado</span><span><Kbd>S</Kbd> saiu cedo</span>
+                  <span><Kbd>1</Kbd>{grade.length > 1 && <>–<Kbd>{Math.min(9, grade.length)}</Kbd></>} aula</span><span><Kbd>N</Kbd> observação</span></p>
+                  : <p>Desligados: as teclas não mudam a chamada.</p>}
+              </div>}
               {/* Lista (só consulta: tudo desabilitado dentro do fieldset) */}
               <fieldset disabled={readOnly} aria-label={readOnly ? 'Chamada (só consulta)' : undefined} className="m-0 min-w-0 border-0 p-0">
-              <div ref={listRef} className="bg-surface border border-border rounded-xl divide-y divide-border">
+              <div {...teclado.listaProps} className="bg-surface border border-border rounded-xl divide-y divide-border">
                 {visible.map((s, idx) => {
                   const u = ui[s.email] || {}
                   const invalid = isInvalid(u)
                   return (
-                    <div key={s.email} onClick={() => setFocusIdx(idx)}
-                      className={`px-3 ${pad} flex flex-col gap-2 ${idx === focusIdx ? 'bg-info-soft' : ''} ${invalid ? 'shadow-[inset_3px_0_0_var(--danger)]' : ''}`}>
+                    <div key={s.email} {...teclado.linhaProps(idx)} role="group" aria-label={descreverLinha(dispName(s), u)}
+                      className={`px-3 ${pad} flex flex-col gap-2 scroll-mt-28 focus-within:bg-info-soft focus-visible:-outline-offset-2 ${invalid ? 'shadow-[inset_3px_0_0_var(--danger)]' : ''}`}>
                       <div className="flex flex-wrap items-center gap-3">
                         <span className={`${avatarSize} rounded-full bg-primary-soft text-primary grid place-items-center font-semibold shrink-0`}>{(dispName(s)[0] || '?').toUpperCase()}</span>
                         <div className="min-w-0 flex-1">
@@ -659,18 +651,18 @@ export default function ChamadaPage() {
 
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {u.st !== 'j' && (
-                            <button type="button" title="Observação" aria-label={`Observação sobre ${dispName(s)}`} onClick={() => patch(s.email, { showNota: !u.showNota })}
+                            <button type="button" title="Observação" aria-label={`Observação sobre ${dispName(s)}`} aria-expanded={!!u.showNota} onClick={() => patch(s.email, { showNota: !u.showNota })}
                               className={`w-9 h-9 rounded-md border grid place-items-center transition ${u.showNota || u.nota ? 'bg-info-soft text-info border-info/40' : 'border-border text-subtle hover:text-text'}`}>
                               <PencilLine size={14} />
                             </button>
                           )}
-                          <button type="button" disabled={u.st === 'f' || u.st === 'j'} onClick={() => patch(s.email, { early: !u.early })} title="Saiu mais cedo"
+                          <button type="button" disabled={u.st === 'f' || u.st === 'j'} aria-pressed={!!u.early} onClick={() => aplicar(s, { tipo: 'saiuCedo' })} title="Saiu mais cedo"
                             className={`h-9 px-3 rounded-md border text-xs font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-35 disabled:cursor-not-allowed ${u.early ? 'bg-early-soft text-early border-early/40' : 'border-dashed border-border text-subtle hover:text-text'}`}>
                             <LogOut size={13} /> Saiu cedo
                           </button>
                           <div className="flex gap-1 bg-surface-2 border border-border rounded-lg p-1" role="radiogroup" aria-label={`Status de ${dispName(s)}`}>
                             {STATUS.map((st) => (
-                              <button key={st.key} type="button" role="radio" aria-checked={u.st === st.key} onClick={() => setStatus(s.email, st.key)} title={st.label}
+                              <button key={st.key} type="button" role="radio" aria-checked={u.st === st.key} onClick={() => aplicar(s, { tipo: 'status', st: st.key })} title={st.label}
                                 className={`h-8 px-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1.5 transition ${u.st === st.key ? st.cls : 'border-transparent text-subtle hover:text-text'}`}>
                                 <st.Icon size={13} /><span className="hidden lg:inline">{st.label}</span>
                               </button>
@@ -758,16 +750,6 @@ export default function ChamadaPage() {
               {loadedKey === viewKey && (
                 <ChamadaDiario courseId={activeCourseId} className={className} date={date} readOnly={readOnly} accountEmail={auth?.email || ''} mesmoAssim={!!semAula && mesmoAssim} />
               )}
-
-              {/* Ajuda de teclado */}
-              {!readOnly && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted px-1">
-                <span className="font-semibold text-subtle">Atalhos:</span>
-                <span><Kbd>↑</Kbd><Kbd>↓</Kbd> navegar</span>
-                <span><Kbd>P</Kbd> presente</span><span><Kbd>A</Kbd> atrasado</span>
-                <span><Kbd>F</Kbd> falta</span><span><Kbd>J</Kbd> justificado</span>
-                <span><Kbd>S</Kbd> saiu cedo</span><span><Kbd>1</Kbd>–<Kbd>{grade.length}</Kbd> aula</span>
-                <span><Kbd>N</Kbd> observação</span>
-              </div>}
             </>
           )}
         </PageState>
@@ -832,41 +814,32 @@ export default function ChamadaPage() {
         onChanged={() => setGuardianRefresh((n) => n + 1)}
       />
 
-      {/* Desfazer ação em massa */}
-      {undoSnap && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[9998] flex items-center gap-3 bg-surface border border-border rounded-lg shadow-lg px-4 py-3">
-          <span className="text-sm text-text">Todos os alunos foram marcados.</span>
-          <button type="button" onClick={desfazer} className="text-sm font-bold text-primary inline-flex items-center gap-1.5"><RotateCcw size={14} /> Desfazer</button>
-          <button type="button" onClick={() => setUndoSnap(null)} className="text-subtle hover:text-text" aria-label="Fechar"><X size={15} /></button>
-        </div>
-      )}
+      {/* Desfazer "Todos presente" (C8): aviso role=status no <body> (a animação de entrada da
+          página prendia o position:fixed nela), sempre montado para o leitor de tela ler o
+          aviso quando ele aparece; no celular com o Lumen, acima da barra de baixo. */}
+      {createPortal(<div role="status">{undoSnap && (
+        <div className="fixed bottom-4 max-[820px]:[[data-interface=lumen]_&]:bottom-28 left-1/2 z-[9990] flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 shadow-lg">
+          <span className="text-sm text-text">Todos os alunos foram marcados como presente.</span>
+          <button type="button" onClick={() => fecharDesfazer(true)} className="text-sm font-bold text-primary inline-flex items-center gap-1.5"><RotateCcw size={14} aria-hidden="true" /> Desfazer</button>
+          <button type="button" onClick={() => fecharDesfazer(false)} className="text-subtle hover:text-text" aria-label="Fechar o aviso"><X size={15} aria-hidden="true" /></button>
+        </div>)}</div>, document.body)}
 
-      {/* Modal de conclusão */}
-      {modal && (
-        <div className="fixed inset-0 z-[9999] bg-black/55 backdrop-blur-sm grid place-items-center p-5" onClick={() => setModal(null)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="conclusao-titulo" onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg bg-surface border border-border rounded-xl shadow-lg p-6">
-            <h3 id="conclusao-titulo" className="text-lg font-bold text-text">Concluir chamada?</h3>
-            <p className="mt-1 mb-4 text-sm text-muted">
-              {modal.problemas.some((p) => p.tipo === 'bloqueio') ? 'Encontramos pontos que valem revisão antes de finalizar:' : 'Revise o resumo antes de finalizar.'}
-            </p>
-            {modal.problemas.length === 0 ? (
-              <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-md bg-success-soft border border-success/30 text-success text-sm font-semibold">
-                <Check size={16} /> Nenhuma pendência. Tudo certo para concluir.
-              </div>
-            ) : modal.problemas.map((p, i) => (
-              <div key={i} className={`flex items-center gap-2.5 px-3 py-2.5 rounded-md border mb-2 text-sm font-semibold ${p.tipo === 'bloqueio' ? 'bg-danger-soft border-danger/30 text-danger' : 'bg-surface-2 border-border text-muted'}`}>
-                {p.tipo === 'bloqueio' ? <AlertTriangle size={15} /> : <TrendingDown size={15} />}
-                {p.texto}<span className="ml-auto tabular-nums font-bold">{p.n}</span>
-              </div>
-            ))}
-            <div className="flex justify-end gap-2 mt-5">
-              <Button size="sm" variant="secondary" onClick={() => setModal(null)}>Revisar</Button>
-              <Button size="sm" loading={saving} onClick={async () => { const ok = await salvar(true); if (ok) setModal(null) }}>Concluir chamada</Button>
-            </div>
+      {/* Concluir (C8): o Modal comum (no <body>, foco dentro e preso, Esc fecha). */}
+      <Modal open={!!modal} onClose={() => setModal(null)} title="Concluir chamada?"
+        footer={<><Button size="sm" variant="secondary" onClick={() => setModal(null)}>Revisar</Button>
+          <Button size="sm" loading={saving} onClick={async () => { const ok = await salvar(true); if (ok) setModal(null) }}>Concluir chamada</Button></>}>
+        <p className="mb-4 text-sm text-muted">{modal?.problemas.some((p) => p.tipo === 'bloqueio') ? 'Encontramos pontos que valem revisão antes de finalizar:' : 'Revise o resumo antes de finalizar.'}</p>
+        {modal?.problemas.length === 0 ? (
+          <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-md bg-success-soft border border-success/30 text-success text-sm font-semibold">
+            <Check size={16} aria-hidden="true" /> Nenhuma pendência. Tudo certo para concluir.
           </div>
-        </div>
-      )}
+        ) : modal?.problemas.map((p, i) => (
+          <div key={i} className={`flex items-center gap-2.5 px-3 py-2.5 rounded-md border mb-2 text-sm font-semibold ${p.tipo === 'bloqueio' ? 'bg-danger-soft border-danger/30 text-danger' : 'bg-surface-2 border-border text-muted'}`}>
+            {p.tipo === 'bloqueio' ? <AlertTriangle size={15} aria-hidden="true" /> : <TrendingDown size={15} aria-hidden="true" />}
+            {p.texto}<span className="ml-auto tabular-nums font-bold">{p.n}</span>
+          </div>
+        ))}
+      </Modal>
     </PageContainer>
   )
 }

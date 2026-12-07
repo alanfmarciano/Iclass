@@ -322,6 +322,10 @@ Turma ainda sem alunos matriculados (turma nova): a Chamada mostra "Turma sem al
 
 **Avisar o responsável.** Depois de **Concluir chamada**, se alguém faltou, aparece a faixa "Neste dia faltaram N alunos (M menores de idade)". Toque em **Avisar responsáveis** para ver quem faltou e a mensagem pronta de cada um (veja Responsáveis).
 
+**Pelo teclado.** Com a chave **Atalhos de teclado** ligada (ela vem ligada e fica logo acima da lista), vá com Tab até a lista e use as setas ↑ ↓ (ou Home e End) para passar de um aluno a outro. No aluno em foco: **P** presente, **A** atrasado, **F** falta, **J** justificado, **S** saiu cedo, **1** a **9** a aula da chegada (no atrasado) ou da saída (no saiu cedo) e **N** a observação. As teclas só valem com o foco na lista: na busca, num campo de hora ou num botão fora da lista, elas não mudam a chamada. Se preferir, desligue a chave: o IClass lembra a escolha na sua conta. Quem usa leitor de tela ouve cada mudança, como "Ana Souza: falta.".
+
+**Todos presente** marca a turma inteira e mostra um aviso com **Desfazer** no rodapé da tela. O aviso some quando você o fecha, troca de data ou de turma, ou conclui a chamada.
+
 ## Diário de classe {#diario}
 
 O diário de classe guarda o que foi dado em cada aula da turma, dia a dia. Ele é preenchido na **Chamada**, no bloco **Conteúdo das aulas**.

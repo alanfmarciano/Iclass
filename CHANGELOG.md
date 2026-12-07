@@ -4,7 +4,14 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
-Nada ainda: o que ficar pronto depois da 3.1.0 aparece aqui.
+### Provas, Monitor, Chamada e resultados
+
+#### Chamada pelo teclado
+- Os atalhos da Chamada (P, A, F, J, S, N, 1 a 9 e as setas) só valem com o foco num aluno da lista. Antes valiam na página inteira: com o foco no botão de tema ou em outro botão, uma seta e depois F lançavam falta sem querer, e as setas não rolavam a página. Cada aluno da lista entra no Tab (o primeiro ao abrir; depois, o último em que você esteve) e as setas, Home e End levam de um aluno a outro. Ctrl, Alt e Cmd nunca viram atalho (Ctrl+F e Ctrl+P continuam do navegador). O número da aula só vale se a aula existe no dia (antes, 9 numa turma de 2 aulas lançava falta nas duas).
+- A chave **Atalhos de teclado**, com a lista das teclas, fica logo acima dos alunos. Ela vem ligada e o IClass lembra a sua escolha na sua conta; desligada, as teclas não mudam a chamada.
+- Quem usa leitor de tela ouve cada mudança ("Ana Souza: falta.") e o nome de cada aluno vem com a situação ("Ana Souza, atrasado, chegou na 2ª aula").
+- **Concluir chamada** abre o diálogo comum do IClass: cobre a tela inteira, o foco fica dentro dele e Esc fecha. A densidade (Confortável, Compacto) e os filtros dizem ao leitor de tela qual está escolhido.
+- O aviso de **Todos presente** com **Desfazer** fica preso ao rodapé da janela, é lido pelo leitor de tela e devolve o foco ao botão. Trocar de data, de turma ou concluir a chamada tira o Desfazer (antes ele podia voltar as marcações de outro dia), e apertar **Todos presente** duas vezes não perde o estado de antes.
 
 ## 3.1.0 · 01/12/2026
 

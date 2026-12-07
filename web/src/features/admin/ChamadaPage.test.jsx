@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import ChamadaPage from './ChamadaPage'
 import { resetChamadaDiarioState } from './ChamadaDiario'
+import { PreferencesProvider } from '../../context/PreferencesProvider'
 
 // A tela tem o "?" da Ajuda (um link), que só existe dentro do roteador, como no app.
 const render = (ui) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>)
@@ -750,5 +751,164 @@ describe('Chamada por grupo (P5-S5)', () => {
     renderPage()
     expect(await screen.findByText('ana')).toBeInTheDocument()
     expect(screen.queryByLabelText('Chamada de')).not.toBeInTheDocument()
+  })
+})
+
+// Fase 4, C8 (G2-S8; ACS-15, ACS-08, ACS-14, ACS-04, ACS-X4): atalhos só com o foco numa
+// linha da lista, chave "Atalhos de teclado" lembrada por conta, anúncio de cada mudança,
+// Concluir pelo Modal comum, densidade com SegmentedControl e o aviso de desfazer com
+// role=status. O hook sozinho está em chamada/useChamadaTeclado.test.js.
+describe('Chamada pelo teclado (C8)', () => {
+  const linha = (nome) => screen.getByRole('group', { name: new RegExp(`^${nome}, `) })
+  const statusDe = (nome, rotulo) => within(screen.getByRole('radiogroup', { name: `Status de ${nome}` })).getByRole('radio', { name: rotulo })
+  const anunciado = () => document.querySelector('[data-anunciador="polite"]')?.textContent || ''
+  function rotas(extra = {}) {
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/admin/attendance/roster')) return rosterWith([aluno('ana@x.local'), aluno('bia@x.local')])
+      if (url.startsWith('/api/admin/preferences')) return extra.preferencias || {}
+      return {}
+    })
+  }
+  const renderComPreferencias = () => rtlRender(<MemoryRouter><PreferencesProvider><ChamadaPage /></PreferencesProvider></MemoryRouter>)
+
+  it('[UC-CHAMADATECLA-104] F com o foco fora da lista (botão, corpo da página) não muda nada; com o foco na linha muda, anuncia "ana: falta." e as setas trocam de aluno', async () => {
+    const user = userEvent.setup()
+    rotas()
+    renderPage()
+    await screen.findAllByRole('radiogroup')
+    // Antes: com o foco no botão (o de tema, no relato), ↓ e F lançavam falta no aluno "selecionado".
+    const fora = screen.getByRole('button', { name: 'Exportar CSV' })
+    fora.focus()
+    await user.keyboard('{ArrowDown}f')
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.body, { key: 'f' })
+    expect(statusDe('ana', 'Falta')).toHaveAttribute('aria-checked', 'false')
+    expect(statusDe('bia', 'Falta')).toHaveAttribute('aria-checked', 'false')
+
+    // A linha é um grupo com nome e situação, e só a primeira está na ordem do Tab.
+    expect(linha('ana')).toHaveAccessibleName('ana, presente')
+    expect(linha('ana')).toHaveAttribute('tabindex', '0')
+    expect(linha('bia')).toHaveAttribute('tabindex', '-1')
+    linha('ana').focus()
+    await user.keyboard('f')
+    expect(statusDe('ana', 'Falta')).toHaveAttribute('aria-checked', 'true')
+    expect(linha('ana')).toHaveAccessibleName('ana, falta')
+    await waitFor(() => expect(anunciado()).toBe('ana: falta.'))
+
+    await user.keyboard('{ArrowDown}')
+    expect(linha('bia')).toHaveFocus()
+    await user.keyboard('a2')
+    expect(statusDe('bia', 'Atrasado')).toHaveAttribute('aria-checked', 'true')
+    await waitFor(() => expect(anunciado()).toBe('bia: atrasado, chegou na 2ª aula.'))
+    expect(screen.getByText(/chegou 2ª aula/)).toBeInTheDocument()
+    // Aula que não existe no dia: nada muda (antes, 9 gravava a chegada na 9ª aula).
+    await user.keyboard('9')
+    await waitFor(() => expect(anunciado()).toBe('bia: não há 9ª aula neste dia.'))
+    expect(linha('bia')).toHaveAccessibleName('bia, atrasado, chegou na 2ª aula')
+    // No campo da hora de chegada, as teclas são do campo.
+    const hora = screen.getByLabelText('Hora de chegada')
+    hora.focus()
+    fireEvent.keyDown(hora, { key: 'f' })
+    expect(statusDe('bia', 'Atrasado')).toHaveAttribute('aria-checked', 'true')
+    // O clique no status também anuncia.
+    await user.click(statusDe('ana', 'Presente'))
+    await waitFor(() => expect(anunciado()).toBe('ana: presente.'))
+  })
+
+  it('[UC-CHAMADATECLA-105] a chave "Atalhos de teclado" vem ligada com a legenda; desligada, grava a preferência e as teclas deixam de mudar a chamada; a preferência salva vale ao abrir', async () => {
+    const user = userEvent.setup()
+    rotas()
+    renderComPreferencias()
+    await screen.findAllByRole('radiogroup')
+    const chave = screen.getByRole('switch', { name: 'Atalhos de teclado' })
+    expect(chave).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('Com um aluno da lista em foco:')).toBeInTheDocument()
+    await user.click(chave)
+    expect(chave).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByText('Desligados: as teclas não mudam a chamada.')).toBeInTheDocument()
+    expect(linha('ana')).not.toHaveAttribute('tabindex')
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/preferences', { 'chamada.atalhos': false }))
+    screen.getAllByRole('radio', { name: 'Presente' })[0].focus()
+    await user.keyboard('f')
+    expect(statusDe('ana', 'Falta')).toHaveAttribute('aria-checked', 'false')
+    cleanup()
+
+    // Conta com a chave desligada antes: abre desligada.
+    mocks.auth = { role: 'admin', email: 'prof@x.local' }
+    rotas({ preferencias: { 'chamada.atalhos': false } })
+    renderComPreferencias()
+    await screen.findAllByRole('radiogroup')
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Atalhos de teclado' })).toHaveAttribute('aria-checked', 'false'))
+    expect(linha('ana')).not.toHaveAttribute('tabindex')
+  })
+
+  it('[UC-CHAMADATECLA-105] Coordenação (só consulta): sem a chave, sem a legenda e sem linhas no Tab', async () => {
+    mocks.auth = { role: 'admin', accountRole: 'coordenacao', readOnly: true, effectivePermissions: ['page.students'] }
+    rotas()
+    renderPage()
+    await screen.findAllByRole('radiogroup')
+    expect(screen.queryByRole('switch', { name: 'Atalhos de teclado' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Com um aluno da lista em foco:')).not.toBeInTheDocument()
+    expect(linha('ana')).not.toHaveAttribute('tabindex')
+  })
+
+  it('[UC-CHAMADATECLA-106] Concluir abre o Modal comum: no <body>, com o foco dentro, Esc fecha e o foco volta ao botão', async () => {
+    const user = userEvent.setup()
+    rotas()
+    const { container } = renderPage()
+    await screen.findAllByRole('radiogroup')
+    const botao = screen.getByRole('button', { name: 'Concluir chamada' })
+    await user.click(botao)
+    const dialogo = await screen.findByRole('dialog', { name: 'Concluir chamada?' })
+    // Antes era um diálogo feito à mão dentro da página: o foco ficava no botão atrás dele.
+    expect(container.contains(dialogo)).toBe(false)
+    await waitFor(() => expect(dialogo.contains(document.activeElement)).toBe(true))
+    expect(within(dialogo).getByText('Nenhuma pendência. Tudo certo para concluir.')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(botao).toHaveFocus()
+    expect(mocks.post).not.toHaveBeenCalledWith('/api/admin/attendance/bulk', expect.objectContaining({ concluida: true }))
+  })
+
+  it('[UC-CHAMADATECLA-107] densidade é um grupo de botões com aria-pressed; os filtros dizem qual está escolhido', async () => {
+    const user = userEvent.setup()
+    rotas()
+    renderPage()
+    await screen.findAllByRole('radiogroup')
+    const densidade = screen.getByRole('group', { name: 'Densidade da lista' })
+    expect(within(densidade).getByRole('button', { name: 'Confortável' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(within(densidade).getByRole('button', { name: 'Compacto' }))
+    expect(within(densidade).getByRole('button', { name: 'Compacto' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(densidade).getByRole('button', { name: 'Confortável' })).toHaveAttribute('aria-pressed', 'false')
+    expect(linha('ana').className).toMatch(/\bpy-1\.5\b/)
+    expect(screen.getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Atrasados' }))
+    expect(screen.getByRole('button', { name: 'Atrasados' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('[UC-CHAMADATECLA-108] "Todos presente" mostra o aviso role=status no <body>; Desfazer volta, anuncia e devolve o foco; trocar de data tira o Desfazer', async () => {
+    const user = userEvent.setup()
+    rotas()
+    const { container } = renderPage()
+    await screen.findAllByRole('radiogroup')
+    await user.click(statusDe('ana', 'Falta'))
+    const todos = screen.getByRole('button', { name: 'Todos presente' })
+    await user.click(todos)
+    await user.click(todos) // de novo com o aviso aberto: o Desfazer continua voltando ao estado de antes
+    expect(statusDe('ana', 'Presente')).toHaveAttribute('aria-checked', 'true')
+    const aviso = screen.getByText('Todos os alunos foram marcados como presente.').closest('[role="status"]')
+    expect(aviso).not.toBeNull()
+    expect(container.contains(aviso)).toBe(false)
+    await user.click(within(aviso).getByRole('button', { name: 'Desfazer' }))
+    expect(statusDe('ana', 'Falta')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText('Todos os alunos foram marcados como presente.')).not.toBeInTheDocument()
+    await waitFor(() => expect(anunciado()).toBe('Marcações desfeitas: a chamada voltou ao que estava antes.'))
+    expect(todos).toHaveFocus()
+
+    // Antes, o Desfazer continuava na tela em outra data e voltava as marcações do outro dia.
+    await user.click(todos)
+    expect(screen.getByText('Todos os alunos foram marcados como presente.')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-10-20' } })
+    await waitFor(() => expect(screen.queryByText('Todos os alunos foram marcados como presente.')).not.toBeInTheDocument())
   })
 })
