@@ -16,6 +16,7 @@ const { recordLoginLog } = require('../utils/security.js');
 const { isValidEmail } = require('../utils/students.js');
 const { body, bool, str } = require('../utils/inputSchema.js');
 const license = require('../utils/license.js');
+const serverMode = require('../utils/serverMode.js');
 
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
 
@@ -24,12 +25,21 @@ function isLoopbackAddress(address) {
     return value === '127.0.0.1' || value === '::1' || value === '::ffff:127.0.0.1';
 }
 
+// Trilha N (N1b): o loopback como "este computador" nas rotas de configuração (acesso
+// rápido local e modo administrativo local). No modo servidor (utils/serverMode.js) não
+// vale: atrás do proxy (Caddy) todo pedido chega do loopback, e isso daria a qualquer
+// visitante da internet o que só o computador do IClass recebe.
+function isSetupLoopback(address) {
+    return !serverMode.isServerMode() && isLoopbackAddress(address);
+}
+
 // --- Primeiro acesso (fase 3, A20 / P6-S6: OPS-09, UXI-04, SEG-21; D16 do P6) ----------
 // GET /api/setup/state e POST /api/setup/first-admin, públicas e fora de /api/admin. Só
 // valem no próprio computador do IClass: o endereço de quem conecta (o socket, nunca um
 // cabeçalho) é de loopback, como no modo setup acima. Com TEST_MODE=1, os IPs de
 // ICLASS_TEST_REMOTE_IPS contam como outro aparelho (a mesma regra de
-// utils/networkPolicy.js), para conferir a recusa numa máquina só.
+// utils/networkPolicy.js), para conferir a recusa numa máquina só. No modo servidor
+// (trilha N, N1b) nenhum pedido é deste computador (isSetupComputer false).
 const FIRST_ADMIN_MAX_BODY_BYTES = 4 * 1024;
 const FIRST_ADMIN_PATH = '/api/setup/first-admin';
 const FIRST_ADMIN_NAME_MIN = 3;
@@ -67,6 +77,7 @@ function testRemoteAddresses() {
 }
 
 function isSetupComputer(req) {
+    if (serverMode.isServerMode()) return false;
     const ip = normalizeAddress(req && req.socket && req.socket.remoteAddress);
     if (!ip) return false;
     const remote = testRemoteAddresses();
@@ -193,7 +204,7 @@ function createSetupModeRouter(options = {}) {
             res.status(404).json({ error: 'Acesso rápido local indisponível.' });
             return false;
         }
-        if (!isLoopbackAddress(remoteAddress)) {
+        if (!isSetupLoopback(remoteAddress)) {
             res.status(403).json({ error: 'Acesso permitido somente neste computador.' });
             return false;
         }
@@ -274,7 +285,7 @@ function createSetupModeRouter(options = {}) {
     router.post('/api/setup/admin-session', async (req, res) => {
         if (!enabled || !expectedToken) return res.status(404).json({ error: 'Modo administrativo local indisponível.' });
         const remoteAddress = req.socket && req.socket.remoteAddress;
-        if (!isLoopbackAddress(remoteAddress)) return res.status(403).json({ error: 'Acesso permitido somente neste computador.' });
+        if (!isSetupLoopback(remoteAddress)) return res.status(403).json({ error: 'Acesso permitido somente neste computador.' });
         if (consumed) return res.status(410).json({ error: 'Autorização administrativa já utilizada.' });
         if (now() - startedAt > ttlMs) return res.status(410).json({ error: 'Autorização administrativa expirada.' });
         if (!constantTimeEqual(req.body && req.body.token, expectedToken)) {
@@ -415,6 +426,7 @@ module.exports = createSetupModeRouter();
 module.exports.createSetupModeRouter = createSetupModeRouter;
 module.exports.isLoopbackAddress = isLoopbackAddress;
 module.exports.isSetupComputer = isSetupComputer;
+module.exports.isSetupLoopback = isSetupLoopback;
 module.exports.isLoopbackHostname = isLoopbackHostname;
 module.exports.isFirstAdminPath = isFirstAdminPath;
 module.exports.FIRST_ADMIN_MAX_BODY_BYTES = FIRST_ADMIN_MAX_BODY_BYTES;

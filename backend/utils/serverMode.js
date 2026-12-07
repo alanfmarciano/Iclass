@@ -13,8 +13,11 @@
 //   (maiúsculas e espaços em volta não contam). Qualquer outro valor: o boot recusa, e
 //   até lá o processo se comporta como servidor (o mais fechado).
 // - ICLASS_URL_PUBLICA (obrigatória no servidor): o endereço que os alunos abrem, só a
-//   origem https ('https://iclass.escola.com.br'; porta explícita vale), sem caminho,
-//   consulta, '#' nem usuário. Vira publicUrl (sem barra no fim) e publicHost.
+//   origem https ('https://iclass.escola.com.br'; porta explícita vale, a 0 não), sem
+//   caminho, consulta, '#' nem usuário, com o nome de um site de verdade (N1b: nada de
+//   localhost, IP do próprio servidor, '*', caractere fora de letras, números, '.' e '-',
+//   rótulo vazio, ponto no fim nem nome sem ponto). Vira publicUrl (sem barra no fim) e
+//   publicHost. A mensagem da recusa nunca repete usuário, senha, consulta nem '#'.
 // - ICLASS_HOST: onde o IClass escuta. No servidor, só 127.0.0.1 (padrão) ou ::1: sem
 //   TLS próprio, escutar em outro endereço deixaria o IClass aberto para a internet sem a
 //   conexão segura. No modo local, o de sempre ('0.0.0.0'), ou o valor dado.
@@ -35,6 +38,8 @@
 // - sem CA local (o certificado é do Let's Encrypt, pelo Caddy) e sem o nome na rede
 //   (mDNS, iclass.local): os alunos entram pelo endereço público.
 // ---------------------------------------------------------------------------
+
+const net = require('net');
 
 const MODO_LOCAL = 'local';
 const MODO_SERVIDOR = 'servidor';
@@ -72,6 +77,32 @@ function shown(value) {
 }
 
 const PUBLIC_URL_EXAMPLE = 'https://iclass.escola.com.br';
+// Um rótulo do nome do site: letras, números e hífen no meio, até 63 caracteres.
+const SITE_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+// O endereço para a mensagem da recusa: nada quando tem '@' (usuário e senha), e cortado
+// no primeiro '?' ou '#' (a consulta e o fragmento podem levar um código de acesso; fica
+// só a marca '?...' ou '#...' de onde estava o excesso).
+function shownPublicUrl(raw) {
+    if (raw.includes('@')) return '';
+    const cut = raw.search(/[?#]/);
+    return `="${shown(cut === -1 ? raw : `${raw.slice(0, cut + 1)}...`)}"`;
+}
+
+// O nome do site é de verdade? 'local' (o próprio servidor: localhost, 127.x, 0.x, ::1),
+// 'nome' (caractere fora de [a-z0-9.-], '*', rótulo vazio, ponto no começo ou no fim, nome
+// sem ponto, hífen na ponta do rótulo, comprido demais) ou null. O URL do Node já deixou
+// o nome em minúsculas, os acentos em xn-- e o IP escrito de outro jeito (2130706433,
+// 0x7f.1) na forma com pontos.
+function publicHostProblem(hostname) {
+    const host = String(hostname || '');
+    const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+    if (bare === 'localhost' || bare.endsWith('.localhost') || bare === '::1' || bare === '::') return 'local';
+    if (net.isIP(bare) === 4 && /^(127|0)\./.test(bare)) return 'local';
+    if (!/^[a-z0-9.-]+$/.test(host) || host.length > 253) return 'nome';
+    const labels = host.split('.');
+    return labels.length >= 2 && labels.every(label => SITE_LABEL.test(label)) ? null : 'nome';
+}
 
 function unknownModeProblem(raw) {
     return `ICLASS_MODO="${shown(raw)}" não é um modo do IClass. No servidor alugado use ICLASS_MODO=servidor; no computador da escola apague a linha (ou use ICLASS_MODO=local).`;
@@ -83,8 +114,9 @@ function parsePublicUrl(raw) {
     if (!raw) {
         return { publicUrl: null, publicHost: null, problema: `Falta o endereço público do IClass. Ponha ICLASS_URL_PUBLICA com o endereço que os alunos vão abrir, por exemplo ICLASS_URL_PUBLICA=${PUBLIC_URL_EXAMPLE}` };
     }
-    // Usuário e senha nunca são repetidos na mensagem (ela vai para o registro do sistema).
-    const echo = raw.includes('@') ? '' : `="${shown(raw)}"`;
+    // Usuário, senha, consulta e '#' nunca são repetidos na mensagem (ela vai para o
+    // registro do sistema).
+    const echo = shownPublicUrl(raw);
     let url;
     try {
         url = new URL(raw);
@@ -101,6 +133,16 @@ function parsePublicUrl(raw) {
     const extra = url.pathname !== '/' || url.search || url.hash || /[?#]/.test(raw);
     if (extra || !url.hostname) {
         return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} tem mais que o endereço do site (caminho, "?" ou "#"). Use só o começo, como ${PUBLIC_URL_EXAMPLE}` };
+    }
+    if (url.port === '0') {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} tem a porta 0, que não existe. Tire a porta (o https usa a 443) ou escreva a porta certa, como https://iclass.escola.com.br:8443` };
+    }
+    const hostProblem = publicHostProblem(url.hostname);
+    if (hostProblem === 'local') {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} aponta para o próprio servidor (localhost, 127.x ou 0.0.0.0), e os alunos não chegam por ele. Use o endereço do site que os alunos vão abrir, como ${PUBLIC_URL_EXAMPLE}` };
+    }
+    if (hostProblem === 'nome') {
+        return { publicUrl: null, publicHost: null, problema: `ICLASS_URL_PUBLICA${echo} não tem um nome de site válido. Use o nome completo do site, só com letras, números, pontos e hífens (sem "*", sem espaço, sem ponto no começo ou no fim e sem ".."), como ${PUBLIC_URL_EXAMPLE}` };
     }
     return { publicUrl: url.origin, publicHost: url.host, problema: null };
 }

@@ -1,0 +1,144 @@
+# IClass num servidor alugado: a partida no modo servidor (N1b)
+
+Fase 4, trilha N, subetapa N1b (depois da J0): o `backend/server.js` passa a ligar o modo servidor de `backend/utils/serverMode.js` (N1a). O que muda conforme o modo ao abrir a porta (recusa da configuração errada, host de escuta, http simples sem a CA local, tempos do servidor HTTP, nome na rede desligado, vigia de rede) mora em `backend/utils/serverStart.js`, extraído de dentro do `startServer`; o `server.js` ficou com três pontos marcados "trilha N" (o `applyToApp` no `createApp`, logo depois da política de rede, e a partida no `startServer`) e com menos linhas que antes. Entram também os ajustes leves da revisão de segurança do N1a: o endereço público só de site de verdade, a mensagem da recusa sem a consulta nem o `#`, e por http todo GET/HEAD fora da API e dos arquivos indo para o endereço público. As rotas de configuração (`backend/routes/setupMode.js`) deixam de confiar no loopback no modo servidor.
+
+Os casos 001 a 004 (configuração, recusa, proxy e política de rede) estão em `servidor.md`. No modo local nada disso muda: o UC-SERVIDOR-008 sobe o servidor de verdade e confere.
+
+## UC-SERVIDOR-005 — Endereço público de verdade e recusa no boot do servidor de verdade
+
+- Estado: automatizado
+- Atores: quem instala o servidor (o Alan, pelo instalador ou editando `/etc/iclass/iclass.env`)
+- Telas: console e registro do sistema (`journalctl -u iclass`)
+- APIs: `bootRefusal(env)` e `serverConfig(env)` de `backend/utils/serverMode.js`; `refuseBadServerMode()` de `backend/utils/serverStart.js`, chamado no começo do `startServer`
+- Testes: `modo-servidor-partida.test.js`, `modo-servidor-ponta-a-ponta.test.js`
+
+### Dado
+`ICLASS_MODO=servidor` e uma configuração errada: `ICLASS_URL_PUBLICA` faltando ou que não é um site de verdade, `ICLASS_HOST` fora do loopback, `TEST_MODE=1`, ou um `ICLASS_MODO` que não existe.
+
+### Quando
+O IClass liga (`node backend/server.js`, pelo supervisor e pela unidade `iclass.service`).
+
+### Então — interface
+- O console mostra "⛔ O IClass não foi ligado: a configuração tem um problema.", um problema por linha dizendo o que fazer, onde corrigir (`/etc/iclass/iclass.env`) e o comando para ligar de novo (`sudo systemctl restart iclass`).
+- `ICLASS_URL_PUBLICA` que aponta para o próprio servidor (`localhost`, `*.localhost`, `127.x`, `0.0.0.0`, `0`, `::1`, também escrito como `2130706433` ou `0x7f.1`): "... aponta para o próprio servidor (localhost, 127.x ou 0.0.0.0), e os alunos não chegam por ele. Use o endereço do site que os alunos vão abrir, como https://iclass.escola.com.br".
+- Nome que não é de site (`*`, `_`, `$`, IPv6, `..`, ponto no começo ou no fim, nome sem ponto como `https://iclass`, hífen na ponta do rótulo, rótulo com mais de 63 letras): "... não tem um nome de site válido. Use o nome completo do site, só com letras, números, pontos e hífens (sem "*", sem espaço, sem ponto no começo ou no fim e sem ".."), como https://iclass.escola.com.br".
+- Porta 0: "... tem a porta 0, que não existe. Tire a porta (o https usa a 443) ou escreva a porta certa, como https://iclass.escola.com.br:8443".
+- O valor do endereço aparece até o primeiro `?` ou `#`, com a marca `?...` ou `#...` no lugar do resto (a consulta e o fragmento podem levar um código de acesso); com `@` (usuário e senha), o valor não aparece.
+
+### Então — servidor e persistência
+- O processo sai com o código 2 (configuração): o supervisor não tenta de novo e a unidade do systemd também não (`RestartPreventExitStatus=2`).
+- A porta não chega a abrir, a pasta `tls` (CA local) não é criada e o token da rota de controle (`runtime/control.token`) não é gravado.
+- Continuam valendo os nomes de verdade: com acento (vira `xn--`), com hífen no meio, IP público, porta escolhida (`:8443`, `:65535`).
+
+### Segurança e bordas
+Modo local e servidor bem configurado não são recusados. Um `ICLASS_MODO` com erro de digitação dá só esse problema.
+
+## UC-SERVIDOR-006 — Partida conforme o modo (serverStart.js)
+
+- Estado: automatizado
+- Atores: o próprio IClass ao ligar
+- Telas: nenhuma
+- APIs: `refuseBadServerMode`, `listenHost`, `createListener`, `listenWithRetry`, `nameServiceOptions` e `watchesLocalNetwork` de `backend/utils/serverStart.js`; `serverMode.applyToApp(app)` no `createApp` do `server.js`
+- Testes: `modo-servidor-partida.test.js`
+
+### Dado
+O modo do processo (`ICLASS_MODO`) e o que o `startServer` recebe.
+
+### Quando
+O `startServer` abre a porta e liga o nome na rede; o `createApp` monta o app.
+
+### Então — interface
+Nada muda na tela.
+
+### Então — servidor e persistência
+- Modo servidor: escuta sempre no loopback da configuração (`127.0.0.1`, ou `::1` com `ICLASS_HOST=::1`), mesmo que quem chama peça `0.0.0.0`; servidor `http` simples (sem a porta dupla http e https e sem criar a CA local em `DATA_DIR/tls`, nem o aviso de "conexão segura indisponível"), com `keepAliveTimeout` 130000, `headersTimeout` 135000 e `requestTimeout` 3600000; nome na rede desligado com o motivo `modo-servidor`, mesmo com `ICLASS_MDNS=1`; sem o vigia de rede de 30 s (que criaria a CA local).
+- O `createApp` liga sozinho o trust proxy do loopback (`app.get('trust proxy') === 'loopback'`): o `X-Forwarded-Proto: https` do proxy de loopback vale como conexão segura.
+- Modo local: o mesmo de antes. Host pedido pelos testes, `ICLASS_HOST` ou `0.0.0.0`; porta dupla com a CA local; tempos padrão do Node; nome na rede pelas regras de antes (`TEST_MODE`, `ICLASS_MDNS=0` e o `node --test` desligam, `ICLASS_MDNS=1` liga, `ICLASS_MDNS_PORT` troca a porta, `ICLASS_TEST_MDNS_SINK` só com `TEST_MODE`); trust proxy desligado.
+- `listenWithRetry`: porta ocupada falha na hora; logo depois de um reinício (`ICLASS_RESTARTED=1` ou reinício do supervisor), tenta de novo até 5 vezes.
+
+## UC-SERVIDOR-007 — Servidor de verdade atrás de um proxy https
+
+- Estado: automatizado
+- Atores: professor, aluno, visitante da internet
+- Telas: login do professor e do aluno, painel, `/sistema`
+- APIs: `POST /api/session/admin-login`, `GET /api/admin/whoami`, `GET /api/connection`, `GET /api/admin/network-settings`, `POST /api/student/login`, `GET /api/health`
+- Testes: `modo-servidor-ponta-a-ponta.test.js`
+
+### Dado
+O `server.js` de verdade num processo filho com `ICLASS_MODO=servidor`, `ICLASS_URL_PUBLICA=https://iclass.escola.test` e sem `ICLASS_HOST`, atrás de um proxy https de teste no papel do Caddy (`test/backend/fixtures/proxyHttpsTeste.js`: repassa para `127.0.0.1:<porta>` com `X-Forwarded-Proto`, `X-Forwarded-Host` e `X-Forwarded-For` com o IP do visitante, jogando fora o `X-Forwarded-For` forjado, ou acrescentando no fim dele).
+
+### Quando
+Professor e aluna entram pelo https do proxy; depois tentam pelo http do proxy e direto no IClass.
+
+### Então — interface
+- Pelo https: o professor entra e usa o painel (`whoami`), a conexão aparece segura (`secure: true`, `thisComputer: false`, `tlsAvailable: true`, `httpsUrl` = endereço público), o nome na rede aparece desligado com o motivo `modo-servidor`, e a aluna entra.
+- Pelo http (o proxy mal configurado ou alguém no próprio servidor): o login do professor e o da aluna recebem 403 `https-required` com o endereço público; a sessão aberta pelo https não serve por http; `/sistema`, `/foo.bar` e `/aluno?x=1` vão para o endereço público com o mesmo caminho (302). O `/api/health` responde por http.
+
+### Então — servidor e persistência
+- Os registros de entrada (`loginLogs`) guardam o IP do visitante que o proxy mandou (`203.0.113.77`, e `198.51.100.23` com o proxy que acrescenta no fim), nunca o `127.0.0.1` do proxy nem o `6.6.6.6` forjado.
+- A porta do IClass só fala http (aperto de mão TLS recusado), só no loopback (o IP da rede da máquina não abre) e a pasta `tls` não existe. A resposta leva `Keep-Alive: timeout=130`.
+- O `SIGTERM` desliga com o código 0.
+
+## UC-SERVIDOR-008 — Modo local sobe como antes
+
+- Estado: automatizado
+- Atores: professor no computador da escola
+- Telas: nenhuma (console)
+- APIs: `GET /api/health`, `GET /api/connection`
+- Testes: `modo-servidor-ponta-a-ponta.test.js`
+
+### Dado
+O `server.js` de verdade num processo filho sem `ICLASS_MODO`, com o nome na rede ligado para o teste (`ICLASS_MDNS=1`, pacotes para um socket do teste).
+
+### Quando
+O IClass liga.
+
+### Então — interface
+O banner mostra "Nome na rede: http://iclass.local:<porta> (ativo)".
+
+### Então — servidor e persistência
+- http e https na mesma porta, com a CA local gravada em `DATA_DIR/tls` (o https confere com essa CA); o nome na rede é anunciado; escuta em todos os endereços (o IP da rede da máquina abre); tempos padrão do Node (`Keep-Alive: timeout=5`).
+- O loopback continua sendo "este computador" e o `X-Forwarded-Proto` não vale; `/foo.bar` não é redirecionado.
+- O `SIGTERM` desliga com o código 0.
+
+## UC-SERVIDOR-009 — Rotas de configuração sem confiar no loopback no modo servidor
+
+- Estado: automatizado
+- Atores: visitante da internet (atrás do proxy, sempre do loopback)
+- Telas: `/primeiro-acesso`, acesso rápido local do login
+- APIs: `GET /api/setup/state`, `POST /api/setup/first-admin`, `POST /api/setup/quick-session`, `POST /api/setup/admin-session`; `isSetupComputer` e `isSetupLoopback` de `backend/routes/setupMode.js`
+- Testes: `modo-servidor-partida.test.js`
+
+### Dado
+O modo servidor, uma instalação nova (só a `admin@local` do bootstrap) e, no caso do acesso rápido, o modo setup local ligado com o token certo.
+
+### Quando
+Um pedido chega do loopback (o que todo pedido faz atrás do Caddy), com o `Host` `localhost`.
+
+### Então — interface
+- `GET /api/setup/state` responde `{ primeiroAcesso: false, esteComputador: false }`.
+- `POST /api/setup/first-admin` recebe 403 `setup_other_device`, e nada é criado.
+- `POST /api/setup/quick-session` e `POST /api/setup/admin-session` com o token certo recebem 403 "Acesso permitido somente neste computador.", sem sessão nenhuma.
+
+### Então — servidor e persistência
+No modo local, o loopback continua sendo este computador (o primeiro acesso e o modo administrativo local funcionam como antes). O primeiro acesso próprio do modo servidor (código de uso único) é do N2; até lá vale a conta `admin@local` com a senha do `bootstrap-admin.txt` (passo 6 do `docs/SERVIDOR.md`).
+
+## UC-SERVIDOR-010 — Por http, tudo o que não é API nem arquivo vai para o endereço público
+
+- Estado: automatizado
+- Atores: visitante que abre o IClass por http
+- Telas: todas
+- APIs: política de rede do modo servidor (`isServerModeRedirect` em `backend/utils/networkPolicy.js`)
+- Testes: `modo-servidor-partida.test.js`
+
+### Dado
+O modo servidor e um pedido sem cifra (o proxy mandou `X-Forwarded-Proto: http`, ou o pedido veio direto ao IClass).
+
+### Quando
+O pedido é GET ou HEAD fora de `/api`, `/assets`, `/uploads` e `/imagens`.
+
+### Então — interface
+302 para o endereço público com o mesmo caminho e consulta, `Cache-Control: no-store`: também nome com ponto (`/foo.bar`, `/favicon.ico`, `/robots.txt`, `/.env`), `/data.js`, a apostila `.md`, `/iclass-ca.crt`, `/iclass-licencas.txt`, a apostila web (`/pagina-web/...`), barra codificada e caminho estranho (`/%2e%2e/x`, `//evil.com/x.js`, `/\evil.com/a.b`), sempre no endereço público. Nomes que só começam parecido (`/APIS`, `/apix`, `/assetsx`, `/uploadsx`, `/imagens.png`) também vão.
+
+### Então — servidor e persistência
+A API (também `/API/...`), os pedaços do app em `/assets` e os arquivos de `/uploads` e `/imagens` seguem como antes (a API do professor e a entrada do aluno recebem o 403 do contrato 9). Pela conexão segura nada é redirecionado; outros métodos (POST) não viram redirecionamento; no modo local nada muda.

@@ -66,9 +66,11 @@
 //   settings.network.adminAccess: 'local' trancaria todos para fora, e 'rede-sem-https'
 //   deixaria a senha passar em http.
 // - Pedido sem cifra (o proxy mandou X-Forwarded-Proto: http, ou alguém no próprio
-//   servidor sem o proxy): a página vai para o endereço público (302, com o mesmo caminho),
-//   e a entrada do aluno e todo pedido de professor recebem o 403 do contrato 9 com
-//   httpsUrl = endereço público. O resto segue: o /api/health (monitoramento) responde.
+//   servidor sem o proxy): todo GET/HEAD fora de /api, /assets, /uploads e /imagens vai
+//   para o endereço público (302, com o mesmo caminho; N1b: também '/foo.bar', '/data.js',
+//   a apostila '.md' e caminho estranho, tudo o que cairia no index.html ou noutro arquivo
+//   do app), e a entrada do aluno e todo pedido de professor recebem o 403 do contrato 9
+//   com httpsUrl = endereço público. O resto segue: o /api/health (monitoramento) responde.
 // - As trocas de regra dos testes (createApp({ network })) não valem no modo servidor:
 //   as regras vêm só do serverMode.js.
 // ---------------------------------------------------------------------------
@@ -290,6 +292,16 @@ function looksLikePage(req) {
     return !last.includes('.') || last.endsWith('.html');
 }
 
+// Modo servidor por http (N1b): GET/HEAD que não é da API nem dos arquivos (/assets,
+// /uploads, /imagens), seja qual for o nome (com ponto, sem extensão, maiúsculas, barras
+// a mais): vai para o endereço público.
+function isServerModeRedirect(req) {
+    if (!isReadMethod(req)) return false;
+    const pathName = lowerPath(req);
+    if (pathName === '/api' || pathName.startsWith('/api/')) return false;
+    return !/^\/(assets|uploads|imagens)(\/|$)/.test(pathName);
+}
+
 // Abertura de página (a barra de endereço), fora o guia do certificado. Um pedaço do app
 // (/assets) ou uma imagem pedidos por uma página já aberta em http seguem em http.
 function isPageNavigation(req) {
@@ -461,7 +473,7 @@ function requestTarget(req) {
 function serverModePolicy(req, res, next, access) {
     if (!access.secure) {
         const publicUrl = access.httpsUrl;
-        if (publicUrl && looksLikePage(req)) {
+        if (publicUrl && isServerModeRedirect(req)) {
             res.set('Cache-Control', 'no-store');
             return res.redirect(302, serverMode.publicUrlFor(requestTarget(req)));
         }
