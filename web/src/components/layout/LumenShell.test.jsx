@@ -244,3 +244,60 @@ describe('[UC-NAV-001] visual Lumen · rótulo curto só na barra de baixo', () 
     expect(within(screen.getByRole('dialog', { name: 'Todos os módulos' })).getByRole('link', { name: 'Escolher curso e turma' })).toHaveAttribute('href', '/')
   })
 })
+
+// Fase 4, B5 (G4-S3; UXI-13): a lupa da paleta "Ir para uma tela" no topo do Lumen do painel,
+// também no celular (onde não há Ctrl+K). O portal do aluno não a recebe (tem a Busca dele).
+describe('[UC-BUSCA-006] visual Lumen · lupa da paleta no topo', () => {
+  afterEach(() => cleanup())
+
+  it('com paletteButtonProps a lupa aparece entre as ações do topo, com nome e atalho; sem, não aparece', async () => {
+    const onClick = vi.fn()
+    const user = userEvent.setup()
+    const groups = getAdminNavGroups({ accountRole: 'admin', activeWorkspace: null })
+    const props = { onClick, 'aria-label': 'Ir para uma tela', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': 'Control+K Meta+K', title: 'Ir para uma tela (Ctrl+K)' }
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <LumenShell navGroups={groups} pathname="/" onLogout={() => {}} paletteButtonProps={props}><p>conteúdo</p></LumenShell>
+      </MemoryRouter>,
+    )
+    const lupa = screen.getByRole('button', { name: 'Ir para uma tela' })
+    expect(lupa).toHaveClass('lumen-icon-button')
+    expect(lupa).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K')
+    expect(lupa.closest('.lumen-top-actions')).not.toBeNull()
+    await user.click(lupa)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    unmount()
+    renderShell(professorSemTurma, 0)
+    expect(screen.queryByRole('button', { name: 'Ir para uma tela' })).not.toBeInTheDocument()
+  })
+})
+
+// Pendência da J0 (fase 4, B5): numa tela que fica só no menu completo (Chamada, dentro da
+// turma), nenhum item da barra de baixo aparecia como atual; o "Mais" só era marcado com o
+// menu aberto.
+describe('[UC-CASCA-021] visual Lumen · "Mais" marcado quando a tela aberta está no menu completo', () => {
+  afterEach(() => cleanup())
+
+  const naTurma = { accountRole: 'admin', activeWorkspace: { courseId: 'TDS', className: '1A' } }
+  const mais = () => within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getByRole('button', { name: /^Mais/ })
+
+  it('em /chamada o "Mais" fica com a marca de atual (sem aria-current no botão); numa tela da barra, não', () => {
+    renderShell(naTurma, 0, '/chamada')
+    expect(mais()).toHaveClass('is-active')
+    expect(mais()).not.toHaveAttribute('aria-current')
+    const barra = screen.getByRole('navigation', { name: 'Navegação móvel' })
+    expect(within(barra).queryByRole('link', { current: 'page' })).not.toBeInTheDocument()
+    cleanup()
+    renderShell(naTurma, 0, '/')
+    expect(mais()).not.toHaveClass('is-active')
+    expect(within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getByRole('link', { current: 'page' })).toHaveTextContent('Dashboard')
+  })
+
+  it('página filha de uma tela do menu completo (ficha do aluno) também marca o "Mais"; tela fora do menu, não', () => {
+    renderShell(naTurma, 0, '/alunos/abc')
+    expect(mais()).toHaveClass('is-active')
+    cleanup()
+    renderShell(naTurma, 0, '/minha-conta')
+    expect(mais()).not.toHaveClass('is-active')
+  })
+})

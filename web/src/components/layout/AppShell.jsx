@@ -14,7 +14,8 @@ import { MAIN_CONTENT_ID, skipToContent, useRouteFocus } from '../../hooks/useRo
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { useAuth } from '../../context/AuthProvider'
 import { canAccessAdminPath } from '../../lib/adminPermissions'
-import { breadcrumbFor, pageTitleFor } from './adminNav'
+import { adminNavGroups, breadcrumbFor, pageTitleFor } from './adminNav'
+import { CommandPalette, useCommandPalette } from './CommandPalette'
 
 // A trilha e o título de cada tela vêm do adminNav.js (fase 4, B2; UXI-13): o nome do menu é
 // o h1 e é a trilha. Ficam reexportados daqui com os nomes de antes.
@@ -33,9 +34,18 @@ export function AppShell() {
   // Título da aba de base para a tela aberta (fase 4, B1; ACS-11): o nome da tela no menu. A
   // tela com PageHeader põe o dela por cima (usePageTitle); endereço que não é tela, só a escola.
   usePageTitle(pageTitleFor(pathname, workspaceContext(auth)))
+  // Paleta Ctrl+K (fase 4, B5 = G4-S3; UXI-13, contrato C15 do G4): o atalho vale nos dois
+  // visuais; a lupa do topo abre também. Os destinos são os do menu da conta (adminNav.js).
+  const palette = useCommandPalette({ pathname })
 
-  if (interfacePreset === 'lumen') return <LumenAdminShell />
-  return <PremiumAdminShell pathname={pathname} auth={auth} />
+  return (
+    <>
+      {interfacePreset === 'lumen'
+        ? <LumenAdminShell paletteButtonProps={palette.triggerProps} />
+        : <PremiumAdminShell pathname={pathname} auth={auth} paletteButtonProps={palette.triggerProps} />}
+      <CommandPalette open={palette.open} onClose={palette.closePalette} groups={adminNavGroups(auth)} />
+    </>
+  )
 }
 
 // Casca do visual padrão (fase 4, B1 = G2-S5; ACS-11, ACS-18, ACS-X1). O menu lateral fica
@@ -44,7 +54,7 @@ export function AppShell() {
 // sem recarregar (useMediaQuery): inerte só a gaveta fechada. Botão Menu com aria-expanded,
 // foco no primeiro link, Esc e foco preso (useShellMenu); link "Ir para o conteúdo" e foco no
 // título depois de trocar de página (useRouteFocus).
-function PremiumAdminShell({ pathname, auth }) {
+function PremiumAdminShell({ pathname, auth, paletteButtonProps = null }) {
   const isDesktop = useMediaQuery(SIDEBAR_FIXED_QUERY)
   const menu = useShellMenu({ pathname, isDesktop })
   const mainRef = useRef(null)
@@ -64,7 +74,7 @@ function PremiumAdminShell({ pathname, auth }) {
       <Sidebar open={isDesktop || menu.open} panelRef={menu.panelRef} onNavigate={closeOnNavigate} />
       {menu.open && <button type="button" aria-label="Fechar menu" className="fixed inset-0 z-30 bg-black/55 backdrop-blur-sm lg:hidden" onClick={() => menu.closeMenu()} />}
       <div className="flex-1 flex flex-col min-w-0" {...behindDrawer}>
-        <Topbar onMenu={menu.toggleMenu} menuButtonProps={menu.triggerProps} breadcrumb={breadcrumb} />
+        <Topbar onMenu={menu.toggleMenu} menuButtonProps={menu.triggerProps} breadcrumb={breadcrumb} paletteButtonProps={paletteButtonProps} />
         <main id={MAIN_CONTENT_ID} ref={mainRef} tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8 xl:px-10">
           {/* Painel por http em outro aparelho (SEG-03): aviso fixo, fora do key da rota. */}
           <InsecureConnectionNotice className="mb-4" />

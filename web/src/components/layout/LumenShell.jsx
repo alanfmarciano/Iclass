@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react'
 import { NavLink } from 'react-router-dom'
-import { GraduationCap, LogOut, Menu, X } from 'lucide-react'
+import { GraduationCap, LogOut, Menu, Search, X } from 'lucide-react'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { cn } from '../../lib/cn'
 import { ConnectionStatus } from './ConnectionStatus'
@@ -56,6 +56,10 @@ export function LumenShell({
   // { to, label, text, icon }: botão de busca no cabeçalho, ao lado do sino, visível
   // também no celular (Busca do aluno, C16 / P5-S2). text é o nome da tela no topo.
   searchAction = null,
+  // Propriedades da lupa da paleta "Ir para uma tela" do painel (fase 4, B5; CommandPalette.jsx):
+  // nome, atalho Ctrl+K (title e aria-keyshortcuts) e o clique que abre. Só o painel passa; o
+  // portal do aluno tem a sua Busca (searchAction).
+  paletteButtonProps = null,
   children,
 }) {
   // Menu completo (fase 4, B1 = G2-S5; ACS-18): o mesmo useShellMenu das outras cascas. Ao
@@ -84,6 +88,11 @@ export function LumenShell({
   // raiz, inclusive a escala do aluno (C-MODOS).
   const narrowHiddenIndex = activeItem && primaryItems.indexOf(activeItem) === 3 ? 2 : 3
   const narrowBadge = hiddenBadge === 0 && Number(primaryItems[narrowHiddenIndex]?.badge) > 0
+  // A tela aberta só está no menu completo (Chamada, Avisos... fora dos 4 atalhos da barra de
+  // baixo): o "Mais" fica marcado como o item atual, só no visual (o botão não ganha
+  // aria-current; o link da tela no menu completo é que tem). Antes nenhum item da barra
+  // aparecia como atual nessas telas (pendência da J0, fase 4, B5).
+  const activeOnlyInMenu = !!activeItem && !primaryItems.includes(activeItem)
   const onSearchPage = !!(searchAction && pathname === searchAction.to)
   const activeLabel = onSearchPage ? searchAction.text : activeItem?.text
 
@@ -125,6 +134,11 @@ export function LumenShell({
             <button type="button" className="lumen-context-action" onClick={contextAction.onClick} title={contextAction.title || contextAction.label}>
               {contextAction.icon && <contextAction.icon size={16} aria-hidden="true" />}
               <span>{contextAction.label}</span>
+            </button>
+          )}
+          {paletteButtonProps && (
+            <button type="button" {...paletteButtonProps} className="lumen-icon-button">
+              <Search size={19} aria-hidden="true" />
             </button>
           )}
           {searchAction && (
@@ -228,7 +242,7 @@ export function LumenShell({
         <button
           type="button"
           onClick={menu.openMenu}
-          className={cn('relative', menuOpen && 'is-active')}
+          className={cn('relative', (menuOpen || activeOnlyInMenu) && 'is-active')}
           {...menu.triggerProps}
         >
           <Menu size={20} aria-hidden="true" />

@@ -15,7 +15,9 @@ import { InsecureConnectionNotice } from '../ui/InsecureConnectionNotice'
 import { adminMessageCount, setMessageCount, useMessageCount, useMessageCountScope } from '../../lib/messageCounter'
 import { ADMIN_ERROR_DESCRIPTION, AppErrorBoundary } from '../ui/ErrorScreen'
 
-export function LumenAdminShell() {
+// paletteButtonProps (fase 4, B5): a lupa da paleta "Ir para uma tela", que o AppShell monta
+// (o atalho Ctrl+K e a caixa ficam lá, iguais nos dois visuais).
+export function LumenAdminShell({ paletteButtonProps = null }) {
   const { auth, logout, clearActiveWorkspace } = useAuth()
   const { branding } = useBranding()
   const { pathname } = useLocation()
@@ -54,6 +56,7 @@ export function LumenAdminShell() {
       } : null}
       // logout() devolve false quando a tela aberta segurou a saída para perguntar (A18).
       onLogout={() => { if (logout() !== false) navigate('/login') }}
+      paletteButtonProps={paletteButtonProps}
       notifications={<NotificationBell buttonClassName="lumen-icon-button relative" endpoint={workspace ? `/api/admin/notifications?courseId=${encodeURIComponent(workspace.courseId)}&studentClass=${encodeURIComponent(workspace.className)}` : '/api/admin/notifications'} seenEndpoint="/api/admin/notifications/seen" onOpenItem={openNotification} onData={(data) => setMessageCount(adminMessageCount(data))} />}
     >
       {/* Painel por http em outro aparelho (SEG-03): aviso fixo, fora do key da rota. */}

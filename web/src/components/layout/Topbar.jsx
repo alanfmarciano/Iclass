@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { BookOpen, ChevronRight, LogOut, Menu } from 'lucide-react'
+import { BookOpen, ChevronRight, LogOut, Menu, Search } from 'lucide-react'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { Badge } from '../ui/Badge'
 import { useAuth } from '../../context/AuthProvider'
@@ -58,7 +58,10 @@ export function AdminBreadcrumb({ items, className }) {
 // o tema e o avatar; o "Sair" de ícone fica só a partir de 1024 px, e abaixo disso sai pelo
 // menu da conta (avatar), que sempre tem "Sair". Antes, a 768 px com o menu fixo ao lado, o
 // topo rolava de lado e empurrava o "Sair" para fora da tela.
-export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
+// paletteButtonProps (fase 4, B5 = G4-S3; UXI-13): a lupa que abre a paleta "Ir para uma tela"
+// (CommandPalette.jsx), com o nome, o atalho Ctrl+K no title e aria-keyshortcuts. Aparece em
+// toda largura: no celular, onde não há Ctrl+K, é o jeito de buscar uma tela pelo nome.
+export function Topbar({ onMenu, menuButtonProps = null, breadcrumb, paletteButtonProps = null }) {
   const { auth, logout, clearActiveWorkspace } = useAuth()
   const workspace = auth.activeWorkspace
   const openNotification = useAdminNotificationOpener()
@@ -75,6 +78,11 @@ export function Topbar({ onMenu, menuButtonProps = null, breadcrumb }) {
           ilegível ("I > C. > Assistente…"). Os botões de ícone não encolhem (shrink-0). */}
       <AdminBreadcrumb items={breadcrumb} className="hidden min-w-0 text-[0.8125rem] text-muted lg:flex" />
       <div className="flex-1" />
+      {paletteButtonProps && (
+        <button type="button" {...paletteButtonProps} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-text">
+          <Search size={18} aria-hidden="true" />
+        </button>
+      )}
       {/* Botão da turma: o nome do curso e da turma numa linha só, com "..." quando não cabe;
           o nome inteiro aparece passando o mouse (B4; D8 do G4). */}
       {auth.role === 'admin' && courseLabel && (

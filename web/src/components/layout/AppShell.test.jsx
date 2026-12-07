@@ -1,7 +1,7 @@
 import { lazy } from 'react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, NavLink, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +11,9 @@ import { SIDEBAR_FIXED_QUERY } from './Sidebar'
 import { PageHeader } from '../ui/PageHeader'
 import { setBrandName } from '../../lib/pageTitle'
 
-vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ interfacePreset: 'classic' }) }))
+// Visual da escola: o padrão por omissão; o teste da paleta no Lumen (B5) troca para 'lumen'.
+const marca = vi.hoisted(() => ({ interfacePreset: 'classic' }))
+vi.mock('../../context/BrandingProvider', () => ({ useBranding: () => ({ interfacePreset: marca.interfacePreset, branding: { displayName: 'Escola Modelo' } }) }))
 const reported = vi.hoisted(() => ({ calls: [] }))
 vi.mock('../../lib/clientErrors', () => ({ reportClientError: (...args) => { reported.calls.push(args) } }))
 vi.mock('../../features/admin/AdminCourseGate', () => ({ AdminCourseGate: ({ children }) => children }))
@@ -28,9 +30,11 @@ vi.mock('./Topbar', async () => {
   const actual = await vi.importActual('./Topbar')
   return {
     ...actual,
-    Topbar: ({ onMenu, menuButtonProps, breadcrumb }) => (
+    // paletteButtonProps (B5): a lupa da paleta "Ir para uma tela".
+    Topbar: ({ onMenu, menuButtonProps, breadcrumb, paletteButtonProps }) => (
       <>
         <button type="button" onClick={onMenu} {...menuButtonProps}>Abrir menu</button>
+        {paletteButtonProps && <button type="button" {...paletteButtonProps}><span aria-hidden="true">lupa</span></button>}
         <actual.AdminBreadcrumb items={breadcrumb} />
       </>
     ),
@@ -600,5 +604,94 @@ describe('[UC-LAYOUT-003] topo compacto e menu lateral de verdade com as classes
     const turma = screen.getByTitle('Trocar curso ou turma: Técnico em TI · 1A')
     expect(turma).toHaveTextContent('Técnico em TI · 1A')
     expect(classesDe(screen.getByText('Técnico em TI · 1A'))).toContain('truncate')
+  })
+})
+
+// Fase 4, B5 (G4-S3; UXI-13, decisão D6 e contrato C15 do G4): antes não havia Ctrl+K no painel.
+// A casca liga o atalho e a lupa do topo nos dois visuais; os destinos são os do menu da conta.
+describe('[UC-BUSCA-006] AppShell · paleta Ctrl+K e lupa do topo nos dois visuais', () => {
+  afterEach(() => { cleanup(); sessao.auth = null; marca.interfacePreset = 'classic' })
+
+  function renderComPaleta(path = '/') {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/" element={<p>Página inicial</p>} />
+            <Route path="/sistema" element={<h1>Sistema</h1>} />
+            <Route path="/chamada" element={<h1>Chamada</h1>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('visual padrão: Ctrl+K abre "Ir para uma tela" com o menu da conta; Enter leva à tela e o foco vai para o título dela', async () => {
+    setViewport(true)
+    const user = userEvent.setup()
+    renderComPaleta('/')
+    await user.keyboard('{Control>}k{/Control}')
+    const caixa = screen.getByRole('dialog', { name: 'Ir para uma tela' })
+    const campo = within(caixa).getByRole('combobox', { name: 'Nome da tela' })
+    expect(campo).toHaveFocus()
+    const nomes = within(caixa).getAllByRole('option').map((el) => el.getAttribute('aria-label'))
+    expect(nomes).toContain('Contas de acesso, Instituição')
+    expect(nomes).toContain('Chamada, Gestão')
+    await user.type(campo, 'chamada')
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('dialog', { name: 'Ir para uma tela' })).not.toBeInTheDocument()
+    const titulo = await screen.findByRole('heading', { level: 1, name: 'Chamada' })
+    await waitFor(() => expect(titulo).toHaveFocus())
+  })
+
+  it('visual padrão: a lupa do topo abre a paleta e o Esc devolve o foco a ela; o professor não vê Contas de acesso', async () => {
+    setViewport(false)
+    sessao.auth = { role: 'admin', accountRole: 'professor', additionalPermissions: [], activeWorkspace: ADMIN_NA_TURMA.activeWorkspace }
+    const user = userEvent.setup()
+    renderComPaleta('/')
+    const lupa = screen.getByRole('button', { name: 'Ir para uma tela' })
+    expect(lupa).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K')
+    await user.click(lupa)
+    const caixa = screen.getByRole('dialog', { name: 'Ir para uma tela' })
+    const nomes = within(caixa).getAllByRole('option').map((el) => el.getAttribute('aria-label'))
+    expect(nomes.some((nome) => nome.startsWith('Contas de acesso'))).toBe(false)
+    expect(nomes).toContain('Chamada, Gestão')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(lupa).toHaveFocus()
+  })
+
+  it('o topo de verdade desenha a lupa só quando a casca passa paletteButtonProps, em toda largura', async () => {
+    sessao.auth = ADMIN_NA_TURMA
+    const { Topbar: TopbarDeVerdade } = await vi.importActual('./Topbar')
+    const onClick = vi.fn()
+    const { unmount } = render(<MemoryRouter><TopbarDeVerdade onMenu={() => {}} breadcrumb={breadcrumbFor('/')} paletteButtonProps={{ onClick, 'aria-label': 'Ir para uma tela', 'aria-keyshortcuts': 'Control+K Meta+K', title: 'Ir para uma tela (Ctrl+K)' }} /></MemoryRouter>)
+    const lupa = screen.getByRole('button', { name: 'Ir para uma tela' })
+    expect(lupa).toHaveAttribute('type', 'button')
+    expect(classesDe(lupa)).toEqual(expect.arrayContaining(['grid', 'shrink-0']))
+    expect(classesDe(lupa)).not.toContain('hidden')
+    fireEvent.click(lupa)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    unmount()
+    render(<MemoryRouter><TopbarDeVerdade onMenu={() => {}} breadcrumb={breadcrumbFor('/')} /></MemoryRouter>)
+    expect(screen.queryByRole('button', { name: 'Ir para uma tela' })).not.toBeInTheDocument()
+  })
+
+  it('visual Lumen: a lupa fica no topo do Lumen e o Ctrl+K abre a mesma paleta', async () => {
+    marca.interfacePreset = 'lumen'
+    setViewport(true)
+    const user = userEvent.setup()
+    renderComPaleta('/')
+    const lupa = screen.getByRole('button', { name: 'Ir para uma tela' })
+    expect(lupa).toHaveClass('lumen-icon-button')
+    await user.click(lupa)
+    expect(screen.getByRole('dialog', { name: 'Ir para uma tela' })).toBeInTheDocument()
+    await user.keyboard('{Control>}k{/Control}')
+    expect(screen.queryByRole('dialog', { name: 'Ir para uma tela' })).not.toBeInTheDocument()
+    expect(lupa).toHaveFocus()
+    await user.keyboard('{Control>}k{/Control}')
+    await user.type(screen.getByRole('combobox', { name: 'Nome da tela' }), 'sistema')
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sistema' })).toBeInTheDocument()
   })
 })
