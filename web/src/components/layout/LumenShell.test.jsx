@@ -10,11 +10,11 @@ vi.mock('../ui/ThemeToggle', () => ({ ThemeToggle: () => null }))
 // 4 itens no menu, e "Mensagens" fica na barra de cima e na de baixo do Lumen. Essas barras
 // não desenhavam o número, e o ponto do "Mais" só soma os itens escondidos: o professor não
 // via que tinha mensagem nova sem abrir o menu completo.
-function renderShell(auth, newMessages) {
+function renderShell(auth, newMessages, pathname = '/') {
   const groups = getAdminNavGroups(auth, 0, newMessages)
   return render(
-    <MemoryRouter>
-      <LumenShell navGroups={groups} pathname="/" onLogout={() => {}}><p>conteúdo</p></LumenShell>
+    <MemoryRouter initialEntries={[pathname]}>
+      <LumenShell navGroups={groups} pathname={pathname} onLogout={() => {}}><p>conteúdo</p></LumenShell>
     </MemoryRouter>,
   )
 }
@@ -59,11 +59,13 @@ describe('[UC-MENSAGEM-006] visual Lumen · número de Mensagens nas barras', ()
 })
 
 // Fase 4, F2b (ACS-09), revisão: com o rótulo da barra de baixo no piso de 0,75rem (antes 8 px),
-// em 5 colunas "Dashboard" e "Matrículas" não cabem inteiros num celular de 360 px: quebravam no
-// meio da palavra. Quando a barra fica estreita (@container lumen-barra em lumen.css, em rem),
-// o 4º atalho sai dela e continua no menu completo; o "Mais" passa a avisar o número dele. O
-// jsdom não aplica o CSS: aqui vale a marcação que o CSS usa; a medida real (nenhuma palavra
-// quebrada de 320 a 414 px, com a fonte em 100% e 125%) fica no test/e2e/fonte-rem.spec.js.
+// em 5 colunas "Dashboard" e "Matrículas" não cabem inteiros num celular de 320 px (nem a 360 px
+// com a fonte em 125%): quebravam no meio da palavra. Quando a barra fica estreita (@container
+// lumen-barra em lumen.css, em rem), um atalho sai dela e continua no menu completo; o "Mais"
+// passa a avisar o número dele. Sai o 4º, ou o 3º quando o 4º é a página aberta (rodada 2: o
+// aluno em /aluno/provas ficava sem nenhum item marcado na barra). O jsdom não aplica o CSS:
+// aqui vale a marcação que o CSS usa; a medida real (5 itens a 360 px, nenhuma palavra quebrada
+// de 320 a 414 px, com a fonte em 100% e 125%) fica no test/e2e/fonte-rem.spec.js.
 describe('[UC-CONTRASTE-013] visual Lumen · barra de baixo estreita', () => {
   afterEach(() => cleanup())
 
@@ -102,5 +104,43 @@ describe('[UC-CONTRASTE-013] visual Lumen · barra de baixo estreita', () => {
     const mais = within(bottom).getByRole('button', { name: 'Mais (há novidades no menu)' })
     expect(mais.querySelectorAll('.lumen-more-dot')).toHaveLength(1)
     expect(mais.querySelector('.lumen-narrow-only')).toBeNull()
+  })
+
+  it('4º atalho aberto: quem sai da barra estreita é o 3º, e o 4º continua marcado (rodada 2)', () => {
+    renderShell(adminNaTurma, 0)
+    const quarto = within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getAllByRole('link')[3]
+    const rota = quarto.getAttribute('href')
+    cleanup()
+    renderShell(adminNaTurma, 0, rota)
+    const links = within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getAllByRole('link')
+    expect(links.map((link) => link.classList.contains('lumen-bottom-optional'))).toEqual([false, false, true, false])
+    expect(links[3]).toHaveAttribute('href', rota)
+    expect(links[3]).toHaveClass('is-active')
+  })
+
+  it('aluno em /aluno/provas: Provas fica na barra e marcado; Biblioteca é a que sai quando estreita', () => {
+    const navAluno = [{ label: 'Aluno', items: [
+      { to: '/aluno', icon: () => null, text: 'Início', end: true },
+      { to: '/aluno/modulos', icon: () => null, text: 'Módulos' },
+      { to: '/aluno/biblioteca', icon: () => null, text: 'Biblioteca' },
+      { to: '/aluno/provas', icon: () => null, text: 'Provas' },
+      { to: '/aluno/atividades', icon: () => null, text: 'Atividades' },
+    ] }]
+    const renderAluno = (pathname) => render(
+      <MemoryRouter initialEntries={[pathname]}>
+        <LumenShell navGroups={navAluno} pathname={pathname} onLogout={() => {}}><p>conteúdo</p></LumenShell>
+      </MemoryRouter>,
+    )
+    renderAluno('/aluno/provas/abc')
+    let links = within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getAllByRole('link')
+    expect(links.map((link) => link.textContent)).toEqual(['Início', 'Módulos', 'Biblioteca', 'Provas'])
+    expect(links.map((link) => link.classList.contains('lumen-bottom-optional'))).toEqual([false, false, true, false])
+    expect(links[3]).toHaveClass('is-active')
+    cleanup()
+    // Em qualquer outra tela, o opcional volta a ser o 4º.
+    renderAluno('/aluno/biblioteca')
+    links = within(screen.getByRole('navigation', { name: 'Navegação móvel' })).getAllByRole('link')
+    expect(links.map((link) => link.classList.contains('lumen-bottom-optional'))).toEqual([false, false, false, true])
+    expect(links[2]).toHaveClass('is-active')
   })
 })

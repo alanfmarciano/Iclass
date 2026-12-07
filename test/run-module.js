@@ -133,6 +133,62 @@ function writeReport(summary) {
   fs.writeFileSync(path.join(RESULTS_DIR, 'ultimo-relatorio.html'), html, 'utf8');
 }
 
+// Referencias visuais so do Linux (fase 4, AG29 = G5-S9a; ENG-13, decisao D8 e contrato K7
+// do G5): as imagens de test/e2e/*-snapshots/ terminam em -linux.png e so o workflow
+// .github/workflows/visual.yml as grava, no conteiner do Playwright. No Windows a fonte e a
+// suavizacao sempre mudam alguns pixels, entao os casos do navegador rodam com
+// --ignore-snapshots (o playwright.config.js tambem liga ignoreSnapshots no Windows): o
+// visual-layout continua conferindo login, selecao de curso e painel, so nao compara a
+// imagem. O aviso de que a comparacao foi ignorada so aparece nos passos que comparam imagem
+// (layout e completo), no terminal e no relatorio, tambem quando o passo reprova.
+// Conferido por test/backend/visual-config.test.js.
+function e2eArgs(step, moduleName, platform = process.platform) {
+  const output = path.join('test-results', moduleName, 'playwright');
+  const args = ['test', ...step.files, `--output=${output}`, '--reporter=line'];
+  if (platform === 'win32') args.push('--ignore-snapshots');
+  return args;
+}
+
+function imageComparisonNotice(platform = process.platform) {
+  return platform === 'win32'
+    ? 'Comparacao de imagens ignorada no Windows: as referencias visuais sao do Linux (workflow "Referencias visuais" no GitHub). O resto de cada caso de uso e conferido normalmente.'
+    : '';
+}
+
+const COMPARES_IMAGES = /\.(toHaveScreenshot|toMatchSnapshot)\(/;
+
+function specFiles(dir) {
+  const files = [];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (_error) {
+    return files;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...specFiles(full));
+    else if (entry.name.endsWith('.spec.js')) files.push(full);
+  }
+  return files;
+}
+
+// O passo compara imagem quando algum spec dele usa toHaveScreenshot ou toMatchSnapshot (o
+// completo roda todos os specs). So nesses passos o aviso do Windows aparece: provas,
+// admins, alunos, cursos e presenca nao comparam imagem e nao precisam do aviso.
+function stepComparesImages(step, root = ROOT) {
+  const files = step.files && step.files.length
+    ? step.files.map(file => path.join(root, file))
+    : specFiles(path.join(root, 'test', 'e2e'));
+  return files.some(file => {
+    try {
+      return COMPARES_IMAGES.test(fs.readFileSync(file, 'utf8'));
+    } catch (_error) {
+      return false;
+    }
+  });
+}
+
 function playwrightCli() {
   return require.resolve('@playwright/test/cli', { paths: [ROOT] });
 }
@@ -171,43 +227,65 @@ function runSetup() {
   console.log('\nAmbiente de testes preparado com sucesso.');
 }
 
-function runSuite(moduleName) {
+// Roda os passos do modulo e devolve o resumo. As dependencias (plataforma, quem roda o
+// processo, se o Chromium existe) entram por parametro para o teste conferir o que cada passo
+// manda rodar sem abrir processo nenhum (test/backend/visual-config.test.js).
+function executeSuite(moduleName, deps = {}) {
+  const {
+    platform = process.platform,
+    run = runProcess,
+    browserOk = browserAvailable,
+    cli = playwrightCli,
+    log = console.log,
+    logError = console.error,
+    root = ROOT,
+  } = deps;
   const steps = SUITES[moduleName];
   const summary = { module: moduleName, startedAt: new Date().toISOString(), status: 'aprovado', steps: [] };
 
   for (const step of steps) {
-    console.log(`\n============================================================`);
-    console.log(` ICLASS V3 - ${step.name}`);
-    console.log(`============================================================\n`);
+    log(`\n============================================================`);
+    log(` ICLASS V3 - ${step.name}`);
+    log(`============================================================\n`);
     const started = Date.now();
 
-    if (step.e2e && !browserAvailable()) {
+    if (step.e2e && !browserOk()) {
       const detail = 'Chromium nao instalado. Execute npm run test:setup ou use a opcao P da Central de Testes.';
-      console.error(detail);
+      logError(detail);
       summary.steps.push({ name: step.name, status: 'bloqueado', durationSeconds: 0, detail });
       summary.status = 'bloqueado';
       break;
     }
 
     let result;
+    let notice = '';
     if (step.e2e) {
-      const output = path.join('test-results', moduleName, 'playwright');
-      result = runProcess(NODE, [playwrightCli(), 'test', ...step.files, `--output=${output}`, '--reporter=line']);
+      notice = stepComparesImages(step, root) ? imageComparisonNotice(platform) : '';
+      if (notice) log(`${notice}\n`);
+      result = run(NODE, [cli(), ...e2eArgs(step, moduleName, platform)]);
     } else {
-      result = runProcess(step.command, step.args);
+      result = run(step.command, step.args);
     }
 
     const durationSeconds = ((Date.now() - started) / 1000).toFixed(1);
     if (result.status === 0) {
-      summary.steps.push({ name: step.name, status: 'aprovado', durationSeconds, detail: '' });
+      summary.steps.push({ name: step.name, status: 'aprovado', durationSeconds, detail: notice });
     } else {
       const processError = result.error ? `: ${result.error.message}` : '';
-      summary.steps.push({ name: step.name, status: 'reprovado', durationSeconds, detail: `Codigo de saida ${result.status ?? 1}${processError}` });
+      // O aviso continua no relatorio quando o passo reprova: quem le precisa saber que a
+      // falha nao veio da comparacao de imagens.
+      const detail = [`Codigo de saida ${result.status ?? 1}${processError}`, notice].filter(Boolean).join('. ');
+      summary.steps.push({ name: step.name, status: 'reprovado', durationSeconds, detail });
       summary.status = 'reprovado';
       break;
     }
   }
 
+  return summary;
+}
+
+function runSuite(moduleName) {
+  const summary = executeSuite(moduleName);
   writeReport(summary);
   console.log(`\nResultado: ${summary.status.toUpperCase()}`);
   console.log(`Relatorio: ${path.join(RESULTS_DIR, 'ultimo-relatorio.html')}`);
@@ -232,4 +310,6 @@ function main() {
   runSuite(moduleName);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { SUITES, ALIASES, e2eArgs, imageComparisonNotice, stepComparesImages, executeSuite };

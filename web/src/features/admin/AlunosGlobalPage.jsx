@@ -17,6 +17,7 @@ import { ANONYMIZED_STATUS, sameStatus } from './studentDeletion'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission } from '../../lib/adminPermissions'
 import StudentImportWizard from './StudentImportWizard'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const STATUS_TONE = { Ativo: 'success', Inativo: 'neutral', Bloqueado: 'danger', 'Concluído': 'success', Transferido: 'warning', Evadido: 'warning', [ANONYMIZED_STATUS]: 'neutral' }
 // Situações que se aplicam pelo lote "Alterar situação" (Anonimizado não: só em Cadastros
@@ -255,7 +256,7 @@ export default function AlunosGlobalPage() {
   ].filter(Boolean)
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Alunos" subtitle="Todos os alunos da instituição — matricule em qualquer curso ou escola">
         <Button variant="secondary" icon={Download} onClick={exportCsv}>Exportar</Button>
         {canImport && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Importar planilha</Button>}
@@ -360,6 +361,6 @@ export default function AlunosGlobalPage() {
 
       <StudentImportWizard open={importOpen} onClose={() => setImportOpen(false)} onImported={() => refetch()}
         courseId={curso} studentClass={curso ? turma : ''} classes={classes || []} courses={courses || []} lockDestination={false} />
-    </div>
+    </PageContainer>
   )
 }

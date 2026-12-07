@@ -19,6 +19,7 @@ import { usePolling } from '../../hooks/usePolling'
 import { FORUM_TEXT_MAX_CHARS, SHORT_TEXT_COUNTER_FROM, clampText, formatCount, tooLongMessage } from '../../lib/textLimits'
 import { compareOrdinal, matchesSearch } from '../../lib/textSearch'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission } from '../../lib/adminPermissions'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const EVENT_LABEL = {
   reply: 'respondeu', edit_comment: 'editou a dúvida', edit_reply: 'editou uma resposta',
@@ -211,7 +212,7 @@ export default function ForumPage() {
   async function purgeItem() { try { await api.post('/api/admin/forum/purge', { ...purgeTarget, courseId: activeCourseId, studentClass: activeClassName }); toast.success('Apagado definitivamente'); setPurgeTarget(null); load() } catch (e) { toast.error(e.message) } }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Fórum e dúvidas" subtitle={`${canModerate ? 'Modere as dúvidas' : 'Dúvidas dos alunos (só consulta)'} · ${courseName || activeCourseId} · ${activeClassName}`}>
         <div className="flex gap-2">
           {canModerate && <Button size="sm" variant="secondary" icon={Zap} onClick={() => setTplOpen(true)}>Respostas rápidas</Button>}
@@ -393,6 +394,6 @@ export default function ForumPage() {
       </Modal>
       <ConfirmDialog open={!!del} onClose={() => setDel(null)} onConfirm={remove} danger title="Excluir mensagem?" message="A mensagem vai para Excluídas e pode ser restaurada." confirmLabel="Excluir" />
       <ConfirmDialog open={!!purgeTarget} onClose={() => setPurgeTarget(null)} onConfirm={purgeItem} danger title="Apagar definitivamente?" message="Remove a mensagem para sempre. Não será possível restaurar." confirmLabel="Apagar de vez" />
-    </div>
+    </PageContainer>
   )
 }

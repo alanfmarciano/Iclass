@@ -23,10 +23,11 @@
 // 5. Fonte só em rem (F2b; contrato C-MODOS, ACS-09): text-[Npx], style fontSize em número
 //    ou em px e font-size em px nos CSS (fora da impressão) são proibidos, porque não
 //    acompanham o zoom de texto do navegador nem a escala de fonte do aluno
-//    (data-font-scale). Piso: nada abaixo de 0,6875rem (os 11 px de antes, text-2xs); os
-//    rótulos de 9 e 10 px passaram a 0,75rem (text-xs). Só as miniaturas (prévia do
-//    certificado e do estilo da interface, rótulos do gráfico de linha) desenham menor,
-//    na proporção do que imitam.
+//    (data-font-scale). Piso: nada abaixo de 0,6875rem (os 11 px de antes, text-2xs), nem
+//    em em; os rótulos de 9 e 10 px passaram a 0,75rem (text-xs). Só as miniaturas (prévia
+//    do certificado e do estilo da interface, lista MINIATURAS) desenham menor, na proporção
+//    do que imitam. A busca da classe é por linha (vale também em className de várias linhas
+//    e em comentário, que o Tailwind também lê e transforma em CSS).
 // Mais regras (Card com onClick, Switch sem nome...) entram aqui.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -288,26 +289,30 @@ function linhasDaFuncao(fonte, nome) {
 // e o text-[11px]! do Tailwind 4.
 const ANTES_DA_CLASSE = `(?:^|[\\s'"\`{}:!])`;
 // text-[11px], md:!text-[11px], [&_p]:text-[11px], text-[length:13px], text-[clamp(10px,2vw,14px)], text-[9pt].
-const TEXTO_PX = new RegExp(`${ANTES_DA_CLASSE}!?text-\\[[^\\]\\s]*?\\d(?:px|pt)\\b[^\\]\\s]*\\]`);
-const TEXTO_REM = new RegExp(`${ANTES_DA_CLASSE}!?text-\\[(?:length:)?(\\d*\\.?\\d+)rem\\]`, 'g');
+// Sem diferença de maiúsculas (11PX também é px). Também usada no @apply dos CSS.
+const TEXTO_PX = new RegExp(`${ANTES_DA_CLASSE}!?text-\\[[^\\]\\s]*?\\d(?:px|pt)\\b[^\\]\\s]*\\]`, 'i');
+// text-[0.5rem] e text-[0.5em] (o em, relativo ao pai, também não desce do piso).
+const TEXTO_REM = new RegExp(`${ANTES_DA_CLASSE}!?text-\\[(?:length:)?(\\d*\\.?\\d+)r?em\\]`, 'gi');
 // style={{ fontSize: 11 }}, fontSize: '11px' ou '9pt' (também em template string) e o atributo
 // do SVG ou do HTML: fontSize="14", fontSize={14}, font-size="14px". O número sem unidade no
 // atributo do SVG é px (unidade do usuário) e não acompanha a fonte.
-const ESTILO_PX = /\bfontSize\s*:\s*(?:\d|['"`][^'"`]*?[\d}](?:px|pt)\b)|\bfont-?[sS]ize\s*=\s*(?:\{\s*\d|\{?\s*['"`]\s*\d*\.?\d+\s*(?:px|pt)?\s*['"`])/;
-const ESTILO_REM = /\bfont-?[sS]ize\s*[:=]\s*\{?\s*['"`]\s*(\d*\.?\d+)rem/g;
+// Também o atalho font no objeto de estilo (font: '700 11px Inter') e
+// el.style.setProperty('font-size', '11px'). Sem diferença de maiúsculas.
+const ESTILO_PX = /\bfontSize\s*:\s*(?:\d|['"`][^'"`]*?[\d}](?:px|pt)\b)|\bfont-?[sS]ize\s*=\s*(?:\{\s*\d|\{?\s*['"`]\s*\d*\.?\d+\s*(?:px|pt)?\s*['"`])|\bfont\s*:\s*['"`][^'"`]*?\d(?:px|pt)\b|\bsetProperty\(\s*['"`]font(?:-size)?['"`]\s*,\s*['"`][^'"`]*?\d(?:px|pt)\b/i;
+const ESTILO_REM = /\bfont-?[sS]ize\s*[:=]\s*\{?\s*['"`]\s*(\d*\.?\d+)r?em/gi;
 
 // Achados de um arquivo .js/.jsx: [{ linha, motivo }].
 function fonteForaDoContrato(fonte, rotuloArquivo = '') {
     const achados = [];
     const faixas = MINIATURAS.filter((m) => m.arquivo === rotuloArquivo).map((m) => linhasDaFuncao(fonte, m.funcao)).filter(Boolean);
     const naMiniatura = (linha) => faixas.some((f) => linha >= f.de && linha <= f.ate);
-    for (const { texto, linha } of literais(fonte)) {
-        if (TEXTO_PX.test(texto)) achados.push({ linha, motivo: `px (${texto.trim().slice(0, 60)})` });
-        for (const m of texto.matchAll(TEXTO_REM)) {
-            if (Number(m[1]) < PISO_REM && !naMiniatura(linha)) achados.push({ linha, motivo: `abaixo do piso (text-[${m[1]}rem])` });
-        }
-    }
+    // Por linha, e não por literal: um className="..." de várias linhas não é literal para o
+    // literais() (que não aceita quebra de linha entre aspas simples ou duplas).
     fonte.split('\n').forEach((texto, i) => {
+        if (TEXTO_PX.test(texto)) achados.push({ linha: i + 1, motivo: `px (${texto.trim().slice(0, 60)})` });
+        for (const m of texto.matchAll(TEXTO_REM)) {
+            if (Number(m[1]) < PISO_REM && !naMiniatura(i + 1)) achados.push({ linha: i + 1, motivo: `abaixo do piso (${m[0].trim()})` });
+        }
         if (ESTILO_PX.test(texto)) achados.push({ linha: i + 1, motivo: 'style fontSize em px' });
         for (const m of texto.matchAll(ESTILO_REM)) {
             if (Number(m[1]) < PISO_REM && !naMiniatura(i + 1)) achados.push({ linha: i + 1, motivo: `style fontSize abaixo do piso (${m[1]}rem)` });
@@ -323,10 +328,17 @@ function cssFonteForaDoContrato(css) {
     for (const { seletor, corpo, impressao } of blocosCss(css)) {
         if (impressao) continue;
         for (const declaracao of corpo.split(';')) {
-            const m = /^\s*font(?:-size)?\s*:\s*(.*)$/.exec(declaracao);
+            // @apply text-[11px] (classe do Tailwind dentro do CSS).
+            if (/^\s*@apply\b/.test(declaracao)) {
+                if (TEXTO_PX.test(declaracao)) achados.push(`${seletor} (${declaracao.trim()})`);
+                for (const r of declaracao.matchAll(TEXTO_REM)) if (Number(r[1]) < PISO_REM) achados.push(`${seletor} (${r[0].trim()}: abaixo do piso)`);
+                continue;
+            }
+            const m = /^\s*font(?:-size)?\s*:\s*(.*)$/i.exec(declaracao);
             if (!m) continue;
-            if (/(?:^|[\s/(])\d*\.?\d+(?:px|pt)\b/.test(m[1])) achados.push(`${seletor} (${m[1].trim()})`);
-            const rem = /(?:^|[\s/(])(\d*\.?\d+)rem\b/.exec(m[1]);
+            if (/(?:^|[\s/(])\d*\.?\d+(?:px|pt)\b/i.test(m[1])) achados.push(`${seletor} (${m[1].trim()})`);
+            // rem e em: o em é relativo ao pai, mas abaixo do piso já fica menor que o piso.
+            const rem = /(?:^|[\s/(])(\d*\.?\d+)r?em\b/i.exec(m[1]);
             if (rem && Number(rem[1]) < PISO_REM) achados.push(`${seletor} (${m[1].trim()}: abaixo do piso)`);
         }
     }
@@ -359,6 +371,16 @@ test('[UC-CONTRASTE-011] text-[Npx] e fontSize em px são proibidos nas telas; t
     assert.deepEqual(linhasDe('<p style={{ fontSize: `${tamanho}px` }}>'), [1]);
     assert.deepEqual(linhasDe('<p className="[&_p]:text-[0.5rem] !text-[0.5rem]">'), [1, 1]);
     assert.deepEqual(linhasDe('<text fontSize="0.5rem">'), [1]);
+    // Brechas que a 2ª revisão achou: className em várias linhas, atalho font no estilo,
+    // setProperty, em abaixo do piso e unidade em maiúsculas.
+    assert.deepEqual(linhasDe('<p\n  className="mb-2 px-3\n    text-[11px] uppercase"\n>'), [3]);
+    assert.deepEqual(linhasDe("<p style={{ font: '700 11px Inter' }}>"), [1]);
+    assert.deepEqual(linhasDe("el.style.setProperty('font-size', '11px')"), [1]);
+    assert.deepEqual(linhasDe('<p className="text-[0.5em]">'), [1]);
+    assert.deepEqual(linhasDe("<p style={{ fontSize: '0.5em' }}>"), [1]);
+    assert.deepEqual(linhasDe('<p className="text-[11PX]">'), [1]);
+    assert.deepEqual(linhasDe("<p style={{ fontSize: '11PX' }}>"), [1]);
+    assert.deepEqual(linhasDe('// troque text-[11px] por text-2xs'), [1]); // o Tailwind gera CSS até de comentário
     // Abaixo do piso, fora de uma miniatura.
     assert.deepEqual(linhasDe('<p className="text-[0.625rem] uppercase">'), [1]);
     assert.deepEqual(linhasDe("<text style={{ fontSize: '0.5625rem' }}>"), [1]);
@@ -372,6 +394,8 @@ test('[UC-CONTRASTE-011] text-[Npx] e fontSize em px são proibidos nas telas; t
     assert.deepEqual(linhasDe('<text fontSize="0.875rem">'), []);
     assert.deepEqual(linhasDe("<text fontSize={'0.75rem'}>"), []);
     assert.deepEqual(linhasDe("const css = 'font-size: 11pt'"), []); // CSS de impressão em string (printDocument)
+    assert.deepEqual(linhasDe("<p style={{ font: 'inherit', fontSize: '0.9em' }}>"), []);
+    assert.deepEqual(linhasDe('<p className="text-[0.9em] text-[1.2em]">'), []);
     // Dentro de uma miniatura vale a escala dela; fora, não.
     const miniatura = [
         'export function CertificatePreview() {',
@@ -401,6 +425,12 @@ test('[UC-CONTRASTE-012] CSS sem font-size em px (só na impressão) e text-2xs 
     assert.deepEqual(cssFonteForaDoContrato('.x { font-size: 9pt; }'), ['.x (9pt)']);
     assert.deepEqual(cssFonteForaDoContrato('.rb-pollab { font-size: 0.5625rem; }'), ['.rb-pollab (0.5625rem: abaixo do piso)']);
     assert.deepEqual(cssFonteForaDoContrato('@media print { .folha { font-size: 9pt; } }'), []);
+    // Brechas que a 2ª revisão achou: @apply com a classe em px, em abaixo do piso e PX.
+    assert.deepEqual(cssFonteForaDoContrato('.x { @apply font-bold text-[11px]; }'), ['.x (@apply font-bold text-[11px])']);
+    assert.deepEqual(cssFonteForaDoContrato('.x { @apply text-[0.5rem]; }'), ['.x (text-[0.5rem]: abaixo do piso)']);
+    assert.deepEqual(cssFonteForaDoContrato('.x { font-size: .5em; }'), ['.x (.5em: abaixo do piso)']);
+    assert.deepEqual(cssFonteForaDoContrato('.x { FONT-SIZE: 11PX; }'), ['.x (11PX)']);
+    assert.deepEqual(cssFonteForaDoContrato('.x { @apply text-xs font-bold; }'), []);
     assert.deepEqual(cssFonteForaDoContrato('.x { font-size: 0.75rem; letter-spacing: .6px; line-height: 18px; }'), []);
     assert.deepEqual(cssFonteForaDoContrato('.x { font-size: .9em; } .y { font-size: 1.05em; }'), []);
     assert.deepEqual(cssFonteForaDoContrato('.x { font-weight: 700; font-family: ui-monospace, monospace; }'), []);

@@ -13,6 +13,7 @@ import { useAuth } from '../../context/AuthProvider'
 import { useBranding } from '../../context/BrandingProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { CertificadoModeloSection } from './CertificadoModeloSection'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const PALETTE = ['#ef4444', '#6d28d9', '#2563eb', '#059669', '#d97706', '#db2777', '#0891b2', '#111827']
 const SCOPES = [
@@ -342,7 +343,7 @@ export default function IdentidadePage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <PageHeader title="Identidade visual" subtitle="Personalize a marca por sistema, escola ou curso. Campos vazios herdam o nível acima.">
         {canManage && <Button variant="secondary" icon={RotateCcw} disabled={saving || themeLibraryBusy} onClick={restoreVisualDefaults}>Restaurar padrões</Button>}
         {canManage && <Button icon={Save} loading={saving} disabled={themeLibraryBusy} onClick={save}>Salvar</Button>}
@@ -547,6 +548,6 @@ export default function IdentidadePage() {
         confirmLabel="Excluir tema"
         tone="danger"
       />
-    </div>
+    </PageContainer>
   )
 }

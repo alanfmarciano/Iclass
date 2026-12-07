@@ -15,6 +15,7 @@ import { useApi } from '../../hooks/useApi'
 import { api } from '../../lib/api'
 import { matchesSearch } from '../../lib/textSearch'
 import { displayEmail } from '../../lib/studentProfile'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const STATUS = {
   pending: { label: 'Aguardando aprovação', tone: 'warning' },
@@ -91,7 +92,7 @@ export default function MatriculasPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <PageHeader title="Matrículas" subtitle={`Analise solicitações · ${courseName || courseId} · ${activeClassName}`}>
         <Badge tone={pendingCount ? 'warning' : 'success'}>{pendingCount} pendente{pendingCount === 1 ? '' : 's'}</Badge>
       </PageHeader>
@@ -154,6 +155,6 @@ export default function MatriculasPage() {
       <Modal open={!!rejectRequest} onClose={() => !busy && setRejectRequest(null)} title="Recusar matrícula" description={rejectRequest ? rejectRequest.studentName : ''} footer={<><Button variant="ghost" disabled={busy} onClick={() => setRejectRequest(null)}>Cancelar</Button><Button variant="destructive" icon={UserX} loading={busy} onClick={reject}>Confirmar recusa</Button></>}>
         <Textarea label="Motivo da recusa" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Explique ao aluno por que a solicitação não foi aprovada." />
       </Modal>
-    </div>
+    </PageContainer>
   )
 }

@@ -32,6 +32,7 @@ import GradeImportWizard from './GradeImportWizard'
 import { displayEmail, isStudentIdParam, studentRouteKey } from '../../lib/studentProfile'
 import { useAuth } from '../../context/AuthProvider'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, canWriteAdminPermission } from '../../lib/adminPermissions'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 function useCountUp(value, durationMs = 900) {
   const [display, setDisplay] = useState(0)
@@ -1032,7 +1033,7 @@ export default function ResultadosPage() {
   ]
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       {!studentId && !submissionId && <>
       <PageHeader title="Resultados" subtitle={`${courseName || activeCourseId} · ${activeClassName} · ${studentRows.length} alunos · ${filteredRows.length} entregas`}>
         {canWrite && <Button variant="secondary" icon={Eye} onClick={() => publishGrades(filteredRows.filter((row) => row.gradePublished !== true), true)}>Publicar notas</Button>}
@@ -1514,6 +1515,6 @@ export default function ResultadosPage() {
         danger={!!reasonAsk?.danger} reason={reasonAsk?.reason || 'optional'} />
       <DeletedGradesModal open={deletedOpen} onClose={() => setDeletedOpen(false)} courseId={activeCourseId} studentClass={activeClassName} onRestored={refetch} />
       <ApplicationAuditModal open={!!auditApplicationId} onClose={() => setAuditApplicationId(null)} applicationId={auditApplicationId} />
-    </div>
+    </PageContainer>
   )
 }

@@ -32,6 +32,7 @@ import { groupsPath } from './grupos/groupsPath'
 import { acceptanceText, birthDateText, isMinorBirthDate, todayIso } from '../../lib/legalAcceptance'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { displayEmail, isPlaceholderEmail, studentFormIdentity, studentFormProblem, studentIdentityPayload, studentLoginLabel, studentRouteKey } from '../../lib/studentProfile'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const STATUS_OPTIONS = ['Ativo', 'Inativo', 'Bloqueado', 'Concluído', 'Transferido', 'Evadido']
 const STATUS_TONE = {
@@ -379,7 +380,7 @@ export default function AlunosPage() {
   ]
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <PageContainer size="largo" className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div><h1 className="text-2xl font-bold text-text">Alunos</h1><p className="text-sm text-muted">{filteredStudents.length} contas em {courseName || activeCourseId} · {activeClassName}</p></div>
         <div className="flex flex-wrap items-center gap-2">
@@ -729,7 +730,7 @@ export default function AlunosPage() {
 
       <StudentPasswordResetDialog email={reset?.email || null} matricula={reset?.matricula || ''} onClose={() => setReset(null)} onDone={refetch} />
       <TemporaryPasswordNotice open={!!createdPassword} email={createdPassword?.email} password={createdPassword?.password} mustChangePassword={createdPassword?.mustChangePassword} deferred={createdPassword?.deferred} onClose={() => setCreatedPassword(null)} />
-    </div>
+    </PageContainer>
   )
 }
 

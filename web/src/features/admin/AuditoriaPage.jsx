@@ -10,6 +10,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { api, downloadFile } from '../../lib/api'
 import { useToast } from '../../context/ToastProvider'
 import { displayEmail } from '../../lib/studentProfile'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Tela Auditoria (H7a-2; SEG-07, FUN-04): a trilha inteira, do mais novo para o mais
 // antigo, com filtros no servidor (GET /api/admin/audit) e exportação em CSV com os
@@ -246,7 +247,7 @@ export default function AuditoriaPage() {
   const withCurrent = (list, value, label = value) => (value && !list.some(item => item.value === value) ? [...list, { value, label }] : list)
 
   return (
-    <div className="space-y-5">
+    <PageContainer size="largo" className="space-y-5">
       <PageHeader title="Auditoria" subtitle="Quem fez o quê, quando e de onde. Só o administrador vê esta tela.">
         <Button variant="secondary" icon={Download} loading={exporting} onClick={exportCsv} disabled={loading || !!error || total === 0}>Exportar CSV</Button>
       </PageHeader>
@@ -320,6 +321,6 @@ export default function AuditoriaPage() {
           )}
         </CardBody>
       </Card>
-    </div>
+    </PageContainer>
   )
 }

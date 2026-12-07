@@ -20,6 +20,7 @@ import { ASSIGNMENT_DIALOGS } from './tarefas/assignmentDialogs'
 import { ROSTER_FILTERS, ROSTER_FILTER_IDS, filterCounts, isReturnableRow, lateText, rowDisplay, rowMatches, rowStatusInfo, schoolDateTime } from './tarefas/correction'
 import { CorrecaoPanel } from './tarefas/CorrecaoPanel'
 import { TOUCH, TOUCH_SQUARE } from './tarefas/touch'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Detalhe de uma tarefa no painel (fase 3, C8 / P1-f; FUN-01, D9, D10 e D13 do P1). Rota
 // /tarefas/:id (o título do cartão em Tarefas).
@@ -166,7 +167,7 @@ export default function TarefaDetalhePage() {
   const dialog = pending ? dialogFor(pending.kind, { assignment, returnable, exportChoice, setExportChoice, copy, setCopy, copyTargets, forceReason: pending.forceReason === true }) : null
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <PageHeader title={assignment?.title || 'Tarefa'} subtitle={assignment ? `Turma ${assignment.studentClass}${timezone ? ` · horários no relógio da escola (${timezone})` : ''}` : ''} helpTopic="tarefas" helpClassName={TOUCH_SQUARE}>
         <Button variant="ghost" icon={ArrowLeft} className={TOUCH} onClick={() => navigate('/tarefas')}>Voltar para Tarefas</Button>
       </PageHeader>
@@ -263,7 +264,7 @@ export default function TarefaDetalhePage() {
       >
         {dialog?.children}
       </ConfirmDialog>
-    </div>
+    </PageContainer>
   )
 }
 

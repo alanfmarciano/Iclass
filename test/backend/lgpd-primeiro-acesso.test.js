@@ -46,7 +46,11 @@ let app;
 const today = () => birth.todayIso();
 const yearsAgo = (years, delta = 0) => {
     const [y, m, d] = today().split('-').map(Number);
-    const date = new Date(Date.UTC(y - years, m - 1, d + delta));
+    const date = new Date(Date.UTC(y - years, m - 1, d));
+    // Hoje é 29/02 e o ano de nascimento não tem 29/02: o Date.UTC passaria para 01/03 (quem
+    // nasceu em 01/03 ainda não fez aniversário). Vale o dia 28.
+    if (date.getUTCMonth() !== m - 1) date.setUTCDate(0);
+    date.setUTCDate(date.getUTCDate() + delta);
     return date.toISOString().slice(0, 10);
 };
 const adminHeaders = (email = ADMIN) => ({ 'x-admin-session': createAdminSession(db.memory, email) });
@@ -339,18 +343,21 @@ test('[UC-LGPD-007] professor cadastra e edita a data (opcional e conferida); re
     const invalid = await request(app).post('/api/admin/student/create').set(headers).send({ ...base, birthDate: '2010-13-01' });
     assert.equal(invalid.status, 400);
     assert.equal(invalid.body.field, 'birthDate');
-    const created = await request(app).post('/api/admin/student/create').set(headers).send({ ...base, birthDate: '2009-05-06' });
+    // Caio tem 15 anos em qualquer dia em que a suíte rode (antes, 2009-05-07 fixo: ele fazia
+    // 18 anos em 07/05/2027 e o resumo deixava de contar um menor).
+    const [nascimento, corrigida] = [yearsAgo(15), yearsAgo(15, 1)];
+    const created = await request(app).post('/api/admin/student/create').set(headers).send({ ...base, birthDate: nascimento });
     assert.equal(created.status, 200, created.body.error);
-    assert.equal(findStudent(base.email).birthDate, '2009-05-06');
+    assert.equal(findStudent(base.email).birthDate, nascimento);
     const updated = await request(app).post('/api/admin/student/update').set(headers)
-        .send({ originalEmail: base.email, name: base.name, email: base.email, classes: base.classes, birthDate: '2009-05-07' });
+        .send({ originalEmail: base.email, name: base.name, email: base.email, classes: base.classes, birthDate: corrigida });
     assert.equal(updated.status, 200, updated.body.error);
-    assert.equal(findStudent(base.email).birthDate, '2009-05-07');
-    assert.ok(db.memory.auditLogs.some(entry => entry.field === 'Data de nascimento' && entry.oldValue === '2009-05-06' && entry.newValue === '2009-05-07'));
+    assert.equal(findStudent(base.email).birthDate, corrigida);
+    assert.ok(db.memory.auditLogs.some(entry => entry.field === 'Data de nascimento' && entry.oldValue === nascimento && entry.newValue === corrigida));
     const kept = await request(app).post('/api/admin/student/update').set(headers)
         .send({ originalEmail: base.email, name: 'Caio Lima Souza', email: base.email, classes: base.classes });
     assert.equal(kept.status, 200);
-    assert.equal(findStudent(base.email).birthDate, '2009-05-07', 'tela que não manda o campo não apaga a data');
+    assert.equal(findStudent(base.email).birthDate, corrigida, 'tela que não manda o campo não apaga a data');
 
     await publish('termos');
     const summary = await request(app).get('/api/admin/lgpd/acceptance').set(headers);

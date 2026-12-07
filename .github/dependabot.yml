@@ -2,6 +2,9 @@
 # por semana para cada pacote com versão nova no servidor (/) e na interface (/web).
 # Os alertas de segurança do repositório são ligados pelo dono em Settings → Code
 # security. Antes de juntar: npm run check (inclui npm run test:audit).
+# As actions do GitHub (.github/workflows) ficam fixadas pelo SHA completo do commit, com a
+# versão num comentário (fase 4, AG13; decisão D3 do G5): o Dependabot troca o SHA e o
+# comentário juntos, num pull request só por semana para todas elas.
 version: 2
 updates:
   - package-ecosystem: "npm"
@@ -14,3 +17,12 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      actions-do-github:
+        patterns:
+          - "*"

@@ -29,6 +29,11 @@
 // reprova. A lista só diminui (D5): rota da lista que passou a ter teste, ou que não existe
 // mais, só gera aviso; quem baixa a contagem não edita o arquivo; e o --atualizar recusa
 // rota que entraria na lista, a menos que se passe --permitir-novas.
+// Fora do catálogo (decisão da J0): o que um roteador serve por router.use/app.use, e não
+// por router.get/post/..., não é rota de API com tratador por método, e a pré-carga não o
+// enxerga. Cada montagem dessas que serve arquivos fica em MONTAGENS_DE_ARQUIVOS, com o
+// teste de comportamento que a cobre (rotas-testadas.test.js confere que ele existe e pede o
+// caminho). A rota que dá o acesso a elas (GET /api/pagina-web/acesso) continua no catálogo.
 'use strict';
 
 const fs = require('node:fs');
@@ -42,6 +47,22 @@ const LISTA_RELATIVA = path.join('test', 'qualidade', 'rotas-sem-teste.json');
 // Testes que chamam todas as rotas sem testar o comportamento de nenhuma (varreduras).
 const VARREDURAS = new Set(['entrada-e-erros.test.js']);
 const METODOS = ['get', 'post', 'put', 'patch', 'delete', 'all'];
+// Montagens por router.use/app.use que servem arquivos: fora do catálogo, cada uma com o seu
+// teste (decisão da J0 sobre a apostila web isolada da F0c).
+const MONTAGENS_DE_ARQUIVOS = [
+    {
+        caminho: '/pagina-web',
+        arquivo: 'backend/routes/paginasWeb.js',
+        teste: 'test/backend/pagina-web.test.js',
+        motivo: 'arquivos da apostila web isolada (/pagina-web/<token>/<caminho>), com token de capacidade conferido a cada arquivo',
+    },
+    {
+        caminho: '/assets',
+        arquivo: 'backend/server.js',
+        teste: 'test/backend/static-assets.test.js',
+        motivo: 'arquivos do build da interface (serveBuildAssets), também no app de boot',
+    },
+];
 const FORMATO_ROTA = /^(GET|POST|PUT|PATCH|DELETE|ALL) \/\S*$/;
 const LEIAME = 'Rotas do servidor que nenhum teste de test/backend executa (fora da varredura entrada-e-erros.test.js). '
     + 'A lista só diminui: rota nova precisa de teste de comportamento (contrato K4 do G5). '
@@ -375,6 +396,7 @@ function principal(argv = process.argv.slice(2)) {
 module.exports = {
     VARREDURAS,
     LISTA_RELATIVA,
+    MONTAGENS_DE_ARQUIVOS,
     catalogoDeRotas,
     lerExecutadas,
     lerLista,

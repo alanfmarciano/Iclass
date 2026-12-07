@@ -23,6 +23,7 @@ import { openPrintWindow } from '../../lib/printDocument'
 import { printDiario } from './diarioPrint'
 import { ChamadaGuardianBand } from './GuardianNoticePanel'
 import { GuardianLetterDialog, monthOf } from './GuardianLetterDialog'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -438,7 +439,7 @@ export default function ChamadaPage() {
   const pct = (n) => (total ? (n / total) * 100 : 0)
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4">
+    <PageContainer size="padrao" className="space-y-4">
       <PageHeader title="Chamada" helpTopic="chamada" helpClassName={TOUCH_SQUARE} subtitle={`Presença por aula · ${courseName || activeCourseId} · ${className}${groupId && groupLabel ? ` · ${groupOptionLabel(groupLabel)}` : ''}`}>
         {/* Exportar e o diário do mês são por período: aparecem também em dia sem aula
             (sábado, feriado). O diário aparece também na turma sem alunos (o conteúdo). */}
@@ -866,7 +867,7 @@ export default function ChamadaPage() {
           </div>
         </div>
       )}
-    </div>
+    </PageContainer>
   )
 }
 

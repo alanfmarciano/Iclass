@@ -19,6 +19,7 @@ import { ADMIN_PERMISSIONS, canAccessAdminPermission } from '../../lib/adminPerm
 import { assignmentStatusInfo, closeLine, countsLine, deadlineLine, hidePlaceholderEmails, opensLine } from './tarefas/assignmentText'
 import { TOUCH, TOUCH_SQUARE } from './tarefas/touch'
 import { ASSIGNMENT_DIALOGS as DIALOGS } from './tarefas/assignmentDialogs'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Tarefas do painel (fase 3, C7 / P1-e; FUN-01): a lista da turma em cartões, com o prazo
 // no relógio da escola (relativo e absoluto), a situação (Rascunho, Publicada, Arquivada)
@@ -120,7 +121,7 @@ export default function TarefasPage() {
   const dialog = pending ? DIALOGS[pending.kind](pending.assignment, { forceReason: pending.forceReason === true }) : null
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5">
+    <PageContainer size="padrao" className="space-y-5">
       <PageHeader title="Tarefas" subtitle={`Trabalhos com prazo e envio pelos alunos · ${courseName || courseId} · ${className}`} helpTopic="tarefas" helpClassName={TOUCH_SQUARE}>
         {canReport && <LinkButton to="/relatorios?r=entregas-pendentes" icon={ClipboardList} className="min-h-[44px] sm:min-h-0" label="Entregas pendentes da turma (relatório)">Entregas pendentes</LinkButton>}
         {!readOnly && <Button icon={FilePlus} className="min-h-[44px] sm:min-h-0" onClick={() => navigate('/tarefas/nova')}>Nova tarefa</Button>}
@@ -177,7 +178,7 @@ export default function TarefasPage() {
         reasonLabel={dialog?.reasonLabel}
         reasonPlaceholder={dialog?.reasonPlaceholder}
       />
-    </div>
+    </PageContainer>
   )
 }
 

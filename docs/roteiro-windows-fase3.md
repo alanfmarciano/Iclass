@@ -293,7 +293,7 @@ Numa pasta nova do código (`git clone https://github.com/alanfmarciano/Iclass C
 
 12.2. **Fazer:** `node --test test/backend/*.test.js` com o Node 20.19 (a nuvem roda no 22). **Deve acontecer:** tudo passa.
 
-12.3. **Fazer:** `npx playwright install chromium` e `npx playwright test test/e2e/visual-layout.spec.js` (sobe um servidor de teste na porta 3132, sem os dados do Alan); abrir o relatório das diferenças (`npx playwright show-report`). **Deve acontecer:** diferenças só nas mudanças de propósito (Dashboard com "Hoje não tem aula", avatar e menu do topo por papel, tela Sistema com os cartões novos e "Digite RESTAURAR para confirmar."). Só então `--update-snapshots` e mandar as imagens `-win32` para a equipe; diferença em outro lugar é defeito e a imagem não se atualiza.
+12.3. **Fazer:** `npx playwright install chromium` e `npx playwright test test/e2e/visual-layout.spec.js` (sobe um servidor de teste na porta 3132, sem os dados do Alan). **Deve acontecer:** o spec passa. Desde a fase 4 a comparação de imagem não vale no Windows: as imagens de referência são só as `-linux.png`, geradas pelo `visual.yml` do GitHub (disparo manual com "atualizar") na junção J2, porque as fontes do Windows mudam a medida; aqui o Playwright ignora a comparação (`ignoreSnapshots` do `playwright.config.js`) e o spec confere o resto das telas. Não rode `--update-snapshots` nem mande imagens `-win32`.
 
 12.4. **Fazer:** `npm run test:perf` (gera cerca de 160 MB numa pasta temporária e apaga no fim). **Deve acontecer:** anotar o boot e as gravações no disco do Alan; a gravação de conferência (a cada 10 min, nunca durante prova) não deve ser perceptível.
 

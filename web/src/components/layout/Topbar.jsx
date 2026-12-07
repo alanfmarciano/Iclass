@@ -7,6 +7,7 @@ import { useAdminNotificationOpener } from './useAdminNotificationOpener'
 import { AccountMenu } from './AccountMenu'
 import { adminMessageCount, setMessageCount, useMessageCountScope } from '../../lib/messageCounter'
 import { accountRoleLabel, isFullAdmin } from '../../lib/adminPermissions'
+import { cn } from '../../lib/cn'
 
 export function Topbar({ onMenu, breadcrumb }) {
   const { auth, logout, clearActiveWorkspace } = useAuth()
@@ -18,11 +19,14 @@ export function Topbar({ onMenu, breadcrumb }) {
   return (
     <header className="glass-panel z-20 flex h-[72px] shrink-0 items-center gap-2 border-x-0 border-t-0 px-4 md:px-7">
       <button onClick={onMenu} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-text md:hidden" aria-label="Menu"><Menu size={21} /></button>
-      <nav aria-label="Trilha" className="hidden items-center gap-1.5 text-[0.8125rem] text-muted sm:flex">
+      {/* A trilha e o botão da turma encolhem (texto com "...") quando a fonte da raiz cresce
+          (F2b, rodada 2): com a letra em rem, a 1024 px e a fonte em 125% os botões da direita
+          passavam da borda e a página rolava para o lado. */}
+      <nav aria-label="Trilha" className="hidden min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted sm:flex">
         {breadcrumb.map((b, i) => (
-          <span key={i} className="flex items-center gap-1.5">
-            <span className={i === breadcrumb.length - 1 ? 'font-semibold text-text' : ''}>{b}</span>
-            {i < breadcrumb.length - 1 && <ChevronRight size={13} className="text-subtle" />}
+          <span key={i} className="flex min-w-0 items-center gap-1.5">
+            <span className={cn('truncate', i === breadcrumb.length - 1 && 'font-semibold text-text')}>{b}</span>
+            {i < breadcrumb.length - 1 && <ChevronRight size={13} className="shrink-0 text-subtle" />}
           </span>
         ))}
       </nav>
@@ -30,11 +34,11 @@ export function Topbar({ onMenu, breadcrumb }) {
       {auth.role === 'admin' && courseLabel && (
         <button
           onClick={clearActiveWorkspace}
-          className="hidden h-10 items-center gap-2 rounded-xl border border-primary/20 bg-primary-soft px-3 text-[0.8125rem] font-semibold text-primary transition-all duration-300 hover:border-primary/40 hover:bg-primary-soft sm:flex"
+          className="hidden h-10 min-w-0 items-center gap-2 rounded-xl border border-primary/20 bg-primary-soft px-3 text-[0.8125rem] font-semibold text-primary transition-all duration-300 hover:border-primary/40 hover:bg-primary-soft sm:flex"
           title="Trocar curso ou turma"
         >
-          <BookOpen size={15} />
-          <span className="max-w-[180px] truncate">{courseLabel}</span>
+          <BookOpen size={15} className="shrink-0" />
+          <span className="max-w-[11.25rem] truncate">{courseLabel}</span>
         </button>
       )}
       <NotificationBell

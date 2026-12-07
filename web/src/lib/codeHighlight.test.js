@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { blend, contrastRatio } from './colorContrast'
 import {
   HIGHLIGHT_MAX_CHARS,
   codeLanguage,
@@ -219,10 +220,19 @@ describe('[UC-CONTEUDO-003] realce de código por família de linguagem (codeHig
 })
 
 // Contraste das cores do código (contrato C-G3-6, tokens em conteudo.css): pelo menos
-// 4,5:1 sobre o fundo do bloco (--surface-2) no tema claro, no escuro (clássico e Lumen) e
-// na folha de impressão.
+// 4,5:1 sobre todos os fundos do tema (--bg, --surface, --surface-2 e --surface-raised,
+// lidos de tokens.css e lumen.css) no claro e no escuro, clássico e Lumen, e na folha de
+// impressão. A conta é a do contrato C-COLORCONTRAST (contrastRatio de colorContrast.js);
+// até o ajuste da J0 o teste tinha uma conta própria e uma lista fixa de fundos sem o
+// --surface #191c25 e o --bg #10121a do Lumen escuro.
 const CSS = readFileSync(join(__dirname, '../styles/conteudo.css'), 'utf8')
 const CODE_TOKENS = ['--code-kw', '--code-str', '--code-com', '--code-num', '--code-fn']
+const STYLES = join(__dirname, '../styles')
+const THEME_CSS = {
+  tokens: readFileSync(join(STYLES, 'tokens.css'), 'utf8'),
+  lumen: readFileSync(join(STYLES, 'lumen.css'), 'utf8'),
+}
+const THEME_BACKGROUNDS = ['--bg', '--surface', '--surface-2', '--surface-raised']
 
 function block(selector) {
   const start = CSS.indexOf(`${selector} {`)
@@ -230,30 +240,47 @@ function block(selector) {
   return CSS.slice(start, CSS.indexOf('}', start))
 }
 
+function themeBlock(css, selector) {
+  const start = css.indexOf(`${selector} {`)
+  return start < 0 ? '' : css.slice(start, css.indexOf('}', start))
+}
+
 function tokenValue(body, name) {
   const match = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(body)
-  return match ? match[1] : ''
+  return match ? match[1].toLowerCase() : ''
 }
 
-function luminance(hex) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-function contrast(a, b) {
-  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m)
-  return (x + 0.05) / (y + 0.05)
+// Fundos de um tema: [{ nome, cor }] de --bg, --surface, --surface-2 e --surface-raised.
+function themeBackgrounds(css, selector) {
+  const body = themeBlock(THEME_CSS[css], selector)
+  return THEME_BACKGROUNDS.map((nome) => ({ nome: `${css} ${selector} ${nome}`, cor: tokenValue(body, nome) }))
 }
 
 describe('[UC-CONTEUDO-003] tokens --code-* com contraste medido (conteudo.css)', () => {
-  // Fundos do bloco de código: --surface-2 de tokens.css e lumen.css, o --surface da
-  // página (código fora de cartão) e o cinza da folha de impressão (index.css).
+  // Os tokens escuros do conteudo.css valem no escuro clássico e no Lumen escuro; os claros,
+  // no claro clássico e no Lumen claro. A folha de impressão (index.css) tem fundo próprio.
   const CASES = [
-    { selector: ':root,\n[data-theme=\'dark\']', fundos: ['#191e29', '#20242e', '#11141c'] },
-    { selector: '[data-theme=\'light\']', fundos: ['#f0f2f5', '#f7f8f4', '#ffffff'] },
-    { selector: '  html[data-impressao] .folha-impressao', fundos: ['#f1f1f1', '#ffffff'] },
+    {
+      selector: ':root,\n[data-theme=\'dark\']',
+      fundos: [...themeBackgrounds('tokens', "[data-theme='dark']"), ...themeBackgrounds('lumen', "[data-interface='lumen'][data-theme='dark']")],
+    },
+    {
+      selector: '[data-theme=\'light\']',
+      fundos: [...themeBackgrounds('tokens', "[data-theme='light']"), ...themeBackgrounds('lumen', "[data-interface='lumen']")],
+    },
+    {
+      selector: '  html[data-impressao] .folha-impressao',
+      fundos: [{ nome: 'folha de impressão', cor: '#f1f1f1' }, { nome: 'papel', cor: '#ffffff' }],
+    },
   ]
+
+  it('os fundos são lidos dos temas, inclusive as superfícies do Lumen escuro', () => {
+    for (const { fundos } of CASES) {
+      for (const fundo of fundos) expect(fundo.cor, fundo.nome).toMatch(/^#[0-9a-f]{6}$/)
+    }
+    const escuros = CASES[0].fundos.map((fundo) => fundo.cor)
+    for (const cor of ['#191c25', '#10121a', '#20242e', '#191e29', '#11141c']) expect(escuros).toContain(cor)
+  })
 
   it.each(CASES)('$selector: os cinco tokens existem e passam de 4,5:1', ({ selector, fundos }) => {
     const body = block(selector)
@@ -261,7 +288,9 @@ describe('[UC-CONTEUDO-003] tokens --code-* com contraste medido (conteudo.css)'
     for (const name of CODE_TOKENS) {
       const value = tokenValue(body, name)
       expect(value, `${name} em ${selector}`).toMatch(/^#/)
-      for (const fundo of fundos) expect(contrast(value, fundo), `${name} ${value} sobre ${fundo}`).toBeGreaterThanOrEqual(4.5)
+      for (const fundo of fundos) {
+        expect(contrastRatio(value, fundo.cor), `${name} ${value} sobre ${fundo.nome} ${fundo.cor}`).toBeGreaterThanOrEqual(4.5)
+      }
     }
   })
 
@@ -278,29 +307,9 @@ describe('[UC-CONTEUDO-003] tokens --code-* com contraste medido (conteudo.css)'
 // tem color: inherit e fundo color-mix(--warning 30%, transparent). Dentro de um .tk-*, a cor
 // do token sobre a marca ficava entre 3,1:1 e 4,4:1. A conta abaixo compõe a marca sobre o
 // --surface-2 do bloco com as cores de tokens.css e lumen.css, como o navegador faz.
-const STYLES = join(__dirname, '../styles')
-const THEME_CSS = {
-  tokens: readFileSync(join(STYLES, 'tokens.css'), 'utf8'),
-  lumen: readFileSync(join(STYLES, 'lumen.css'), 'utf8'),
-}
-
-function themeBlock(css, selector) {
-  const start = css.indexOf(`${selector} {`)
-  return start < 0 ? '' : css.slice(start, css.indexOf('}', start))
-}
-
-function hexToRgb(hex) {
-  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-}
-
-function rgbToHex(rgb) {
-  return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`
-}
-
 // color-mix(in srgb, cor 30%, transparent) sobre o fundo: 30% da cor e 70% do fundo.
 function markOver(warning, fundo) {
-  const [w, f] = [hexToRgb(warning), hexToRgb(fundo)]
-  return rgbToHex(w.map((v, i) => 0.3 * v + 0.7 * f[i]))
+  return blend(warning, fundo, 0.3)
 }
 
 describe('[UC-CONTEUDO-003] termo da Busca marcado dentro do código continua legível', () => {
@@ -327,9 +336,9 @@ describe('[UC-CONTEUDO-003] termo da Busca marcado dentro do código continua le
     const surface2 = tokenValue(body, '--surface-2')
     expect([text, warning, surface2].every((v) => v.startsWith('#')), `${selector}: ${text} ${warning} ${surface2}`).toBe(true)
     const fundo = markOver(warning, surface2)
-    expect(contrast(text, fundo), `--text ${text} sobre ${fundo}`).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(text, fundo), `--text ${text} sobre ${fundo}`).toBeGreaterThanOrEqual(4.5)
     // O motivo da regra: alguma cor de token sobre a marca fica abaixo de 4,5:1.
-    const tokens = CODE_TOKENS.map((name) => contrast(tokenValue(block(codigo), name), fundo))
+    const tokens = CODE_TOKENS.map((name) => contrastRatio(tokenValue(block(codigo), name), fundo))
     expect(Math.min(...tokens)).toBeLessThan(4.5)
   })
 })

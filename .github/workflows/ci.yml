@@ -1,0 +1,367 @@
+# Testes automáticos do IClass no GitHub (fase 4, AG13 = G5-S1; ENG-06, decisões D1, D2 e D3 e
+# contrato K1 do G5). Conferido por test/backend/ci-workflow.test.js.
+#
+# Regras deste arquivo:
+# - Só chama comandos que rodam iguais na máquina de quem programa (npm run ..., node ...,
+#   npx playwright test <lista>). Nenhuma regra de teste mora aqui: a escolha de arquivos é
+#   uma linha de shell e o resto está nos scripts (D3). Os agentes não leem o Actions, então
+#   todo resultado daqui precisa ser reproduzível no contêiner com os mesmos comandos.
+# - Obrigatórios na proteção do main (D2): padroes-e-docs, servidor (20.19.0), servidor (22),
+#   interface e e2e. Informativos: auditoria (causa externa), acessibilidade (até a trilha D
+#   apertar a dívida), windows e carga. Um informativo que falha fica verde com um aviso
+#   (passo com continue-on-error e, depois dele, um ::warning::), para não travar junção.
+#   O pacote só sai quando alguém pede (Run workflow com "pacote" marcado).
+# - Agenda semanal (segunda, 06:00 UTC) só para os informativos: auditoria, windows e carga.
+# - Actions fixadas pelo SHA completo do commit, com a versão no comentário. O Dependabot
+#   (github-actions em .github/dependabot.yml) propõe a troca.
+# - Depois da fundação da fase 4, só a integradora mexe aqui (contrato K1). Teste novo fora
+#   de test/backend/*.test.js, web/src/**/*.test.* e test/e2e/*.spec.js precisa de um passo
+#   novo neste arquivo.
+name: Testes automáticos
+
+on:
+  push:
+    branches:
+      - main
+      - 'fase*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      pacote:
+        description: 'Montar também o pacote do Windows (npm run release) e guardar o ZIP'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  padroes-e-docs:
+    name: padroes-e-docs
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '20.19.0'
+          package-manager-cache: false
+      - name: Rastreabilidade da documentação
+        run: npm run test:docs
+      - name: Padrões do código (dívida que só diminui)
+        run: node scripts/qualidade/verificar-padroes.js
+
+  servidor:
+    name: servidor (${{ matrix.node }})
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 20.19.0 é o piso do engines (pega API que o Node 20 não tem); 22 é o do pacote.
+          - node: '20.19.0'
+            rotas: false
+          - node: '22'
+            rotas: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        run: npm ci
+      - name: Dependências da interface (testes do servidor leem web/node_modules)
+        run: npm --prefix web ci
+      - name: Testes do servidor
+        if: ${{ !matrix.rotas }}
+        run: npm run test:backend
+      # Mesma suíte, com a pré-carga que grava as rotas executadas (AG24, contrato K4).
+      - name: Testes do servidor, medindo as rotas executadas
+        if: ${{ matrix.rotas }}
+        run: npm run test:backend
+        env:
+          ICLASS_ROTAS_DIR: ${{ runner.temp }}/rotas-executadas
+          NODE_OPTIONS: --require ${{ github.workspace }}/test/support/rotas-executadas.js
+      - name: Rotas sem teste (lista que só diminui)
+        if: ${{ matrix.rotas }}
+        run: node scripts/qualidade/rotas-testadas.js --dir "$RUNNER_TEMP/rotas-executadas"
+
+  interface:
+    name: interface
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        run: npm ci
+      - name: Dependências da interface
+        run: npm --prefix web ci
+      - name: Testes da interface
+        run: npm run test:web
+      - name: Compilação da interface
+        run: npm run build
+      - name: Orçamento do pacote da interface
+        run: npm run check:bundle
+
+  e2e:
+    name: e2e
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        run: npm ci
+      - name: Dependências da interface
+        run: npm --prefix web ci
+      - name: Compilação da interface
+        run: npm run build
+      - name: Versão do Playwright
+        id: playwright
+        run: echo "versao=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.versao }}
+      - name: Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+      # Todos os specs menos o visual-layout (referência -linux vem do visual.yml, K7) e a
+      # varredura acessibilidade-telas (job próprio, abaixo). No CI o playwright.config.js
+      # liga forbidOnly e 1 nova tentativa.
+      - name: Casos de uso no navegador
+        run: npx playwright test $(ls test/e2e/*.spec.js | grep -v -E '/(visual-layout|acessibilidade-telas)\.spec\.js$')
+      - name: Relatório do Playwright
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-relatorio
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  acessibilidade:
+    name: acessibilidade
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Varredura ainda não existe
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') == ''
+        run: echo "::notice title=Acessibilidade::test/e2e/acessibilidade-telas.spec.js ainda não existe nesta branch; nada a varrer."
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        run: npm ci
+      - name: Dependências da interface
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        run: npm --prefix web ci
+      - name: Compilação da interface
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        run: npm run build
+      - name: Versão do Playwright
+        id: playwright
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        run: echo "versao=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.versao }}
+      - name: Chromium do Playwright
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        run: npx playwright install --with-deps chromium
+      # Informativo até a trilha D apertar a dívida (D2: entra na proteção do main depois).
+      - name: Varredura de acessibilidade de todas as telas
+        id: varredura
+        if: hashFiles('test/e2e/acessibilidade-telas.spec.js') != ''
+        continue-on-error: true
+        run: npx playwright test test/e2e/acessibilidade-telas.spec.js
+      - name: Aviso da varredura
+        if: steps.varredura.outcome == 'failure'
+        run: echo "::warning title=Acessibilidade::A varredura de acessibilidade falhou (informativo por enquanto). Veja o relatório guardado neste run."
+      - name: Relatório do Playwright
+        if: steps.varredura.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acessibilidade-relatorio
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  auditoria:
+    name: auditoria
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      # npm audit só lê os package-lock.json (raiz e web): não precisa de npm ci.
+      - name: Auditoria das dependências
+        id: auditoria
+        continue-on-error: true
+        run: npm run test:audit
+      - name: Aviso da auditoria
+        if: steps.auditoria.outcome == 'failure'
+        run: echo "::warning title=Auditoria das dependências::npm run test:audit achou vulnerabilidade alta ou crítica (informativo, não trava junção)."
+
+  windows:
+    name: windows
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        run: npm ci
+      - name: Dependências da interface (testes do servidor leem web/node_modules)
+        run: npm --prefix web ci
+      - name: Testes do servidor no Windows
+        id: servidor
+        continue-on-error: true
+        run: npm run test:backend
+      - name: Aviso do Windows
+        if: steps.servidor.outcome == 'failure'
+        run: echo "::warning title=Windows::Os testes do servidor falharam no Windows (informativo). Abra o passo 'Testes do servidor no Windows' para ver quais."
+
+  carga:
+    name: carga
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Teste de carga ainda não existe
+        if: hashFiles('test/load/sala-cheia.js') == ''
+        run: echo "::notice title=Carga::test/load/sala-cheia.js ainda não existe nesta branch; nada a medir."
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('test/load/sala-cheia.js') != ''
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        if: hashFiles('test/load/sala-cheia.js') != ''
+        run: npm ci
+      - name: Dependências da interface
+        if: hashFiles('test/load/sala-cheia.js') != ''
+        run: npm --prefix web ci
+      - name: Compilação da interface
+        if: hashFiles('test/load/sala-cheia.js') != ''
+        run: npm run build
+      # Sala cheia com um ano de dados (contrato K6): 40 alunos, 120 s, limites no cabeçalho
+      # do script. Informativo: runner compartilhado oscila.
+      - name: Sala cheia fazendo prova
+        id: carga
+        if: hashFiles('test/load/sala-cheia.js') != ''
+        continue-on-error: true
+        run: node test/load/sala-cheia.js --volume
+      - name: Aviso da carga
+        if: steps.carga.outcome == 'failure'
+        run: echo "::warning title=Carga::A sala cheia passou dos limites ou deu erro (informativo). Veja o resumo por rota no passo 'Sala cheia fazendo prova'."
+
+  pacote:
+    name: pacote
+    if: github.event_name == 'workflow_dispatch' && inputs.pacote
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Dependências do servidor
+        run: npm ci
+      # Node portátil e binário do sqlite3, conferidos pelo SHA-256 de binarios.json.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: scripts/release/.cache
+          key: release-binarios-${{ hashFiles('scripts/release/binarios.json') }}
+      - name: Pacote do Windows
+        run: npm run release
+      - name: ZIP do pacote
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacote-windows
+          path: |
+            pacotes/IClass-*-windows-x64.zip
+            pacotes/IClass-*-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

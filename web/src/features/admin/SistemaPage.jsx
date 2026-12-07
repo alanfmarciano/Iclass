@@ -23,6 +23,7 @@ import { BackupCard, BackupHistory, NETWORK_KEPT_NOTE, legacyRestoreNote } from 
 import { RetencaoCard } from './sistema/RetencaoCard'
 import { ComunicacaoCard } from './sistema/ComunicacaoCard'
 import { readServerHealth, waitForServerRestart, RESTART_WAIT_MS } from './sistema/serverRestart'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 // Texto do diálogo Reiniciar (H3c). "Ninguém precisa entrar de novo" voltou com a frente
 // do H3 (decisões §9): o servidor retoma as sessões gravadas e o navegador, ao ver o
@@ -273,7 +274,7 @@ export default function SistemaPage() {
   const noClass = !className
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <PageContainer size="leitura" className="space-y-6">
       <PageHeader title="Sistema" subtitle="Rede, configurações e manutenção." helpTopic="sistema" />
 
       <SobreCard />
@@ -393,6 +394,6 @@ export default function SistemaPage() {
           {resetPlan && <TypedConfirm id="reset-confirm" word="RESETAR" value={confirmText} onChange={setConfirmText} disabled={busy} onConfirm={reset} />}
         </div>
       </Modal>
-    </div>
+    </PageContainer>
   )
 }

@@ -19,6 +19,7 @@ import { MesclarAlunosDialog, canMergeStudent } from './MesclarAlunosDialog'
 import { isAnonymizedStatus, isClosedStatus } from './studentDeletion'
 import { ADMIN_PERMISSIONS, canAccessAdminPermission, isFullAdmin } from '../../lib/adminPermissions'
 import { displayEmail, isStudentIdParam, studentFormIdentity, studentFormProblem, studentIdentityPayload, studentLoginLabel } from '../../lib/studentProfile'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const STATUS_TONE = { Ativo: 'success', Inativo: 'neutral', Bloqueado: 'danger', 'Concluído': 'success', Transferido: 'warning', Evadido: 'warning', Anonimizado: 'neutral' }
 
@@ -155,7 +156,7 @@ export default function AlunoGlobalEditPage() {
   ]
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
+    <PageContainer size="leitura" className="space-y-5">
       <button onClick={() => nav('/diretorio')} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text"><ArrowLeft size={16} />Voltar aos alunos</button>
 
       <PageState loading={students.loading && !form} error={students.error} onRetry={students.refetch}>
@@ -222,6 +223,6 @@ export default function AlunoGlobalEditPage() {
       {canMerge && <MesclarAlunosDialog open={merging} student={student} students={students.data || []} onClose={() => setMerging(false)} onDone={afterMerge} />}
       {!isNew && form && <StudentPasswordResetDialog email={resetOpen ? form.originalEmail : null} matricula={student?.matricula || ''} onClose={() => setResetOpen(false)} />}
       <TemporaryPasswordNotice open={!!createdPassword} email={createdPassword?.email} password={createdPassword?.password} mustChangePassword={createdPassword?.mustChangePassword} deferred={createdPassword?.deferred} onClose={() => { setCreatedPassword(null); nav('/diretorio') }} />
-    </div>
+    </PageContainer>
   )
 }

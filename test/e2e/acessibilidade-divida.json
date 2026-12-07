@@ -4,48 +4,24 @@
   "plataforma": "linux",
   "telas": {
     "/": {
-      "claro 1280": {
-        "color-contrast": 48
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 40
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/admins": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 2
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/admins/:email": {
-      "claro 1280": {
-        "color-contrast": 22
-      },
-      "escuro 1280": {
-        "color-contrast": 3
-      },
-      "claro 375": {
-        "color-contrast": 13
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/ajuda": {
-      "claro 1280": {
-        "color-contrast": 10
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/ajuda/aluno": {
       "claro 1280": {},
@@ -54,218 +30,125 @@
     },
     "/aluno": {
       "claro 1280": {
-        "color-contrast": 29
+        "color-contrast": 3
       },
       "escuro 1280": {
-        "color-contrast": 8
+        "color-contrast": 3
       },
-      "claro 375": {
-        "color-contrast": 25
-      }
-    },
-    "/aluno/atividades": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
-      "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 7
-      }
-    },
-    "/aluno/atividades/:id": {
-      "claro 1280": {
-        "color-contrast": 12
-      },
-      "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 8
-      }
-    },
-    "/aluno/avisos": {
-      "claro 1280": {
-        "color-contrast": 14
-      },
-      "escuro 1280": {
-        "color-contrast": 5
-      },
-      "claro 375": {
-        "color-contrast": 10
-      }
-    },
-    "/aluno/biblioteca": {
-      "claro 1280": {
-        "color-contrast": 7
-      },
-      "escuro 1280": {},
       "claro 375": {
         "color-contrast": 3
       }
     },
+    "/aluno/atividades": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
+    "/aluno/atividades/:id": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
+    "/aluno/avisos": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
+    "/aluno/biblioteca": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
     "/aluno/busca": {
-      "claro 1280": {
-        "color-contrast": 4
-      },
+      "claro 1280": {},
       "escuro 1280": {},
       "claro 375": {}
     },
     "/aluno/caderno": {
-      "claro 1280": {
-        "color-contrast": 4
-      },
+      "claro 1280": {},
       "escuro 1280": {},
       "claro 375": {}
     },
     "/aluno/calendario": {
-      "claro 1280": {
-        "color-contrast": 17
-      },
-      "escuro 1280": {
-        "color-contrast": 5
-      },
-      "claro 375": {
-        "color-contrast": 5
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/aluno/conta": {
-      "claro 1280": {
-        "color-contrast": 4
-      },
+      "claro 1280": {},
       "escuro 1280": {},
       "claro 375": {}
     },
     "/aluno/duvidas": {
-      "claro 1280": {
-        "color-contrast": 9
-      },
-      "escuro 1280": {
-        "color-contrast": 1
-      },
-      "claro 375": {
-        "color-contrast": 5
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/aluno/frequencia": {
-      "claro 1280": {
-        "color-contrast": 5
-      },
+      "claro 1280": {},
       "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 375": {}
     },
     "/aluno/mensagens": {
-      "claro 1280": {
-        "color-contrast": 5
-      },
+      "claro 1280": {},
       "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 375": {}
     },
     "/aluno/meus-dados": {
-      "claro 1280": {
-        "color-contrast": 4
-      },
+      "claro 1280": {},
       "escuro 1280": {},
       "claro 375": {}
     },
     "/aluno/modulos": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
+      "claro 1280": {},
       "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 7
-      }
+      "claro 375": {}
     },
     "/aluno/provas": {
-      "claro 1280": {
-        "color-contrast": 27
-      },
-      "escuro 1280": {
-        "color-contrast": 1
-      },
-      "claro 375": {
-        "color-contrast": 23
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/alunos": {
-      "claro 1280": {
-        "color-contrast": 37
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 28
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/alunos/:id": {
       "claro 1280": {
-        "color-contrast": 30,
         "select-name": 1
       },
       "escuro 1280": {
-        "color-contrast": 3,
         "select-name": 1
       },
       "claro 375": {
-        "color-contrast": 21,
         "select-name": 1
       }
     },
     "/auditoria": {
-      "claro 1280": {
-        "color-contrast": 56
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 47
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/avisos": {
-      "claro 1280": {
-        "color-contrast": 30
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 21
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/bem-vindo": {
-      "claro 1280": {
-        "color-contrast": 1
-      },
+      "claro 1280": {},
       "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 375": {}
     },
     "/biblioteca": {
-      "claro 1280": {
-        "color-contrast": 14
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 5
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/calendario": {
-      "claro 1280": {
-        "color-contrast": 20
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/certificado": {
       "claro 1280": {},
@@ -273,60 +156,31 @@
       "claro 375": {}
     },
     "/chamada": {
-      "claro 1280": {
-        "color-contrast": 96
-      },
-      "escuro 1280": {
-        "color-contrast": 3
-      },
-      "claro 375": {
-        "color-contrast": 39
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/diretorio": {
-      "claro 1280": {
-        "color-contrast": 76
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 67
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/diretorio/:id": {
-      "claro 1280": {
-        "color-contrast": 13
-      },
-      "escuro 1280": {
-        "color-contrast": 4
-      },
+      "claro 1280": {},
+      "escuro 1280": {},
       "claro 375": {
-        "color-contrast": 4,
         "rolagem-lateral": 1
       }
     },
     "/editor": {
-      "claro 1280": {
-        "color-contrast": 10
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/encerrados": {
-      "claro 1280": {
-        "color-contrast": 10
-      },
-      "escuro 1280": {
-        "color-contrast": 3
-      },
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/endereco": {
       "claro 1280": {},
@@ -334,61 +188,41 @@
       "claro 375": {}
     },
     "/escolas": {
-      "claro 1280": {
-        "color-contrast": 10
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/escolas/:id": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
-      "escuro 1280": {
-        "color-contrast": 3
-      },
-      "claro 375": {
-        "color-contrast": 2
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/forum": {
-      "claro 1280": {
-        "color-contrast": 24
-      },
-      "escuro 1280": {
-        "color-contrast": 5
-      },
+      "claro 1280": {},
+      "escuro 1280": {},
       "claro 375": {
-        "color-contrast": 15,
         "rolagem-lateral": 7
       }
     },
     "/identidade": {
       "claro 1280": {
-        "color-contrast": 18
+        "color-contrast": 2
       },
       "escuro 1280": {
-        "color-contrast": 4
+        "color-contrast": 2
       },
       "claro 375": {
-        "color-contrast": 9
+        "color-contrast": 2
       }
     },
     "/lgpd": {
       "claro 1280": {
-        "color-contrast": 13,
         "scrollable-region-focusable": 1
       },
       "escuro 1280": {
-        "color-contrast": 3,
         "scrollable-region-focusable": 1
       },
       "claro 375": {
-        "color-contrast": 4,
         "scrollable-region-focusable": 1
       }
     },
@@ -398,71 +232,40 @@
       "claro 375": {}
     },
     "/login": {
-      "claro 1280": {
-        "color-contrast": 8
-      },
+      "claro 1280": {},
       "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 375": {}
     },
     "/materiais": {
       "claro 1280": {
-        "button-name": 10,
-        "color-contrast": 23
+        "button-name": 10
       },
       "escuro 1280": {
-        "button-name": 10,
-        "color-contrast": 8
+        "button-name": 10
       },
       "claro 375": {
-        "button-name": 10,
-        "color-contrast": 14
+        "button-name": 10
       }
     },
     "/matriculas": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 2
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/mensagens": {
-      "claro 1280": {
-        "color-contrast": 10
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/minha-conta": {
-      "claro 1280": {
-        "color-contrast": 10
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 1
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/monitor": {
-      "claro 1280": {
-        "color-contrast": 30
-      },
-      "escuro 1280": {
-        "color-contrast": 3
-      },
-      "claro 375": {
-        "color-contrast": 21
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/primeiro-acesso": {
       "claro 1280": {},
@@ -475,129 +278,72 @@
       "claro 375": {}
     },
     "/provas": {
-      "claro 1280": {
-        "color-contrast": 50
-      },
-      "escuro 1280": {
-        "color-contrast": 6
-      },
-      "claro 375": {
-        "color-contrast": 41
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/relatorios": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 2
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/resultados": {
       "claro 1280": {
-        "button-name": 1,
-        "color-contrast": 54
+        "button-name": 1
       },
       "escuro 1280": {
-        "button-name": 1,
-        "color-contrast": 2
+        "button-name": 1
       },
       "claro 375": {
         "button-name": 1,
-        "color-contrast": 45,
         "rolagem-lateral": 1
       }
     },
     "/resultados/aluno/:studentId": {
       "claro 1280": {
-        "color-contrast": 30
-      },
-      "escuro 1280": {
-        "color-contrast": 5
-      },
-      "claro 375": {
-        "color-contrast": 21
-      }
-    },
-    "/resultados/aluno/:studentId/prova/:submissionId": {
-      "claro 1280": {
-        "color-contrast": 21
+        "color-contrast": 6
       },
       "escuro 1280": {
         "color-contrast": 3
       },
       "claro 375": {
-        "color-contrast": 12
-      }
-    },
-    "/resultados/correcao": {
-      "claro 1280": {
-        "color-contrast": 23
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 13
-      }
-    },
-    "/sistema": {
-      "claro 1280": {
-        "color-contrast": 37
-      },
-      "escuro 1280": {
-        "color-contrast": 10
-      },
-      "claro 375": {
-        "color-contrast": 28
-      }
-    },
-    "/tarefas": {
-      "claro 1280": {
-        "color-contrast": 13
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 4
-      }
-    },
-    "/tarefas/:id": {
-      "claro 1280": {
-        "color-contrast": 15
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
         "color-contrast": 6
       }
     },
+    "/resultados/aluno/:studentId/prova/:submissionId": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
+    "/resultados/correcao": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
+    "/sistema": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
+    "/tarefas": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
+    "/tarefas/:id": {
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
+    },
     "/tarefas/:id/editar": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 2
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/tarefas/nova": {
-      "claro 1280": {
-        "color-contrast": 11
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 2
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/termos": {
       "claro 1280": {},
@@ -605,38 +351,21 @@
       "claro 375": {}
     },
     "/turmas": {
-      "claro 1280": {
-        "color-contrast": 20
-      },
-      "escuro 1280": {
-        "color-contrast": 3
-      },
-      "claro 375": {
-        "color-contrast": 11
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/turmas/:courseId/:className/assistente": {
-      "claro 1280": {
-        "color-contrast": 15
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
+      "claro 1280": {},
+      "escuro 1280": {},
       "claro 375": {
-        "color-contrast": 3,
         "rolagem-lateral": 1
       }
     },
     "/turmas/:courseId/:className/grupos": {
-      "claro 1280": {
-        "color-contrast": 39
-      },
-      "escuro 1280": {
-        "color-contrast": 2
-      },
-      "claro 375": {
-        "color-contrast": 30
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "/validar": {
       "claro 1280": {},
@@ -649,24 +378,14 @@
       "claro 375": {}
     },
     "Monitor com aplicação aberta (/monitor?applicationId=)": {
-      "claro 1280": {
-        "color-contrast": 44
-      },
-      "escuro 1280": {
-        "color-contrast": 3
-      },
-      "claro 375": {
-        "color-contrast": 35
-      }
+      "claro 1280": {},
+      "escuro 1280": {},
+      "claro 375": {}
     },
     "prova ativa (/aluno/prova/:examKey)": {
-      "claro 1280": {
-        "color-contrast": 9
-      },
+      "claro 1280": {},
       "escuro 1280": {},
-      "claro 375": {
-        "color-contrast": 4
-      }
+      "claro 375": {}
     }
   }
 }

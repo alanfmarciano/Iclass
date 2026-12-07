@@ -141,7 +141,8 @@ describe('[UC-MATERIAL-106] ponte de progresso na casca', () => {
     post(naJanelaDoQuadro, inner.contentWindow, parent)
     await waitFor(() => expect(progressPosts()).toHaveLength(1))
     expect(progressPosts()[0][1]).toEqual({ email: 'ana@x.local', completedUnits: { Apostila_T: true, 'Apostila_W_1#itens': ['atividade:ohm-1'] } })
-    expect(screen.getByTestId('pagina-web-status').textContent).toBe('Atividade registrada no seu progresso.')
+    // Pelo anunciador único (lib/announce.js, M-ANUNCIO), na região polite do <body>.
+    await waitFor(() => expect(screen.getByTestId('anunciador-polite')).toHaveTextContent('Atividade registrada no seu progresso.'))
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
     post(msg('atividade-concluida', 'ohm-1'), inner.contentWindow, parent) // repetida
     // Quem usa window.top chega na janela da casca: vale também, com a mesma fonte.
@@ -151,6 +152,27 @@ describe('[UC-MATERIAL-106] ponte de progresso na casca', () => {
     // Concluída: a companheira sai do mapa (concluída vale tudo).
     expect(mocks.server).toEqual({ Apostila_T: true, Apostila_W_1: true })
     other.remove()
+  })
+
+  it('o aviso vai pelo anunciador único (M-ANUNCIO, J0): a mesma frase da segunda atividade é lida de novo', async () => {
+    mocks.get.mockImplementation(async (url) => {
+      if (url.startsWith('/api/student/progress')) return { success: true, completedUnits: { ...mocks.server } }
+      return { ...ACCESS, atividades: ['ohm-1', 'ohm-2'] }
+    })
+    const { wrapper, inner } = await renderFrame()
+    // Sem região viva própria: o texto vai para a região polite do <body> (lib/announce.js).
+    expect(screen.queryByTestId('pagina-web-status')).toBeNull()
+    post(msg('atividade-concluida', 'ohm-1'), inner.contentWindow, wrapper.contentWindow)
+    const regiao = await screen.findByTestId('anunciador-polite')
+    await waitFor(() => expect(regiao).toHaveTextContent('Atividade registrada no seu progresso.'))
+    expect(regiao.parentElement).toBe(document.body)
+    // A segunda atividade: a região é limpa na hora e a mesma frase volta depois da espera,
+    // para o leitor de tela ler outra vez (com o <p role="status"> de antes, não lia).
+    post(msg('atividade-concluida', 'ohm-2'), inner.contentWindow, wrapper.contentWindow)
+    expect(regiao.textContent).toBe('')
+    await waitFor(() => expect(regiao).toHaveTextContent('Atividade registrada no seu progresso.'))
+    post(msg('apostila-concluida', 'fim'), inner.contentWindow, wrapper.contentWindow)
+    await waitFor(() => expect(regiao).toHaveTextContent('Unidade marcada como concluída.'))
   })
 
   it('a casca nunca responde à página', async () => {
@@ -167,7 +189,7 @@ describe('[UC-MATERIAL-106] ponte de progresso na casca', () => {
     post(msg('apostila-concluida', 'fim'), inner.contentWindow, wrapper.contentWindow)
     await act(async () => {})
     expect(progressPosts()).toHaveLength(0)
-    expect(screen.getByTestId('pagina-web-status').textContent).toBe('Pré-visualização: o progresso não é gravado.')
+    await waitFor(() => expect(screen.getByTestId('anunciador-polite')).toHaveTextContent('Pré-visualização: o progresso não é gravado.'))
   })
 
   it('a fila do progresso é uma só: o "Concluir unidade" e a ponte não apagam um ao outro', async () => {

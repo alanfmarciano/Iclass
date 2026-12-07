@@ -15,6 +15,7 @@ import { compareOrdinal } from '../../lib/textSearch'
 import { ReleaseScheduleDialog, cancelReleaseSchedule, releaseScheduleText } from './ReleaseSchedule'
 import { PreviewButton } from './PreviewLauncher'
 import { GroupReleaseBadges, GroupReleaseDialog, setGroupRelease } from './GroupRelease'
+import { PageContainer } from '../../components/layout/PageContainer'
 
 const TYPE_ICON = { 'Apostila': BookOpen, 'Prova online': ClipboardList, 'Gabarito': FileCheck2 }
 
@@ -230,7 +231,7 @@ export default function MateriaisPage() {
   const setAll = (value) => setBatch(modules.flatMap((m) => moduleItems(m)), value)
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <PageContainer size="padrao" className="space-y-6">
       <PageHeader title="Materiais e liberação" subtitle={`Libere apostilas, provas e gabaritos · ${courseName || courseId} · ${className}`}>
         {className && (
           <div className="flex flex-wrap gap-2">
@@ -405,6 +406,6 @@ export default function MateriaisPage() {
         onClose={() => setScheduleItem(null)}
         onSaved={setReleaseSchedule}
       />
-    </div>
+    </PageContainer>
   )
 }

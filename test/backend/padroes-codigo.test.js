@@ -7,10 +7,12 @@
 //   mentira numa pasta temporária.
 // [UC-PADROES-002] a dívida só reprova quando sobe; o --atualizar recusa o que subiria; a R8
 //   só lista até a integradora gravar os tetos (--atualizar --gravar-tetos-r8, na J0) e depois
-//   reprova; o --atualizar sozinho avisa que a R8 continua desligada; com git, a lista de
-//   arquivos é a dos versionados (content/ entra) mais os novos das pastas do código.
-// [UC-PADROES-003] o repositório: R1 e R2 com tolerância zero, a dívida bem formada e
-//   nenhum item acima da dívida.
+//   reprova; o --atualizar sozinho avisa que a R8 continua desligada; a R8 olha todo o código
+//   de backend/, web/ e scripts/ (desde o ajuste da J0), fora dos testes e das fixtures; com
+//   git, a lista de arquivos é a dos versionados (content/ entra) mais os novos das pastas do
+//   código.
+// [UC-PADROES-003] o repositório: R1 e R2 com tolerância zero, a dívida bem formada, todo
+//   arquivo de código acima de 800 linhas com teto na R8 e nenhum item acima da dívida.
 // Os textos proibidos (APIs fora do Node 20.19, marcadores de conflito) são montados por
 // partes, para este arquivo não ser ele mesmo um item do verificador.
 
@@ -135,6 +137,54 @@ test('[UC-PADROES-001] R1: API fora do Node 20.19 em código, package.json e wor
     assert.equal(padroes.verificarR1('docs/TESTES.md', PROMISE_WR).length, 0, 'documentação não é código');
 });
 
+test('[UC-PADROES-001] R1: glob do fs em várias linhas, por colchete, por nome guardado e por import(); citação em mensagem não conta', () => {
+    const G = GLOB.slice(1);
+    const contam = [
+        // Desestruturação em várias linhas, no estilo do repositório (rodada 2 do AG22).
+        ['const {', '    existsSync,', `    ${G}Sync,`, "} = require('node:fs');"].join('\n'),
+        ['const {', `    promises: { ${G} },`, "} = require('fs');"].join('\n'),
+        ['import {', `    ${G},`, '    readFile,', "} from 'node:fs/promises';"].join('\n'),
+        ["const arq = require('fs');", 'const {', `    ${G}Sync,`, '} = arq;'].join('\n'),
+        `fs['${G}']('x')`,
+        `fs.promises['${G}Sync']('x')`,
+        `const arquivos = require('fs'); arquivos${GLOB}Sync('x')`,
+        `(await import('node:fs/promises'))${GLOB}('x')`,
+        ["const m = await import('node:fs/promises');", `m${GLOB}('x')`].join('\n'),
+        `import('fs').then(({ ${G} }) => ${G}('x'))`,
+        `import('fs').then(mod => mod${GLOB}Sync('x'))`,
+        ["import * as arq from 'node:fs';", `arq${GLOB}Sync('x')`].join('\n'),
+        ["import { promises as pr } from 'fs';", `pr${GLOB}('x')`].join('\n'),
+        ["const { promises: pr } = require('fs');", `pr['${G}']('x')`].join('\n'),
+        ["const arq = require('fs');", 'const p2 = arq.promises;', `p2${GLOB}('x')`].join('\n'),
+    ];
+    for (const trecho of contam) {
+        const itens = padroes.verificarR1('backend/utils/listaArquivos.js', trecho);
+        assert.equal(itens.length, 1, `devia contar: ${trecho}`);
+        assert.equal(itens[0].detalhe, 'glob do fs');
+    }
+    // A linha do item é a do nome do glob, não a do '{'.
+    assert.deepEqual(linhasDosItens(padroes.verificarR1('backend/x.js', contam[0])), [3]);
+    assert.deepEqual(linhasDosItens(padroes.verificarR1('backend/x.js', contam[2])), [2]);
+
+    const naoContam = [
+        `const msg = 'sem ${WR} no Node 20'; // ok`,
+        `x(); // ${PROMISE_WR} não existe no Node 20.19`,
+        `const t = "${PROMISE_WR}" // string`,
+        `throw new Error('não use fs${GLOB}');`,
+        `const { ${G} } = pacote; minimatch${GLOB}('x');`,
+        `const { ${G} } = fs.readJson('x');`,
+        ['const {', '    existsSync,', `    ${G}o,`, "} = require('node:fs');"].join('\n'),
+        ['/*', `  fs${GLOB}('x') no bloco de comentário`, '*/'].join('\n'),
+        `const re = /fs${GLOB.replace('.', '\\.')}/;`,
+    ];
+    for (const trecho of naoContam) assert.deepEqual(padroes.verificarR1('backend/x.js', trecho), [], `não devia contar: ${trecho}`);
+    // O que é o próprio uso continua contando entre aspas: o módulo, a chave e a opção.
+    assert.equal(padroes.verificarR1('backend/x.js', `const p = Promise['${WR}']();`).length, 1);
+    assert.equal(padroes.verificarR1('backend/x.js', `const MOD = '${SQLITE}'; // guardado num nome`).length, 1);
+    assert.equal(padroes.verificarR1('backend/x.js', `spawn('node', ['${EXPERIMENTAL}']);`).length, 1);
+    assert.equal(padroes.verificarR1('package.json', JSON.stringify({ scripts: { lista: `node -e "require('fs')${GLOB}Sync('*')"` } }, null, 2)).length, 1);
+});
+
 test('[UC-PADROES-001] R2: marcador de conflito em qualquer arquivo de texto; sublinhado de título no .md não conta', () => {
     const conflito = ['a', `${MARCA_ABRE} HEAD`, 'b', MARCA_MEIO, 'c', `${MARCA_FECHA} fase4-x`, 'd'].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR2('backend/x.js', conflito)), [2, 4, 6]);
@@ -247,6 +297,92 @@ test('[UC-PADROES-001] R4 a R7 e R11: fetch cru, caixa do navegador, impressão 
     // Atributo do SVG: número sem unidade é px.
     const r11b = ['<text fontSize="14">a</text>', '<text fontSize={12} />', '<text fontSize="10px" />', '<text fontSize="0.875rem" />', '<text fontSize={tamanho} />', "<text fontSize={'11px'} />"].join('\n');
     assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/features/x/Grafico.jsx', r11b)), [1, 2, 3, 6]);
+});
+
+test('[UC-PADROES-001] R4 a R7 e R11: texto de tela e mensagem não contam; colchete, quebra de linha e forma curta contam', () => {
+    // Número com '#' no texto da tela não é cor; a cor entre aspas e no template de CSS é.
+    const r7 = [
+        '<td>Pedido #1234</td> <p>#123 item</p>',
+        '<td>',
+        '  Pedido #1234',
+        '</td>',
+        "<div style={{ border: '1px solid #ccc' }} />",
+        'const css = `',
+        '  color: #fff;',
+        '`;',
+        '<p>x</p> {/* #fff no comentário */}',
+    ].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR7('web/src/features/x/Tela.jsx', r7)), [5, 7]);
+
+    const r4 = ['const s = "use fetch(x)"', '<p>Faça o fetch (x)</p>', "  await fetch('/x')", "const f = () => fetch('/y')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR4('web/src/features/x/Tela.jsx', r4)), [3, 4]);
+
+    const r5 = ['<p>Um alert (importante)</p>', 'if (a > b) alert(1)', "const t = 'confirm(x)'", 'window.confirm', "('x')", "  alert('z')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR5('web/src/features/x/Tela.jsx', r5)), [2, 4, 6]);
+
+    const r6 = ["window['print']()", "const m = 'win.print()'", 'win.print', '()', '<p>Use o botão de print (Ctrl+P)</p>'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR6('web/src/features/x/Tela.jsx', r6)), [1, 3]);
+
+    const r11 = ['.a { font: 12px/1.2 sans-serif; }', '.b { font-size:12PX; }', '.c { font: inherit; }', '.d { font: bold 0.8rem/12px x; }', '.e { font: italic bold 11px x; }'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/styles/x.css', r11)), [1, 2, 5]);
+    const r11b = ['<p style={{ fontSize: `${n}px` }} />', '<text fontSize={`${n}px`} />', '<p style={{ fontSize: `${n}rem` }} />', 'x() // text-[11px] no comentário'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR11('web/src/features/x/Grafico.jsx', r11b)), [1, 2]);
+});
+
+test('[UC-PADROES-001] R1, R4, R5 e R6: encadeamento opcional (?. e ?.[) conta como a chamada sem ele; uso legítimo não conta', t => {
+    const G = GLOB.slice(1);
+    // R1: o glob do fs com '?.' e '?.[' (médio da revisão do AG22, corrigido na J0).
+    const r1 = [
+        `fs?.${G}Sync('*.js')`,
+        `fs.promises?.${G}('*.js')`,
+        `fs?.['${G}']('x')`,
+        `fs?.promises?.${G}('x')`,
+        `fs.promises?.['${G}Sync']('x')`,
+        `require('node:fs')?.${G}Sync('x')`,
+        `(await import('fs'))?.${G}('x')`,
+        ["const arq = require('fs');", 'const p2 = arq?.promises;', `p2?.${G}('x')`].join('\n'),
+        `const { ${G} } = fs?.promises;`,
+    ];
+    for (const trecho of r1) {
+        const itens = padroes.verificarR1('backend/utils/listaOpcional.js', trecho);
+        assert.equal(itens.length, 1, `devia contar: ${trecho}`);
+        assert.equal(itens[0].detalhe, 'glob do fs');
+    }
+    for (const trecho of [`fs${GLOB}Sync('*.js')`, `fs.promises${GLOB}('*.js')`, `fs['${G}']('x')`]) {
+        assert.equal(padroes.verificarR1('backend/x.js', trecho).length, 1, `sem encadeamento continua contando: ${trecho}`);
+    }
+    for (const trecho of [`minimatch?.${G}('x')`, `const { ${G} } = fs?.readJson('x');`, `const { ${G} } = fs?.outra;`, `opcoes?.${G}`, "fs?.readFileSync('x')"]) {
+        assert.deepEqual(padroes.verificarR1('backend/x.js', trecho), [], `não devia contar: ${trecho}`);
+    }
+
+    // R4: fetch cru com '?.' (também com o '(' na linha de baixo).
+    const r4 = ["fetch?.('/api/x')", "window.fetch?.('/api/x')", "window?.fetch('/api/x')", "window?.['fetch']?.('/x')", "globalThis?.fetch?.('/x')", 'const r = await fetch?.', "  ('/api/y')", "await fetch('/z'); window.fetch('/w')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR4('web/src/lib/x.js', r4)), [1, 2, 3, 4, 5, 6, 8, 8]);
+    const r4ok = ["api?.get('/x')", 'obj.fetchData?.()', 'this.fetch?.()', 'refetch?.()', 'const f = cond ? fetch : null', "const s = 'fetch?.(x)'"].join('\n');
+    assert.deepEqual(padroes.verificarR4('web/src/lib/x.js', r4ok), []);
+
+    // R5: caixa do navegador com '?.'.
+    const r5 = ["window.confirm?.('x')", "window?.confirm('x')", "if (window.confirm?.('Imprimir?')) x()", "window?.['alert']('x')", "globalThis.prompt?.('?')", "confirm?.('x')", "window.confirm('y')"].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR5('web/src/features/x/Tela.jsx', r5)), [1, 2, 3, 4, 5, 6, 7]);
+    const r5ok = ['onConfirm?.()', 'dialog?.confirm()', 'props.alert?.()', 'useConfirm?.()', '<p>Use o alert?.(x) só no texto</p>'].join('\n');
+    assert.deepEqual(padroes.verificarR5('web/src/features/x/Tela.jsx', r5ok), []);
+    assert.deepEqual(padroes.verificarR5('web/src/features/x/Tela.jsx', 'function confirm() {}\nconfirm?.()'), [], 'função própria com o nome não é a caixa');
+
+    // R6: impressão direta com '?.'.
+    const r6 = ['window.print?.()', 'win?.print()', 'iframe.contentWindow?.print()', "janela?.['print']()", 'window?.print?.()', 'window.print()'].join('\n');
+    assert.deepEqual(linhasDosItens(padroes.verificarR6('web/src/features/x/Tela.jsx', r6)), [1, 2, 3, 4, 5, 6]);
+    const r6ok = ['printDocument?.({ titulo })', 'doc?.printable', 'console?.print?.()', 'opcoes?.printMode', 'printDocument({ titulo })'].join('\n');
+    assert.deepEqual(padroes.verificarR6('web/src/features/x/Tela.jsx', r6ok), []);
+    assert.deepEqual(padroes.verificarR6('web/src/lib/printDocument.js', r6), [], 'printDocument.js é o lugar da impressão');
+
+    // O caso da revisão, pelo comando: com a dívida vazia, reprova (antes saía com 0).
+    const raiz = repoDeMentira(t, {
+        'backend/utils/listaOpcional.js': `const fs = require('node:fs');\nmodule.exports = async () => fs.promises?.${G}('*.js');\n`,
+        'web/src/features/x/Imprimir.jsx': "export function imprimir(janela) {\n  if (window.confirm?.('Imprimir?')) janela?.print()\n  return window.fetch?.('/api/x')\n}\n",
+    });
+    const saida = rodarJson(raiz);
+    assert.equal(saida.status, 1);
+    assert.deepEqual(saida.resumo.falhas.map(falha => `${falha.regra} ${falha.arquivo}`).sort(), ['R1 backend/utils/listaOpcional.js', 'R4 web/src/features/x/Imprimir.jsx', 'R5 web/src/features/x/Imprimir.jsx', 'R6 web/src/features/x/Imprimir.jsx']);
 });
 
 test('[UC-PADROES-001] R9 e R10: tela grande sem teste, espaço no fim da linha e CRLF gravado no git', () => {
@@ -366,7 +502,8 @@ test('[UC-PADROES-002] R8: só lista até a J0; com os tetos gravados, arquivo g
     const raiz = repoDeMentira(t, {
         'backend/routes/grande.js': linhas(limite + 50),
         'backend/routes/medio.js': linhas(limite - 10),
-        'backend/utils/fora.js': linhas(limite + 200),
+        // Código de teste fica fora da R8 (o teste cresce com o código).
+        'test/support/fora.js': linhas(limite + 200),
         'web/src/features/admin/Tela.jsx': linhas(limite + 5),
         'web/src/features/admin/Tela.test.jsx': linhas(limite + 400),
     });
@@ -420,6 +557,70 @@ test('[UC-PADROES-002] R8: só lista até a J0; com os tetos gravados, arquivo g
     divida = JSON.parse(fs.readFileSync(arquivoDivida, 'utf8'));
     assert.equal(divida.r8.ativa, true);
     assert.deepEqual(divida.r8.tetos, { 'backend/routes/grande.js': limite + 20 });
+});
+
+// Ajuste da J0: a R8 olhava só backend/routes e web/src/features e deixava sem teto
+// web/src/lib/markdownSerializer.js (1004 linhas), backend/database.js, backend/utils/* etc.
+// Agora vale o contrato K5 inteiro: todo arquivo de código acima de 800 linhas não cresce.
+test('[UC-PADROES-002] R8: olha todo o código de backend/, web/ e scripts/; testes, fixtures e material ficam de fora', t => {
+    const limite = padroes.LIMITE_R8;
+    const dentro = {
+        'backend/routes/rota.js': limite + 1,
+        'backend/database.js': limite + 2,
+        'backend/utils/regra.js': limite + 3,
+        'backend/scripts/cli.js': limite + 4,
+        'web/src/lib/serializador.js': limite + 5,
+        'web/src/components/ui/Grande.jsx': limite + 6,
+        'web/src/features/admin/Tela.jsx': limite + 7,
+        'web/scripts/medir.mjs': limite + 8,
+        'scripts/qualidade/ferramenta.cjs': limite + 9,
+    };
+    const fora = {
+        'web/src/lib/serializador.test.js': limite + 100,
+        'web/src/features/admin/Tela.test.jsx': limite + 100,
+        'web/src/components/ui/Grande.test.jsx': limite + 100,
+        'test/e2e/support/ajuda.js': limite + 100,
+        'test/fixtures/pacote/simulador.js': limite + 100,
+        'docs/exemplo.js': limite + 100,
+    };
+    const arquivos = { 'web/src/lib/pequeno.js': linhas(limite) };
+    for (const [rel, n] of Object.entries({ ...dentro, ...fora })) arquivos[rel] = linhas(n);
+    const raiz = repoDeMentira(t, arquivos);
+    for (const rel of Object.keys(dentro)) assert.equal(padroes.ehDaR8(rel), true, rel);
+    for (const rel of [...Object.keys(fora), 'content/curso/simulador.js', 'web/src/styles/tema.css']) assert.equal(padroes.ehDaR8(rel), false, rel);
+    assert.deepEqual(padroes.PASTAS_R8, ['backend/', 'web/', 'scripts/']);
+
+    // A integradora grava os tetos (tamanho de hoje, nunca maior) e liga a R8.
+    assert.equal(rodar(raiz, '--atualizar', '--gravar-tetos-r8', '--permitir-novas').status, 0);
+    const arquivoDivida = path.join(raiz, padroes.DIVIDA_RELATIVA);
+    const divida = JSON.parse(fs.readFileSync(arquivoDivida, 'utf8'));
+    assert.equal(divida.r8.ativa, true);
+    assert.deepEqual(divida.r8.tetos, Object.fromEntries(Object.entries(dentro).sort(([a], [b]) => (a < b ? -1 : 1))));
+    assert.match(divida.r8._leiame, /backend\/, web\/ ou scripts\/ \(fora dos testes\)/);
+    assert.equal(rodarJson(raiz).status, 0);
+
+    // Uma linha a mais na biblioteca da tela, no registro de tabelas ou na ferramenta reprova;
+    // no teste, na fixture ou no material, não.
+    const cresce = { 'web/src/lib/serializador.js': limite + 6, 'backend/database.js': limite + 3, 'scripts/qualidade/ferramenta.cjs': limite + 10 };
+    const testeCresce = { 'web/src/lib/serializador.test.js': limite + 300, 'test/e2e/support/ajuda.js': limite + 300, 'test/fixtures/pacote/simulador.js': limite + 300, 'docs/exemplo.js': limite + 300 };
+    escrever(raiz, Object.fromEntries(Object.entries({ ...cresce, ...testeCresce }).map(([rel, n]) => [rel, linhas(n)])));
+    let saida = rodarJson(raiz);
+    assert.equal(saida.status, 1);
+    assert.deepEqual(saida.resumo.falhas.map(falha => `${falha.regra} ${falha.arquivo} ${falha.achados}/${falha.permitidos}`), [
+        `R8 backend/database.js ${limite + 3}/${limite + 2}`,
+        `R8 scripts/qualidade/ferramenta.cjs ${limite + 10}/${limite + 9}`,
+        `R8 web/src/lib/serializador.js ${limite + 6}/${limite + 5}`,
+    ]);
+    assert.match(saida.resumo.falhas[0].texto, /extraia antes um painel ou hook \(tela\) ou um módulo \(servidor\)/);
+
+    // Arquivo de código novo (ou que estava abaixo de 800) sem teto reprova quando passa de 800.
+    escrever(raiz, { ...Object.fromEntries(Object.entries(cresce).map(([rel]) => [rel, linhas(dentro[rel])])), 'web/src/lib/pequeno.js': linhas(limite + 1), 'backend/utils/novo.js': linhas(limite + 40) });
+    saida = rodarJson(raiz);
+    assert.equal(saida.status, 1);
+    assert.deepEqual(saida.resumo.falhas.map(falha => `${falha.regra} ${falha.arquivo} ${falha.achados}/${falha.permitidos}`), [
+        `R8 backend/utils/novo.js ${limite + 40}/${limite}`,
+        `R8 web/src/lib/pequeno.js ${limite + 1}/${limite}`,
+    ]);
 });
 
 test('[UC-PADROES-002] R10: arquivo gravado no git com CRLF conta; a cópia de trabalho com CRLF não', t => {
@@ -508,6 +709,21 @@ test('[UC-PADROES-003] o repositório: R1 e R2 zerados, dívida bem formada e na
     const { divida, problemas } = padroes.lerDivida(arquivoDivida);
     assert.deepEqual(problemas, []);
     assert.equal(fs.readFileSync(arquivoDivida, 'utf8').replace(/\r\n/g, '\n'), padroes.textoDaDivida(divida), 'a dívida fica no formato do --atualizar (em ordem, sem chave a mais)');
+    // Desde a J0 a R8 reprova: os tetos foram gravados sobre a fundação juntada.
+    assert.equal(divida.r8.ativa, true, 'a R8 foi ligada na J0 e não volta a ser só informativa');
+    // E vale para todo o código (contrato K5), não só para backend/routes e web/src/features:
+    // contado aqui por conta própria, todo arquivo de código de backend/, web/ e scripts/ fora
+    // dos testes com mais de 800 linhas tem teto (web/src/lib/markdownSerializer.js,
+    // backend/database.js, backend/utils/gradebook.js...).
+    const codigo = /\.(?:[cm]?js|jsx)$/;
+    const deTeste = rel => /\.(?:test|spec)\.[cm]?jsx?$/.test(rel) || rel.startsWith('test/');
+    const grandesSemTeto = (padroes.listarArquivosDoGit(RAIZ) || padroes.listarArquivos(RAIZ))
+        .filter(rel => codigo.test(rel) && !deTeste(rel) && ['backend/', 'web/', 'scripts/'].some(pasta => rel.startsWith(pasta)))
+        .filter(rel => fs.existsSync(path.join(RAIZ, rel)))
+        .map(rel => ({ rel, n: padroes.contarLinhas(fs.readFileSync(path.join(RAIZ, rel), 'utf8')) }))
+        .filter(({ rel, n }) => n > padroes.LIMITE_R8 && !(divida.r8.tetos[rel] >= padroes.LIMITE_R8))
+        .map(({ rel, n }) => `${rel} ${n}`);
+    assert.deepEqual(grandesSemTeto, [], 'arquivo de código acima de 800 linhas sem teto na R8');
 
     const { falhas, avisos, r8 } = padroes.compararComDivida(resultado, divida);
     for (const aviso of avisos) {

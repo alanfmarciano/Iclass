@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { FileText, Maximize2, Minimize2, Puzzle, RefreshCw } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
+import { announce } from '../../../lib/announce'
 import { createProgressGate, createProgressSaver, itemsSummary, mergeProgress } from './paginaWebProgresso'
 
 // Página web da unidade (fase 4, AG9c; decisão de 01/12/2026: "como ela é, isolada"). A
@@ -135,7 +136,6 @@ export default function PaginaWebFrame({ unitKey, title, courseId, studentClass,
   const [attempt, setAttempt] = useState(0)
   const [innerReady, setInnerReady] = useState(null)
   const [fullScreen, setFullScreen] = useState(false)
-  const [status, setStatus] = useState('')
   const noticeId = useId()
   const dialogTitleId = useId()
   const frameTitle = `Material interativo: ${title || 'unidade'}`
@@ -193,11 +193,13 @@ export default function PaginaWebFrame({ unitKey, title, courseId, studentClass,
       const item = gate ? gate(event.data) : null
       if (!item) return
       if (preview) {
-        if (item.tipo !== 'secao-vista') setStatus('Pré-visualização: o progresso não é gravado.')
+        if (item.tipo !== 'secao-vista') announce('Pré-visualização: o progresso não é gravado.')
         return
       }
-      if (item.tipo === 'atividade-concluida') setStatus('Atividade registrada no seu progresso.')
-      if (item.tipo === 'apostila-concluida') setStatus('Unidade marcada como concluída.')
+      // Pelo anunciador único (lib/announce.js, contrato M-ANUNCIO): a mesma frase, numa
+      // segunda atividade concluída, é lida de novo.
+      if (item.tipo === 'atividade-concluida') announce('Atividade registrada no seu progresso.')
+      if (item.tipo === 'apostila-concluida') announce('Unidade marcada como concluída.')
       if (!email || !unitKey) return
       // A chave é sempre a da unidade mostrada, nunca uma da mensagem.
       gravarProgresso(email, (map) => mergeProgress(map, unitKey, item))
@@ -228,7 +230,6 @@ export default function PaginaWebFrame({ unitKey, title, courseId, studentClass,
 
   function reload() {
     setFullScreen(false)
-    setStatus('')
     setAttempt((value) => value + 1)
   }
 
@@ -303,7 +304,6 @@ export default function PaginaWebFrame({ unitKey, title, courseId, studentClass,
         </>
       )}
       <PaginaWebResumo map={progresso} unitKey={unitKey} items={items} />
-      <p role="status" className="sr-only" data-testid="pagina-web-status">{status}</p>
     </section>
   )
 }

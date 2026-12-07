@@ -10,8 +10,10 @@
 // modo padrão roda a suíte com a pré-carga e reprova se ela falhar.
 // [UC-ROTASTESTE-003] o repositório: catálogo sem rota de caminho dinâmico, igual às rotas que
 // o createApp e o createBootApp montam de verdade (rota que o catálogo não acha sairia da
-// conferência sem aviso), e a lista bem formada. A conferência inteira (a suíte com a
-// pré-carga) roda pelo próprio script.
+// conferência sem aviso), e a lista bem formada; as montagens que servem arquivos por
+// router.use (a apostila web isolada em /pagina-web, o build em /assets) ficam fora do
+// catálogo por decisão da J0, cada uma com o seu teste de comportamento. A conferência
+// inteira (a suíte com a pré-carga) roda pelo próprio script.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -458,4 +460,24 @@ test('[UC-ROTASTESTE-003] o catálogo lido do código é igual às rotas que o s
         + 'a conferência ficaria cega para ela. Use router.get/post/... num roteador chamado router, ou ensine o catálogo.');
     assert.deepEqual([...catalogo].filter(chave => !montadas.has(chave)).sort(), [],
         'rota do catálogo que o servidor não monta (código morto ou comentário fora do padrão)');
+});
+
+// Decisão da J0 (AG24 x F0c): os arquivos da apostila web isolada (/pagina-web/<token>/...)
+// são servidos por router.use no roteador paginasWeb.js, fora do catálogo get/post/...;
+// quem dá o acesso (GET /api/pagina-web/acesso) está no catálogo. A decisão fica escrita em
+// MONTAGENS_DE_ARQUIVOS e cada montagem aponta um teste que pede o caminho de verdade.
+test('[UC-ROTASTESTE-003] montagens que servem arquivos ficam fora do catálogo, cada uma com o seu teste', () => {
+    const { MONTAGENS_DE_ARQUIVOS, catalogoDeRotas } = rotas();
+    assert.deepEqual(MONTAGENS_DE_ARQUIVOS.map(montagem => montagem.caminho), ['/pagina-web', '/assets']);
+    const chaves = catalogoDeRotas(RAIZ).rotas.map(rota => rota.chave);
+    assert.ok(chaves.includes('GET /api/pagina-web/acesso'), 'a rota que dá o token da página web continua no catálogo');
+    for (const { caminho, arquivo, teste, motivo } of MONTAGENS_DE_ARQUIVOS) {
+        assert.ok(motivo, caminho);
+        const fonte = fs.readFileSync(path.join(RAIZ, ...arquivo.split('/')), 'utf8');
+        const escapado = caminho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        assert.match(fonte, new RegExp(`\\b(?:router|app|boot)\\.use\\(\\s*['"\`]${escapado}['"\`]`), `${arquivo} monta ${caminho} com use()`);
+        assert.deepEqual(chaves.filter(chave => chave.split(' ')[1].startsWith(`${caminho}/`) || chave.split(' ')[1] === caminho), [], `${caminho} fora do catálogo`);
+        const testeFonte = fs.readFileSync(path.join(RAIZ, ...teste.split('/')), 'utf8');
+        assert.match(testeFonte, new RegExp(`['"\`]${escapado}/`), `${teste} pede ${caminho}/...`);
+    }
 });

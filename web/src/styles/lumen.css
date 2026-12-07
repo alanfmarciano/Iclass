@@ -265,7 +265,9 @@
 [data-interface='lumen'] .lumen-nav-link.is-active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
 [data-interface='lumen'] .lumen-nav-link.is-active svg { color: var(--primary-text); }
 /* Número de um item da barra de cima (Mensagens do professor no modo instituição). */
-[data-interface='lumen'] .lumen-nav-link .lumen-nav-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 0.75rem; font-weight: 760; line-height: 18px; text-align: center; }
+/* Caixa em rem (F2b, rodada 2): com a fonte da raiz maior, o número de 0,75rem cresce e a caixa
+   cresce junto (antes ficava em 18 px fixos, e o número de 24 px a 200% vazava dela). */
+[data-interface='lumen'] .lumen-nav-link .lumen-nav-count { min-width: 1.125rem; height: 1.125rem; padding: 0 0.3125rem; border-radius: 999px; font-size: 0.75rem; font-weight: 760; line-height: 1.125rem; text-align: center; }
 
 [data-interface='lumen'] .lumen-top-actions {
   display: flex;
@@ -515,7 +517,7 @@
     width: min(520px, calc(100% - 22px));
     /* Uma coluna por item: 4 atalhos + "Mais", ou 3 + "Mais" na barra estreita (@container
        lumen-barra abaixo). Sem vão entre as colunas e com pouca margem interna (F2b), para o
-       rótulo em 0,75rem caber inteiro a 375 px. */
+       rótulo em 0,75rem caber inteiro a 360 px (a largura mais comum dos Android). */
     container: lumen-barra / inline-size;
     grid-auto-columns: minmax(0, 1fr);
     grid-auto-flow: column;
@@ -561,7 +563,8 @@
   [data-interface='lumen'] .lumen-bottom-nav .lumen-narrow-only { display: none; }
   /* Ponto no "Mais" quando um item do menu completo tem número (Mensagens, Matrículas). */
   /* Número de um item da barra de baixo, sobre o canto do ícone. */
-  [data-interface='lumen'] .lumen-bottom-nav .lumen-bottom-count { position: absolute; top: 3px; left: calc(50% + 4px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 0.75rem; font-weight: 800; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
+  /* Caixa em rem (F2b, rodada 2): cresce com o número de 0,75rem quando a fonte da raiz cresce. */
+  [data-interface='lumen'] .lumen-bottom-nav .lumen-bottom-count { position: absolute; top: 3px; left: calc(50% + 4px); min-width: 1rem; height: 1rem; padding: 0 0.25rem; border-radius: 999px; font-size: 0.75rem; font-weight: 800; line-height: 1rem; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
   [data-interface='lumen'] .lumen-bottom-nav .lumen-more-dot { position: absolute; top: 8px; right: calc(50% - 16px); width: 9px; height: 9px; border-radius: 999px; background: var(--primary); box-shadow: 0 0 0 2px var(--surface); }
   /* Campo de escrita das Mensagens: o .lumen-main já reserva a barra de baixo no padding
      (102 px) e o sticky conta a partir do padding; somar mais 84 px deixava o campo flutuando
@@ -571,19 +574,27 @@
   [data-interface='lumen'] .lumen-menu-panel { top: auto; right: 10px; bottom: 10px; width: calc(100vw - 20px); max-height: calc(100dvh - 20px); border-radius: 23px; }
 }
 
-/* Barra de baixo estreita (F2b): com menos de 21,5rem por dentro (a consulta mede sem a borda
-   e o padding: 349 px num celular de 375 px, 334 px num de 360 px), ou seja, celular abaixo de
-   375 px na fonte padrão e até uns 450 px com a fonte em 125%, o 4º atalho sai da barra e continua no menu
-   completo; o "Mais" mostra o ponto e diz "há novidades" pelo número dele (lumen-narrow-only).
-   Em rem: a consulta acompanha a fonte da raiz (zoom de texto e escala do aluno, C-MODOS). */
-@container lumen-barra (max-width: 21.5rem) {
+/* Barra de baixo estreita (F2b): com menos de 21,5rem (344 px) por dentro (a consulta mede sem a
+   borda e o padding: 344 px num celular de 360 px, 304 px num de 320 px), ou seja, celular abaixo
+   de 360 px na fonte padrão e até uns 480 px com a fonte em 125%, um atalho sai da barra e
+   continua no menu completo: o 4º, ou o 3º quando o 4º é a página aberta (LumenShell.jsx), para a
+   tela atual nunca sumir da barra. O "Mais" mostra o ponto e diz "há novidades" pelo número dele
+   (lumen-narrow-only). A 360 px na fonte padrão os 4 atalhos ficam (rodada 2: o aluno perdia
+   "Provas"). Em rem: a consulta acompanha a fonte da raiz (zoom de texto e escala do aluno,
+   C-MODOS). */
+@container lumen-barra (max-width: 21.49rem) {
   [data-interface='lumen'] .lumen-bottom-nav .lumen-bottom-optional { display: none; }
   [data-interface='lumen'] .lumen-bottom-nav .lumen-narrow-only { display: block; }
 }
 
 @media (max-width: 480px) {
   [data-interface='lumen'] .lumen-brand-copy strong { max-width: 90px; }
-  [data-interface='lumen'] .lumen-bottom-nav { width: calc(100% - 14px); }
+  /* Barra quase da largura da tela e sem margem lateral nos itens (F2b, rodada 2): a 360 px cada
+     coluna fica com 68,8 px, o bastante para "Dashboard", "Matrículas" e "encerrados" inteiros
+     em 0,75rem. */
+  [data-interface='lumen'] .lumen-bottom-nav { width: calc(100% - 8px); padding: 3px; }
+  [data-interface='lumen'] .lumen-bottom-nav a,
+  [data-interface='lumen'] .lumen-bottom-nav button { padding-right: 0; padding-left: 0; }
   [data-interface='lumen'] .lumen-menu-group { grid-template-columns: 1fr; }
   [data-interface='lumen'] .lumen-menu-groups { padding: 17px; }
 }

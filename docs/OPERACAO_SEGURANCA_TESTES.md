@@ -82,6 +82,15 @@ Variáveis de gravação usadas nos testes:
 - `ICLASS_DB_BUSY_TIMEOUT_MS` muda a espera pela trava do banco (padrão 5000 ms). Os testes de trava usam valores curtos para o 503 sair logo.
 - `ICLASS_KEYSTROKE_CAP` muda o teto do histórico de digitação da prova por aluno e aplicação (padrão 20000). Os testes do teto usam um valor pequeno.
 
+Variáveis das medições de qualidade (fase 4, trilha D; só em teste, nunca no IClass ligado):
+
+- `ICLASS_ROTAS_DIR=<pasta>` liga a pré-carga `test/support/rotas-executadas.js` (por `NODE_OPTIONS=--require`): cada processo de teste grava ali as rotas que executou, sem mudar resposta nenhuma; sem ela a pré-carga não faz nada. O `scripts/qualidade/rotas-testadas.js` monta isso sozinho e o job servidor do CI usa uma pasta de `runner.temp`.
+- `ICLASS_ROTAS_ORIGEM` é preenchida pela própria pré-carga com o arquivo de teste que criou um processo filho, para a rota executada no filho contar para esse teste; não se define à mão.
+- `ICLASS_ACESSIBILIDADE_ATUALIZAR=1` faz o `test/e2e/acessibilidade-telas.spec.js` apertar a dívida (`test/e2e/acessibilidade-divida.json`): grava a contagem que baixou e tira as telas que saíram do `App.jsx`; o que subiu continua reprovando. Só a trilha D e a integradora, nas junções.
+- `ICLASS_ACESSIBILIDADE_PERMITIR_NOVAS=1`, só junto com a de cima, aceita o que subiu e lista cada subida no console (na criação da dívida ou quando a junção decide aceitar).
+- `ICLASS_ACESSIBILIDADE_ALVOS=<arquivo.jsonl>` grava, por tela e variante, quais nós contaram em cada regra do axe, para investigar uma subida.
+- `ICLASS_RELOGIO_DESLOCAMENTO_MS` desloca o relógio do servidor próprio da varredura de acessibilidade (`test/e2e/support/servidor-varredura.js`) para um instante fixo; o spec calcula o valor e desloca o relógio do navegador igual.
+
 ## Acessibilidade
 
 O fluxo E2E de login executa `axe-core` na tela de autenticação e no portal do aluno com regras WCAG 2.2 nível AA. O teste falha quando encontra violações automatizáveis. O frontend também fornece foco visível global, redução de movimento, contraste calculado para cores de branding, modais com trap de foco e erros de formulário associados aos respectivos campos.
