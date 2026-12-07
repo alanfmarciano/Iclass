@@ -881,9 +881,37 @@ describe('Chamada pelo teclado (C8)', () => {
     expect(within(densidade).getByRole('button', { name: 'Compacto' })).toHaveAttribute('aria-pressed', 'true')
     expect(within(densidade).getByRole('button', { name: 'Confortável' })).toHaveAttribute('aria-pressed', 'false')
     expect(linha('ana').className).toMatch(/\bpy-1\.5\b/)
-    expect(screen.getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(screen.getByRole('button', { name: 'Atrasados' }))
-    expect(screen.getByRole('button', { name: 'Atrasados' })).toHaveAttribute('aria-pressed', 'true')
+    // Os filtros também são um SegmentedControl: um grupo com nome (antes, botões soltos).
+    const filtros = screen.getByRole('group', { name: 'Filtro da lista' })
+    expect(within(filtros).getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(within(filtros).getByRole('button', { name: 'Atrasados' }))
+    expect(within(filtros).getByRole('button', { name: 'Atrasados' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(filtros).getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('[UC-CHAMADATECLA-107] os botões da aula e o tipo de justificativa dizem qual está escolhido, e o clique na aula é anunciado', async () => {
+    const user = userEvent.setup()
+    rotas()
+    renderPage()
+    await screen.findAllByRole('radiogroup')
+    await user.click(statusDe('bia', 'Atrasado'))
+    const chegada = screen.getByRole('group', { name: 'Aula da chegada' })
+    expect(within(chegada).getByRole('button', { name: '2ª' })).toHaveAttribute('aria-pressed', 'false')
+    await user.click(within(chegada).getByRole('button', { name: '2ª' }))
+    expect(within(chegada).getByRole('button', { name: '2ª' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(anunciado()).toBe('bia: atrasado, chegou na 2ª aula.'))
+    // Atrasado que saiu cedo: o botão da saída muda a saída, não a chegada.
+    await user.click(within(linha('bia')).getByRole('button', { name: 'Saiu cedo' }))
+    await user.click(within(screen.getByRole('group', { name: 'Aula da saída' })).getByRole('button', { name: '2ª' }))
+    await waitFor(() => expect(anunciado()).toBe('bia: atrasado, chegou na 2ª aula, saiu antes da 2ª aula.'))
+    expect(within(chegada).getByRole('button', { name: '2ª' })).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(statusDe('ana', 'Justificado'))
+    const tipo = screen.getByRole('group', { name: 'Tipo de justificativa' })
+    expect(within(tipo).getByRole('button', { name: 'Atestado médico' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(within(tipo).getByRole('button', { name: 'Declaração' }))
+    expect(within(tipo).getByRole('button', { name: 'Declaração' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(tipo).getByRole('button', { name: 'Atestado médico' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('[UC-CHAMADATECLA-108] "Todos presente" mostra o aviso role=status no <body>; Desfazer volta, anuncia e devolve o foco; trocar de data tira o Desfazer', async () => {
@@ -910,5 +938,57 @@ describe('Chamada pelo teclado (C8)', () => {
     expect(screen.getByText('Todos os alunos foram marcados como presente.')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-10-20' } })
     await waitFor(() => expect(screen.queryByText('Todos os alunos foram marcados como presente.')).not.toBeInTheDocument())
+  })
+
+  it('[UC-CHAMADATECLA-110] F com o foco em "Saiu cedo" (que fica desabilitado) devolve o foco à linha, e as setas continuam', async () => {
+    // Antes: o botão ficava desabilitado com o foco, o navegador o mandava para o <body> e
+    // ↓ e as letras paravam até o próximo Tab.
+    const user = userEvent.setup()
+    rotas()
+    renderPage()
+    await screen.findAllByRole('radiogroup')
+    const saiuCedo = within(linha('ana')).getByRole('button', { name: 'Saiu cedo' })
+    saiuCedo.focus()
+    await user.keyboard('f')
+    expect(statusDe('ana', 'Falta')).toHaveAttribute('aria-checked', 'true')
+    expect(saiuCedo).toBeDisabled()
+    expect(linha('ana')).toHaveFocus()
+    await user.keyboard('{ArrowDown}j')
+    expect(linha('bia')).toHaveFocus()
+    expect(statusDe('bia', 'Justificado')).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('[UC-CHAMADATECLA-111] Desfazer depois de dois "Todos presente" não apaga a observação escrita entre os cliques nem a mudança feita depois', async () => {
+    const user = userEvent.setup()
+    rotas()
+    renderPage()
+    await screen.findAllByRole('radiogroup')
+    await user.click(statusDe('ana', 'Falta'))
+    const todos = screen.getByRole('button', { name: 'Todos presente' })
+    await user.click(todos)
+    await user.click(screen.getByRole('button', { name: 'Observação sobre bia' }))
+    await user.type(screen.getByPlaceholderText('Motivo, observação, contexto…'), 'chegou com atestado')
+    await user.click(todos)
+    const aviso = screen.getByText('Todos os alunos foram marcados como presente.').closest('[role="status"]')
+    await user.click(within(aviso).getByRole('button', { name: 'Desfazer' }))
+    // Antes, o Desfazer punha de volta a tela do primeiro clique: o campo fechava e o texto sumia.
+    expect(screen.getByPlaceholderText('Motivo, observação, contexto…')).toHaveValue('chegou com atestado')
+    expect(statusDe('ana', 'Falta')).toHaveAttribute('aria-checked', 'true')
+    await waitFor(() => expect(anunciado()).toBe('Marcações desfeitas: a chamada voltou ao que estava antes.'))
+
+    // O aluno mudado depois do "Todos presente" fica com a mudança, e o anúncio diz isso.
+    await user.click(todos)
+    await user.click(statusDe('bia', 'Justificado'))
+    await user.click(within(screen.getByText('Todos os alunos foram marcados como presente.').closest('[role="status"]')).getByRole('button', { name: 'Desfazer' }))
+    expect(statusDe('ana', 'Falta')).toHaveAttribute('aria-checked', 'true')
+    expect(statusDe('bia', 'Justificado')).toHaveAttribute('aria-checked', 'true')
+    await waitFor(() => expect(anunciado()).toBe('Marcações desfeitas: a chamada voltou ao que estava antes. O aluno que você mudou depois continua como está.'))
+    // O que vai para o servidor leva a observação (antes, o salvamento automático gravava a perda).
+    await user.click(screen.getByRole('button', { name: 'Concluir chamada' }))
+    await user.click(within(await screen.findByRole('dialog', { name: 'Concluir chamada?' })).getByRole('button', { name: 'Concluir chamada' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/admin/attendance/bulk', expect.objectContaining({
+      concluida: true,
+      entries: expect.arrayContaining([expect.objectContaining({ email: 'bia@x.local', observacao: 'chegou com atestado' })]),
+    })))
   })
 })

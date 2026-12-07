@@ -31,6 +31,7 @@ import { Switch } from '../../components/ui/Switch'
 import { announce } from '../../lib/announce'
 import { usePreferences } from '../../context/PreferencesProvider'
 import { CHAMADA_ATALHOS_PREF, atalhosLigados, descreverLinha, efeitoDoAtalho, useChamadaTeclado } from './chamada/useChamadaTeclado'
+import { avisoDoDesfazer, desfazerTodos, marcarTodosNaTurma } from './chamada/marcarTodos'
 
 // ---------------------------------------------------------------------------
 // Status exibido por ALUNO. O backend guarda status por AULA (presente/falta/
@@ -50,11 +51,11 @@ const JUST_TIPOS = [
   { key: 'outro', label: 'Outro' },
 ]
 const FILTROS = [
-  { key: 'todos', label: 'Todos' },
-  { key: 'semmarcar', label: 'Só sem marcar' },
-  { key: 'atrasados', label: 'Atrasados' },
-  { key: 'saiucedo', label: 'Saíram cedo' },
-  { key: 'risco', label: 'Em risco' },
+  { value: 'todos', label: 'Todos' },
+  { value: 'semmarcar', label: 'Só sem marcar' },
+  { value: 'atrasados', label: 'Atrasados' },
+  { value: 'saiucedo', label: 'Saíram cedo' },
+  { value: 'risco', label: 'Em risco' },
 ]
 const DENSIDADES = [{ value: 'comfort', label: 'Confortável' }, { value: 'compact', label: 'Compacto' }]
 // Tipos que exigem documento anexo para a justificativa ser considerada completa.
@@ -278,21 +279,16 @@ export default function ChamadaPage() {
     if (aviso) announce(`${dispName(s)}: ${aviso}.`)
   }, [readOnly, ui, grade, patch])
 
+  // "Todos presente": o Desfazer volta só a situação dos alunos que ninguém mexeu depois
+  // (observação e justificativa escritas com o aviso aberto ficam; chamada/marcarTodos.js).
   const marcarTodos = (st) => {
     if (readOnly) return
-    setUndoSnap((cur) => cur || ui) // apertar de novo com o aviso aberto não perde o estado de antes
-    setUi((m) => {
-      const n = { ...m }
-      roster.forEach((s) => {
-        n[s.email] = { ...n[s.email], st, arrOrdem: null, arrHora: '', early: false, lvOrdem: null, lvHora: '' }
-      })
-      return n
-    })
-    setDirty(true)
+    const r = marcarTodosNaTurma(ui, roster.map((s) => s.email), st, undoSnap)
+    setUi(r.ui); setUndoSnap(r.desfazer); setDirty(true)
   }
   // Fechar o aviso de "Todos presente" (com ou sem desfazer): o foco volta ao botão.
   const fecharDesfazer = (desfazer) => {
-    if (desfazer && undoSnap) { setUi(undoSnap); setDirty(true); announce('Marcações desfeitas: a chamada voltou ao que estava antes.') }
+    if (desfazer && undoSnap) { const r = desfazerTodos(ui, undoSnap); setUi(r.ui); setDirty(true); announce(avisoDoDesfazer(r)) }
     setUndoSnap(null)
     document.querySelector('[data-chamada-todos]')?.focus()
   }
@@ -577,14 +573,7 @@ export default function ChamadaPage() {
                   <Search size={14} className="text-subtle shrink-0" />
                   <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar aluno…" aria-label="Buscar aluno" className="bg-transparent border-none text-sm text-text w-full" />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {FILTROS.map((f) => (
-                    <button key={f.key} type="button" aria-pressed={filtro === f.key} onClick={() => setFiltro(f.key)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${filtro === f.key ? 'bg-primary text-primary-fg border-primary' : 'border-border text-muted hover:text-text'}`}>
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl label="Filtro da lista" size="sm" options={FILTROS} value={filtro} onChange={setFiltro} />
                 <div className="ml-auto flex flex-wrap gap-2 items-center">
                   <SegmentedControl label="Densidade da lista" size="sm" options={DENSIDADES} value={density} onChange={setDensity} />
                   {!readOnly && <Button size="sm" variant="ghost" icon={Check} data-chamada-todos="" onClick={() => marcarTodos('p')}>Todos presente</Button>}
@@ -676,7 +665,7 @@ export default function ChamadaPage() {
                         <div className="flex flex-wrap gap-2.5 sm:pl-[52px]">
                           {u.st === 'a' && (
                             <DetailBlock tone="warning" Icon={Clock} title="Chegada (atraso)" warn={arrMissing(u) ? 'informe aula ou hora' : ''}>
-                              <AulaPicker grade={grade} value={u.arrOrdem} tone="warning" onPick={(o) => patch(s.email, { arrOrdem: u.arrOrdem === o ? null : o })} />
+                              <AulaPicker grade={grade} value={u.arrOrdem} tone="warning" label="Aula da chegada" onPick={(o) => aplicar(s, { tipo: 'aula', ordem: o, campo: 'arrOrdem' })} />
                               <span className="text-xs text-subtle">ou</span>
                               <input type="time" value={u.arrHora || ''} onChange={(e) => patch(s.email, { arrHora: e.target.value })} aria-label="Hora de chegada"
                                 className="h-8 px-2 rounded-md bg-surface border border-border text-text text-xs tabular-nums" />
@@ -684,7 +673,7 @@ export default function ChamadaPage() {
                           )}
                           {u.early && (
                             <DetailBlock tone="early" Icon={LogOut} title="Saída antecipada" warn={lvMissing(u) ? 'informe aula ou hora' : ''}>
-                              <AulaPicker grade={grade} value={u.lvOrdem} tone="early" onPick={(o) => patch(s.email, { lvOrdem: u.lvOrdem === o ? null : o })} />
+                              <AulaPicker grade={grade} value={u.lvOrdem} tone="early" label="Aula da saída" onPick={(o) => aplicar(s, { tipo: 'aula', ordem: o, campo: 'lvOrdem' })} />
                               <span className="text-xs text-subtle">ou</span>
                               <input type="time" value={u.lvHora || ''} onChange={(e) => patch(s.email, { lvHora: e.target.value })} aria-label="Hora de saída"
                                 className="h-8 px-2 rounded-md bg-surface border border-border text-text text-xs tabular-nums" />
@@ -696,9 +685,9 @@ export default function ChamadaPage() {
                                 <FileText size={14} /> Justificativa de ausência
                                 {jMissing(u) && <span className="normal-case tracking-normal font-semibold text-danger">— anexe o documento ou escreva a justificativa</span>}
                               </div>
-                              <div className="flex flex-wrap gap-1.5">
+                              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tipo de justificativa">
                                 {JUST_TIPOS.map((t) => (
-                                  <button key={t.key} type="button" onClick={() => patch(s.email, { just: { ...(u.just || emptyJust()), tipo: t.key } })}
+                                  <button key={t.key} type="button" aria-pressed={u.just?.tipo === t.key} onClick={() => patch(s.email, { just: { ...(u.just || emptyJust()), tipo: t.key } })}
                                     className={`px-2.5 py-1.5 rounded-md border text-xs font-semibold transition ${u.just?.tipo === t.key ? 'bg-info-soft text-info border-info/40' : 'border-border text-muted hover:text-text'}`}>
                                     {t.label}
                                   </button>
@@ -868,12 +857,13 @@ function DetailBlock({ tone, Icon, title, warn, children }) {
   )
 }
 
-function AulaPicker({ grade, value, tone, onPick }) {
+// Botões da aula (chegada ou saída): o leitor de tela ouve o grupo e qual está escolhida.
+function AulaPicker({ grade, value, tone, label, onPick }) {
   const on = tone === 'early' ? 'bg-early-soft text-early border-early/50' : 'bg-warning-soft text-warning border-warning/50'
   return (
-    <div className="flex gap-1">
+    <div className="flex gap-1" role="group" aria-label={label}>
       {grade.map((g) => (
-        <button key={g.ordem} type="button" onClick={() => onPick(g.ordem)} title={g.disciplinaNome || `${g.ordem}ª aula`}
+        <button key={g.ordem} type="button" aria-pressed={value === g.ordem} onClick={() => onPick(g.ordem)} title={g.disciplinaNome || `${g.ordem}ª aula`}
           className={`min-w-[34px] h-8 rounded-md border text-xs font-semibold transition ${value === g.ordem ? on : 'border-border text-muted hover:text-text'}`}>
           {g.ordem}ª
         </button>

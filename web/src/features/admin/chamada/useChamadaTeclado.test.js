@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  acaoDaTecla, atalhosLigados, CHAMADA_ATALHOS_PREF, descreverLinha, efeitoDoAtalho, ehCampo, situacaoFalada, useChamadaTeclado,
+  acaoDaTecla, atalhosLigados, CHAMADA_ATALHOS_PREF, descreverLinha, efeitoDoAtalho, ehCampo, focoPerdido, situacaoFalada, useChamadaTeclado,
 } from './useChamadaTeclado'
 
 // Fase 4, C8 (G2-S8; ACS-15, ACS-04, ACS-X4): os atalhos da Chamada saíram do window e
@@ -13,11 +13,14 @@ import {
 afterEach(cleanup)
 
 // Uma lista com um botão de fora (o "tema"), e em cada linha um botão e um campo.
-function Lista({ nomes: iniciais, ligado = true, onAcao, removerNaAcao = false }) {
+// desabilitarNaAcao imita o "Saiu cedo", que fica desabilitado depois de F ou J.
+function Lista({ nomes: iniciais, ligado = true, onAcao, removerNaAcao = false, desabilitarNaAcao = false }) {
   const [nomes, setNomes] = useState(iniciais)
+  const [desligados, setDesligados] = useState([])
   const acao = (indice, dados) => {
     onAcao?.(indice, dados, nomes[indice])
     if (removerNaAcao) setNomes((atual) => atual.filter((_, i) => i !== indice))
+    if (desabilitarNaAcao) setDesligados((atual) => [...atual, nomes[indice]])
   }
   const { listaProps, linhaProps, linhaAtiva } = useChamadaTeclado({ total: nomes.length, ligado, onAcao: acao })
   return h('div', null,
@@ -25,7 +28,7 @@ function Lista({ nomes: iniciais, ligado = true, onAcao, removerNaAcao = false }
     h('p', { 'data-testid': 'ativa' }, String(linhaAtiva)),
     h('div', { ...listaProps, 'data-testid': 'lista' },
       nomes.map((nome, i) => h('div', { key: nome, role: 'group', 'aria-label': nome, ...linhaProps(i) },
-        h('button', { type: 'button' }, `Falta de ${nome}`),
+        h('button', { type: 'button', disabled: desligados.includes(nome) }, `Falta de ${nome}`),
         h('input', { 'aria-label': `Observação de ${nome}` }),
       )),
     ),
@@ -154,6 +157,56 @@ describe('[UC-CHAMADATECLA-102] useChamadaTeclado: letras só na linha, nunca em
   })
 })
 
+describe('[UC-CHAMADATECLA-110] useChamadaTeclado: o foco não cai no <body> quando o atalho desabilita ou esconde o botão em foco', () => {
+  it('o atalho que desabilita o botão em foco devolve o foco à linha, e as teclas continuam funcionando', async () => {
+    // Antes: Tab até "Saiu cedo" e F; o botão ficava desabilitado com o foco, o navegador o
+    // mandava para o <body> e ↓ e as letras paravam até o próximo Tab.
+    const user = userEvent.setup()
+    const onAcao = vi.fn()
+    render(h(Lista, { nomes: ['Ana', 'Bruno', 'Caio'], desabilitarNaAcao: true, onAcao }))
+    const botao = screen.getByRole('button', { name: 'Falta de Bruno' })
+    botao.focus()
+    await user.keyboard('f')
+    expect(botao).toBeDisabled()
+    expect(linha('Bruno')).toHaveFocus()
+    await user.keyboard('{ArrowDown}p')
+    expect(linha('Caio')).toHaveFocus()
+    expect(onAcao).toHaveBeenLastCalledWith(2, { tipo: 'status', st: 'p' }, 'Caio')
+  })
+
+  it('se o navegador tira o foco depois do atalho (no quadro seguinte), ele volta para a linha', async () => {
+    const quadros = []
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((fn) => { quadros.push(fn); return quadros.length })
+    try {
+      const user = userEvent.setup()
+      render(h(Lista, { nomes: ['Ana', 'Bruno'] }))
+      const botao = screen.getByRole('button', { name: 'Falta de Bruno' })
+      botao.focus()
+      await user.keyboard('n')
+      expect(botao).toHaveFocus() // o botão continua lá: nada a fazer agora
+      botao.blur() // o que o Chrome faz com o botão que ficou escondido ou desabilitado
+      expect(document.activeElement).toBe(document.body)
+      quadros.splice(0).forEach((fn) => fn(0))
+      expect(linha('Bruno')).toHaveFocus()
+    } finally {
+      raf.mockRestore()
+    }
+  })
+
+  it('focoPerdido: fora da lista, sem foco ou num botão desabilitado da lista', () => {
+    const lista = document.createElement('div')
+    const botao = document.createElement('button')
+    lista.appendChild(botao)
+    document.body.appendChild(lista)
+    expect(focoPerdido(lista, botao)).toBe(false)
+    botao.disabled = true
+    expect(focoPerdido(lista, botao)).toBe(true)
+    expect(focoPerdido(lista, document.body)).toBe(true)
+    expect(focoPerdido(lista, null)).toBe(true)
+    lista.remove()
+  })
+})
+
 describe('[UC-CHAMADATECLA-103] efeitoDoAtalho e situacaoFalada: o que cada atalho muda e o que o leitor de tela ouve', () => {
   const grade = [{ ordem: 1 }, { ordem: 2 }]
   const presente = { st: 'p', arrOrdem: null, arrHora: '', early: false, lvOrdem: null, lvHora: '', showNota: false }
@@ -190,6 +243,11 @@ describe('[UC-CHAMADATECLA-103] efeitoDoAtalho e situacaoFalada: o que cada atal
     // Antes, 9 numa turma de 2 aulas gravava a chegada na 9ª aula (falta nas duas).
     expect(efeitoDoAtalho({ ...presente, st: 'a' }, { tipo: 'aula', ordem: 9 }, grade)).toEqual({ patch: null, aviso: 'não há 9ª aula neste dia' })
     expect(efeitoDoAtalho(presente, { tipo: 'aula', ordem: 1 }, grade)).toEqual({ patch: null, aviso: 'presente; o número da aula vale para atrasado ou saiu cedo' })
+    // O clique num botão de aula diz o campo: no atrasado que saiu cedo, a saída.
+    const atrasadoSaiu = { ...presente, st: 'a', arrOrdem: 1, early: true }
+    expect(efeitoDoAtalho(atrasadoSaiu, { tipo: 'aula', ordem: 2, campo: 'lvOrdem' }, grade)).toEqual({ patch: { lvOrdem: 2 }, aviso: 'atrasado, chegou na 1ª aula, saiu antes da 2ª aula' })
+    expect(efeitoDoAtalho(atrasadoSaiu, { tipo: 'aula', ordem: 2 }, grade).patch).toEqual({ arrOrdem: 2 })
+    expect(efeitoDoAtalho({ ...presente, early: true }, { tipo: 'aula', ordem: 2, campo: 'arrOrdem' }, grade).patch).toBeNull()
   })
 
   it('observação abre e fecha; no justificado, o texto vai no campo da justificativa', () => {

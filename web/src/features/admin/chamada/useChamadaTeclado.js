@@ -87,15 +87,25 @@ export function efeitoDoAtalho(u = {}, acao, grade = []) {
       if (u.st === 'j') return { patch: null, aviso: `${status}; escreva no campo da justificativa` }
       return { patch: { showNota: !u.showNota }, aviso: u.showNota ? 'observação fechada' : 'observação aberta' }
     case 'aula': {
-      if (u.st !== 'a' && !u.early) return { patch: null, aviso: `${status}; o número da aula vale para atrasado ou saiu cedo` }
+      // O atalho vale para a chegada (atrasado) ou, senão, para a saída; o clique num botão
+      // de aula diz o campo (acao.campo), porque o atrasado pode também ter saído cedo.
+      const campo = acao.campo === 'lvOrdem' || (acao.campo !== 'arrOrdem' && u.st !== 'a') ? 'lvOrdem' : 'arrOrdem'
+      if (campo === 'arrOrdem' ? u.st !== 'a' : !u.early) return { patch: null, aviso: `${status}; o número da aula vale para atrasado ou saiu cedo` }
       // Antes, 9 numa turma de 2 aulas gravava a chegada na 9ª aula: falta nas duas.
       if (!(grade || []).some((g) => Number(g?.ordem) === acao.ordem)) return { patch: null, aviso: `não há ${acao.ordem}ª aula neste dia` }
-      const campo = u.st === 'a' ? 'arrOrdem' : 'lvOrdem'
       return mudar({ [campo]: u[campo] === acao.ordem ? null : acao.ordem })
     }
     default:
       return { patch: null, aviso: '' }
   }
+}
+
+// O elemento está desabilitado (o próprio botão ou um fieldset desabilitado em volta).
+const desabilitado = (el) => !!(el && typeof el.matches === 'function' && el.matches(':disabled'))
+
+// Depois do atalho, o foco não está mais num lugar da lista onde as teclas funcionam.
+export function focoPerdido(lista, ativo) {
+  return !ativo || !lista || !lista.contains(ativo) || desabilitado(ativo)
 }
 
 function destino(para, atual, total) {
@@ -134,17 +144,30 @@ export function useChamadaTeclado({ total = 0, ligado = true, onAcao } = {}) {
   }, [])
 
   // Depois de um atalho: se o foco saiu da lista (a linha sumiu pelo filtro, ou o botão em
-  // foco deixou de existir), ele vai para a linha que ficou no mesmo lugar (ou a última); com
-  // a lista vazia (o último atrasado virou presente no filtro "Atrasados"), para a própria
-  // lista, que diz "Nenhum aluno encontrado", em vez de cair no começo da página.
+  // foco deixou de existir) ou ficou num botão que o atalho desabilitou ("Saiu cedo" depois
+  // de F ou J), ele vai para a linha que ficou no mesmo lugar (ou a última); com a lista
+  // vazia (o último atrasado virou presente no filtro "Atrasados"), para a própria lista, que
+  // diz "Nenhum aluno encontrado", em vez de cair no começo da página.
+  // O botão desabilitado ainda é o activeElement quando este efeito roda; o Chrome só o
+  // manda para o <body> um pouco depois, e aí as teclas paravam até o próximo Tab. Por isso
+  // o efeito confere também :disabled e, num quadro seguinte, se o foco caiu no <body>.
   useEffect(() => {
     const indice = refocar.current
-    if (indice === null) return
+    if (indice === null) return undefined
     refocar.current = null
     const lista = listaRef.current
-    if (!ligado || !lista || typeof document === 'undefined' || lista.contains(document.activeElement)) return
-    if (total === 0) lista.focus({ preventScroll: true })
-    else focarLinha(Math.min(indice, total - 1))
+    if (!ligado || !lista || typeof document === 'undefined') return undefined
+    const devolver = (n) => {
+      if (n === 0) lista.focus({ preventScroll: true })
+      else focarLinha(Math.min(indice, n - 1))
+    }
+    if (focoPerdido(lista, document.activeElement)) { devolver(total); return undefined }
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return undefined
+    const quadro = window.requestAnimationFrame(() => {
+      const ativo = document.activeElement
+      if (lista.isConnected && (!ativo || ativo === document.body || (lista.contains(ativo) && desabilitado(ativo)))) devolver(linhas.current.size)
+    })
+    return () => window.cancelAnimationFrame?.(quadro)
   }, [aplicados]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKeyDown = useCallback((event) => {

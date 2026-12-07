@@ -281,3 +281,32 @@ test('[UC-CHAMADATECLA-109] atalhos só na lista, anúncio da mudança, Modal de
     await expect(desfazer).toBeHidden();
     await expect(page.getByRole('button', { name: 'Todos presente', exact: true })).toBeFocused();
 });
+
+// O atalho que desabilita o botão em foco (F ou J com o foco em "Saiu cedo") não pode largar
+// o foco no <body>: antes o Chrome o mandava para lá logo depois, e ↓ e as letras paravam até
+// o próximo Tab. O jsdom não tira o foco de botão desabilitado; por isso o caso é no navegador.
+test('[UC-CHAMADATECLA-112] F com o foco em "Saiu cedo" devolve o foco à linha e as teclas continuam', async ({ page }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAdminAndEnterWorkspace(page);
+    await page.getByRole('link', { name: 'Chamada', exact: true }).click();
+    await page.getByLabel('Data').fill('2026-07-15');
+    const primeira = page.locator('[data-chamada-linha="0"]');
+    const segunda = page.locator('[data-chamada-linha="1"]');
+    await expect(primeira).toBeVisible();
+    const saiuCedo = primeira.getByRole('button', { name: 'Saiu cedo' });
+    await saiuCedo.focus();
+    await page.keyboard.press('f');
+    await expect(saiuCedo).toBeDisabled();
+    await expect(primeira).toBeFocused();
+    // Mais de um quadro depois, o foco continua na linha (antes caía no <body>).
+    await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+    await expect(primeira).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(segunda).toBeFocused();
+    const faltaSegunda = segunda.getByRole('radio', { name: 'Falta' });
+    await page.keyboard.press('f');
+    await expect(faltaSegunda).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('p');
+    await expect(faltaSegunda).toHaveAttribute('aria-checked', 'false');
+});
