@@ -10,7 +10,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const sim = require('./fixtures/servidorSimulacao.js');
 
-const ler = relativo => fs.readFileSync(path.join(sim.RAIZ_REPO, relativo), 'utf8');
+// Sem o \r do Windows (core.autocrlf): os padrões abaixo contam com \n.
+const ler = relativo => fs.readFileSync(path.join(sim.RAIZ_REPO, relativo), 'utf8').replace(/\r\n/g, '\n');
 const TITULO = 'Lista de conferência do dia da instalação';
 
 function lista() {

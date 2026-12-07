@@ -211,7 +211,7 @@ test('[UC-SERVIDOR-056] copia-fora-da-nuvem.sh --cifrar: senha curta ou repetida
 });
 
 test('[UC-SERVIDOR-056] docs/SERVIDOR.md: a cópia do mês é a cifrada, com a senha do pendrive guardada como a da cifra, e o guia ensina a abrir', () => {
-    const doc = fs.readFileSync(path.join(sim.RAIZ_REPO, 'docs/SERVIDOR.md'), 'utf8');
+    const doc = fs.readFileSync(path.join(sim.RAIZ_REPO, 'docs/SERVIDOR.md'), 'utf8').replace(/\r\n/g, '\n');
     const secao = /## Cópia fora da nuvem: todo mês\n([^]*?)\n## /.exec(doc)[1];
     assert.match(secao, /```bash\n {3}sudo \/opt\/iclass\/scripts\/copia-fora-da-nuvem\.sh --cifrar\n {3}```/);
     assert.match(secao, /scp root@203\.0\.113\.10:~\/iclass-fora-da-nuvem\.tgz\.gpg E:\\iclass-\$\(Get-Date -Format yyyy-MM\)\.tgz\.gpg/);
