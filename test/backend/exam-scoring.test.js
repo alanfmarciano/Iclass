@@ -531,8 +531,11 @@ test('[UC-PROVA-004] compatibilidade: formatos antigos de questão (alternativas
 test('[UC-PROVA-004] compatibilidade: seed do TEST_MODE corrigido igual pelos dois corretores', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'iclass-exam-scoring-seed-'));
     const childScript = path.join(tempRoot, 'seed-child.js');
+    const seededFile = path.join(tempRoot, 'seeded.json');
     // O seed roda num processo próprio (TEST_MODE e pasta de dados só dele) e devolve as
-    // avaliações e as entregas que ele monta.
+    // avaliações e as entregas que ele monta num arquivo: pela saída padrão (cerca de
+    // 145 KB, mais que o buffer do pipe) o process.exit logo depois do write cortava o
+    // JSON no meio quando a máquina estava carregada (job servidor do ci.yml no Node 22).
     fs.writeFileSync(childScript, `
 process.env.ICLASS_DATA_DIR = ${JSON.stringify(path.join(tempRoot, 'data'))};
 process.env.ICLASS_CONTENT_DIR = ${JSON.stringify(path.join(tempRoot, 'content'))};
@@ -546,7 +549,7 @@ const { createApp } = require(${JSON.stringify(path.join(__dirname, '..', '..', 
     const app = createApp();
     const response = await request(app).post('/api/test/seed').send({});
     if (response.status >= 400) throw new Error('seed: ' + response.status + ' ' + JSON.stringify(response.body));
-    process.stdout.write(JSON.stringify({ evaluations: db.memory.evaluations, submissions: db.memory.submissions, examApplications: db.memory.examApplications, classes: db.memory.classes }));
+    require('node:fs').writeFileSync(${JSON.stringify(seededFile)}, JSON.stringify({ evaluations: db.memory.evaluations, submissions: db.memory.submissions, examApplications: db.memory.examApplications, classes: db.memory.classes }));
     await db.close();
     process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });
@@ -557,7 +560,7 @@ const { createApp } = require(${JSON.stringify(path.join(__dirname, '..', '..', 
         ['NODE_TEST_CONTEXT', 'ICLASS_VERIFY_SAVES'].forEach(key => delete env[key]);
         const child = spawnSync(process.execPath, [childScript], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000 });
         assert.equal(child.status, 0, child.stderr);
-        const seeded = JSON.parse(child.stdout.slice(child.stdout.indexOf('{"evaluations"')));
+        const seeded = JSON.parse(fs.readFileSync(seededFile, 'utf8'));
         let compared = 0;
         const typedSkipped = [];
         seeded.submissions.forEach(submission => {
