@@ -149,8 +149,47 @@ describe('[UC-MATERIAL-001] verificador de acessibilidade: imagens', () => {
     const doc = new DOMParser().parseFromString('<span id="a">Mapa</span><span id="b">do Brasil</span><img aria-labelledby="a  b"><img alt=" Logo " aria-label="Outro">', 'text/html')
     const [comIds, comAlt] = doc.querySelectorAll('img')
     expect(imageTextAlternative(comIds)).toBe('Mapa do Brasil')
-    expect(imageTextAlternative(comAlt)).toBe('Logo')
+    // Ordem do navegador (ajuste 2): o aria-label ganha do alt.
+    expect(imageTextAlternative(comAlt)).toBe('Outro')
     expect(imageTextAlternative(null)).toBe('')
+  })
+
+  // Ajuste 2: o nome da imagem vem na ordem em que o navegador o procura (aria-labelledby,
+  // aria-label, alt e title), e o title sozinho dá nome à imagem (o axe aceita; a importação
+  // de HTML, materialConverter.js, já o usava como alt).
+  it('o nome da imagem segue a ordem do navegador: aria-labelledby, aria-label, alt e, por último, title', () => {
+    const doc = new DOMParser().parseFromString([
+      '<span id="leg">Turma no laboratório de redes</span><span id="vazia"> </span>',
+      '<img alt="IMG_2031.jpg" aria-labelledby="leg">',
+      '<img alt="IMG_2031.jpg" aria-label="Turma montando o cabo">',
+      '<img alt="Rack de rede" title="Clique para ampliar">',
+      '<img title=" Mapa  do Brasil ">',
+      '<img alt="" title="Planta da escola">',
+      '<img aria-labelledby="vazia" aria-label=" " alt="" title="">',
+    ].join(''), 'text/html')
+    expect(Array.from(doc.querySelectorAll('img')).map(imageTextAlternative)).toEqual([
+      'Turma no laboratório de redes', 'Turma montando o cabo', 'Rack de rede', 'Mapa do Brasil', 'Planta da escola', '',
+    ])
+  })
+
+  it('a imagem só com title não é imagem sem descrição; o title que é nome de arquivo é apontado; o nome de arquivo no alt com uma boa legenda no aria-labelledby, não', () => {
+    const texto = [
+      '![](imagens/mapa.png "Mapa do Brasil com as cinco regiões")',
+      '',
+      '![](imagens/foto.png "IMG_2031.jpg")',
+      '',
+      '<img src="imagens/planta.png" alt="" title="Planta da escola">',
+      '',
+      '<figure><img src="imagens/turma.jpg" alt="IMG_2031.jpg" aria-labelledby="leg-turma"><figcaption id="leg-turma">Turma no laboratório</figcaption></figure>',
+      '',
+      '<img src="imagens/cabo.jpg" alt="foto1.png" aria-label="Cabo de rede crimpado">',
+      '',
+      '![](imagens/vazio.png "")',
+    ].join('\n')
+    expect(checkContentA11y(texto).map((item) => [item.tipo, item.trecho, item.linha])).toEqual([
+      ['imagem_nome_arquivo', 'imagens/foto.png', 3],
+      ['imagem_sem_descricao', 'imagens/vazio.png', 11],
+    ])
   })
 
   it('o trecho é o endereço como foi escrito, sem a sessão que o Editor antigo gravava', () => {
@@ -362,10 +401,11 @@ describe('[UC-MATERIAL-001] o verificador, o leitor do aluno e o manual dizem o 
     const texto = [
       '![](imagens/a.png) <img src="imagens/b.png" alt=""> <img src="imagens/c.png" alt="" role="presentation"> ![Mapa](imagens/d.png)',
       '<img src="imagens/e.png" aria-labelledby="leg-e"> <span id="leg-e">Planta da escola</span> <img src="imagens/f.png" aria-labelledby="nao-existe">',
+      '![](imagens/g.png "Mapa do Brasil") <img src="imagens/h.png" alt="IMG_2031.jpg" aria-label="Turma no laboratório">',
     ].join(' ')
     const leitor = parse(markdownToHtml(texto, { leitor: true }))
     const alts = Array.from(leitor.querySelectorAll('img')).map((img) => img.getAttribute('alt'))
-    expect(alts).toEqual([ROTULO_IMAGEM_SEM_DESCRICAO, ROTULO_IMAGEM_SEM_DESCRICAO, '', 'Mapa', 'Planta da escola', ROTULO_IMAGEM_SEM_DESCRICAO])
+    expect(alts).toEqual([ROTULO_IMAGEM_SEM_DESCRICAO, ROTULO_IMAGEM_SEM_DESCRICAO, '', 'Mapa', 'Planta da escola', ROTULO_IMAGEM_SEM_DESCRICAO, 'Mapa do Brasil', 'IMG_2031.jpg'])
     expect(checkContentA11y(texto).map((item) => item.trecho)).toEqual(['imagens/a.png', 'imagens/b.png', 'imagens/f.png'])
   })
 
@@ -408,6 +448,12 @@ describe('[UC-MATERIAL-001] o verificador, o leitor do aluno e o manual dizem o 
     expect(boa).not.toBeNull()
     expect(checkContentA11y(boa[1])).toEqual([])
     for (const marca of ['role="none"', 'aria-hidden="true"', 'kind="captions"', '.vtt']) expect(secao).toContain(marca)
+    // A marca vale também na apostila em HTML convertida (o materialConverter.test.js confere
+    // a conversão), e o guia do material web diz o mesmo a quem faz a página.
+    expect(secao).toMatch(/A marca vale igual na apostila em HTML[^\n]*Versão em texto/)
+    const guia = readFileSync(join(__dirname, '../../../docs/GUIA_MATERIAL_WEB.md'), 'utf8').replace(/\s+/g, ' ')
+    expect(guia).toContain('`alt=""` com `role="presentation"`')
+    expect(guia).toContain(`"${ROTULO_IMAGEM_SEM_DESCRICAO}"`)
     // O manual avisa que a importação ainda não leva a legenda até o vídeo e diz o que fazer
     // enquanto isso (o teste de baixo confere o que a importação faz).
     expect(secao).toMatch(/importação da pasta ainda não leva a legenda/)

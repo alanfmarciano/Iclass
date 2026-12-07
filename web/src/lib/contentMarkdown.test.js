@@ -735,6 +735,26 @@ describe('[UC-LEITOR-006] modo leitor: "Imagem sem descrição" e a imagem decor
     expect(doc(html).querySelector('img[src="/imagens/mapa.png"]').getAttribute('aria-labelledby')).toBe('leg-mapa')
   })
 
+  // Ajuste 2: o title sozinho dá nome à imagem (o navegador e o axe aceitam; antes ela ficava
+  // com alt vazio e sem nome, e o title só como descrição).
+  it('a imagem só com title fica com o title como alt, sem o title repetido como descrição', () => {
+    const html = markdownToHtml([
+      '![](imagens/mapa.png "Mapa do Brasil")',
+      '',
+      '<img src="imagens/planta.png" alt="" title=" Planta  da escola "> <img src="imagens/rack.png" aria-label="Rack de rede" title="Clique para ampliar">',
+      '',
+      '<img src="imagens/borda.svg" alt="" role="presentation" title="Borda"> ![](imagens/vazio.png "")',
+    ].join('\n'), { leitor: true })
+    const imgs = Array.from(doc(html).querySelectorAll('img'))
+    expect(imgs.map((img) => img.getAttribute('alt'))).toEqual(['Mapa do Brasil', 'Planta da escola', 'Rack de rede', '', 'Imagem sem descrição'])
+    // O title que virou o nome sai (o leitor de tela o diria duas vezes); o que é outra
+    // coisa (a dica do mouse da imagem que tem aria-label) fica.
+    expect(imgs.map((img) => img.getAttribute('title'))).toEqual([null, null, 'Clique para ampliar', 'Borda', null])
+    // No modo padrão (o que o Editor salva), o title fica e o alt continua vazio.
+    const padrao = doc(markdownToHtml('![](imagens/mapa.png "Mapa do Brasil")')).querySelector('img')
+    expect([padrao.getAttribute('alt'), padrao.getAttribute('title')]).toEqual(['', 'Mapa do Brasil'])
+  })
+
   it('o modo padrão (Editor, ajuda, tarefas) e a questão de prova não mudam: alt vazio, e o Markdown salvo não ganha o rótulo', () => {
     // (O DOMPurify já tira o espaço das pontas do alt.)
     expect(alts(markdownToHtml(TEXTO))).toEqual(['', '', '', '', '', '', '', 'Mapa do Brasil', 'Logo da escola', ''])
@@ -815,6 +835,39 @@ describe('[UC-LEITOR-006] modo leitor: vídeo, áudio e legenda com o endereço 
     expect(root.querySelector('track').getAttribute('src')).toBe('/uploads/aula.vtt?access=sessao%20do%20aluno')
     const semSessao = doc(markdownToHtml(antigo, { leitor: true }))
     expect(semSessao.querySelector('video').getAttribute('src')).toBe('/uploads/aula.mp4')
+  })
+
+  // Ajuste 2: o srcset da imagem e do <source> de um <picture>, que o navegador prefere ao
+  // src, buscava 'imagens/foto.webp' a partir da página do leitor (/aluno/imagens/...).
+  it('o srcset da imagem e do <source> de um <picture> tem cada endereço resolvido, com o descritor; endereço com programa sai da lista', () => {
+    const texto = [
+      '<picture><source srcset="imagens/foto.webp 1x, imagens/foto-2x.webp 2x" type="image/webp"><img src="imagens/foto.png" srcset="imagens/foto.png, imagens/foto-2x.png 2x" alt="Laboratório"></picture>',
+      '',
+      '<img src="uploads/a.png" srcset="uploads/a-480.png 480w, javascript:alert(1) 800w, data:image/png;base64,iVBORw0KGgo= 2x, https://exemplo.org/a.png 3x" sizes="50vw" alt="Placa">',
+      '',
+      '<picture><source srcset="javascript:alert(1)"><img src="imagens/b.png" alt="B"></picture>',
+    ].join('\n')
+    const root = withSession(() => doc(markdownToHtml(texto, { leitor: true })))
+    const access = 'access=sessao%20do%20aluno'
+    const [webp, vazio] = root.querySelectorAll('source')
+    const [foto, placa] = root.querySelectorAll('img')
+    expect(webp.getAttribute('srcset')).toBe(`/imagens/foto.webp?${access} 1x, /imagens/foto-2x.webp?${access} 2x`)
+    expect(webp.getAttribute('type')).toBe('image/webp')
+    // A vírgula logo depois do endereço separa os itens (o primeiro fica sem descritor).
+    expect(foto.getAttribute('srcset')).toBe(`/imagens/foto.png?${access}, /imagens/foto-2x.png?${access} 2x`)
+    expect(foto.getAttribute('src')).toBe(`/imagens/foto.png?${access}`)
+    // A vírgula dentro do data: fica; o endereço com programa sai da lista.
+    expect(placa.getAttribute('srcset')).toBe(`/uploads/a-480.png?${access} 480w, data:image/png;base64,iVBORw0KGgo= 2x, https://exemplo.org/a.png 3x`)
+    expect(placa.getAttribute('sizes')).toBe('50vw')
+    // Sem nenhum endereço que sobrou, o srcset sai e vale o src.
+    expect(vazio.hasAttribute('srcset')).toBe(false)
+    // Lista longa e cheia de vírgulas é lida numa passada só (sem travar a página do aluno).
+    const longa = doc(markdownToHtml(`<img src="imagens/x.png" srcset="${','.repeat(200000)}a${','.repeat(200000)}b, imagens/y.png 2x" alt="X">`, { leitor: true })).querySelector('img')
+    expect(longa.getAttribute('srcset')).toBe(`/a${','.repeat(200000)}b, /imagens/y.png 2x`)
+    // No modo padrão (o que o Editor salva) o srcset fica como foi escrito, sem sessão.
+    const padrao = withSession(() => markdownToHtml(texto))
+    expect(padrao).not.toMatch(/srcset="[^"]*access=/)
+    expect(doc(padrao).querySelector('source').getAttribute('srcset')).toBe('imagens/foto.webp 1x, imagens/foto-2x.webp 2x')
   })
 
   it('o modo padrão (o que o Editor salva) não resolve nem põe a sessão no vídeo', () => {

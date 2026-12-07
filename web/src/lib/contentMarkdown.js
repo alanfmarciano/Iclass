@@ -264,17 +264,21 @@ function addHeadingIds(root) {
 // descrição'. Antes ela ficava com alt vazio, que o leitor de tela pula: o aluno que não
 // enxerga nem sabia que havia uma imagem ali. A imagem marcada como decorativa (alt vazio
 // com role="presentation", role="none" ou aria-hidden="true"; isDecorativeImage, no
-// contentA11y.js, que explica a marca) continua calada. A que tem aria-label ou
-// aria-labelledby (com texto no elemento citado) já tem nome: o alt fica igual a ele (alt
-// vazio com nome é imagem que se diz decorativa e tem nome ao mesmo tempo, e cada leitor de
-// tela entende de um jeito; imageTextAlternative, o mesmo texto que o verificador olha). Só
-// no modo leitor: o modo padrão é o que o Editor transforma de volta em Markdown, e o texto
-// do rótulo iria para a apostila.
+// contentA11y.js, que explica a marca) continua calada. A que tem aria-labelledby (com
+// texto no elemento citado), aria-label ou title ('![](mapa.png "Mapa do Brasil")') já tem
+// nome: o alt fica igual a ele (alt vazio com nome é imagem que se diz decorativa e tem nome
+// ao mesmo tempo, e cada leitor de tela entende de um jeito; imageTextAlternative, o mesmo
+// texto que o verificador olha); o title igual ao nome sai, senão ficaria também como
+// descrição e o leitor de tela diria o mesmo texto duas vezes. Só no modo leitor: o modo
+// padrão é o que o Editor transforma de volta em Markdown, e o texto do rótulo iria para a
+// apostila.
 function labelImagesWithoutAlt(root) {
   root.querySelectorAll('img').forEach((img) => {
     if ((img.getAttribute('alt') || '').trim()) return
-    if (isDecorativeImage(img)) img.setAttribute('alt', '')
-    else img.setAttribute('alt', imageTextAlternative(img) || ROTULO_IMAGEM_SEM_DESCRICAO)
+    if (isDecorativeImage(img)) { img.setAttribute('alt', ''); return }
+    const name = imageTextAlternative(img)
+    img.setAttribute('alt', name || ROTULO_IMAGEM_SEM_DESCRICAO)
+    if (name && (img.getAttribute('title') || '').replace(/\s+/g, ' ').trim() === name) img.removeAttribute('title')
   })
 }
 
@@ -288,13 +292,45 @@ function labelImagesWithoutAlt(root) {
 // tela não tem como tocar (a importação já faz o mesmo, materialConverter.js). Só no modo
 // leitor, pelo mesmo motivo da imagem: o modo padrão volta ao Markdown pelo Editor, e o
 // acesso de quem edita iria para o texto salvo.
-const MEDIA_URL_ATTRS = { video: ['src', 'poster'], audio: ['src'], source: ['src'], track: ['src'] }
+// O srcset da imagem e do <source> de um <picture> (ajuste 2) também: o navegador prefere
+// o srcset ao src, e o 'imagens/foto.webp' dele era buscado a partir da página do leitor
+// (/aluno/imagens/...), com a figura quebrada.
+const MEDIA_URL_ATTRS = { video: ['src', 'poster'], audio: ['src'], source: ['src', 'srcset'], track: ['src'], img: ['srcset'] }
+
+// Cada endereço da lista do srcset ('imagens/a.png 1x, imagens/a-2x.png 2x') pelo
+// resolveContentUrl, com o descritor (1x, 2x, 480w) junto; o que não pode ficar (com
+// programa) sai da lista. O endereço vai até o primeiro espaço (a vírgula dentro dele, como
+// no data:, fica); a vírgula do fim dele ou a de depois do descritor separa os itens.
+function resolveSrcset(value) {
+  const text = String(value || '')
+  const items = []
+  let at = 0
+  while (at < text.length) {
+    while (at < text.length && /[\s,]/.test(text[at])) at += 1
+    let end = at
+    while (end < text.length && !/\s/.test(text[end])) end += 1
+    let cut = end
+    while (cut > at && text[cut - 1] === ',') cut -= 1
+    const url = text.slice(at, cut)
+    let descriptor = ''
+    if (cut === end) {
+      const comma = text.indexOf(',', end)
+      const stop = comma < 0 ? text.length : comma
+      descriptor = text.slice(end, stop).trim()
+      end = stop
+    }
+    at = end
+    const resolved = url ? resolveContentUrl(url) : ''
+    if (resolved) items.push(descriptor ? `${resolved} ${descriptor}` : resolved)
+  }
+  return items.join(', ')
+}
 
 function resolveMediaSources(root) {
-  root.querySelectorAll('video, audio, source, track').forEach((el) => {
+  root.querySelectorAll('video, audio, source, track, img[srcset]').forEach((el) => {
     for (const name of MEDIA_URL_ATTRS[el.localName] || []) {
       if (!el.hasAttribute(name)) continue
-      const url = resolveContentUrl(el.getAttribute(name))
+      const url = name === 'srcset' ? resolveSrcset(el.getAttribute(name)) : resolveContentUrl(el.getAttribute(name))
       if (url) el.setAttribute(name, url)
       else el.removeAttribute(name)
     }

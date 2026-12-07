@@ -13,6 +13,7 @@ import { convertHtml, convertMaterialHtml } from './materialConverter'
 import { decodeText, planUnitPackage, reportToText, sourceFromMap } from './ucPackagePlan'
 import { sha256HexSync } from './sha256'
 import { markdownToHtml, roundTripSafe } from '../../../lib/contentMarkdown'
+import { checkContentA11y } from '../../../lib/contentA11y'
 import { unitHref } from '../../student/unitLinks'
 
 const here = nodePath.dirname(fileURLToPath(import.meta.url))
@@ -585,6 +586,77 @@ describe('[UC-PACOTE-005] conversor: acentos trocados só num trecho, ordem dos 
     expect(svg).not.toMatch(/javascript|script:|<set|mal\.invalid|@import/i)
     expect(svg).toContain('attributeName="width"')
     expect(svg).toContain('url(#ok)')
+  })
+})
+
+// Imagem decorativa da apostila HTML (fase 4, A4a, ajuste 2; CRIT-09, contrato C-CONTEUDO):
+// a marca da página passa para a apostila convertida, que o leitor do aluno deixa calada e
+// o verificador (contentA11y.js) não aponta; sem a marca, o alt vazio continua sendo imagem
+// sem descrição, como na apostila .md.
+describe('[UC-MATERIAL-001] conversor: a marca de imagem decorativa da página passa para a apostila', () => {
+  const PAGINA = [
+    `<h1>Cabos</h1><p>${LOREM}</p>`,
+    '<p>Marcadas: <img src="imagens/borda.svg" alt="" role="presentation"> <img src="imagens/fundo.png" role="none" title="Fundo">',
+    '<img src="imagens/icone.png" alt="Ícone" aria-hidden="true"> <span aria-hidden="true"><img src="imagens/seta.png" alt="Seta"></span>',
+    `<img src="data:image/png;base64,${PNG_BASE64}" alt="" role="presentation"></p>`,
+    '<p>Sem marca: <img src="imagens/vazio.png" alt=""> <img src="imagens/sem-alt.png"> <img src="imagens/rede.png" alt="Rede da escola" role="img"> <img src="imagens/mapa.png" title="Mapa do Brasil"></p>',
+  ].join('\n')
+
+  it('role="presentation" ou "none" e aria-hidden="true" (na imagem ou em volta) viram alt="" com role="presentation"', () => {
+    const result = convert(PAGINA)
+    const md = result.markdown
+    for (const nome of ['imagens/borda.svg', 'imagens/fundo.png', 'imagens/icone.png', 'imagens/seta.png']) {
+      expect(md, nome).toContain(`<img src="${nome}" alt="" role="presentation">`)
+    }
+    // A imagem embutida (data:) vira arquivo e continua com a marca.
+    expect(md).toMatch(/<img src="imagens-embutidas\/imagem-[0-9a-f]{16}\.png" alt="" role="presentation">/)
+    // Sem a marca, o alt vazio é imagem sem descrição (o Markdown de sempre); o role que não é
+    // de decorativa sai; o title sozinho continua virando o alt.
+    expect(md).toContain('![](imagens/vazio.png)')
+    expect(md).toContain('![](imagens/sem-alt.png)')
+    expect(md).toContain('![Rede da escola](imagens/rede.png)')
+    expect(md).toContain('![Mapa do Brasil](imagens/mapa.png "Mapa do Brasil")')
+    expect(md).not.toMatch(/role="(?:img|none)"|aria-hidden|title="Fundo"/)
+    expect(result.relatorio.entrou.imagens).toBe(9)
+    // O aviso conta só as duas sem descrição e diz como marcar a decorativa na origem.
+    const aviso = result.avisos.find((item) => item.codigo === 'conversao_sem_alt')
+    expect(aviso.mensagem).toMatch(/^Imagens sem texto alternativo: 2\. /)
+    expect(aviso.mensagem).toContain('"Imagem sem descrição"')
+    expect(aviso.mensagem).toContain('alt="" e role="presentation"')
+    // No leitor do aluno, as marcadas ficam caladas e as duas sem descrição ganham o rótulo;
+    // o verificador aponta só essas duas.
+    const leitor = new DOMParser().parseFromString(markdownToHtml(md, { leitor: true }), 'text/html')
+    expect(Array.from(leitor.querySelectorAll('img')).map((img) => img.getAttribute('alt'))).toEqual([
+      '', '', '', '', '', 'Imagem sem descrição', 'Imagem sem descrição', 'Rede da escola', 'Mapa do Brasil',
+    ])
+    expect(checkContentA11y(md).map((item) => [item.tipo, item.trecho])).toEqual([
+      ['imagem_sem_descricao', 'imagens/vazio.png'], ['imagem_sem_descricao', 'imagens/sem-alt.png'],
+    ])
+    // O texto convertido continua seguro para o editor visual.
+    expect(roundTripSafe(md).seguro).toBe(true)
+  })
+
+  it('o SVG escrito na página com role="presentation" ou "none" sai, como o de aria-hidden; o que tem nome vira imagem', () => {
+    const result = convert(`<h1>Desenho</h1><p>${LOREM}</p><svg role="presentation" viewBox="0 0 1 1"><rect width="1" height="1"/></svg><svg role="none"><circle r="1"/></svg><div aria-hidden="true"><svg><circle r="2"/></svg></div><svg aria-label="Seta"><path d="M0 0h1"/></svg>`)
+    expect(result.arquivos).toHaveLength(1)
+    expect(result.markdown).toMatch(/!\[Seta\]\(imagens-embutidas\/desenho-[0-9a-f]{16}\.svg\)/)
+    expect(result.markdown).not.toContain('role=')
+  })
+
+  it('pelo plano do pacote, a marca chega à apostila importada com o caminho da imagem reescrito', async () => {
+    const pagina = `<!doctype html><html><head><meta charset="utf-8"><title>Cabos</title></head><body><h1>Cabos</h1><p>${LOREM}</p><p><img src="imagens/borda.svg" alt="" role="presentation"> <img src="imagens/deco.png" alt=""></p></body></html>`
+    const pasta = {
+      'unidade/SA1/apostila.html': enc(pagina),
+      'unidade/SA1/imagens/borda.svg': enc('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>'),
+      'unidade/SA1/imagens/deco.png': Uint8Array.from(atob(PNG_BASE64), (char) => char.charCodeAt(0)),
+    }
+    const plano = await planUnitPackage(sourceFromMap(pasta, { name: 'unidade.zip' }), { now: 0 })
+    const md = dec(plano.files.find((file) => file.caminho.startsWith('conteudo/') && file.caminho.endsWith('.md')).data)
+    expect(md).toMatch(/<img src="imagens\/[^"]*borda\.svg" alt="" role="presentation">/)
+    expect(md).toMatch(/!\[\]\(imagens\/[^)]*deco\.png\)/)
+    const leitor = new DOMParser().parseFromString(markdownToHtml(md, { leitor: true }), 'text/html')
+    expect(Array.from(leitor.querySelectorAll('img')).map((img) => img.getAttribute('alt'))).toEqual(['', 'Imagem sem descrição'])
+    expect(checkContentA11y(md).map((item) => item.tipo)).toEqual(['imagem_sem_descricao'])
   })
 })
 

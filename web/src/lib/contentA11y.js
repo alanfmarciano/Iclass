@@ -24,9 +24,10 @@ import { Marked } from 'marked'
 // do aluno (contentMarkdown.js, modo leitor) faz o leitor de tela dizer 'Imagem sem
 // descrição'. Com a marca, o leitor de tela pula a imagem e o verificador não a aponta. A
 // marca é atributo do HTML, e o Editor guarda a imagem com ela como HTML (o
-// markdownSerializer.js só escreve '![...](...)' para a imagem sem outro atributo). O
-// manual de quem prepara o material (docs/MANUAL_NOVAS_UNIDADES_REVISADO.md, seções 18 e
-// 20) diz o mesmo.
+// markdownSerializer.js só escreve '![...](...)' para a imagem sem outro atributo); a
+// apostila HTML convertida em texto na importação (materialConverter.js) fica com a marca
+// que a página tinha. O manual de quem prepara o material
+// (docs/MANUAL_NOVAS_UNIDADES_REVISADO.md, seções 18 e 20) diz o mesmo.
 
 export const ROTULO_IMAGEM_SEM_DESCRICAO = 'Imagem sem descrição'
 
@@ -60,21 +61,24 @@ function shorten(value) {
   return text.length > TRECHO_MAX ? `${text.slice(0, TRECHO_MAX - 1).trimEnd()}…` : text
 }
 
-// O texto que a imagem tem para o leitor de tela (a marca de decorativa não entra aqui): o
-// alt, o aria-label ou o texto dos elementos que o aria-labelledby cita, como no HTML escrito
-// à mão ou vindo de outro programa ('<img aria-labelledby="leg1">' com '<figcaption
-// id="leg1">'). Vazio quando a imagem não tem nenhum dos três.
+// O texto que a imagem tem para o leitor de tela (a marca de decorativa não entra aqui), na
+// ordem em que o navegador procura o nome da imagem: o texto dos elementos que o
+// aria-labelledby cita ('<img aria-labelledby="leg1">' com '<figcaption id="leg1">', no HTML
+// escrito à mão ou vindo de outro programa), o aria-label, o alt e, por último, o title (o
+// '![](mapa.png "Mapa do Brasil")' do Markdown; o navegador e a importação de HTML,
+// materialConverter.js, também usam o title como nome). Vazio quando a imagem não tem
+// nenhum deles com texto.
 export function imageTextAlternative(img) {
   if (!img || typeof img.getAttribute !== 'function') return ''
-  const own = collapse(img.getAttribute('alt')) || collapse(img.getAttribute('aria-label'))
-  if (own) return own
   const doc = img.ownerDocument
   const ids = collapse(img.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
-  if (!doc || !ids.length) return ''
-  return collapse(ids.map((id) => {
-    const target = doc.getElementById(id)
-    return target && target !== img ? target.textContent : ''
-  }).join(' '))
+  const labelled = doc && ids.length
+    ? collapse(ids.map((id) => {
+      const target = doc.getElementById(id)
+      return target && target !== img ? target.textContent : ''
+    }).join(' '))
+    : ''
+  return labelled || collapse(img.getAttribute('aria-label')) || collapse(img.getAttribute('alt')) || collapse(img.getAttribute('title'))
 }
 
 function decoded(value) {

@@ -31,6 +31,7 @@
 // relatório da importação. Sem pacote npm e sem nenhum nome de escola.
 import { htmlToMarkdown } from '../../../lib/markdownSerializer.js'
 import { HEADING_ID_PREFIX, headingSlug } from '../../../lib/contentMarkdown.js'
+import { ROTULO_IMAGEM_SEM_DESCRICAO, isDecorativeImage } from '../../../lib/contentA11y.js'
 import { decodeText, htmlTitle } from './materialText.js'
 import { fixPageAccents } from './materialAccents.js'
 import { calloutTypeOf, dropCalloutLabel, labelType } from './materialCallouts.js'
@@ -61,7 +62,7 @@ const EMBEDS = new Set(['iframe', 'frame', 'object', 'embed'])
 // Atributos que ficam (o resto sai): o Markdown escreve estes, e o leitor aceita o resto do
 // HTML cru que sobra (célula mesclada, vídeo, <details>).
 const KEPT_ATTRS = {
-  a: ['href', 'title'], img: ['src', 'alt', 'title'], th: ['colspan', 'rowspan', 'align'], td: ['colspan', 'rowspan', 'align'],
+  a: ['href', 'title'], img: ['src', 'alt', 'title', 'role'], th: ['colspan', 'rowspan', 'align'], td: ['colspan', 'rowspan', 'align'],
   ol: ['start'], code: ['class'], details: ['open'], abbr: ['title'], input: ['type', 'checked', 'disabled'],
   video: ['src', 'controls', 'poster'], audio: ['src', 'controls'], source: ['src', 'type'], track: ['src', 'kind', 'srclang', 'label', 'default'],
 }
@@ -86,6 +87,12 @@ const MIN_WORDS_INTERACTIVE = 80
 const WEB_SCHEMES = new Set(['http', 'https', 'ftp', 'mailto', 'tel'])
 const PROGRAM_SCHEMES = new Set(['javascript', 'vbscript', 'livescript'])
 
+// Imagem decorativa (fase 4, A4a; CRIT-09): a marca da página (role="presentation" ou
+// "none", ou aria-hidden="true" na imagem ou num elemento em volta) vira a marca da apostila,
+// alt="" com role="presentation" (isDecorativeImage, contentA11y.js), e o leitor do aluno a
+// deixa calada. Sem a marca, o alt vazio é imagem sem descrição, como na apostila .md: muito
+// programa escreve alt="" em toda imagem que ficou sem descrição.
+const isMarkedDecorative = (el) => isDecorativeImage(el) || !!el.closest('[aria-hidden="true"]')
 const tagOf = (node) => (node && node.nodeType === ELEMENT ? node.localName.toLowerCase() : '')
 const isBlank = (node) => node.nodeType === TEXT && !node.data.trim()
 const inMath = (el) => el.namespaceURI === MATHML_NS || !!(el.closest && el.closest('math'))
@@ -415,7 +422,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   // 5. SVG escrito na página: vira um arquivo de imagem (o leitor não mostra SVG no texto).
   body.querySelectorAll('svg').forEach((svg) => {
     if (!svg.isConnected || (svg.parentElement && svg.parentElement.closest('svg'))) return
-    const decorative = svg.getAttribute('aria-hidden') === 'true' || ((svg.closest('a, button')) && (svg.closest('a, button').textContent || '').trim())
+    const decorative = isMarkedDecorative(svg) || ((svg.closest('a, button')) && (svg.closest('a, button').textContent || '').trim())
     const cleaned = decorative ? null : cleanSvgText(new XMLSerializer().serializeToString(svg))
     if (!cleaned) { svg.remove(); return }
     const titleEl = Array.from(svg.children).find((child) => tagOf(child) === 'title')
@@ -459,10 +466,20 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
       if (externas.length < 50 && !externas.includes(src)) externas.push(src)
     }
     img.setAttribute('src', src)
+    stats.imagens += 1
+    // A imagem que a página marca como decorativa fica só com o endereço e a marca da apostila,
+    // nesta ordem (isMarkedDecorative).
+    if (isMarkedDecorative(img)) {
+      for (const attr of Array.from(img.attributes)) img.removeAttribute(attr.name)
+      img.setAttribute('src', src)
+      img.setAttribute('alt', '')
+      img.setAttribute('role', 'presentation')
+      return
+    }
+    img.removeAttribute('role')
     const alt = (img.getAttribute('alt') ?? img.getAttribute('title') ?? '').replace(/\s+/g, ' ').trim()
     if (!alt) noAlt += 1
     img.setAttribute('alt', alt)
-    stats.imagens += 1
   })
 
   // 7. Links: endereço com programa, arquivo escrito no link (data:) e endereço que só abre
@@ -707,7 +724,7 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   if (stats.linksIncorporados) aviso('conversao_incorporado', `Conteúdo incorporado (iframe, object ou embed) trocado por um link: ${stats.linksIncorporados}. O leitor não mostra outra página dentro da apostila; confira se o link abre sem internet.`, 'aviso')
   if (arquivos.length) aviso('conversao_imagens', `Imagens escritas dentro do HTML (data: ou SVG) que viraram arquivo: ${arquivos.length}.`)
   if (badImages) aviso('conversao_imagem_invalida', `Imagens que não puderam entrar (formato que a apostila não mostra, dado corrompido ou endereço com programa): ${badImages}; ficaram de fora.`, 'aviso')
-  if (noAlt) aviso('conversao_sem_alt', `Imagens sem texto alternativo: ${noAlt}. Escreva o texto no Editor, para quem usa leitor de tela.`)
+  if (noAlt) aviso('conversao_sem_alt', `Imagens sem texto alternativo: ${noAlt}. O leitor de tela as lê como "${ROTULO_IMAGEM_SEM_DESCRICAO}". Escreva o texto no Editor ou na página de origem; a imagem que é só enfeite leva alt="" e role="presentation" na página de origem.`)
   if (stats.avisos) aviso('conversao_avisos', `Caixas de destaque que viraram avisos do leitor (Nota, Dica, Importante, Atenção, Cuidado): ${stats.avisos}.`)
   if (navRemoved) aviso('conversao_navegacao', `Menu e links de navegação da página (Índice, Anterior, Próxima) tirados: ${navRemoved}. O IClass tem a própria navegação.`)
   if (hiddenKept) aviso('conversao_escondido', `Trechos que a página escondia (mostrados por um botão) que ficaram em "Mostrar conteúdo": ${hiddenKept}.`)

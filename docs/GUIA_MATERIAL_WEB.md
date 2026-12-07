@@ -225,7 +225,9 @@ Antes de entregar a pasta, confira:
 - [ ] A apostila funciona sem os links "Índice", "Anterior" e "Próximo" (no IClass eles
       não abrem) e sem abrir o PDF.
 - [ ] Os botões são `<button type="button">` e funcionam também pelo teclado (Tab e
-      Enter); cada imagem tem um `alt`.
+      Enter); cada imagem tem um `alt` que diz o que ela mostra, e a que é só enfeite tem
+      `alt=""` com `role="presentation"` (sem essa marca, a "Versão em texto" a lê como
+      "Imagem sem descrição").
 - [ ] Se a página avisa o progresso: cada id está marcado com `data-iclass-secao` ou
       `data-iclass-atividade` na própria apostila, a função `avisarIClass` é a da seção 3 e
       `apostila-concluida` só vai quando o aluno termina.
