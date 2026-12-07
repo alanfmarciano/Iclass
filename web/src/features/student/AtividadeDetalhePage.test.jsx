@@ -131,10 +131,18 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 describe('atividade do aluno: o que enviar', () => {
   it('mostra instruções, materiais, tipos e limites, a regra de atraso e o prazo no relógio da escola', () => {
+    // O "faltam" é a hora do servidor (serverNow) mais o tempo que passou no aparelho, com as
+    // horas cortadas para baixo, e o prazo fica a 2 dias e 11 horas exatos de NOW: com o
+    // relógio de verdade, 1 ms entre medir a diferença e desenhar já dava "10 horas" (falhou
+    // no GitHub). Só o Date fica parado, com o relógio do celular 3 horas atrasado de
+    // propósito: a tela conta pelo computador do professor (D8), não pelo celular.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW - 3 * 60 * 60 * 1000)
     renderPage()
     expect(screen.getByRole('heading', { name: 'Relatório da prática' })).toBeInTheDocument()
     expect(screen.getByText('A fazer')).toBeInTheDocument()
