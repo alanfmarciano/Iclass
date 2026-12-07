@@ -13,6 +13,12 @@
 // As tabelas do realce (LANGUAGES do codeHighlight.js) e das fórmulas (mathSubset.js) não
 // são exportadas: este teste lê os dois arquivos como texto e confere cada nome lido no
 // próprio código (languageFamily, texToMathml), sem mudar o leitor.
+// De propósito, o leitor e o manual andam juntos: quem acrescenta linguagem ao realce ou
+// comando às fórmulas, ou muda a trava do '$' de moeda (por exemplo para não contar a palavra
+// de dentro do \text{}), acerta o manual no mesmo commit (seção 18: tabelas "Linguagens
+// aceitas", "Comandos aceitos nas fórmulas" e "Fórmula ou texto: exemplos" e a regra
+// "Fórmula que termina numa letra maiúscula solta"). As mensagens de erro daqui dizem onde.
+// Na fase 4, o leitor é da faixa 2 da trilha A: quem junta as faixas resolve isso ali.
 import { describe, expect, it } from 'vitest'
 import nodeFs from 'node:fs'
 import nodePath from 'node:path'
@@ -119,14 +125,18 @@ function supportedMath() {
 }
 
 describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o IClass', () => {
-  it('aponta o guia do material web e o LEIAME da pasta de unidade; todo link relativo existe', () => {
+  it('aponta o guia do material web e não depende de outro arquivo do código (vai sozinho com o guia)', () => {
     expect(MANUAL).toContain('](./GUIA_MATERIAL_WEB.md)')
-    expect(MANUAL).toContain('](../test/fixtures/l4u/LEIAME.md)')
     // Links do texto (fora dos blocos e trechos de código, que mostram exemplos).
     const prose = MANUAL.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '').replace(/(`+)[^\n]*?\1(?!`)/g, '')
     const links = [...prose.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]).filter((href) => !/^(?:[a-z]+:|#)/i.test(href))
     expect(links.length).toBeGreaterThan(1)
+    // O manual vai para quem prepara o material só com o guia ("mande os dois arquivos
+    // juntos"): um link para outro arquivo do código (o LEIAME da fixture) chegaria quebrado.
+    const SENT_TOGETHER = ['./GUIA_MATERIAL_WEB.md']
+    expect(MANUAL).toContain('mande os dois arquivos juntos')
     for (const href of links) {
+      expect(SENT_TOGETHER, `link para um arquivo que não vai junto com o manual: ${href}`).toContain(href.split('#')[0])
       expect(nodeFs.existsSync(nodePath.resolve(DOCS, href.split('#')[0])), `link quebrado no manual: ${href}`).toBe(true)
     }
     // O manual antigo mandava rodar um gerador que não existe mais e chamava o IClass por
@@ -134,6 +144,15 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
     expect(MANUAL).not.toMatch(/generate_data|LMS 4\.0/)
     for (const line of MANUAL.split('\n').filter((item) => item.includes('SENAI'))) {
       expect(line, 'o SENAI só aparece como o perfil de importação').toMatch(/perfil/i)
+    }
+    // Os nomes do perfil padrão (unidade curricular, situação de aprendizagem) só aparecem
+    // como nomes do perfil: na linha que fala do perfil ou na ficha de exemplo dele. Fora
+    // disso o manual diz "unidade" e "módulo".
+    const fichaExample = section('### Exemplo de ficha')
+    const profileTerms = MANUAL.split('\n').filter((line) => /unidade curricular|situaç(?:ão|ões) de aprendizagem/i.test(line))
+    expect(profileTerms.length).toBeGreaterThan(2)
+    for (const line of profileTerms) {
+      expect(/perfil/i.test(line) || fichaExample.includes(line), `termo do perfil usado como regra: ${line.slice(0, 120)}`).toBe(true)
     }
   })
 
@@ -154,7 +173,7 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
         expect(code.getAttribute('class'), alias).toBe(`language-${alias}`)
       }
     }
-    expect([...documented].sort()).toEqual(highlightLanguages().sort())
+    expect([...documented].sort(), 'a tabela "Linguagens aceitas" (seção 18 do manual) tem de ter as linguagens de LANGUAGES do codeHighlight.js').toEqual(highlightLanguages().sort())
     expect(new Set(documented).size).toBe(documented.length)
 
     // "Maiúsculas não fazem diferença", outra linguagem e bloco sem linguagem.
@@ -186,7 +205,7 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
     expect(text).toContain('O IClass entende o LaTeX da tabela abaixo, e só ele.')
     const { words, symbols, doubleStruck, delimiters } = supportedMath()
     expect(words.length).toBeGreaterThan(150)
-    for (const name of words) expect(text, `\\${name} falta no manual`).toMatch(new RegExp(`\\\\${name}(?![A-Za-z])`))
+    for (const name of words) expect(text, `\\${name} falta na tabela "Comandos aceitos nas fórmulas" (seção 18 do manual)`).toMatch(new RegExp(`\\\\${name}(?![A-Za-z])`))
     for (const char of symbols) expect(text, `\\${char} falta no manual`).toContain(`\\${char}`)
     for (const letter of doubleStruck) expect(text, `\\mathbb{${letter}} falta no manual`).toContain(`\\mathbb{${letter}}`)
     const mathbb = /`\\mathbb` só vale com as letras ([A-Z, e]+)\./.exec(text)
@@ -227,7 +246,7 @@ describe('[UC-CONTEUDO-007] o manual de quem prepara material confere com o ICla
         expect(root.querySelector('code').textContent, markdown).toContain('$')
       } else if (expected.startsWith('texto')) {
         seen.add('texto')
-        expect([!!math, !!formula, root.querySelector('code')], markdown).toEqual([false, false, null])
+        expect([!!math, !!formula, root.querySelector('code')], `${markdown}: o mathSubset.js mudou a regra do cifrão? Acerte a tabela "Fórmula ou texto" e a regra "Fórmula que termina numa letra maiúscula solta" (seção 18 do manual)`).toEqual([false, false, null])
         expect(root.textContent, markdown).toContain('$')
         // A fórmula que caiu na trava do '$' de moeda: com a última letra entre chaves, como
         // o manual manda, ela vira fórmula.
@@ -373,6 +392,8 @@ describe('[UC-CONTEUDO-007] a pasta da unidade do manual é importada como o man
     const moduleOf = (path) => report.modulos.find((module) => module.pasta === path.split('/')[0])
     const library = (path) => report.biblioteca.find((item) => item.origem === path)
     const unitNames = curso.structure.flatMap((module) => module.units.map((unit) => unit.name))
+    // O título que o teste deu ao .md montado: se ele virasse unidade, seria o nome dela.
+    const titleOf = (path) => /^# (.+)$/m.exec(new TextDecoder().decode(map[`${entries[0].name}/${path}`]))[1]
     const checked = new Set()
     for (const entry of entries.filter((item) => item.depth > 0 && item.comment)) {
       const { path, comment } = entry
@@ -384,8 +405,8 @@ describe('[UC-CONTEUDO-007] a pasta da unidade do manual é importada como o man
       claim(/vira o módulo "([^"]+)"/, () => expect(moduleOf(path)?.nome, path).toBe(/vira o módulo "([^"]+)"/.exec(comment)[1]))
       claim(/^ficha da unidade/, () => expect(report.unidade.ficha).toBe(path))
       claim(/não vira unidade/, () => {
-        expect(unitNames).not.toContain('Índice da unidade')
-        expect(library(path), path).toBeUndefined()
+        expect(unitNames, path).not.toContain(titleOf(path))
+        if (!/Biblioteca/.test(comment)) expect(library(path), path).toBeUndefined()
       })
       claim(/o IClass confere/, () => expect(report.manifesto).toMatchObject({ encontrado: true, reconhecido: true, diferentes: [], faltando: [], semHash: [] }))
       claim(/vira uma unidade$/, () => {
@@ -400,6 +421,11 @@ describe('[UC-CONTEUDO-007] a pasta da unidade do manual é importada como o man
       })
       claim(/vai dentro da página web/, () => expect(library(path), path).toBeUndefined())
       claim(/Biblioteca do módulo/, () => expect(library(path), path).toMatchObject({ escondido: false, modulo: moduleOf(path).id }))
+      // Biblioteca do curso: sem módulo; escondido só quando a linha diz.
+      claim(/Biblioteca do curso/, () => {
+        expect(library(path), path).toMatchObject({ escondido: /escondid[oa] dos alunos/.test(comment) })
+        expect(library(path).modulo || '', path).toBe('')
+      })
       claim(/escondid[oa] dos alunos/, () => expect(library(path), path).toMatchObject({ escondido: true }))
       claim(/vai junto/, () => expect(plan.files.some((file) => file.caminho.startsWith('midia/imagens/') && file.caminho.endsWith(`/${entry.name}`)), path).toBe(true))
       claim(/fica de fora/, () => expect(report.foraDoPacote.map((item) => item.caminho), path).toContain(path))
@@ -572,6 +598,46 @@ describe('[UC-CONTEUDO-007] o HTML, as versões, o que fica de fora e o tamanho 
     }
     expect(units('SA1_Anexos').map((unit) => unit.name)).toEqual(['Apostila', 'Lista de conferência'])
     for (const name of visible) expect(library(`SA1_Anexos/${name}`), name).toMatchObject({ escondido: false, modulo: 'TST_SA1' })
+  })
+
+  it('seção 17, regras 5 e 12: o .md em anexos/ vai para baixar e o arquivo solto na raiz vai escondido para a Biblioteca do curso', async () => {
+    const rules = section('### Regras da pasta')
+    expect(lineOf(rules, '5. **Anexos**')).toContain('Um `.md` dentro de `anexos/` também vai para a Biblioteca como arquivo para baixar e **não vira apostila**')
+    const loose = lineOf(rules, '12. **Arquivo solto na raiz**')
+    expect(codeSpans(loose)).toEqual(expect.arrayContaining(['index.md', 'cronograma.pdf', 'plano.md', 'anexos/']))
+    expect(loose).toContain('vai para a Biblioteca **do curso**, **escondido dos alunos**')
+    expect(section('## 16. Como o material entra no IClass')).toContain('o arquivo solto na raiz da pasta vai escondido dos alunos: seção 17, regra 12')
+    const courseLibrary = (folder, path, escondido) => {
+      expect(folder.library(path), path).toMatchObject({ escondido })
+      expect(folder.library(path).modulo || '', path).toBe('')
+    }
+    const folder = await planFolder({
+      'index.md': '# Índice\n\nAs pastas da unidade.\n',
+      'cronograma.pdf': PDF,
+      'plano.md': '# Plano de aulas\n\nTexto.\n',
+      'anexos/regulamento.pdf': PDF,
+      'anexos/guia.md': '# Guia do curso\n\nTexto.\n',
+      'SA1_Um/apostila.md': '# Apostila um\n\nTexto.\n',
+      'SA1_Um/anexos/resumo.md': '# Resumo\n\nTexto.\n',
+    })
+    // Solto na raiz: Biblioteca do curso, escondido dos alunos; o .md solto não vira apostila.
+    courseLibrary(folder, 'cronograma.pdf', true)
+    courseLibrary(folder, 'plano.md', true)
+    expect(folder.library('index.md')).toBeUndefined()
+    // Numa pasta anexos/ na raiz: Biblioteca do curso, visível.
+    courseLibrary(folder, 'anexos/regulamento.pdf', false)
+    courseLibrary(folder, 'anexos/guia.md', false)
+    // O .md em anexos/ do módulo vai para baixar, visível, sem virar unidade, com aviso.
+    expect(folder.library('SA1_Um/anexos/resumo.md')).toMatchObject({ escondido: false, modulo: 'TST_SA1' })
+    expect(folder.plan.manifest.curso.structure.flatMap((module) => module.units.map((unit) => unit.name))).toEqual(['Apostila um'])
+    expect(folder.warnings('markdown_como_anexo').map((item) => item.caminho).sort()).toEqual(['anexos/guia.md', 'SA1_Um/anexos/resumo.md'].sort())
+    // Sem nenhuma pasta de módulo: as apostilas soltas viram um módulo só, e o arquivo solto
+    // vai visível para a Biblioteca dele.
+    const flat = await planFolder({ 'apostila.md': '# Apostila solta\n\nTexto.\n', 'outra.md': '# Outra apostila\n\nTexto.\n', 'cronograma.pdf': PDF })
+    expect(flat.plan.manifest.curso.structure).toHaveLength(1)
+    const [module] = flat.plan.manifest.curso.structure
+    expect(module.units.map((unit) => unit.name)).toEqual(['Apostila solta', 'Outra apostila'])
+    expect(flat.library('cronograma.pdf')).toMatchObject({ escondido: false, modulo: module.id })
   })
 
   it('seção 17, regra 11: o tamanho máximo do manual é o da importação, e o que passa fica de fora com aviso', async () => {

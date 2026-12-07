@@ -118,7 +118,7 @@ Cada referência deve ser tratada como fonte principal de tópicos. Quando a esc
 ### Estrutura esperada de uma nova referência
 
 ```txt
-UNIDADE CURRICULAR: [Nome da Unidade Curricular] - XX horas
+UNIDADE: [Nome da unidade] - XX horas
 MÓDULO: [Nome do Módulo]
 
 Objetivo Geral:
@@ -717,7 +717,7 @@ Na importação:
 
 - cada pasta de módulo vira um módulo do curso e a ficha vira a disciplina (nome, sigla, carga horária);
 - cada apostila vira uma unidade de leitura do aluno;
-- PDFs, planilhas e anexos vão para a Biblioteca do módulo, onde o aluno baixa;
+- PDFs, planilhas e anexos vão para a Biblioteca do módulo, onde o aluno baixa (o arquivo solto na raiz da pasta vai escondido dos alunos: seção 17, regra 12);
 - a versão do professor e o material da equipe ficam guardados e escondidos dos alunos (por enquanto a Biblioteca não mostra os arquivos escondidos nem para a equipe: guarde a pasta original);
 - a apostila HTML com programa, visual próprio (`<style>` ou folha de estilo) ou partes interativas abre como foi feita, numa área protegida, e é o que o aluno vê primeiro (seção 19).
 
@@ -733,7 +733,7 @@ O **Editor de Conteúdo** escreve e corrige as apostilas do curso. **Novo** cria
 
 ## 17. A pasta da unidade
 
-O IClass transforma a pasta de **uma unidade** (ou o ZIP dessa pasta) em parte de um curso. Ele lê a pasta guiado pelo perfil de importação; os nomes abaixo são os do perfil padrão (Unidade curricular com Situações de Aprendizagem). A convenção completa, com todas as tolerâncias de nome e todos os casos, está em [`test/fixtures/l4u/LEIAME.md`](../test/fixtures/l4u/LEIAME.md).
+O IClass transforma a pasta de **uma unidade** (ou o ZIP dessa pasta) em parte de um curso. Ele lê a pasta guiado pelo perfil de importação; os nomes abaixo são os do perfil padrão (Unidade curricular com Situações de Aprendizagem). Um caso que este manual não cobre não recusa a pasta: o relatório da importação diz o que o IClass fez com cada arquivo.
 
 ### A árvore da pasta
 
@@ -742,6 +742,9 @@ minha-unidade/                  a pasta (ou o ZIP dela) que vai para o IClass
   FICHA_UC_LOGP.md              ficha da unidade (opcional): nome, sigla, carga horária, objetivo
   index.md                      página de entrada (opcional): não vira unidade
   manifesto.json                sha256 de cada arquivo (opcional): o IClass confere
+  cronograma.pdf                arquivo solto na raiz: vai para a Biblioteca do curso, escondido dos alunos
+  anexos/
+    regulamento.pdf             material do curso inteiro: vai para a Biblioteca do curso
   SA1_Algoritmos/               pasta do módulo 1: vira o módulo "SA1 · Algoritmos"
     apostila.md                 a apostila: vira uma unidade
     apostila.pdf                a mesma apostila em PDF: vai para a Biblioteca do módulo
@@ -751,6 +754,7 @@ minha-unidade/                  a pasta (ou o ZIP dela) que vai para o IClass
     anexos/
       lista-de-exercicios.pdf   material para baixar: vai para a Biblioteca do módulo
       notas.csv                 planilha: vai para a Biblioteca do módulo
+      resumo.md                 Markdown em anexos/: vai para a Biblioteca do módulo, para baixar; não vira unidade
     _professor/
       apostila_professor.md     versão do professor: escondida dos alunos
       avaliacao-sa1.md          avaliação com o gabarito: escondida dos alunos
@@ -774,13 +778,14 @@ minha-unidade/                  a pasta (ou o ZIP dela) que vai para o IClass
 
    Para o aluno abrir direto o texto do `.md` no leitor do IClass (com o tema, o tamanho da letra e as anotações dele), entregue o `.md` e o PDF sem a versão HTML com estilo. Só com `.html`, veja a seção 19.
 4. **Imagens e links**: caminhos relativos à apostila (`imagens/fluxograma.svg`, `anexos/lista-de-exercicios.pdf`). Nome com espaço vai entre `< >` ou com `%20`. Imagens em PNG, JPG, GIF, WEBP ou SVG. Imagem que nenhuma apostila cita fica de fora. O link para outra apostila da pasta vira o endereço dela no leitor do aluno.
-5. **Anexos**: PDF, planilha (`.xlsx`, `.csv`), documento (`.docx`, `.odt`), apresentação (`.pptx`) e vídeo (`.mp4`, `.webm`) vão para a Biblioteca do módulo, para o aluno baixar. Tipos que o IClass não mostra direto (`.py`, `.ino`, `.mp3`...) vão dentro de um ZIP.
+5. **Anexos**: PDF, planilha (`.xlsx`, `.csv`), documento (`.docx`, `.odt`), apresentação (`.pptx`) e vídeo (`.mp4`, `.webm`) vão para a Biblioteca do módulo, para o aluno baixar. Tipos que o IClass não mostra direto (`.py`, `.ino`, `.mp3`...) vão dentro de um ZIP. Um `.md` dentro de `anexos/` também vai para a Biblioteca como arquivo para baixar e **não vira apostila** (o relatório avisa): a apostila fica na pasta do módulo, fora de `anexos/`.
 6. **Professor e equipe**: tudo dentro de `_professor/` ou com nome terminado em `_professor` (`apostila_professor.md`) fica escondido dos alunos. Material de apoio pelo nome (`rubrica`, `gabarito`, `plano de aula`, `plano de ensino`, `critérios de avaliação`, no começo ou no fim do nome) também: nunca vira unidade e vai escondido para a Biblioteca do módulo. O relatório lista esses arquivos em "Só para a equipe".
 7. **Página web**: a apostila HTML com programa, estilo próprio ou partes interativas e o simulador (`simuladores/<nome>/index.html`) abrem como foram feitos, numa área protegida (seção 19).
 8. **Fica de fora**: programas (`.exe`, `.bat`, `.jar`...) e os arquivos `.md` ou `.html` chamados `README`, `LEIAME`, `LEIA-ME`, `CHANGELOG`, `checklist`, `LICENSE` ou `licença` (só o nome inteiro: `Checklist_SA1.md` vira apostila; ponha-o em `_professor/`). Com outra extensão, como `LEIAME.txt` ou `README.pdf`, o arquivo vai para a Biblioteca como qualquer anexo, e o aluno vê. Estilo, programa e fonte de uma página HTML (`.css`, `.js`, numa pasta comum como `assets/`) só vão dentro da página web que os usa.
 9. **Manifesto** (opcional): `manifesto.json` com `{"arquivos": [{"caminho": "...", "sha256": "..."}]}` ou um `SHA256SUMS` no formato do `sha256sum`. Arquivo diferente ou faltando vira aviso.
 10. **Nada recusa a pasta**: nome fora do padrão, ficha faltando ou link quebrado viram avisos no relatório. Só é recusada a pasta sem nada para os alunos (sem apostila, PDF, planilha ou documento).
 11. **Tamanho**: o que a importação leva para o IClass tem no máximo 200 MB e 5.000 arquivos, e cada arquivo no máximo 200 MB (a página web conta com tudo o que ela usa). O que passa disso fica de fora, com aviso no relatório; a página web grande demais fica de fora, e a unidade dela fica só com o texto. Vídeo e som pesam: prefira vídeos curtos e comprimidos e deixe de fora o que não é material do aluno.
+12. **Arquivo solto na raiz**: o arquivo direto na pasta da unidade (fora a ficha, o `index.md` e o manifesto), como um `cronograma.pdf` ou um `plano.md`, vai para a Biblioteca **do curso**, **escondido dos alunos** (costuma ser planejamento do professor), e o `.md` solto ali não vira apostila. O que é para o aluno vai na pasta do módulo (em `anexos/`) ou, se é do curso inteiro, numa pasta `anexos/` na raiz: aí vai visível, para a Biblioteca do curso. Sem nenhuma pasta de módulo é diferente: as apostilas soltas na raiz viram um módulo só, e os arquivos soltos vão, visíveis, para a Biblioteca desse módulo.
 
 A pasta da unidade pode vir dentro de outras (`Pacote/LOGP/...` num ZIP): o IClass desce até a pasta que tem a ficha ou as pastas de módulo.
 
@@ -997,7 +1002,7 @@ Uma citação (`>`) que começa com o tipo do aviso entre `[!` e `]`, sozinho na
 
 - Maiúsculas não fazem diferença (`[!dica]` vale o mesmo).
 - O texto do aviso vem nas linhas seguintes da citação. `> [!DICA] texto` na mesma linha e um tipo fora da tabela (`> [!EXEMPLO]`) ficam como citação comum.
-- Na apostila HTML convertida, a caixa com uma classe de nota, dica, importante, atenção ou cuidado também vira aviso (veja o [LEIAME da pasta de unidade](../test/fixtures/l4u/LEIAME.md)).
+- Na apostila HTML convertida, a caixa com uma classe de nota, dica, importante, atenção ou cuidado também vira aviso (seção 19).
 
 ---
 
@@ -1080,7 +1085,7 @@ O IClass serve esse arquivo em `/imagens/futec/cap2/modelo-osi.svg`. As imagens 
 - [ ] As questões estão em GIFT ou na planilha CSV do Banco de questões.
 
 ## Integração
-- [ ] A pasta da unidade segue a seção 17 (uma pasta por módulo, apostila, imagens, anexos, `_professor/`).
+- [ ] A pasta da unidade segue a seção 17 (uma pasta por módulo, apostila, imagens, anexos, `_professor/`; nada para o aluno solto na raiz).
 - [ ] Importei a pasta e li o relatório da importação.
 - [ ] Conferi com **Ver como aluno** se a unidade aparece no portal do aluno.
 - [ ] Conferi se a liberação por turma funciona.
