@@ -4,7 +4,10 @@ O que mudou em cada versão, em português simples. O que já está pronto e ain
 
 ## Não publicado
 
-Nada ainda: o que ficar pronto depois da 3.1.0 aparece aqui.
+### Engenharia, operação e suporte
+
+- O IClass passa a anotar cada pedido feito ao servidor num arquivo por dia, na pasta de dados: `logs/pedidos-AAAA-MM-DD.log` (abre no Bloco de Notas). Cada linha tem a hora, o código do pedido (o mesmo "Código do erro" que a tela mostra), o que foi pedido, o resultado, quanto tempo levou, o endereço do aparelho e a conta. Com isso, o suporte consegue saber o que aconteceu numa aula que ficou lenta ou deu erro. Senhas, respostas, o que foi digitado e o que vem depois do "?" do endereço nunca vão para o arquivo.
+- O arquivo de cada dia vai até 50 MB (depois disso, só entram os pedidos com erro ou lentos) e os arquivos com mais de 14 dias são apagados sozinhos. Se o antivírus ou o disco travar o arquivo, as aulas continuam normais: o IClass só deixa de anotar por 5 minutos e avisa no próprio arquivo quando volta.
 
 ## 3.1.0 · 01/12/2026
 

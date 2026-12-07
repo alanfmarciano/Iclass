@@ -37,6 +37,9 @@ const { findGroup, groupReleasedItemsFor } = require('./utils/classGroups.js');
 // studentBelongsToClass continua exportado daqui para quem já o importava deste arquivo.
 const { studentBelongsToClass, studentClassNames } = require('./utils/classMembership.js');
 const { findConversation } = require('./utils/conversations.js');
+// Mensagens do professor durante a prova: a regra mora em utils/broadcastMessages.js (D2).
+const { studentCanSeeBroadcastMessage, sanitizeBroadcastMessageForStudent } = require('./utils/broadcastMessages.js');
+const requestLog = require('./utils/requestLog.js');
 const {
     findStudentSession,
     studentSessionByEmail,
@@ -354,42 +357,6 @@ function validateAnySession(req, res, next) {
     });
 }
 
-// Mensagem do professor (broadcastMessages) que o aluno pode ver: a turma da mensagem
-// precisa ser uma em que ele tem matrícula aprovada e, se a mensagem for individual, ela
-// precisa ser para ele. Sem isso, uma conta autocadastrada pendente lia as mensagens de
-// prova de todas as turmas.
-function studentCanSeeBroadcastMessage(studentRecord, studentEmail, message, classes = db.memory.classes) {
-    if (!studentRecord || !message || message.adminDeleted || !message.studentClass) return false;
-    const email = String(studentEmail || studentRecord.email || '').trim().toLowerCase();
-    if (message.targetEmail && String(message.targetEmail).trim().toLowerCase() !== email) return false;
-    const className = String(message.studentClass).trim().toLowerCase();
-    return (classes || []).some(cls =>
-        cls && cls.name &&
-        String(cls.name).trim().toLowerCase() === className &&
-        (!message.courseId || !cls.courseId || String(message.courseId) === String(cls.courseId)) &&
-        studentBelongsToClass(studentRecord, cls)
-    );
-}
-
-// O que o aluno recebe de uma mensagem: o texto e o contexto da prova. Quem já confirmou
-// a leitura (e-mails de colegas) e quem excluiu do histórico ficam só com o instrutor.
-function sanitizeBroadcastMessageForStudent(message, studentEmail) {
-    const email = String(studentEmail || '').trim().toLowerCase();
-    return {
-        id: message.id,
-        studentClass: message.studentClass || null,
-        courseId: message.courseId || null,
-        examKey: message.examKey || null,
-        applicationId: message.applicationId || null,
-        targetEmail: message.targetEmail ? email : null,
-        messageText: message.messageText || '',
-        timestamp: message.timestamp || null,
-        createdAt: message.createdAt || null,
-        status: message.status || 'pending',
-        acknowledged: (message.acknowledgedBy || []).includes(email),
-    };
-}
-
 // Campos da configuração de prova online que o aluno pode receber: só metadados
 // (estado, horários, duração). Enunciados e alternativas (versionSnapshots) nunca vão
 // por aqui; as questões da tentativa saem apenas por questionsForStudentAttempt.
@@ -593,12 +560,14 @@ function publicErrorMessage(err, req) {
     return internalErrorMessage(req);
 }
 
-// Código do pedido (primeiro middleware do createApp): vai no cabeçalho X-Request-Id de
-// toda resposta e na mensagem do erro interno ("Código do erro: a1b2c3d4"), para achar
-// o registro no crash.log.
+// Código do pedido (primeiro middleware do createApp e do app de boot): vai no cabeçalho
+// X-Request-Id de toda resposta e na mensagem do erro interno ("Código do erro: a1b2c3d4"),
+// para achar o registro no crash.log e a linha do pedido em logs/pedidos-<dia>.log, que o
+// requestLog grava no fim da resposta (contrato C-G6-1: a chamada fica aqui).
 function assignRequestId(req, res, next) {
     req.id = crypto.randomBytes(4).toString('hex');
     res.set('X-Request-Id', req.id);
+    requestLog.observe(req, res);
     next();
 }
 
