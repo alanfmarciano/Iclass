@@ -38,11 +38,12 @@ export function focusExitPauses(rule) {
   return normalizeFocusRule(rule).accommodation !== true
 }
 
-// Prazo da volta em texto corrido: '30 segundos', '60 segundos', '2 minutos'.
+// Prazo da volta em texto corrido, com o plural de lib/plural.js (contrato C11 do G4; antes
+// saía '1 segundos' na fala da pausa): '1 segundo', '30 segundos', '60 segundos', '2 minutos'.
 export function returnWindowText(seconds) {
-  const value = Number(seconds)
-  if (value >= 120 && value % 60 === 0) return `${value / 60} minutos`
-  return `${value} segundos`
+  const value = Math.max(0, Math.ceil(Number(seconds) || 0))
+  if (value >= 120 && value % 60 === 0) return plural(value / 60, 'minuto', 'minutos')
+  return plural(value, 'segundo', 'segundos')
 }
 
 // Quanto falta para voltar, na pausa: '45 s', '1 min 30 s', '2 min'.

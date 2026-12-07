@@ -62,8 +62,20 @@ test('[UC-FOCO-016] registro da aplicação: a regra da saída da tela em palavr
         detail: 'a prova não encerra mais sozinha',
     });
     assert.equal(describeMonitorActionAudit({ type: 'exam_application_auto_finished', details: { entregues: 2 } }, names).detail, '2 provas em andamento entregues com o que estava salvo');
+    // Plural por utils/plural.js (C3 ajuste 2, contrato C11): singular, zero e milhar.
+    assert.equal(describeMonitorActionAudit({ type: 'exam_application_auto_finished', details: { entregues: 1 } }, names).detail, '1 prova em andamento entregue com o que estava salvo');
+    assert.equal(describeMonitorActionAudit({ type: 'exam_answer_key_corrected', details: { questionNumber: 1, changed: 0 } }, names).detail, 'nenhuma nota mudou');
+    assert.equal(describeMonitorActionAudit({ type: 'exam_answer_key_corrected', details: { questionNumber: 1, changed: 1, notifiedStudents: 1234 } }, names).detail, '1 nota mudou · 1.234 alunos avisados');
+    assert.equal(describeMonitorActionAudit({ type: 'exam_attempt_collected', details: { answeredCount: 0 } }, names).detail, '0 respostas salvas');
+    assert.equal(describeMonitorActionAudit({ type: 'exam_application_finished', details: { reason: 'agendamento', submitted: 1 } }, names).detail, '1 prova em andamento enviada pelo agendamento, com o que estava salvo');
     // O encerramento pelo professor continua com o texto de gradebook.js.
     assert.equal(describeMonitorActionAudit({ type: 'exam_application_finished', details: { reason: 'professor' } }, names), null);
     assert.equal(describeMonitorActionAudit({ type: 'exam_application_finished', details: { reason: 'agendamento', submitted: 0 } }, names).title, 'Aplicação encerrada no horário marcado');
     assert.equal(describeMonitorActionAudit({ type: 'outro_evento', details: {} }, names), null);
+    // Preparação substituída (C3 ajuste 2): antes "Evento da prova" com o identificador cru.
+    assert.ok(DESCRIBED_HERE.has('exam_application_replaced'));
+    assert.deepEqual(describeMonitorActionAudit({ type: 'exam_application_replaced', details: { reason: 'nova_preparacao' } }, names), {
+        title: 'Preparação substituída por uma nova',
+        detail: 'a prova foi preparada de novo antes de começar; esta preparação ficou cancelada',
+    });
 });

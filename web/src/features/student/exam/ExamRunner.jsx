@@ -38,7 +38,7 @@ import { fmtGrade } from '../../../lib/grades'
 import { useOnReconnect } from '../../../hooks/useServerConnection'
 import { isAltGrTyping, isAnswerEditingShortcut, isAnswerFieldContextMenu, isAnswerTextField, keystrokeNotice, normalizeKeystrokeMode, shouldRecordKeystroke } from './keystrokePolicy'
 import { focusExitPauses, normalizeFocusRule, sessionPolicyNotice } from './examRuleNotices'
-import { FOCUS_EXIT_DETAILS, useExamFocusReturn } from './useExamFocusReturn'
+import { FOCUS_EXIT_DETAILS, NO_FOCUS_LOCK, focusLockFromSync, pageAwayDetails, useExamFocusReturn } from './useExamFocusReturn'
 import { ExamFocusPause, FocusExitNotice } from './ExamFocusPause'
 
 // A cada sincronização (4 s) as respostas que mudaram desde o último salvamento vão
@@ -261,9 +261,11 @@ function ExamRunnerScreen() {
   // com aviso ao aluno e registro no Monitor (UXA-02). Foco e aba seguem monitorados.
   const [noFullscreen] = useState(() => !fullscreenSupported())
   const [timeupInfo, setTimeupInfo] = useState(null)
-  // Motivo da trava que o servidor mandou: 'session_replaced' quando a conta entrou em
-  // outro aparelho no meio da prova (P3-S13); os outros textos são de saída da prova.
-  const [lockReason, setLockReason] = useState('')
+  // Trava que o servidor mandou (focusLockFromSync): o motivo ('session_replaced' quando a conta
+  // entrou em outro aparelho, P3-S13; os outros são de saída da prova), quanto falta para voltar
+  // sem o professor e as saídas da tentativa (C3 ajuste 2).
+  const [focusLock, setFocusLock] = useState(NO_FOCUS_LOCK)
+  const resumedBySyncRef = useRef(false) // a sincronização tirou a prova da pausa
   const answersRef = useRef(answers)
   const submittedRef = useRef(false)
   const keyBufferRef = useRef([])
@@ -706,7 +708,7 @@ function ExamRunnerScreen() {
   // Volta à prova dentro do prazo da aplicação (C3 ajuste 1; useExamFocusReturn.js): a saída
   // registrada pausa e a pausa mostra o prazo; a volta ('exam_return') destrava pelo servidor.
   const logActivity = (eventType, details) => api.post('/api/student/log-activity', { email, studentClass, courseId, examKey, applicationId, attemptId, eventType, details })
-  const focusReturn = useExamFocusReturn({ phase, lockReason, focusRule: cfg?.focusRule, noFullscreen, logActivity, enterFullscreen, onUnlocked: () => { setPhase((p) => (p === 'paused' ? 'active' : p)); syncRef.current?.() } })
+  const focusReturn = useExamFocusReturn({ phase, lock: focusLock, focusRule: cfg?.focusRule, noFullscreen, logActivity, enterFullscreen, onUnlocked: () => { setPhase((p) => (p === 'paused' ? 'active' : p)); syncRef.current?.() } })
   const noteFocusExit = focusReturn.noteExit
 
   // Captura do histórico de digitação + bloqueio de atalhos perigosos (só na fase ativa).
@@ -830,6 +832,11 @@ function ExamRunnerScreen() {
     const onVis = () => { if (document.hidden) report('tab_blur', FOCUS_EXIT_DETAILS.hidden) }
     window.addEventListener('blur', onBlur)
     document.addEventListener('visibilitychange', onVis)
+    // Saiu da pausa pela sincronização (professor liberou, aplicação retomada) com a página
+    // oculta ou sem foco: a saída aconteceu na pausa e conta agora (C3 ajuste 2).
+    const away = resumedBySyncRef.current ? pageAwayDetails() : null
+    resumedBySyncRef.current = false
+    if (away) report('tab_blur', away)
     return () => {
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', onVis)
@@ -1104,7 +1111,7 @@ function ExamRunnerScreen() {
         setPhase('error')
         return
       }
-      setLockReason(st.focusLocked === true ? String(st.focusLockReason || '') : '')
+      setFocusLock(focusLockFromSync(st))
       if (st.focusLocked === true) {
         setPhase('paused')
         return
@@ -1132,6 +1139,7 @@ function ExamRunnerScreen() {
 
       setWaitingRemaining(null)
       setRemaining(attemptRemaining(st.timerRemaining, c, stateAttemptId))
+      if (['paused', 'server_paused'].includes(phaseRef.current)) resumedBySyncRef.current = true
       setPhase((p) => (['paused', 'server_paused', 'loading', 'waiting', 'token', 'instructions', 'not_started'].includes(p) ? 'active' : p))
     } catch (e) {
       if (e.status === 401 || e.status === 403) {
@@ -1654,7 +1662,7 @@ function ExamRunnerScreen() {
   )
 
   // Pausa pela saída da tela: prazo para voltar sem o professor e "Voltar à prova" (C3 ajuste 1).
-  if (phase === 'paused') return withInstructorMessage(<ExamFocusPause lockReason={lockReason} focusReturn={focusReturn} rule={cfg?.focusRule} onLeave={leaveToExamList} />)
+  if (phase === 'paused') return withInstructorMessage(<ExamFocusPause lockReason={focusLock.reason} focusReturn={focusReturn} rule={cfg?.focusRule} onLeave={leaveToExamList} />)
 
   if (phase === 'active' && !isFullscreen && !noFullscreen) return withInstructorMessage(
     <div className="fixed inset-0 z-[9999] grid place-items-center bg-bg/95 backdrop-blur-sm p-4">

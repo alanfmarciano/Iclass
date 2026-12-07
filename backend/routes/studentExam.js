@@ -83,7 +83,7 @@ const {
     noteAttemptIp,
     requestUserAgent,
 } = require('../utils/examSessionIntegrity.js');
-const { studentExamRules } = require('../utils/studentExamRules.js');
+const { studentAttemptState, studentExamRules } = require('../utils/studentExamRules.js');
 const { body, bool, int, shape, str } = require('../utils/inputSchema.js');
 const { createSubmissionFromAttempt, questionsForAttempt } = require('../utils/examGrading.js');
 const {
@@ -102,13 +102,8 @@ const {
     markLateSubmission,
     replaceServerFinalization,
 } = require('../utils/examDeadline.js');
-const { ensureLocalCopyKey, localCopyKeyFor, stateWithoutSecrets } = require('../utils/examLocalCopy.js');
-const {
-    POSITION_LABELS,
-    answerIdScope,
-    decodeAttemptAnswers,
-    stateForStudent,
-} = require('../utils/examAnswerIds.js');
+const { ensureLocalCopyKey, localCopyKeyFor } = require('../utils/examLocalCopy.js');
+const { POSITION_LABELS, decodeAttemptAnswers } = require('../utils/examAnswerIds.js');
 const { hasEssayAwaitingTeacher, isAnswered } = require('../utils/examScoring.js');
 const {
     PAGE_RETURN_EVENT,
@@ -512,8 +507,9 @@ function createStudentExamRouter() {
                 localCopyKey = application && context.state ? localCopyKeyFor(rawState) : null;
 
                 // Não expõe a flag interna de validação de token nem a chave dentro do estado.
-                // As respostas vão com os identificadores opacos das alternativas (AVA-05).
-                state = stateForStudent(stateWithoutSecrets(rawState), answerIdScope({ application, onlineConfig: onlineCfg, examKey }));
+                // As respostas vão com os identificadores opacos das alternativas (AVA-05) e, com
+                // a prova travada, quanto falta para voltar sem o professor (C3 ajuste 2).
+                state = studentAttemptState(rawState, { application, onlineConfig: onlineCfg, examKey, sessionToken: req.studentSessionToken });
                 attemptId = rawState.attemptId || null;
                 tokenAccepted = rawState.tokenValidated === true;
 
@@ -772,7 +768,7 @@ function createStudentExamRouter() {
             attemptId: state.attemptId,
             attemptNumber: state.attemptNumber,
             // Respostas com os identificadores opacos das alternativas (AVA-05).
-            state: stateForStudent(stateWithoutSecrets(state), answerIdScope({ application })),
+            state: studentAttemptState(state, { application, sessionToken: req.studentSessionToken }),
             localCopyKey: localCopyKeyFor(state),
             examConfigVersion: state.examConfigVersion,
             questions: delivered ? delivered.questions : null,

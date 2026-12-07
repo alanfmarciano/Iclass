@@ -2615,7 +2615,8 @@ describe('[UC-FOCO-021] ExamRunner: volta à prova dentro do prazo', () => {
     apiMock.get.mockImplementation(async () => {
       const response = syncResponse({ timerRemaining: 600 })
       response.onlineExamConfigs[EXAM].focusRule = rule
-      if (server.locked) response.state = { ...response.state, focusLocked: true, focusLockedAt: Date.now(), focusLockReason: server.reason }
+      if (server.exits !== undefined) response.state = { ...response.state, focusExits: server.exits }
+      if (server.locked) response.state = { ...response.state, focusLocked: true, focusLockedAt: Date.now(), focusLockReason: server.reason, ...(server.secondsLeft !== undefined ? { focusReturnSecondsLeft: server.secondsLeft } : {}) }
       return response
     })
     apiMock.post.mockImplementation(async (url, body) => {
@@ -2709,7 +2710,7 @@ describe('[UC-FOCO-021] ExamRunner: volta à prova dentro do prazo', () => {
     expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
   })
 
-  it('pausa que chega pela sincronização (página recarregada): saída da aba oferece "Voltar à prova" e o servidor decide; saída pelo botão Sair, não', async () => {
+  it('pausa que chega pela sincronização, servidor sem o prazo no estado: saída da aba oferece "Voltar à prova" sem prometer e o servidor decide; saída pelo botão Sair, não', async () => {
     const user = userEvent.setup()
     const server = fakeServer({ returnResponse: { success: true, locked: true, returnSeconds: null, accommodation: false } })
     server.locked = true
@@ -2718,7 +2719,7 @@ describe('[UC-FOCO-021] ExamRunner: volta à prova dentro do prazo', () => {
     Element.prototype.requestFullscreen = vi.fn(async function requestFullscreen() { enterFullscreen() })
     renderRunner()
     expect(await screen.findByRole('heading', { name: 'Prova pausada' })).toBeVisible()
-    expect(screen.getByTestId('focus-return-status')).toHaveTextContent('Se você voltar dentro do prazo desta aplicação (60 segundos depois de sair), a prova continua sem esperar o professor.')
+    expect(screen.getByTestId('focus-return-status')).toHaveTextContent('Toque em Voltar à prova: se ainda estiver dentro do prazo desta aplicação (60 segundos depois de sair), a prova continua sem esperar o professor; se não, aguarde a liberação dele.')
     await user.click(screen.getByRole('button', { name: 'Voltar à prova' }))
     expect(await screen.findByText(/Aguarde a liberação do professor para continuar/)).toBeVisible()
     expect(activityLogs('exam_return')).toHaveLength(1)
@@ -2744,5 +2745,176 @@ describe('[UC-FOCO-021] ExamRunner: volta à prova dentro do prazo', () => {
     expect(within(notice).getByText('tela cheia', { selector: 'strong' })).toBeVisible()
     expect(notice).toHaveTextContent('Volte em até 2 minutos e a prova continua sem esperar o professor (até 3 vezes nesta tentativa); depois do prazo, só ele libera.')
     expect(notice).not.toHaveTextContent('bloqueia a prova até a liberação do professor')
+  })
+
+  // C3 ajuste 2: a prova não volta com o aluno fora da página e a pausa não promete o que o
+  // servidor vai recusar (prazo 0, saída além do limite, recarga depois do prazo, trava antiga).
+  describe('[UC-FOCO-025] ExamRunner: saída no meio da volta, liberação com o aluno fora e pausa sem promessa falsa', () => {
+    const exitTypes = () => postsTo('/api/student/log-activity').map(([, body]) => body.eventType).filter((type) => ['tab_blur', 'fullscreen_exit', 'exam_return'].includes(type))
+    const polite = () => document.querySelector('[data-anunciador="polite"]')?.textContent || ''
+
+    afterEach(() => { delete document.visibilityState })
+
+    async function startActive(options) {
+      const server = fakeServer(options)
+      pageFocus(true)
+      renderRunner()
+      enterFullscreen()
+      expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+      return server
+    }
+
+    // A resposta da próxima volta fica presa até o teste soltar (rede lenta do modo servidor).
+    function holdNextReturn() {
+      const base = apiMock.post.getMockImplementation()
+      const held = {}
+      apiMock.post.mockImplementation((url, body) => {
+        if (url === '/api/student/log-activity' && body.eventType === 'exam_return' && !held.release) {
+          return new Promise((resolve) => { held.release = () => resolve(base(url, body)) })
+        }
+        return base(url, body)
+      })
+      return held
+    }
+
+    it('voltou e saiu de outra janela antes de a resposta da volta chegar: a prova continua pausada e a saída nova vai ao registro', async () => {
+      const server = await startActive()
+      pageFocus(false)
+      act(() => { window.dispatchEvent(new Event('blur')) })
+      expect(await screen.findByText(/Volte à prova em até/)).toBeVisible()
+      const held = holdNextReturn()
+      pageFocus(true)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      await waitFor(() => expect(activityLogs('exam_return')).toHaveLength(1))
+      // Saiu de novo (a pausa não escuta o blur): a resposta chega com a janela sem foco.
+      pageFocus(false)
+      await act(async () => { held.release() })
+      await waitFor(() => expect(activityLogs('tab_blur')).toHaveLength(2))
+      expect(activityLogs('tab_blur')[1][1]).toMatchObject({ details: 'Janela perdeu o foco', attemptId: 'att-1', applicationId: 'app-1' })
+      expect(server.locked).toBe(true)
+      expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+      expect(screen.queryByRole('button', { name: /Dois/ })).not.toBeInTheDocument()
+      // Voltou de verdade: a volta sai depois da saída nova e a prova continua.
+      pageFocus(true)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+      expect(exitTypes()).toEqual(['tab_blur', 'exam_return', 'tab_blur', 'exam_return'])
+    })
+
+    it('a aba ficou oculta (tela do celular apagada) antes de a resposta da volta chegar: "Aba oculta" e a prova não aparece', async () => {
+      await startActive({ rule: { returnSeconds: 30, maxAutoReturns: 3, accommodation: false } })
+      pageFocus(false)
+      act(() => { window.dispatchEvent(new Event('blur')) })
+      await screen.findByText(/Volte à prova em até/)
+      const held = holdNextReturn()
+      pageFocus(true)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      await waitFor(() => expect(activityLogs('exam_return')).toHaveLength(1))
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      await act(async () => { held.release() })
+      await waitFor(() => expect(activityLogs('tab_blur')).toHaveLength(2))
+      expect(activityLogs('tab_blur')[1][1]).toMatchObject({ details: 'Aba oculta' })
+      expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+      expect(screen.queryByRole('button', { name: /Dois/ })).not.toBeInTheDocument()
+    })
+
+    it('professor liberou (ou a aplicação foi retomada) com o aluno fora da página: a saída conta na hora; com ele na página, a prova continua', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        const server = fakeServer()
+        server.locked = true
+        server.reason = 'Aluno saiu usando o botão da prova'
+        server.secondsLeft = null
+        pageFocus(true)
+        renderRunner()
+        enterFullscreen()
+        expect(await screen.findByText(/Aguarde a liberação do professor para continuar/)).toBeVisible()
+        // O aluno foi para outra aba; o professor libera no Monitor.
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+        pageFocus(false)
+        server.locked = false
+        await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+        await waitFor(() => expect(activityLogs('tab_blur')).toHaveLength(1))
+        expect(activityLogs('tab_blur')[0][1]).toMatchObject({ details: 'Aba oculta', attemptId: 'att-1' })
+        expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+        expect(screen.queryByRole('button', { name: /Dois/ })).not.toBeInTheDocument()
+        cleanup()
+
+        // Com o aluno na página, a liberação devolve as questões sem saída nova.
+        apiMock.post.mockClear()
+        delete document.visibilityState
+        server.locked = true
+        server.reason = 'Aluno saiu usando o botão da prova'
+        pageFocus(true)
+        renderRunner()
+        enterFullscreen()
+        expect(await screen.findByText(/Aguarde a liberação do professor para continuar/)).toBeVisible()
+        server.locked = false
+        await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+        expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+        expect(activityLogs('tab_blur')).toHaveLength(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('"Trava até eu liberar" com a rede lenta: a pausa já diz e anuncia "Aguarde a liberação do professor", sem botão e sem prazo de 0 segundos', async () => {
+      await startActive({ rule: { returnSeconds: 0, maxAutoReturns: 3, accommodation: false } })
+      const base = apiMock.post.getMockImplementation()
+      apiMock.post.mockImplementation((url, body) => (url === '/api/student/log-activity' && body.eventType === 'tab_blur' ? new Promise(() => {}) : base(url, body)))
+      pageFocus(false)
+      act(() => { window.dispatchEvent(new Event('blur')) })
+      expect(screen.getByRole('heading', { name: 'Prova pausada' })).toBeVisible()
+      expect(screen.getByTestId('focus-return-status')).toHaveTextContent('Aguarde a liberação do professor para continuar.')
+      expect(screen.getByTestId('focus-return-status')).not.toHaveTextContent(/segundos|continua sem esperar/)
+      expect(screen.queryByRole('button', { name: 'Voltar à prova' })).not.toBeInTheDocument()
+      await waitFor(() => expect(polite()).toBe('Prova pausada. Aguarde a liberação do professor.'))
+      pageFocus(true)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      expect(activityLogs('exam_return')).toHaveLength(0)
+    })
+
+    it('a 4ª saída da tentativa (3 já contadas pelo servidor) não promete a volta enquanto a resposta não chega', async () => {
+      const server = fakeServer()
+      server.exits = 3
+      pageFocus(true)
+      renderRunner()
+      enterFullscreen()
+      expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+      const base = apiMock.post.getMockImplementation()
+      apiMock.post.mockImplementation((url, body) => (url === '/api/student/log-activity' && body.eventType === 'tab_blur' ? new Promise(() => {}) : base(url, body)))
+      pageFocus(false)
+      act(() => { window.dispatchEvent(new Event('blur')) })
+      expect(screen.getByTestId('focus-return-status')).toHaveTextContent('Aguarde a liberação do professor para continuar.')
+      expect(screen.queryByRole('button', { name: 'Voltar à prova' })).not.toBeInTheDocument()
+    })
+
+    it('pausa pela sincronização com o prazo do servidor: quanto falta e "Voltar à prova"; vencido ou trava antiga, só o professor, sem botão e sem volta', async () => {
+      const user = userEvent.setup()
+      const server = fakeServer()
+      server.locked = true
+      server.reason = 'Aba oculta'
+      server.secondsLeft = 40
+      pageFocus(true)
+      Element.prototype.requestFullscreen = vi.fn(async function requestFullscreen() { enterFullscreen() })
+      renderRunner()
+      expect(await screen.findByText(/Volte à prova em até 40 s para continuar sem esperar o professor/)).toBeVisible()
+      await user.click(screen.getByRole('button', { name: 'Voltar à prova' }))
+      expect(await screen.findByRole('button', { name: /Dois/ })).toBeVisible()
+      expect(activityLogs('exam_return')).toHaveLength(1)
+      cleanup()
+
+      // Recarga depois do prazo, ou a trava de antes desta versão (sem o marcador de volta).
+      apiMock.post.mockClear()
+      server.locked = true
+      server.reason = 'Saiu do modo tela cheia da prova'
+      server.secondsLeft = null
+      renderRunner()
+      expect(await screen.findByText(/Aguarde a liberação do professor para continuar/)).toBeVisible()
+      expect(screen.queryByText(/continua sem esperar o professor/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Voltar à prova' })).not.toBeInTheDocument()
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      expect(activityLogs('exam_return')).toHaveLength(0)
+    })
   })
 })

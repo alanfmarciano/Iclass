@@ -7,6 +7,8 @@
 const examSchedule = require('./examSchedule.js');
 const { MAX_AUTO_RETURNS, focusReturnSecondsOf } = require('./examFocusRules.js');
 const { normalizeEmail } = require('./students.js');
+// Plural só por utils/plural.js (contrato C11 do G4; C3 ajuste 2: antes montado à mão aqui).
+const { plural } = require('./plural.js');
 
 // Regra da saída da tela da prova gravada na preparação (C3): details { focusReturnSeconds }.
 const FOCUS_RULE_AUDIT_TYPE = 'exam_application_focus_rule_set';
@@ -32,6 +34,9 @@ const DESCRIBED_HERE = new Set([
     'exam_application_finished',
     // Regra da saída da tela da prova escolhida na preparação (fase 4, C3).
     FOCUS_RULE_AUDIT_TYPE,
+    // Preparação cancelada por uma nova (C3 ajuste 2): gradebook.js mostrava "Evento da
+    // prova" com o identificador cru 'exam_application_replaced'.
+    'exam_application_replaced',
 ]);
 
 // A regra da saída da tela em palavras, para o registro da aplicação. Registro sem o campo
@@ -40,7 +45,7 @@ function focusRuleText(focusReturnSeconds) {
     const seconds = focusReturnSecondsOf({ focusReturnSeconds });
     if (seconds === 0) return 'se o aluno sair da tela da prova, ela trava até o professor liberar';
     const prazo = seconds > 60 && seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`;
-    return `se o aluno sair da tela da prova e voltar em até ${prazo}, ela continua sozinha (até ${MAX_AUTO_RETURNS} vezes por tentativa); depois disso, só o professor libera`;
+    return `se o aluno sair da tela da prova e voltar em até ${prazo}, ela continua sozinha (até ${plural(MAX_AUTO_RETURNS, 'vez', 'vezes')} por tentativa); depois disso, só o professor libera`;
 }
 
 function describeMonitorActionAudit(entry, nameByEmail) {
@@ -52,7 +57,7 @@ function describeMonitorActionAudit(entry, nameByEmail) {
         const answered = Number(details.answeredCount) || 0;
         return {
             title: `Prova de ${name} recolhida pelo professor`,
-            detail: join(`${answered} ${answered === 1 ? 'resposta salva' : 'respostas salvas'}`, details.motivo ? `motivo: ${details.motivo}` : ''),
+            detail: join(plural(answered, 'resposta salva', 'respostas salvas'), details.motivo ? `motivo: ${details.motivo}` : ''),
         };
     }
     if (entry.type === 'exam_attempt_reopened_by_instructor') {
@@ -68,8 +73,8 @@ function describeMonitorActionAudit(entry, nameByEmail) {
         return {
             title: `Gabarito da questão ${details.questionNumber} corrigido: ${details.antes || '—'} → ${details.depois || '—'}`,
             detail: join(
-                changed === 0 ? 'nenhuma nota mudou' : `${changed} ${changed === 1 ? 'nota mudou' : 'notas mudaram'}`,
-                details.notifiedStudents ? `${details.notifiedStudents} ${details.notifiedStudents === 1 ? 'aluno avisado' : 'alunos avisados'}` : '',
+                plural(changed, 'nota mudou', 'notas mudaram', { zero: 'nenhuma nota mudou' }),
+                details.notifiedStudents ? plural(details.notifiedStudents, 'aluno avisado', 'alunos avisados') : '',
                 details.tirouAnulacao ? 'anulação retirada' : '',
                 details.motivo ? `motivo: ${details.motivo}` : '',
             ),
@@ -99,7 +104,7 @@ function describeMonitorActionAudit(entry, nameByEmail) {
     }
     if (entry.type === 'exam_application_auto_finished') {
         const delivered = Number(details.entregues) || 0;
-        const deliveredText = `${delivered} ${delivered === 1 ? 'prova em andamento entregue' : 'provas em andamento entregues'} com o que estava salvo`;
+        const deliveredText = `${plural(delivered, 'prova em andamento entregue', 'provas em andamento entregues')} com o que estava salvo`;
         // Encerrada depois do horário de fechar (o computador estava desligado): a hora real (A18).
         const late = Number(details.atrasoSegundos) || 0;
         if (late > 60) {
@@ -123,7 +128,7 @@ function describeMonitorActionAudit(entry, nameByEmail) {
         return {
             title: 'Aplicação encerrada no horário marcado',
             detail: submitted > 0
-                ? `${submitted} ${submitted === 1 ? 'prova em andamento enviada' : 'provas em andamento enviadas'} pelo agendamento, com o que estava salvo`
+                ? `${plural(submitted, 'prova em andamento enviada', 'provas em andamento enviadas')} pelo agendamento, com o que estava salvo`
                 : '',
         };
     }
@@ -131,6 +136,9 @@ function describeMonitorActionAudit(entry, nameByEmail) {
         return { title: 'Agendamento perdido: a prova não abriu', detail: `o computador estava desligado entre ${when(details.abreEm)} e ${when(details.fechaEm)}` };
     }
     if (entry.type === FOCUS_RULE_AUDIT_TYPE) return { title: 'Regra da saída da tela da prova', detail: focusRuleText(details.focusReturnSeconds) };
+    if (entry.type === 'exam_application_replaced') {
+        return { title: 'Preparação substituída por uma nova', detail: 'a prova foi preparada de novo antes de começar; esta preparação ficou cancelada' };
+    }
     return null;
 }
 

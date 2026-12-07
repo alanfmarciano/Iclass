@@ -66,12 +66,18 @@ describe('[UC-FOCO-022] ExamFocusPause: prazo para voltar, "Voltar à prova" e o
     expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível voltar à tela cheia. Toque em Voltar à prova de novo.')
   })
 
-  it('textos de cada situação, com o prazo da aplicação quando a resposta da saída ainda não chegou', () => {
-    expect(focusPauseText({ status: 'pending', rule: { returnSeconds: 120 } }).text).toBe('Se você voltar dentro do prazo desta aplicação (2 minutos depois de sair), a prova continua sem esperar o professor. Suas respostas foram salvas.')
+  it('textos de cada situação; sem saber quanto falta, o texto não promete que a prova continua', () => {
+    // Servidor sem o campo do prazo (C3 ajuste 2): o botão tenta e o servidor confere.
+    expect(focusPauseText({ status: 'unknown', rule: { returnSeconds: 120 } }).text).toBe('Toque em Voltar à prova: se ainda estiver dentro do prazo desta aplicação (2 minutos depois de sair), a prova continua sem esperar o professor; se não, aguarde a liberação dele. Suas respostas foram salvas.')
     expect(focusPauseText({ status: 'unknown', rule: { returnSeconds: 30 } }).text).toContain('(30 segundos depois de sair)')
     expect(focusPauseText({ status: 'returnable', secondsLeft: 90, rule: RULE }).text).toContain('Volte à prova em até 1 min 30 s')
     expect(focusPauseText({ status: 'unlocked', rule: RULE })).toEqual({ text: 'Voltando à prova...', spoken: '' })
-    for (const status of ['pending', 'unknown', 'returnable', 'expired', 'teacher']) {
+    // Plural pelo lib/plural.js (contrato C11): antes, '1 segundos'.
+    expect(focusPauseText({ status: 'returnable', secondsLeft: 1, rule: RULE }).spoken).toBe('Prova pausada. Volte à prova em até 1 segundo para continuar sem esperar o professor.')
+    expect(focusPauseText({ status: 'returnable', secondsLeft: 120, rule: RULE }).spoken).toContain('em até 2 minutos')
+    // A situação 'pending' (antes da resposta da saída) não existe mais: a tela prevê pela regra.
+    expect(focusPauseText({ status: 'pending', rule: { returnSeconds: 0 } }).text).not.toMatch(/0 segundos|continua sem esperar/)
+    for (const status of ['unknown', 'returnable', 'expired', 'teacher']) {
       expect(focusPauseText({ status, secondsLeft: 10, rule: RULE }).text).not.toMatch(/Wi-Fi|rede da escola/)
     }
   })

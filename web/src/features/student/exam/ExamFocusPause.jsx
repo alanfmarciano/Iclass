@@ -1,4 +1,4 @@
-// Telas da regra de foco da prova (fase 4, C3 ajuste 1; contrato C4 do G1), fora do
+// Telas da regra de foco da prova (fase 4, C3 ajustes 1 e 2; contrato C4 do G1), fora do
 // ExamRunner.jsx (R8: o arquivo está no teto):
 // - FocusExitNotice: o item das instruções com o prazo da aplicação ('tela cheia' em negrito);
 // - ExamFocusPause: a tela "Prova pausada" com o prazo para voltar sem o professor e o botão
@@ -29,8 +29,10 @@ export function focusPauseText({ status, secondsLeft, rule }) {
       spoken: `Prova pausada. Volte à prova em até ${returnWindowText(secondsLeft)} para continuar sem esperar o professor.`,
     }
   }
-  if (status === 'pending' || status === 'unknown') {
-    const text = `Se você voltar dentro do prazo desta aplicação (${returnWindowText(returnSeconds)} depois de sair), a prova continua sem esperar o professor. ${SAVED}`
+  // Sem saber quanto falta (servidor sem o campo, C3 ajuste 2): o botão tenta e o servidor
+  // confere; o texto não promete que a prova continua.
+  if (status === 'unknown') {
+    const text = `Toque em Voltar à prova: se ainda estiver dentro do prazo desta aplicação (${returnWindowText(returnSeconds)} depois de sair), a prova continua sem esperar o professor; se não, aguarde a liberação dele. ${SAVED}`
     return { text, spoken: `Prova pausada. ${text}` }
   }
   if (status === 'unlocked') return { text: 'Voltando à prova...', spoken: '' }

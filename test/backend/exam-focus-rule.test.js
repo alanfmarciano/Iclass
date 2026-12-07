@@ -389,6 +389,12 @@ test('[UC-FOCO-013] a regra escolhida na preparação e na reaplicação fica gr
     assert.equal(strict.status, 201, JSON.stringify(strict.body));
     assert.equal(strict.body.application.focusReturnSeconds, 0);
     assert.equal(stored.focusReturnSeconds, 30, 'a aplicação substituída não muda');
+    // O registro da substituída diz isso em palavras (antes: "Evento da prova" com o
+    // identificador cru 'exam_application_replaced').
+    const replacedTrail = await admin(request(app).get(`/api/admin/exam-applications/${stored.id}/audit`)).expect(200);
+    const replacedRow = replacedTrail.body.entries.find(entry => entry.title === 'Preparação substituída por uma nova');
+    assert.ok(replacedRow, JSON.stringify(replacedTrail.body.entries.map(entry => entry.title)));
+    assert.equal(replacedTrail.body.entries.some(entry => /exam_application_replaced/.test(`${entry.title} ${entry.detail}`)), false);
     assert.deepEqual(focusAudits(strict.body.application.id).map(entry => entry.details), [{ focusReturnSeconds: 0 }]);
     const longer = await prepareWith({ focusReturnSeconds: 120 });
     assert.equal(longer.body.application.focusReturnSeconds, 120);
@@ -664,4 +670,59 @@ test('[UC-FOCO-012] 4ª saída pela troca de aba com a recarga colada (mesma raj
     const beyond = { focusLocked: true, focusLockedAt: 10_000, focusExits: 4 };
     assert.equal(focusRules.markPageExit(beyond, { sessionToken: 't', now: 10_500, rule: focusRules.focusRuleFor(null, null) }), false);
     assert.equal(beyond.pageExit, undefined);
+});
+
+// Pausa que chega pela sincronização (fase 4, C3 ajuste 2): a página recarregada, ou aberta
+// numa trava de antes desta versão, recebe no estado da tentativa quanto falta para voltar
+// sem o professor (focusReturnSecondsLeft), o mesmo prazo que a volta ('exam_return') aceita;
+// null quando só o professor libera. Antes a tela prometia a volta e mostrava o botão, e o
+// servidor recusava.
+test('[UC-FOCO-023] o sync diz quanto falta para voltar sem o professor, e null quando a volta seria recusada', async () => {
+    const { focusReturnSecondsLeftFor } = require('../../backend/utils/studentExamRules.js');
+    const application = await running({ focusReturnSeconds: 30 });
+    await begin(ALICE, application.id);
+    const free = (await sync(ALICE, application.id).expect(200)).body.state;
+    assert.equal(free.focusLocked, false);
+    assert.equal('focusReturnSecondsLeft' in free, false, 'sem trava, o campo não vai');
+
+    await activity(ALICE, application, 'tab_blur', 'Aba oculta').expect(200);
+    let state = (await sync(ALICE, application.id).expect(200)).body.state;
+    assert.equal(state.focusLocked, true);
+    assert.equal(state.focusReturnSecondsLeft, 30);
+    assert.equal(state.focusExits, 1, 'a tela conta as saídas da tentativa');
+    assert.equal(state.focusExit, undefined, 'o marcador (com a impressão da sessão) não sai');
+    age(ALICE, application, 12_000);
+    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusReturnSecondsLeft, 18);
+    // Outra sessão (a mesma conta entrou de novo com "Só avisar"): a volta dela seria recusada.
+    const raw = openState(ALICE, application.id);
+    assert.equal(focusReturnSecondsLeftFor(raw, { sessionToken: tokens[ALICE], application }), 18);
+    assert.equal(focusReturnSecondsLeftFor(raw, { sessionToken: 'outra-sessao', application }), null);
+    assert.equal(focusReturnSecondsLeftFor(raw, { sessionToken: null, application }), null);
+    // Passou do prazo: null, e a volta é mesmo recusada.
+    age(ALICE, application, 19_000);
+    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusReturnSecondsLeft, null);
+    assert.equal((await activity(ALICE, application, 'exam_return', 'Voltou à tela da prova').expect(200)).body.locked, true);
+    await unlockByTeacher(ALICE, application);
+
+    // Saída pelo botão Sair: só o professor libera.
+    age(ALICE, application, 2000);
+    await activity(ALICE, application, 'exam_left', 'Aluno saiu usando o botão da prova').expect(200);
+    state = (await sync(ALICE, application.id).expect(200)).body.state;
+    assert.equal(state.focusLocked, true);
+    assert.equal(state.focusReturnSecondsLeft, null);
+    await unlockByTeacher(ALICE, application);
+
+    // Trava de antes desta versão (banco antigo: motivo da aba, sem o marcador de volta).
+    const legacy = openState(ALICE, application.id);
+    Object.assign(legacy, { focusLocked: true, focusLockedAt: Date.now() - 5000, focusLockReason: 'Aba oculta', focusUnlockedAt: null });
+    delete legacy.focusExit;
+    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusReturnSecondsLeft, null);
+    assert.equal((await activity(ALICE, application, 'exam_return', 'Voltou à tela da prova').expect(200)).body.locked, true);
+    await unlockByTeacher(ALICE, application);
+
+    // Prazo 0 ("Trava até eu liberar"): null desde a saída.
+    application.focusReturnSeconds = 0;
+    age(ALICE, application, 2000);
+    await activity(ALICE, application, 'fullscreen_exit', 'Saiu do modo tela cheia da prova').expect(200);
+    assert.equal((await sync(ALICE, application.id).expect(200)).body.state.focusReturnSecondsLeft, null);
 });

@@ -47,6 +47,10 @@ describe('[UC-FOCO-019] examRuleNotices: regra de foco e textos das instruções
     expect(returnWindowText(60)).toBe('60 segundos')
     expect(returnWindowText(120)).toBe('2 minutos')
     expect(returnWindowText(45)).toBe('45 segundos')
+    // Plural pelo lib/plural.js (C3 ajuste 2; antes '1 segundos').
+    expect(returnWindowText(1)).toBe('1 segundo')
+    expect(returnWindowText(240)).toBe('4 minutos')
+    expect(returnWindowText(undefined)).toBe('0 segundos')
     expect(secondsLeftText(45)).toBe('45 s')
     expect(secondsLeftText(60)).toBe('1 min')
     expect(secondsLeftText(90)).toBe('1 min 30 s')
