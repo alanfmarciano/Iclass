@@ -6,8 +6,13 @@
 //
 // - item do curso (sem turma): vale para todas as turmas, salvo se oculto ou se a
 //   turma tem a própria versão dele (item da turma com sourceLibraryId);
-// - item da turma: só para essa turma, salvo se oculto (marcador lib_hidden_*).
-function visibleLibraryEntries(library, courseId, studentClass) {
+// - item da turma: só para essa turma, salvo se oculto (marcador lib_hidden_*);
+// - item que espera a liberação de um módulo (liberarComModulos, gravado pela importação de
+//   pacote para dentro de um curso que já existe): só depois que uma apostila do módulo é
+//   liberada para a turma (utils/libraryRelease.js). context: { cls, memory }, opcional.
+const { waitsForRelease } = require('./libraryRelease.js');
+
+function visibleLibraryEntries(library, courseId, studentClass, context = {}) {
     const cid = String(courseId || '').trim();
     const className = String(studentClass || '').trim();
     const courseEntries = (library || []).filter(entry => entry && String(entry.courseId || '') === cid);
@@ -16,7 +21,7 @@ function visibleLibraryEntries(library, courseId, studentClass) {
     return [
         ...courseEntries.filter(entry => !entry.studentClass && !entry.hidden && !replaced.has(entry.id)),
         ...classEntries.filter(entry => !entry.hidden),
-    ];
+    ].filter(entry => !waitsForRelease(entry, { ...context, courseId: cid, studentClass: className }));
 }
 
 // O arquivo é de algum item visível numa turma em que o aluno tem matrícula aprovada?
@@ -25,7 +30,7 @@ function studentCanDownloadLibraryFile({ student, filename, library, classes, be
     if (!student || !filename || typeof belongsToClass !== 'function') return false;
     return (classes || []).some(cls => cls && cls.name
         && belongsToClass(student, cls)
-        && visibleLibraryEntries(library, cls.courseId, cls.name).some(entry => entry.filename === filename));
+        && visibleLibraryEntries(library, cls.courseId, cls.name, { cls }).some(entry => entry.filename === filename));
 }
 
 module.exports = { visibleLibraryEntries, studentCanDownloadLibraryFile };

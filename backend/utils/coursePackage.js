@@ -1384,7 +1384,7 @@ async function previewCoursePackage(input, options = {}) {
         resumo: { codigo: data.codigo, nome: data.nome, descricao: data.descricao, exportadoEm: data.exportadoEm, versaoApp: data.versaoApp },
         origem: data.origem,
         ...(into ? { destino: intoCourseSummary(into, data.structure) } : {}),
-        contagens: countsOf(data, pkg.files, plan.naoCitados),
+        contagens: { ...countsOf(data, pkg.files, plan.naoCitados), ...(into ? { turmasModelo: 0 } : {}) },
         conflitos: {
             cursoExiste,
             chavesRenomeadas: plan.renamedKeys.length,
@@ -1540,7 +1540,7 @@ async function importCoursePackage(input, options = {}) {
             rewrite: value => rewriteValue(value, maps),
             uploads: maps.uploads,
             courseId: target ? String(target.course.id) : newId,
-            ...(into ? { moduleIdFor: into.moduleIdFor } : {}),
+            ...(into ? { placeLibrary: into.placeLibrary } : {}),
             actor,
             now,
             bankKeys: new Set((memory.questionBank || []).filter(Boolean).map(item => item.key)),

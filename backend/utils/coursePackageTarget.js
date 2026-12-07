@@ -4,9 +4,13 @@
 //
 // O pacote (de outro IClass, ou o que a tela monta de uma pasta de material de fora) entra no
 // curso de destino sem mudar o que ele já tem:
-// - módulos: os do pacote vão para o fim da estrutura do curso. O id que o curso já usa (na
-//   estrutura do curso, na estrutura própria de uma turma, num item da Biblioteca do curso ou
-//   na lista de módulos de uma disciplina; sem diferença de maiúsculas) ganha '_2', '_3'...;
+// - módulos: os do pacote vão para o fim da estrutura do curso. O id que o curso usa ou já
+//   usou (na estrutura do curso, na estrutura própria de uma turma, num item da Biblioteca do
+//   curso, na lista de módulos de uma disciplina, numa unidade extra de turma, numa avaliação
+//   manual, na cópia guardada no encerramento de uma turma ou numa tarefa; sem diferença de
+//   maiúsculas) ganha '_2', '_3'... Um módulo que saiu da estrutura deixa esses registros
+//   para trás, e um módulo novo com o id dele os traria de volta (a unidade extra da turma
+//   reapareceria já liberada, a avaliação manual passaria a contar na disciplina nova);
 // - apostilas e avaliações: chave nova quando a chave já é usada nesta instalação (planImport
 //   de coursePackage.js, com o código do curso de destino no fim); nenhum arquivo entra por
 //   cima de outro (linkNoOverwrite), então importar nunca troca o texto de uma apostila ou de
@@ -19,7 +23,10 @@
 //   formato), e o disciplinasModuleProblem confere que nenhum módulo ficou em duas;
 // - Biblioteca: os itens entram no curso de destino com o módulo novo (moduleId remapeado);
 //   o item de um módulo que não veio no pacote fica no curso (moduleId ''), para nunca
-//   aparecer num módulo que já existia;
+//   aparecer num módulo que já existia. Os itens para os alunos levam liberarComModulos (o
+//   módulo novo dele; o do curso, todos os módulos novos): ficam fora da Biblioteca da turma
+//   até uma apostila desses módulos ser liberada para ela (utils/libraryRelease.js), para o
+//   PDF de uma apostila bloqueada não sair antes da apostila;
 // - liberação: em cada turma do curso as apostilas novas começam bloqueadas
 //   (releasedItems[chave] = false; sem a entrada, a apostila conta como liberada), e as
 //   avaliações e os gabaritos novos também. Nada mais da turma muda. A turma com estrutura
@@ -33,6 +40,7 @@
 // é coursePackage.js. Recusas saem como { problem: { message, status, code, field } }, que
 // coursePackage.js transforma em CoursePackageError (sem depender dele aqui).
 const attendanceUtil = require('./attendance.js');
+const { formatCount, plural, pluralWord } = require('./plural.js');
 
 const MODULE_ID_MAX = 190;
 const DISCIPLINA_ID_MAX = 16;
@@ -84,18 +92,36 @@ function ownStructureOf(cls) {
     return Array.isArray(overrides.structure) ? overrides.structure : null;
 }
 
-// Ids de módulo que o curso usa ou já usou (em minúsculas).
+// Ids de módulo que o curso usa ou já usou (em minúsculas). Módulo sem id é conhecido pelo
+// que as telas usam no lugar (key, name ou title: gradebook.structureModuleId).
 function takenModuleIds(memory, course, classes) {
     const taken = new Set();
     const add = id => { if ((typeof id === 'string' || typeof id === 'number') && String(id)) taken.add(String(id).toLowerCase()); };
-    const addStructure = structure => (Array.isArray(structure) ? structure : []).forEach(module => { if (isPlainObject(module)) add(module.id); });
+    const addList = list => (Array.isArray(list) ? list : []).forEach(add);
+    const addStructure = structure => (Array.isArray(structure) ? structure : []).forEach(module => {
+        if (!isPlainObject(module)) return;
+        if (module.id !== undefined && module.id !== null && String(module.id)) add(module.id);
+        else [module.key, module.name, module.title].forEach(add);
+    });
+    const addDisciplinas = list => (Array.isArray(list) ? list : []).forEach(item => { if (isPlainObject(item)) addList(item.modulos); });
+    const addManuais = plan => (isPlainObject(plan) && Array.isArray(plan.manuais) ? plan.manuais : []).forEach(item => { if (isPlainObject(item)) add(item.moduloId); });
     addStructure(course.structure);
-    classes.forEach(cls => addStructure(ownStructureOf(cls)));
+    addDisciplinas(course.disciplinas);
+    classes.forEach(cls => {
+        addStructure(ownStructureOf(cls));
+        const overrides = isPlainObject(cls.contentOverrides) ? cls.contentOverrides : {};
+        (Array.isArray(overrides.extraUnits) ? overrides.extraUnits : []).forEach(extra => { if (isPlainObject(extra)) add(extra.moduleId); });
+        addManuais(cls.avaliacao);
+        // Cópia dos critérios guardada no encerramento (turma encerrada ou reaberta).
+        const frozen = isPlainObject(cls.encerramento) && isPlainObject(cls.encerramento.criterios) ? cls.encerramento.criterios : {};
+        addManuais(frozen.turma);
+        addDisciplinas(frozen.disciplinas);
+    });
     (Array.isArray(memory?.library) ? memory.library : []).forEach(entry => {
         if (isPlainObject(entry) && String(entry.courseId || '') === String(course.id)) add(entry.moduleId);
     });
-    (Array.isArray(course.disciplinas) ? course.disciplinas : []).forEach(disciplina => {
-        if (isPlainObject(disciplina) && Array.isArray(disciplina.modulos)) disciplina.modulos.forEach(add);
+    (Array.isArray(memory?.assignments) ? memory.assignments : []).forEach(task => {
+        if (isPlainObject(task) && String(task.courseId || '') === String(course.id)) add(task.moduleId);
     });
     return taken;
 }
@@ -187,9 +213,10 @@ function ignoredCourseFields(data) {
     return fields;
 }
 
+// 'a', 'a e b', 'a, b e c'; mais de 5 nomes: os 5 primeiros e '...'.
 function joinNames(list) {
-    const shown = list.slice(0, 5).join(', ');
-    return list.length > 5 ? `${shown}, ...` : shown;
+    if (list.length > 5) return `${list.slice(0, 5).join(', ')}, ...`;
+    return list.length > 1 ? `${list.slice(0, -1).join(', ')} e ${list[list.length - 1]}` : list.join('');
 }
 
 // Plano da importação no curso de destino. data: o pacote conferido; remapped: o de planImport
@@ -212,17 +239,34 @@ function planIntoCourse(memory, course, data, remapped) {
         blocked[`Gabarito_${key}`] = false;
     });
     const ownStructure = classes.filter(cls => ownStructureOf(cls)).map(cls => String(cls.name || ''));
+    // Biblioteca: o módulo novo de cada item e os módulos cuja liberação ele espera.
+    const moduleIdFor = id => (typeof id === 'string' && moduleMap.has(id) ? moduleMap.get(id) : '');
+    const placeLibrary = (id, entry) => {
+        const moduleId = moduleIdFor(id);
+        const waitFor = moduleId ? [moduleId] : ids.slice();
+        return isPlainObject(entry) && entry.hidden !== true && waitFor.length ? { moduleId, liberarComModulos: waitFor } : { moduleId };
+    };
+    // Quantos itens esperam de fato (módulo novo com apostila; libraryRelease.js).
+    const withApostila = new Set(ids.filter((id, index) => unitsOf(data.structure[index]).some(unit => isPlainObject(unit) && typeof unit.apostilaKey === 'string' && unit.apostilaKey)));
+    const waits = entry => isPlainObject(entry) && entry.hidden !== true && (moduleIdFor(entry.moduleId) ? withApostila.has(moduleIdFor(entry.moduleId)) : withApostila.size > 0);
+    const library = Array.isArray(data.biblioteca) ? data.biblioteca : [];
+    const waiting = library.filter(waits).length;
+    const looseWaiting = library.some(entry => waits(entry) && !moduleIdFor(entry.moduleId));
+
     const avisos = [];
     const ignored = ignoredCourseFields(data);
-    if (ignored.length) avisos.push(`O curso ${course.name || course.id} continua com o que já tem: ${ignored.join(', ')} do pacote não ${ignored.length === 1 ? 'entra' : 'entram'}.`);
+    if (ignored.length) avisos.push(`O curso ${course.name || course.id} continua com o que já tem: ${joinNames(ignored)} do pacote não ${pluralWord(ignored.length, 'entra', 'entram')}.`);
     if (data.turmasModelo.length) avisos.push(`As turmas modelo do pacote (${joinNames(data.turmasModelo.map(cls => cls.name))}) não são criadas ao importar para um curso que já existe.`);
     if (ownStructure.length) {
-        avisos.push(ownStructure.length === 1
-            ? `A turma ${ownStructure[0]} tem estrutura própria (montada só para ela) e não vai mostrar os módulos novos.`
-            : `As turmas ${joinNames(ownStructure)} têm estrutura própria (montada só para elas) e não vão mostrar os módulos novos.`);
+        const n = ownStructure.length;
+        avisos.push(`${pluralWord(n, 'A turma', 'As turmas')} ${joinNames(ownStructure)} ${pluralWord(n, 'tem', 'têm')} estrutura própria (montada só para ${pluralWord(n, 'ela', 'elas')}) e não ${pluralWord(n, 'vai', 'vão')} mostrar os módulos novos.`);
+    }
+    if (waiting && classes.length) {
+        avisos.push(`${plural(waiting, 'item', 'itens')} da Biblioteca do pacote ${pluralWord(waiting, 'fica escondido', 'ficam escondidos')} dos alunos até uma apostila do módulo ${pluralWord(waiting, 'dele', 'deles')} ser liberada para a turma inteira (em Materiais)${looseWaiting ? '; o que não tem módulo espera uma apostila de qualquer módulo novo' : ''}.`);
     }
     disciplinas.report.filter(item => item.acao === 'juntada').forEach(item => {
-        avisos.push(`A disciplina ${item.nome} (${item.id}) já existe neste curso: ${item.modulos.length === 1 ? 'o módulo novo entra' : `os ${item.modulos.length} módulos novos entram`} nela.`);
+        const n = item.modulos.length;
+        avisos.push(`A disciplina ${item.nome} (${item.id}) já existe neste curso: ${pluralWord(n, 'o módulo novo entra', `os ${formatCount(n)} módulos novos entram`)} nela.`);
     });
     disciplinas.report.filter(item => item.acao === 'renomeada').forEach(item => {
         avisos.push(`Já existe outra disciplina com o código ${item.de} neste curso: a do pacote (${item.nome}) entra como ${item.id}.`);
@@ -231,7 +275,8 @@ function planIntoCourse(memory, course, data, remapped) {
         course,
         classes,
         moduleIds: ids,
-        moduleIdFor: id => (typeof id === 'string' && moduleMap.has(id) ? moduleMap.get(id) : ''),
+        placeLibrary,
+        waiting,
         disciplinas,
         blocked,
         ownStructure,
@@ -253,6 +298,8 @@ function intoCourseSummary(plan, structure) {
         disciplinas: plan.disciplinas.report,
         turmasBloqueadas: plan.classes.map(cls => String(cls.name || '')),
         turmasComEstruturaPropria: plan.ownStructure,
+        // Itens da Biblioteca que só aparecem para a turma depois da liberação.
+        bibliotecaEsperaLiberacao: plan.waiting,
     };
 }
 

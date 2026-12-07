@@ -26,9 +26,11 @@
 // - Para dentro de um curso que já existe (fase 4, A2 / G3-L2; contrato C-G3-8): a prévia e
 //   a importação aceitam destino { courseId } (no multipart, o campo 'destino[courseId]').
 //   O curso precisa existir (excluído conta como não existe: 404 target_not_found) e estar
-//   no escopo da conta (403); a importação com destino não aceita código nem nome de curso
-//   novo (400 target_ambiguous: um ou outro). Os módulos entram no fim do curso, sem mudar o
-//   que ele tem, com as apostilas novas bloqueadas nas turmas dele (utils/coursePackageTarget.js).
+//   no escopo da conta (403); o destino só tem courseId (outro campo dentro dele: 400) e a
+//   importação com destino não aceita o que é de curso novo (código, nome, escola ou turmas
+//   modelo: 400 target_ambiguous). Os módulos entram no fim do curso, sem mudar o que ele
+//   tem, com as apostilas novas bloqueadas nas turmas dele e a Biblioteca delas esperando a
+//   liberação (utils/coursePackageTarget.js e utils/libraryRelease.js).
 //   A auditoria course_package_imported diz o destino ('curso-existente' ou 'curso-novo') e a
 //   origem ('material-externo', o pacote que a tela monta de uma pasta, ou 'pacote-iclass').
 const express = require('express');
@@ -68,7 +70,8 @@ const SHA256_FIELD = str({ required: true, pattern: /^[a-f0-9]{64}$/i, label: 'c
 const SCHOOL_FIELD = str({ nullable: true, max: 100, label: 'escola' });
 const TEMPLATE_CLASSES_FIELD = oneOf(['sim', 'nao', 'true', 'false', '1', '0'], { nullable: true, label: 'turmas modelo' });
 // Curso de destino: só { courseId } (texto; o código do curso tem até 64 caracteres, e o de
-// um banco antigo pode ser mais longo).
+// um banco antigo pode ser mais longo). O shape do inputSchema deixa passar campo a mais:
+// destinoProblem recusa.
 const DESTINO_FIELD = shape({ courseId: str({ required: true, max: 200, label: 'curso de destino' }) }, { label: 'curso de destino' });
 const IMPORT_SCHEMA = body({
     sha256: SHA256_FIELD,
@@ -86,6 +89,21 @@ const INTO_COURSE_SCHEMA = body({
     schoolId: SCHOOL_FIELD,
     incluirTurmasModelo: TEMPLATE_CLASSES_FIELD,
 });
+
+// Campo a mais dentro do destino (só courseId vale): { error, field } ou null.
+function destinoProblem(destino) {
+    if (destino === undefined || destino === null) return null;
+    const extra = Object.keys(destino).find(key => key !== 'courseId');
+    return extra === undefined ? null : { error: 'O curso de destino leva só o código do curso (courseId).', field: `destino.${extra.slice(0, 60)}` };
+}
+
+// O que só vale para curso novo, mandado junto com o destino: o campo, ou null.
+function newCourseFieldWithTarget(fields) {
+    const filled = name => typeof fields[name] === 'string' && fields[name].trim() !== '';
+    const field = ['newId', 'newName', 'schoolId'].find(filled);
+    if (field) return field;
+    return ['sim', 'true', '1'].includes(fields.incluirTurmasModelo) ? 'incluirTurmasModelo' : null;
+}
 
 function actorEmail(account) {
     return (account && (account.email || account.name)) || 'Administrador';
@@ -239,6 +257,8 @@ function createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestErr
             try {
                 if (!PREVIEW_SCHEMA.check(req, res)) return;
                 const destino = req.body.destino;
+                const extra = destinoProblem(destino);
+                if (extra) return res.status(400).json({ success: false, ...extra });
                 if (destino && !targetCourse(res, matchedAdmin, destino)) return;
                 const preview = await previewCoursePackage({ path: upload.path }, { memory: db.memory, studentBelongsToClass, ...(destino ? { destino } : {}) });
                 res.json({ success: true, arquivo: upload.originalName, ...preview, escolasPermitidas: importSchools(matchedAdmin) });
@@ -293,8 +313,11 @@ function createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestErr
     async function importIntoCourse(req, res, account, upload) {
         if (!INTO_COURSE_SCHEMA.check(req, res)) return;
         const fields = req.body;
-        if (fields.newId || fields.newName) {
-            return res.status(400).json({ success: false, error: 'Escolha só um destino: um curso que já existe ou um curso novo (código e nome).', code: 'target_ambiguous', field: 'destino' });
+        const extra = destinoProblem(fields.destino);
+        if (extra) return res.status(400).json({ success: false, ...extra });
+        const newCourseField = newCourseFieldWithTarget(fields);
+        if (newCourseField) {
+            return res.status(400).json({ success: false, error: 'Escolha só um destino: um curso que já existe ou um curso novo (código, nome, escola e turmas modelo).', code: 'target_ambiguous', field: newCourseField });
         }
         const course = targetCourse(res, account, fields.destino);
         if (!course) return;
@@ -322,6 +345,7 @@ function createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestErr
                 modulos: result.destino.modulos.slice(0, 50),
                 disciplinas: result.destino.disciplinas.slice(0, 20),
                 turmasBloqueadas: result.destino.turmasBloqueadas.slice(0, 50),
+                bibliotecaEsperaLiberacao: result.destino.bibliotecaEsperaLiberacao,
             },
         });
         if (!await saveImport(req, res, result, entry, 'Falha ao gravar o material importado no curso.')) return;

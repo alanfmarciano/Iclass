@@ -1,8 +1,9 @@
 // O que a importação de um pacote de curso acrescenta ao banco além da estrutura (fase 4,
 // A2 / G3-L2, L4U): as questões do banco, as avaliações e os itens da Biblioteca. É o mesmo
 // para o curso novo e para o curso que já existe (destino { courseId }, coursePackageTarget.js);
-// só muda o curso dos itens da Biblioteca e o módulo deles (moduleIdFor), que no curso que já
-// existe ganha o id novo do módulo importado.
+// só muda o curso dos itens da Biblioteca e o lugar deles (placeLibrary): no curso que já
+// existe, o id novo do módulo importado e os módulos cuja liberação o item espera
+// (liberarComModulos, utils/libraryRelease.js).
 //
 // Extraído de importCoursePackage (coursePackage.js) sem mudar o comportamento, para aquele
 // arquivo não passar do teto de linhas (regra R8). Nada aqui lê ou grava arquivo: quem chama
@@ -24,11 +25,13 @@ function newBankKey(index) {
 //   rewrite(valor)   o valor com as referências de mídia reescritas (nomes novos);
 //   uploads          Map nome do pacote -> nome daqui dos arquivos de /uploads renomeados;
 //   courseId         o curso dos itens da Biblioteca;
-//   moduleIdFor(id)  o módulo daqui de um item da Biblioteca (padrão: o mesmo id; '' = curso);
+//   placeLibrary(id, item)  { moduleId, liberarComModulos? } de um item da Biblioteca: o
+//                    módulo daqui ('' = curso; padrão: o mesmo id) e, se houver, os módulos
+//                    cuja liberação ele espera;
 //   actor, now       quem importou e quando (ms);
 //   bankKeys         as chaves que o banco de questões já usa (Set, recebe as novas).
 // Devolve { questions, evaluations, library }.
-function buildImportRecords(data, { keyFor, evaluationKeys, rewrite, uploads, courseId, moduleIdFor = id => id, actor, now, bankKeys }) {
+function buildImportRecords(data, { keyFor, evaluationKeys, rewrite, uploads, courseId, placeLibrary = id => ({ moduleId: id }), actor, now, bankKeys }) {
     // Questões do banco: chave nova; a da avaliação que veio do banco (bankKey com a
     // referência do pacote) passa a apontar para ela.
     const nowIso = new Date(now).toISOString();
@@ -63,7 +66,8 @@ function buildImportRecords(data, { keyFor, evaluationKeys, rewrite, uploads, co
 
     const library = data.biblioteca.map((entry, index) => {
         const copy = rewrite(entry);
-        const moduleId = moduleIdFor(typeof copy.moduleId === 'string' ? copy.moduleId.slice(0, 200) : '');
+        const place = placeLibrary(typeof copy.moduleId === 'string' ? copy.moduleId.slice(0, 200) : '', copy);
+        const moduleId = place.moduleId;
         const out = {
             id: newLibraryId(index),
             kind: copy.kind,
@@ -89,6 +93,7 @@ function buildImportRecords(data, { keyFor, evaluationKeys, rewrite, uploads, co
             out.ext = path.extname(name).toLowerCase();
         }
         if (copy.hidden === true) out.hidden = true;
+        if (Array.isArray(place.liberarComModulos) && place.liberarComModulos.length) out.liberarComModulos = place.liberarComModulos.slice();
         return out;
     });
     return { questions, evaluations, library };
