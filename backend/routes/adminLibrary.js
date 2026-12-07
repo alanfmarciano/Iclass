@@ -145,12 +145,16 @@ function captionTarget(req, res, matchedAdmin) {
 
 // A legenda e a transcrição são do vídeo: no item do curso inteiro valem também nas cópias
 // dele nas turmas (criadas ao editar "Somente esta turma", com o mesmo arquivo). Na cópia
-// de uma turma, ou no item só de uma turma, muda só ele. `same` escolhe as cópias (ao
-// tirar, só as que tinham o mesmo texto do item do curso).
-function captionFamily(entry, same = () => true) {
-    if (entry.studentClass) return [entry];
-    return [entry, ...(db.memory.library || []).filter(item => item && item !== entry && !item.hidden
-        && item.sourceLibraryId === entry.id && item.kind === entry.kind && item.url === entry.url && same(item))];
+// de uma turma, ou no item só de uma turma, muda só ele. `same` escolhe as cópias que
+// seguem o item do curso: as que não têm legenda (ou transcrição) própria ou têm a mesma
+// do item do curso. A que a turma pôs só na cópia dela fica com a dela, ao pôr e ao tirar.
+// Devolve também quantas cópias ficaram com a própria (`mantidas`).
+function captionFamily(entry, same) {
+    if (entry.studentClass) return { family: [entry], mantidas: 0 };
+    const copies = (db.memory.library || []).filter(item => item && item !== entry && !item.hidden
+        && item.sourceLibraryId === entry.id && item.kind === entry.kind && item.url === entry.url);
+    const following = copies.filter(same);
+    return { family: [entry, ...following], mantidas: copies.length - following.length };
 }
 
 function recordCaptionAudit(req, matchedAdmin, action, entry, details) {
@@ -366,14 +370,16 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
             const result = captions.captionToVtt(req.body.conteudo, { fileName: nomeArquivo });
             if (!result.ok) return res.status(result.status).json({ error: result.error, field: 'legenda' });
             const substituiu = captions.entryHasCaption(entry);
+            const vttAntes = substituiu ? entry.legenda.vtt : null;
             const legenda = { nomeArquivo, idioma: captions.CAPTION_LANGUAGE, vtt: result.vtt, enviadaEm: Date.now(), trechos: result.trechos };
-            const family = captionFamily(entry);
+            // A cópia da turma sem legenda, ou com a mesma do item do curso, segue o curso.
+            const { family, mantidas } = captionFamily(entry, item => !captions.entryHasCaption(item) || item.legenda.vtt === vttAntes);
             family.forEach(item => { item.legenda = { ...legenda }; item.updatedAt = legenda.enviadaEm; });
             recordCaptionAudit(req, matchedAdmin, 'library_caption_set', entry, {
-                nomeArquivo, formato: result.formato, trechos: result.trechos, ignoradas: result.ignoradas, substituiu, itens: family.length,
+                nomeArquivo, formato: result.formato, trechos: result.trechos, ignoradas: result.ignoradas, substituiu, itens: family.length, mantidas,
             });
             db.save({ only: ['library', 'auditLogs'] });
-            res.json({ success: true, legenda: captions.captionSummary(entry), ignoradas: result.ignoradas, formato: result.formato, itens: family.length });
+            res.json({ success: true, legenda: captions.captionSummary(entry), ignoradas: result.ignoradas, formato: result.formato, itens: family.length, mantidas });
         });
     });
 
@@ -384,12 +390,12 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
             if (!entry) return;
             if (!captions.entryHasCaption(entry)) return res.status(404).json({ error: 'Este vídeo não tem legenda.' });
             const { vtt, nomeArquivo } = entry.legenda;
-            const family = captionFamily(entry, item => captions.entryHasCaption(item) && item.legenda.vtt === vtt);
+            const { family, mantidas } = captionFamily(entry, item => captions.entryHasCaption(item) && item.legenda.vtt === vtt);
             const now = Date.now();
             family.forEach(item => { delete item.legenda; item.updatedAt = now; });
-            recordCaptionAudit(req, matchedAdmin, 'library_caption_removed', entry, { nomeArquivo, itens: family.length });
+            recordCaptionAudit(req, matchedAdmin, 'library_caption_removed', entry, { nomeArquivo, itens: family.length, mantidas });
             db.save({ only: ['library', 'auditLogs'] });
-            res.json({ success: true, itens: family.length });
+            res.json({ success: true, itens: family.length, mantidas });
         });
     });
 
@@ -410,18 +416,19 @@ function createAdminLibraryRouter({ uploadForRequest, sendUploadError, rejectInv
             if (!entry) return;
             const texto = captions.normalizeTranscript(req.body.transcricao);
             const antes = captions.entryHasTranscript(entry) ? entry.transcricao : '';
-            if (texto === antes) return res.json({ success: true, temTranscricao: !!texto, itens: 0 });
-            const family = texto ? captionFamily(entry) : captionFamily(entry, item => item.transcricao === antes);
+            if (texto === antes) return res.json({ success: true, temTranscricao: !!texto, itens: 0, mantidas: 0 });
+            // A cópia da turma sem transcrição (ao pôr) ou com a mesma do item do curso segue o curso.
+            const { family, mantidas } = captionFamily(entry, item => (texto && !captions.entryHasTranscript(item)) || item.transcricao === antes);
             const now = Date.now();
             family.forEach(item => {
                 if (texto) item.transcricao = texto; else delete item.transcricao;
                 item.updatedAt = now;
             });
             recordCaptionAudit(req, matchedAdmin, texto ? 'library_transcript_set' : 'library_transcript_removed', entry, {
-                caracteres: texto.length, substituiu: !!antes, itens: family.length,
+                caracteres: texto.length, substituiu: !!antes, itens: family.length, mantidas,
             });
             db.save({ only: ['library', 'auditLogs'] });
-            res.json({ success: true, temTranscricao: !!texto, itens: family.length });
+            res.json({ success: true, temTranscricao: !!texto, itens: family.length, mantidas });
         });
     });
 

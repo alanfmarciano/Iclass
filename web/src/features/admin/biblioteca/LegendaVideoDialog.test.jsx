@@ -13,7 +13,7 @@ vi.mock('../../../lib/announce', async (importOriginal) => ({ ...(await importOr
 vi.mock('../../../context/ToastProvider', () => ({ useToast: () => mocks.toast }))
 
 import {
-  LegendaVideoDialog, captionScopeText, captionStatusText, decodeCaptionBytes, isCaptionableVideo, readCaptionFile,
+  LegendaVideoDialog, captionScopeText, captionStatusText, decodeCaptionBytes, isCaptionableVideo, keptCopiesText, readCaptionFile,
 } from './LegendaVideoDialog'
 
 // Fase 4, A11 (CRIT-09, G2-S12 do desenho): o professor envia a legenda (.vtt ou .srt) e
@@ -71,9 +71,13 @@ describe('[UC-MATERIAL-207] legenda do vídeo: o arquivo lido no navegador', () 
       .toBe('Legenda: aula.vtt, 12 falas.')
     // Dado antigo sem o resumo: não quebra.
     expect(captionStatusText({ ...VIDEO, temLegenda: true })).toBe('Legenda: arquivo enviado.')
-    expect(captionScopeText(VIDEO)).toBe('Vale para este vídeo em todas as turmas do curso.')
+    expect(captionScopeText(VIDEO)).toBe('Vale para este vídeo em todas as turmas do curso. A turma que pôs uma legenda ou transcrição só na cópia dela fica com a dela.')
     expect(captionScopeText({ ...VIDEO, studentClass: '1DES', sourceLibraryId: 'lib_c' })).toMatch(/só para a turma 1DES, que tem a própria cópia/)
     expect(captionScopeText({ ...VIDEO, studentClass: '1DES' })).toMatch(/turma 1DES, a única que tem este vídeo/)
+    expect(keptCopiesText(0, 'legenda')).toBe('')
+    expect(keptCopiesText(undefined, 'legenda')).toBe('')
+    expect(keptCopiesText(1, 'legenda')).toBe(' 1 turma continua com a legenda própria.')
+    expect(keptCopiesText(2, 'transcrição')).toBe(' 2 turmas continuam com a transcrição própria.')
   })
 })
 
@@ -99,6 +103,57 @@ describe('[UC-MATERIAL-207] legenda do vídeo: enviar, erro no seletor e remover
     fireEvent.click(within(dialog).getByRole('button', { name: 'Enviar legenda' }))
     await waitFor(() => expect(mocks.toast.success).toHaveBeenLastCalledWith('Legenda enviada. 2 falas com tempo inválido ficaram de fora.'))
     expect(mocks.put).toHaveBeenLastCalledWith('/api/admin/library/lib_v/legenda', { nomeArquivo: 'outra.srt', conteudo: SRT })
+  })
+
+  it('depois de enviar, o foco volta ao botão de enviar (o botão travado enquanto envia deixava o foco no body)', async () => {
+    let finish
+    mocks.put.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    renderDialog()
+    const dialog = screen.getByRole('dialog', { name: 'Legenda e transcrição' })
+    chooseFile(captionFile())
+    const send = within(dialog).getByRole('button', { name: 'Enviar legenda' })
+    send.focus()
+    fireEvent.click(send)
+    await waitFor(() => expect(mocks.put).toHaveBeenCalled())
+    // Enquanto envia, o botão fica travado (e o navegador tira o foco dele).
+    expect(send).toBeDisabled()
+    send.blur()
+    await act(async () => { finish({ success: true, ignoradas: 0, mantidas: 1 }) })
+    expect(mocks.toast.success).toHaveBeenLastCalledWith('Legenda enviada. 1 turma continua com a legenda própria.')
+    await waitFor(() => expect(send).toHaveFocus())
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('"Enviar a nova legenda" pergunta antes de trocar; Cancelar não envia; Trocar envia e o foco volta ao botão', async () => {
+    mocks.put.mockResolvedValue({ success: true, ignoradas: 0, mantidas: 0 })
+    const entry = { ...VIDEO, temLegenda: true, legenda: { nomeArquivo: 'antiga.vtt', trechos: 3 } }
+    const { props } = renderDialog(entry)
+    const dialog = screen.getByRole('dialog', { name: 'Legenda e transcrição' })
+    const send = within(dialog).getByRole('button', { name: 'Enviar a nova legenda' })
+    // Sem arquivo: o erro no seletor, sem perguntar.
+    await act(async () => { fireEvent.click(send) })
+    expect(screen.queryByRole('dialog', { name: /Trocar a legenda/ })).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Escolha o arquivo da legenda (.vtt ou .srt).')).toBeInTheDocument()
+
+    chooseFile(captionFile(SRT, 'nova.srt'))
+    send.focus()
+    fireEvent.click(send)
+    let confirm = screen.getByRole('dialog', { name: 'Trocar a legenda de “Aula de redes”?' })
+    expect(confirm).toHaveTextContent('Os alunos passam a ver a legenda de “nova.srt”. A de agora (antiga.vtt) não fica guardada')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancelar' }))
+    expect(mocks.put).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog', { name: /Trocar a legenda/ })).not.toBeInTheDocument()
+
+    send.focus()
+    fireEvent.click(send)
+    confirm = screen.getByRole('dialog', { name: 'Trocar a legenda de “Aula de redes”?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Trocar a legenda' }))
+    // O arquivo é lido no navegador antes do envio.
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenLastCalledWith('Legenda enviada.'))
+    expect(mocks.put).toHaveBeenCalledWith('/api/admin/library/lib_v/legenda', { nomeArquivo: 'nova.srt', conteudo: SRT })
+    expect(props.onChanged).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: /Trocar a legenda/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(send).toHaveFocus())
   })
 
   it('sem arquivo: o erro fica no seletor, é anunciado e o foco vai para "Escolher arquivo"', async () => {
@@ -133,7 +188,7 @@ describe('[UC-MATERIAL-207] legenda do vídeo: enviar, erro no seletor e remover
   })
 
   it('"Remover legenda" pergunta antes; Cancelar não remove; Remover chama o DELETE e o vídeo continua', async () => {
-    mocks.del.mockResolvedValue({ success: true })
+    mocks.del.mockResolvedValue({ success: true, mantidas: 0 })
     const entry = { ...VIDEO, temLegenda: true, legenda: { nomeArquivo: 'aula.srt', trechos: 3 } }
     const { props } = renderDialog(entry)
     const dialog = screen.getByRole('dialog', { name: 'Legenda e transcrição' })
@@ -153,6 +208,7 @@ describe('[UC-MATERIAL-207] legenda do vídeo: enviar, erro no seletor e remover
     expect(mocks.toast.success).toHaveBeenCalledWith('Legenda removida. O vídeo continua na biblioteca.')
     expect(props.onChanged).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('dialog', { name: /Remover a legenda/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Escolher arquivo' })).toHaveFocus())
   })
 
   it('vídeo do YouTube ou do Vimeo: sem envio de legenda, só a transcrição', () => {
@@ -181,10 +237,13 @@ describe('[UC-MATERIAL-207] transcrição do vídeo', () => {
 
     fireEvent.change(field, { target: { value: 'Olá, turma. Hoje: cabos.' } })
     expect(save).toBeEnabled()
+    save.focus()
     await act(async () => { fireEvent.click(save) })
     expect(mocks.put).toHaveBeenLastCalledWith('/api/admin/library/lib_v/transcricao', { transcricao: 'Olá, turma. Hoje: cabos.' })
     expect(mocks.toast.success).toHaveBeenLastCalledWith('Transcrição salva.')
+    // "Salvar transcrição" fica travado (nada mudou): o foco vai para o campo, e não para o body.
     expect(save).toBeDisabled()
+    expect(field).toHaveFocus()
 
     fireEvent.change(field, { target: { value: '   ' } })
     await act(async () => { fireEvent.click(save) })
@@ -220,6 +279,44 @@ describe('[UC-MATERIAL-207] transcrição do vídeo', () => {
     expect(field).toBeDisabled()
     expect(screen.getByRole('alert')).toHaveTextContent('Sem conexão com o servidor.')
     expect(screen.getByRole('button', { name: 'Salvar transcrição' })).toBeDisabled()
+  })
+
+  it('"Tentar de novo" busca a transcrição outra vez (sem fechar o diálogo); o foco segue o aviso e chega ao campo', async () => {
+    let finish
+    mocks.get.mockRejectedValueOnce(new Error('Sem conexão com o servidor.'))
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('Sem conexão com o servidor.'))
+    renderDialog({ ...VIDEO, temTranscricao: true })
+    const dialog = screen.getByRole('dialog', { name: 'Legenda e transcrição' })
+    chooseFile(captionFile())
+    const retry = await within(dialog).findByRole('button', { name: 'Tentar de novo' })
+    retry.focus()
+    fireEvent.click(retry)
+    // Enquanto carrega, o foco fica no aviso (o botão sai da tela).
+    const loading = within(dialog).getByRole('status')
+    expect(loading).toHaveTextContent('Carregando a transcrição…')
+    await waitFor(() => expect(loading).toHaveFocus())
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    await act(async () => { finish({ success: true, transcricao: 'Olá de novo.' }) })
+    const field = within(dialog).getByRole('textbox', { name: 'Transcrição do vídeo' })
+    expect(field).toBeEnabled()
+    expect(field).toHaveValue('Olá de novo.')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(field).toHaveFocus()
+    expect(within(dialog).queryByRole('button', { name: 'Tentar de novo' })).not.toBeInTheDocument()
+    // O arquivo de legenda escolhido não se perde ao tentar de novo.
+    expect(within(dialog).getByText('aula.srt')).toBeInTheDocument()
+  })
+
+  it('"Tentar de novo" que falha outra vez devolve o foco ao próprio botão', async () => {
+    mocks.get.mockRejectedValue(new Error('Sem conexão com o servidor.'))
+    renderDialog({ ...VIDEO, temTranscricao: true })
+    const retry = await screen.findByRole('button', { name: 'Tentar de novo' })
+    retry.focus()
+    await act(async () => { fireEvent.click(retry) })
+    const again = await screen.findByRole('button', { name: 'Tentar de novo' })
+    await waitFor(() => expect(again).toHaveFocus())
+    expect(mocks.get).toHaveBeenCalledTimes(2)
   })
 
   it('fechado ou sem item, não mostra nada', () => {

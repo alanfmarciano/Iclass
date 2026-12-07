@@ -1,16 +1,17 @@
 // Legenda e transcrição do vídeo da Biblioteca (fase 4, A11; CRIT-09, G2-S12 do desenho),
 // no navegador de verdade, com a CSP do IClass ligada:
 // - o professor vê "Sem legenda" no vídeo enviado, abre "Legenda e transcrição", escolhe um
-//   .srt salvo no Windows (Windows-1252, fim de linha CRLF) e envia; o selo vira "Com
-//   legenda"; escreve a transcrição e salva; Esc fecha e o foco volta ao botão; o axe não
-//   acha violação no diálogo;
+//   .srt salvo no Windows (Windows-1252, fim de linha CRLF) e envia pelo teclado; o selo vira
+//   "Com legenda" e o foco volta ao botão de enviar (não fica no body); trocar a legenda
+//   pergunta antes; escreve a transcrição e salva, com o foco no campo; Esc fecha e o foco
+//   volta ao botão; o axe não acha violação no diálogo nos temas claro e escuro;
 // - o aluno num celular de 375 px abre o vídeo: a legenda chega pela API e entra como
 //   <track kind="captions"> por um endereço blob: (a CSP libera media-src blob:), ligada e
 //   com as falas lidas pelo próprio Chromium, com o acento certo; "Ver transcrição" abre a
-//   transcrição pelo teclado; nada rola para o lado e o axe não acha violação.
+//   transcrição pelo teclado; nada rola para o lado e o axe não acha violação (claro e escuro).
 // O vídeo enviado é removido no fim (a semente não tem vídeo enviado).
 const { test, expect } = require('@playwright/test');
-const { auditarTela, esperarSemViolacoes } = require('./support/acessibilidade');
+const { auditarTemas, esperarSemViolacoes } = require('./support/acessibilidade');
 
 const COURSE = 'curso_legacy_01';
 const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
@@ -19,6 +20,16 @@ const MOBILE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile
 const VIDEO = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom', 'latin1'), Buffer.alloc(64)]);
 const SRT_WINDOWS = Buffer.from('1\r\n00:00:00,500 --> 00:00:04,000\r\nAtenção à rede\r\n\r\n2\r\n00:00:04,000 --> 00:00:08,000\r\n<font color="red">Cabo</font> & conector\r\n', 'latin1');
 const TRANSCRICAO = 'Atenção à rede. Cabo e conector: como crimpar o RJ-45.';
+const VTT_NOVO = Buffer.from('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nLegenda nova\n', 'utf8');
+
+// Quem tem o foco: o botão travado enquanto o pedido roda perdia o foco para o body.
+async function focado(page) {
+    return page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return 'BODY';
+        return `${el.tagName}:${el.id || el.getAttribute('aria-label') || el.textContent.trim()}`;
+    });
+}
 
 async function professorToken(request) {
     const res = await request.post('/api/session/admin-login', { data: { email: 'professor@teste.local', password: 'teste' } });
@@ -38,6 +49,18 @@ async function enviarVideo(request, token, nome) {
 async function removerVideo(request, token, entry) {
     if (!entry) return;
     await request.post('/api/admin/library/delete', { headers: { 'x-admin-session': token }, data: { id: entry.id, courseId: COURSE, scope: 'course', force: true } });
+}
+
+// A legenda que o aluno recebe (text/vtt).
+async function legendaDoAluno(request, entry) {
+    const aluno = await request.post('/api/student/login', { data: { email: 'aluno@teste.local', password: 'teste' } });
+    expect(aluno.ok(), await aluno.text()).toBeTruthy();
+    const vtt = await request.get(`/api/student/library/${encodeURIComponent(entry.id)}/legenda?courseId=${COURSE}&studentClass=1DES`, {
+        headers: { 'x-session-token': (await aluno.json()).sessionToken },
+    });
+    expect(vtt.status(), await vtt.text()).toBe(200);
+    expect(vtt.headers()['content-type']).toMatch(/^text\/vtt/);
+    return vtt.text();
 }
 
 // Login pelo formulário: o acesso rápido refaz a semente (e o vídeo enviado sumiria).
@@ -94,35 +117,60 @@ test('[UC-MATERIAL-207] professor: "Sem legenda", envia o .srt do Windows, salva
         const dialogo = page.getByRole('dialog', { name: 'Legenda e transcrição' });
         await expect(dialogo).toBeVisible();
         await expect(dialogo).toContainText('Este vídeo ainda não tem legenda.');
-        esperarSemViolacoes(await auditarTela(page, 'Biblioteca: diálogo da legenda', { tema: 'claro' }));
+        for (const resultado of await auditarTemas(page, 'Biblioteca: diálogo da legenda')) esperarSemViolacoes(resultado);
 
         await page.getByTestId('lib-legenda-arquivo-input').setInputFiles({ name: 'aula-redes.srt', mimeType: 'application/x-subrip', buffer: SRT_WINDOWS });
         await expect(dialogo).toContainText('aula-redes.srt');
-        await dialogo.getByRole('button', { name: 'Enviar legenda' }).click();
+        const enviar = dialogo.locator('#lib-legenda-enviar');
+        await expect(enviar).toHaveText('Enviar legenda');
+        await enviar.focus();
+        await page.keyboard.press('Enter');
         await expect(page.getByText('Legenda enviada.', { exact: true })).toBeVisible({ timeout: 15000 });
         await expect(dialogo).toContainText('Legenda: aula-redes.srt, 2 falas');
         await expect(cartao.getByText('Com legenda', { exact: true })).toBeVisible();
         await expect(cartao.getByText('Sem legenda', { exact: true })).toHaveCount(0);
+        // O botão fica travado enquanto envia; no fim, o foco volta a ele (antes ficava no body).
+        await expect(enviar).toHaveText('Enviar a nova legenda');
+        await expect(enviar).toBeFocused();
+        expect(await focado(page)).toBe('BUTTON:lib-legenda-enviar');
+        // O servidor guardou o WebVTT convertido, com o acento lido do Windows-1252 pela tela.
+        expect(await legendaDoAluno(request, entry)).toBe('WEBVTT\n\n00:00:00.500 --> 00:00:04.000\nAtenção à rede\n\n00:00:04.000 --> 00:00:08.000\nCabo &amp; conector\n');
+
+        // Trocar a legenda pergunta antes (a de agora não fica guardada); Esc não troca.
+        await page.getByTestId('lib-legenda-arquivo-input').setInputFiles({ name: 'nova.vtt', mimeType: 'text/vtt', buffer: VTT_NOVO });
+        await enviar.focus();
+        await page.keyboard.press('Enter');
+        const trocar = page.getByRole('dialog', { name: `Trocar a legenda de “${nome}”?` });
+        await expect(trocar).toContainText('A de agora (aula-redes.srt) não fica guardada');
+        await page.keyboard.press('Escape');
+        await expect(trocar).toBeHidden();
+        await expect(dialogo).toContainText('Legenda: aula-redes.srt, 2 falas');
+        await expect(enviar).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(trocar).toBeVisible();
+        await trocar.getByRole('button', { name: 'Trocar a legenda' }).focus();
+        await page.keyboard.press('Enter');
+        await expect(trocar).toBeHidden({ timeout: 15000 });
+        await expect(dialogo).toContainText('Legenda: nova.vtt, 1 fala');
+        await expect(enviar).toBeFocused();
 
         const campo = dialogo.getByRole('textbox', { name: 'Transcrição do vídeo' });
         await campo.fill(TRANSCRICAO);
-        await dialogo.getByRole('button', { name: 'Salvar transcrição' }).click();
+        await dialogo.getByRole('button', { name: 'Salvar transcrição' }).focus();
+        await page.keyboard.press('Enter');
         await expect(page.getByText('Transcrição salva.', { exact: true })).toBeVisible({ timeout: 15000 });
         await expect(cartao.getByText('Com transcrição', { exact: true })).toBeVisible();
+        // "Salvar transcrição" fica travado (nada mudou): o foco vai para o campo.
+        await expect(dialogo.getByRole('button', { name: 'Salvar transcrição' })).toBeDisabled();
+        await expect(campo).toBeFocused();
+        for (const resultado of await auditarTemas(page, 'Biblioteca: diálogo com legenda e transcrição')) esperarSemViolacoes(resultado);
+        await campo.focus();
 
         await page.keyboard.press('Escape');
         await expect(dialogo).toBeHidden();
         await expect(abrir).toBeFocused();
 
-        // O servidor guardou o WebVTT convertido, com o acento lido do Windows-1252 pela tela.
-        const aluno = await request.post('/api/student/login', { data: { email: 'aluno@teste.local', password: 'teste' } });
-        expect(aluno.ok(), await aluno.text()).toBeTruthy();
-        const vtt = await request.get(`/api/student/library/${encodeURIComponent(entry.id)}/legenda?courseId=${COURSE}&studentClass=1DES`, {
-            headers: { 'x-session-token': (await aluno.json()).sessionToken },
-        });
-        expect(vtt.status(), await vtt.text()).toBe(200);
-        expect(vtt.headers()['content-type']).toMatch(/^text\/vtt/);
-        expect(await vtt.text()).toBe('WEBVTT\n\n00:00:00.500 --> 00:00:04.000\nAtenção à rede\n\n00:00:04.000 --> 00:00:08.000\nCabo &amp; conector\n');
+        expect(await legendaDoAluno(request, entry)).toBe('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nLegenda nova\n');
         expect(erros).toEqual([]);
     } finally {
         await context.close();
@@ -171,7 +219,7 @@ test('[UC-MATERIAL-206] aluno a 375 px: a legenda entra no player por blob:, lig
 
             const lateral = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
             expect(lateral).toBeLessThanOrEqual(0);
-            esperarSemViolacoes(await auditarTela(page, 'Biblioteca do aluno: vídeo com legenda', { tema: 'claro' }));
+            for (const resultado of await auditarTemas(page, 'Biblioteca do aluno: vídeo com legenda')) esperarSemViolacoes(resultado);
             expect(erros).toEqual([]);
         } finally {
             await context.close();

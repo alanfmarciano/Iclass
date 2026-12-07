@@ -201,7 +201,7 @@ test('[UC-MATERIAL-205] o professor envia a legenda SRT do vídeo: vira VTT no i
     assert.equal(entry.category, 'content');
     assert.equal(entry.actor, 'prof@legenda.local');
     assert.equal(entry.courseId, COURSE);
-    assert.deepEqual(entry.details, { id: 'lib_video', nome: 'Aula de cabos', nomeArquivo: 'aula-cabos.srt', formato: 'srt', trechos: 2, ignoradas: 0, substituiu: false, itens: 2 });
+    assert.deepEqual(entry.details, { id: 'lib_video', nome: 'Aula de cabos', nomeArquivo: 'aula-cabos.srt', formato: 'srt', trechos: 2, ignoradas: 0, substituiu: false, itens: 2, mantidas: 0 });
     assert.equal(JSON.stringify(entry).includes('WEBVTT'), false, 'o texto da legenda não vai para a auditoria');
 
     // A lista do painel leva o resumo e os indicadores, nunca o VTT inteiro.
@@ -263,10 +263,49 @@ test('[UC-MATERIAL-205] remover a legenda mantém o vídeo (item e arquivo) e fi
     assert.ok(fs.existsSync(path.join(runtimePaths.UPLOADS_DIR, 'aula.mp4')), 'o arquivo do vídeo continua');
     const [entry] = entries('library_caption_removed');
     assert.equal(entry.category, 'content');
-    assert.deepEqual(entry.details, { id: 'lib_video', nome: 'Aula de cabos', nomeArquivo: 'aula.srt', itens: 1 });
+    assert.deepEqual(entry.details, { id: 'lib_video', nome: 'Aula de cabos', nomeArquivo: 'aula.srt', itens: 1, mantidas: 1 });
     // Sem legenda: 404, nada na auditoria.
     assert.equal((await as('prof', request(app).delete('/api/admin/library/lib_video/legenda'))).status, 404);
     assert.equal(entries('library_caption_removed').length, 1);
+});
+
+test('[UC-MATERIAL-205] a legenda e a transcrição que a turma pôs só na cópia dela ficam com ela quando o curso põe as dele', async () => {
+    // A 2DES pôs a legenda e a transcrição só na cópia dela antes de o curso ter as dele.
+    const vttTurma = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nDa turma\n';
+    assert.equal((await as('admin', request(app).put('/api/admin/library/lib_video_2des/legenda')).send({ nomeArquivo: 'turma.vtt', conteudo: vttTurma })).status, 200);
+    assert.equal((await as('admin', request(app).put('/api/admin/library/lib_video_2des/transcricao')).send({ transcricao: 'Texto da turma' })).status, 200);
+    // Uma segunda cópia (3DES, criada pelo "Somente esta turma"), sem nada próprio.
+    db.memory.library.push({ ...item('lib_video'), id: 'lib_video_3des', name: 'Aula de cabos (3DES)', studentClass: '3DES', sourceLibraryId: 'lib_video', createdAt: 7 });
+
+    // Antes, o item do curso escrevia por cima da legenda e da transcrição da 2DES.
+    const set = await as('prof', request(app).put('/api/admin/library/lib_video/legenda')).send({ nomeArquivo: 'curso.srt', conteudo: SRT });
+    assert.equal(set.status, 200, set.body.error);
+    assert.deepEqual([set.body.itens, set.body.mantidas], [2, 1]);
+    assert.equal(item('lib_video_2des').legenda.nomeArquivo, 'turma.vtt', 'a legenda própria da 2DES fica');
+    assert.equal(item('lib_video_3des').legenda.nomeArquivo, 'curso.srt', 'a cópia sem legenda segue o curso');
+    const transcript = await as('prof', request(app).put('/api/admin/library/lib_video/transcricao')).send({ transcricao: 'Texto do curso' });
+    assert.deepEqual([transcript.body.itens, transcript.body.mantidas], [2, 1]);
+    assert.equal(item('lib_video_2des').transcricao, 'Texto da turma', 'a transcrição própria da 2DES fica');
+    assert.equal(item('lib_video_3des').transcricao, 'Texto do curso');
+    assert.deepEqual(entries('library_caption_set').map(row => [row.details.id, row.details.itens, row.details.mantidas]), [['lib_video_2des', 1, 0], ['lib_video', 2, 1]]);
+
+    // Trocar a do curso leva a nova a quem seguia o curso (a 3DES), não à 2DES.
+    const swap = await as('prof', request(app).put('/api/admin/library/lib_video/legenda')).send({ nomeArquivo: 'curso2.vtt', conteudo: 'WEBVTT\n\n00:00:03.000 --> 00:00:04.000\nNova do curso\n' });
+    assert.deepEqual([swap.body.itens, swap.body.mantidas], [2, 1]);
+    assert.equal(item('lib_video_3des').legenda.nomeArquivo, 'curso2.vtt');
+    assert.equal(item('lib_video_2des').legenda.nomeArquivo, 'turma.vtt');
+    assert.equal((await as('prof', request(app).put('/api/admin/library/lib_video/transcricao')).send({ transcricao: 'Texto novo do curso' })).body.itens, 2);
+    assert.equal(item('lib_video_3des').transcricao, 'Texto novo do curso');
+    assert.equal(item('lib_video_2des').transcricao, 'Texto da turma');
+
+    // Tirar no curso também não mexe na 2DES.
+    assert.deepEqual((await as('prof', request(app).put('/api/admin/library/lib_video/transcricao')).send({ transcricao: '' })).body.itens, 2);
+    assert.equal(item('lib_video_3des').transcricao, undefined);
+    assert.equal(item('lib_video_2des').transcricao, 'Texto da turma');
+    const removed = await as('prof', request(app).delete('/api/admin/library/lib_video/legenda'));
+    assert.deepEqual([removed.body.itens, removed.body.mantidas], [2, 1]);
+    assert.equal(item('lib_video_3des').legenda, undefined);
+    assert.equal(item('lib_video_2des').legenda.nomeArquivo, 'turma.vtt');
 });
 
 test('[UC-MATERIAL-205] transcrição: gravar, ler, gravar igual não registra de novo, apagar e o limite de 100.000 caracteres', async () => {
@@ -280,7 +319,7 @@ test('[UC-MATERIAL-205] transcrição: gravar, ler, gravar igual não registra d
     assert.equal((await as('prof', request(app).get('/api/admin/library/lib_video/transcricao'))).body.transcricao, '');
     const [entry] = entries('library_transcript_set');
     assert.equal(entry.category, 'content');
-    assert.deepEqual(entry.details, { id: 'lib_yt', nome: 'Vídeo do YouTube', caracteres: 42, substituiu: false, itens: 1 });
+    assert.deepEqual(entry.details, { id: 'lib_yt', nome: 'Vídeo do YouTube', caracteres: 42, substituiu: false, itens: 1, mantidas: 0 });
     assert.equal(JSON.stringify(entry).includes('cabos'), false, 'o texto não vai para a auditoria');
 
     assert.equal((await as('prof', request(app).put('/api/admin/library/lib_yt/transcricao')).send({ transcricao: texto })).status, 200);
@@ -295,7 +334,7 @@ test('[UC-MATERIAL-205] transcrição: gravar, ler, gravar igual não registra d
     assert.equal(cleared.status, 200);
     assert.equal(cleared.body.temTranscricao, false);
     assert.equal(Object.prototype.hasOwnProperty.call(item('lib_yt'), 'transcricao'), false);
-    assert.deepEqual(entries('library_transcript_removed').map(row => row.details), [{ id: 'lib_yt', nome: 'Vídeo do YouTube', caracteres: 0, substituiu: true, itens: 1 }]);
+    assert.deepEqual(entries('library_transcript_removed').map(row => row.details), [{ id: 'lib_yt', nome: 'Vídeo do YouTube', caracteres: 0, substituiu: true, itens: 1, mantidas: 0 }]);
     // Vídeo do curso: a transcrição vale também na cópia da 2DES.
     assert.equal((await as('prof', request(app).put('/api/admin/library/lib_video/transcricao')).send({ transcricao: 'Texto do vídeo' })).body.itens, 2);
     assert.equal(item('lib_video_2des').transcricao, 'Texto do vídeo');

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Trash2, Upload, Save } from 'lucide-react'
+import { RefreshCw, Trash2, Upload, Save } from 'lucide-react'
 import { Modal } from '../../../components/ui/Modal'
 import { Button } from '../../../components/ui/Button'
 import { FileDrop } from '../../../components/ui/FileDrop'
@@ -14,11 +14,14 @@ import { useToast } from '../../../context/ToastProvider'
 // - Legenda: arquivo .vtt ou .srt de até 512 KB, lido aqui como texto e enviado ao
 //   PUT /api/admin/library/:id/legenda, que converte o SRT para WebVTT e limpa o texto
 //   (backend/utils/captions.js). Só no vídeo enviado ao IClass: o do YouTube ou do Vimeo
-//   tem a legenda do próprio site. "Remover legenda" pergunta antes e nunca tira o vídeo.
+//   tem a legenda do próprio site. "Enviar a nova legenda" (trocar) e "Remover legenda"
+//   perguntam antes (a legenda de antes não fica guardada); remover nunca tira o vídeo.
 // - Transcrição: o texto falado no vídeo, para quem não ouve ou prefere ler (até 100.000
-//   caracteres); salvar o campo vazio tira a transcrição.
+//   caracteres); salvar o campo vazio tira a transcrição. Se não carregar, "Tentar de novo".
 // O erro do arquivo fica no seletor e o da transcrição no campo (contrato C6 do G4); o
-// sucesso vai para o aviso (toast).
+// sucesso vai para o aviso (toast). O botão que faz a ação fica travado enquanto o pedido
+// roda (Button com loading) e o navegador tira o foco dele: no fim, o foco volta para um
+// lugar firme do diálogo (requestFocus), nunca fica no body.
 
 export const CAPTION_MAX_BYTES = 512 * 1024
 export const TRANSCRIPT_MAX_CHARS = 100000
@@ -58,14 +61,22 @@ export function isCaptionableVideo(entry) {
   return entry?.type === 'video' && entry?.kind !== 'link'
 }
 
-// Onde vale o que se muda aqui (a mesma regra do servidor, adminLibrary.js captionFamily).
+// Onde vale o que se muda aqui (a mesma regra do servidor, adminLibrary.js captionFamily:
+// a cópia da turma com legenda ou transcrição própria fica com a dela).
 export function captionScopeText(entry) {
   if (entry?.studentClass) {
     return entry.sourceLibraryId
       ? `Vale só para a turma ${entry.studentClass}, que tem a própria cópia deste vídeo.`
       : `Vale para a turma ${entry.studentClass}, a única que tem este vídeo.`
   }
-  return 'Vale para este vídeo em todas as turmas do curso.'
+  return 'Vale para este vídeo em todas as turmas do curso. A turma que pôs uma legenda ou transcrição só na cópia dela fica com a dela.'
+}
+
+// Parte do aviso para as cópias das turmas que ficaram com a legenda (ou a transcrição) própria.
+export function keptCopiesText(mantidas, what) {
+  const count = Number(mantidas) || 0
+  if (count <= 0) return ''
+  return ` ${plural(count, `turma continua com a ${what} própria`, `turmas continuam com a ${what} própria`)}.`
 }
 
 function formatDate(value) {
@@ -89,26 +100,42 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
   const [fileError, setFileError] = useState('')
   const [busy, setBusy] = useState('')
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [confirmReplace, setConfirmReplace] = useState(false)
   const [transcript, setTranscript] = useState('')
   const [savedTranscript, setSavedTranscript] = useState('')
   const [transcriptState, setTranscriptState] = useState('pronta')
   const [transcriptError, setTranscriptError] = useState('')
-  // Foco no "Escolher arquivo" depois de um erro do arquivo ou de remover a legenda (o botão
-  // "Remover legenda" some), quando nada mais está em andamento.
-  const [focusFile, setFocusFile] = useState(0)
-  const focusFilePending = useRef(false)
+  const [transcriptLoad, setTranscriptLoad] = useState(0)
+  // Para onde vai o foco quando nada mais está em andamento (pedido e confirmação):
+  // 'arquivo' = "Escolher arquivo" (erro do arquivo; legenda removida, o "Remover" some);
+  // 'enviar' = o botão de enviar (legenda enviada); 'transcricao' = o campo (transcrição
+  // salva ou carregada) ou "Tentar de novo" (não carregou).
+  const [focusTick, setFocusTick] = useState(0)
+  const focusTarget = useRef('')
   const fileZoneRef = useRef(null)
   const id = entry?.id || ''
   const hasTranscript = !!entry?.temTranscricao
 
-  // Ao abrir (ou trocar de vídeo): começa do zero e busca a transcrição gravada.
+  function requestFocus(target) {
+    focusTarget.current = target
+    setFocusTick((n) => n + 1)
+  }
+
+  // Ao abrir (ou trocar de vídeo): começa do zero.
+  useEffect(() => {
+    if (!open || !id) return
+    setFile(null); setFileError(''); setBusy(''); setConfirmRemove(false); setConfirmReplace(false)
+    setTranscriptError(''); setTranscript(''); setSavedTranscript('')
+    focusTarget.current = ''
+  }, [open, id])
+
+  // Busca a transcrição gravada ao abrir, ao trocar de vídeo e no "Tentar de novo".
   useEffect(() => {
     if (!open || !id) return undefined
     let active = true
-    setFile(null); setFileError(''); setBusy(''); setConfirmRemove(false); setTranscriptError('')
-    setTranscript(''); setSavedTranscript('')
     if (!hasTranscript) { setTranscriptState('pronta'); return undefined }
     setTranscriptState('carregando')
+    setTranscriptError('')
     api.get(`/api/admin/library/${encodeURIComponent(id)}/transcricao`)
       .then((data) => {
         if (!active) return
@@ -121,15 +148,26 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
         setTranscriptError(err.message || 'Não foi possível carregar a transcrição.')
       })
     return () => { active = false }
-    // A transcrição é lida de novo só ao abrir ou trocar de vídeo (não depois de salvar).
+    // A transcrição é lida de novo só ao abrir, trocar de vídeo ou tentar de novo (não
+    // depois de salvar).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, id])
+  }, [open, id, transcriptLoad])
 
   useEffect(() => {
-    if (!focusFilePending.current || busy || confirmRemove) return
-    focusFilePending.current = false
-    fileZoneRef.current?.querySelector('button:not([disabled])')?.focus()
-  }, [focusFile, busy, confirmRemove])
+    const target = focusTarget.current
+    if (!target || busy || confirmRemove || confirmReplace) return
+    if (target === 'transcricao' && transcriptState === 'carregando') {
+      // Enquanto a transcrição carrega de novo, o foco fica no aviso (o "Tentar de novo" sai).
+      document.getElementById('lib-transcricao-carregando')?.focus()
+      return
+    }
+    focusTarget.current = ''
+    let element = null
+    if (target === 'arquivo') element = fileZoneRef.current?.querySelector('button:not([disabled])')
+    else if (target === 'enviar') element = document.getElementById('lib-legenda-enviar')
+    else if (target === 'transcricao') element = document.getElementById(transcriptState === 'falhou' ? 'lib-transcricao-tentar' : 'lib-transcricao')
+    element?.focus()
+  }, [focusTick, busy, confirmRemove, confirmReplace, transcriptState])
 
   if (!open || !entry) return null
   const captionable = isCaptionableVideo(entry)
@@ -138,8 +176,7 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
   function showFileError(message) {
     setFileError(message)
     announce(message, { politeness: 'assertive' })
-    focusFilePending.current = true
-    setFocusFile((n) => n + 1)
+    requestFocus('arquivo')
   }
 
   // Nova escolha: o erro de antes sai; o arquivo recusado pelo seletor (tipo, tamanho) não
@@ -149,6 +186,14 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
     setFileError('')
   }
 
+  // "Enviar legenda": sem arquivo, o erro no seletor; com legenda já enviada, pergunta antes
+  // de trocar (a de antes não fica guardada).
+  function askSendCaption() {
+    if (!file) { showFileError('Escolha o arquivo da legenda (.vtt ou .srt).'); return }
+    if (entry.temLegenda) { setConfirmReplace(true); return }
+    sendCaption()
+  }
+
   async function sendCaption() {
     if (!file) { showFileError('Escolha o arquivo da legenda (.vtt ou .srt).'); return }
     setBusy('legenda')
@@ -156,25 +201,26 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
       const conteudo = await readCaptionFile(file)
       const result = await api.put(`${base}/legenda`, { nomeArquivo: file.name, conteudo })
       const ignored = Number(result?.ignoradas) || 0
-      toast.success(ignored
-        ? `Legenda enviada. ${plural(ignored, 'fala com tempo inválido ficou de fora', 'falas com tempo inválido ficaram de fora')}.`
-        : 'Legenda enviada.')
+      toast.success(`Legenda enviada.${ignored
+        ? ` ${plural(ignored, 'fala com tempo inválido ficou de fora', 'falas com tempo inválido ficaram de fora')}.`
+        : ''}${keptCopiesText(result?.mantidas, 'legenda')}`)
       setFile(null)
+      requestFocus('enviar')
       onChanged?.()
     } catch (err) {
       showFileError(err.message || 'Não foi possível enviar a legenda.')
     } finally {
       setBusy('')
+      setConfirmReplace(false)
     }
   }
 
   async function removeCaption() {
     setBusy('remover')
     try {
-      await api.delete(`${base}/legenda`)
-      toast.success('Legenda removida. O vídeo continua na biblioteca.')
-      focusFilePending.current = true
-      setFocusFile((n) => n + 1)
+      const result = await api.delete(`${base}/legenda`)
+      toast.success(`Legenda removida. O vídeo continua na biblioteca.${keptCopiesText(result?.mantidas, 'legenda')}`)
+      requestFocus('arquivo')
       onChanged?.()
     } catch (err) {
       toast.error(err.message)
@@ -189,18 +235,26 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
     setTranscriptError('')
     try {
       const body = { transcricao: transcript }
-      await api.put(`${base}/transcricao`, body)
+      const result = await api.put(`${base}/transcricao`, body)
       const cleared = !transcript.trim()
       setSavedTranscript(cleared ? '' : transcript)
       if (cleared) setTranscript('')
-      toast.success(cleared ? 'Transcrição apagada.' : 'Transcrição salva.')
+      toast.success(`${cleared ? 'Transcrição apagada.' : 'Transcrição salva.'}${keptCopiesText(result?.mantidas, 'transcrição')}`)
       onChanged?.()
     } catch (err) {
       setTranscriptError(err.message || 'Não foi possível salvar a transcrição.')
-      document.getElementById('lib-transcricao')?.focus()
     } finally {
       setBusy('')
+      // "Salvar transcrição" fica travado depois de salvar (nada mudou): o foco vai para o campo.
+      requestFocus('transcricao')
     }
+  }
+
+  function retryTranscript() {
+    // 'carregando' já aqui (e não só no efeito), para o foco ir ao aviso e não ao botão que sai.
+    setTranscriptState('carregando')
+    setTranscriptLoad((n) => n + 1)
+    requestFocus('transcricao')
   }
 
   const transcriptChanged = transcript !== savedTranscript
@@ -227,7 +281,7 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
                     value={file ? [file] : []} onFiles={chooseFile} error={fileError} disabled={!!busy} />
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button icon={Upload} loading={busy === 'legenda'} disabled={!!busy && busy !== 'legenda'} onClick={sendCaption}>
+                  <Button id="lib-legenda-enviar" icon={Upload} loading={busy === 'legenda'} disabled={!!busy && busy !== 'legenda'} onClick={askSendCaption}>
                     {entry.temLegenda ? 'Enviar a nova legenda' : 'Enviar legenda'}
                   </Button>
                   {entry.temLegenda && (
@@ -246,7 +300,7 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
           <section aria-labelledby="lib-transcricao-titulo" className="space-y-3">
             <h3 id="lib-transcricao-titulo" className="text-base font-semibold text-text">Transcrição</h3>
             {transcriptState === 'carregando' ? (
-              <p role="status" className="text-sm text-muted">Carregando a transcrição…</p>
+              <p id="lib-transcricao-carregando" role="status" tabIndex={-1} className="text-sm text-muted">Carregando a transcrição…</p>
             ) : (
               <>
                 <Textarea id="lib-transcricao" label="Transcrição do vídeo" value={transcript} rows={8}
@@ -256,7 +310,10 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
                   onChange={(event) => { setTranscript(event.target.value); setTranscriptError('') }}
                   placeholder="O que é falado no vídeo, para quem não ouve o áudio ou prefere ler." />
                 <p id="lib-transcricao-dica" className="text-xs text-muted">O aluno abre a transcrição pelo botão “Ver transcrição”, abaixo do vídeo. Para tirá-la, apague o texto e salve.</p>
-                <div className="flex justify-end">
+                <div className="flex flex-wrap justify-end gap-2">
+                  {transcriptState === 'falhou' && (
+                    <Button id="lib-transcricao-tentar" variant="secondary" icon={RefreshCw} onClick={retryTranscript}>Tentar de novo</Button>
+                  )}
                   <Button icon={Save} loading={busy === 'transcricao'} disabled={!transcriptChanged || transcriptState === 'falhou' || (!!busy && busy !== 'transcricao')}
                     onClick={saveTranscript}>
                     Salvar transcrição
@@ -267,6 +324,10 @@ export function LegendaVideoDialog({ open, entry, onClose, onChanged }) {
           </section>
         </div>
       </Modal>
+      <ConfirmDialog open={confirmReplace} onClose={() => setConfirmReplace(false)} onConfirm={sendCaption}
+        title={`Trocar a legenda de “${entry.name}”?`}
+        message={`Os alunos passam a ver a legenda de “${file?.name || ''}”. A de agora (${entry.legenda?.nomeArquivo || 'arquivo enviado'}) não fica guardada: para voltar a ela, envie o arquivo dela de novo.`}
+        confirmLabel="Trocar a legenda" />
       <ConfirmDialog open={confirmRemove} onClose={() => setConfirmRemove(false)} onConfirm={removeCaption}
         title={`Remover a legenda de “${entry.name}”?`}
         message="Os alunos deixam de ver a legenda neste vídeo. O vídeo continua na biblioteca; para ter a legenda de novo, envie o arquivo outra vez."
