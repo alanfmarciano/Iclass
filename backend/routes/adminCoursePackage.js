@@ -23,6 +23,14 @@
 //   auditoria saem da memória e os arquivos novos são apagados.
 // - Turma modelo com o nome de uma turma em que há aluno com a matrícula antiga só pelo
 //   nome não é criada (os alunos entrariam nela): a prévia avisa e a resposta diz quais.
+// - Para dentro de um curso que já existe (fase 4, A2 / G3-L2; contrato C-G3-8): a prévia e
+//   a importação aceitam destino { courseId } (no multipart, o campo 'destino[courseId]').
+//   O curso precisa existir (excluído conta como não existe: 404 target_not_found) e estar
+//   no escopo da conta (403); a importação com destino não aceita código nem nome de curso
+//   novo (400 target_ambiguous: um ou outro). Os módulos entram no fim do curso, sem mudar o
+//   que ele tem, com as apostilas novas bloqueadas nas turmas dele (utils/coursePackageTarget.js).
+//   A auditoria course_package_imported diz o destino ('curso-existente' ou 'curso-novo') e a
+//   origem ('material-externo', o pacote que a tela monta de uma pasta, ou 'pacote-iclass').
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -42,7 +50,7 @@ const {
 const { accountScopeKind, outOfScopeMessage } = require('../utils/adminRoles.js');
 const { canAccessAdminPermission } = require('../utils/adminPermissions.js');
 const { recordAudit } = require('../utils/audit.js');
-const { body, oneOf, str } = require('../utils/inputSchema.js');
+const { body, oneOf, shape, str } = require('../utils/inputSchema.js');
 const {
     CoursePackageError,
     PACKAGE_LIMITS,
@@ -56,12 +64,27 @@ const INBOX_DIR = path.join(runtimePaths.DATA_DIR, '.pacotes-curso', 'envios');
 const INBOX_STALE_MS = 60 * 60 * 1000;
 const PACKAGE_MISSING_MESSAGE = 'Envie o arquivo do pacote de curso (.iclass-curso.zip).';
 
+const SHA256_FIELD = str({ required: true, pattern: /^[a-f0-9]{64}$/i, label: 'conferência do arquivo' });
+const SCHOOL_FIELD = str({ nullable: true, max: 100, label: 'escola' });
+const TEMPLATE_CLASSES_FIELD = oneOf(['sim', 'nao', 'true', 'false', '1', '0'], { nullable: true, label: 'turmas modelo' });
+// Curso de destino: só { courseId } (texto; o código do curso tem até 64 caracteres, e o de
+// um banco antigo pode ser mais longo).
+const DESTINO_FIELD = shape({ courseId: str({ required: true, max: 200, label: 'curso de destino' }) }, { label: 'curso de destino' });
 const IMPORT_SCHEMA = body({
-    sha256: str({ required: true, pattern: /^[a-f0-9]{64}$/i, label: 'conferência do arquivo' }),
+    sha256: SHA256_FIELD,
     newId: str({ required: true, max: 64, label: 'código do curso' }),
     newName: str({ required: true, max: 120, label: 'nome do curso' }),
-    schoolId: str({ nullable: true, max: 100, label: 'escola' }),
-    incluirTurmasModelo: oneOf(['sim', 'nao', 'true', 'false', '1', '0'], { nullable: true, label: 'turmas modelo' }),
+    schoolId: SCHOOL_FIELD,
+    incluirTurmasModelo: TEMPLATE_CLASSES_FIELD,
+});
+const PREVIEW_SCHEMA = body({ destino: DESTINO_FIELD });
+const INTO_COURSE_SCHEMA = body({
+    sha256: SHA256_FIELD,
+    destino: DESTINO_FIELD,
+    newId: str({ max: 64, label: 'código do curso' }),
+    newName: str({ max: 120, label: 'nome do curso' }),
+    schoolId: SCHOOL_FIELD,
+    incluirTurmasModelo: TEMPLATE_CLASSES_FIELD,
 });
 
 function actorEmail(account) {
@@ -154,6 +177,23 @@ function createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestErr
         return true;
     }
 
+    // Curso de destino (destino { courseId }, já conferido pelo schema): responde 404 sem o
+    // curso (ou excluído) e 403 fora do escopo da conta. Devolve o curso, ou null depois de
+    // responder.
+    function targetCourse(res, account, destino) {
+        const courseId = destino.courseId;
+        const course = (db.memory.courses || []).find(item => item && String(item.id) === courseId);
+        if (!course || course.deleted === true || course.status === 'deleted' || course.deletedAt) {
+            res.status(404).json({ success: false, error: 'Curso de destino não encontrado.', code: 'target_not_found', field: 'destino.courseId' });
+            return null;
+        }
+        if (!adminCanAccessCourse(account, course.id)) {
+            res.status(403).json({ success: false, error: outOfScopeMessage(account, 'O curso de destino'), field: 'destino.courseId' });
+            return null;
+        }
+        return course;
+    }
+
     router.get('/api/admin/courses/:id/package', (req, res) => {
         validateAdmin(req, res, async (config, matchedAdmin) => {
             if (refuseWithoutPermission(res, matchedAdmin)) return;
@@ -197,7 +237,10 @@ function createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestErr
             const upload = await receivePackage(req, res);
             if (!upload) return;
             try {
-                const preview = await previewCoursePackage({ path: upload.path }, { memory: db.memory, studentBelongsToClass });
+                if (!PREVIEW_SCHEMA.check(req, res)) return;
+                const destino = req.body.destino;
+                if (destino && !targetCourse(res, matchedAdmin, destino)) return;
+                const preview = await previewCoursePackage({ path: upload.path }, { memory: db.memory, studentBelongsToClass, ...(destino ? { destino } : {}) });
                 res.json({ success: true, arquivo: upload.originalName, ...preview, escolasPermitidas: importSchools(matchedAdmin) });
             } catch (error) {
                 sendPackageError(error, req, res);
@@ -207,12 +250,101 @@ function createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestErr
         });
     });
 
+    // Detalhes da auditoria course_package_imported comuns aos dois destinos: de onde veio
+    // o pacote e o que foi renomeado.
+    function importAuditDetails(result, upload) {
+        return {
+            origem: result.origem.tipo,
+            ...(result.origem.perfil ? { perfil: result.origem.perfil } : {}),
+            origemNome: result.origem.nome,
+            origemCodigo: result.origem.codigo,
+            versaoFormato: result.origem.versaoFormato,
+            versaoApp: result.origem.versaoApp,
+            arquivo: upload.originalName,
+            sha256: result.sha256,
+            contagens: result.contagens,
+            renomeadas: result.renomeadas.length,
+            ...(result.renomeadas.length ? { exemplosRenomeadas: result.renomeadas.slice(0, 20) } : {}),
+            arquivosRenomeados: result.arquivosRenomeados.length,
+            ...(result.arquivosNaoCitados.length ? { arquivosNaoCitados: result.arquivosNaoCitados.length } : {}),
+        };
+    }
+
+    // Grava o que a importação pôs na memória junto com a entrada da auditoria. Se a gravação
+    // falhar, nada fica pela metade: o que entrou e a entrada da auditoria (que nunca foi
+    // gravada) saem da memória e os arquivos novos saem do disco; a tela recebe o 503 de
+    // "tente de novo". Devolve true quando gravou.
+    async function saveImport(req, res, result, entry, failureMessage) {
+        try {
+            // Uma gravação só: o curso e a auditoria entram juntos ou nenhum entra.
+            await db.save({ only: ['courses', 'classes', 'evaluations', 'library', 'questionBank', 'auditLogs'] });
+            return true;
+        } catch (error) {
+            result.undo();
+            const audits = Array.isArray(db.memory.auditLogs) ? db.memory.auditLogs : [];
+            const at = audits.indexOf(entry);
+            if (at >= 0) audits.splice(at, 1);
+            sendInternalError(error, req, res, failureMessage);
+            return false;
+        }
+    }
+
+    // Importar para dentro de um curso que já existe (destino { courseId }).
+    async function importIntoCourse(req, res, account, upload) {
+        if (!INTO_COURSE_SCHEMA.check(req, res)) return;
+        const fields = req.body;
+        if (fields.newId || fields.newName) {
+            return res.status(400).json({ success: false, error: 'Escolha só um destino: um curso que já existe ou um curso novo (código e nome).', code: 'target_ambiguous', field: 'destino' });
+        }
+        const course = targetCourse(res, account, fields.destino);
+        if (!course) return;
+        let result;
+        try {
+            result = await importCoursePackage({ path: upload.path }, {
+                memory: db.memory,
+                destino: { courseId: String(course.id) },
+                actorEmail: actorEmail(account),
+                expectedSha256: fields.sha256,
+                studentBelongsToClass,
+            });
+        } catch (error) {
+            return sendPackageError(error, req, res);
+        }
+        const entry = recordAudit(db.memory, {
+            req,
+            actor: account,
+            action: 'course_package_imported',
+            category: 'academic',
+            courseId: result.course.id,
+            details: {
+                destino: 'curso-existente',
+                ...importAuditDetails(result, upload),
+                modulos: result.destino.modulos.slice(0, 50),
+                disciplinas: result.destino.disciplinas.slice(0, 20),
+                turmasBloqueadas: result.destino.turmasBloqueadas.slice(0, 50),
+            },
+        });
+        if (!await saveImport(req, res, result, entry, 'Falha ao gravar o material importado no curso.')) return;
+        res.json({
+            success: true,
+            course: { id: result.course.id, name: result.course.name },
+            destino: result.destino,
+            contagens: result.contagens,
+            renomeadas: result.renomeadas.length,
+            arquivosRenomeados: result.arquivosRenomeados.length,
+            arquivosReaproveitados: result.arquivosReaproveitados,
+            arquivosNaoCitados: result.arquivosNaoCitados.length,
+            avisos: result.avisos,
+        });
+    }
+
     router.post('/api/admin/course-packages/import', (req, res) => {
         validateAdmin(req, res, async (config, matchedAdmin) => {
             if (refuseWithoutPermission(res, matchedAdmin)) return;
             const upload = await receivePackage(req, res);
             if (!upload) return;
             try {
+                if (req.body && req.body.destino !== undefined) return await importIntoCourse(req, res, matchedAdmin, upload);
                 if (!IMPORT_SCHEMA.check(req, res)) return;
                 const fields = req.body;
                 const newId = fields.newId.trim().toUpperCase();
@@ -256,35 +388,14 @@ function createAdminCoursePackageRouter({ uploadErrorMessage, isUploadRequestErr
                     category: 'academic',
                     courseId: result.course.id,
                     details: {
-                        origemNome: result.origem.nome,
-                        origemCodigo: result.origem.codigo,
-                        versaoFormato: result.origem.versaoFormato,
-                        versaoApp: result.origem.versaoApp,
-                        arquivo: upload.originalName,
-                        sha256: result.sha256,
+                        destino: 'curso-novo',
+                        ...importAuditDetails(result, upload),
                         schoolId,
-                        contagens: result.contagens,
                         turmasModelo: result.classes.map(cls => cls.name),
-                        renomeadas: result.renomeadas.length,
-                        ...(result.renomeadas.length ? { exemplosRenomeadas: result.renomeadas.slice(0, 20) } : {}),
-                        arquivosRenomeados: result.arquivosRenomeados.length,
-                        ...(result.arquivosNaoCitados.length ? { arquivosNaoCitados: result.arquivosNaoCitados.length } : {}),
                         ...(result.turmasPuladas.length ? { turmasPuladas: result.turmasPuladas } : {}),
                     },
                 });
-                try {
-                    // Uma gravação só: o curso e a auditoria entram juntos ou nenhum entra.
-                    await db.save({ only: ['courses', 'classes', 'evaluations', 'library', 'questionBank', 'auditLogs'] });
-                } catch (error) {
-                    // Nada fica pela metade: o curso e a entrada da auditoria (que nunca foi
-                    // gravada) saem da memória e os arquivos novos saem do disco; a tela
-                    // recebe o 503 de "tente de novo".
-                    result.undo();
-                    const audits = Array.isArray(db.memory.auditLogs) ? db.memory.auditLogs : [];
-                    const at = audits.indexOf(entry);
-                    if (at >= 0) audits.splice(at, 1);
-                    return sendInternalError(error, req, res, 'Falha ao gravar o curso importado.');
-                }
+                if (!await saveImport(req, res, result, entry, 'Falha ao gravar o curso importado.')) return;
                 res.json({
                     success: true,
                     course: result.course,

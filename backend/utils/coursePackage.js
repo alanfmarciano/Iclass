@@ -23,6 +23,10 @@
 // os arquivos entram por link (nunca por cima de um que já existe) a partir de uma pasta
 // temporária no mesmo disco, e undo() os tira de novo se a gravação do banco falhar.
 //
+// Com destino { courseId } (fase 4, A2 / G3-L2), o pacote entra num curso que já existe, sem
+// mudar o que ele tem (coursePackageTarget.js); as questões, avaliações e itens da Biblioteca
+// que entram nos dois casos são montados em coursePackageRecords.js.
+//
 // remapCourseKeys é o remapeamento de chaves do "Duplicar curso" (adminClasses.js), extraído
 // para as duas rotas usarem o mesmo código. Campo novo do curso que deve viajar entra em
 // COURSE_PACKAGE_FIELDS com teste de ida e volta; se guarda chave de apostila, avaliação,
@@ -47,6 +51,8 @@ const { schoolDateOf } = require('./schoolTime.js');
 const { normalizeEvaluationQuestions } = require('./questionModel.js');
 const { DEFAULT_CATEGORY, QUESTION_CATEGORY_MAX_CHARS, normalizeBankQuestion } = require('./questionBank.js');
 const { markReleaseBaseline } = require('./releaseBaseline.js');
+const { addImportRecords, buildImportRecords } = require('./coursePackageRecords.js');
+const { applyIntoCourse, intoCourseSummary, planIntoCourse, resolveTargetCourse } = require('./coursePackageTarget.js');
 
 const COURSE_PACKAGE_FORMAT = 'iclass-curso';
 const COURSE_PACKAGE_VERSION = 1;
@@ -119,6 +125,8 @@ class CoursePackageError extends Error {
 
 const refuse = (message, options) => new CoursePackageError(message, options);
 const INVALID = message => refuse(`Pacote de curso inválido: ${message}`);
+// Resposta { problem } de coursePackageTarget.js vira a recusa; senão volta o resultado.
+const refuseOn = result => { if (result.problem) throw refuse(result.problem.message, result.problem); return result; };
 
 function deepCopy(value) {
     return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -1071,9 +1079,14 @@ function packageData(manifest) {
         if (!name || turmas.some(item => item.name === name)) return;
         turmas.push({ name, period: typeof cls.period === 'string' ? cls.period.slice(0, 20) : '', attendanceConfig: cls.attendanceConfig });
     });
+    // De onde veio: o pacote que a tela monta de uma pasta de material de fora diz
+    // origem.tipo 'material-externo' (com o perfil de leitura); o resto é de outro IClass.
+    const origem = isPlainObject(manifest.origem) ? manifest.origem : {};
+    const perfil = typeof origem.perfil === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(origem.perfil) ? origem.perfil : '';
     return {
         codigo, nome, descricao, structure, disciplinas, gradeTemplates, branding, avaliacao, permitirImpressao, certificado,
         avaliacoes, biblioteca, questoes, turmasModelo: turmas, avisos,
+        origem: { tipo: origem.tipo === 'material-externo' ? 'material-externo' : 'pacote-iclass', ...(perfil ? { perfil } : {}) },
         exportadoEm: Number.isFinite(manifest.exportadoEm) ? manifest.exportadoEm : null,
         versaoApp: typeof manifest.versaoApp === 'string' ? manifest.versaoApp.slice(0, 40) : '',
         versao: manifest.versao,
@@ -1335,15 +1348,19 @@ function legacyMembersWarning(item) {
 }
 
 // Prévia: confere o pacote inteiro (cada arquivo com o sha256) sem gravar nada e diz o
-// que a importação faria com o código sugerido.
+// que a importação faria com o código sugerido ou, com options.destino { courseId }, no
+// curso que já existe (destino: módulos, disciplinas e turmas em que as apostilas novas
+// começam bloqueadas; sem sugestão de código nem turmas modelo).
 async function previewCoursePackage(input, options = {}) {
     const memory = options.memory || require('../database.js').memory;
     const dirs = contentDirs(options);
+    const target = options.destino ? refuseOn(resolveTargetCourse(memory, options.destino)) : null;
     const pkg = await readCoursePackage(input, { verifyFiles: true, keepContentText: true });
     const data = packageData(pkg.manifest);
-    const suggestedId = suggestCourseId(memory, data.codigo, dirs.archiveDir);
-    const plan = planImport(memory, data, pkg.files, { newId: suggestedId, ...dirs });
-    const cursoExiste = (memory?.courses || []).some(course => course && String(course.id).toLowerCase() === String(data.codigo).toLowerCase());
+    const suggestedId = target ? null : suggestCourseId(memory, data.codigo, dirs.archiveDir);
+    const plan = planImport(memory, data, pkg.files, { newId: target ? target.keySuffix : suggestedId, ...dirs });
+    const into = target ? refuseOn(planIntoCourse(memory, target.course, data, plan.remapped)) : null;
+    const cursoExiste = !into && (memory?.courses || []).some(course => course && String(course.id).toLowerCase() === String(data.codigo).toLowerCase());
     const avisos = [...data.avisos];
     if (data.foraDoPacote) {
         const nomes = data.foraDoPacoteNomes.length ? ` (${data.foraDoPacoteNomes.join(', ')}${data.foraDoPacote > data.foraDoPacoteNomes.length ? ', ...' : ''})` : '';
@@ -1358,12 +1375,15 @@ async function previewCoursePackage(input, options = {}) {
             : `${data.avaliacoesForaDoPacote.length} avaliações estão na estrutura do curso, mas não existiam na instalação de origem e não vieram no pacote (${nomes}): as unidades chegam sem as questões.`);
     }
     if (plan.naoCitados.length) avisos.push(notCitedWarning(plan.naoCitados));
-    const turmasComAlunos = classesWithLegacyMembers(memory, data.turmasModelo, belongsToClassFn(options));
+    const turmasComAlunos = into ? [] : classesWithLegacyMembers(memory, data.turmasModelo, belongsToClassFn(options));
     turmasComAlunos.forEach(item => avisos.push(legacyMembersWarning(item)));
+    if (into) avisos.push(...into.avisos);
     return {
         sha256: pkg.sha256,
         versaoFormato: data.versao,
         resumo: { codigo: data.codigo, nome: data.nome, descricao: data.descricao, exportadoEm: data.exportadoEm, versaoApp: data.versaoApp },
+        origem: data.origem,
+        ...(into ? { destino: intoCourseSummary(into, data.structure) } : {}),
         contagens: countsOf(data, pkg.files, plan.naoCitados),
         conflitos: {
             cursoExiste,
@@ -1375,8 +1395,8 @@ async function previewCoursePackage(input, options = {}) {
             arquivosNaoCitados: plan.naoCitados.length,
             exemplos: plan.renamedKeys.slice(0, 10),
         },
-        sugestao: { newId: suggestedId, newName: data.nome || suggestedId },
-        turmasModelo: data.turmasModelo.map(cls => cls.name),
+        sugestao: into ? null : { newId: suggestedId, newName: data.nome || suggestedId },
+        turmasModelo: into ? [] : data.turmasModelo.map(cls => cls.name),
         // Turmas modelo que não serão criadas (alunos antigos entrariam nelas).
         turmasModeloComAlunos: turmasComAlunos,
         avisos,
@@ -1425,38 +1445,37 @@ function linkNoOverwrite(source, dest) {
     }
 }
 
-function newLibraryId(index) {
-    return `lib_${Date.now()}_${index}_${crypto.randomBytes(3).toString('hex')}`;
-}
-
-function newBankKey(index) {
-    return `qb_${Date.now()}_pac${index}_${crypto.randomBytes(3).toString('hex')}`;
-}
-
 // Importa o pacote: { memory, newId, newName, schoolId, incluirTurmasModelo, actorEmail,
-// expectedSha256, contentDir, uploadsDir, now }. Confere tudo, grava os arquivos (link
-// a partir da pasta temporária, nunca por cima) e acrescenta à memória o curso, as
-// turmas modelo, as avaliações, a biblioteca e as questões. Quem chama grava o banco e,
-// se a gravação falhar, chama undo() (tira da memória e apaga os arquivos novos).
-// Devolve { course, classes, contagens, renomeadas, arquivosRenomeados,
-// arquivosReaproveitados, arquivosNaoCitados, origem, turmasPuladas, avisos, sha256,
-// undo }. Turma modelo em
-// que alunos antigos entrariam (classesWithLegacyMembers) não é criada e vai em
+// expectedSha256, contentDir, uploadsDir, now } para um curso novo, ou { memory, destino:
+// { courseId }, actorEmail, expectedSha256, ... } para dentro de um curso que já existe
+// (coursePackageTarget.js; newId, newName, schoolId e incluirTurmasModelo não valem). Confere
+// tudo, grava os arquivos (link a partir da pasta temporária, nunca por cima) e acrescenta à
+// memória o curso (ou os módulos no curso de destino), as turmas modelo, as avaliações, a
+// biblioteca e as questões. Quem chama grava o banco e, se a gravação falhar, chama undo()
+// (tira da memória e apaga os arquivos novos). Devolve { course, classes, contagens,
+// renomeadas, arquivosRenomeados, arquivosReaproveitados, arquivosNaoCitados, origem,
+// turmasPuladas, avisos, sha256, undo } e, com destino, também destino (o resumo). Turma
+// modelo em que alunos antigos entrariam (classesWithLegacyMembers) não é criada e vai em
 // turmasPuladas, com o aviso.
 async function importCoursePackage(input, options = {}) {
     const memory = options.memory || require('../database.js').memory;
     const dirs = contentDirs(options);
     const now = options.now || Date.now();
-    const newId = String(options.newId || '').trim();
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(newId) || isInheritedKey(newId)) {
-        throw refuse('O código do curso aceita só letras sem acento, números, "-" e "_", com até 64 caracteres.', { field: 'newId' });
-    }
-    const newName = String(options.newName || '').trim();
-    if (!newName || newName.length > 120) throw refuse('O nome do curso precisa ter de 1 a 120 caracteres.', { field: 'newName' });
+    const intoCourse = options.destino !== undefined && options.destino !== null;
+    const newId = intoCourse ? '' : String(options.newId || '').trim();
+    const newName = intoCourse ? '' : String(options.newName || '').trim();
     const courseExists = () => (memory.courses || []).some(course => course && String(course.id).toLowerCase() === newId.toLowerCase());
-    if (courseExists()) throw refuse('Já existe um curso com esse código.', { field: 'newId', code: 'course_exists' });
-    if (archivedCourseReservations(dirs.archiveDir).ids.has(newId.toLowerCase())) {
-        throw refuse('Já existe um curso excluído com esse código em Cursos excluídos. Escolha outro código (ou restaure o curso excluído).', { field: 'newId', code: 'course_exists' });
+    if (intoCourse) {
+        refuseOn(resolveTargetCourse(memory, options.destino));
+    } else {
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(newId) || isInheritedKey(newId)) {
+            throw refuse('O código do curso aceita só letras sem acento, números, "-" e "_", com até 64 caracteres.', { field: 'newId' });
+        }
+        if (!newName || newName.length > 120) throw refuse('O nome do curso precisa ter de 1 a 120 caracteres.', { field: 'newName' });
+        if (courseExists()) throw refuse('Já existe um curso com esse código.', { field: 'newId', code: 'course_exists' });
+        if (archivedCourseReservations(dirs.archiveDir).ids.has(newId.toLowerCase())) {
+            throw refuse('Já existe um curso excluído com esse código em Cursos excluídos. Escolha outro código (ou restaure o curso excluído).', { field: 'newId', code: 'course_exists' });
+        }
     }
 
     cleanStaleStaging(dirs, now);
@@ -1486,9 +1505,12 @@ async function importCoursePackage(input, options = {}) {
         }
         const data = packageData(pkg.manifest);
 
-        // Daqui até o fim tudo é síncrono: o plano vale para a memória que vai ser alterada.
-        if (courseExists()) throw refuse('Já existe um curso com esse código.', { field: 'newId', code: 'course_exists' });
-        const plan = planImport(memory, data, pkg.files, { newId, ...dirs, textOf: file => fs.readFileSync(file.staged, 'utf8') });
+        // Daqui até o fim tudo é síncrono: o plano vale para a memória que vai ser alterada
+        // (o curso de destino é procurado de novo: pode ter sido excluído durante a leitura).
+        const target = intoCourse ? refuseOn(resolveTargetCourse(memory, options.destino)) : null;
+        if (!target && courseExists()) throw refuse('Já existe um curso com esse código.', { field: 'newId', code: 'course_exists' });
+        const plan = planImport(memory, data, pkg.files, { newId: target ? target.keySuffix : newId, ...dirs, textOf: file => fs.readFileSync(file.staged, 'utf8') });
+        const into = target ? refuseOn(planIntoCourse(memory, target.course, data, plan.remapped)) : null;
 
         // Arquivos: o .md com as referências reescritas; o resto como veio.
         for (const write of plan.writes) {
@@ -1510,12 +1532,60 @@ async function importCoursePackage(input, options = {}) {
 
         const { remapped, keyFor } = plan;
         const maps = plan.maps;
+        const structure = rewriteValue(remapped.course.structure, maps);
+        const actor = options.actorEmail || 'Administrador';
+        const records = buildImportRecords(data, {
+            keyFor,
+            evaluationKeys: remapped.evaluationKeys,
+            rewrite: value => rewriteValue(value, maps),
+            uploads: maps.uploads,
+            courseId: target ? String(target.course.id) : newId,
+            ...(into ? { moduleIdFor: into.moduleIdFor } : {}),
+            actor,
+            now,
+            bankKeys: new Set((memory.questionBank || []).filter(Boolean).map(item => item.key)),
+        });
+        const avisos = [...data.avisos];
+        if (plan.naoCitados.length) avisos.push(notCitedWarning(plan.naoCitados));
+        const outcome = {
+            renomeadas: plan.renamedKeys,
+            arquivosRenomeados: plan.renamedFiles,
+            arquivosReaproveitados: plan.reaproveitados,
+            arquivosNaoCitados: plan.naoCitados,
+            origem: { codigo: data.codigo, nome: data.nome, versaoFormato: data.versao, versaoApp: data.versaoApp, ...data.origem },
+            sha256: pkg.sha256,
+        };
+        // Os arquivos novos passam do catch para o undo() de quem chama.
+        const takeFiles = () => {
+            const createdFiles = created.splice(0);
+            const createdFolders = createdDirs.splice(0);
+            return () => { created.push(...createdFiles); createdDirs.push(...createdFolders); removeCreated(); };
+        };
+
+        if (into) {
+            // Memória (uma vez, sem await no meio): os módulos, as disciplinas e o bloqueio nas
+            // turmas do curso de destino, e os registros novos.
+            const applied = applyIntoCourse(memory, into, structure);
+            const removeRecords = addImportRecords(memory, records);
+            const removeFiles = takeFiles();
+            return {
+                ...outcome,
+                course: applied.course,
+                classes: [],
+                turmasPuladas: [],
+                contagens: { ...countsOf(data, pkg.files, plan.naoCitados), turmasModelo: 0 },
+                destino: intoCourseSummary(into, structure),
+                avisos: [...avisos, ...into.avisos],
+                undo: () => { applied.undo(); removeRecords(); removeFiles(); },
+            };
+        }
+
         const course = {
             id: newId,
             name: newName,
             description: data.descricao,
             schoolId: options.schoolId || 'escola_default',
-            structure: rewriteValue(remapped.course.structure, maps),
+            structure,
             status: 'active',
             deleted: false,
             deletedAt: null,
@@ -1524,80 +1594,14 @@ async function importCoursePackage(input, options = {}) {
         if (data.disciplinas) course.disciplinas = data.disciplinas;
         if (data.gradeTemplates) course.gradeTemplates = data.gradeTemplates;
         if (data.branding) course.branding = rewriteValue(data.branding, maps);
-        if (data.avaliacao) course.avaliacao = { ...data.avaliacao, atualizadoEm: now, atualizadoPor: options.actorEmail || 'Administrador' };
+        if (data.avaliacao) course.avaliacao = { ...data.avaliacao, atualizadoEm: now, atualizadoPor: actor };
         if (typeof data.permitirImpressao === 'boolean') course.permitirImpressao = data.permitirImpressao;
         if (data.certificado) course.certificado = { ...data.certificado };
-
-        // Questões do banco: chave nova; a da avaliação que veio do banco (bankKey com a
-        // referência do pacote) passa a apontar para ela.
-        const actor = options.actorEmail || 'Administrador';
-        const nowIso = new Date(now).toISOString();
-        const refToKey = new Map();
-        const existingBankKeys = new Set((memory.questionBank || []).filter(Boolean).map(item => item.key));
-        const questions = data.questoes.map((raw, index) => {
-            const { ref, ...item } = raw;
-            let key = newBankKey(index);
-            while (existingBankKeys.has(key)) key = newBankKey(index);
-            existingBankKeys.add(key);
-            if (ref) refToKey.set(ref, key);
-            const sourceExamKey = typeof item.sourceExamKey === 'string' ? keyFor(item.sourceExamKey) : null;
-            return rewriteValue({ key, ...item, sourceExamKey: sourceExamKey || null, author: actor, revision: 1, createdAt: nowIso, updatedAt: nowIso, updatedBy: actor }, maps);
-        });
-
-        const evaluations = {};
-        Object.entries(data.avaliacoes).forEach(([oldKey, evaluation]) => {
-            const key = remapped.evaluationKeys.get(oldKey);
-            if (!key) return; // avaliação que a estrutura não usa: fica de fora
-            const copy = rewriteValue(evaluation, maps);
-            copy.key = key;
-            if (typeof copy.sourceEvaluationKey === 'string') {
-                const mapped = keyFor(copy.sourceEvaluationKey);
-                if (mapped) copy.sourceEvaluationKey = mapped; else delete copy.sourceEvaluationKey;
-            }
-            (copy.questions || []).forEach(question => {
-                if (question.bankKey === undefined) return;
-                if (refToKey.has(question.bankKey)) question.bankKey = refToKey.get(question.bankKey);
-                else delete question.bankKey;
-            });
-            evaluations[key] = copy;
-        });
-
-        const library = data.biblioteca.map((entry, index) => {
-            const copy = rewriteValue(entry, maps);
-            const out = {
-                id: newLibraryId(index),
-                kind: copy.kind,
-                courseId: newId,
-                studentClass: '',
-                moduleId: typeof copy.moduleId === 'string' ? copy.moduleId.slice(0, 200) : '',
-                name: String(copy.name || copy.originalName || copy.filename || copy.url || 'Material').slice(0, 200),
-                description: typeof copy.description === 'string' ? copy.description.slice(0, 500) : '',
-                tags: Array.isArray(copy.tags) ? copy.tags.filter(tag => typeof tag === 'string').map(tag => tag.slice(0, 60)).slice(0, 30) : [],
-                type: typeof copy.type === 'string' ? copy.type.slice(0, 20) : (copy.kind === 'link' ? 'link' : 'file'),
-                size: Number.isSafeInteger(copy.size) && copy.size >= 0 ? copy.size : 0,
-                author: actor,
-                createdAt: now,
-                updatedAt: now,
-            };
-            if (copy.kind === 'link') {
-                out.url = copy.url;
-            } else {
-                const name = maps.uploads.get(entry.filename) || entry.filename;
-                out.filename = name;
-                out.url = `/uploads/${name}`;
-                out.originalName = typeof copy.originalName === 'string' ? copy.originalName.slice(0, 255) : name;
-                out.ext = path.extname(name).toLowerCase();
-            }
-            if (copy.hidden === true) out.hidden = true;
-            return out;
-        });
 
         // Turmas modelo (opcional): nome, período e grade, sem alunos; a liberação começa
         // como numa turma nova (apostilas liberadas, avaliações e gabaritos fechados).
         const classes = [];
         const turmasPuladas = [];
-        const avisos = [...data.avisos];
-        if (plan.naoCitados.length) avisos.push(notCitedWarning(plan.naoCitados));
         if (options.incluirTurmasModelo) {
             const skipped = new Set();
             classesWithLegacyMembers(memory, data.turmasModelo, belongsToClassFn(options)).forEach(item => {
@@ -1635,42 +1639,18 @@ async function importCoursePackage(input, options = {}) {
         // Memória (uma vez, sem await no meio).
         if (!Array.isArray(memory.courses)) memory.courses = [];
         if (!Array.isArray(memory.classes)) memory.classes = [];
-        if (!memory.evaluations || typeof memory.evaluations !== 'object') memory.evaluations = {};
-        if (!Array.isArray(memory.library)) memory.library = [];
-        if (!Array.isArray(memory.questionBank)) memory.questionBank = [];
         memory.courses.push(course);
         memory.classes.push(...classes);
-        Object.assign(memory.evaluations, evaluations);
-        memory.library.push(...library);
-        memory.questionBank.push(...questions);
-
-        const createdFiles = created.splice(0);
-        const createdFolders = createdDirs.splice(0);
+        const removeRecords = addImportRecords(memory, records);
+        const removeFiles = takeFiles();
         const undo = () => {
             memory.courses = memory.courses.filter(item => item !== course);
             memory.classes = memory.classes.filter(item => !classes.includes(item));
-            Object.keys(evaluations).forEach(key => { if (memory.evaluations[key] === evaluations[key]) delete memory.evaluations[key]; });
-            memory.library = memory.library.filter(item => !library.includes(item));
-            memory.questionBank = memory.questionBank.filter(item => !questions.includes(item));
-            created.push(...createdFiles);
-            createdDirs.push(...createdFolders);
-            removeCreated();
+            removeRecords();
+            removeFiles();
         };
         const contagens = { ...countsOf(data, pkg.files, plan.naoCitados), turmasModelo: classes.length };
-        return {
-            course,
-            classes,
-            contagens,
-            renomeadas: plan.renamedKeys,
-            arquivosRenomeados: plan.renamedFiles,
-            arquivosReaproveitados: plan.reaproveitados,
-            arquivosNaoCitados: plan.naoCitados,
-            origem: { codigo: data.codigo, nome: data.nome, versaoFormato: data.versao, versaoApp: data.versaoApp },
-            turmasPuladas,
-            avisos,
-            sha256: pkg.sha256,
-            undo,
-        };
+        return { ...outcome, course, classes, contagens, turmasPuladas, avisos, undo };
     } catch (error) {
         removeCreated();
         throw error;
