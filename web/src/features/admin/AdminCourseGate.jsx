@@ -4,6 +4,7 @@ import { ArrowRight, BookOpen, Clock3, Search, Star, Users } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody } from '../../components/ui/Card'
 import { PageState } from '../../components/ui/PageState'
+import { PageLoading } from '../../components/ui/PageLoading'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useApi } from '../../hooks/useApi'
 import { compareText, matchesSearch } from '../../lib/textSearch'
@@ -125,8 +126,11 @@ export function AdminCourseGate({ children }) {
   const activeItem = workspace ? allItems.find(item => item.cls && item.course.id === workspace.courseId && item.cls.name === workspace.className) : null
   const institutionPage = isInstitutionPath(pathname)
   // Com o portão à vista, a aba diz "Escolher curso e turma · Escola" (a casca, que ainda vê
-  // a turma guardada, diria o nome da tela pedida).
-  usePageTitle(!activeItem && !institutionPage ? GATE_TITLE : '')
+  // a turma guardada, diria o nome da tela pedida). Só depois que a lista de cursos chega: o
+  // portão monta de novo a cada troca de tela (key do AppShell) e, enquanto a lista carrega,
+  // ainda não sabe se a turma guardada vale; a aba piscava "Escolher curso e turma" antes do
+  // nome de cada tela da turma (B2, ajuste 2). Sem turma guardada, a casca já dá esse título.
+  usePageTitle(!activeItem && !institutionPage && !courses.loading ? GATE_TITLE : '')
 
   useEffect(() => {
     if (!workspace || courses.loading) return
@@ -145,6 +149,12 @@ export function AdminCourseGate({ children }) {
 
   if (activeItem) return children
   if (institutionPage) return children
+  // Turma guardada e a lista de cursos ainda a caminho (o portão monta de novo a cada troca de
+  // tela, pela key do AppShell): "Carregando..." no lugar da página, sem o portão (B2, ajuste
+  // 2). Antes o portão aparecia por um instante a cada tela da turma, e o foco do useRouteFocus
+  // passava pelo h1 "Escolher curso e turma" antes do h1 da tela (o leitor de tela lia os
+  // dois). Se a turma guardada não estiver na lista que chegar, aí sim aparece o portão.
+  if (workspace && courses.loading) return <PageContainer size="padrao"><PageLoading /></PageContainer>
 
   const schoolMap = new Map((schools.data || []).map(school => [school.id, school.name]))
   const favorites = pref('gate.favorites', [])

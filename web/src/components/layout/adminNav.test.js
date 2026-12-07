@@ -24,6 +24,12 @@ const EXCECOES_H1 = {
 // ao menu, que o teste também confere.
 const H1_POR_PAGETITLEFOR = ['/avisos', '/escolas']
 
+// Páginas filhas com o registro no h1 (h1DoRegistro) que ainda não desenham h1 nenhum: só a
+// ficha do aluno, até a ficha única do A15 (trilha A, depois da J1). Esta lista só diminui.
+const SEM_H1 = {
+  '/alunos/:id': 'AlunoDetailPage.jsx', // a casca põe o foco no <main> e anuncia o título
+}
+
 // --- Leitura do App.jsx: rota do AppShell → arquivo da tela ---------------------------
 const WRAPPERS = new Set(['RequireAdminPath', 'RequireAdministrator', 'RequireRole', 'Navigate', 'Suspense'])
 
@@ -98,6 +104,13 @@ export function h1Titles(rawSource) {
   return found.map((item) => ('literal' in item ? item.literal : resolveExpression(item.expression))).filter(Boolean)
 }
 
+// A tela desenha um h1: PageHeader ou *PageFrame com title (o h1 sai do title) ou <h1> cru.
+function drawsH1(rawSource) {
+  const source = lf(rawSource)
+  if (/<h1\b/.test(source)) return true
+  return [...source.matchAll(/<(PageHeader|\w+PageFrame)\b/g)].some((tag) => /\stitle=/.test(source.slice(tag.index, tag.index + 600)))
+}
+
 const ROUTES = adminRoutes()
 function sourceOf(path) {
   const route = ROUTES.find((entry) => entry.path === path)
@@ -137,6 +150,24 @@ describe('[UC-NAV-001] o h1 de cada tela do menu é o nome do menu (UXI-13)', ()
       const { file, source } = sourceOf(page.path)
       expect(h1Titles(source), `${file}: o h1 tem de ser "${page.title}"`).toContain(page.title)
     }
+  })
+
+  // B2, ajuste 2: o comentário do adminNav.js dizia que os resultados do aluno também não
+  // tinham h1, mas têm (o nome do aluno, no ResultPageFrame). Quem não tem é só a ficha.
+  it('páginas filhas com o registro no h1 desenham um h1; só a ficha do aluno ainda não, até o A15 (a lista só diminui)', () => {
+    const doRegistro = PAGINAS_FILHAS.filter((page) => page.h1DoRegistro)
+    expect(doRegistro.map((page) => page.path)).toEqual(expect.arrayContaining(['/resultados/aluno/:studentId', '/alunos/:id', '/diretorio/:id', '/admins/:email', '/escolas/:id', '/tarefas/:id']))
+    expect(Object.keys(SEM_H1)).toEqual(['/alunos/:id'])
+    for (const page of doRegistro) {
+      const { file, source } = sourceOf(page.path)
+      if (SEM_H1[page.path]) {
+        expect(file).toContain(SEM_H1[page.path])
+        continue
+      }
+      expect(drawsH1(source), `${file}: a página ${page.path} tem de desenhar um h1 (PageHeader title, *PageFrame title ou <h1>)`).toBe(true)
+    }
+    expect(drawsH1('<ResultPageFrame\n  title={student.name}\n  backLabel="Voltar">')).toBe(true)
+    expect(drawsH1('<Card title="Não é h1" /><PageHeader subtitle="sem título" />')).toBe(false)
   })
 
   it('exceções só do Editor, da Biblioteca, de Alunos e do Diretório, até o A15 (a lista só diminui)', () => {
