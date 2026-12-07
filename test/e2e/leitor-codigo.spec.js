@@ -78,6 +78,23 @@ async function entrarComoAluno(browser, options = MOBILE) {
     return { context, page };
 }
 
+// Texto da área de transferência com o fim de linha do Linux: no Windows, o navegador
+// devolve o texto copiado com \r\n no lugar de \n (o código copiado é o mesmo).
+async function textoCopiado(page) {
+    return (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
+}
+
+// A área de transferência como a do Windows (\r\n no fim de cada linha), para o teste
+// conferir no Linux o que o leitor copia sem depender do fim de linha do sistema.
+async function areaDeTransferenciaDoWindows(context) {
+    await context.addInitScript(() => {
+        const ler = Clipboard.prototype.readText;
+        Clipboard.prototype.readText = async function readText() {
+            return (await ler.call(this)).replace(/\r?\n/g, '\r\n');
+        };
+    });
+}
+
 async function abrirUnidade(page) {
     await page.goto(`/aluno/modulos?unidade=${UNIT}`);
     await expect(page.locator('article.prose-iclass h1')).toHaveText('Código na apostila', { timeout: 15000 });
@@ -118,6 +135,7 @@ test('[UC-CONTEUDO-003] código realçado com "Linguagem · Copiar" no celular, 
     const { context, page } = await entrarComoAluno(browser);
     try {
         await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await areaDeTransferenciaDoWindows(context);
         await abrirUnidade(page);
         const article = page.locator('article.prose-iclass');
 
@@ -148,14 +166,14 @@ test('[UC-CONTEUDO-003] código realçado com "Linguagem · Copiar" no celular, 
         await copiar.focus();
         await page.keyboard.press('Enter');
         await expect(copiar).toHaveAttribute('data-estado', 'copiado');
-        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PYTHON);
+        expect(await textoCopiado(page)).toBe(PYTHON);
         await expect(page.getByTestId('anunciador-polite')).toHaveText('Código Python copiado.');
         await expect(copiar).toHaveAttribute('data-estado', 'pronto', { timeout: 5000 });
 
         // O botão dentro do item de lista copia sem abrir a anotação do item.
         await page.getByRole('button', { name: 'Copiar código Bash' }).click();
         await expect(page.getByRole('dialog')).toHaveCount(0);
-        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('echo "$HOME" # pasta do usuário');
+        expect(await textoCopiado(page)).toBe('echo "$HOME" # pasta do usuário');
 
         // Nem a página nem o <main> rolam para o lado.
         const larguras = await page.evaluate(() => {

@@ -9,7 +9,7 @@
 // - formulaHtml, que o markdownToHtml do modo leitor chama para cada fórmula.
 // Se um dia entrar o KaTeX (pergunta 4 do Alan), a troca fica só dentro deste arquivo.
 //
-// Regra do cifrão (a do pandoc, com travas a mais para o "R$" e para a planilha):
+// Regra do cifrão (a do pandoc, com duas travas: o cifrão de dinheiro e a planilha):
 // - '$' abre só se o caractere de antes não for letra nem número (o "R$10" e o "US$5" não
 //   abrem) e o de depois não for espaço (o "R$ 10" não abre) nem um sinal que nenhuma
 //   fórmula tem no começo: ) ] } , . ; : ! ? / % (o "dólar ($)" e o "$/h" não abrem);
@@ -18,25 +18,17 @@
 //   "$HOME/$USER" de fora das crases também não); diferente do pandoc, o primeiro '$'
 //   depois do de abrir tem de fechar, senão não há fórmula (o '$A$1' do Excel escrito fora
 //   de crases nunca vira fórmula com um '$' de linhas abaixo);
-// - o '$' de moeda (uma a três maiúsculas coladas nele depois de espaço ou parêntese, como
-//   em "para R$", "(US$") fecha só quando a fórmula tem sinal de conta (\ ^ _ = + - * /
-//   < > { }), parênteses que abrem antes de fechar, nenhuma palavra comum (duas ou mais
-//   minúsculas seguidas fora de um comando \) e não vem um número logo depois ("de $5
-//   para R$ 10", "dólar ($US) ou real (R$)" e "=$B2*C2 para ter o valor em R$" ficam
-//   texto; "$V = I R$" e "$U/R$" são fórmula);
-// - o '$' colado numa sigla de moeda (CURRENCY_SIGNS: "R$", "US$", "Kz$", "BRL$"; a letra
-//   solta que também é unidade ou grandeza, como A, C, S, V, fica de fora) nunca fecha o
-//   trecho que tem palavra ou sigla de duas ou mais letras ("$SOMA(B2:B5) = R$",
-//   "$PU*3 = R$", "$QTD*PRECO = R$", "$US 10 * 5,2 = R$", "$USD = 5,20 BRL$"), que começa
-//   com número ou sinal e número ("o kit sai por $10*3 (R$)", "$1 = R$", "$-5 + 2 = R$",
-//   "$1 = 5,20 R$") ou com referência de célula ("$B2*C2=R$"): é preço, câmbio ou planilha.
-//   A sigla colada no número só conta com igualdade no trecho ("$2R$" é o dobro de R e
-//   "$1 = 5,20R$" é câmbio), e a que também é a letra das "células" do trecho é a grandeza
-//   ("$R1 + R2 = R$"). Só fecha quando o trecho tem cara de LaTeX, com comando \, ^ ou _
-//   ("$2\pi R$", "$10^3 R$"). O trecho só de letras soltas e números ("$V = I R$",
-//   "$x*2=R$") segue a regra do '$' de moeda de cima: a fórmula de verdade e a planilha
-//   escrita com variável têm a mesma cara. A unidade de medida não é moeda: "$60 Hz$",
-//   "$4,7 kΩ$", "$100 kW$", "$10 cm$" e "$1 kΩ + 2 kΩ = 3 kΩ$" são fórmula;
+// - cifrão de dinheiro (subetapa Atx da fase 4, no lugar das heurísticas de preço, câmbio e
+//   planilha do AG7): o '$' colado numa sigla de moeda (R$, US$, A$, C$, Kz$, BRL$... a
+//   lista CURRENCY_SIGNS; a sigla é a letra ou as letras logo antes do '$', depois de algo
+//   que não é letra, como em "=R$", "3R$" ou " US$") nunca abre nem fecha fórmula. Só duas
+//   exceções, as duas sem dúvida: o trecho que é só a sigla ("a resistência $R$", "o ponto
+//   $A$") e o trecho com cara de LaTeX, com comando de barra, ^ ou _ ("$V = I \cdot R$",
+//   "$x^2 + R$", "$R_1 + R$"). Assim "$x*2=R$", "$10 * 3R$" e "$= 5 + 5 = R$" são texto, e
+//   a fórmula que termina em R, A ou C sem comando se escreve com ele: "$V = I \cdot R$",
+//   "$\frac{U}{R}$", "$2 \cdot R$" (ou com a letra entre chaves: "$2{R}$"). O cifrão que
+//   fica em dúvida, a importação avisa (ambiguousDollarSpans: 'cifrão ambíguo', escreva
+//   \$). A unidade de medida não é moeda: "$60 Hz$", "$4,7 kΩ$", "$10 cm$" são fórmula;
 // - '$' colado em letra nunca abre, nem o segundo cifrão de um '$$' ("R$$5" é o "R$5"
 //   com um cifrão a mais);
 // - depois de um sinal de conta de planilha (= + - * / ^ & ; : ! < >), o '$' seguido de
@@ -72,31 +64,18 @@ const LETTER_RE = /\p{L}/u
 
 // Sinais que não começam fórmula: quem escreve "dólar ($)" ou "$/h" fala da moeda.
 const NOT_FORMULA_START = ')]},.;:!?/%'
-// Moeda colada no '$' de fechar: "para R$", "(US$", "em C$".
-const CURRENCY_END_RE = /[\s([{"'“‘,;:]\p{Lu}{1,3}$/u
-const MATH_SIGNAL_RE = /[\\^_=+\-*/<>{}]/
-// Sigla de moeda colada no '$' de fechar: uma a três letras depois de qualquer coisa que
-// não seja letra ("=R$", "*US$", " R$", "= Kz$", "5,20R$"), se for uma das siglas de
-// CURRENCY_SIGNS. O 'R' é a única letra solta da lista: A (ampere), C, S, N, J, T, U e V são
-// também unidade ou grandeza ("$10 A + 5 A = 15 A$" é fórmula). Unidade com minúscula
-// ("Hz", "kW", "mA", "kΩ", "cm") nunca é moeda.
+// Sigla de moeda colada no '$': a letra ou as letras (uma a três) logo antes dele, depois de
+// algo que não é letra ("=R$", "*US$", " R$", "= Kz$", "5,20R$", "3R$"), se for uma das
+// siglas de CURRENCY_SIGNS. Unidade de medida ("Hz", "kW", "mA", "kΩ", "cm") e grandeza
+// que não é moeda (V, I, U, P...) ficam de fora.
 const CURRENCY_TOKEN_END_RE = /(^|[^\p{L}_\\])(\p{L}{1,3})$/u
 const CURRENCY_SIGNS = new Set([
-  'R', 'US', 'AU', 'CA', 'NZ', 'HK', 'SG', 'NT', 'MX', 'Mex', 'RD', 'Bs', 'Kz', 'KZ', 'kr', 'KR',
+  'R', 'US', 'A', 'C', 'AU', 'CA', 'NZ', 'HK', 'SG', 'NT', 'MX', 'Mex', 'RD', 'Bs', 'Kz', 'KZ', 'kr', 'KR',
   'USD', 'BRL', 'EUR', 'AUD', 'CAD', 'NZD', 'HKD', 'SGD', 'MXN', 'ARS', 'CLP', 'COP', 'UYU',
   'PYG', 'BOB', 'PEN', 'GBP', 'JPY', 'CNY', 'AOA', 'MZN', 'CVE',
 ])
-// Palavra ou sigla de duas letras ou mais ("SOMA", "PU", "QTD", "US"): na fórmula as letras
-// são soltas ("V = I R") ou vêm de comando \ (que sai antes de procurar).
-const LETTER_RUN_RE = /\p{L}{2,}/u
-const NUMBER_START_RE = /^[\s([{]*[+\-−±]?\s*[0-9]/
-const CELL_START_RE = /^[\s([{]*[=+\-]?\s*\p{Lu}{1,3}[0-9]/u
+// Cara de LaTeX: comando de barra (\cdot, \frac), ^ ou _.
 const TEX_EVIDENCE_RE = /\\[a-zA-Z]|[\^_]/
-const PRICE_AFTER_RE = /^[ \t\u00a0]*[0-9]/
-// Palavra comum dentro da "fórmula" ("para", "em", "frete"): os comandos (\cdot, \frac)
-// saem antes de procurar.
-const TEX_COMMAND_RE = /\\[a-zA-Z]+/g
-const COMMON_WORD_RE = /\p{Ll}{2,}/u
 // Referência de célula logo depois do '$' ("$B2", "$AB$12") e os sinais de fórmula de
 // planilha que vêm antes dela ("=$B2", "+$C3", "!$A$1").
 const SHEET_PREV = '=+-*/^&;:!<>'
@@ -112,35 +91,17 @@ function canOpen(prevChar, rest, display) {
   return display || !SPACE_RE.test(nextChar)
 }
 
-// Parênteses e colchetes que fecham antes de abrir: "US) ou real (R" é texto.
-function bracketsOpenFirst(tex) {
-  let depth = 0
-  for (const char of tex) {
-    if (char === '(' || char === '[') depth += 1
-    else if (char === ')' || char === ']') {
-      if (depth === 0) return false
-      depth -= 1
-    }
-  }
-  return true
+// A sigla de moeda colada no fim de `text` (o que vem logo antes de um '$'), ou ''.
+export function currencySignBefore(text) {
+  const match = CURRENCY_TOKEN_END_RE.exec(String(text || ''))
+  return match && CURRENCY_SIGNS.has(match[2]) ? match[2] : ''
 }
 
-// O trecho entre os cifrões é preço, câmbio ou planilha que termina na sigla da moeda.
-function endsInCurrency(tex) {
-  const match = CURRENCY_TOKEN_END_RE.exec(tex)
-  if (!match) return false
-  const [, before, token] = match
-  if (!CURRENCY_SIGNS.has(token)) return false
-  if (TEX_EVIDENCE_RE.test(tex)) return false
-  // "$SOMA(B2:B5) = R$", "$PU*3 = R$", "$US 10 * 5,2 = R$", "$USD = 5,20 BRL$".
-  if (LETTER_RUN_RE.test(tex)) return true
-  if (NUMBER_START_RE.test(tex)) {
-    // Sigla colada no número ("5,20R$") só com igualdade no trecho: "$2R$" é o dobro de R.
-    return DIGIT_RE.test(before) ? tex.includes('=') : true
-  }
-  if (!CELL_START_RE.test(tex)) return false
-  // "$R1 + R2 = R$" é a fórmula da resistência: a sigla do fim é a letra das "células".
-  return !new RegExp(`(?:^|[^\\p{L}])${token}[0-9]`, 'u').test(tex)
+// O '$' de fechar depois de `tex` é de dinheiro: colado numa sigla de moeda, sem ser o trecho
+// só da sigla ("$R$") e sem cara de LaTeX ("$V = I \cdot R$").
+function closesOnCurrency(tex) {
+  const sign = currencySignBefore(tex)
+  return !!sign && tex.trim() !== sign && !TEX_EVIDENCE_RE.test(tex)
 }
 
 function canClose(src, index, width) {
@@ -150,14 +111,8 @@ function canClose(src, index, width) {
   if (width === 1 && SPACE_RE.test(before)) return false
   // Letra ou número logo depois: "$A:$C". O ordinal "$n$º" fecha.
   if (after && WORD_CHAR_RE.test(after) && !'ºª'.includes(after)) return false
-  const tex = src.slice(width, index)
-  // Preço, câmbio ou planilha que termina na moeda: "$10*3 (R$)", "$1=R$", "$B2*C2=R$".
-  if (endsInCurrency(tex)) return false
-  if (!CURRENCY_END_RE.test(tex)) return true
-  // '$' de moeda: só fecha com cara de conta, e nunca antes de um preço.
-  if (PRICE_AFTER_RE.test(src.slice(index + width))) return false
-  if (COMMON_WORD_RE.test(tex.replace(TEX_COMMAND_RE, ' '))) return false
-  return MATH_SIGNAL_RE.test(tex) && bracketsOpenFirst(tex)
+  // Cifrão de dinheiro: "$x*2=R$", "$10 * 3R$", "$USD = 5,20 BRL$".
+  return !closesOnCurrency(src.slice(width, index))
 }
 
 function acceptableTex(tex) {
@@ -195,6 +150,61 @@ export function findInlineMath(src, prevChar = '') {
     return { raw: text.slice(0, index + width), tex, display }
   }
   return null
+}
+
+// Trechos entre cifrões que parecem dinheiro (subetapa Atx da fase 4), para a importação
+// avisar 'cifrão ambíguo' e sugerir escrever \$. `text` é um trecho de texto já sem o
+// código (parágrafo, item de lista, célula). Para cada '$' que abre fórmula, olha o próximo
+// '$' (sem crase nem linha em branco no meio):
+// - colado numa sigla de moeda ("$x*2=R$", "$5 para R$ 10"): o leitor mostra como texto, mas
+//   quem escreveu pode ter querido a fórmula (o 'R' da resistência);
+// - fórmula que o leitor mostra com palavra de dinheiro dentro ("$10 reais + 5$").
+// O trecho com cara de LaTeX (comando de barra, ^ ou _) não é ambíguo. Devolve
+// [{ trecho, formula }] (formula: o leitor mostra o trecho como fórmula), no máximo `max`.
+const MONEY_WORD_RE = /(?:^|[^a-z])(?:reais|real|dolar|dolares|euros?|centavos?|precos?|custa|custam|custo|frete|desconto|troco|pagar|pago)(?:$|[^a-z])/
+const foldMoney = (value) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+// Fim da busca do '$' seguinte: linha em branco a partir do '\n' em `index`.
+function blankLineAt(text, index) {
+  let cursor = index + 1
+  while (text.charAt(cursor) === ' ' || text.charAt(cursor) === '\t') cursor += 1
+  return text.charAt(cursor) === '\n' || (text.charAt(cursor) === '\r' && text.charAt(cursor + 1) === '\n')
+}
+
+function nextDollar(text, from) {
+  const limit = Math.min(text.length, from + MATH_MAX_CHARS + 1)
+  for (let index = from; index < limit; index += 1) {
+    const char = text.charAt(index)
+    if (char === '\\') { index += 1; continue }
+    if (char === '`' || (char === '\n' && blankLineAt(text, index))) return -1
+    if (char === '$') return index
+  }
+  return -1
+}
+
+export function ambiguousDollarSpans(text, { max = 20 } = {}) {
+  const value = String(text || '')
+  const found = []
+  for (let index = value.indexOf('$'); index >= 0 && found.length < max; index = value.indexOf('$', index + 1)) {
+    const prev = value.charAt(index - 1)
+    if (prev === '\\' || prev === '$') continue
+    const display = value.charAt(index + 1) === '$'
+    const width = display ? 2 : 1
+    if (!canOpen(prev, value.slice(index + width, index + width + 8), display)) continue
+    const math = findInlineMath(value.slice(index), prev)
+    if (math) {
+      if (!TEX_EVIDENCE_RE.test(math.tex) && MONEY_WORD_RE.test(foldMoney(math.tex))) found.push({ trecho: math.raw, formula: true })
+      index += math.raw.length - 1
+      continue
+    }
+    const end = nextDollar(value, index + width)
+    if (end < 0) continue
+    if (closesOnCurrency(value.slice(index + width, end))) {
+      found.push({ trecho: value.slice(index, end + 1), formula: false })
+      index = end
+    }
+  }
+  return found
 }
 
 // Onde pode começar uma fórmula em `src` (para o start da extensão do marked): o primeiro

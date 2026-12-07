@@ -7,6 +7,7 @@
 import { PACKAGE_IMAGE_EXTENSIONS, extensionOf } from './zipWriter.js'
 import { bytesOf } from './sha256.js'
 import { compareOrdinal, compareText, normalizeSearch } from '../../../lib/textSearch.js'
+import { ambiguousDollarSpans } from '../../../lib/mathSubset.js'
 
 const IMAGE_EXTENSIONS = new Set(PACKAGE_IMAGE_EXTENSIONS)
 
@@ -161,79 +162,218 @@ const MOJIBAKE_PIECE = new RegExp(MOJIBAKE_PIECE_SOURCE, 'g')
 // acento, também conta).
 const HAS_MOJIBAKE = new RegExp(MOJIBAKE_PIECE_SOURCE)
 
+// Trecho ambíguo: a palavra em maiúsculas terminada em 'Ã' seguida de aspas que fecham,
+// reticências, travessão ou espaço fixo ('IRMÃ' e as aspas, no texto certo) tem os mesmos
+// caracteres de um 'Ô' (ou 'à', 'Ò', 'Ö'...) trocado no fim da palavra. Ele só é corrigido
+// quando o mesmo trecho (ou o texto inteiro, se ele todo estiver trocado) tem também um
+// trecho trocado sem dúvida; sozinho, fica como está (com o aviso de conferir).
+const AMBIGUOUS_AFTER = '\u201d\u2019\u00bb\u203a\u2026\u2013\u2014\u00a0'
+const UPPER_LETTER = /\p{Lu}/u
+const WORD_CHAR = /[\p{L}\p{N}]/u
+function isAmbiguousPiece(piece, before, after) {
+  return piece.length === 2 && piece[0] === '\u00c3' && AMBIGUOUS_AFTER.includes(piece[1])
+    && UPPER_LETTER.test(before) && !WORD_CHAR.test(after)
+}
+
+// Quantos trechos trocados o texto tem: { clear, ambiguous } (sem dúvida e ambíguos).
+function pieceCounts(text) {
+  const counts = { clear: 0, ambiguous: 0 }
+  const value = String(text)
+  value.replace(MOJIBAKE_PIECE, (piece, offset) => {
+    if (isAmbiguousPiece(piece, value.charAt(offset - 1), value.charAt(offset + piece.length))) counts.ambiguous += 1
+    else counts.clear += 1
+    return piece
+  })
+  return counts
+}
+
+// Letras acentuadas certas, fora dos trechos trocados.
+function genuineAccents(text) {
+  return (String(text).replace(MOJIBAKE_PIECE, ' ').match(/[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]/g) || []).length
+}
+
 // Texto com acentos certos e só alguns trechos trocados: mais letras acentuadas certas (fora
 // dos trechos trocados) que trechos trocados. Pode ser o texto que explica a troca e mostra o
-// exemplo trocado de propósito, ou um parágrafo colado de um arquivo com a codificação
-// trocada numa apostila que no resto está certa: quem decide é cada trecho (isSwappedPassage).
+// exemplo trocado de propósito, ou um trecho colado de um arquivo com a codificação trocada
+// numa apostila que no resto está certa: quem decide é cada trecho (isSwappedPassage).
 export function isMixedMojibake(text) {
   const pieces = (String(text).match(MOJIBAKE_PIECE) || []).length
-  if (!pieces) return false
-  const genuine = (String(text).replace(MOJIBAKE_PIECE, ' ').match(/[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]/g) || []).length
-  return genuine > pieces
+  return pieces > 0 && genuineAccents(text) > pieces
 }
 
 export const hasMojibake = (text) => HAS_MOJIBAKE.test(String(text))
+// Tem ao menos um trecho trocado sem dúvida (o ambíguo sozinho não conta).
+export const hasClearMojibake = (text) => pieceCounts(text).clear > 0
 
 // Trecho trocado sozinho entre aspas ('o "é" aparece como "<trocado>"'): o exemplo de quem
 // explica a troca, nunca corrigido num texto que no resto está certo.
 const QUOTED_PIECE_SOURCE = `["'\u201c\u2018\u00ab](?:${MOJIBAKE_PIECE_SOURCE})+["'\u201d\u2019\u00bb]`
+const QUOTED_PIECE = new RegExp(QUOTED_PIECE_SOURCE, 'g')
 const PASSAGE_PIECE = new RegExp(`(${QUOTED_PIECE_SOURCE})|${MOJIBAKE_PIECE_SOURCE}`, 'g')
-// Trecho que fala da própria troca de acentos (fica como está).
-const ENCODING_TALK = /utf-?8|latin-?1|iso-?8859|windows-?1252|codifica|encoding|mojibake|acentos? trocad/
+// Trecho que fala da própria troca de acentos.
+const ENCODING_TALK = /utf-?8|latin-?1|iso-?8859|windows-?1252|cp-?1252|codifica|encoding|charset|mojibake|acentos? (?:trocad|errad|estranh|quebrad)|caracteres? (?:trocad|errad|estranh|quebrad)/
 const INLINE_CODE = /`[^`\n]*`/g
 
-// Um trecho (parágrafo, título, célula, item de lista) colado de um arquivo com os acentos
-// trocados: tem trecho trocado fora do código e fora das aspas, não fala de codificação e não
-// tem mais acentos certos que trechos trocados.
+// Um trecho (parágrafo, título, célula, item de lista) com acentos trocados para corrigir:
+// tem um trecho trocado sem dúvida fora do código e fora das aspas. A palavra ou a frase
+// trocada num parágrafo certo também conta (é corrigida só ela, repairPassage). Fica como
+// está só o trecho que explica a troca: fala de codificação (UTF-8, Latin-1, 'acentos
+// trocados'...) E tem também acento certo. O parágrafo todo trocado que cita a codificação
+// não tem acento certo e é corrigido.
 export function isSwappedPassage(text) {
-  const plain = String(text).replace(INLINE_CODE, ' ').replace(new RegExp(QUOTED_PIECE_SOURCE, 'g'), ' ')
-  if (!HAS_MOJIBAKE.test(plain)) return false
-  if (ENCODING_TALK.test(normalizeSearch(plain))) return false
-  return !isMixedMojibake(plain)
+  const plain = String(text).replace(INLINE_CODE, ' ').replace(QUOTED_PIECE, ' ')
+  if (!pieceCounts(plain).clear) return false
+  return !(ENCODING_TALK.test(normalizeSearch(plain)) && genuineAccents(plain) > 0)
 }
 
 // Os trechos trocados de um trecho voltam certos, fora do código (`...`) e do exemplo entre
-// aspas; até três voltas (o texto que passou duas vezes pela troca).
-export function repairPassage(text) {
+// aspas; até três voltas (o texto que passou duas vezes pela troca). O trecho ambíguo
+// ('IRMÃ' e as aspas) só volta com { ambiguous: true }: quem chama já sabe que o trecho
+// inteiro está trocado.
+export function repairPassage(text, { ambiguous = false } = {}) {
   let current = String(text)
   for (let round = 0; round < 3; round += 1) {
     const next = current.split(/(`[^`\n]*`)/).map((part, index) => (index % 2
       ? part
-      : part.replace(PASSAGE_PIECE, (piece, quoted) => (quoted ? piece : (repairWhole(piece) ?? piece))))).join('')
+      : part.replace(PASSAGE_PIECE, (piece, quoted, offset) => {
+        if (quoted) return piece
+        if (!ambiguous && isAmbiguousPiece(piece, part.charAt(offset - 1), part.charAt(offset + piece.length))) return piece
+        return repairWhole(piece) ?? piece
+      }))).join('')
     if (next === current) break
     current = next
   }
   return current
 }
 
-// Texto (Markdown) com acentos certos e alguns trechos trocados: cada parágrafo (e cada
-// título) é decidido sozinho; o bloco de código (``` ou ~~~) fica como está.
-function repairMixedText(text) {
-  const lines = String(text).split('\n')
+// Trechos de um texto em Markdown, com o texto original de cada um (juntos, dão o texto
+// inteiro): { text, kind: 'passage' | 'code' | 'sep' }. Cada parágrafo, título, item de lista
+// e célula de tabela é um trecho, como os blocos do HTML (p, h1, li, td) no conversor
+// (materialAccents.js): o mesmo material dá o mesmo resultado em .md e em HTML. O bloco de
+// código (``` ou ~~~) é 'code'; linha em branco, a linha separadora da tabela e as barras
+// entre as células são 'sep'.
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/
+const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
+const HEADING_MARKER = /^#{1,6}(?:[ \t]|$)/
+
+// A linha sem o recuo e sem os '>' da citação (sem expressão regular: linha com milhares de
+// espaços custa tempo linear).
+function lineStart(body) {
+  let index = 0
+  while (index < body.length && (body[index] === ' ' || body[index] === '\t' || body[index] === '>')) index += 1
+  return body.slice(index)
+}
+
+// Linha separadora do cabeçalho de uma tabela ('| :--- | ---: |').
+function isTableSeparator(body) {
+  if (!body.includes('|') || !body.includes('-')) return false
+  const cells = body.trim().replace(/^\|/, '').replace(/\|$/, '').split('|')
+  return cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
+}
+
+function closesFence(body, fence) {
+  const match = FENCE_OPEN.exec(body)
+  return !!match && match[1][0] === fence.char && match[1].length >= fence.length && !body.slice(match[0].length).trim()
+}
+
+export function markdownPassages(markdown) {
+  const lines = String(markdown ?? '').split(/(?<=\n)/)
+  const bodies = lines.map((line) => line.replace(/\r?\n$/, ''))
   const out = []
-  let passage = []
-  let fence = ''
-  const flush = () => {
-    if (!passage.length) return
-    const joined = passage.join('\n')
-    out.push(isSwappedPassage(joined) ? repairPassage(joined) : joined)
-    passage = []
+  let passage = ''
+  const push = (text, kind) => {
+    if (!text) return
+    const last = out[out.length - 1]
+    if (last && last.kind === kind && kind !== 'passage') last.text += text
+    else out.push({ text, kind })
   }
-  for (const line of lines) {
-    const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line)
-    if (fence || fenceMatch) {
-      flush()
-      out.push(line)
-      if (fence && fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) fence = ''
-      else if (!fence) fence = fenceMatch[1]
-      continue
+  const flush = () => { push(passage, 'passage'); passage = '' }
+  // Linhas de tabela: o cabeçalho (a linha antes da separadora) e as linhas com '|' seguidas
+  // depois dela, até a linha em branco.
+  const tableRows = new Set()
+  let fence = null
+  let inTable = false
+  bodies.forEach((body, index) => {
+    if (fence) { if (closesFence(body, fence)) fence = null; return }
+    const fenceMatch = FENCE_OPEN.exec(body)
+    if (fenceMatch) { fence = { char: fenceMatch[1][0], length: fenceMatch[1].length }; inTable = false; return }
+    if (inTable && body.trim() && body.includes('|')) { tableRows.add(index); return }
+    inTable = false
+    if (index > 0 && bodies[index - 1].includes('|') && isTableSeparator(body)) {
+      tableRows.add(index - 1)
+      tableRows.add(index)
+      inTable = true
     }
-    if (!line.trim()) { flush(); out.push(line); continue }
-    if (/^\s{0,3}#/.test(line)) { flush(); passage.push(line); flush(); continue }
-    passage.push(line)
-  }
+  })
+  fence = null
+  let inList = false
+  lines.forEach((line, index) => {
+    const body = bodies[index]
+    if (fence) {
+      push(line, 'code')
+      if (closesFence(body, fence)) fence = null
+      return
+    }
+    const fenceMatch = FENCE_OPEN.exec(body)
+    if (fenceMatch) {
+      flush()
+      fence = { char: fenceMatch[1][0], length: fenceMatch[1].length }
+      push(line, 'code')
+      return
+    }
+    const start = lineStart(body)
+    if (!start) { flush(); push(line, 'sep'); return }
+    // Código recuado (quatro espaços ou tab) fora de parágrafo e de lista.
+    if (!passage && !inList && /^(?: {4}|\t)/.test(body)) { push(line, 'code'); return }
+    if (tableRows.has(index)) {
+      flush()
+      if (isTableSeparator(body)) { push(line, 'sep'); return }
+      // Cada célula é um trecho; a barra escrita com '\' fica dentro da célula.
+      line.split(/((?<!\\)\||\r?\n$)/).forEach((part, position) => push(part, position % 2 ? 'sep' : 'passage'))
+      return
+    }
+    if (HEADING_MARKER.test(start)) { flush(); inList = false; push(line, 'passage'); return }
+    if (LIST_MARKER.test(start)) { flush(); inList = true } else if (!passage && !/^[ \t]/.test(body)) inList = false
+    passage += line
+  })
   flush()
-  return out.join('\n')
+  return out
+}
+
+// O texto de um Markdown fora do código (bloco e `código` na linha).
+function textOutsideCode(text) {
+  return markdownPassages(text).filter((part) => part.kind !== 'code').map((part) => part.text.replace(INLINE_CODE, ' ')).join('')
+}
+
+// Cifrão ambíguo (subetapa Atx da fase 4): os trechos entre cifrões de um Markdown que
+// parecem dinheiro (ambiguousDollarSpans do mathSubset.js), fora do código e do HTML escrito
+// (a tabela em <table>, que o leitor não lê como fórmula). Devolve o texto do aviso para o
+// relatório da importação, ou '' quando não há nenhum. O trecho aparece sem as barras que o
+// Markdown pôs ('\*' volta a '*'), como o professor o vê no leitor.
+export function ambiguousDollarNote(markdown, { max = 5 } = {}) {
+  const found = []
+  for (const part of markdownPassages(markdown)) {
+    if (part.kind !== 'passage' || /^\s*<[a-zA-Z]/.test(part.text)) continue
+    const spans = ambiguousDollarSpans(part.text.replace(INLINE_CODE, '`'), { max: 20 - found.length })
+    found.push(...spans)
+    if (found.length >= 20) break
+  }
+  if (!found.length) return ''
+  const list = found.slice(0, max).map(({ trecho, formula }) => {
+    const shown = clip(trecho.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\s+/g, ' '), 60)
+    return `"${shown}" (${formula ? 'vira fórmula' : 'fica como texto'})`
+  })
+  const more = found.length > max ? `; e mais ${found.length - max}` : ''
+  return `Cifrão ambíguo, trecho entre dois $ que parece dinheiro: ${list.join('; ')}${more}. Confira no leitor: se o $ for de dinheiro, escreva \\$ (o cifrão escrito nunca abre fórmula); se for fórmula, escreva com comando, como "$V = I \\cdot R$", ou com a letra entre chaves, como "$2{R}$".`
+}
+
+// Texto (Markdown) com acentos certos e alguns trechos trocados: cada trecho (parágrafo,
+// título, item de lista, célula) é decidido sozinho (isSwappedPassage); o bloco de código
+// (``` ou ~~~) fica como está.
+function repairMixedText(text) {
+  return markdownPassages(text)
+    .map((part) => (part.kind === 'passage' && isSwappedPassage(part.text) ? repairPassage(part.text, { ambiguous: true }) : part.text))
+    .join('')
 }
 
 // O trecho de volta aos bytes e relido como UTF-8; null quando não dá.
@@ -261,11 +401,14 @@ function repairPieces(text) {
 // Devolve { text, encoding: 'utf-8'|'utf-16le'|'utf-16be'|'windows-1252', repaired, suspect?, mixed? }.
 // Com { repair: false }, o texto volta como está (o conversor de HTML desfaz a troca trecho a
 // trecho, fora dos exemplos de código). Texto com mais acentos certos que trechos trocados
-// (isMixedMojibake) é corrigido parágrafo a parágrafo: só o parágrafo colado de um arquivo
-// trocado (isSwappedPassage) volta certo; o que explica a troca, o exemplo entre aspas e o
-// código ficam como estão, com mixed: true quando sobrou algum trecho assim.
-// { checkMixed: false } desliga essa conta (o conversor a faz na página inteira).
-export function decodeText(data, { repair = true, checkMixed = true } = {}) {
+// (isMixedMojibake) é corrigido trecho a trecho (parágrafo, título, item de lista, célula):
+// a palavra ou a frase trocada volta certa (isSwappedPassage); o que explica a troca, o
+// exemplo entre aspas e o código ficam como estão, com mixed: true quando sobrou algum
+// trecho assim. Texto só com o trecho ambíguo ('IRMÃ' e as aspas) fica como está, com
+// mixed: true. { checkMixed: false } desliga a conta de acentos certos (o conversor a faz
+// na página inteira) e { ambiguous: true } corrige também o trecho ambíguo (o conversor já
+// viu que a página está toda trocada).
+export function decodeText(data, { repair = true, checkMixed = true, ambiguous = false } = {}) {
   const bytes = bytesOf(data)
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes.subarray(2)), encoding: 'utf-16le', repaired: false }
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes.subarray(2)), encoding: 'utf-16be', repaired: false }
@@ -277,7 +420,10 @@ export function decodeText(data, { repair = true, checkMixed = true } = {}) {
     return { text: new TextDecoder('windows-1252').decode(body), encoding: 'windows-1252', repaired: false }
   }
   if (!repair || !HAS_MOJIBAKE.test(text)) return { text, encoding: 'utf-8', repaired: false }
-  // Texto no resto certo: só os parágrafos colados de um arquivo trocado são corrigidos.
+  // Fora do código, nenhum trecho trocado sem dúvida (só o ambíguo, que pode ser texto certo,
+  // ou só o exemplo de código): fica como está, como no conversor de HTML.
+  if (!ambiguous && !hasClearMojibake(textOutsideCode(text))) return { text, encoding: 'utf-8', repaired: false, mixed: true }
+  // Texto no resto certo: só os trechos com acentos trocados são corrigidos.
   if (checkMixed && isMixedMojibake(text)) {
     const fixed = repairMixedText(text)
     return { text: fixed, encoding: 'utf-8', repaired: fixed !== text, ...(HAS_MOJIBAKE.test(fixed) ? { mixed: true } : {}) }
@@ -365,6 +511,21 @@ export function cleanInline(value) {
   return text.replace(/\s+/g, ' ').trim()
 }
 
+// Texto de um título ATX de nível 1 ou 2 ('# Título', '## Título ##'), ou null. Leitura
+// linear, como a atxHeading do unitFolder.js: a expressão antiga, com o texto preguiçoso
+// seguido de espaços e de '#' opcionais, levava tempo cúbico numa linha '# a' com milhares
+// de espaços, um '#' e mais espaços (o navegador travava na importação). Como no Markdown,
+// o '#' do fim só sai quando vem depois de espaço ('# Linguagem C#' fica com o '#').
+function headingText(line) {
+  const match = /^ {0,3}#{1,2}[ \t]/.exec(line)
+  if (!match) return null
+  let text = line.slice(match[0].length).trim()
+  let end = text.length
+  while (end > 0 && text[end - 1] === '#') end -= 1
+  if (end < text.length && (end === 0 || text[end - 1] === ' ' || text[end - 1] === '\t')) text = text.slice(0, end).trim()
+  return text || null
+}
+
 export function firstHeading(markdown) {
   let fence = null
   for (const line of String(markdown || '').split(/\r?\n/)) {
@@ -375,9 +536,9 @@ export function firstHeading(markdown) {
       continue
     }
     if (fence) continue
-    const match = /^ {0,3}#{1,2}[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line)
-    if (match) {
-      const title = cleanInline(match[1])
+    const heading = headingText(line)
+    if (heading) {
+      const title = cleanInline(heading)
       if (title) return title
     }
   }

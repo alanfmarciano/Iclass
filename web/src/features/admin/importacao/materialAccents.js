@@ -6,9 +6,13 @@
 // - Página toda trocada (não tem mais acentos certos que trechos trocados): todo o texto, o
 //   title e o alt voltam certos; o código também, porque a página inteira foi relida errado.
 // - Página no resto certa (isMixedMojibake): cada bloco (parágrafo, título, célula, item)
-//   é decidido sozinho; só o bloco colado de um arquivo trocado (isSwappedPassage) volta
-//   certo. O texto que explica a troca, o exemplo entre aspas e o código ficam como estão.
-import { decodeText, hasMojibake, isMixedMojibake, isSwappedPassage, repairPassage } from './materialText.js'
+//   é decidido sozinho, como cada trecho do .md (markdownPassages, materialText.js); o bloco
+//   com acentos trocados (isSwappedPassage: a palavra, a frase ou o bloco todo) volta certo.
+//   O texto que explica a troca (fala de codificação e tem acento certo), o exemplo entre
+//   aspas e o código ficam como estão.
+// - Página só com o trecho ambíguo (a palavra em maiúsculas terminada em 'Ã' e as aspas, que
+//   pode ser texto certo): fica como está, com o aviso de conferir.
+import { decodeText, hasClearMojibake, hasMojibake, isMixedMojibake, isSwappedPassage, repairPassage } from './materialText.js'
 
 const SKIPPED = 'script, style, noscript, template'
 const CODE = 'pre, code, kbd, samp'
@@ -37,22 +41,29 @@ export function fixPageAccents(doc, body) {
 
   const fixWhole = (value) => {
     if (!HINT.test(value)) return value
-    const decoded = decodeText(new TextEncoder().encode(value), { checkMixed: false })
+    const decoded = decodeText(new TextEncoder().encode(value), { checkMixed: false, ambiguous: true })
     if (decoded.suspect) result.suspect += 1
     if (decoded.text !== value) result.fixed += 1
     return decoded.text
   }
   const fixPassage = (value) => {
-    const next = repairPassage(value)
+    const next = repairPassage(value, { ambiguous: true })
     if (next !== value) result.fixed += 1
     return next
   }
 
+  // Fora do código, nenhum trecho trocado sem dúvida (só o ambíguo, ou só o exemplo de
+  // código): nada muda, com o aviso de conferir.
+  if (!hasClearMojibake(pageText)) {
+    result.mixed = hasMojibake([pageText, ...codeNodes.map((node) => node.data)].join(' '))
+    return result
+  }
   if (!isMixedMojibake(pageText)) {
     textNodes.forEach((node) => { node.data = fixWhole(node.data) })
     labelled.forEach((el) => ATTRS.forEach((name) => { if (el.hasAttribute(name)) el.setAttribute(name, fixWhole(el.getAttribute(name))) }))
     // O código só é corrigido quando o resto da página também estava trocado.
     if (result.fixed) codeNodes.forEach((node) => { node.data = fixWhole(node.data) })
+    else result.mixed = codeNodes.some((node) => hasMojibake(node.data))
     return result
   }
 

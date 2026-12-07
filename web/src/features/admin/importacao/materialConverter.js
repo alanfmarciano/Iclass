@@ -31,7 +31,7 @@
 // relatório da importação. Sem pacote npm e sem nenhum nome de escola.
 import { htmlToMarkdown } from '../../../lib/markdownSerializer.js'
 import { HEADING_ID_PREFIX, headingSlug } from '../../../lib/contentMarkdown.js'
-import { decodeText, htmlTitle } from './materialText.js'
+import { ambiguousDollarNote, decodeText, htmlTitle } from './materialText.js'
 import { fixPageAccents } from './materialAccents.js'
 import { calloutTypeOf, dropCalloutLabel, labelType } from './materialCallouts.js'
 import { sha256HexSync } from './sha256.js'
@@ -716,6 +716,9 @@ export function convertMaterialHtml(html, { caminho = '' } = {}) {
   if (accents.fixed && !accents.suspect) aviso('codificacao_trocada', `A página tinha ${accents.mixed ? 'trechos com ' : ''}acentos trocados (texto UTF-8 relido como Latin-1); ${accents.mixed ? 'esses trechos foram corrigidos' : 'os acentos foram corrigidos'}.`, 'aviso')
   if (accents.mixed) aviso('codificacao_mista', 'A página tem trechos que parecem acentos trocados (texto UTF-8 relido como Latin-1) num texto que no resto está certo, no código, entre aspas ou falando de codificação; ficaram como estavam (pode ser um exemplo de propósito). Confira esses trechos no leitor.', 'aviso')
   if (accents.suspect) aviso('codificacao_duvidosa', 'A página parece ter acentos trocados (texto UTF-8 relido como Latin-1) que não puderam ser corrigidos; confira os acentos.', 'aviso')
+  // Cifrão de dinheiro entre dois '$' (subetapa Atx): o leitor decide pela regra do cifrão.
+  const cifrao = ambiguousDollarNote(markdown)
+  if (cifrao) aviso('cifrao_ambiguo', cifrao, 'aviso')
 
   return {
     markdown,

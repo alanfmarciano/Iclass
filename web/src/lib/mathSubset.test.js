@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MATH_MAX_CHARS, findBlockMath, findInlineMath, formulaHtml, mathStartIndex, texToMathml } from './mathSubset'
+import { MATH_MAX_CHARS, ambiguousDollarSpans, currencySignBefore, findBlockMath, findInlineMath, formulaHtml, mathStartIndex, texToMathml } from './mathSubset'
+import { markdownToHtml } from './contentMarkdown'
 
 // Fase 4, AG7 (G3-S6; CRIT-10, D10 do G3): '$x^2$' aparecia como texto no leitor. O
 // mathSubset.js converte um subconjunto do LaTeX em MathML (sem pacote) e decide, pela regra
@@ -9,6 +10,10 @@ function parseMath(mathml) {
   const box = document.createElement('div')
   box.innerHTML = mathml
   return box.firstElementChild
+}
+
+function parse(html) {
+  return new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').body.firstElementChild
 }
 
 function tags(node) {
@@ -67,8 +72,6 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
 
   it.each([
     ['$V = I \\cdot R$', 'V = I \\cdot R'],
-    ['$V = I R$.', 'V = I R'],
-    ['$U/R$ e', 'U/R'],
     ['$R$ do fio', 'R'],
     ['$R_1 + R$)', 'R_1 + R'],
     ['$(a + b) \\cdot R$', '(a + b) \\cdot R'],
@@ -158,10 +161,7 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     ['$2\\pi R$', ' ', '2\\pi R'],
     ['$2 \\cdot R$', ' ', '2 \\cdot R'],
     ['$10^3 R$', ' ', '10^3 R'],
-    ['$2R$', ' ', '2R'],
     ['$3 + 2x$', ' ', '3 + 2x'],
-    ['$-x + R$', ' ', '-x + R'],
-    ['$V = I R$', ' ', 'V = I R'],
     ['$R_1 + R$', '(', 'R_1 + R'],
   ]) {
     it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) continua fórmula`, () => {
@@ -192,8 +192,6 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     ['$10 cm$', ' ', '10 cm'],
     ['$H2O$', ' ', 'H2O'],
     ['$CO2 + H2O$', ' ', 'CO2 + H2O'],
-    ['$R1 + R2 = R$', ' ', 'R1 + R2 = R'],
-    ['$a = 2R$', ' ', 'a = 2R'],
     ['$x^2$', '', 'x^2'],
   ]) {
     it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) continua fórmula (variável, medida, química)`, () => {
@@ -228,12 +226,10 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     ['$100 kW$', ' ', '100 kW'],
     ['$1 MHz$', ' ', '1 MHz'],
     ['$1 kΩ + 2 kΩ = 3 kΩ$', ' ', '1 kΩ + 2 kΩ = 3 kΩ'],
-    ['$10 A + 5 A = 15 A$', ' ', '10 A + 5 A = 15 A'],
     ['$10 V + 5 V = 15 V$', ' ', '10 V + 5 V = 15 V'],
     ['$10 kg$', ' ', '10 kg'],
     ['$\\Delta V = R$', ' ', '\\Delta V = R'],
     ['$V_{CC} = R$', ' ', 'V_{CC} = R'],
-    ['$U/R$', ' ', 'U/R'],
   ]) {
     it(`${JSON.stringify(src)} (antes: ${JSON.stringify(prev)}) continua fórmula (unidade de medida, grandeza)`, () => {
       expect(findInlineMath(src, prev).tex).toBe(tex)
@@ -244,6 +240,112 @@ describe('[UC-CONTEUDO-004] regra do cifrão (findInlineMath)', () => {
     expect(mathStartIndex('custa R$$5 + 2$ hoje')).toBe(-1)
     expect(mathStartIndex('US$$x$ e $y$')).toBe(9)
     expect(mathStartIndex('a $$x$$')).toBe(2)
+  })
+})
+
+// Subetapa Atx da fase 4 (pendência do AG7 passada à trilha A): em vez de mais heurística de
+// preço, câmbio e planilha, uma regra simples: o '$' colado numa sigla de moeda (R$, US$, A$,
+// C$...) nunca abre nem fecha fórmula; só o trecho que é a própria sigla ('$R$') e o trecho
+// com comando de barra, ^ ou _ fecham nela. Antes, os nove primeiros casos abaixo viravam
+// fórmula em itálico, sem os espaços e sem o cifrão.
+describe('[UC-CONTEUDO-201] cifrão de dinheiro: sigla de moeda colada no $ nunca abre nem fecha fórmula', () => {
+  const VIRAVAM_FORMULA = ['$=10*2 R$', '$= 5 + 5 = R$', '$*3 + 1 = R$', '$>10 - 2 = R$', '$×2 + 1 = R$', '$10 * 3R$', '$a1*b1=R$', '$R1*2 = R$', '$x*2=R$']
+  for (const src of VIRAVAM_FORMULA) {
+    it(`${JSON.stringify(src)} não é fórmula (no começo do parágrafo e depois de espaço)`, () => {
+      expect(findInlineMath(src, '')).toBeNull()
+      expect(findInlineMath(src, ' ')).toBeNull()
+      expect(findInlineMath(`${src}.`, '(')).toBeNull()
+    })
+  }
+
+  it('no leitor, os mesmos trechos ficam como texto, com os cifrões e os espaços', () => {
+    for (const src of VIRAVAM_FORMULA) {
+      const markdown = `Na planilha, ${src} no fim.`
+      const leitor = parse(markdownToHtml(markdown, { leitor: true }))
+      expect(leitor.querySelector('math, code.formula, em'), src).toBeNull()
+      expect(leitor.textContent).toBe(parse(markdownToHtml(markdown)).textContent)
+      expect(leitor.textContent).toContain(src)
+    }
+  })
+
+  for (const [src, tex] of [
+    ['$x^2$', 'x^2'],
+    ['$V = I \\cdot R$', 'V = I \\cdot R'],
+    ['$60 Hz$', '60 Hz'],
+    ['$x^2 + R$', 'x^2 + R'],
+    ['$R_1 + R$', 'R_1 + R'],
+    ['$R$', 'R'],
+    ['$A$', 'A'],
+    ['$C$', 'C'],
+    ['$10 V + 5 V = 15 V$', '10 V + 5 V = 15 V'],
+    ['$4,7 kΩ$', '4,7 kΩ'],
+  ]) {
+    it(`${JSON.stringify(src)} continua fórmula`, () => {
+      expect(findInlineMath(src, ' ').tex).toBe(tex)
+    })
+  }
+
+  // Mudança de comportamento em relação ao AG7 (UC-CONTEUDO-004): o trecho só de letras
+  // soltas terminado em R, A ou C, sem comando, era fórmula e agora é texto; escrito com o
+  // comando (ou com a letra entre chaves), continua fórmula.
+  for (const [antes, comComando] of [
+    ['$V = I R$', '$V = I \\cdot R$'],
+    ['$U/R$', '$\\frac{U}{R}$'],
+    ['$2R$', '$2 \\cdot R$'],
+    ['$a = 2R$', '$a = 2{R}$'],
+    ['$-x + R$', '$-x + {R}$'],
+    ['$R1 + R2 = R$', '$R_1 + R_2 = R$'],
+    ['$10 A + 5 A = 15 A$', '$10\\,\\mathrm{A} + 5\\,\\mathrm{A} = 15\\,\\mathrm{A}$'],
+  ]) {
+    it(`${JSON.stringify(antes)} passa a ser texto; ${JSON.stringify(comComando)} é fórmula`, () => {
+      expect(findInlineMath(antes, ' ')).toBeNull()
+      expect(findInlineMath(comComando, ' ').tex).toBe(comComando.slice(1, -1))
+    })
+  }
+
+  it("'$' depois de letra nunca abre (R$, US$, A$, C$), nem o segundo de um '$$'", () => {
+    for (const prev of ['R', 'S', 'A', 'C']) expect(findInlineMath('$x^2$', prev)).toBeNull()
+    expect(mathStartIndex('R$ 10, US$ 5, A$ 7 e C$ 9')).toBe(-1)
+  })
+
+  it('currencySignBefore: a sigla de moeda colada no fim do texto, ou vazio', () => {
+    expect(['=10*2 R', '10 * 3R', 'a1*b1=R', 'x*2=US', '1 = 5,20 BRL', 'kit A', 'C'].map(currencySignBefore)).toEqual(['R', 'R', 'R', 'US', 'BRL', 'A', 'C'])
+    expect(['60 Hz', '4,7 kΩ', 'IR', 'x', 'V = I \\cdot R2', '', 'SOMA'].map(currencySignBefore)).toEqual(['', '', '', '', '', '', ''])
+  })
+})
+
+describe('[UC-PACOTE-201] cifrão ambíguo: trechos entre cifrões que parecem dinheiro (ambiguousDollarSpans)', () => {
+  it('cada um dos nove casos é ambíguo (o leitor mostra como texto)', () => {
+    for (const src of ['$=10*2 R$', '$= 5 + 5 = R$', '$*3 + 1 = R$', '$>10 - 2 = R$', '$×2 + 1 = R$', '$10 * 3R$', '$a1*b1=R$', '$R1*2 = R$', '$x*2=R$']) {
+      expect(ambiguousDollarSpans(`Na planilha, ${src} no fim.`)).toEqual([{ trecho: src, formula: false }])
+    }
+  })
+
+  it('preço com cifrão solto e R$ na mesma frase; fórmula com palavra de dinheiro', () => {
+    expect(ambiguousDollarSpans('O preço foi de $5 para R$ 10 e o kit, $10 reais + 5$.')).toEqual([
+      { trecho: '$5 para R$', formula: false },
+      { trecho: '$10 reais + 5$', formula: true },
+    ])
+  })
+
+  it('fórmula de verdade, preço sem cifrão solto, \\$ e planilha não são ambíguos', () => {
+    for (const text of [
+      'A área é $x^2$ e a lei de Ohm, $V = I \\cdot R$, com $R$ em ohms; o kit custa R$ 30 (US$ 6).',
+      'Custa R$ 10 e R$ 20, ou R$10,00 e US$ 5; de $5 a $10.',
+      'O kit sai por \\$10 * 3 R$ hoje.',
+      'Na célula D2, digite =$B2*C2 e veja =$A$1.',
+      'Resistor de $4,7 kΩ$ na rede de $60 Hz$; $P = 10 \\text{ reais}$.',
+    ]) expect(ambiguousDollarSpans(text), text).toEqual([])
+  })
+
+  it('não atravessa crase nem linha em branco; no máximo `max` trechos; linha longa em tempo linear', () => {
+    expect(ambiguousDollarSpans('Use `$x` e depois R$ 5.')).toEqual([])
+    expect(ambiguousDollarSpans('Custa $5\n\npara R$ 10.')).toEqual([])
+    expect(ambiguousDollarSpans('$1 = R$ e $2 = R$ e $3 = R$', { max: 2 })).toHaveLength(2)
+    const longo = `${'$1 x '.repeat(20000)}R$`
+    const inicio = performance.now()
+    ambiguousDollarSpans(longo)
+    expect(performance.now() - inicio).toBeLessThan(2000)
   })
 })
 

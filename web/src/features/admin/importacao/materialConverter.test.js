@@ -525,9 +525,12 @@ describe('[UC-PACOTE-005] conversor: acentos trocados só num trecho, ordem dos 
     expect(result.text).toContain(`\n\n${COLADO}\n\n## Seção trocada\n\n${EXPLICA}\n\n`)
     expect(result.text).toContain(`Use \`${broken('ação')}\` no exemplo.`)
     expect(result.text).toContain(`\`\`\`\n${broken('print("ação")')}\n\`\`\``)
-    // O parágrafo que fala da codificação fica como está, mesmo sem acento certo.
+    // Subetapa Atx: o parágrafo todo trocado que cita a codificação volta certo (a isenção de
+    // quem explica a troca só vale com acento certo no mesmo parágrafo; antes ficava trocado).
     const fala = decodeText(enc(`${CERTO}\n\n${broken('Exemplo em UTF-8 lido como Latin-1: ação')}\n`))
-    expect(fala).toMatchObject({ repaired: false, mixed: true })
+    expect(fala).toEqual({ text: `${CERTO}\n\nExemplo em UTF-8 lido como Latin-1: ação\n`, encoding: 'utf-8', repaired: true })
+    const explica = `Em UTF-8 lido como Latin-1, a palavra ação vira ${broken('ação')}.`
+    expect(decodeText(enc(`${CERTO}\n\n${explica}\n`))).toMatchObject({ text: `${CERTO}\n\n${explica}\n`, repaired: false, mixed: true })
     // Só o exemplo entre aspas, sem parágrafo colado: nada muda.
     expect(decodeText(enc(`${CERTO}\n\n${EXPLICA}\n`))).toMatchObject({ repaired: false, mixed: true })
   })
