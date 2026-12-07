@@ -1,0 +1,80 @@
+# IClass: gerado pelo instalar.sh a partir de /opt/iclass/scripts/Caddyfile.modelo (fase 4,
+# trilha N, N8a). Para trocar o domínio ou o e-mail, rode o instalador de novo com
+# --dominio e --email: ele refaz este arquivo. Mudou à mão? Aplique com
+# "sudo systemctl restart caddy" (o reload não funciona: veja "admin off" abaixo).
+#
+# O Caddy atende as portas 80 e 443 com HTTPS automático (certificado do Let's Encrypt,
+# renovado sozinho; quem entra por http vai para https) e repassa tudo para o IClass, que
+# escuta só no próprio servidor (127.0.0.1). Ele manda ao IClass o X-Forwarded-For (o IP de
+# quem acessou), o X-Forwarded-Proto e o X-Forwarded-Host, e não confia nesses cabeçalhos
+# quando vêm do visitante.
+# Sem registro de acesso (log) de propósito: os endereços pedidos podem trazer dados de
+# alunos e chaves de acesso, e o IClass já registra o que importa na Auditoria. O registro
+# do próprio Caddy (o journal: certificado, erros) sai sem o endereço pedido, sem os
+# cabeçalhos (sessões) e sem o IP de quem pediu.
+{
+	email @EMAIL@
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>remote_ip delete
+				request>remote_port delete
+			}
+		}
+	}
+	# Sem a API de administração do Caddy. Ligada (o padrão), ela fica em localhost:2019, sem
+	# senha, ao alcance de qualquer programa do servidor: quem invadisse o IClass poderia
+	# trocar o site por ali (ler senhas, desligar o https). Sem ela, uma mudança neste
+	# arquivo vale com "sudo systemctl restart caddy".
+	admin off
+}
+
+# Cabeçalhos de toda resposta, do IClass ou do próprio Caddy (erros). As linhas que tiram
+# cabeçalhos ("-Server") fazem o Caddy aplicar o bloco na hora de responder, por cima do que
+# vem do IClass.
+(cabecalhos) {
+	header {
+		# O navegador passa a usar só https neste domínio por 1 ano (sem subdomínios: o
+		# domínio da escola pode ter outros sites).
+		Strict-Transport-Security "max-age=31536000"
+		# Sem dizer a quem visita que programas o servidor usa.
+		-Server
+		-X-Powered-By
+	}
+}
+
+@DOMINIO@ {
+	# A rota de controle do IClass (provas em andamento, reiniciar) é só para os scripts do
+	# próprio servidor, que falam direto com 127.0.0.1:@PORTA@. Da internet, ela não existe
+	# (o token dela continua sendo a proteção de verdade; isto é uma porta a menos).
+	@controle path /api/system/control /api/system/control/*
+	respond @controle 404
+
+	reverse_proxy 127.0.0.1:@PORTA@ {
+		# O Caddy põe o X-Forwarded-For, o X-Forwarded-Proto e o X-Forwarded-Host certos.
+		# Estes dois, que o visitante pode mandar com qualquer valor, não chegam ao IClass.
+		header_up -X-Real-IP
+		header_up -Forwarded
+		transport http {
+			# Conexão parada com o IClass fecha em 2 min, antes do IClass fechar a dele
+			# (130 s no modo servidor): o Caddy nunca manda um pedido por uma conexão que o
+			# IClass já está fechando.
+			keepalive 2m
+		}
+	}
+
+	import cabecalhos
+
+	# Respostas de erro do próprio Caddy: com os mesmos cabeçalhos (sem "Server: Caddy") e,
+	# com o IClass desligado (atualizando, restaurando, reiniciando), uma frase em português.
+	handle_errors {
+		import cabecalhos
+		@iclass_fora expression {err.status_code} >= 502 && {err.status_code} <= 504
+		respond @iclass_fora "O IClass está reiniciando ou sendo atualizado. Tente de novo em alguns minutos."
+		respond "{err.status_code} {err.status_text}"
+	}
+}
