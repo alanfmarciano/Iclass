@@ -45,8 +45,9 @@
 //   resposta os cookies de professor e da prévia (o professor esqueceu de sair e o aluno
 //   entrou: a partir do primeiro pedido do aluno, só a credencial dele vai nos arquivos); o
 //   pedido com a sessão de professor válida, sem a de aluno, apaga o de aluno. O da prévia
-//   não apaga o do professor (a aba do painel continua aberta ao lado). O N4b também apaga
-//   os outros tipos no login e no Sair.
+//   não apaga o do professor (a aba do painel continua aberta ao lado). Cabeçalho de outro
+//   tipo com sessão inválida (lixo, vencida) conta como ausente nessas regras. O N4b também
+//   apaga os outros tipos no login e no Sair.
 //
 // - NO-STORE: a resposta que leva Set-Cookie (entregar ou apagar) sai com Cache-Control
 //   private, no-store (nenhum cache guarda o cookie de um para servir a outro). A regra é
@@ -58,30 +59,43 @@
 //   (HMAC da credencial com outra chave aleatória do processo, nunca a credencial), até
 //   quando vale o último cookie que entregou; é por ela que sabe se falta menos da metade
 //   do prazo e se a sessão mudou (sessão que ele ainda não entregou = sessão nova). A
-//   entrega só entra na memória quando a resposta com o Set-Cookie termina de sair
-//   ('finish'): pedido cancelado antes (o usePolling que desiste, F5, troca de tela, rede
-//   do celular caindo) não conta, e o próximo pedido entrega de novo. No download de
-//   /uploads ou /imagens com o cabeçalho, o próprio cookie do pedido vale mais que a
-//   memória (e a acerta). Ao apagar o cookie de um tipo, o servidor esquece a sessão
-//   daquele pedido e as sessões dos cookies que o pedido mostra (só nos arquivos). Se a
-//   sessão inválida do pedido era uma que ele entregou (a aba esquecida de outra conta do
-//   mesmo tipo, no mesmo navegador, cuja sessão acabou), o Max-Age=0 pode ter tirado o
-//   cookie da conta que está em uso: esquece as entregas do tipo, uma vez só (a sessão
-//   sai da memória), e a próxima sessão válida recebe de novo. Cabeçalho de sessão lixo
+//   entrega com Secure (pedido cifrado) e a sem ele (http, só no modo local) são lembradas
+//   em separado: o navegador não deixa a resposta http trocar nem apagar um cookie Secure
+//   de mesmo nome, então a entrega por http não vale para o https. A entrega só entra na
+//   memória quando a resposta com o Set-Cookie termina de sair ('finish'): pedido
+//   cancelado antes (o usePolling que desiste, F5, troca de tela, rede do celular caindo)
+//   não conta, e o próximo pedido entrega de novo. No download de /uploads ou /imagens com
+//   o cabeçalho, o próprio cookie do pedido vale mais que a memória (e a acerta). Ao apagar
+//   o cookie de um tipo, o servidor esquece a sessão daquele pedido e as sessões dos
+//   cookies que o pedido mostra (só nos arquivos). Se a sessão inválida do pedido era uma
+//   que ele entregou, o Max-Age=0 pode ter tirado o cookie da conta que está em uso naquele
+//   navegador (a aba esquecida de outra conta do mesmo tipo cuja sessão acabou), e o
+//   servidor não sabe qual navegador é: esquece as entregas do tipo, uma vez só por sessão
+//   (ela sai da memória), e cada sessão válida do tipo recebe o cookie de novo no próximo
+//   pedido. Isso vale para o fim de qualquer sessão entregue (Sair em outro aparelho,
+//   prazo, senha redefinida) quando a aba dela ainda faz um pedido: custa só dois
+//   Set-Cookie a mais por pessoa do tipo, sem efeito na segurança. Cabeçalho de sessão lixo
 //   (que ele nunca entregou) não esquece nada além dele. A memória tem limite (a entrega
-//   mais antiga sai primeiro) e some ao reiniciar, junto com a chave. Limite conhecido:
-//   se o navegador perder o cookie sem o servidor ver (apagado à mão, outro IClass no
+//   mais antiga sai primeiro) e some ao reiniciar, junto com a chave. Limites conhecidos:
+//   (1) se o navegador perder o cookie sem o servidor ver (apagado à mão, outro IClass no
 //   mesmo endereço em outra porta, a rede que caiu depois de a resposta sair, ou o cookie
 //   apagado por outra conta aberta ao mesmo tempo em outra aba), ele volta no próximo
 //   download com o cabeçalho ou na renovação da metade do prazo (até 15 min). O N4b faz a
-//   tela pedir um arquivo com o cabeçalho quando uma imagem falhar.
+//   tela pedir um arquivo com o cabeçalho quando uma imagem falhar. (2) Só no modo local,
+//   com o http e o https misturados no mesmo navegador: a conta que entra por http depois
+//   de outra que usou o https (sem Sair) não consegue trocar o cookie Secure da outra
+//   (regra do navegador), e as imagens dela por http ficam sem abrir até esse cookie
+//   vencer (até 30 min) ou até ela usar o https. Nada de uma conta abre como a outra: o
+//   cookie Secure não vai no pedido http, e no primeiro pedido cifrado ela recebe o seu.
 //
 // - AS CREDENCIAIS (fileAccessCredentials): só num caminho de /uploads ou /imagens, os
 //   cookies abertos na ordem de uso. Sem marcador, a ordem de hoje: professor, aluno e, por
 //   último, a prévia (como o ?access= de hoje). Com vista=previa (a tela da prévia como
 //   aluno acrescenta só isso, sem segredo), SÓ a da prévia: o professor vê o que o aluno
 //   veria, e nunca cai na sessão do painel. Cada tipo tem o seu cookie: o do aluno guarda a
-//   sessão do aluno, e ela nunca passa na conferência do professor.
+//   sessão do aluno, e ela nunca passa na conferência do professor. Por nome, só os 4
+//   primeiros valores com cara de token são abertos (o navegador manda um): centenas de
+//   tokens falsos no cabeçalho não fazem cada pedido de arquivo decifrar todos.
 //
 // A apostila web isolada (AG9c, routes/paginasWeb.js) NUNCA recebe a credencial: o iframe
 // dela tem sandbox sem allow-same-origin (origem opaca), e o pedido de uma origem opaca é
@@ -138,6 +152,8 @@ const MAX_PATH_LENGTH = 4096;
 const MAX_COOKIE_HEADER = 32 * 1024;
 const MAX_COOKIE_PAIRS = 500;
 const MAX_COOKIE_VALUE = 4096;
+// Tokens abertos por nome de cookie num pedido (o navegador manda um; ver openedCookies).
+const MAX_OPENS_PER_NAME = 4;
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -232,9 +248,15 @@ function sealFileAccess(credencial, options = {}) {
     return TOKEN_PREFIX + Buffer.concat([iv, sealed, cipher.getAuthTag()]).toString('base64url');
 }
 
+// Tem a forma de um token (prefixo, alfabeto e tamanho)? Só a conferência barata, sem
+// decifrar.
+function looksLikeToken(token) {
+    return typeof token === 'string' && token.length <= MAX_TOKEN_LENGTH && TOKEN_PATTERN.test(token);
+}
+
 // Conteúdo do token, ou null (qualquer defeito: formato, etiqueta, JSON, campos).
 function unsealToken(token) {
-    if (typeof token !== 'string' || token.length > MAX_TOKEN_LENGTH || !TOKEN_PATTERN.test(token)) return null;
+    if (!looksLikeToken(token)) return null;
     const body = token.slice(TOKEN_PREFIX.length);
     const raw = Buffer.from(body, 'base64url');
     // Só a escrita canônica: os bits que sobram no último caractere não mudam o conteúdo,
@@ -283,18 +305,24 @@ function openFileAccess(token, options = {}) {
 
 // ------------------------------------------------------------------ memória das entregas
 
-// O que o middleware já entregou, por sessão: chave = HMAC do tipo e da credencial (a
-// credencial nunca é guardada aqui), valor = { tipo, expiraEm, geracao }. "Esquecer um
-// tipo" troca a geração dele: as entregas de antes deixam de contar de uma vez. Cheia, sai
-// primeiro o que venceu ou é de geração velha e, se não bastar, as entregas mais antigas,
-// um décimo do limite de uma vez (para a varredura não se repetir a cada entrega); a
-// próxima entrega dessas sessões só manda o cookie de novo.
+// O que o middleware já entregou, por sessão: chave = HMAC do tipo, de "cifrado ou não" e
+// da credencial (a credencial nunca é guardada aqui), valor = { tipo, expiraEm, geracao }.
+// O "cifrado ou não" separa a entrega com Secure da entrega sem ele: no modo local, com o
+// http e o https no mesmo navegador, o navegador não deixa a resposta http trocar nem apagar
+// um cookie Secure de mesmo nome (o de outra conta que usou o https). A entrega por http não
+// pode então valer como entrega para o https: o primeiro pedido cifrado da sessão entrega de
+// novo, com Secure, e troca o cookie da outra conta (antes, a memória achava que já tinha
+// entregado, e o arquivo pedido por https abria com a credencial da outra conta). "Esquecer
+// um tipo" troca a geração dele: as entregas de antes deixam de contar de uma vez. Cheia,
+// sai primeiro o que venceu ou é de geração velha e, se não bastar, as entregas mais
+// antigas, um décimo do limite de uma vez (para a varredura não se repetir a cada entrega);
+// a próxima entrega dessas sessões só manda o cookie de novo.
 function createDeliveryMemory(limit) {
     const entries = new Map();
     const generation = Object.create(null);
     for (const tipo of FILE_ACCESS_TYPES) generation[tipo] = 0;
-    const keyOf = (tipo, credencial) => crypto.createHmac('sha256', MEMORY_KEY)
-        .update(`${tipo}|${credencial}`, 'utf8')
+    const keyOf = (tipo, credencial, secure) => crypto.createHmac('sha256', MEMORY_KEY)
+        .update(`${tipo}|${secure ? 'cifrado' : 'aberto'}|${credencial}`, 'utf8')
         .digest('base64url');
     const current = (tipo, key) => {
         const entry = entries.get(key);
@@ -312,9 +340,10 @@ function createDeliveryMemory(limit) {
         }
     };
     return {
-        // Até quando vale o último cookie entregue a esta sessão, ou null.
-        expiry(tipo, credencial) {
-            const entry = current(tipo, keyOf(tipo, credencial));
+        // Até quando vale o último cookie entregue a esta sessão (pela conexão cifrada ou
+        // não, conforme secure), ou null.
+        expiry(tipo, credencial, secure) {
+            const entry = current(tipo, keyOf(tipo, credencial, secure));
             return entry ? entry.expiraEm : null;
         },
         // Geração do tipo agora: a entrega guarda a do momento em que decidiu mandar o cookie.
@@ -324,18 +353,20 @@ function createDeliveryMemory(limit) {
         // geracao: a do momento da decisão. Se o tipo foi esquecido enquanto a resposta saía
         // (um pedido com sessão encerrada no meio apagou o cookie do tipo), a entrega não
         // conta, e o próximo pedido entrega de novo.
-        remember(tipo, credencial, expiraEm, agora, geracao = generation[tipo]) {
+        remember(tipo, credencial, secure, expiraEm, agora, geracao = generation[tipo]) {
             if (geracao !== generation[tipo]) return;
-            const key = keyOf(tipo, credencial);
+            const key = keyOf(tipo, credencial, secure);
             entries.delete(key); // volta para o fim da fila
             if (entries.size >= limit) prune(agora);
             entries.set(key, { tipo, expiraEm, geracao: generation[tipo] });
         },
-        // Esquece esta sessão. true quando ela estava na memória (este servidor entregou o
-        // cookie dela, vencido ou não, antes ou depois de o tipo ser esquecido), false para
-        // uma sessão que ele nunca entregou.
+        // Esquece esta sessão (as entregas com e sem Secure). true quando ela estava na
+        // memória (este servidor entregou o cookie dela, vencido ou não, antes ou depois de o
+        // tipo ser esquecido), false para uma sessão que ele nunca entregou.
         forget(tipo, credencial) {
-            return entries.delete(keyOf(tipo, credencial));
+            const secureOne = entries.delete(keyOf(tipo, credencial, true));
+            const plainOne = entries.delete(keyOf(tipo, credencial, false));
+            return secureOne || plainOne;
         },
         forgetType(tipo) {
             generation[tipo] += 1;
@@ -433,14 +464,30 @@ function queryVista(req) {
     return Array.isArray(value) ? value[value.length - 1] : value;
 }
 
+// Os cookies do tipo que abrem (openFileAccess com options), na ordem em que vieram. Só os
+// MAX_OPENS_PER_NAME primeiros valores com cara de token são abertos: o navegador manda um
+// por nome (o cookie de caminho mais longo primeiro), e um cabeçalho com centenas de tokens
+// falsos com o mesmo nome faria cada pedido de arquivo decifrar todos (a política de rede
+// e a entrega abrem os cookies em todo pedido de /uploads e /imagens). O lixo que nem tem
+// cara de token sai antes, sem decifrar e sem contar.
+function openedCookies(cookies, tipo, options) {
+    const out = [];
+    let tries = 0;
+    for (const value of cookies[FILE_ACCESS_COOKIES[tipo]] || []) {
+        if (!looksLikeToken(value)) continue;
+        tries += 1;
+        if (tries > MAX_OPENS_PER_NAME) break;
+        const opened = openFileAccess(value, options);
+        if (opened) out.push(opened);
+    }
+    return out;
+}
+
 // O primeiro cookie do tipo que abre para este caminho (ou escopo), ou null. O navegador
 // manda primeiro o de caminho mais longo: a escolha aqui é a mesma de quem serve o arquivo.
 function firstOpened(cookies, tipo, agora, scopeOptions) {
-    for (const value of cookies[FILE_ACCESS_COOKIES[tipo]] || []) {
-        const opened = openFileAccess(value, { agora, tipo, ...scopeOptions });
-        if (opened) return opened;
-    }
-    return null;
+    const opened = openedCookies(cookies, tipo, { agora, tipo, ...scopeOptions });
+    return opened.length ? opened[0] : null;
 }
 
 // As credenciais dos cookies deste pedido, abertas e na ordem de uso:
@@ -479,12 +526,12 @@ function fileAccessCredentials(req, options = {}) {
 // apostila .md), o pedido não traz cookie nenhum do IClass, e vale a memória das entregas.
 function deliveredExpiry(req, tipo, credencial, settings, state) {
     const caminho = requestPath(req);
-    if (!isFileAccessPath(caminho)) return settings.memory.expiry(tipo, credencial);
+    const secure = secureFor(req, settings, state);
+    if (!isFileAccessPath(caminho)) return settings.memory.expiry(tipo, credencial, secure);
     const cookies = parseCookies(cookieHeader(req), { nomes: [FILE_ACCESS_COOKIES[tipo]] });
-    for (const value of cookies[FILE_ACCESS_COOKIES[tipo]] || []) {
-        const opened = openFileAccess(value, { agora: state.agora, tipo, caminho });
-        if (opened && opened.credencial === credencial) {
-            settings.memory.remember(tipo, credencial, opened.expiraEm, state.agora);
+    for (const opened of openedCookies(cookies, tipo, { agora: state.agora, tipo, caminho })) {
+        if (opened.credencial === credencial) {
+            settings.memory.remember(tipo, credencial, secure, opened.expiraEm, state.agora);
             return opened.expiraEm;
         }
     }
@@ -497,9 +544,8 @@ function forgetShownCookies(req, tipo, settings, state) {
     const caminho = requestPath(req);
     if (!isFileAccessPath(caminho)) return;
     const cookies = parseCookies(cookieHeader(req), { nomes: [FILE_ACCESS_COOKIES[tipo]] });
-    for (const value of cookies[FILE_ACCESS_COOKIES[tipo]] || []) {
-        const opened = openFileAccess(value, { agora: state.agora, tipo, caminho });
-        if (opened) settings.memory.forget(tipo, opened.credencial);
+    for (const opened of openedCookies(cookies, tipo, { agora: state.agora, tipo, caminho })) {
+        settings.memory.forget(tipo, opened.credencial);
     }
 }
 
@@ -553,7 +599,7 @@ function evaluateType(req, tipo, settings, state) {
     if (expiraEm !== null && expiraEm - agora >= settings.prazoMs / 2) return { status: 'valida', lines: [] };
     const token = sealFileAccess(raw, { escopo: FILE_ACCESS_SCOPE_ALL, tipo, agora, prazoMs: settings.prazoMs });
     const lines = fileAccessSetCookie(tipo, token, { secure: secureFor(req, settings, state), maxAgeSeconds: Math.floor(settings.prazoMs / 1000) });
-    state.pending.push({ tipo, credencial: raw, expiraEm: agora + settings.prazoMs, geracao: settings.memory.generation(tipo) });
+    state.pending.push({ tipo, credencial: raw, secure: secureFor(req, settings, state), expiraEm: agora + settings.prazoMs, geracao: settings.memory.generation(tipo) });
     return { status: 'valida', lines };
 }
 
@@ -561,11 +607,15 @@ function evaluateType(req, tipo, settings, state) {
 // (sessão de aluno válida, sem a do professor e sem a da prévia): saem os cookies de
 // professor e da prévia (o professor esqueceu de sair e o aluno entrou). Professor (sessão
 // de professor válida, sem a de aluno): sai o de aluno. O pedido da prévia não tira o do
-// professor (a aba do painel continua aberta ao lado).
+// professor (a aba do painel continua aberta ao lado). Cabeçalho com sessão inválida (lixo,
+// vencida, encerrada) conta como ausente: ele não prova que aquela conta usa o navegador, e
+// não pode segurar o cookie de professor no navegador do aluno. Só a conferência com erro
+// ('erro') segura, porque aí não se sabe.
 function typesToClear(situation) {
     const out = [];
-    if (situation.aluno === 'valida' && situation.professor === 'sem' && situation.previa === 'sem') out.push('professor', 'previa');
-    if (situation.professor === 'valida' && situation.aluno === 'sem') out.push('aluno');
+    const absent = status => status === 'sem' || status === 'invalida';
+    if (situation.aluno === 'valida' && absent(situation.professor) && absent(situation.previa)) out.push('professor', 'previa');
+    if (situation.professor === 'valida' && absent(situation.aluno)) out.push('aluno');
     return out;
 }
 
@@ -689,7 +739,7 @@ function rememberWhenSent(res, outcome, settings, state, report) {
         if (outcome.guarded && !outcome.sent) return;
         try {
             for (const item of state.pending) {
-                settings.memory.remember(item.tipo, item.credencial, item.expiraEm, state.agora, item.geracao);
+                settings.memory.remember(item.tipo, item.credencial, item.secure, item.expiraEm, state.agora, item.geracao);
             }
         } catch (error) {
             report(error);

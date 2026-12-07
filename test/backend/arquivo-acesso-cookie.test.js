@@ -16,11 +16,13 @@
 //   com sessão inválida, nada sem cabeçalho, Secure, no-store na hora do envio (mesmo com
 //   a rota trocando o Cache-Control), entrega que só conta quando a resposta termina de
 //   sair (pedido cancelado não conta), cabeçalho lixo que não faz reentregar a todos,
-//   conferência que devolve Promise recusada, erro que não derruba o pedido.
+//   conferência que devolve Promise recusada, erro que não derruba o pedido, e a entrega
+//   por http que não vale para o https (modo local, as duas no mesmo navegador).
 // [UC-ARQUIVO-003] credenciais: só em /uploads e /imagens, ordem de uso, vista=previa,
 //   presa à sessão viva (Sair, revogação, troca de senha), duas contas no mesmo navegador
-//   (o pedido do aluno apaga o cookie de professor esquecido, e o do professor apaga o de
-//   aluno), e a API, as páginas e a apostila web nunca recebem a credencial.
+//   (o pedido do aluno apaga o cookie de professor esquecido, também com um cabeçalho de
+//   outro tipo inválido, e o do professor apaga o de aluno), no máximo 4 tokens abertos por
+//   nome, e a API, as páginas e a apostila web nunca recebem a credencial.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -81,6 +83,10 @@ const CLEAR = {
 
 // ------------------------------------------------------------------ navegador de teste
 
+// O pedido "cifrado" do navegador de teste (o supertest só fala http).
+const CIFRADO_NO_TESTE = 'x-teste-cifrado';
+const cifradoNoTeste = req => req.headers[CIFRADO_NO_TESTE] === '1';
+
 function pathMatches(requestPath, cookiePath) {
     if (requestPath === cookiePath) return true;
     return requestPath.startsWith(cookiePath) && (cookiePath.endsWith('/') || requestPath[cookiePath.length] === '/');
@@ -106,6 +112,10 @@ class Navegador {
             }
             // Pedido sem cifra não grava cookie Secure (regra do navegador).
             if (cookie.secure && !seguro) continue;
+            // Nem troca ou apaga (Max-Age=0) um cookie Secure de mesmo nome cujo caminho
+            // cobre o do novo (RFC 6265bis, 5.7: "deixe os cookies Secure em paz").
+            if (!seguro && [...this.cookies.values()].some(old => old.secure && old.name === cookie.name
+                && old.expiresAt > this.clock.agora && pathMatches(cookie.path, old.path))) continue;
             const key = `${cookie.name}|${cookie.path}`;
             if (cookie.maxAge !== null && cookie.maxAge <= 0) {
                 this.cookies.delete(key);
@@ -129,10 +139,13 @@ class Navegador {
         return cookie && cookie.expiresAt > this.clock.agora ? cookie.value : undefined;
     }
 
+    // seguro: o pedido vai pela conexão cifrada (o app de teste com isSecure: cifradoNoTeste
+    // vê isso pelo cabeçalho CIFRADO_NO_TESTE; o supertest fala http).
     async pedir(app, caminho, { headers = {}, seguro = false } = {}) {
         let req = request(app).get(caminho);
         const cookie = this.cabecalho(caminho, { seguro });
         if (cookie) req = req.set('Cookie', cookie);
+        if (seguro) req = req.set(CIFRADO_NO_TESTE, '1');
         for (const [name, value] of Object.entries(headers)) req = req.set(name, value);
         const res = await req;
         this.receber(res, { seguro });
@@ -684,6 +697,49 @@ test('[UC-ARQUIVO-002] Secure: no modo local só no pedido cifrado; no modo serv
     }
 });
 
+test('[UC-ARQUIVO-002] modo local com http e https no mesmo navegador: a entrega por http não vale para o https, e o arquivo pedido por https nunca abre com a conta anterior', async () => {
+    // A Ana entra pela conexão segura e recebe o cookie Secure. A Bia, no mesmo navegador e
+    // sem a Ana sair, usa o http: o navegador não deixa a resposta http trocar o cookie
+    // Secure da Ana (o Set-Cookie dela é ignorado). Depois a mesma sessão da Bia faz um
+    // pedido cifrado: antes, a memória achava que já tinha entregado, e o arquivo pedido por
+    // https abria com a credencial da Ana.
+    const app = buildApp({ checkAdminSessionToken, checkStudentSessionToken, checkPreviewToken, isSecure: cifradoNoTeste });
+    const nav = new Navegador(clock);
+    const ana = createStudentSession(db.memory, ANA, { now: clock.agora });
+    const viaHttps = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': ana }, seguro: true });
+    assert.ok(delivered(viaHttps, 'aluno').every(line => line.endsWith('; Secure')) && delivered(viaHttps, 'aluno').length === 2);
+    assert.deepEqual((await nav.pedir(app, '/uploads/a.pdf', { seguro: true })).body, { tipo: 'aluno', email: ANA });
+
+    const bia = createStudentSession(db.memory, BIA, { now: clock.agora });
+    const viaHttp = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia } });
+    assert.equal(delivered(viaHttp, 'aluno').length, 2, 'o servidor entrega, sem Secure');
+    assert.equal(openFileAccess(nav.valor('iclass_arq_aluno', '/uploads'), { agora: clock.agora }).credencial, ana,
+        'o navegador ignorou o Set-Cookie http: o cookie Secure da Ana ficou');
+    // Limite conhecido (só no modo local): por http o cookie Secure não vai, e a imagem da
+    // Bia não abre até ele vencer ou até ela usar o https. Nunca abre como a Ana.
+    assert.equal((await nav.pedir(app, '/uploads/a.pdf')).status, 401);
+
+    // O primeiro pedido cifrado da sessão da Bia entrega de novo, com Secure, e troca o da Ana.
+    const biaHttps = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia }, seguro: true });
+    assert.equal(delivered(biaHttps, 'aluno').length, 2, 'a entrega por http não conta para o https');
+    assert.ok(delivered(biaHttps, 'aluno').every(line => line.endsWith('; Secure')));
+    assert.deepEqual((await nav.pedir(app, '/uploads/a.pdf', { seguro: true })).body, { tipo: 'aluno', email: BIA }, 'por https, só a Bia');
+    assert.deepEqual((await nav.pedir(app, '/imagens/fecop/x.png', { seguro: true })).body, { tipo: 'aluno', email: BIA });
+    // Cada lado lembra a sua entrega: com folga, nada de novo por https nem por http.
+    assert.deepEqual(linesOf(await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia }, seguro: true }), 'aluno'), []);
+    assert.deepEqual(linesOf(await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia } }), 'aluno'), []);
+    // Agora o cookie Secure é o da Bia, e o http dela também abre? Não: Secure não vai por
+    // http; o arquivo por http continua sem cookie (o modo servidor é sempre https).
+    assert.equal((await nav.pedir(app, '/uploads/a.pdf')).status, 401);
+
+    // A sessão encerrada sai das duas memórias: depois do Sair, o pedido com ela apaga, e a
+    // mesma sessão nunca mais conta como entregue (nem por http, nem por https).
+    revokeStudentSession(db.memory, BIA, { reason: 'logout', now: clock.agora });
+    const ended = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': bia }, seguro: true });
+    assert.deepEqual(linesOf(ended, 'aluno'), fileAccessClearCookie('aluno', { secure: true }));
+    assert.equal(nav.valor('iclass_arq_aluno', '/uploads'), undefined);
+});
+
 test('[UC-ARQUIVO-002] erro numa conferência não derruba o pedido nem tira o cookie dos outros tipos; dependência faltando é recusada ao criar', async () => {
     const errors = [];
     const app = buildApp({
@@ -910,6 +966,79 @@ test('[UC-ARQUIVO-003] navegador compartilhado: o professor esquece de sair e o 
     assert.deepEqual(linesOf(download, 'professor'), CLEAR.professor);
     const panelTab = await tabs.pedir(app, '/api/ping', { headers: { 'x-admin-session': prof2 } });
     assert.equal(delivered(panelTab, 'professor').length, 2, 'a aba do painel recebe de novo');
+});
+
+test('[UC-ARQUIVO-003] navegador compartilhado: cabeçalho de outro tipo com sessão inválida conta como ausente e não segura o cookie de professor no navegador do aluno', async () => {
+    const { deps } = stubDeps({ professor: ['sessao-prof'], aluno: ['sessao-ana'], previa: ['token-previa'] });
+    const app = buildApp(deps);
+    // Aluno com o cabeçalho da prévia lixo: saem os cookies de professor e da prévia (antes,
+    // o de professor ficava).
+    const nav = new Navegador(clock);
+    await nav.pedir(app, '/api/ping', { headers: { 'x-admin-session': 'sessao-prof' } });
+    await nav.pedir(app, '/api/student/painel', { headers: { 'x-preview-session': 'token-previa' } });
+    assert.ok(nav.valor('iclass_arq_prof', '/uploads') && nav.valor('iclass_arq_previa', '/uploads'));
+    const junkPreview = await nav.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-ana', 'x-preview-session': 'lixo' } });
+    assert.deepEqual(setCookies(junkPreview), [...CLEAR.professor, ...delivered(junkPreview, 'aluno'), ...CLEAR.previa]);
+    assert.equal(nav.valor('iclass_arq_prof', '/uploads'), undefined);
+    assert.equal(nav.valor('iclass_arq_prof', '/imagens'), undefined);
+    assert.equal(nav.valor('iclass_arq_previa', '/uploads'), undefined);
+    // Aluno com a sessão do professor vencida: sai o de professor (sessão inválida) e também o da prévia.
+    const other = new Navegador(clock);
+    await other.pedir(app, '/api/student/painel', { headers: { 'x-preview-session': 'token-previa' } });
+    const staleProf = await other.pedir(app, '/api/student/painel', { headers: { 'x-session-token': 'sessao-ana', 'x-admin-session': 'sessao-vencida' } });
+    assert.deepEqual(setCookies(staleProf), [...CLEAR.professor, ...delivered(staleProf, 'aluno'), ...CLEAR.previa]);
+    assert.equal(other.valor('iclass_arq_previa', '/uploads'), undefined);
+    // Professor com a sessão de aluno lixo: sai o de aluno (como sem o cabeçalho).
+    const prof = await request(app).get('/api/ping').set('x-admin-session', 'sessao-prof').set('x-session-token', 'lixo');
+    assert.deepEqual(linesOf(prof, 'aluno'), CLEAR.aluno);
+    // Conferência com erro não é "ausente" (não se sabe): o de professor fica.
+    const broken = buildApp({ ...deps, checkAdminSessionToken: () => { throw new Error('falha de teste'); } });
+    const unknown = await request(broken).get('/api/student/painel').set('x-session-token', 'sessao-ana').set('x-admin-session', 'qualquer');
+    assert.deepEqual(linesOf(unknown, 'professor'), []);
+    assert.deepEqual(linesOf(unknown, 'previa'), []);
+});
+
+test('[UC-ARQUIVO-003] muitos tokens falsos com o mesmo nome no cabeçalho: só os 4 primeiros com cara de token são abertos por nome (o navegador manda um)', async () => {
+    const crypto = require('node:crypto');
+    const agora = clock.agora;
+    const valid = sealFileAccess('sessao-prof', { tipo: 'professor', agora });
+    const fakes = (count, name = 'iclass_arq_prof') => Array.from({ length: count }, () => `${name}=fa1.${crypto.randomBytes(60).toString('base64url')}`).join('; ');
+    const req = (header, url = '/uploads/a.png') => ({ originalUrl: url, headers: { cookie: header }, query: {} });
+    const creds = header => fileAccessCredentials(req(header), { agora }).map(item => `${item.tipo}:${item.credencial}`);
+    assert.deepEqual(creds(`${fakes(3)}; iclass_arq_prof=${valid}`), ['professor:sessao-prof'], 'o quarto valor ainda é aberto');
+    assert.deepEqual(creds(`${fakes(4)}; iclass_arq_prof=${valid}`), [], 'o quinto não é mais aberto');
+    // Lixo sem cara de token não conta (nem é decifrado).
+    const junk = Array.from({ length: 50 }, (_, index) => `iclass_arq_prof=lixo-${index}`).join('; ');
+    assert.deepEqual(creds(`${junk}; iclass_arq_prof=${valid}`), ['professor:sessao-prof']);
+    // O limite é por nome: os falsos do professor não tiram o do aluno.
+    const ana = sealFileAccess('sessao-ana', { tipo: 'aluno', agora });
+    assert.deepEqual(creds(`${fakes(100)}; iclass_arq_aluno=${ana}`), ['aluno:sessao-ana']);
+
+    // Quantas vezes se decifra: com 120 tokens falsos em cada nome, fileAccessCredentials abre
+    // no máximo 4 por nome (antes, todos os 360).
+    const original = crypto.createDecipheriv;
+    let decifrados = 0;
+    crypto.createDecipheriv = function contar(...args) {
+        decifrados += 1;
+        return original.apply(this, args);
+    };
+    try {
+        const header = [fakes(120), fakes(120, 'iclass_arq_aluno'), fakes(120, 'iclass_arq_previa')].join('; ');
+        assert.deepEqual(fileAccessCredentials(req(header), { agora }), []);
+        assert.ok(decifrados <= 12, `fileAccessCredentials decifrou ${decifrados}`);
+        // Num pedido de verdade (o Node corta o cabeçalho em 16 KB: 40 por nome, uns 11 KB),
+        // download com o cabeçalho: o middleware abre no máximo 4 do professor (a folga do
+        // cookie) e 4 do aluno (o que ele apaga), e a rota de teste, 4 por nome. Antes, 200.
+        decifrados = 0;
+        const smaller = [fakes(40), fakes(40, 'iclass_arq_aluno'), fakes(40, 'iclass_arq_previa')].join('; ');
+        const { deps } = stubDeps({ professor: ['sessao-prof'] });
+        const res = await request(buildApp(deps)).get('/uploads/a.png').set('x-admin-session', 'sessao-prof').set('Cookie', smaller);
+        assert.equal(res.status, 401, 'nenhum falso abre');
+        assert.equal(delivered(res, 'professor').length, 2, 'nenhum falso é o desta sessão: entrega');
+        assert.ok(decifrados <= 20, `a rota de teste e o middleware decifraram ${decifrados}`);
+    } finally {
+        crypto.createDecipheriv = original;
+    }
 });
 
 test('[UC-ARQUIVO-003] duas contas no mesmo navegador: sem marcador o professor vale antes do aluno, o do aluno nunca abre como professor, e dois alunos em seguida ficam com o da última sessão', async () => {
